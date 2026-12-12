@@ -164,12 +164,12 @@
 }
 :global(.dark) .accountMenu [role="menuitemradio"][data-state="checked"] { background: rgb(10 132 255 / 0.28); }
 /* The count in a row is a small clear pill, not a solid chip. */
-.accountMenu .badge {
+.accountMenu .count {
   background: rgb(120 120 128 / 0.18);
   color: var(--foreground);
   box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.5);
 }
-:global(.dark) .accountMenu .badge { background: rgb(255 255 255 / 0.16); }
+:global(.dark) .accountMenu .count { background: rgb(255 255 255 / 0.16); }
 .menuRule { margin: 6px 8px; background: rgb(60 60 67 / 0.16); }
 :global(.dark) .menuRule { background: rgb(255 255 255 / 0.14); }
 .accountRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -212,19 +212,25 @@
 .addAccount:disabled { opacity: 0.6; }
 .addAccount:active { opacity: 0.7; }
 .chipEmail { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
-.badge {
-  display: inline-grid;
+/* The number beside a mailbox. Its own class: the card badge below also says .badge, and its padding and
+   clipping used to land on this pill and cut the second digit off. The digits sit in the middle, both ways. */
+.count {
+  display: inline-flex;
   min-width: 24px;
   height: 24px;
+  box-sizing: border-box;
   flex: none;
-  place-items: center;
-  padding-inline: 7px;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 8px;
   border-radius: 999px;
   background: var(--app-accent);
   color: var(--app-accent-fg);
   font-size: 13px;
-  line-height: 24px;
+  line-height: 1;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 .avatar {
   display: grid;
@@ -468,7 +474,12 @@
   gap: 4px 14px;
   padding-block: 16px;
 }
-.row + .row { border-top: 1px solid var(--app-separator); }
+.row + .row,
+.rowShell + .rowShell,
+.rowShell + .row,
+.row + .rowShell { border-top: 1px solid var(--app-separator); }
+/* A Recent update that can be held and moved: the list item around the sliding row. */
+.rowShell { display: block; }
 /*
  * Recent updates paginate at ten. The footer is one quiet line inside the same card: where the owner is
  * (Showing 10 of 23) on the left, the next step on the right. It reuses the link style of Show all.

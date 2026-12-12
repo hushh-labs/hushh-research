@@ -635,18 +635,11 @@ async def resolve_personal_agent_status(
         row=row,
         registry_read_ok=registry_read_ok,
     )
-    from hushh_mcp.services.google_connector_transition_store import (  # noqa: PLC0415
-        legacy_publication_closed,
-    )
     from hushh_mcp.services.puppy_placement import puppy_sandbox_ready
 
     if result["hostingMode"] == "hussh_pods" and puppy_sandbox_ready(row):
         result["puppySandboxRelayEnabled"] = True
-    result["connectorCustody"] = (
-        "shared_hub"
-        if result["hostingMode"] == "shared" and not legacy_publication_closed(row)
-        else "private_agent"
-    )
+    result["connectorCustody"] = "private_agent"
     credential_mode = str((row or {}).get("model_credential_mode") or "").strip()
     if credential_mode:
         result["credentialMode"] = credential_mode
@@ -709,16 +702,6 @@ async def resolve_personal_agent_status(
     # Installed version ("an upgrade is a software update at login"), once a pod serves.
     if result.get("state") == "active":
         result.update(describe_pod_update(row))
-
-    if result.get("hostingMode") == "shared":
-        shared_revision = str(os.getenv("HUSHH_DEPLOY_SHA") or "").strip()
-        if len(shared_revision) == 40 and all(
-            char in "0123456789abcdef" for char in shared_revision
-        ):
-            result["installedRelease"] = {
-                "version": "Managed service " + shared_revision[:12],
-                "sourceRevision": shared_revision,
-            }
 
     # A `reason` field belongs here too -- `reserved` covers both "your identity is
     # held, nothing is building yet" and "we are at capacity, your place is queued",

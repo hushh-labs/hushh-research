@@ -167,6 +167,7 @@ async def context(request: Request) -> PodChatContext:
                 pod_id=result.hushh_id,
                 incarnation=result._browser_incarnation,
                 expires_at=int(result.claims["exp"]),
+                environment="uat" if result.authority.environment == "uat" else "development",
                 check=result._browser_access,
             ),
         )
@@ -639,7 +640,7 @@ async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSour
 
         input = await restore_resume(owner, input)
         state, options = trusted_state(input, owner)
-    except (ValidationError, owner_style.OwnerStyleError):
+    except (ValidationError, ValueError, owner_style.OwnerStyleError):
         raise HTTPException(400, detail={"code": "POD_CHAT_REQUEST_INVALID"}) from None
     except ActionDirectiveAuthorityError:
         raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"}) from None

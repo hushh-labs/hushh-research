@@ -32,6 +32,17 @@ def _stream(events, *, boom: Exception | None = None):
     return _run
 
 
+@pytest.fixture(autouse=True)
+def isolated_pod_memory(monkeypatch, tmp_path):
+    """Each test models a new single-owner pod, even when local PKM is enabled."""
+    from hushh_mcp.services import pod_pkm_resolver
+
+    monkeypatch.setenv("POD_PKM_SQLITE_PATH", str(tmp_path / "pkm.sqlite3"))
+    pod_pkm_resolver.reset_for_tests()
+    yield
+    pod_pkm_resolver.reset_for_tests()
+
+
 @pytest.fixture
 def enabled(monkeypatch):
     monkeypatch.setattr(pod_turn, "pod_mode", lambda: True)

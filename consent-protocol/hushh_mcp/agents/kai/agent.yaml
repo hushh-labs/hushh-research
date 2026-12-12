@@ -121,6 +121,11 @@ tools:
     required_scope: agent.kai.analyze
     description: Read-only recent public news headlines for one ticker symbol; providers receive the ticker only.
 
+  - name: get_cached_stock_verdict
+    py_func: hushh_mcp.one_adk.finance_market_tools.get_cached_stock_verdict
+    required_scope: agent.kai.analyze
+    description: Read-only cached stock quality tier, fundamental thesis, avoid-list check, and live valuation snapshot for one ticker symbol.
+
 inputs:
   - name: user_id
     type: string

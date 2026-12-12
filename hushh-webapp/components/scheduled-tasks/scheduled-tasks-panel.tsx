@@ -129,9 +129,7 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
       .then(async (hosting) => {
         if (!current()) return null;
         if (hosting.hostingMode !== "byoc" && hosting.hostingMode !== "hussh_pods") {
-          setPlacementMessage(hosting.hostingMode === "shared"
-            ? "Scheduling requires a private agent."
-            : "Finish setting up Agent One to schedule work.");
+          setPlacementMessage("Finish setting up Agent One to schedule work.");
           return null;
         }
         return client.status(request.signal);

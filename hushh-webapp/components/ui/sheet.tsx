@@ -234,7 +234,7 @@ function SheetContent(
         data-stationary-side-frame={stationaryChrome && (side === "left" || side === "right") ? side : undefined}
         className={cn(
           typographyScope,
-          "data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-(--z-sheet) flex flex-col gap-4 border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-feature)] outline-none focus:outline-none transition-[transform,opacity] data-[state=closed]:duration-100 data-[state=closed]:ease-[cubic-bezier(0.4,0,1,1)] data-[state=open]:duration-140 data-[state=open]:ease-[cubic-bezier(0.16,1,0.3,1)]",
+          "data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-(--z-sheet) flex flex-col gap-4 border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] shadow-[var(--app-card-shadow-feature)] outline-none focus:outline-none transform-gpu data-[state=closed]:duration-(--motion-sheet-exit-duration) data-[state=closed]:ease-(--motion-sheet-exit-ease) data-[state=open]:duration-(--motion-sheet-enter-duration) data-[state=open]:ease-(--motion-sheet-enter-ease) motion-reduce:animate-none",
           // A full-height side sheet reaches the top of the window; on the
           // phone that is under the status bar and the Dynamic Island unless
           // it pads by the safe area (0 on the web, so nothing changes there).

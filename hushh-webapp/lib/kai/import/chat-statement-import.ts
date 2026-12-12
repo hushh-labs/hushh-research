@@ -16,6 +16,13 @@ type ImportPhase =
   | { phase: "review"; portfolio: PortfolioData; fileName: string };
 
 type ImportState = ImportPhase & { userId: string; offerId: string };
+export type ChatStatementImportMeta = {
+  userId: string;
+  offerId: string;
+  fileName?: string;
+  stageLabel?: string;
+  holdingsCount?: number;
+};
 type ImportRequest = {
   userId: string;
   offerId: string;
@@ -26,11 +33,13 @@ type ImportRequest = {
 
 const listeners = new Set<() => void>();
 let state: ImportState | null = null;
+let stateMeta: ChatStatementImportMeta | null = null;
 let releaseEpoch: (() => void) | undefined;
 let activeAbortController: AbortController | null = null;
 
-function publish(value: ImportState | null) {
+function publish(value: ImportState | null, meta: ChatStatementImportMeta | null = null) {
   state = value;
+  stateMeta = value ? meta : null;
   for (const listener of listeners) listener();
 }
 
@@ -41,6 +50,10 @@ export function subscribeChatStatementImport(listener: () => void): () => void {
 
 export function readChatStatementImport(): ImportState | null {
   return state;
+}
+
+export function readChatStatementImportMeta(): ChatStatementImportMeta | null {
+  return stateMeta;
 }
 
 export function cancelChatStatementImport(userId: string, offerId: string): void {
@@ -74,8 +87,13 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
   const requireCurrent = async () => {
     if (!mayPublish()) throw new DOMException("Import session ended", "AbortError");
   };
-  const update = (phase: ImportPhase) => {
-    if (mayPublish()) publish({ userId, offerId, ...phase });
+  const update = (phase: ImportPhase, meta?: Omit<ChatStatementImportMeta, "userId" | "offerId">) => {
+    if (mayPublish()) {
+      publish(
+        { userId, offerId, ...phase },
+        meta ? { userId, offerId, ...meta } : null,
+      );
+    }
   };
   releaseEpoch = subscribeVaultSessionEpoch(() => {
     controller.abort();
@@ -89,7 +107,7 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
     update({ phase: "failed", message: fileError });
     return;
   }
-  update({ phase: "processing" });
+  update({ phase: "processing" }, { fileName: file.name, stageLabel: "Uploading & reading brokerage statement…" });
   const deadline = setTimeout(() => controller.abort(), 6 * 60_000);
   let vaultOwnerToken = request.vaultOwnerToken;
   const importedAt = new Date().toISOString();
@@ -119,6 +137,18 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
         portfolio = readStatementImportResult(payload);
       } else if (event === "aborted" || event === "error") {
         throw new Error("Statement extraction did not complete");
+      } else {
+        const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+        const message = typeof record?.message === "string" && record.message.trim() ? record.message.trim() : null;
+        const stage = typeof record?.stage === "string" ? record.stage.toLowerCase() : event.toLowerCase();
+        const stageLabel =
+          message ??
+          (stage.includes("extract") || stage.includes("parse")
+            ? "Extracting holdings, shares & cost basis…"
+            : stage.includes("valid") || stage.includes("quality") || stage.includes("enrich")
+              ? "Verifying holdings & portfolio totals…"
+              : "Processing your portfolio statement…");
+        update({ phase: "processing" }, { fileName: file.name, stageLabel });
       }
     }, { signal: controller.signal, idleTimeoutMs: KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS, requireTerminal: true });
     clearTimeout(deadline);
@@ -128,15 +158,16 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
     const gate = portfolio.quality_report_v2?.quality_gate;
     if (portfolio.parse_fallback || gate?.passed !== true || gate.severity !== "pass" ||
         findHoldingValidationIssue(portfolio.holdings)) {
-      update({ phase: "review", portfolio, fileName: file.name });
+      update({ phase: "review", portfolio, fileName: file.name }, { fileName: file.name });
       return;
     }
     failureMessage = "Couldn’t save this portfolio to your vault.";
+    update({ phase: "processing" }, { fileName: file.name, stageLabel: "Encrypting & saving portfolio to your vault…" });
     await commitStatementPortfolio({
       userId, vaultKey, vaultOwnerToken, portfolio: { ...portfolio }, fileName: file.name,
       importedAt, beforeEffect: requireCurrent, mayPublish,
     });
-    update({ phase: "saved" });
+    update({ phase: "saved" }, { fileName: file.name, holdingsCount: portfolio.holdings.length });
   } catch {
     if (isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted) {
       publish({ phase: "failed", userId, offerId, message: failureMessage });

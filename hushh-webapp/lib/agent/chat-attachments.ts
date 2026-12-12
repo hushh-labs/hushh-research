@@ -110,6 +110,44 @@ function extensionOf(filename: string): string {
   return dot > 0 ? lower.slice(dot) : "";
 }
 
+const MIME_TO_DEFAULT_EXTENSION: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "image/heic": ".heic",
+  "image/heif": ".heif",
+  "image/svg+xml": ".svg",
+  "application/pdf": ".pdf",
+  "audio/mpeg": ".mp3",
+  "audio/wav": ".wav",
+  "audio/mp4": ".m4a",
+  "audio/x-m4a": ".m4a",
+  "audio/ogg": ".ogg",
+  "text/csv": ".csv",
+  "text/tab-separated-values": ".tsv",
+  "text/plain": ".txt",
+  "text/markdown": ".md",
+  "text/html": ".html",
+  "application/json": ".json",
+  "application/xml": ".xml",
+  "text/xml": ".xml",
+  "application/zip": ".zip",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+  "application/vnd.ms-excel": ".xls",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+};
+
+const NON_UNIVERSAL_RASTER_IMAGE_MIMES = new Set([
+  "image/heic",
+  "image/heif",
+  "image/bmp",
+  "image/x-ms-bmp",
+  "image/tiff",
+  "image/avif",
+]);
+
 export function normalizeClientMimeType(mimeType: string | undefined, filename: string): string {
   const raw = (mimeType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
   if (raw && raw !== "application/octet-stream") return raw;
@@ -122,10 +160,17 @@ export function normalizeClientMimeType(mimeType: string | undefined, filename: 
     ".gif": "image/gif",
     ".heic": "image/heic",
     ".heif": "image/heif",
+    ".bmp": "image/bmp",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+    ".avif": "image/avif",
+    ".svg": "image/svg+xml",
     ".pdf": "application/pdf",
     ".mp3": "audio/mpeg",
     ".wav": "audio/wav",
     ".m4a": "audio/mp4",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
     ".ogg": "audio/ogg",
     ".csv": "text/csv",
     ".tsv": "text/tab-separated-values",
@@ -138,6 +183,18 @@ export function normalizeClientMimeType(mimeType: string | undefined, filename: 
     ".md": "text/markdown",
     ".markdown": "text/markdown",
     ".txt": "text/plain",
+    ".log": "text/plain",
+    ".html": "text/html",
+    ".xml": "application/xml",
+    ".sql": "text/x-sql",
+    ".sh": "text/x-shellscript",
+    ".js": "text/javascript",
+    ".jsx": "text/javascript",
+    ".swift": "text/x-swift",
+    ".kt": "text/x-kotlin",
+    ".go": "text/x-go",
+    ".rs": "text/x-rust",
+    ".java": "text/x-java-source",
     ".zip": "application/zip",
     ".yaml": "application/yaml",
     ".yml": "application/yaml",
@@ -155,6 +212,9 @@ export function classifyClientAttachmentLane(
   const ext = extensionOf(filename);
   if (BLOCKED_EXTENSIONS.has(ext)) return null;
   const mime = normalizeClientMimeType(mimeType, filename);
+  if (mime === "image/svg+xml" || ext === ".svg") {
+    return "workspace";
+  }
   if (mime.startsWith("image/") || mime.startsWith("audio/") || mime === "application/pdf") {
     return "perception";
   }
@@ -226,20 +286,35 @@ export function validateIncomingChatFiles(
  * cellular uploads stay responsive while preserving crisp OCR and visual detail.
  */
 export async function optimizeMobilePhotoIfNeeded(file: File): Promise<File> {
+  const resolvedMime = normalizeClientMimeType(file.type, file.name);
+  let normalizedFile = file;
+  // Synthesize missing filename extension (common on Android DocumentsUI content:// URIs)
+  // and hydrate empty file.type so staging and workspace format detection succeed.
+  const currentExt = extensionOf(file.name);
+  const inferredExt = !currentExt ? MIME_TO_DEFAULT_EXTENSION[resolvedMime] : undefined;
+  if (inferredExt || (!file.type && resolvedMime !== "application/octet-stream")) {
+    const nextName = inferredExt ? `${file.name || "attachment"}${inferredExt}` : file.name;
+    normalizedFile = new File([file], nextName, {
+      type: resolvedMime,
+      lastModified: file.lastModified,
+    });
+  }
+
+  const requiresFormatTranscode = NON_UNIVERSAL_RASTER_IMAGE_MIMES.has(resolvedMime);
   if (
     typeof window === "undefined" ||
     typeof document === "undefined" ||
-    !file.type.startsWith("image/") ||
-    file.type === "image/gif" ||
-    file.type === "image/svg+xml" ||
-    file.size < MOBILE_PHOTO_OPTIMIZE_THRESHOLD_BYTES
+    !resolvedMime.startsWith("image/") ||
+    resolvedMime === "image/gif" ||
+    resolvedMime === "image/svg+xml" ||
+    (!requiresFormatTranscode && normalizedFile.size < MOBILE_PHOTO_OPTIMIZE_THRESHOLD_BYTES)
   ) {
-    return file;
+    return normalizedFile;
   }
   try {
     const bitmap =
-      typeof createImageBitmap === "function" ? await createImageBitmap(file) : null;
-    if (!bitmap) return file;
+      typeof createImageBitmap === "function" ? await createImageBitmap(normalizedFile) : null;
+    if (!bitmap) return normalizedFile;
     const { width, height } = bitmap;
     const scale = Math.min(1, MOBILE_PHOTO_MAX_DIMENSION / Math.max(width, height));
     const targetW = Math.max(1, Math.round(width * scale));
@@ -250,21 +325,23 @@ export async function optimizeMobilePhotoIfNeeded(file: File): Promise<File> {
     const ctx = canvas.getContext("2d");
     if (!ctx) {
       bitmap.close?.();
-      return file;
+      return normalizedFile;
     }
     ctx.drawImage(bitmap, 0, 0, targetW, targetH);
     bitmap.close?.();
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, "image/jpeg", 0.86),
     );
-    if (!blob || blob.size >= file.size) return file;
-    const baseName = file.name.replace(/\.[^.]+$/, "") || "photo";
+    if (!blob || (!requiresFormatTranscode && blob.size >= normalizedFile.size)) {
+      return normalizedFile;
+    }
+    const baseName = normalizedFile.name.replace(/\.[^.]+$/, "") || "photo";
     return new File([blob], `${baseName}.jpg`, {
       type: "image/jpeg",
-      lastModified: file.lastModified,
+      lastModified: normalizedFile.lastModified,
     });
   } catch {
-    return file;
+    return normalizedFile;
   }
 }
 

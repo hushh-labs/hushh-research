@@ -213,8 +213,6 @@ async def on_ai_connection_verified(
             setup_job=setup_job,
             setup_job_read_ok=setup_job_read_ok,
         )
-        if hosting_mode == "shared":
-            return {"scheduled": False, "reason": "Shared runtime does not provision a pod"}
         cloud = None
         reserved_byoc_ready = False
         if hosting_mode == "pending":

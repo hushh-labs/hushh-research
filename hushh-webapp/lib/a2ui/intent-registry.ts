@@ -93,7 +93,7 @@ const CONNECTOR_LABELS: Record<string, string> = {
   plaid: "Plaid",
   stripe: "Stripe",
   location: "Location",
-  custom: "Custom MCP",
+  custom: "Custom connection",
 };
 
 function currentOriginPathAndSearch(): { pathname: string; search: string; href: string } {

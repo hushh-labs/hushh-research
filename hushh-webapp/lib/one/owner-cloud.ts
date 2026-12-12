@@ -125,8 +125,11 @@ export function isPooledSandboxSwitchAvailable(): boolean {
     .trim()
     .toLowerCase();
   if (explicit === "0" || explicit === "false") return false;
-  const env = String(process.env.NEXT_PUBLIC_APP_ENV ?? "").trim().toLowerCase();
-  return env === "dev" || env === "uat" || env === "production";
+  if (explicit === "1" || explicit === "true") return true;
+  const appEnv = String(process.env.NEXT_PUBLIC_APP_ENV ?? "")
+    .trim()
+    .toLowerCase();
+  return appEnv === "dev" || appEnv === "uat" || appEnv === "production";
 }
 
 /**

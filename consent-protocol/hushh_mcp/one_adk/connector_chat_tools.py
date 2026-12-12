@@ -322,9 +322,9 @@ async def manage_connector(
             "operation": normalized_op,
             **({"accounts": contacts_roster} if contacts_roster else {}),
             "message": (
-                "Google Contacts is connected in your owner-cloud pod."
+                "Google Contacts is connected and ready."
                 if connected
-                else "Connect Google Contacts in the card here to resolve directory recipients."
+                else "Connect Google Contacts in the card here to look up directory recipients."
             ),
         }
 
@@ -344,8 +344,8 @@ async def manage_connector(
                 "provider": normalized_provider,
                 "operation": normalized_op,
                 "message": (
-                    f"{label} isn't available inside a hussh-hosted pod. "
-                    f"Switch to a Personal Sandbox or owner-cloud pod to check or connect {label}."
+                    f"{label} is not available in this workspace mode. "
+                    f"Switch to your private agent workspace to check or connect {label}."
                 ),
             }
         if pod_mode() and (owner_cloud_agent() or hosted_ace_runtime()):
@@ -363,7 +363,7 @@ async def manage_connector(
                     "reason": "credential_store_unavailable",
                     "provider": normalized_provider,
                     "operation": normalized_op,
-                    "message": f"Could not inspect {label} connection status in this Sandbox right now.",
+                    "message": f"Could not inspect {label} connection status right now.",
                 }
             accounts_roster: list[dict[str, Any]] = []
             try:
@@ -401,7 +401,7 @@ async def manage_connector(
                 else ("reconnect_required" if needs_reauth else "connect_required")
             )
             message = (
-                f"{label} is connected in this Sandbox."
+                f"{label} is connected and ready."
                 if connected
                 else (
                     f"{label} needs reconnection. Use the card here to refresh access."

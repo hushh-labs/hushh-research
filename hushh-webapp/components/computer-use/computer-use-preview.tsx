@@ -50,6 +50,13 @@ export function ComputerUsePreview({
   const [typingActive, setTypingActive] = useState(false);
   const interactiveRegionsRef = useRef<readonly BrowserInteractiveRegion[]>([]);
   const localHitActiveRef = useRef<boolean>(false);
+  const lastHoverPointRef = useRef<{ x: number; y: number } | null>(null);
+  const lastProbedCursorRef = useRef<{
+    x: number;
+    y: number;
+    cursor: BrowserCursorKind;
+    atMs: number;
+  } | null>(null);
   const typingPulseTimerRef = useRef<number | null>(null);
   const lastHoverSentAtRef = useRef<number>(0);
   const displayed = useRef<typeof painted>(null);
@@ -189,7 +196,18 @@ export function ComputerUsePreview({
           if (frame.interactiveRegions !== undefined) {
             interactiveRegionsRef.current = frame.interactiveRegions;
           }
-          if (frame.cursor && !localHitActiveRef.current) setCursorKind(frame.cursor);
+          if (frame.cursor) {
+            const hp = lastHoverPointRef.current;
+            if (hp) {
+              lastProbedCursorRef.current = {
+                x: hp.x,
+                y: hp.y,
+                cursor: frame.cursor,
+                atMs: performance.now(),
+              };
+            }
+            if (!localHitActiveRef.current) setCursorKind(frame.cursor);
+          }
           if (frame.focusedInput !== undefined) setFocusedInput(frame.focusedInput);
           void renderer.paint(frame).catch(() => fail(attempt));
         },
@@ -197,7 +215,18 @@ export function ComputerUsePreview({
           if (feedback.interactiveRegions !== undefined) {
             interactiveRegionsRef.current = feedback.interactiveRegions;
           }
-          if (feedback.cursor && !localHitActiveRef.current) setCursorKind(feedback.cursor);
+          if (feedback.cursor) {
+            const hp = lastHoverPointRef.current;
+            if (hp) {
+              lastProbedCursorRef.current = {
+                x: hp.x,
+                y: hp.y,
+                cursor: feedback.cursor,
+                atMs: performance.now(),
+              };
+            }
+            if (!localHitActiveRef.current) setCursorKind(feedback.cursor);
+          }
           if (feedback.focusedInput !== undefined) setFocusedInput(feedback.focusedInput);
         },
       ).catch(() => fail(attempt));
@@ -283,6 +312,10 @@ export function ComputerUsePreview({
         return;
       }
       event.preventDefault();
+      // Invalidate cached pre-scroll hit boxes immediately until fresh post-scroll regions arrive.
+      interactiveRegionsRef.current = [];
+      localHitActiveRef.current = false;
+      lastProbedCursorRef.current = null;
       pendingDx += event.deltaX;
       pendingDy += event.deltaY;
       if (wheelTimer === null) {
@@ -459,7 +492,13 @@ export function ComputerUsePreview({
         <canvas
           ref={canvas} width={viewport?.width ?? 1280} height={viewport?.height ?? 720}
           className={`block max-h-full max-w-full h-auto w-auto touch-none outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
-            agentDriving ? "cursor-pointer" : manual ? manualCursorClass : "cursor-wait"
+            agentDriving
+              ? "cursor-pointer"
+              : manual
+                ? manualCursorClass
+                : onTakeControl && !takeControlDisabled
+                  ? "cursor-pointer"
+                  : "cursor-default"
           }`}
           tabIndex={manual ? 0 : -1}
           aria-label={manual ? "Browser screen. Click or touch to control." : "Browser screen. Take control to interact."}
@@ -467,6 +506,7 @@ export function ComputerUsePreview({
             if (!manual || displayed.current !== painted || pointer.current !== null) return;
             const pt = computerUsePoint(event.currentTarget, event.clientX, event.clientY);
             if (!pt) return;
+            lastHoverPointRef.current = pt;
             if (
               focusedInput &&
               pt.x >= focusedInput.x &&
@@ -478,15 +518,24 @@ export function ComputerUsePreview({
               if (cursorKind !== "text") setCursorKind("text");
               return;
             }
+            const now = performance.now();
             const hit = matchInteractiveRegion(pt.x, pt.y);
             if (hit) {
               localHitActiveRef.current = true;
               if (cursorKind !== hit.cursor) setCursorKind(hit.cursor);
             } else {
               localHitActiveRef.current = false;
-              if (cursorKind !== "default") setCursorKind("default");
+              const probed = lastProbedCursorRef.current;
+              const keepProbed =
+                probed !== null &&
+                now - probed.atMs < 900 &&
+                Math.hypot(pt.x - probed.x, pt.y - probed.y) <= 28;
+              if (keepProbed) {
+                if (cursorKind !== probed.cursor) setCursorKind(probed.cursor);
+              } else if (cursorKind !== "default") {
+                setCursorKind("default");
+              }
             }
-            const now = performance.now();
             if (now - lastHoverSentAtRef.current < 60) return;
             lastHoverSentAtRef.current = now;
             controller.transport.sendHover?.(controller.binding, pt.x, pt.y);

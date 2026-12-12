@@ -16,14 +16,12 @@ import { useAzureUpdateProgress } from "@/lib/one/use-azure-update-progress";
 import {
   hostedPodDisplayLabel,
   isOwnerCloudTarget,
-  isPooledSandboxSwitchAvailable,
   ownerCloudProvider,
 } from "@/lib/one/owner-cloud";
 import { ApiService } from "@/lib/services/api-service";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 
 export const HOST_LABELS = {
-  shared: "Hussh Shared",
   byoc: "Your cloud",
   hussh_pods: "Hussh Pods",
   pending: "Setup in progress",
@@ -34,9 +32,6 @@ export const HOST_LABELS = {
 type HostingMode = keyof typeof HOST_LABELS;
 
 export function hostModeLabel(mode: HostingMode): string {
-  if (mode === "shared" && isPooledSandboxSwitchAvailable()) {
-    return "Confidential Sandbox transition";
-  }
   return HOST_LABELS[mode];
 }
 
@@ -51,7 +46,7 @@ export function agentSettingsSummary(model: Pick<AgentSettingsController, "statu
   const { status, mode, update, awaitingMicrosoft, isPod } = model;
   const isPersonalSandbox = mode === "hussh_pods" && status?.deploymentTarget === "ace";
   const activity = awaitingMicrosoft ? AZURE_UPDATE_AWAITING_LABEL : updateActivityLabel(update);
-  const stateLabel = !status ? "Checking update status…" : mode === "shared" ? "Updated automatically by Hussh" :
+  const stateLabel = !status ? "Checking update status…" :
     isPersonalSandbox ? "Managed automatically" :
     mode === "pending" || mode === "unplaced" ? "Available after setup finishes" : mode === "unknown" ? "Hosting status unavailable" :
     activity ?? (update.presentationState === "deferred" && !canInstallUpdate(status) ? "Update reminder saved" :
@@ -61,13 +56,11 @@ export function agentSettingsSummary(model: Pick<AgentSettingsController, "statu
   const version = status?.installedRelease?.version;
   const releasedAt = version && version === release?.version ? release.releasedAt : null;
   const rawBuildLabel = version ?? null;
-  const versionLabel = mode === "shared"
-    ? version?.replace(/^Managed service /, "Managed build ")
-    : isPersonalSandbox
-      ? (version && !isRawBuildIdentifier(version) ? releaseLabel(version, releasedAt) : "Confidential Sandbox · Latest")
-      : version
-        ? (isRawBuildIdentifier(version) ? "Current build" : releaseLabel(version, releasedAt))
-        : null;
+  const versionLabel = isPersonalSandbox
+    ? (version && !isRawBuildIdentifier(version) ? releaseLabel(version, releasedAt) : "Confidential Sandbox · Latest")
+    : version
+      ? (isRawBuildIdentifier(version) ? "Current build" : releaseLabel(version, releasedAt))
+      : null;
   return { stateLabel, release, versionLabel, rawBuildLabel, isPersonalSandbox };
 }
 
@@ -345,58 +338,18 @@ export function useAgentSettingsController({
       .catch(() => undefined);
   }
 
-  async function switchToSharedHosting(): Promise<boolean> {
-    if (busyRef.current || !current() || typeof ApiService.switchHostingMode !== "function") {
-      return false;
-    }
-    const owner = snapshotValidatedAuthSessionOwner();
-    const isEffectCurrent = () => Boolean(
-      current() && owner?.userId === userId && owner && isValidatedAuthSessionOwnerCurrent(owner),
-    );
-    if (!isEffectCurrent()) return false;
-    busyRef.current = true;
-    setBusy(true);
-    try {
-      await notify(
-        ApiService.switchHostingMode({ target: "shared", isEffectCurrent }),
-        {
-          loading: "Switching to Hussh Shared…",
-          success: "Switched to Hussh Shared.",
-          error: (err) =>
-            err instanceof Error && err.message
-              ? err.message
-              : "Could not switch to Hussh Shared. Your existing setup is unchanged.",
-        },
-        isEffectCurrent,
-      ).unwrap();
-      if (isEffectCurrent()) {
-        syncLocalPodDisconnectInBackground();
-        refresh();
-        dispatchFeedStateChanged();
-        return true;
-      }
-      return false;
-    } catch {
-      // Promise toast reports failure.
-      return false;
-    } finally {
-      if (current()) {
-        busyRef.current = false;
-        setBusy(false);
-      }
-    }
-  }
-
   async function switchToOwnCloud(): Promise<boolean> {
     if (busyRef.current || !current()) return false;
+    const pooledSwitchAvailable =
+      process.env.NEXT_PUBLIC_POOLED_SANDBOX_SWITCH_ENABLED?.trim() !== "0";
     if (
       mode !== "hussh_pods" ||
-      (isPooledSandboxSwitchAvailable() && status?.deploymentTarget === "ace")
+      (pooledSwitchAvailable && status?.deploymentTarget === "ace")
     ) {
       router.push(
         profileHostingSetupHref(
           resolvePaneOrigin(),
-          mode === "shared" || mode === "hussh_pods" ? { intent: "own" } : undefined,
+          mode === "hussh_pods" ? { intent: "own" } : undefined,
         ),
       );
       return true;
@@ -507,7 +460,7 @@ export function useAgentSettingsController({
   return { kind, userId: userId ?? "", status, update, refresh, azureUpdate, busy, browser, azureHosting, notice: current() ? notice : null,
     inspection, mode, isPod, needsLinkRecovery, awaitingMicrosoft, working,
     checkStatus, act, reconnectDirectPod, sendFailureReport, recoverExistingPod, current,
-    chooseHosting, switchToSharedHosting, switchToOwnCloud, switchToPersonalSandbox };
+    chooseHosting, switchToOwnCloud, switchToPersonalSandbox };
 }
 
 export type AgentSettingsController = ReturnType<typeof useAgentSettingsController>;

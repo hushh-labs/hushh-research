@@ -983,6 +983,7 @@ async function apiFetch(
         method: string;
         headers?: Record<string, string>;
         data?: unknown;
+        dataType?: "file" | "formData";
         connectTimeout?: number;
         readTimeout?: number;
         responseType?: "arraybuffer";
@@ -1030,6 +1031,30 @@ async function apiFetch(
           }
         } else if (options.body instanceof URLSearchParams) {
           request.data = options.body.toString();
+        } else if (
+          options.body instanceof Blob ||
+          options.body instanceof ArrayBuffer ||
+          ArrayBuffer.isView(options.body)
+        ) {
+          // CapacitorHttp JSON-serializes raw Blob/ArrayBuffer objects to "{}" unless
+          // base64-encoded with `dataType: "file"` (decoded natively on both iOS & Android).
+          const rawBytes =
+            options.body instanceof Blob
+              ? new Uint8Array(await options.body.arrayBuffer())
+              : options.body instanceof ArrayBuffer
+                ? new Uint8Array(options.body)
+                : new Uint8Array(
+                    options.body.buffer,
+                    options.body.byteOffset,
+                    options.body.byteLength,
+                  );
+          const chunkSize = 0x8000;
+          let binaryStr = "";
+          for (let offset = 0; offset < rawBytes.length; offset += chunkSize) {
+            binaryStr += String.fromCharCode(...rawBytes.subarray(offset, offset + chunkSize));
+          }
+          request.data = btoa(binaryStr);
+          request.dataType = "file";
         } else {
           request.data = options.body as unknown;
         }
@@ -2047,26 +2072,8 @@ export class ApiService {
     return parseHostedSourceRetirementStatus(payload);
   }
 
-  static async selectSharedHosting(): Promise<{
-    hostingMode: "shared";
-    nextStep: string;
-  }> {
-    const token = await this.getFirebaseToken();
-    const response = await apiFetch("/api/one/runtime/shared/select", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({}),
-    });
-    if (!response.ok) throw new Error("SHARED_SELECT_FAILED");
-    ApiService.clearRoutingHostingBurstCache();
-    return response.json();
-  }
-
   static async switchHostingMode(options: {
-    target: "shared" | "own_cloud";
+    target: "own_cloud";
     isEffectCurrent?: () => boolean;
   }): Promise<{
     hostingMode: string;
@@ -2092,18 +2099,6 @@ export class ApiService {
       );
     }
     ApiService.clearRoutingHostingBurstCache();
-    if (options.target === "shared") {
-      try {
-        const { snapshotValidatedAuthSessionPrincipal } = await import("@/lib/auth/session-owner");
-        const principal = snapshotValidatedAuthSessionPrincipal();
-        if (principal?.ownerId) {
-          const ownerPod = await import("./owner-pod-endpoint");
-          await ownerPod.clearPinnedPodEndpoint(principal.ownerId);
-        }
-      } catch {
-        // Best-effort local pin eviction; server detach remains authoritative.
-      }
-    }
     return payload;
   }
 
@@ -4361,8 +4356,8 @@ export class ApiService {
     }
     if (!current()) throw new Error("POD_OWNER_CHANGED");
     const settled =
-      status.hostingMode === "shared" ||
-      (status.hostingMode === "byoc" && status.state === "active");
+      (status.hostingMode === "hussh_pods" || status.hostingMode === "byoc") &&
+      status.state === "active";
     if (settled && cacheAllowed) {
       ApiService.routingHostingBurstCache = {
         key,

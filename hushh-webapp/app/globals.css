@@ -107,12 +107,15 @@ body {
   overflow-x: hidden;
   overscroll-behavior: none;
   color-scheme: light;
+  background-color: var(--background);
+  color: var(--foreground);
   transition:
     background-color 150ms ease,
     color 150ms ease;
 }
 
-html.dark {
+html.dark,
+html.dark body {
   color-scheme: dark;
 }
 
@@ -3938,11 +3941,7 @@ html.kb-open.kb-resizes
   .agent-chat-workspace[data-agent-chat-route="root"]
   [data-agent-chat-composer-form="root"]:focus-within {
   padding-bottom: 0.5rem;
-  /* With the tab bar and its fade out of the way nothing backed the
-   * composer, and the conversation showed in the strip under it and past its
-   * rounded corners. The band fades in over its top edge, so the transcript
-   * ends above the composer instead of against a hard line. */
-  background: linear-gradient(to bottom, transparent 0, var(--background) 0.75rem);
+  background: transparent;
 }
 
 .app-page-shell {
@@ -6835,6 +6834,46 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   mask-image: none;
 }
 
+/* Pure GPU-compositor keyframe override for tw-animate-css:
+ * tw-animate-css includes `filter: blur(var(--tw-enter-blur, 0))` in `@keyframes enter`
+ * and `@keyframes exit`, forcing main-thread offscreen filter rasterization on every
+ * Popover, DropdownMenu, Select, Dialog, and Sheet frame even when blur is 0.
+ * Restricting enter/exit strictly to `opacity` + `transform` keeps all Radix overlays
+ * on the 120Hz GPU compositor thread. */
+@keyframes enter {
+  from {
+    opacity: var(--tw-enter-opacity, 1);
+    transform: translate3d(
+        var(--tw-enter-translate-x, 0),
+        var(--tw-enter-translate-y, 0),
+        0
+      )
+      scale3d(
+        var(--tw-enter-scale, 1),
+        var(--tw-enter-scale, 1),
+        var(--tw-enter-scale, 1)
+      )
+      rotate(var(--tw-enter-rotate, 0));
+  }
+}
+
+@keyframes exit {
+  to {
+    opacity: var(--tw-exit-opacity, 1);
+    transform: translate3d(
+        var(--tw-exit-translate-x, 0),
+        var(--tw-exit-translate-y, 0),
+        0
+      )
+      scale3d(
+        var(--tw-exit-scale, 1),
+        var(--tw-exit-scale, 1),
+        var(--tw-exit-scale, 1)
+      )
+      rotate(var(--tw-exit-rotate, 0));
+  }
+}
+
 /* Unified Symmetric Infinity Display Scroll-Viewport Alpha Masks:
  *   1. Route stages (`[data-infinity-scroll-stage="route"]`) span `top: 0` to
  *      `bottom: 0` across plain and tabbed screens, expanding `--infinity-top-span`
@@ -6849,161 +6888,132 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
     --top-shell-mask-solid-height,
     var(--top-shell-reserved-height, 60px)
   );
-  --infinity-top-feather: calc(var(--top-fade-active, 22px) + 10px);
+  --infinity-top-feather: calc(var(--top-fade-active, 22px) + 20px);
   --infinity-top-span: calc(
     var(--infinity-top-chrome) + var(--infinity-top-feather)
   );
-  --infinity-bottom-chrome: var(--app-bottom-shell-height, 104px);
+  --infinity-bottom-chrome: var(--app-bottom-shell-height, 96px);
   --infinity-bottom-feather: 42px;
   --infinity-bottom-span: calc(
     var(--infinity-bottom-chrome) + var(--infinity-bottom-feather)
   );
 }
 
+/* Agent Chat top chrome consists of three compact floating islands (menu,
+ * identity pill, profile) with open canvas between them, so the top mask never
+ * treats the header row as a solid bar; content dims smoothly across a deeper
+ * 72px perceptual alpha ramp anchored at y = 0px (plus device safe-area inset).
+ * At the bottom, canonical root Chat portals its composer into AppBottomShell,
+ * so --app-bottom-shell-height already equals the exact top of the composer. */
 [data-one-transcript-viewport="true"] {
-  --infinity-top-chrome: calc(
-    var(--one-chat-top-bar-height, 56px) +
-      var(--agent-chat-header-safe-top, 0px)
-  );
-  --infinity-top-feather: 28px;
+  --infinity-top-chrome: var(--agent-chat-header-safe-top, 0px);
+  --infinity-top-feather: 72px;
   --infinity-top-span: calc(
     var(--infinity-top-chrome) + var(--infinity-top-feather)
   );
-  --infinity-bottom-chrome: calc(
-    var(--agent-chat-composer-bottom, 5rem) +
-      var(--agent-chat-composer-stack-height, 3.25rem)
-  );
-  --infinity-bottom-feather: 44px;
+  --infinity-bottom-chrome: var(--app-bottom-shell-height, 108px);
+  --infinity-bottom-feather: 46px;
   --infinity-bottom-span: calc(
     var(--infinity-bottom-chrome) + var(--infinity-bottom-feather)
   );
 }
 
+.agent-chat-workspace[data-agent-chat-route="embedded"]
+  [data-one-transcript-viewport="true"] {
+  --infinity-bottom-chrome: calc(
+    var(--agent-chat-composer-bottom, 1rem) +
+      var(--agent-chat-composer-stack-height, 3.25rem)
+  );
+  --infinity-bottom-feather: 38px;
+}
+
 [data-infinity-scroll-self="true"] {
   --infinity-top-chrome: 0px;
-  --infinity-top-feather: 36px;
-  --infinity-top-span: 36px;
+  --infinity-top-feather: 40px;
+  --infinity-top-span: 40px;
   --infinity-bottom-chrome: 0px;
-  --infinity-bottom-feather: 36px;
-  --infinity-bottom-span: 36px;
+  --infinity-bottom-feather: 40px;
+  --infinity-bottom-span: 40px;
+}
+
+/* Deep perceptual alpha-dimming weights (zero white/color emission):
+ * Monotonic stops (0 <= 0.72c < 0.92c+0.16f < c+0.36f < c+0.58f < c+0.80f < c+f)
+ * deliver pronounced optical dimming across both floating-pill headers (c = 0px)
+ * and attached tab bars / composer docks (c > 0px) on Light and Dark surfaces. */
+:root {
+  --infinity-cut-1: 0.90;
+  --infinity-cut-2: 0.72;
+  --infinity-cut-3: 0.46;
+  --infinity-cut-4: 0.18;
+}
+
+.dark {
+  --infinity-cut-1: 0.92;
+  --infinity-cut-2: 0.76;
+  --infinity-cut-3: 0.50;
+  --infinity-cut-4: 0.22;
 }
 
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
 [data-one-transcript-viewport="true"][data-infinity-scroll-active="true"],
 [data-infinity-scroll-self="true"][data-infinity-scroll-active="true"] {
-  /* Chrome-anchored symmetric perceptual S-curve:
-     - Top feather (--infinity-top-feather) always unfolds BELOW the floating
-       header/tab chrome, while the outer rim (0..24% of chrome) clears to 0%.
-     - Bottom feather (--infinity-bottom-feather) always unfolds ABOVE the
-       floating composer / bottom navigation bar so the bottom Infinity dissolve
-       is never swallowed beneath tall bottom chrome, while the outer safe-area
-       gap underneath the floating pill (0..22% of chrome) clears to 0%. */
+  mask-mode: alpha;
   -webkit-mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, calc(1 - var(--infinity-top-edge, 0))) 0px,
     rgba(0, 0, 0, calc(1 - var(--infinity-top-edge, 0)))
-      calc(var(--infinity-top-chrome, 0px) * 0.24),
-    rgba(0, 0, 0, calc(1 - 0.94 * var(--infinity-top-edge, 0)))
-      calc(var(--infinity-top-chrome, 0px) * 0.58),
-    rgba(0, 0, 0, calc(1 - 0.78 * var(--infinity-top-edge, 0)))
-      var(--infinity-top-chrome, 0px),
-    rgba(0, 0, 0, calc(1 - 0.52 * var(--infinity-top-edge, 0)))
-      calc(
-        var(--infinity-top-chrome, 0px) +
-          var(--infinity-top-feather, 36px) * 0.28
-      ),
-    rgba(0, 0, 0, calc(1 - 0.24 * var(--infinity-top-edge, 0)))
-      calc(
-        var(--infinity-top-chrome, 0px) +
-          var(--infinity-top-feather, 36px) * 0.58
-      ),
-    rgba(0, 0, 0, calc(1 - 0.07 * var(--infinity-top-edge, 0)))
-      calc(
-        var(--infinity-top-chrome, 0px) +
-          var(--infinity-top-feather, 36px) * 0.82
-      ),
+      calc(var(--infinity-top-chrome, 0px) * 0.72),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-top-edge, 0)))
+      calc(var(--infinity-top-chrome, 0px) * 0.92 + var(--infinity-top-feather, 40px) * 0.16),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-top-edge, 0)))
+      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.36),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-top-edge, 0)))
+      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.58),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-top-edge, 0)))
+      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.80),
     #000
-      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 36px)),
+      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px)),
     #000
-      calc(
-        100% - var(--infinity-bottom-chrome, 0px) -
-          var(--infinity-bottom-feather, 36px)
-      ),
-    rgba(0, 0, 0, calc(1 - 0.07 * var(--infinity-bottom-edge, 0)))
-      calc(
-        100% - var(--infinity-bottom-chrome, 0px) -
-          var(--infinity-bottom-feather, 36px) * 0.82
-      ),
-    rgba(0, 0, 0, calc(1 - 0.24 * var(--infinity-bottom-edge, 0)))
-      calc(
-        100% - var(--infinity-bottom-chrome, 0px) -
-          var(--infinity-bottom-feather, 36px) * 0.58
-      ),
-    rgba(0, 0, 0, calc(1 - 0.52 * var(--infinity-bottom-edge, 0)))
-      calc(
-        100% - var(--infinity-bottom-chrome, 0px) -
-          var(--infinity-bottom-feather, 36px) * 0.28
-      ),
-    rgba(0, 0, 0, calc(1 - 0.78 * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px)),
-    rgba(0, 0, 0, calc(1 - 0.94 * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.58),
+      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px)),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.80),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.58),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.36),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.92 - var(--infinity-bottom-feather, 40px) * 0.16),
     rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.24),
+      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.72),
     rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%
   );
   mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, calc(1 - var(--infinity-top-edge, 0))) 0px,
     rgba(0, 0, 0, calc(1 - var(--infinity-top-edge, 0)))
-      calc(var(--infinity-top-chrome, 0px) * 0.24),
-    rgba(0, 0, 0, calc(1 - 0.94 * var(--infinity-top-edge, 0)))
-      calc(var(--infinity-top-chrome, 0px) * 0.58),
-    rgba(0, 0, 0, calc(1 - 0.78 * var(--infinity-top-edge, 0)))
-      var(--infinity-top-chrome, 0px),
-    rgba(0, 0, 0, calc(1 - 0.52 * var(--infinity-top-edge, 0)))
-      calc(
-        var(--infinity-top-chrome, 0px) +
-          var(--infinity-top-feather, 36px) * 0.28
-      ),
-    rgba(0, 0, 0, calc(1 - 0.24 * var(--infinity-top-edge, 0)))
-      calc(
-        var(--infinity-top-chrome, 0px) +
-          var(--infinity-top-feather, 36px) * 0.58
-      ),
-    rgba(0, 0, 0, calc(1 - 0.07 * var(--infinity-top-edge, 0)))
-      calc(
-        var(--infinity-top-chrome, 0px) +
-          var(--infinity-top-feather, 36px) * 0.82
-      ),
+      calc(var(--infinity-top-chrome, 0px) * 0.72),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-top-edge, 0)))
+      calc(var(--infinity-top-chrome, 0px) * 0.92 + var(--infinity-top-feather, 40px) * 0.16),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-top-edge, 0)))
+      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.36),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-top-edge, 0)))
+      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.58),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-top-edge, 0)))
+      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.80),
     #000
-      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 36px)),
+      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px)),
     #000
-      calc(
-        100% - var(--infinity-bottom-chrome, 0px) -
-          var(--infinity-bottom-feather, 36px)
-      ),
-    rgba(0, 0, 0, calc(1 - 0.07 * var(--infinity-bottom-edge, 0)))
-      calc(
-        100% - var(--infinity-bottom-chrome, 0px) -
-          var(--infinity-bottom-feather, 36px) * 0.82
-      ),
-    rgba(0, 0, 0, calc(1 - 0.24 * var(--infinity-bottom-edge, 0)))
-      calc(
-        100% - var(--infinity-bottom-chrome, 0px) -
-          var(--infinity-bottom-feather, 36px) * 0.58
-      ),
-    rgba(0, 0, 0, calc(1 - 0.52 * var(--infinity-bottom-edge, 0)))
-      calc(
-        100% - var(--infinity-bottom-chrome, 0px) -
-          var(--infinity-bottom-feather, 36px) * 0.28
-      ),
-    rgba(0, 0, 0, calc(1 - 0.78 * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px)),
-    rgba(0, 0, 0, calc(1 - 0.94 * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.58),
+      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px)),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.80),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.58),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.36),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.92 - var(--infinity-bottom-feather, 40px) * 0.16),
     rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.24),
+      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.72),
     rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%
   );
 }
@@ -7463,6 +7473,7 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
  * navigation pill height while retaining full 44px touch targets inside. */
 :root {
   --agent-dock-resting-height: 3rem;
+  --agent-dock-inline-padding: 0.25rem;
 }
 
 [data-agent-dock-surface="text"] {
@@ -7516,7 +7527,7 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
 .agent-chat-composer-compact {
   min-height: calc(var(--agent-dock-resting-height, 3rem) - 2px);
   border-radius: 1.5rem;
-  padding: 0.0625rem 0.25rem;
+  padding: 0.0625rem var(--agent-dock-inline-padding, 0.25rem);
 }
 .agent-chat-composer-compact:not(:has(> .agent-chat-composer-actions:first-child)) {
   padding-left: 1rem;
@@ -11716,13 +11727,13 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   padding: 3px 13px;
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 72%,
-    rgba(255, 255, 255, 0.16)
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 82%,
+    transparent
   );
   border: 1px solid rgba(15, 23, 42, 0.065);
-  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.12);
-  -webkit-backdrop-filter: blur(20px) saturate(155%);
-  backdrop-filter: blur(20px) saturate(155%);
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.10);
+  -webkit-backdrop-filter: blur(20px) saturate(125%);
+  backdrop-filter: blur(20px) saturate(125%);
 }
 
 .dark .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
@@ -11810,13 +11821,13 @@ html.native-ios [data-agent-settled-row="true"] {
   pointer-events: auto;
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 72%,
-    rgba(255, 255, 255, 0.16)
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 82%,
+    transparent
   );
   border-color: rgba(15, 23, 42, 0.065);
-  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.12);
-  -webkit-backdrop-filter: blur(20px) saturate(155%);
-  backdrop-filter: blur(20px) saturate(155%);
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.10);
+  -webkit-backdrop-filter: blur(20px) saturate(125%);
+  backdrop-filter: blur(20px) saturate(125%);
 }
 .dark [data-one-chat-split-section="true"] > .agent-chat-header [data-agent-chat-identity-pill],
 .dark [data-one-chat-split-section="true"] > .agent-chat-header .shell-action-surface:not([data-agent-chat-one-profile-trigger]),

@@ -341,3 +341,110 @@ async def test_workspace_connector_toolset_fails_closed_outside_private_pod(monk
     )
     tools = await toolset.get_tools(readonly_context=non_pod_live_ctx)
     assert tools == []
+
+
+@pytest.mark.asyncio
+async def test_calendar_datetime_dict_formatting_everyday_persona_and_complementarity() -> None:
+    import json
+
+    from hushh_mcp.one_adk.chat_adk_app import _NativeVisualComplementarityPlugin
+    from hushh_mcp.one_adk.morphy_a2ui import (
+        build_browser_live_preview_surface,
+        build_calendar_schedule_surface,
+        build_connector_status_surface,
+        build_schedule_proposal_surface,
+    )
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    # 1. Real Google Calendar nested start/end dicts never leak `{'dateTime': ...}`
+    schedule = build_calendar_schedule_surface(
+        events=[
+            {
+                "summary": "Product Design Review",
+                "start": {
+                    "dateTime": "2026-12-12T10:00:00-08:00",
+                    "timeZone": "America/Los_Angeles",
+                },
+                "end": {"dateTime": "2026-12-12T10:30:00-08:00", "timeZone": "America/Los_Angeles"},
+                "status": "confirmed",
+            },
+            {
+                "summary": "Company Offsite",
+                "start": {"date": "2026-12-14"},
+                "end": {"date": "2026-12-15"},
+                "status": "tentative",
+            },
+        ]
+    )
+    schedule_json = json.dumps(schedule, ensure_ascii=False)
+    assert "dateTime" not in schedule_json
+    assert "{'" not in schedule_json
+    assert "Sat, Dec 12 · 10:00 AM - 10:30 AM" in schedule_json
+    assert "Mon, Dec 14 · All day" in schedule_json
+    assert '"Confirmed"' in schedule_json
+    assert '"Tentative"' in schedule_json
+
+    # 2. Calendar proposal enrichment reads nested plan/start dicts cleanly
+    proposal_surfaces = _enriched_tool_a2ui_surfaces(
+        "propose_calendar_event",
+        {
+            "status": "proposal_ready",
+            "plan": {
+                "title": "Founder Sync",
+                "start_at": "2026-12-12T14:00:00-08:00",
+                "end_at": "2026-12-12T14:45:00-08:00",
+                "duration_minutes": 45,
+            },
+        },
+    )
+    assert len(proposal_surfaces) == 1
+    prop_json = json.dumps(proposal_surfaces[0], ensure_ascii=False)
+    assert "dateTime" not in prop_json
+    assert "Sat, Dec 12" in prop_json
+    assert "2:00 PM - 2:45 PM" in prop_json
+    assert "45 min" in prop_json
+
+    # 3. Everyday user persona: zero "sandbox", "private pod", or "MCP" in A2UI surfaces
+    for surface in (
+        build_connector_status_surface(
+            provider="gmail",
+            status="connected",
+            accounts=[{"email": "owner@hussh.si", "status": "connected", "primary": True}],
+        ),
+        build_connector_status_surface(provider="custom", status="connect_required"),
+        build_browser_live_preview_surface(
+            task_id="task_12345678",
+            title="Amazon Search",
+            origin="https://www.amazon.com",
+        ),
+        build_schedule_proposal_surface(
+            title="Morning Brief",
+            cadence_label="Daily",
+            instruction_summary="Check urgent emails",
+        ),
+    ):
+        dumped = json.dumps(surface).lower()
+        assert "sandbox" not in dumped
+        assert "private pod" not in dumped
+        assert "mcp" not in dumped
+
+    # 4. Complementarity plugin stamps `_ui_surface` when deterministic card is projected
+    plugin = _NativeVisualComplementarityPlugin()
+    fake_tool = SimpleNamespace(name="calendar_events")
+    fake_ctx = SimpleNamespace(state={"temp:one_native_visual_chat": True})
+    updated = await plugin.after_tool_callback(
+        tool=fake_tool,
+        tool_args={},
+        tool_context=fake_ctx,
+        result={
+            "status": "ok",
+            "events": [
+                {
+                    "summary": "Standup",
+                    "start": {"dateTime": "2026-12-12T09:00:00-08:00"},
+                }
+            ],
+        },
+    )
+    assert isinstance(updated, dict)
+    assert updated["_ui_surface"]["rendered"] is True

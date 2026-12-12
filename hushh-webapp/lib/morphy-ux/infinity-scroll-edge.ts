@@ -121,6 +121,29 @@ export function resolveInfinityMaskTarget(
     return { target: explicitParentStage, selfStage: false };
   }
 
+  // Prevent double-masking and background hole-punching on nested inner
+  // overflow-y-auto blocks (e.g. code blocks, A2UI cards, or small sub-widgets)
+  // that already live inside a masked route stage or chat transcript viewport,
+  // unless the inner container explicitly opts in as an independent scroll root.
+  const isExplicitInnerRoot =
+    scroller.hasAttribute("data-profile-pane-scroll-root") ||
+    scroller.hasAttribute("data-network-scroll-owner") ||
+    scroller.hasAttribute("data-history-connectors-scroll") ||
+    scroller.hasAttribute("data-infinity-scroll") ||
+    scroller.dataset.testid === "puppy-transcript" ||
+    scroller.closest(
+      '[data-slot="sheet-content"], [data-slot="drawer-content"], [data-slot="dialog-content"], [data-agent-history-drawer]',
+    ) !== null;
+
+  if (
+    !isExplicitInnerRoot &&
+    scroller.closest(
+      `[${INFINITY_SCROLL_STAGE_ATTR}="route"], [data-one-transcript-viewport="true"]`,
+    ) !== null
+  ) {
+    return null;
+  }
+
   return { target: scroller, selfStage: true };
 }
 

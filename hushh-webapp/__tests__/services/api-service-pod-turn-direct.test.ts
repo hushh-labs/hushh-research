@@ -148,12 +148,14 @@ describe("ApiService owner-direct pod path", () => {
       capacitorMocks.isNativePlatform.mockReturnValue(false);
     }
   });
-  it("opens a Shared chat stream for a validated native-only session", async () => {
+  it("opens a direct Private Pod chat stream for a validated native-only session", async () => {
     vi.useRealTimers();
     capacitorMocks.isNativePlatform.mockReturnValue(true);
-    ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(null);
+    ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(PIN);
+    ownerPodMocks.currentPodSession.mockResolvedValue(SESSION);
+    ownerPodMocks.verifyHubSignature.mockResolvedValue(undefined);
     capacitorMocks.request.mockReset().mockResolvedValue({
-      status: 200, data: { hostingMode: "shared", state: "active" }, headers: {},
+      status: 200, data: { endpoint: PIN, dataDoorGrants: {} }, headers: {},
     });
     const remove = vi.fn();
     streamBridge.addListener.mockResolvedValue({ remove });
@@ -162,33 +164,30 @@ describe("ApiService owner-direct pod path", () => {
 
     const response = await ApiService.agentChatRequest("/api/one/agent-chat", {
       method: "POST",
-      headers: { Authorization: "Bearer HCT:synthetic" },
+      headers: { "X-Hushh-Consent": "HCT:synthetic" },
       body: "{}",
     }, true);
 
-    expect(capacitorMocks.request).toHaveBeenCalledWith(expect.objectContaining({
-      url: expect.stringMatching(/\/api\/one\/personal-agent\/status$/),
-      method: "GET",
+    expect(streamBridge.open).toHaveBeenLastCalledWith(expect.objectContaining({
+      path: `${POD_URL}/api/one/pod/agent-chat`, method: "POST",
     }));
-    expect(streamBridge.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      path: "/api/one/agent-chat", method: "POST",
-    }));
-    const streamHeaders = new Headers(streamBridge.open.mock.calls[0][0].headers);
-    expect(streamHeaders.get("Authorization")).toBe("Bearer HCT:synthetic");
+    const streamHeaders = new Headers(streamBridge.open.mock.calls.at(-1)![0].headers);
+    expect(streamHeaders.get("Authorization")).toBe(`Bearer ${SESSION.session}`);
     expect(response.status).toBe(200);
+    const removedBeforeCancel = remove.mock.calls.length;
     await response.body?.cancel();
-    expect(remove).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledTimes(removedBeforeCancel + 1);
   });
 
-  it.each([["shared", false], ["shared", true], ["pod", false], ["pod", true]] as const)(
+  it.each([["agent_chat", false], ["agent_chat", true], ["pod", false], ["pod", true]] as const)(
     "keeps %s Stop authority through final HTTP setup (native=%s)", async (source, native) => {
       vi.stubEnv("NEXT_PUBLIC_BACKEND_URL", "https://dev.example");
       capacitorMocks.isNativePlatform.mockReturnValue(native);
       if (native) vi.spyOn(ApiService, "getPersonalAgentStatusForRouting").mockResolvedValue({
-        hostingMode: "shared", state: "active",
+        hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active",
       });
       vi.useRealTimers();
-      ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(source === "pod" ? PIN : null);
+      ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(PIN);
       ownerPodMocks.currentPodSession.mockResolvedValue(SESSION);
       for (const retired of [true, false]) {
         let current = true;
@@ -196,7 +195,7 @@ describe("ApiService owner-direct pod path", () => {
           isEffectCurrent: () => true };
         mockFetch.mockReset().mockResolvedValue(json({ stopped: true }));
         capacitorMocks.request.mockReset().mockResolvedValue({ status: 200, data: { stopped: true }, headers: {} });
-        const request = source === "shared"
+        const request = source === "agent_chat"
           ? ApiService.agentChatRequest("/api/one/agent-chat/runs/old/stop", options, false, undefined, () => current)
           : ApiService.ownerPodRequest("agent-chat/runs/old/stop", options, false, undefined, undefined, () => current);
         if (retired) {
@@ -216,7 +215,7 @@ describe("ApiService owner-direct pod path", () => {
       idToken: `header.${btoa(JSON.stringify({ sub: "uid-owner" }))}.signature`,
     });
     vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({
-      hostingMode: "shared", state: "active", hushhId: "ha1_owner",
+      hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active", hushhId: "ha1_owner",
     });
     mockFetch.mockReset();
     ownerPodMocks.loadPinnedEndpoint.mockReset();
@@ -356,14 +355,14 @@ describe("ApiService owner-direct pod path", () => {
     ).rejects.toThrow("POD_LIVE_GRANTS_INVALID");
   });
 
-  it("requires explicit Shared authority when no admitted pod is pinned", async () => {
+  it("refuses unpinned or non-private placement without ever falling back to the hub", async () => {
     ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(null);
     vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValueOnce({ hostingMode: "unknown" });
     await expect(ApiService.agentChatRequest("/api/one/agent-chat", {})).rejects.toThrow("AGENT_PRIVATE_RUNTIME_REQUIRED");
     expect(mockFetch).not.toHaveBeenCalled();
-    mockFetch.mockResolvedValue(json({}));
-    await ApiService.agentChatRequest("/api/one/agent-chat", {});
-    expect(mockFetch.mock.calls[0][0]).toBe("/api/one/agent-chat");
+    vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValueOnce({ hostingMode: "unplaced" });
+    await expect(ApiService.agentChatRequest("/api/one/agent-chat", {})).rejects.toThrow("AGENT_PRIVATE_RUNTIME_REQUIRED");
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("dials the pinned pod with the pod session and never touches the hub", async () => {

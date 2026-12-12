@@ -763,6 +763,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Reading recent stock headlines.",
     activity: "Reading stock headlines",
   },
+  get_cached_stock_verdict: {
+    label: "Stock verdict",
+    message: "Checking stock thesis and valuation.",
+    activity: "Checking stock verdict",
+  },
   wallet: {
     label: "Wallet",
     message: "Checking your wallet.",
@@ -2324,7 +2329,12 @@ async function streamAgentChatAttempt(input: {
     initialMessages: input.resumeMcpReview ? [] : [{
       id: input.messageId || crypto.randomUUID(),
       role: "user",
-      content: buildAgentUserMessageContent(input.message, input.attachments),
+      content: buildAgentUserMessageContent(
+        input.message.trim() || (input.attachments?.length ? input.message : input.mediaAttachments?.length
+          ? `Attached ${input.mediaAttachments.length} file(s): ${input.mediaAttachments.map((a) => a.name).join(", ")}`
+          : input.message),
+        input.attachments,
+      ),
     }],
     fetch: (_url, init) => liveness.fetch(init),
   });

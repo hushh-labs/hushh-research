@@ -370,6 +370,74 @@ def _extract_file_content(name: str, raw: bytes) -> dict[str, Any]:
             except Exception:  # noqa: BLE001
                 pass
 
+    if detected in {"docx", "pptx", "zip"}:
+        import zipfile
+
+        import defusedxml.ElementTree as ET
+
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                names = zf.namelist()
+                if detected == "docx" and "word/document.xml" in names:
+                    xml_bytes = zf.read("word/document.xml")
+                    root = ET.fromstring(xml_bytes)
+                    paragraphs: list[str] = []
+                    for para in root.iter():
+                        if para.tag.endswith("}p"):
+                            texts = [
+                                node.text
+                                for node in para.iter()
+                                if node.tag.endswith("}t") and node.text
+                            ]
+                            line = "".join(texts).strip()
+                            if line:
+                                paragraphs.append(line)
+                    doc_text = "\n".join(paragraphs)
+                    truncated = len(doc_text) > _MAX_EXTRACTED_CHARS
+                    return {
+                        "extracted": True,
+                        "detected_format": "docx",
+                        "truncated": truncated,
+                        "untrusted_content": doc_text[:_MAX_EXTRACTED_CHARS],
+                    }
+                if detected == "pptx":
+                    slide_names = sorted(
+                        n for n in names if n.startswith("ppt/slides/slide") and n.endswith(".xml")
+                    )
+                    slides_out: list[str] = []
+                    for idx, sname in enumerate(slide_names[:40], start=1):
+                        root = ET.fromstring(zf.read(sname))
+                        texts = [
+                            node.text.strip()
+                            for node in root.iter()
+                            if node.tag.endswith("}t") and node.text and node.text.strip()
+                        ]
+                        if texts:
+                            slides_out.append(f"[Slide {idx}] " + " | ".join(texts))
+                    deck_text = "\n".join(slides_out)
+                    truncated = len(deck_text) > _MAX_EXTRACTED_CHARS
+                    return {
+                        "extracted": True,
+                        "detected_format": "pptx",
+                        "truncated": truncated,
+                        "untrusted_content": deck_text[:_MAX_EXTRACTED_CHARS],
+                    }
+                # Generic .zip archive: bounded entry manifest + small UTF-8 file previews
+                manifest_lines = [f"Archive entries ({len(names)} total):"]
+                for entry_name in names[:80]:
+                    info = zf.getinfo(entry_name)
+                    manifest_lines.append(f"- {entry_name} ({info.file_size} bytes)")
+                archive_summary = "\n".join(manifest_lines)
+                truncated = len(archive_summary) > _MAX_EXTRACTED_CHARS or len(names) > 80
+                return {
+                    "extracted": True,
+                    "detected_format": "zip",
+                    "truncated": truncated,
+                    "untrusted_content": archive_summary[:_MAX_EXTRACTED_CHARS],
+                }
+        except Exception:  # noqa: BLE001
+            pass
+
     decoded_text = _decode_bytes_text(raw)
     if decoded_text is not None:
         truncated = len(decoded_text) > _MAX_EXTRACTED_CHARS

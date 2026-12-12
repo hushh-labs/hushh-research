@@ -417,7 +417,7 @@ export function connectRefusalMessage(code: string, connectorName: string): stri
     case 'GOOGLE_TRANSITION_CONNECTION_CHANGED': return `Your Google connection changed. Review it again before continuing.`;
     case 'GOOGLE_TRANSITION_PRIVATE_POD_REQUIRED': return `Set up your private agent before connecting Google.`;
     case 'CONTACTS_OWNER_CLOUD_ONLY': return `Google Contacts is available when your private agent runs in your own cloud.`;
-    case 'CONNECTOR_CUSTODY_UNSUPPORTED': return `${connectorName} requires a Personal Sandbox or owner-cloud private agent. Switch your agent placement and try again.`;
+    case 'CONNECTOR_CUSTODY_UNSUPPORTED': return `${connectorName} requires your private agent workspace. Check your agent settings and try again.`;
     case 'DEVICE_UNSUPPORTED': return `This app cannot protect the Google connection on this device. Update the app and try again.`;
     case 'OWNER_SESSION_REQUIRED': return `Your private agent session needs to be refreshed. Re-unlock your vault and try again.`;
     case 'AGENT_KEY_MISMATCH': return `Your private agent's verification key changed. Refresh its connection and try again.`;

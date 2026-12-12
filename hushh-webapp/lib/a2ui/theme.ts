@@ -140,7 +140,7 @@ export function resolveCapabilityLabel(accent: A2uiCapabilityAccent | undefined)
     case "marketplace":
       return "Marketplace";
     case "browser":
-      return "Confidential Browser";
+      return "Private Browser";
     case "neutral":
     default:
       return null;

@@ -38,6 +38,8 @@ import {
 import { copyTextToClipboard } from "@/components/agent/chat-markdown-link";
 import { chatStructuredExperienceItems } from "@/lib/agent/structured-experience-order";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
+import { compactRedundantA2uiProse, humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
+import type { A2uiSurface } from "@/lib/a2ui/surface-store";
 import type { ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { AgentResponseReportButton } from "@/components/agent/agent-response-report";
 import type { AgentResponseReportReason } from "@/lib/services/agent-chat-client";
@@ -280,6 +282,7 @@ type AgentBubbleProps = {
   allowNativeFinanceActions?: boolean;
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
+  onA2uiFollowUpPrompt?: (prompt: string) => void;
   onMailQuickAction?: (prompt: string) => void;
   onRefreshClient?: () => void;
   /** Controlled by Profile > Appearance "Reasoning & tools" toggle (default false in Chat workspace). */
@@ -376,6 +379,7 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onRetryMemorySave) === Boolean(next.onRetryMemorySave) &&
     Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
     Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
+    Boolean(prev.onA2uiFollowUpPrompt) === Boolean(next.onA2uiFollowUpPrompt) &&
     Boolean(prev.onMailQuickAction) === Boolean(next.onMailQuickAction) &&
     Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
     Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true) &&
@@ -425,6 +429,7 @@ export const AgentBubble = memo(function AgentBubble({
   allowNativeFinanceActions,
   allowFinancePreviewStart = false,
   onConfirmFinanceAnalysis,
+  onA2uiFollowUpPrompt,
   onMailQuickAction,
   onRefreshClient,
   showAgentTrace = true,
@@ -473,7 +478,28 @@ export const AgentBubble = memo(function AgentBubble({
     message.text,
     !isUser && isStreaming,
   );
-  const assistantText = isUser ? message.text : animated.displayedText;
+  const rawAssistantText = isUser ? message.text : animated.displayedText;
+  const combinedA2uiSurfaces = !isUser
+    ? (() => {
+        const merged = new Map<string, A2uiSurface>();
+        if (nativeSurfaces?.size) {
+          for (const [sid, surf] of nativeSurfaces.entries()) {
+            merged.set(sid, surf);
+          }
+        }
+        for (const item of structuredExperiences) {
+          if (item.experience.type === "one.a2ui_surface.v1") {
+            merged.set(item.experience.surfaceId, item.experience.surface);
+          }
+        }
+        return merged;
+      })()
+    : undefined;
+  const assistantText = isUser
+    ? rawAssistantText
+    : isStreaming
+      ? humanizeA2uiCopy(rawAssistantText) ?? rawAssistantText
+      : compactRedundantA2uiProse(rawAssistantText, combinedA2uiSurfaces);
   const backgroundOnly = Boolean(backgroundCard) && Boolean(message.ephemeral) &&
     !isUser && !isStreaming && !isError && !shouldRenderStreamPanel &&
     assistantText.trim().length === 0;
@@ -841,7 +867,7 @@ export const AgentBubble = memo(function AgentBubble({
       conversationId,
       messageId: message.id,
       vaultAccess,
-      onFollowUpPrompt: onMailQuickAction,
+      onFollowUpPrompt: onA2uiFollowUpPrompt ?? onMailQuickAction,
       onContinueConnector: connectorContinuation
         ? (provider) => {
             connectorContinuation.continueAfterConnectorSync(
@@ -946,6 +972,7 @@ export const AgentBubble = memo(function AgentBubble({
               allowFinancePreviewStart={allowFinancePreviewStart}
               onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
               onA2uiSurfaceAction={handleA2uiSurfaceAction}
+              onA2uiFollowUpPrompt={onA2uiFollowUpPrompt}
               onMailQuickAction={onMailQuickAction}
               streamEvents={streamEvents}
               sources={message.sources}

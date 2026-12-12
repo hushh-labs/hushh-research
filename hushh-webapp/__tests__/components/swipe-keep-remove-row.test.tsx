@@ -8,12 +8,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
 
-function pointer(element: Element, type: string, id: number, x: number, y: number) {
+function pointer(element: Element, type: string, id: number, x: number, y: number, pointerType = "touch") {
   // jsdom has no PointerEvent: keep the coordinates and add the fields the handler reads.
   const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
   Object.defineProperties(event, {
     pointerId: { value: id },
-    pointerType: { value: "touch" },
+    pointerType: { value: pointerType },
     isPrimary: { value: true },
   });
   fireEvent(element, event);
@@ -119,5 +119,111 @@ describe("SwipeKeepRemoveRow", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Send the pricing sheet" })).toBeEnabled(),
     );
+  });
+});
+
+
+/**
+ * A row with its own buttons and text on it (a Recent update). Its controls keep their taps, its text can still be
+ * selected with a mouse, and a finger or a held mouse button moves it.
+ */
+describe("SwipeKeepRemoveRow as a region", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  function mountRegion() {
+    const onRemove = vi.fn();
+    const onKeep = vi.fn();
+    const onView = vi.fn();
+    render(
+      <ul>
+        <SwipeKeepRemoveRow region label="Google Account access granted" confirmTitle="Remove this update?" onRemove={onRemove} onKeep={onKeep}>
+          <p>Google reports that Hushh was allowed access.</p>
+          <button type="button" onClick={onView}>
+            View email
+          </button>
+        </SwipeKeepRemoveRow>
+      </ul>,
+    );
+    return { onRemove, onKeep, onView, row: screen.getByRole("group", { name: "Google Account access granted" }) };
+  }
+
+  it("is a group, not a button, so its own button can be pressed", () => {
+    const { onView } = mountRegion();
+    fireEvent.click(screen.getByRole("button", { name: "View email" }));
+    expect(onView).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Google Account access granted" })).toBeNull();
+  });
+
+  it("moves with a finger at once: a left swipe removes", () => {
+    const { row, onRemove, onKeep } = mountRegion();
+    pointer(row, "pointerdown", 1, 200, 60);
+    pointer(row, "pointermove", 1, 100, 63);
+    pointer(row, "pointerup", 1, 100, 63);
+    expect(onRemove).toHaveBeenCalledOnce();
+    expect(onKeep).not.toHaveBeenCalled();
+  });
+
+  it("and a right swipe keeps, leaving the row as it was", () => {
+    const { row, onRemove, onKeep } = mountRegion();
+    pointer(row, "pointerdown", 2, 100, 60);
+    pointer(row, "pointermove", 2, 200, 63);
+    pointer(row, "pointerup", 2, 200, 63);
+    expect(onKeep).toHaveBeenCalledOnce();
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(row.style.transform).toBe("translate3d(0px,0,0)");
+  });
+
+  it("does not start a move, or a hold, from a press on the row's own button", () => {
+    const { onRemove } = mountRegion();
+    const button = screen.getByRole("button", { name: "View email" });
+    pointer(button, "pointerdown", 3, 200, 60);
+    pointer(button, "pointermove", 3, 100, 63);
+    pointer(button, "pointerup", 3, 100, 63);
+    act(() => vi.advanceTimersByTime(700));
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("leaves a quick mouse drag to the browser, so text can be selected and copied", () => {
+    const { row, onRemove, onKeep } = mountRegion();
+    pointer(row, "pointerdown", 4, 300, 60, "mouse");
+    pointer(row, "pointermove", 4, 120, 62, "mouse");
+    expect(row.style.transform).toBe("translate3d(0px,0,0)");
+    pointer(row, "pointerup", 4, 120, 62, "mouse");
+    act(() => vi.advanceTimersByTime(700));
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(onKeep).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("picks the row up when the mouse button is held, then moves it like a finger", () => {
+    const { row, onRemove } = mountRegion();
+    pointer(row, "pointerdown", 5, 300, 60, "mouse");
+    act(() => vi.advanceTimersByTime(360));
+    expect(row).toHaveAttribute("data-grab");
+    pointer(row, "pointermove", 5, 200, 62, "mouse");
+    expect(row.style.transform).toBe("translate3d(-100px,0,0)");
+    pointer(row, "pointerup", 5, 200, 62, "mouse");
+    expect(onRemove).toHaveBeenCalledOnce();
+    expect(row).not.toHaveAttribute("data-grab");
+  });
+
+  it("asks before removing when the mouse button is held still, and on Delete; right-click stays the browser's", () => {
+    const { row, onRemove } = mountRegion();
+    pointer(row, "pointerdown", 6, 300, 60, "mouse");
+    act(() => vi.advanceTimersByTime(650));
+    expect(screen.getByRole("alertdialog", { name: "Remove this update?" })).toBeInTheDocument();
+    expect(onRemove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    pointer(row, "pointerup", 6, 300, 60, "mouse");
+    const context = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    fireEvent(row, context);
+    expect(context.defaultPrevented).toBe(false);
+    fireEvent.keyDown(row, { key: "Delete" });
+    expect(screen.getByRole("alertdialog", { name: "Remove this update?" })).toBeInTheDocument();
   });
 });

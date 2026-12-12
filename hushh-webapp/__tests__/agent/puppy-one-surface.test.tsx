@@ -141,9 +141,9 @@ describe("PuppyOneSurface identity", () => {
     expect(screen.queryByRole("button", { name: "Cloud voice" })).not.toBeInTheDocument();
   });
 
-  it.each([true, false])("keeps Shared off the local bridge and relay (localhost=%s)", async (localHost) => {
+  it.each([true, false])("keeps unplaced accounts off the local bridge and relay (localhost=%s)", async (localHost) => {
     mocks.localHost = localHost;
-    mocks.hosting.mockResolvedValue({ hostingMode: "shared" });
+    mocks.hosting.mockResolvedValue({ hostingMode: "unplaced" });
     let native: ReturnType<typeof useNativeDockPorts> = null;
     function DockObserver() {
       const ports = useNativeDockPorts();
@@ -153,7 +153,7 @@ describe("PuppyOneSurface identity", () => {
     render(<AgentDockProvider><DockObserver /><PuppyOneSurface sharedDock />
       <AgentDockVoiceBoundary><RetainedAgentBar><AgentBarSurface><button>Cloud voice</button></AgentBarSurface></RetainedAgentBar></AgentDockVoiceBoundary>
     </AgentDockProvider>);
-    expect(await screen.findByText("Puppy needs an eligible private pod.")).toBeInTheDocument();
+    expect(await screen.findByText("Set up a private pod to connect Puppy.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Hosting" })).toHaveAttribute("href", "/one/profile/hosting");
     expect(screen.queryByTestId("private-puppy-panel")).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Message Puppy One" })).toBeDisabled();
@@ -170,7 +170,7 @@ describe("PuppyOneSurface identity", () => {
     expect(
       await screen.findByText("Puppy is unavailable on this private pod."),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Set up your own cloud to connect Puppy.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Set up a private pod to connect Puppy.")).not.toBeInTheDocument();
   });
 
   it("rejects a previous owner's delayed placement response", async () => {
@@ -181,9 +181,9 @@ describe("PuppyOneSurface identity", () => {
     mocks.owner = "next-owner";
     mocks.firebaseUid = "next-owner";
     publishValidatedAuthSessionPrincipal({ firebaseUid: mocks.firebaseUid, ownerId: mocks.owner, accountGeneration: mocks.owner === mocks.firebaseUid ? 0 : 1 });
-    mocks.hosting.mockResolvedValue({ hostingMode: "shared" });
+    mocks.hosting.mockResolvedValue({ hostingMode: "unplaced" });
     view.rerender(<PuppyOneSurface />);
-    await screen.findByText("Puppy needs an eligible private pod.");
+    await screen.findByText("Set up a private pod to connect Puppy.");
     await act(async () => { resolve({ hostingMode: "byoc", hushhId: "old-pod" }); });
     expect(screen.queryByTestId("private-puppy-panel")).not.toBeInTheDocument();
   });
@@ -195,9 +195,9 @@ describe("PuppyOneSurface identity", () => {
     const view = render(<PuppyOneSurface />);
     publishValidatedAuthSessionOwner(null);
     publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 0 });
-    mocks.hosting.mockResolvedValue({ hostingMode: "shared" });
+    mocks.hosting.mockResolvedValue({ hostingMode: "unplaced" });
     view.rerender(<PuppyOneSurface />);
-    await screen.findByText("Puppy needs an eligible private pod.");
+    await screen.findByText("Set up a private pod to connect Puppy.");
     await act(async () => { settle({ hostingMode: "byoc", hushhId: "old-pod" }); });
     expect(screen.queryByTestId("private-puppy-panel")).not.toBeInTheDocument();
   });
@@ -271,8 +271,8 @@ describe("PuppyOneSurface when it is not the surface on screen", () => {
     expect(mocks.fetchPuppyResources).not.toHaveBeenCalled();
   });
 
-  it("opens the private chat for an eligible Confidential Sandbox", async () => {
-    mocks.localHost = false;
+  it.each([true, false])("opens the private chat for an eligible Confidential Sandbox (localhost=%s)", async (localHost) => {
+    mocks.localHost = localHost;
     mocks.hosting.mockResolvedValueOnce({ hostingMode: "hussh_pods", deploymentTarget: "ace",
       state: "active", hushhId: "ha1_owner", puppySandboxRelayEnabled: true });
     render(<PuppyOneSurface />);

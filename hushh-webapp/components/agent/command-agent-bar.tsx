@@ -302,7 +302,7 @@ export function CommandAgentBar({
           >
             <span
               aria-hidden="true"
-              className="pointer-events-none flex size-[42px] items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]"
+              className="pointer-events-none flex size-9 items-center justify-center rounded-full bg-[color:var(--app-accent)] text-[color:var(--app-accent-fg)] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_3px_10px_-3px_color-mix(in_srgb,var(--app-accent)_44%,transparent)]"
             >
               <Send className="h-4 w-4" />
             </span>

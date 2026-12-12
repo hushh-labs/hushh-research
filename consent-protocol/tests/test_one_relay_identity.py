@@ -11,15 +11,15 @@ from api.utils import firebase_auth
 
 @pytest.fixture
 def shared_compatibility(monkeypatch, active_account_lifecycle):
-    """Explicit legacy Shared helper contract; never an owner-cloud admission."""
+    """Pod-process helper contract for unit-testing ADK live relay mechanics."""
     from unittest.mock import AsyncMock
 
     from hushh_mcp.services import owner_placement_guard as guard
     from hushh_mcp.services import personal_agent_hosting as hosting
 
-    monkeypatch.setattr(guard, "pod_mode", lambda: False)
-    monkeypatch.setattr(hosting, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
-    monkeypatch.setattr(guard, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr(guard, "pod_mode", lambda: True)
+    monkeypatch.setattr(hosting, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods"))
+    monkeypatch.setattr(guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods"))
 
 
 async def test_absent_credential_preserves_explicit_anonymous_access(monkeypatch):

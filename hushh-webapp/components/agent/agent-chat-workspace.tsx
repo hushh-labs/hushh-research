@@ -25,6 +25,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   useTransition,
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
@@ -94,6 +95,11 @@ import {
 } from "@/components/agent/agent-attachment-composer";
 import { type AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 import { useChatAttachments } from "@/lib/agent/use-chat-attachments";
+import {
+  readChatStatementImport,
+  startChatStatementImport,
+  subscribeChatStatementImport,
+} from "@/lib/kai/import/chat-statement-import";
 import {
   consumeRefreshComposerDraft,
   useWebReleaseUpdate,
@@ -744,6 +750,10 @@ export {
 
 const SOURCE_MAIL_REF_PATTERN = /^rs1\.[A-Za-z0-9_-]{32,2048}$/;
 const LocationChatActionPanel = dynamic(() => import("@/components/agent/location-chat-action-panel").then((module) => module.LocationChatActionPanel));
+const ComposerPortfolioUploadCard = dynamic(() =>
+  import("@/components/agent/finance-portfolio-upload-card").then((module) => module.FinancePortfolioUploadCard),
+);
+const COMPOSER_PORTFOLIO_IMPORT_OFFER_ID = "composer-direct-statement-import";
 
 export function getGmailReplyDraftPayload(
   event: AgentChatToolEvent | null,
@@ -2790,6 +2800,36 @@ export function AgentChatWorkspace({
     clearAttachments: clearMediaAttachments,
     restoreReadyAttachments: restoreMediaAttachments,
   } = useChatAttachments(conversationId);
+  const directStatementImport = useSyncExternalStore(
+    subscribeChatStatementImport,
+    readChatStatementImport,
+    () => null,
+  );
+  const [composerImportDismissed, setComposerImportDismissed] = useState(false);
+  const handleImportAttachedPortfolio = useCallback(
+    (localId: string, file: File) => {
+      if (!applicationOwnerId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
+        setVaultDialogOpen(true);
+        return;
+      }
+      setComposerImportDismissed(false);
+      handleRemoveMediaAttachment(localId);
+      void startChatStatementImport({
+        offerId: COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
+        userId: applicationOwnerId,
+        file,
+        vaultKey,
+        vaultOwnerToken,
+      });
+    },
+    [applicationOwnerId, handleRemoveMediaAttachment, isVaultUnlocked, vaultKey, vaultOwnerToken],
+  );
+  const showComposerImportCard = Boolean(
+    !composerImportDismissed &&
+      applicationOwnerId &&
+      directStatementImport?.userId === applicationOwnerId &&
+      directStatementImport.offerId === COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
+  );
   const canSend =
     !recoveryInspectionPending &&
     !isVoiceConnecting &&
@@ -3662,7 +3702,6 @@ export function AgentChatWorkspace({
     setComposerExpanded(false);
     setIsLoadingHistory(false);
     setWalletWidgets([]);
-    setBrowserTaskAnchors({});
     setPendingAppAction(null);
     setAppActionBusy(false);
     setPendingSpecialistDirective(null);
@@ -5817,7 +5856,6 @@ export function AgentChatWorkspace({
       setEmailDraftAnchorMessageId(null);
       setEmailDeliveryHistory([]);
       setWalletWidgets([]);
-      setBrowserTaskAnchors({});
       setPendingSpecialistDirective(null);
       setSpecialistBusy(false);
     },
@@ -8290,7 +8328,13 @@ export function AgentChatWorkspace({
             patchTurnSessionState({ nativeVisual: {
               assistantMessageId, surfaces: output.surfaces, complete: output.status === "complete",
             } });
-            updateMessage(assistantMessageId, (message) => ({ ...message, text: outputText }));
+            updateMessage(assistantMessageId, (message) => ({
+              ...message,
+              text: outputText,
+              ...(output.surfaces.size > 0
+                ? { nativeSurfaces: new Map(output.surfaces) }
+                : {}),
+            }));
           },
           onContextUsage: (usage) => {
             void chatMemory.recordUsage({ requestId: usage.modelCallId, inputTokens: usage.inputTokens }).catch(() => undefined);
@@ -10880,7 +10924,17 @@ export function AgentChatWorkspace({
     return true;
   };
   const handleComposerPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
-    if (captureComposerPaste(event.clipboardData.getData("text"), event.currentTarget.selectionStart, event.currentTarget.selectionEnd)) event.preventDefault();
+      const pastedFiles = Array.from(event.clipboardData?.files ?? []);
+      if (pastedFiles.length > 0) {
+        event.preventDefault();
+        if (!isVaultUnlocked) {
+          setVaultDialogOpen(true);
+          return;
+        }
+        handleSelectLocalFiles(pastedFiles, "device");
+        return;
+      }
+      if (captureComposerPaste(event.clipboardData.getData("text"), event.currentTarget.selectionStart, event.currentTarget.selectionEnd)) event.preventDefault();
   };
 
   const editLongPromptAttachment = (text: string) => {
@@ -13978,7 +14032,11 @@ export function AgentChatWorkspace({
                       conversationId={conversationId}
                       vaultKey={vaultKey}
                       vaultOwnerToken={vaultOwnerToken}
-                      nativeSurfaces={liveNativeVisual?.assistantMessageId === message.id ? liveNativeVisual.surfaces : undefined}
+                      nativeSurfaces={
+                        liveNativeVisual?.assistantMessageId === message.id
+                          ? liveNativeVisual.surfaces
+                          : message.nativeSurfaces
+                      }
                       allowNativeFinanceActions={liveNativeVisual?.assistantMessageId === message.id &&
                         liveNativeVisual.complete && message.id === latestTranscriptMessageId}
                       allowFinancePreviewStart={message.id === latestTranscriptMessageId}
@@ -14095,6 +14153,16 @@ export function AgentChatWorkspace({
                       onDownloadDriveNotes={hasChatAccess && compiledDriveMarkdownRef.current.has(message.id)
                         ? () => void downloadCompiledDriveNotes(message.id)
                         : undefined}
+                      onA2uiFollowUpPrompt={
+                        hasChatAccess &&
+                        message.id === latestVisibleMessage?.id &&
+                        !responseActionBusy &&
+                        !recoveryInspectionPending &&
+                        !isVoiceConnecting &&
+                        !voiceActive
+                          ? submitSuggestedPrompt
+                          : undefined
+                      }
                       onMailQuickAction={
                         responseControls === "mail" &&
                         message.id === latestVisibleMessage?.id &&
@@ -15617,12 +15685,44 @@ export function AgentChatWorkspace({
                     />
                   </div>
                 ) : null}
+                {showComposerImportCard ? (
+                  <div className="mb-2 space-y-1">
+                    <ComposerPortfolioUploadCard
+                      offerId={COMPOSER_PORTFOLIO_IMPORT_OFFER_ID}
+                      allowUpload
+                      onFollowUpPrompt={
+                        hasChatAccess && !responseActionBusy && !isVoiceConnecting && !voiceActive
+                          ? (prompt) => {
+                              setComposerImportDismissed(true);
+                              submitSuggestedPrompt(prompt);
+                            }
+                          : undefined
+                      }
+                    />
+                    {directStatementImport?.phase === "saved" || directStatementImport?.phase === "failed" ? (
+                      <div className="flex justify-end px-1">
+                        <button
+                          type="button"
+                          onClick={() => setComposerImportDismissed(true)}
+                          className="text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 {!nativeDockPorts?.owned ? (
                   <AgentAttachmentDraftTray
                     attachments={pendingMediaAttachments}
                     onRemove={handleRemoveMediaAttachment}
                     onRetry={handleRetryMediaAttachment}
                     onPromote={(localId) => void handlePromoteMediaAttachment(localId)}
+                    onImportPortfolioFile={
+                      applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
+                        ? handleImportAttachedPortfolio
+                        : undefined
+                    }
                   />
                 ) : null}
                 {longPromptAttachment ? (
