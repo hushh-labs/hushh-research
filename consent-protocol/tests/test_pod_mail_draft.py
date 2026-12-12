@@ -22,6 +22,7 @@ NOW = datetime(2026, 12, 3, 17, 30, tzinfo=timezone.utc)
 @pytest.fixture(autouse=True)
 def _fresh_caches():
     drafting.forget_voices()
+    drafting.forget_drafts()
     drafting.forget_identities()
     yield
 
@@ -535,6 +536,7 @@ def test_an_answer_that_is_not_a_reply_is_refused_rather_than_shown():
 
 def test_a_senders_voice_is_remembered_for_a_while_and_only_when_something_was_learned():
     drafting.forget_voices()
+    drafting.forget_drafts()
     voice = {
         "sender": {"address": OWNER, "name": "Jhumma Kumari"},
         "owner_recent_sent_closings": ["Cheers,\nJhumma"],
@@ -552,6 +554,7 @@ def test_a_senders_voice_is_remembered_for_a_while_and_only_when_something_was_l
     )
     assert drafting.remembered_voice(OWNER, "slot-3", now=2.0) is None
     drafting.forget_voices()
+    drafting.forget_drafts()
 
 
 # -- sending now: the approved recipients and the sent email's sealed pointer ---------------------
@@ -829,6 +832,8 @@ async def test_the_owners_account_name_signs_the_draft_and_no_sent_mail_is_read_
     from hushh_mcp.services import gmail_reply_source_service as replies
 
     drafting.forget_voices()
+
+    drafting.forget_drafts()
     rows = [message("Sharu <sharu@example.test>", "11-13", "Please approve the print proof.")]
     reader = SimpleNamespace(
         account="c",
@@ -883,6 +888,8 @@ async def test_a_signer_that_is_not_a_name_is_ignored_rather_than_signed(monkeyp
     from hushh_mcp.services import gmail_reply_source_service as replies
 
     drafting.forget_voices()
+
+    drafting.forget_drafts()
     rows = [message("Sharu <sharu@example.test>", "11-13", "Please approve the print proof.")]
     reader = SimpleNamespace(
         account="c",
