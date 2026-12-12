@@ -8,7 +8,7 @@ import time
 from uuid import uuid4
 
 from hushh_mcp.services.pod_binding_service import PodBindingError, PodBindingService
-from hushh_mcp.services.puppy_placement import PUPPY_PLACEMENT_SQL, puppy_placement_bind
+from hushh_mcp.services.puppy_placement import puppy_placement_bind
 
 ACTIVATION_SECONDS = 120
 
@@ -69,9 +69,16 @@ async def request_activation(user_id: str, device_id: str) -> dict:
             backend_metadata, '{puppyActivation}',
             coalesce(backend_metadata->'puppyActivation','{}'::jsonb) || CAST(:hint AS jsonb), true)
         WHERE user_id=:owner AND hushh_id=:hushh_id AND status='provisioned'
-          AND """
-        + PUPPY_PLACEMENT_SQL
-        + """ AND pod_key_id=:pod_key
+          AND NOT (backend_metadata ? 'erasure')
+          AND EXISTS (SELECT 1 FROM trusted_devices d
+              WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
+              AND d.status = 'active' AND d.platform = 'macos')
+          AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
+            OR (deployment_target = 'ace' AND backend = 'ace'
+                AND backend_metadata->>'tenancy' = 'hussh-hosted'
+                AND backend_metadata->'hostedAceAdmission' = CAST(:sandbox AS jsonb)
+                AND backend_metadata->>'url' = (CAST(:sandbox AS jsonb)->>'url')))
+          AND pod_key_id=:pod_key
           AND backend_metadata->>'ingress'='direct'
           AND backend_metadata->>'serviceUid'=:service
           AND backend_metadata->'puppyAccess'->:device_id=CAST(:choice AS jsonb)

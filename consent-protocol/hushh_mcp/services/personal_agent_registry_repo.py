@@ -30,7 +30,7 @@ from hushh_mcp.services.compute_backend import (
 )
 from hushh_mcp.services.placement_observation import read_placement_row
 from hushh_mcp.services.provision_attempt import ProvisionReconciliationRequired
-from hushh_mcp.services.puppy_placement import PUPPY_PLACEMENT_SQL, puppy_placement_bind
+from hushh_mcp.services.puppy_placement import puppy_placement_bind
 
 from . import upgrade_host_binding as _binding
 from .personal_agent_registry_hosted_files import HostedFilesRegistryMixin
@@ -1381,9 +1381,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                   AND backend_metadata->'directReadiness' = CAST(:readiness AS jsonb)
                   AND backend_metadata->'puppyAccess'->:device_id IS NOT DISTINCT FROM CAST(:previous AS jsonb)
               ))
-              AND """
-            + PUPPY_PLACEMENT_SQL
-            + """
+              AND NOT (backend_metadata ? 'erasure')
+              AND EXISTS (SELECT 1 FROM trusted_devices d
+                  WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
+                  AND d.status = 'active' AND d.platform = 'macos')
+              AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
+                OR (deployment_target = 'ace' AND backend = 'ace'
+                    AND backend_metadata->>'tenancy' = 'hussh-hosted'
+                    AND backend_metadata->'hostedAceAdmission' = CAST(:sandbox AS jsonb)
+                    AND backend_metadata->>'url' = (CAST(:sandbox AS jsonb)->>'url')))
             RETURNING coalesce((backend_metadata->'bindings'->:device_id->>'version')::int, 0)
                 AS binding_version
             """,
@@ -1436,9 +1442,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                 )
               END
             WHERE user_id = :user_id AND hushh_id = :hushh_id
-              AND status = 'provisioned' AND """
-            + PUPPY_PLACEMENT_SQL
-            + """
+              AND status = 'provisioned' AND NOT (backend_metadata ? 'erasure')
+              AND EXISTS (SELECT 1 FROM trusted_devices d
+                  WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
+                  AND d.status = 'active' AND d.platform = 'macos')
+              AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
+                OR (deployment_target = 'ace' AND backend = 'ace'
+                    AND backend_metadata->>'tenancy' = 'hussh-hosted'
+                    AND backend_metadata->'hostedAceAdmission' = CAST(:sandbox AS jsonb)
+                    AND backend_metadata->>'url' = (CAST(:sandbox AS jsonb)->>'url')))
               AND pod_key_id = :pod_key_id
               AND backend_metadata->>'serviceUid' = :service_uid
               AND backend_metadata->>'ingress' = 'direct'
@@ -1498,9 +1510,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                 true
             )
             WHERE user_id = :user_id AND hushh_id = :hushh_id
-              AND status = 'provisioned' AND """
-            + PUPPY_PLACEMENT_SQL
-            + """
+              AND status = 'provisioned' AND NOT (backend_metadata ? 'erasure')
+              AND EXISTS (SELECT 1 FROM trusted_devices d
+                  WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
+                  AND d.status = 'active' AND d.platform = 'macos')
+              AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
+                OR (deployment_target = 'ace' AND backend = 'ace'
+                    AND backend_metadata->>'tenancy' = 'hussh-hosted'
+                    AND backend_metadata->'hostedAceAdmission' = CAST(:sandbox AS jsonb)
+                    AND backend_metadata->>'url' = (CAST(:sandbox AS jsonb)->>'url')))
               AND pod_key_id = :pod_key_id
               AND backend_metadata->>'serviceUid' = :service_uid
               AND backend_metadata->>'ingress' = 'direct'

@@ -74,20 +74,6 @@ def puppy_placement_matches(row: Mapping, choice: Mapping) -> bool:
     return is_owner_cloud_target(row.get("deployment_target"))
 
 
-# Recheck the authorized placement at each write, including device polling races.
-PUPPY_PLACEMENT_SQL = """
-    NOT (backend_metadata ? 'erasure')
-    AND EXISTS (SELECT 1 FROM trusted_devices d
-        WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
-        AND d.status = 'active' AND d.platform = 'macos')
-    AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
-      OR (deployment_target = 'ace' AND backend = 'ace'
-          AND backend_metadata->>'tenancy' = 'hussh-hosted'
-          AND backend_metadata->'hostedAceAdmission' = CAST(:sandbox AS jsonb)
-          AND backend_metadata->>'url' = (CAST(:sandbox AS jsonb)->>'url')))
-"""
-
-
 def puppy_placement_bind(choice: Mapping) -> dict:
     admission = choice.get("sandboxAdmission")
     return {**owner_cloud_bind(), "sandbox": json.dumps(admission) if admission else None}
