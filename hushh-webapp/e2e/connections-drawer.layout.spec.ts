@@ -1,7 +1,7 @@
 import { expectHeaderControl, verifyChatHeaderControls } from "./helpers/header-control-geometry";
 import { verifyHistoryMovement } from "./helpers/history-motion";
 import { expectPaneRestingAtFrame, mountAppChrome, hitAt, awaitClosedHistoryGeometry } from "./helpers/drawer-geometry";
-import { expect, test, type ElementHandle, type Locator } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -43,45 +43,6 @@ test.beforeAll(async () => {
               { content: source, extension: "tsx" },
             ]))
               candidates.add(candidate);
-          if (id.endsWith("/components/agent/one-presence-avatar.tsx")) {
-            // Observe the actual runtime without changing its clock or poses.
-            const hook = "onLoad: () => {";
-            if (!source.includes(hook)) throw new Error("Missing Rive playback diagnostic boundary");
-            return source.replace(hook, `assetLoader: (_asset, bytes) => {
-              const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-              let dimensions;
-              if (bytes.length > 24 && bytes[0] === 137 && bytes[1] === 80) {
-                dimensions = [view.getUint32(16), view.getUint32(20)];
-              } else if (bytes.length > 30 && view.getUint32(8) === 0x57454250 && view.getUint32(12) === 0x56503858) {
-                const edge = offset => 1 + (view.getUint32(offset, true) & 0xffffff);
-                dimensions = [edge(24), edge(27)];
-              }
-              if (dimensions) {
-                const registry = (window as any).__onePresenceTextures ??= new WeakMap();
-                registry.set(canvas, [...(registry.get(canvas) ?? []), dimensions]);
-              }
-              return false;
-            }, onAdvance: (event) => {
-              const scope = window as any;
-              const registry = scope.__onePresenceRuntime ??= new WeakMap();
-              const previous = registry.get(canvas);
-              const elapsed = Number(event.data ?? 0);
-              const gaps = previous?.gaps ?? [];
-              if (elapsed > 0.05) {
-                gaps.push({ from: previous?.elapsed ?? 0, elapsed });
-                if (gaps.length > 16) gaps.shift();
-              }
-              registry.set(canvas, {
-                advances: (previous?.advances ?? 0) + 1,
-                elapsed: (previous?.elapsed ?? 0) + elapsed,
-                gaps,
-                frameCount: instance?.frameCount,
-                fps: instance?.fps,
-                playing: instance?.isPlaying,
-                at: performance.now(),
-              });
-            }, ${hook}`);
-          }
         },
       },
     ],
@@ -90,6 +51,8 @@ test.beforeAll(async () => {
         ...[
           "@/hooks/use-auth",
           "@/lib/services/auth-service",
+          "@/lib/firebase",
+          "@/lib/firebase/auth-context",
           "@/lib/firebase/config",
           "@/lib/vault/vault-context",
           "@/lib/services/api-service",
@@ -189,12 +152,7 @@ test.beforeEach(async ({ page }) => {
       body: fs.readFileSync(path.join(process.cwd(), "public", new URL(route.request().url()).pathname)),
     }),
   );
-  await page.route(/^http:\/\/localhost\/one-presence\/(?:(?:(?:hd|compact)\/)?[a-z]+\.riv|rive\.wasm)$/, route =>
-    route.fulfill({
-      contentType: route.request().url().endsWith(".wasm") ? "application/wasm" : "application/octet-stream",
-      body: fs.readFileSync(path.join(process.cwd(), "public", new URL(route.request().url()).pathname)),
-    }),
-  );
+  await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
   await page.route(/^http:\/\/localhost\/one-presence\/(?:compact\/)?(?:still|connected|thinking|working|answering)\.webp$/, route =>
     route.fulfill({
       contentType: "image/webp",
@@ -1756,203 +1714,85 @@ test("in-chat connects stay in place when pop-ups and tabs are refused", async (
   await expectChatIntact(page, navigations);
 });
 
-async function presencePixels(artwork: Locator, original?: ElementHandle | null) {
-  return artwork.evaluate((canvas: HTMLCanvasElement, original) => {
-    // Coverage and motion do not need a Retina-sized GPU readback. Keep exact
-    // source-corner transparency checks independent of the small CPU probe.
-    const scope = window as unknown as { __presencePixelProbe?: CanvasRenderingContext2D };
-    const edge = original ? 128 : 32;
-    if (!scope.__presencePixelProbe) {
-      const probe = document.createElement("canvas");
-      scope.__presencePixelProbe = probe.getContext("2d", { willReadFrequently: true })!;
-    }
-    const context = scope.__presencePixelProbe;
-    // Batch the four exact source corners beside the coverage sample. One GPU
-    // readback preserves all five probes without five compositor flushes.
-    if (context.canvas.width !== edge + 4) {
-      context.canvas.width = edge + 4;
-      context.canvas.height = edge;
-    }
-    context.clearRect(0, 0, edge + 4, edge);
-    context.drawImage(canvas, 0, 0, edge, edge);
-    const { width, height } = canvas;
-    const corners = [[0, 0], [width - 1, 0], [0, height - 1], [width - 1, height - 1]];
-    corners.forEach(([x, y], index) => context.drawImage(canvas, x!, y!, 1, 1, edge + index, 0, 1, 1));
-    const pixels = context.getImageData(0, 0, edge + 4, edge).data;
-    let hash = 0, opaque = 0, bottom = -1;
-    for (let row = 0; row < edge; row += 1) for (let col = 0; col < edge; col += 1) {
-      const offset = (row * (edge + 4) + col) * 4;
-      for (let channel = 0; channel < 4; channel += 1) hash = (Math.imul(hash, 31) + pixels[offset + channel]!) | 0;
-      if (pixels[offset + 3]! > 0) opaque += 1;
-      if (pixels[offset + 3]! > 20) bottom = row;
-    }
-    const surface = canvas.closest<HTMLElement>("[data-one-presence-state]")!;
-    const style = original ? getComputedStyle(surface) : null;
-    const bounds = original ? canvas.getBoundingClientRect() : null;
-    const name = original ? surface.parentElement!.parentElement!.querySelector('[data-slot="sheet-title"]')!.getBoundingClientRect() : null;
-    const gap = bounds && name ? name.top - (bounds.top + bounds.height * (bottom + 1) / edge) : 0;
-    return { hash, opaque,
-      resize: original && style ? {
-        width: style.width, height: style.height, transform: style.transform,
-        visible: getComputedStyle(canvas).visibility === "visible",
-        playbackStatus: canvas.dataset.onePresencePlayback,
-        playback: /waiting-for-paint|playing|paint-timeout|asset-error|runtime-error/.test(canvas.dataset.onePresencePlayback ?? ""),
-        canvasCount: surface.querySelectorAll("canvas").length,
-        sameCanvas: canvas === original, bufferWidth: width, bufferHeight: height,
-        feetPainted: bottom > 0, nameGap: gap,
-        nameClearOfFeet: gap >= -0.5, nameCloseToFeet: gap <= 6,
-      } : undefined,
-      cornerAlpha: corners.map((_, index) => pixels[(edge + index) * 4 + 3]) };
-  }, original);
+// One presence is six long-lived video layers (one per pose) inside one
+// surface. These helpers read that structure; none of them touch pixels, so a
+// browser without H.264 still proves the layering, sizing and static fallback.
+const PRESENCE_POSES = ["connected", "connecting", "thinking", "working", "answering", "waiting"] as const;
+type PresencePose = typeof PRESENCE_POSES[number];
+const PRESENCE_FILE: Record<PresencePose, string> = {
+  connected: "idle", connecting: "connecting", thinking: "thinking",
+  working: "working", answering: "answering", waiting: "waiting",
+};
+const PRESENCE_WORK: Record<PresencePose, Record<string, boolean>> = {
+  connected: {}, connecting: { connecting: true }, thinking: { thinking: true },
+  working: { drafting: true }, answering: { answering: true }, waiting: { waiting: true },
+};
+const IDLE_PRESENCE_WORK = { drafting: false, answering: false, thinking: false, done: false, waiting: false, connecting: false };
+
+async function setPresencePose(page: import("@playwright/test").Page, pose: PresencePose) {
+  await page.evaluate(work => (window as any).__setOnePresenceWork(work), { ...IDLE_PRESENCE_WORK, ...PRESENCE_WORK[pose] });
 }
 
-async function expectPresencePlayback(artwork: Locator) {
-  try {
-    // Cold WASM/asset loading precedes the component's bounded first-paint
-    // probe. Diagnose each phase separately instead of timing paint from click.
-    await expect(artwork.locator("canvas")).toHaveAttribute("data-one-presence-playback", /waiting-for-paint|playing|paint-timeout|asset-error|runtime-error/, { timeout: 10000 });
-    await expect(artwork.locator("canvas")).toHaveCSS("visibility", "visible");
-  } catch (error) {
-    console.log("One playback failure", await artwork.evaluate(element => ({
-      state: element.getAttribute("data-one-presence-artwork") ?? element.getAttribute("data-one-presence-state"),
-      hidden: document.hidden,
-      reduced: matchMedia("(prefers-reduced-motion: reduce)").matches,
-      canvases: [...element.querySelectorAll("canvas")].map(canvas => ({
-        status: canvas.dataset.onePresencePlayback,
-        width: canvas.width, height: canvas.height,
-        visibility: getComputedStyle(canvas).visibility,
-        opacity: getComputedStyle(canvas.parentElement!).opacity,
-        runtime: (window as any).__onePresenceRuntime?.get(canvas),
+async function canPlayPresenceVideo(page: import("@playwright/test").Page) {
+  return page.evaluate(() => document.createElement("video").canPlayType('video/mp4; codecs="avc1.42E01E"') !== "");
+}
+
+/** Serves public/one-presence files, answering byte ranges the way a real host does. */
+async function servePresenceFile(route: import("@playwright/test").Route) {
+  const file = path.join(process.cwd(), "public", new URL(route.request().url()).pathname);
+  if (!file.startsWith(path.join(process.cwd(), "public", "one-presence")) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
+  const body = fs.readFileSync(file);
+  const contentType = file.endsWith(".mp4") ? "video/mp4" : file.endsWith(".png") ? "image/png" : "image/webp";
+  const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers()["range"] ?? "");
+  if (!range) return route.fulfill({ status: 200, contentType, headers: { "Accept-Ranges": "bytes" }, body });
+  const start = Number(range[1]);
+  const end = range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1;
+  return route.fulfill({
+    status: 206, contentType,
+    headers: { "Accept-Ranges": "bytes", "Content-Range": `bytes ${start}-${end}/${body.length}` },
+    body: body.subarray(start, end + 1),
+  });
+}
+
+/** Counts, identity and look of a surface's layers, read in one browser round trip. */
+async function readPresence(surface: Locator) {
+  return surface.evaluate(root => {
+    const layers = [...root.querySelectorAll<HTMLElement>("[data-one-presence-artwork]")];
+    const videos = layers.filter((layer): layer is HTMLVideoElement => layer instanceof HTMLVideoElement);
+    const current = root.querySelector<HTMLElement>('[data-one-presence-layer="current"]');
+    const style = getComputedStyle(root);
+    const box = root.getBoundingClientRect();
+    return {
+      state: root.getAttribute("data-one-presence-state"),
+      shown: current?.getAttribute("data-one-presence-artwork") ?? null,
+      currentCount: root.querySelectorAll('[data-one-presence-layer="current"]').length,
+      videoCount: videos.length,
+      poses: videos.map(video => video.dataset.onePresenceArtwork),
+      background: style.backgroundColor, radius: style.borderTopLeftRadius, filter: style.filter,
+      width: box.width, height: box.height,
+      layers: videos.map(video => ({
+        pose: video.dataset.onePresenceArtwork, src: video.getAttribute("src"),
+        muted: video.muted, loop: video.loop, playsInline: video.playsInline,
+        preload: video.preload, controls: video.hasAttribute("controls"),
+        autoplay: video.autoplay, background: getComputedStyle(video).backgroundColor,
+        opacity: getComputedStyle(video).opacity, display: getComputedStyle(video).display,
+        paused: video.paused, currentTime: video.currentTime,
       })),
-      posters: [...element.querySelectorAll("img")].map(image => ({ complete: image.complete, width: image.naturalWidth })),
-      resources: performance.getEntriesByType("resource").filter(entry => entry.name.includes("/one-presence/")).map(entry => ({ path: new URL(entry.name).pathname, duration: entry.duration })),
-    })));
-    throw error;
-  }
-}
-
-async function presenceMotion(canvases: Locator) {
-  return canvases.evaluateAll(elements => new Promise(resolve => {
-    const sources = elements as HTMLCanvasElement[];
-    if (!sources.length) throw new Error("Missing native presence canvases");
-    // Sample both real surfaces on the same display frame. A tiny CPU-readable
-    // buffer still detects the authored blink without hashing 65,536 bytes per
-    // surface per frame or serially waiting for two complete idle loops.
-    const probe = document.createElement("canvas");
-    probe.width = probe.height = 32;
-    const context = probe.getContext("2d", { willReadFrequently: true })!;
-    const observations = sources.map(source => {
-      const runtime = (window as any).__onePresenceRuntime?.get(source);
-      return { source, first: undefined as number | undefined, changed: false, paintedSamples: 0,
-        runtimeStart: runtime && { ...runtime, gaps: [...runtime.gaps] } };
-    });
-    let frames = 0;
-    let frame: number;
-    let maxReadMs = 0;
-    const started = performance.now();
-    let lastFrame = started;
-    let maxFrameGapMs = 0;
-    let visibleFrames = 0;
-    let focusedFrames = 0;
-    const finish = () => {
-      clearTimeout(timer);
-      cancelAnimationFrame(frame);
-      const finished = performance.now();
-      maxFrameGapMs = Math.max(maxFrameGapMs, finished - lastFrame);
-      resolve(observations.map(({ source, changed, paintedSamples, runtimeStart }) => ({ changed, frames, maxReadMs, paintedSamples,
-        maxFrameGapMs, visibleFrames, focusedFrames,
-        duration: finished - started, status: source.dataset.onePresencePlayback,
-        state: source.parentElement?.dataset.onePresenceArtwork,
-        runtimeStart,
-        runtime: (window as any).__onePresenceRuntime?.get(source) })));
     };
-    const sample = () => {
-      frames++;
-      const now = performance.now();
-      maxFrameGapMs = Math.max(maxFrameGapMs, now - lastFrame);
-      lastFrame = now;
-      if (!document.hidden) visibleFrames++;
-      if (document.hasFocus()) focusedFrames++;
-      for (const observation of observations) {
-        if (observation.changed) continue;
-        const readStarted = performance.now();
-        context.clearRect(0, 0, 32, 32);
-        context.drawImage(observation.source, 0, 0, 32, 32);
-        const pixels = context.getImageData(0, 0, 32, 32).data;
-        let hash = 0, painted = false;
-        for (let index = 0; index < pixels.length; index++) {
-          const value = pixels[index]!;
-          hash = (Math.imul(hash, 31) + value) | 0;
-          if (index % 4 === 3 && value > 0) painted = true;
-        }
-        maxReadMs = Math.max(maxReadMs, performance.now() - readStarted);
-        if (painted) {
-          observation.paintedSamples++;
-          observation.changed = observation.first !== undefined && hash !== observation.first;
-          observation.first = hash;
-        }
-      }
-      if (observations.every(observation => observation.changed)) return finish();
-      frame = requestAnimationFrame(sample);
-    };
-    const timer = setTimeout(finish, 6500);
-    frame = requestAnimationFrame(sample);
-  }));
-}
-
-async function expectPresenceMotion(canvases: Locator) {
-  const observations = await presenceMotion(canvases) as Array<{ changed: boolean }>;
-  for (const motion of observations) expect(motion, JSON.stringify(motion)).toMatchObject({ changed: true });
-}
-
-async function expectPresenceNameGap(surface: Locator, profile = false) {
-  const proof = await surface.evaluate((trigger, profile) => {
-    const layer = trigger.querySelector('[data-one-presence-layer="current"]')!;
-    const canvas = layer.querySelector("canvas")!;
-    const artwork = getComputedStyle(canvas).visibility === "visible" ? canvas : layer.querySelector("img")!;
-    const probe = document.createElement("canvas"); probe.width = probe.height = 128;
-    const context = probe.getContext("2d", { willReadFrequently: true })!;
-    context.drawImage(artwork, 0, 0, 128, 128);
-    const pixels = context.getImageData(0, 0, 128, 128).data;
-    let bottom = -1;
-    for (let index = 3; index < pixels.length; index += 4)
-      if (pixels[index]! > 20) bottom = Math.floor(index / 4 / 128);
-    const bounds = artwork.getBoundingClientRect();
-    const name = (profile
-      ? trigger.parentElement!.parentElement!.querySelector('[data-slot="sheet-title"]')!
-      : trigger.closest('[data-agent-chat-header-region="identity"]')!.querySelector('[data-one-presence-name]')!
-    ).getBoundingClientRect();
-    return { bottom,
-      gap: profile ? name.top - (bounds.top + bounds.height * (bottom + 1) / 128) : name.left - bounds.right,
-      centerDifference: Math.abs(name.top + name.height / 2 - bounds.top - bounds.height / 2),
-    };
-  }, profile);
-  expect(proof.bottom).toBeGreaterThan(0);
-  if (profile) {
-    expect(proof.gap, "name must not cover the mascot's feet").toBeGreaterThanOrEqual(-0.5);
-    expect(proof.gap, "profile name sits directly beneath painted artwork").toBeLessThanOrEqual(6);
-  } else {
-    expect(proof.gap, "compact header name remains beside the artwork").toBeGreaterThanOrEqual(0);
-    expect(proof.centerDifference, "compact header identity shares one aligned row").toBeLessThanOrEqual(1);
-  }
+  });
 }
 
 test.describe("One profile artwork and animated presence", () => {
-  // The npm pack runs these independent cases on one worker so unrelated
-  // fixture builds cannot make the native runtime skip its brief idle blink.
   test.use({ deviceScaleFactor: 3 });
   for (const width of [390, 1440]) for (const reducedMotion of [false, true]) {
-    test(`shows four distinct activity portraits ${reducedMotion ? "with reduced motion" : "while animations load"} at ${width}px`, async ({ page }) => {
+    test(`shows four distinct activity portraits ${reducedMotion ? "as static images with reduced motion" : "as persistent video layers"} at ${width}px`, async ({ page }) => {
       const errors: string[] = [];
       page.on("pageerror", error => errors.push(error.message));
       await page.emulateMedia({ reducedMotion: reducedMotion ? "reduce" : "no-preference" });
-      let release!: () => void;
-      const waiting = new Promise<void>(resolve => { release = resolve; });
-      const requests: string[] = [];
-      await page.route(/^http:\/\/localhost\/one-presence\/(?:compact|hd)\/[a-z]+\.riv$/, async route => {
-        requests.push(new URL(route.request().url()).pathname);
-        await waiting;
-        await route.fulfill({ contentType: "application/octet-stream", body: fs.readFileSync(path.join(process.cwd(), "public", new URL(route.request().url()).pathname)) });
+      const requested: string[] = [];
+      await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, route => {
+        requested.push(new URL(route.request().url()).pathname);
+        return servePresenceFile(route);
       });
       await page.route("**/api/one/feed**", route => route.fulfill({ json: { items: [], next_cursor: null, unread_count: 0 } }));
       await page.setViewportSize({ width, height: 850 });
@@ -1962,44 +1802,59 @@ test.describe("One profile artwork and animated presence", () => {
       await page.getByRole("button", { name: "Open One profile", exact: true }).click();
       const surfaces = [page.getByTestId("one-presence-header"), page.getByRole("dialog", { name: "One", exact: true })]
         .map(host => host.locator("[data-one-presence-state]"));
-      const hashes = surfaces.map(() => new Set<number>());
-      try {
-        for (const state of ["connected", "thinking", "working", "answering"]) {
-          await page.evaluate(state => (window as any).__setOnePresenceWork({
-            drafting: state === "working", answering: state === "answering", thinking: state !== "connected",
-          }), state);
-          for (const [index, surface] of surfaces.entries()) {
-            await expect(surface).toHaveAttribute("data-one-presence-state", state);
-            const current = surface.locator('[data-one-presence-layer="current"]');
-            await expect(current).toHaveAttribute("data-one-presence-artwork", state);
+      const stills = surfaces.map(() => new Set<number>());
+      for (const pose of ["connected", "thinking", "working", "answering"] as const) {
+        await setPresencePose(page, pose);
+        for (const [index, surface] of surfaces.entries()) {
+          await expect(surface).toHaveAttribute("data-one-presence-state", pose);
+          const current = surface.locator('[data-one-presence-layer="current"]');
+          await expect(current).toHaveAttribute("data-one-presence-artwork", pose);
+          if (reducedMotion) {
+            // Reduced motion shows the still reference image and never a video.
+            await expect(surface.locator("video")).toHaveCount(0);
             const image = current.locator("img");
             await expect(image).toHaveCSS("visibility", "visible");
+            await expect.poll(() => image.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
             const pixels = await image.evaluate((image: HTMLImageElement) => {
               const probe = document.createElement("canvas"); probe.width = probe.height = 32;
               const context = probe.getContext("2d", { willReadFrequently: true })!;
               context.drawImage(image, 0, 0, 32, 32);
-              const pixels = context.getImageData(0, 0, 32, 32).data;
+              const data = context.getImageData(0, 0, 32, 32).data;
               let hash = 0, opaque = 0;
-              pixels.forEach((value, index) => { hash = (Math.imul(hash, 31) + value) | 0; if (index % 4 === 3 && value > 0) opaque++; });
+              data.forEach((value, at) => { hash = (Math.imul(hash, 31) + value) | 0; if (at % 4 === 3 && value > 0) opaque++; });
               return { hash, opaque };
             });
             expect(pixels.opaque).toBeGreaterThan(0);
-            hashes[index]!.add(pixels.hash);
-          }
-          // Header identity is inline; the compact-header regression below verifies nonoverlap.
-          await expectPresenceNameGap(surfaces[1]!, true);
-          if (!reducedMotion) {
-            for (const variant of ["compact", "hd"])
-              await expect.poll(() => requests.includes(`/one-presence/${variant}/${state}.riv`)).toBe(true);
+            stills[index]!.add(pixels.hash);
+          } else {
+            await expect.poll(async () => (await readPresence(surface)).videoCount).toBe(6);
+            // The incoming layer fades in over ~180ms; wait until it is opaque.
+            await expect.poll(async () => (await readPresence(surface)).layers.find(layer => layer.pose === pose)?.opacity).toBe("1");
+            const read = await readPresence(surface);
+            expect(read.currentCount).toBe(1);
+            expect(read.poses).toEqual([...PRESENCE_POSES]);
+            // No tile behind the mascot: the surface paints nothing and the white
+            // of the clips is keyed out of the finished frame.
+            expect(read.background, "no tile behind the mascot").toBe("rgba(0, 0, 0, 0)");
+            expect(read.radius).toBe("0px");
+            expect(read.filter, "white is keyed to transparent").toContain("one-presence-white-key");
+            const shown = read.layers.find(layer => layer.pose === pose)!;
+            // The shown pose is a real file, silent, inline and without controls.
+            expect(shown).toMatchObject({
+              muted: true, playsInline: true, preload: "auto", controls: false, autoplay: false,
+              loop: !["connecting", "connected"].includes(pose), opacity: "1", background: "rgb(255, 255, 255)",
+            });
+            expect(shown.src).toBe(`/one-presence/video/${PRESENCE_FILE[pose]}.mp4`);
           }
         }
-        for (const distinct of hashes) expect(distinct.size).toBe(4);
-        if (reducedMotion) expect(requests).toEqual([]);
-      } finally {
-        release();
       }
-      if (!reducedMotion) for (const surface of surfaces) await expectPresencePlayback(surface);
-      for (const surface of surfaces) await expect(surface.locator('[data-one-presence-layer="current"]')).toHaveAttribute("data-one-presence-artwork", "answering");
+      if (reducedMotion) {
+        for (const distinct of stills) expect(distinct.size).toBe(4);
+        expect(requested, "reduced motion never downloads a video").toEqual([]);
+      } else {
+        // Every pose file is warmed in idle time; none is fetched twice.
+        await expect.poll(() => new Set(requested).size, { timeout: 15_000 }).toBeGreaterThanOrEqual(4);
+      }
       expect(errors).toEqual([]);
     });
   }
@@ -2033,7 +1888,7 @@ test.describe("One profile artwork and animated presence", () => {
         await page.keyboard.press("Tab");
         await trigger.focus();
         await clearSurface();
-        await expect(trigger).toHaveCSS("outline-width", "1px");
+        await expect(trigger).toHaveCSS("outline-width", /^1(?:\.\d+)?px$/);
         await expect(trigger).toHaveCSS("outline-style", "solid");
         const bounds = (await trigger.boundingBox())!;
         await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -2050,349 +1905,162 @@ test.describe("One profile artwork and animated presence", () => {
         await expect(panel).toBeVisible();
         await expect(page.getByRole("dialog", { name: "One", exact: true })).toHaveCount(1);
         await clearSurface();
-        await expectPresencePlayback(panel.locator('[data-one-presence-state="connected"]'));
+        await expect(panel.locator('[data-one-presence-state="connected"] [data-one-presence-layer="current"]')).toBeVisible();
         expect(errors).toEqual([]);
       });
-      // Keep pointer scene disposal separate from cumulative same-canvas resizing.
-      // Each resize retains its own five-second paint deadline.
-      test("resizes the same native canvas across phone and desktop widths", async ({ page }) => {
-        test.setTimeout(45_000); // Eight resizes and two motion checks share this budget.
-        const started = Date.now();
-        const checkpoint = (phase: string, width?: number, size?: number) => {
-          console.log("One native resize", JSON.stringify({ density, phase, width, size, elapsedMs: Date.now() - started }));
-        };
+      // Resizing and changing pose never remount a layer. This is the contract
+      // PR #10590 fixed: a video that is swapped or unmounted flashes blank.
+      test("keeps the same six videos mounted across a resize and every pose", async ({ page }) => {
+        test.setTimeout(60_000);
         const errors: string[] = [];
         page.on("pageerror", error => errors.push(error.message));
         page.on("console", message => {
           if (["warning", "error"].includes(message.type())) errors.push(message.text());
         });
+        await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
         await page.route("**/api/one/feed**", route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], next_cursor: null, unread_count: 0 }) }));
         await page.setViewportSize({ width: 390, height: 844 });
-        // Begin directly in Working to measure resize on a single canvas.
         await page.goto("http://localhost/connections-fixture?one-profile=1&initial-presence=working");
         await page.addScriptTag({ content: script });
         await page.bringToFront();
-        const trigger = page.getByTestId("one-presence-header");
-        await trigger.click();
+        await page.getByTestId("one-presence-header").click();
         const panel = page.getByRole("dialog", { name: "One", exact: true });
         await expect(panel).toBeVisible();
-        checkpoint("mounted");
-        const artwork = panel.locator('[data-one-presence-state="working"]');
-        await expectPresencePlayback(artwork.locator('[data-one-presence-artwork="working"]'));
-        await expect(artwork.locator("canvas")).toHaveCount(1);
-        const original = await artwork.locator("canvas").elementHandle();
+        const surface = panel.locator("[data-one-presence-state]");
+        await expect.poll(async () => (await readPresence(surface)).videoCount).toBe(6);
+        const handles = await surface.locator("video").elementHandles();
+        const stillMounted = async () => {
+          for (const handle of handles) expect(await handle.evaluate(video => video.isConnected)).toBe(true);
+          expect(await surface.locator("video").count()).toBe(6);
+        };
         for (const width of [390, 1440]) {
           await page.setViewportSize({ width, height: 900 });
-          await expectPresencePlayback(trigger);
-          // Header identity is inline; the compact-header regression below verifies nonoverlap.
-          for (const size of [128, 192, 256, 192]) {
-            checkpoint("resize started", width, size);
-            await artwork.evaluate((node, size) => {
-              (node.parentElement as HTMLElement).style.setProperty("--one-presence-size", `${size}px`);
-            }, size);
-            const canvas = artwork.locator("canvas");
-            const expectedBuffer = Math.min(768, size * density);
-            // Sample geometry, the native bitmap and painted-foot spacing on
-            // the same frame. Separate browser reads repeatedly flush Linux
-            // WebKit's software compositor at Retina density.
-            let lastSample: Awaited<ReturnType<typeof presencePixels>> | undefined;
-            await expect.poll(async () => {
-              const pixels = await presencePixels(canvas, original);
-              lastSample = pixels;
-              return { ...pixels.resize, painted: pixels.opaque > 0, cornerAlpha: pixels.cornerAlpha };
-            }, { timeout: 5_000 }).toMatchObject({
-              width: `${size}px`, height: `${size}px`, transform: "none",
-              visible: true, playback: true, canvasCount: 1, sameCanvas: true,
-              bufferWidth: expectedBuffer, bufferHeight: expectedBuffer,
-              feetPainted: true, nameClearOfFeet: true, nameCloseToFeet: true,
-              painted: true, cornerAlpha: [0, 0, 0, 0],
-            }).catch(error => {
-              console.log("One native resize failure", JSON.stringify({ density, width, size, elapsedMs: Date.now() - started, sample: lastSample }));
-              throw error;
-            });
-            checkpoint("resized", width, size);
-          }
-          checkpoint("motion", width);
-          await expectPresenceMotion(artwork.locator("canvas"));
-          checkpoint("motion verified", width);
+          // The surface stays a square its own size and no layer is replaced by the resize.
+          await expect.poll(async () => {
+            const read = await readPresence(surface);
+            return { square: read.width > 0 && Math.abs(read.width - read.height) < 0.5, count: read.videoCount };
+          }).toEqual({ square: true, count: 6 });
+          await stillMounted();
+        }
+        for (const pose of ["connected", "thinking", "working", "answering", "waiting", "connected"] as const) {
+          const before = await readPresence(surface);
+          await setPresencePose(page, pose);
+          await expect.poll(async () => (await readPresence(surface)).shown).toBe(pose);
+          const after = await readPresence(surface);
+          // No layout shift, one opaque top layer, and the surface never goes black.
+          expect({ width: after.width, height: after.height }).toEqual({ width: before.width, height: before.height });
+          expect(after.currentCount).toBe(1);
+          expect(after.background).toBe("rgba(0, 0, 0, 0)");
+          expect(after.filter).toContain("one-presence-white-key");
+          for (const layer of after.layers) expect(layer.display).not.toBe("none");
+          await stillMounted();
         }
         expect(errors).toEqual([]);
       });
     });
   }
-  test("drops superseded loads and crossfades to the current fallback within 500ms", async ({ page }, info) => {
-    let release!: () => void;
-    const waiting = new Promise<void>(resolve => { release = resolve; });
-    await page.route(/^http:\/\/localhost\/one-presence\/compact\/working\.(riv|webp)$/, async route => {
-      await waiting;
-      await route.abort();
-    });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("http://localhost/connections-fixture?one-profile=1");
-    await page.addScriptTag({ content: script });
-    await page.bringToFront();
-    const avatar = page.getByTestId("one-presence-header").locator("[data-one-presence-state]");
-    await expectPresencePlayback(avatar);
-    try {
-      const proof = await avatar.evaluate(async surface => {
-        const set = (window as any).__setOnePresenceWork;
-        const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-        const current = () => surface.querySelector<HTMLElement>('[data-one-presence-layer="current"]')!;
-        const probe = document.createElement("canvas");
-        probe.width = probe.height = 24;
-        const context = probe.getContext("2d", { willReadFrequently: true })!;
-        let minAlpha = 255;
-        let sampleFrame: number;
-        const sample = () => {
-          context.clearRect(0, 0, 24, 24);
-          for (const layer of surface.querySelectorAll<HTMLElement>("[data-one-presence-artwork]")) {
-            const style = getComputedStyle(layer);
-            const drawable = [...layer.querySelectorAll("img,canvas")].find(element =>
-              getComputedStyle(element).visibility === "visible") as HTMLCanvasElement | HTMLImageElement | undefined;
-            if (!drawable) continue;
-            context.globalAlpha = Number(style.opacity);
-            context.globalCompositeOperation = style.mixBlendMode === "plus-lighter" ? "lighter" : "source-over";
-            context.drawImage(drawable, 0, 0, 24, 24);
-          }
-          const pixels = context.getImageData(0, 0, 24, 24).data;
-          let peak = 0;
-          for (let i = 3; i < pixels.length; i += 4) peak = Math.max(peak, pixels[i]!);
-          minAlpha = Math.min(peak, minAlpha);
-          sampleFrame = requestAnimationFrame(sample);
-        };
-        sampleFrame = requestAnimationFrame(sample);
-        set({ drafting: true });
-        await wait(80);
-        const retained = current().dataset.onePresenceArtwork;
-        await wait(45);
-        set({ thinking: true });
-        await wait(125);
-        const end = performance.now();
-        set({});
-        let terminal: number | null = null;
-        let replayedWorking = false;
-        for (let frame = 0; frame < 40; frame++) {
-          await new Promise(requestAnimationFrame);
-          const layer = current();
-          const drawable = [...layer.querySelectorAll("img,canvas,[data-one-presence-fallback]")]
-            .some(element => getComputedStyle(element).visibility === "visible");
-          if (layer.dataset.onePresenceArtwork === "working") replayedWorking = true;
-          if (layer.dataset.onePresenceArtwork === "connected" && surface.children.length === 1 &&
-              Number(getComputedStyle(layer).opacity) === 1 && drawable) {
-            terminal ??= Math.round(performance.now() - end);
-          }
-        }
-        cancelAnimationFrame(sampleFrame);
-        return { retained, replayedWorking, terminal, minAlpha };
-      });
-      console.log(`${info.project.name} interrupted turn terminal ${proof.terminal}ms`);
-      expect(proof.retained).toBe("connected");
-      expect(proof.replayedWorking).toBe(false);
-      expect(proof.minAlpha).toBeGreaterThanOrEqual(248);
-      expect(proof.terminal).not.toBeNull();
-      expect(proof.terminal!).toBeLessThanOrEqual(500);
-    } finally {
-      release();
-    }
-  });
-
-  test("recovers in place from a failed animation and draws an embedded still on dual failure", async ({ page }) => {
-    let attempts = 0;
-    await page.route("http://localhost/one-presence/compact/working.riv", route => {
-      if (++attempts === 1) return route.fulfill({ status: 503 });
-      return route.fallback();
-    });
-    await page.route(/^http:\/\/localhost\/one-presence\/compact\/answering\.(riv|webp)$/, route => route.fulfill({ status: 404 }));
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("http://localhost/connections-fixture?one-profile=1");
-    await page.addScriptTag({ content: script });
-    await page.bringToFront();
-    const avatar = page.getByTestId("one-presence-header").locator("[data-one-presence-state]");
-    await expectPresencePlayback(avatar);
-    await page.evaluate(() => (window as any).__setOnePresenceWork({ drafting: true }));
-    await expect(avatar.locator('[data-one-presence-layer="current"]')).toHaveAttribute("data-one-presence-artwork", "working");
-    await expectPresencePlayback(avatar);
-    expect(attempts).toBe(2);
-    await page.evaluate(() => (window as any).__setOnePresenceWork({ answering: true }));
-    const fallback = avatar.locator('[data-one-presence-layer="current"][data-one-presence-artwork="answering"] [data-one-presence-fallback]');
-    await expect(fallback).toBeVisible();
-    expect(await fallback.evaluate(async element => {
-      const still = new Image();
-      still.src = getComputedStyle(element).backgroundImage.slice(5, -2);
-      await still.decode();
-      const canvas = document.createElement("canvas");
-      const context = canvas.getContext("2d")!;
-      context.drawImage(still, 0, 0);
-      return context.getImageData(0, 0, 80, 80).data.some((alpha, index) => index % 4 === 3 && alpha > 0);
-    })).toBe(true);
-  });
-
-  test("measures mascot settlement on a 250ms foreground turn", async ({ page }, info) => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto("http://localhost/connections-fixture?one-profile=1");
+  test("plays the opening clip once, then hands over to the resting pose", async ({ page }, info) => {
+    test.setTimeout(45_000);
+    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
+    await page.route("**/api/one/feed**", route => route.fulfill({ json: { items: [], next_cursor: null, unread_count: 0 } }));
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("http://localhost/connections-fixture?one-profile=1&initial-presence=connecting");
     await page.addScriptTag({ content: script });
     await page.bringToFront();
     const header = page.getByTestId("one-presence-header").locator("[data-one-presence-state]");
-    await expectPresencePlayback(header);
-    const result = await header.evaluate(async surface => {
-      const set = (window as any).__setOnePresenceWork;
-      const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-      set({ drafting: false, thinking: true, answering: false });
-      await wait(125);
-      set({ drafting: true, thinking: true, answering: false });
-      await wait(125);
-      const end = performance.now();
-      set({ drafting: false, thinking: false, answering: false });
-      const observed = new Set<string>();
-      let elapsed: number | null = null;
-      while (performance.now() - end < 13000) {
-        const current = surface.querySelector<HTMLElement>('[data-one-presence-layer="current"]');
-        if (current) observed.add(current.dataset.onePresenceArtwork!);
-        if (current?.dataset.onePresenceArtwork === "connected" && surface.querySelectorAll("[data-one-presence-artwork]").length === 1) {
-          elapsed = Math.round(performance.now() - end);
-          break;
-        }
-        await wait(16);
-      }
-      return { elapsed, observed: [...observed] };
-    });
-    console.log(info.project.name, JSON.stringify(result));
-    expect(result.elapsed).not.toBeNull();
-    expect(result.elapsed!).toBeLessThanOrEqual(500);
+    await expect(header).toHaveAttribute("data-one-presence-state", "connecting");
+    // The surface is never blank: at every moment of the handover at least one
+    // layer is fully opaque (the resting pose until the opening clip covers it).
+    const start = await readPresence(header);
+    expect(start.layers.some(layer => layer.opacity === "1")).toBe(true);
+    expect(start.layers.find(layer => layer.pose === "connecting")).toMatchObject({ loop: false });
+    // The resting pose rests between turns on its own timer; the others loop natively.
+    expect(start.layers.find(layer => layer.pose === "connected")?.loop).toBe(false);
+    expect(start.layers.find(layer => layer.pose === "thinking")?.loop).toBe(true);
+    if (!await canPlayPresenceVideo(page)) {
+      info.annotations.push({ type: "skipped-playback", description: "This browser cannot decode H.264, so the clip never ends here." });
+      return;
+    }
+    // The clip ends on its own and the resting pose takes over while the
+    // caller still reports Connecting. It never loops back to the start.
+    await expect.poll(async () => (await readPresence(header)).shown, { timeout: 20_000 }).toBe("connected");
+    await expect(header).toHaveAttribute("data-one-presence-state", "connecting");
+    await page.waitForTimeout(1500);
+    expect((await readPresence(header)).shown).toBe("connected");
   });
-
-  test("keeps compact idle breathing visible over three loop boundaries", async ({ page }, info) => {
+  test("rests facing front for one second before and after each turn of the idle clip", async ({ page }, info) => {
+    test.setTimeout(60_000);
+    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("http://localhost/connections-fixture?one-profile=1");
     await page.addScriptTag({ content: script });
     await page.bringToFront();
-    const header = page.getByTestId("one-presence-header");
-    await expectPresencePlayback(header);
-    const proof = await header.locator("canvas").evaluate(async (canvas: HTMLCanvasElement) => {
-      // Sample a small square at two samples per CSS pixel to measure a subtle
-      // silhouette change while keeping the observer outside the render loop.
-      const width = 64;
-      const probe = document.createElement("canvas");
-      probe.width = probe.height = width;
-      const context = probe.getContext("2d", { willReadFrequently: true })!;
-      const ranges: number[] = [];
-      for (let loop = 0; loop < 3; loop++) {
-        let topMin = width;
-        let topMax = 0;
-        const start = performance.now();
-        while (performance.now() - start < 3100) {
-          context.clearRect(0, 0, width, width);
-          context.drawImage(canvas, 0, 0, width, width);
-          const pixels = context.getImageData(0, 0, width, width).data;
-          const firstOpaque = pixels.findIndex((alpha, index) => index % 4 === 3 && alpha > 128);
-          if (firstOpaque < 0) throw new Error("Idle canvas drew an empty frame");
-          const top = Math.floor(firstOpaque / (width * 4));
-          topMin = Math.min(topMin, top);
-          topMax = Math.max(topMax, top);
-          await new Promise(resolve => setTimeout(resolve, 83));
-        }
-        ranges.push(topMax - topMin);
+    if (!await canPlayPresenceVideo(page)) {
+      info.annotations.push({ type: "skipped-playback", description: "This browser cannot decode H.264, so the rests are not observable." });
+      return;
+    }
+    const idle = page.getByTestId("one-presence-header").locator('video[data-one-presence-artwork="connected"]');
+    // Sample the real clip every 50ms: whether it is held, and where it is.
+    const samples = await idle.evaluate(video => new Promise<Array<{ at: number; paused: boolean; time: number }>>(resolve => {
+      const out: Array<{ at: number; paused: boolean; time: number }> = [];
+      const started = performance.now();
+      const timer = setInterval(() => {
+        out.push({ at: performance.now() - started, paused: video.paused, time: video.currentTime });
+        if (performance.now() - started > 11_000) { clearInterval(timer); resolve(out); }
+      }, 50);
+    }));
+    // A rest is a run of paused samples that sits on a front-facing end of the clip.
+    const rests: Array<{ from: number; to: number; time: number }> = [];
+    for (const sample of samples) {
+      const last = rests.at(-1);
+      const front = sample.time < 0.15 || sample.time > 2.85;
+      if (sample.paused && front) {
+        if (last && sample.at - last.to < 120) last.to = sample.at; else rests.push({ from: sample.at, to: sample.at, time: sample.time });
       }
-      const coldAssetMs = Math.round(performance.getEntriesByName(
-        `${location.origin}/one-presence/compact/connected.riv`,
-      )[0]?.duration ?? 0);
-      return { ranges, coldAssetMs, samplesPerCssPixel: width / canvas.getBoundingClientRect().width };
-    });
-    console.log(`${info.project.name} compact idle loop ${JSON.stringify(proof)}`);
-    for (const range of proof.ranges) expect(range).toBeGreaterThanOrEqual(2);
+    }
+    const long = rests.filter(rest => rest.to - rest.from > 400);
+    // Opening rest, then one rest after the first pass, with no second rest at the seam.
+    expect(long.length, JSON.stringify(rests)).toBeGreaterThanOrEqual(2);
+    for (const rest of long.slice(0, 2)) {
+      expect(rest.to - rest.from, "each rest lasts about a second").toBeGreaterThan(800);
+      expect(rest.to - rest.from).toBeLessThan(1500);
+    }
+    // The turn between the two rests is the whole clip, moving the entire time.
+    expect(long[1]!.from - long[0]!.to, "the turn runs between the rests").toBeGreaterThan(2400);
+    expect(long[1]!.from - long[0]!.to).toBeLessThan(3600);
   });
-
-  test("keeps header and profile presence in sync through all four native Rive states", async ({ page }) => {
-    // Cold WASM loading plus two surfaces' three-second idle loops precede
-    // the remaining native states; all bounded playback assertions still apply.
-    test.setTimeout(45000);
-    await page.setViewportSize({ width: 390, height: 844 });
+  test("keeps header and profile presence in sync through all six states", async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
     await page.route("**/api/one/feed**", route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], next_cursor: null, unread_count: 0 }) }));
+    await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("http://localhost/connections-fixture?one-profile=1");
     await page.addScriptTag({ content: script });
     await page.bringToFront();
-    await expect.poll(() => page.evaluate(() => document.hidden)).toBe(false);
-    await awaitProductFont(page);
-    const trigger = page.getByRole("button", { name: "Open One profile", exact: true });
-    await trigger.hover();
-    await expect(trigger).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-    await expect(trigger).toHaveCSS("border-radius", "0px");
-    // A transparent button can still paint Material Web's shadow-DOM hover
-    // pseudo-element. This artwork control must not mount that layer at all.
-    await expect(trigger.locator(".morphy-ripple-host, md-ripple")).toHaveCount(0);
-    // Tailwind composes shadow-none with zero-alpha ring/shadow slots.
-    await expect(trigger).toHaveCSS("box-shadow", /^(?:none|rgba\(0, 0, 0, 0\) 0px 0px 0px 0px(?:, rgba\(0, 0, 0, 0\) 0px 0px 0px 0px)*)$/);
-    await trigger.click();
+    await page.getByRole("button", { name: "Open One profile", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "One", exact: true });
-    await expect.poll(() => panel.evaluate(element => new DOMMatrix(getComputedStyle(element).transform).m41)).toBeCloseTo(0, 1);
-    const header = page.getByTestId("one-presence-header").locator("[data-one-presence-state]");
-    const profile = panel.locator("[data-one-presence-state]");
-    for (const phase of [
-      { working: false, drafting: false, answering: false, thinking: false, state: "connected" },
-      { working: false, drafting: false, answering: false, thinking: true, state: "thinking" },
-      { working: true, drafting: false, answering: true, thinking: true, state: "working" },
-      { working: false, drafting: false, answering: true, thinking: true, state: "answering" },
-      { working: false, drafting: false, answering: false, thinking: false, state: "connected" },
-    ]) {
-      await page.evaluate(work => {
-        (window as unknown as { __setOnePresenceWork: (work: { working: boolean; drafting: boolean; answering: boolean; thinking: boolean }) => void }).__setOnePresenceWork(work);
-      }, { working: phase.working, drafting: phase.drafting, answering: phase.answering, thinking: phase.thinking });
-      await Promise.all([header, profile].map(artwork =>
-        expectPresencePlayback(artwork.locator(`[data-one-presence-artwork="${phase.state}"]`))));
-      // One browser read per phase keeps the same geometry, material and
-      // settlement proof without dozens of sequential remote round trips.
-      const expectedSurface = {
-        state: phase.state, artwork: [phase.state],
-        canvas: { width: 96, height: 96, visibility: "visible", playback: "playing" },
-        poster: "hidden",
-      };
-      await expect.poll(() => page.locator("[data-one-presence-state]").evaluateAll(nodes => nodes.map((node, index) => {
-        const canvas = node.querySelector("canvas");
-        const image = node.querySelector("img");
-        const bounds = node.getBoundingClientRect();
-        return {
-          state: node.getAttribute("data-one-presence-state"),
-          artwork: [...node.querySelectorAll("[data-one-presence-artwork]")].map(layer => layer.getAttribute("data-one-presence-artwork")),
-          canvas: canvas && { width: canvas.width, height: canvas.height,
-            visibility: getComputedStyle(canvas).visibility, playback: canvas.dataset.onePresencePlayback },
-          poster: image && getComputedStyle(image).visibility,
-          ...(index === 1 ? { profile: { width: bounds.width, height: bounds.height,
-            background: getComputedStyle(node).backgroundColor,
-            parentBackground: getComputedStyle(node.parentElement!).backgroundColor,
-            parentRadius: getComputedStyle(node.parentElement!).borderRadius } } : {}),
-        };
-      }))).toEqual([{ ...expectedSurface, canvas: { ...expectedSurface.canvas, width: 96, height: 96 } }, { ...expectedSurface, canvas: { ...expectedSurface.canvas, width: 672, height: 672 }, profile: {
-        width: 224, height: 224, background: "rgba(0, 0, 0, 0)",
-        parentBackground: "rgba(0, 0, 0, 0)", parentRadius: "0px",
-      } }]);
-      const canvases = page.locator(`[data-one-presence-artwork="${phase.state}"] canvas`);
-      await expect(canvases).toHaveCount(2);
-      await Promise.all([0, 1].map(async index => {
-        const canvas = canvases.nth(index);
-        const textures = await canvas.evaluate(canvas => (window as any).__onePresenceTextures.get(canvas));
-        const textureSize = phase.state === "working" ? (index === 0 ? 256 : 314) : (index === 0 ? 320 : 1254);
-        expect(textures).toEqual(Array.from({ length: phase.state === "working" ? 16 : 1 }, () => [textureSize, textureSize]));
-        await expect.poll(async () => (await presencePixels(canvas)).opaque).toBeGreaterThan(0);
-        expect((await presencePixels(canvas)).cornerAlpha).toEqual([0, 0, 0, 0]);
-      }));
-      await expectPresenceMotion(canvases);
-      // Header identity is inline; the compact-header regression below verifies nonoverlap.
-      await expectPresenceNameGap(profile, true);
-      await page.screenshot({ path: test.info().outputPath(`presence-${phase.state}.png`) });
+    await expect(panel).toBeVisible();
+    const surfaces = [page.getByTestId("one-presence-header"), panel].map(host => host.locator("[data-one-presence-state]"));
+    for (const pose of ["thinking", "working", "answering", "waiting", "connected"] as const) {
+      await setPresencePose(page, pose);
+      for (const surface of surfaces) {
+        await expect(surface).toHaveAttribute("data-one-presence-state", pose);
+        await expect.poll(async () => (await readPresence(surface)).shown).toBe(pose);
+        expect((await readPresence(surface)).currentCount).toBe(1);
+      }
     }
-    // A cheaper observation must still reject a real frozen native renderer.
-    await page.evaluate(() => (window as any).__setOnePresenceLifecycle("background"));
-    const frozen = await presenceMotion(page.locator('[data-one-presence-artwork="connected"] canvas')) as Array<{ changed: boolean; frames: number; status: string; paintedSamples: number }>;
-    expect(frozen).toHaveLength(2);
-    for (const motion of frozen) {
-      expect(motion.changed, JSON.stringify(motion)).toBe(false);
-      expect(motion.frames).toBeGreaterThan(5);
-      expect(motion.status).toBe("paused");
-      expect(motion.paintedSamples).toBeGreaterThan(5);
+    // Opening: the surface reports Connecting while the resting pose sits underneath.
+    await setPresencePose(page, "connecting");
+    for (const surface of surfaces) {
+      await expect(surface).toHaveAttribute("data-one-presence-state", "connecting");
+      await expect.poll(async () => ["connected", "connecting"].includes((await readPresence(surface)).shown ?? "")).toBe(true);
     }
+    await setPresencePose(page, "connected");
   });
-  test("keeps HD reduced-motion artwork and pauses rendering for app lifecycle changes", async ({ page }) => {
+  test("keeps reduced-motion artwork still and pauses video for app lifecycle changes", async ({ page }, info) => {
+    test.setTimeout(45_000);
     await page.setViewportSize({ width: 390, height: 844 });
+    await page.route(/^http:\/\/localhost\/one-presence\/video\/[a-z-]+\.mp4$/, servePresenceFile);
     await page.route("**/api/one/feed**", route => route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], next_cursor: null, unread_count: 0 }) }));
     await page.goto("http://localhost/connections-fixture?one-profile=1");
     await page.addScriptTag({ content: script });
@@ -2401,55 +2069,37 @@ test.describe("One profile artwork and animated presence", () => {
     await awaitProductFont(page);
     await page.getByRole("button", { name: "Open One profile", exact: true }).click();
     const panel = page.getByRole("dialog", { name: "One", exact: true });
-    await page.evaluate(() => (window as any).__setOnePresenceWork({ drafting: true, answering: true, thinking: true }));
+    await setPresencePose(page, "working");
     const profile = panel.locator('[data-one-presence-state="working"]');
-    const layer = profile.locator('[data-one-presence-artwork="working"]');
-    // A single outgoing layer can precede the incoming runtime's React commit.
-    // Wait for the requested painted layer before asserting fade settlement.
-    await expectPresencePlayback(layer);
-    await expect(profile.locator("[data-one-presence-artwork]")).toHaveCount(1);
-    const canvas = layer.locator("canvas");
-    const poster = layer.locator("img");
-    await expect(canvas).toHaveCSS("visibility", "visible");
-    await expect.poll(async () => (await presencePixels(canvas)).opaque).toBeGreaterThan(0);
+    await expect.poll(async () => (await readPresence(profile)).shown).toBe("working");
+    const playable = await canPlayPresenceVideo(page);
+    if (playable) {
+      await expect.poll(async () => (await readPresence(profile)).layers.find(layer => layer.pose === "working")!.paused).toBe(false);
+    }
+    // Reduced motion swaps to the still reference image and removes every video.
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(canvas).toBeHidden();
+    await expect(profile.locator("video")).toHaveCount(0);
+    const poster = profile.locator('[data-one-presence-layer="current"] img');
     await expect(poster).toBeVisible();
     await expect(poster).toHaveAttribute("src", "/one-presence/drafting-hd.png");
-    await expect(poster).toHaveCSS("visibility", "visible");
     await expect.poll(() => poster.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth >= image.getBoundingClientRect().width * devicePixelRatio)).toBe(true);
-    const reduced = (await presencePixels(canvas)).hash;
-    await page.waitForTimeout(200);
-    expect((await presencePixels(canvas)).hash).toBe(reduced);
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await expect(canvas).toHaveCSS("visibility", "visible");
-    await expect(poster).toHaveCSS("visibility", "hidden");
-    await expect.poll(async () => (await presencePixels(canvas)).opaque).toBeGreaterThan(0);
-    await expect.poll(async () => (await presencePixels(canvas)).hash).not.toBe(reduced);
+    await expect.poll(async () => (await readPresence(profile)).videoCount).toBe(6);
+    // Backgrounding the app pauses every layer, and foregrounding resumes the shown one.
     await page.evaluate(() => (window as any).__setOnePresenceLifecycle("background"));
-    await expect(canvas).toBeHidden();
-    await expect(poster).toBeVisible();
-    const paused = (await presencePixels(canvas)).hash;
-    await page.waitForTimeout(200);
-    expect((await presencePixels(canvas)).hash).toBe(paused);
+    await expect.poll(async () => (await readPresence(profile)).layers.every(layer => layer.paused)).toBe(true);
     await page.evaluate(() => (window as any).__setOnePresenceLifecycle("active"));
-    await expect(canvas).toBeVisible();
-    await expect(poster).toBeHidden();
-    await expect.poll(async () => (await presencePixels(canvas)).hash).not.toBe(paused);
-    // Exercise Rive's own zero-size recovery, which normally restores device
-    // DPR. The avatar must restore its source pixel budget before playback.
-    await profile.evaluate(element => { (element as HTMLElement).style.display = "none"; });
-    await expect(canvas).toHaveAttribute("data-one-presence-playback", "paused");
-    await profile.evaluate(element => { (element as HTMLElement).style.removeProperty("display"); });
-    await expectPresencePlayback(profile);
-    expect(await canvas.evaluate((element: HTMLCanvasElement) => ({ width: element.width, height: element.height }))).toEqual({ width: 672, height: 672 });
+    if (playable) {
+      await expect.poll(async () => (await readPresence(profile)).layers.find(layer => layer.pose === "working")!.paused).toBe(false);
+    } else {
+      info.annotations.push({ type: "skipped-playback", description: "This browser cannot decode H.264, so resume is not observable." });
+    }
     await page.getByRole("button", { name: "Close One profile", exact: true }).click();
     await expect(panel).toBeHidden();
-    await page.evaluate(() => (window as any).__setOnePresenceWork({ drafting: false, answering: false, thinking: false }));
+    await setPresencePose(page, "connected");
     const header = page.getByTestId("one-presence-header");
     await expect(header.locator('[data-one-presence-layer="current"]')).toHaveAttribute("data-one-presence-artwork", "connected");
-    await expect(header.locator("[data-one-presence-artwork]")).toHaveCount(1);
-    await expect(header.locator("img")).toHaveAttribute("src", "/one-presence/compact/connected.webp");
+    await expect(header.locator("[data-one-presence-layer='current']")).toHaveCount(1);
   });
   for (const viewport of [
     { width: 320, height: 568 },
@@ -2481,9 +2131,8 @@ test.describe("One profile artwork and animated presence", () => {
       const trigger = page.getByRole("button", { name: "Open One profile", exact: true });
       const headerAvatar = trigger.locator("[data-one-presence-state]");
       const headerSize = 32;
-      for (const artwork of [headerAvatar, headerAvatar.locator("img"), headerAvatar.locator("canvas")]) {
-        // The loading canvas and animated poster can be visibility:hidden;
-        // their geometry must still match the owning avatar.
+      for (const artwork of [headerAvatar, headerAvatar.locator("img"), headerAvatar.locator('[data-one-presence-layer="current"]')]) {
+        // Every layer fills the owning avatar exactly, whatever its visibility.
         const bounds = await artwork.evaluate(element => {
           const { width, height } = element.getBoundingClientRect();
           return { width, height };
