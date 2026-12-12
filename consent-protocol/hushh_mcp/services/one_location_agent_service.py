@@ -11234,15 +11234,6 @@ class OneLocationAgentService:
                 "This account is no longer available.",
                 status_code=409,
             )
-        if self._is_location_peer_blocked(
-            owner_user_id=owner_user_id,
-            requester_user_id=requester_user_id,
-        ):
-            raise OneLocationAgentError(
-                "LOCATION_REQUEST_BLOCKED",
-                "This person is not accepting location requests from you right now.",
-                status_code=403,
-            )
         if require_requester_key_material:
             self._recipient_key_row(
                 recipient_user_id=requester_user_id,
@@ -11288,11 +11279,13 @@ class OneLocationAgentService:
             capture_value_epoch_sync(requester_user_id) if not command_operation_id else None
         )
         approval_notifications: list[_MetadataNotification] = []
+        direct_timed_request = enforce_peer_eligibility and not _is_until_stopped_share(
+            duration_mode_value
+        )
         with self._request_decision_writer(
             owner=owner_user_id,
             requester=requester_user_id,
-            direct_timed_request=enforce_peer_eligibility
-            and not _is_until_stopped_share(duration_mode_value),
+            direct_timed_request=direct_timed_request,
         ) as rule_version:
             command = None
             command_prior = None
@@ -11308,6 +11301,22 @@ class OneLocationAgentService:
                     connection,
                     user_ids=(owner_user_id, requester_user_id, referred_by_user_id or ""),
                 )
+                if not direct_timed_request:
+                    # The direct writer already holds this pair exclusively.
+                    # Other intake must also serialize with blocking that peer.
+                    connection.execute(
+                        text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:pair, 0))"),
+                        {"pair": f"one-location-grant:{owner_user_id}:{requester_user_id}"},
+                    )
+            if self._is_location_peer_blocked(
+                owner_user_id=owner_user_id, requester_user_id=requester_user_id
+            ):
+                raise OneLocationAgentError(
+                    "LOCATION_REQUEST_BLOCKED",
+                    "This person is not accepting location requests from you right now.",
+                    status_code=403,
+                )
+            if connection is not None:
                 command_operation_id = command_operation_for_client(
                     connection,
                     owner=requester_user_id,

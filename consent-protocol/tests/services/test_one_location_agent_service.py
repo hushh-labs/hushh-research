@@ -9689,8 +9689,8 @@ def test_geofence_saved_home_never_persists_server_coordinates(monkeypatch):
 
 
 def test_location_request_block_rejects_blocked_peer_and_allows_unblocked(monkeypatch):
-    service = OneLocationAgentService()
-    blocked_pairs = {("owner", "blocked_peer")}
+    service = FourUserMemoryService()
+    blocked_pairs = {("user_a", "user_b")}
     monkeypatch.setattr(
         service,
         "_is_location_peer_blocked",
@@ -9698,17 +9698,13 @@ def test_location_request_block_rejects_blocked_peer_and_allows_unblocked(monkey
             (owner_user_id, requester_user_id) in blocked_pairs
         ),
     )
-    monkeypatch.setattr(service, "_assert_location_accounts_active", lambda *_: None)
     with pytest.raises(OneLocationAgentError) as failure:
-        service.request_access(requester_user_id="blocked_peer", owner_user_id="owner")
+        service.request_access(requester_user_id="user_b", owner_user_id="user_a")
     assert failure.value.code == "LOCATION_REQUEST_BLOCKED"
     assert failure.value.status_code == 403
 
-    # Negative control: unblocked peer passes the block guard cleanly.
-    assert (
-        service._is_location_peer_blocked(owner_user_id="owner", requester_user_id="friend")
-        is False
-    )
+    allowed = service.request_access(requester_user_id="user_c", owner_user_id="user_a")
+    assert allowed["status"] == "pending"
 
 
 def test_precision_guard_enforces_city_and_allows_explicit_precise_override(monkeypatch):
