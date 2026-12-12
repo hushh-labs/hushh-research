@@ -4,7 +4,7 @@
  * empty read is never worded as the same thing.
  */
 
-import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MailBriefSections, type MailBriefSectionsProps } from "@/components/gmail/mail-brief";
@@ -600,11 +600,12 @@ describe("what matters most", () => {
     it("keeps the same precedence as a card: Urgent, Important, Starred, then Reacted, one pill only", () => {
       const reaction = { by: "Maya Rao", emoji: "👍" };
       const rows = [
-        update({ id: "u1", priority: { level: "urgent", why: "Rent is due." }, signals: { starred: true } }),
-        update({ id: "u2", priority: important, signals: { important: true } }),
-        update({ id: "u3", signals: { starred: true, important: true } }),
-        update({ id: "u4", signals: { important: true } }),
-        update({ id: "u5", signals: { reaction } }),
+        // Different news each, so none of them is a repeat of another.
+        update({ id: "u1", title: "Rent reminder", line: "The landlord says rent is due.", priority: { level: "urgent", why: "Rent is due." }, signals: { starred: true } }),
+        update({ id: "u2", title: "Meeting moved", line: "Dana moved the review meeting.", priority: important, signals: { important: true } }),
+        update({ id: "u3", title: "Flight booked", line: "The airline confirmed the booking.", signals: { starred: true, important: true } }),
+        update({ id: "u4", title: "Warranty extended", line: "The shop extended the warranty.", signals: { important: true } }),
+        update({ id: "u5", title: "Parcel delivered", line: "The courier left the parcel.", signals: { reaction } }),
       ];
       render(<MailBriefSections {...props({ brief: part(briefOf([], rows)) })} />);
       const pills = screen.getAllByTestId("update-badge");
@@ -673,7 +674,7 @@ describe("what matters most", () => {
     const kinds = ["approval", "confirmation", "change", "received"] as const;
     render(
       <MailBriefSections
-        {...props({ brief: part(briefOf([], kinds.map(kind => update({ id: `upd_${kind}`, kind, title: `Update ${kind}`, action: { kind: "none", sourceId: null, draft: null } })))) })}
+        {...props({ brief: part(briefOf([], kinds.map(kind => update({ id: `upd_${kind}`, kind, title: `${kind} notice from ${kind} desk`, line: `The ${kind} desk wrote about ${kind} things.`, person: `${kind} desk`, action: { kind: "none", sourceId: null, draft: null } })))) })}
       />,
     );
     const icons = screen.getAllByTestId("update-row").map(row => row.querySelector("[data-kind]")?.getAttribute("data-kind"));
@@ -702,6 +703,36 @@ describe("what matters most", () => {
     );
     expect(screen.queryByText(/could not be verified/i)).toBeNull();
     expect(screen.queryByText("No changes to report.")).toBeNull();
+  });
+
+  it("shows a notice that came several times in different words as one row that says how many", () => {
+    const google = (id: string, title: string, line: string) => update({ id, kind: "confirmation", title, line, person: "Google", evidence: [evidence(id, { from: "Google" })], action: { kind: "none", sourceId: null, draft: null } });
+    const rows = [
+      google("g1", "Google Account access granted to Hushh", "Google reports that Hushh was allowed access to some of your Google Account data."),
+      google("g2", "Linked Google Account security alert", "Google reports that Hushh was granted access to your linked Google account."),
+      google("g3", "Google Account access granted", "Google reports that Muse and Hushh were allowed access to some of your Google Account data."),
+      google("g4", "Google Account access granted to Hushh", "Google reports that you allowed Hushh access to some of your Google Account data."),
+    ];
+    render(<MailBriefSections {...props({ brief: part(briefOf([], rows)) })} />);
+    expect(screen.getAllByTestId("update-row")).toHaveLength(1);
+    expect(screen.getByTestId("update-repeat")).toHaveTextContent("Repeated 4 times");
+  });
+
+  it("lets a Recent update be held and moved to keep or remove it, and plain when removal is not offered", async () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const { unmount } = render(<MailBriefSections {...props({ brief: part(briefOf([], [update()])), updateActions: { remove } })} />);
+    const row = screen.getByRole("group", { name: "Proposal approved" });
+    expect(screen.getByTestId("update-row")).toContainElement(row);
+    // The row's own buttons still work.
+    expect(screen.getByTestId("update-view-email")).toBeEnabled();
+    fireEvent.keyDown(row, { key: "Delete" });
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledOnce());
+    expect(remove.mock.calls[0]![0]).toMatchObject({ id: "upd_1" });
+    unmount();
+    render(<MailBriefSections {...props({ brief: part(briefOf([], [update()])) })} />);
+    expect(screen.queryByRole("group", { name: "Proposal approved" })).toBeNull();
+    expect(screen.getByTestId("update-row").tagName).toBe("LI");
   });
 
   it("pages Recent updates ten at a time and says where the owner is", () => {
