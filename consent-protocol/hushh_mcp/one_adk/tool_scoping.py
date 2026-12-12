@@ -231,6 +231,8 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
         "show_portfolio_card",
         "show_portfolio_upload",
         "show_market_gainers",
+        "get_market_quotes",
+        "get_ticker_news",
         "add_to_pkm",
         "read_my_pkm_domain_summary",
         "read_my_profile_status",

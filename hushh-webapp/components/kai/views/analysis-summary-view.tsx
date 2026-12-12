@@ -1,9 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   ArrowLeft,
+  ArrowRight,
   CheckCircle2,
   RefreshCw,
   Scale,
@@ -31,6 +33,7 @@ import {
 } from "@/lib/kai/market-snapshot";
 
 import { formatNativeCompactNumber, formatNativeCurrency } from "@/lib/kai/market-value-format";
+import { ROUTES } from "@/lib/navigation/routes";
 
 interface AnalysisSummaryViewProps {
   entry: AnalysisHistoryEntry;
@@ -351,6 +354,11 @@ export function AnalysisSummaryView({
   }, [entry.ticker, showHeader, userId, vaultOwnerToken]);
 
   const companyStrength = readNumber(rawCard.company_strength_score);
+  const contextIntegrity = isRecord(rawCard.context_integrity) ? rawCard.context_integrity : {};
+  const pkmContext = isRecord(rawCard.pkm_context) ? rawCard.pkm_context : {};
+  const isPublicOnlyResearch =
+    contextIntegrity.personalization_tier === "public_only" ||
+    (contextIntegrity.pkm_context_present === false && readNumber(pkmContext.holdings_count) === 0);
   const marketTrendScore = readNumber(rawCard.market_trend_score);
   const marketTrendLabel = String(rawCard.market_trend_label || "Trend unavailable");
   const savedPrice = rawCardSnapshot?.last_price ?? null;
@@ -934,6 +942,27 @@ export function AnalysisSummaryView({
                 Open Detailed Debate
               </Button>
             ) : null}
+          </SurfaceCardContent>
+        </SurfaceCard>
+      ) : null}
+
+      {!compact && isPublicOnlyResearch ? (
+        <SurfaceCard accent="emerald" data-testid="analysis-public-only-upsell">
+          <SurfaceCardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                Public research view
+              </p>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                This report covers public fundamentals, valuation, and market sentiment. Connect your portfolio to add personalized position-sizing and concentration guidance.
+              </p>
+            </div>
+            <Button size="sm" asChild>
+              <Link href={ROUTES.KAI_IMPORT}>
+                Connect portfolio
+                <Icon icon={ArrowRight} size="xs" className="ml-1.5" aria-hidden="true" />
+              </Link>
+            </Button>
           </SurfaceCardContent>
         </SurfaceCard>
       ) : null}
