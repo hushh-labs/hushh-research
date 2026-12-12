@@ -19,7 +19,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from hushh_mcp.agents.email.runtime import FREE_JSON, run_email_gene
-from hushh_mcp.services import mail_roles
+from hushh_mcp.services import mail_delegate, mail_roles
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
@@ -639,12 +639,21 @@ async def _draft_reply(
             retry_on_failure=False,
         )
 
+    sender_first = mail_roles.greeting_first(getattr(envelope, "recipient_display", ""))
+    owner_first = mail_roles.greeting_first(str(voice["sender"].get("name") or ""))
+    # The first names that are never "the person who must act": the owner and the person writing.
+    not_the_actor = [name for name in (owner_first, sender_first) if name]
+    delegation = drafting.Delegation(
+        named=lambda name: mail_delegate.named_in_thread(name, rows, exclude=not_the_actor),
+        faults=lambda body, first: mail_roles.check_delegate(body, first=first),
+    )
     try:
         parts = await drafting.write_reply(
             prompt,
             write,
             name=voice["sender"].get("name"),
-            greet=mail_roles.greeting_first(getattr(envelope, "recipient_display", "")),
+            delegation=delegation,
+            greet=sender_first,
             perspective=lambda body: mail_roles.check_reply(
                 body,
                 to=f"{getattr(envelope, 'recipient_display', '')} <{envelope.recipient_email}>",
@@ -670,6 +679,17 @@ async def _draft_reply(
     await reader.require_current()
     if ai_selection_revision() != revision:
         raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
+    if parts.get("delegate"):
+        # The email asks the owner to pass this to someone else. The message is for that person, to the
+        # address code found for them (or to nobody, said plainly), never a holding reply to the sender.
+        return await _delegate_draft(
+            parts,
+            rows=rows,
+            envelope=envelope,
+            owner_email=owner_email,
+            sender_first=sender_first,
+            new_reader=new_reader,
+        )
     # Who it goes to is the source-bound reply's, never the model's. The owner is also shown who
     # Reply all would add, so every intended recipient is on screen before anything is approved.
     everyone: list[str] = list(envelope.cc_list)
@@ -710,6 +730,48 @@ async def _draft_reply(
         **({"hand_over": True} if getattr(envelope, "mode", "reply") == "hand_over" else {}),
         **({"suggestions": parts["suggestions"]} if parts["suggestions"] else {}),
         **({"missing": parts["missing"]} if parts["missing"] else {}),
+    }
+
+
+async def _delegate_draft(parts, *, rows, envelope, owner_email, sender_first, new_reader):
+    """The draft for the person who must act: composed to them, with the address code found or none."""
+    first = parts["delegate"]
+
+    async def search(name: str):
+        page = await new_reader().search_hybrid(
+            intent=name,
+            queries=[f"from:{name}", f"to:{name}"],
+            mailbox="anywhere",
+            limit=15,
+            read_top_bodies=0,
+        )
+        values: list[str] = []
+        for row in page.get("untrusted_external_content") or []:
+            values.extend(str(row.get(field) or "") for field in ("sender", "recipient"))
+        return values
+
+    found = await mail_delegate.find(
+        first,
+        rows,
+        owner_email=owner_email,
+        avoid=[envelope.recipient_email],
+        search=search,
+    )
+    told = mail_delegate.note(first, found, sender_first=sender_first)
+    return {
+        "to": found.address or "",
+        "from": owner_email,
+        "subject": mail_delegate.subject_for(envelope.subject),
+        "body": parts["body"],
+        "cc": [],
+        "reply_all_cc": [],
+        "delegate": {"name": first, "found": bool(found.address)},
+        **({"suggestions": parts["suggestions"]} if parts["suggestions"] else {}),
+        **(
+            {"missing": [told, *parts["missing"]][:3]}
+            if told
+            else ({"missing": parts["missing"]} if parts["missing"] else {})
+        ),
     }
 
 
