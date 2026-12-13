@@ -253,7 +253,7 @@ export function CircleInvitePeopleSheet({
       onInvited?.();
       await load();
     } catch (error) {
-      toast.error(growErrorMessage(error, "Could not add them."), { className: connectTypography.toast });
+      toast.error(growErrorMessage(error, "Could not send the invitation."), { className: connectTypography.toast });
       // Do not reconcile selected ids against one partial page. A failed
       // mutation can mean eligibility/capacity changed, so clear the stale
       // authority and reload a fresh bounded page.
@@ -299,7 +299,7 @@ export function CircleInvitePeopleSheet({
         <SheetHeader>
           <SheetTitle>Add people to {circleName}</SheetTitle>
           <SheetDescription>
-            Choose connections to add to this Circle.
+            Choose connections. They join after accepting.
           </SheetDescription>
         </SheetHeader>
 
@@ -332,10 +332,10 @@ export function CircleInvitePeopleSheet({
                     className="circle-invite-group"
                     description={
                       remainingCapacity > CIRCLE_INVITE_BATCH_LIMIT
-                        ? `Add up to ${CIRCLE_INVITE_BATCH_LIMIT} people at a time. ${remainingCapacity} Circle slots remain.`
+                        ? `Invite up to ${CIRCLE_INVITE_BATCH_LIMIT} people at a time. ${remainingCapacity} Circle slots remain.`
                         : remainingCapacity === 1
-                        ? "You can add 1 more person right now."
-                        : `You can add ${remainingCapacity} more people right now.`
+                        ? "You can invite 1 more person right now."
+                        : `You can invite ${remainingCapacity} more people right now.`
                     }
                     testId="one-location-circle-grow-eligible-connections"
                   >
@@ -364,7 +364,7 @@ export function CircleInvitePeopleSheet({
                           description={<CirclePersonSelectionDetail person={connection} />}
                           describeContent
                           ariaPressed={selected}
-                          ariaLabel={`${selected ? "Deselect" : "Select"} ${connectPersonName(connection)} for Circle`}
+                          ariaLabel={`${selected ? "Deselect" : "Select"} ${connectPersonName(connection)} for Circle invitation`}
                           disabled={!selected && atCapacity}
                           trailing={
                             <span className="flex shrink-0 items-center gap-3">
@@ -400,7 +400,7 @@ export function CircleInvitePeopleSheet({
                   <EmptyState
                     title={
                       remainingCapacity === 0
-                        ? "No slots available"
+                        ? "No invitation slots available"
                         : search.trim()
                           ? "No matching connections"
                           : "No connections to add"
@@ -484,7 +484,7 @@ export function CircleInvitePeopleSheet({
             className={BLOCKED_CTA}
           >
             {selectedConnections.size
-              ? `Add ${selectedConnections.size} ${
+              ? `Invite ${selectedConnections.size} ${
                   selectedConnections.size === 1 ? "person" : "people"
                 }`
               : "Select people"}
@@ -568,7 +568,7 @@ export function CircleGrowActions({
           className="h-11 rounded-full font-semibold"
         >
           <UserPlus className="mr-2 h-4 w-4" />
-          Add people
+          Invite people
         </Button>
       ) : null}
       <Button

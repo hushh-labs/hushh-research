@@ -64,15 +64,15 @@ describe("CircleGrowActions", () => {
     const props = growProps();
     render(<CircleGrowActions {...props} />);
 
-    fireEvent.click(screen.getByRole("button", { name: /Add people/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Invite people/i }));
 
     const choice = await screen.findByRole("button", {
-        name: /Select Asha Meena for Circle/i,
+        name: /Select Asha Meena for Circle invitation/i,
       });
     expect(choice).toHaveAccessibleDescription("Connected from your contacts");
     expect(screen.getByText("Connected from your contacts")).toHaveClass("sr-only");
     fireEvent.click(choice);
-    fireEvent.click(screen.getByRole("button", { name: "Add 1 person" }));
+    fireEvent.click(screen.getByRole("button", { name: "Invite 1 person" }));
 
     await waitFor(() =>
       expect(props.onInviteConnections).toHaveBeenCalledWith("circle-1", [
@@ -81,11 +81,11 @@ describe("CircleGrowActions", () => {
     );
   });
 
-  it("hides Add people for members without invite capability but keeps Share code", () => {
+  it("hides Invite people for members without invite capability but keeps Share code", () => {
     const props = growProps();
     render(<CircleGrowActions {...props} canInvite={false} />);
 
-    expect(screen.queryByRole("button", { name: /Add people/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Invite people/i })).toBeNull();
     expect(screen.getByRole("button", { name: /Share code/i })).toBeTruthy();
   });
 });
@@ -277,7 +277,7 @@ describe("CircleInvitePeopleSheet", () => {
         await screen.findByTestId("one-location-circle-grow-eligible-neel-user"),
       ).getByRole("button", { name: /^(Select|Deselect) / }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Add 2 people" }));
+    fireEvent.click(screen.getByRole("button", { name: "Invite 2 people" }));
 
     await waitFor(() =>
       expect(onInviteConnections).toHaveBeenCalledWith("circle-1", [
@@ -314,7 +314,7 @@ describe("CircleInvitePeopleSheet", () => {
     );
 
     expect(
-      await screen.findByText(/Add up to 20 people at a time/i),
+      await screen.findByText(/Invite up to 20 people at a time/i),
     ).toBeTruthy();
     for (const invitee of invitees.slice(0, 20)) {
       fireEvent.click(
@@ -331,7 +331,7 @@ describe("CircleInvitePeopleSheet", () => {
       ).getByRole("button", { name: /^(Select|Deselect) / }),
     ).toBeDisabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add 20 people" }));
+    fireEvent.click(screen.getByRole("button", { name: "Invite 20 people" }));
 
     await waitFor(() =>
       expect(onInviteConnections).toHaveBeenCalledWith(
@@ -381,7 +381,7 @@ describe("CircleInvitePeopleSheet", () => {
         await screen.findByTestId("one-location-circle-grow-eligible-neel-user"),
       ).getByRole("button", { name: /^(Select|Deselect) / }),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Add 2 people" }));
+    fireEvent.click(screen.getByRole("button", { name: "Invite 2 people" }));
 
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(

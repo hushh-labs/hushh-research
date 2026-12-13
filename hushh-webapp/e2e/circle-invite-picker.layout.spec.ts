@@ -109,7 +109,7 @@ for (const viewport of [
     await expect(dialog).toBeVisible();
     await awaitProductFont(page);
     await expect(dialog.getByText("Connected person 1", { exact: true })).toBeVisible();
-    await expect(dialog.getByRole("button", { name: "Select Connected person 1 for Circle" })).toHaveAccessibleDescription(/Connected .*Verified advisor.*Connected from your contacts/);
+    await expect(dialog.getByRole("button", { name: "Select Connected person 1 for Circle invitation" })).toHaveAccessibleDescription(/Connected .*Verified advisor.*Connected from your contacts/);
     await expect(dialog.getByText("Connected from your contacts").first()).toHaveClass(/\bsr-only\b/);
     // Content arriving during entry can cancel an animation; both states settle before measurement.
     await page.evaluate(() => Promise.allSettled(document.getAnimations().map((animation) => animation.finished)));
@@ -187,7 +187,7 @@ for (const theme of ["light", "dark"]) {
     await dialog.getByPlaceholder("Search connections").fill("Connected person 1");
     const input = await dialog.getByPlaceholder("Search connections").elementHandle();
     await page.setViewportSize({ width: 393, height: 852 });
-    await expect(dialog.getByRole("button", { name: "Add 1 person", exact: true })).toBeEnabled();
+    await expect(dialog.getByRole("button", { name: "Invite 1 person", exact: true })).toBeEnabled();
     expect(await input!.evaluate(node => node === document.querySelector('input[placeholder="Search connections"]'))).toBe(true);
     await expect(dialog.getByPlaceholder("Search connections")).toHaveValue("Connected person 1");
     // Negative control: dropping independent centering reproduces the old
@@ -364,12 +364,12 @@ for (const width of [620, 621]) {
     await expect(dialog.locator('[data-slot="sheet-title"]')).toHaveCSS("line-height", "28px");
     await expect(dialog.getByPlaceholder("Search connections")).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
     await expect(dialog.getByPlaceholder("Search connections")).toHaveCSS("line-height", "22px");
-    const person = dialog.getByRole("button", { name: "Select Connected person 1 for Circle" });
+    const person = dialog.getByRole("button", { name: "Select Connected person 1 for Circle invitation" });
     await expect(person).toBeVisible();
     const action = dialog.getByRole("button", { name: "Select people", exact: true });
     await expect(action).toBeDisabled();
     await person.click();
-    const enabledAction = dialog.getByRole("button", { name: "Add 1 person", exact: true });
+    const enabledAction = dialog.getByRole("button", { name: "Invite 1 person", exact: true });
     await expect(enabledAction).toBeEnabled();
     await expect(enabledAction).toHaveCSS("font-size", "12px");
     await expect(enabledAction).toHaveCSS("line-height", "18px");
