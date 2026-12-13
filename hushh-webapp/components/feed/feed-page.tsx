@@ -680,7 +680,7 @@ function FeedPageSession({
         console.warn("[FeedPage] Failed to mark notifications read:", error);
       }
     })();
-  }, [userId, getSessionToken, isSessionCurrent, attention.mode, attention.modeRef]);
+  }, [userId, getSessionToken, isSessionCurrent, attention.modeRef]);
 
   // Mark the current watermark when the Feed is visible, and again for a truly
   // newer live row. Keep the hidden/unmount calls as a final settlement path
@@ -717,7 +717,7 @@ function FeedPageSession({
 
   useEffect(() => {
     if (!searchingActivity && visiblePage?.items[0]?.id) markSeen();
-  }, [visiblePage?.items, visiblePage?.read_snapshot?.fingerprint, markSeen, searchingActivity]);
+  }, [visiblePage?.items, visiblePage?.read_snapshot?.fingerprint, markSeen, searchingActivity, attention.mode]);
 
   // Keep unchanged rows stable, but include the presentation metadata: bundled
   // consent details and current counterpart photos can change under the same id.
