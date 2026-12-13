@@ -142,6 +142,18 @@ POD_FILES_ALWAYS_ON_TOOLS: frozenset[str] = frozenset({"files", "propose_file_sc
 ADK_SKILL_ALWAYS_ON_TOOLS: frozenset[str] = frozenset(
     {"list_skills", "load_skill", "load_skill_resource"}
 )
+# Suppressed under STATE_NATIVE_VISUAL_CHAT when one_finance_chat_semantic_brain is active
+# so Root One relies on deterministic <1ms Morphy-One A2UI auto-projection instead of
+# duplicate legacy show_* Finance card tools.
+LEGACY_FINANCE_CARD_TOOLS: frozenset[str] = frozenset(
+    {
+        "show_portfolio_card",
+        "show_portfolio_upload",
+        "show_market_gainers",
+        "show_stock_preview",
+    }
+)
+_STATE_NATIVE_VISUAL_CHAT = "temp:one_native_visual_chat"
 
 # Canonical deduplicated root tool inventory grouped by authority boundary.
 CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
@@ -600,8 +612,68 @@ def _is_tool_scoping_enabled(model: Any = None) -> bool:
     return False
 
 
+def suppress_legacy_finance_cards_before_model(callback_context: Any, llm_request: Any) -> bool:
+    """Suppress legacy show_* Finance card tools under STATE_NATIVE_VISUAL_CHAT.
+
+    Preserves the exact relative declaration order of every remaining tool so Gemini's
+    implicit prefix cache remains byte-stable across turns.
+    """
+    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+    if not one_finance_chat_semantic_brain_enabled():
+        return False
+    state = getattr(callback_context, "state", None)
+    if (
+        state is None
+        or not hasattr(state, "get")
+        or state.get(_STATE_NATIVE_VISUAL_CHAT) is not True
+    ):
+        return False
+    config = getattr(llm_request, "config", None)
+    existing_tools = list(getattr(config, "tools", None) or [])
+    if config is None or not existing_tools:
+        return False
+
+    filtered_tools: list[Any] = []
+    removed_names: set[str] = set()
+    for tool in existing_tools:
+        declarations = getattr(tool, "function_declarations", None)
+        if not declarations:
+            filtered_tools.append(tool)
+            continue
+        kept_decls = []
+        for decl in declarations:
+            name = str(getattr(decl, "name", "") or "")
+            if name in LEGACY_FINANCE_CARD_TOOLS:
+                removed_names.add(name)
+            else:
+                kept_decls.append(decl)
+        if kept_decls:
+            filtered_tools.append(
+                tool
+                if len(kept_decls) == len(declarations)
+                else tool.model_copy(update={"function_declarations": kept_decls})
+            )
+        else:
+            dumped = tool.model_dump(exclude={"function_declarations"}, exclude_none=True)
+            if dumped:
+                filtered_tools.append(tool.model_copy(update={"function_declarations": None}))
+
+    if not removed_names:
+        return False
+
+    config.tools = filtered_tools
+    tools_dict = getattr(llm_request, "tools_dict", None)
+    if isinstance(tools_dict, dict):
+        llm_request.tools_dict = {
+            name: tool for name, tool in tools_dict.items() if name not in removed_names
+        }
+    return True
+
+
 def scope_leaf_tools_before_model(callback_context: Any, llm_request: Any) -> None:
-    """Before-model callback: two-tier O(1) pack index + monotonic sticky pack latch."""
+    """Before-model callback: legacy Finance card suppression + optional two-tier pack index."""
+    suppress_legacy_finance_cards_before_model(callback_context, llm_request)
     if not _is_tool_scoping_enabled(getattr(llm_request, "model", None)):
         return
     config = getattr(llm_request, "config", None)

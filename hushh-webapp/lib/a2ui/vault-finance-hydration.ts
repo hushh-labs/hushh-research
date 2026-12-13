@@ -435,15 +435,32 @@ export function useA2uiVaultFinanceHydration(
             (m) => normalizeMarketSymbol(m.symbol) === ticker,
           )
         : undefined;
-      if (holding || quote || !isUnlocked) {
+      if (holding || quote || !isUnlocked || financialData !== undefined) {
         const prevStock =
           typeof nextDataModel.stock === "object" && nextDataModel.stock !== null
             ? (nextDataModel.stock as A2uiJsonObject)
             : {};
+        const seededPrice =
+          typeof prevStock.price === "string" &&
+          prevStock.price.trim().length > 0 &&
+          prevStock.price !== "Loading..." &&
+          prevStock.price !== "Delayed quote"
+            ? prevStock.price
+            : null;
+        const seededChange =
+          typeof prevStock.change === "string" &&
+          prevStock.change.trim().length > 0 &&
+          prevStock.change !== "--" &&
+          prevStock.change !== "Ready for analysis"
+            ? prevStock.change
+            : null;
         nextDataModel.stock = {
           ...prevStock,
-          price: quote && typeof quote.price === "number" ? formatMoney(quote.price, "USD") : "Delayed quote",
-          change: quote ? formatPct(quote.changePct) : "Ready for analysis",
+          price:
+            quote && typeof quote.price === "number"
+              ? formatMoney(quote.price, "USD")
+              : (seededPrice ?? "Delayed quote"),
+          change: quote ? formatPct(quote.changePct) : (seededChange ?? "Ready for analysis"),
           positionSummary: !isUnlocked
             ? "Vault locked"
             : holding

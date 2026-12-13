@@ -133,7 +133,7 @@ class NativePortfolioContext:
                 ttl_seconds=60,
             )
             tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
-            return {"status": "read_complete", "content_redacted": True}
+            return {"status": "read_complete", "content_redacted": True, "section": section}
         finally:
             self.close()
 

@@ -322,4 +322,101 @@ describe("Morphy-One A2UI v1.0 catalog and Semantic Agent Bridge", () => {
     fireEvent.click(view.getByTestId("a2ui-journey-daily_owner"));
     expect(view.getByText("Morning Portfolio & Vault Brief")).toBeTruthy();
   });
+
+  it("preserves server-seeded public spot quotes on stock_preview and renders multi-ticker market_quotes surfaces", () => {
+    const stockSurfaceMap = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "stock_nvda_live",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "NVDA research preview",
+            subtitle: "NVIDIA Corp · Tier 1",
+            capabilityAccent: "finance",
+            children: ["stock_metrics"],
+          },
+          {
+            id: "stock_metrics",
+            component: "MetricStrip",
+            items: [
+              { label: "Ticker", value: "NVDA" },
+              {
+                label: "Last price",
+                value: { "@path": "/stock/price" },
+                delta: { "@path": "/stock/change" },
+              },
+              { label: "Your holding", value: { "@path": "/stock/positionSummary" } },
+            ],
+          },
+        ],
+        dataModel: {
+          surfaceKind: "stock_preview",
+          ticker: "NVDA",
+          stock: {
+            price: "$142.50",
+            change: "+2.45%",
+            positionSummary: "Checking vault",
+          },
+        },
+      },
+    });
+
+    const stockView = render(
+      <A2uiSurfaceView surfaceId="stock_nvda_live" surface={stockSurfaceMap.get("stock_nvda_live")!} />,
+    );
+    expect(stockView.getByText("NVDA research preview")).toBeTruthy();
+    expect(stockView.getByText("$142.50")).toBeTruthy();
+    expect(stockView.getByText("+2.45%")).toBeTruthy();
+    expect(stockView.getByText("Vault locked")).toBeTruthy();
+
+    const quotesSurfaceMap = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "market_quotes_batch",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "SurfaceCard",
+            title: "Live market quotes",
+            subtitle: "Live spot quotes (2 tickers)",
+            capabilityAccent: "finance",
+            children: ["quotes_metrics", "quotes_table"],
+          },
+          {
+            id: "quotes_metrics",
+            component: "MetricStrip",
+            items: [
+              { label: "NVDA", value: "$142.50", delta: "+2.45%", semanticRole: "success" },
+              { label: "AAPL", value: "$234.10", delta: "-0.65%", semanticRole: "danger" },
+            ],
+          },
+          {
+            id: "quotes_table",
+            component: "DataTable",
+            label: "Public live spot quotes",
+            columns: ["Ticker", "Company", "Spot Price", "Today", "Source"],
+            rows: [
+              ["NVDA", "NVIDIA Corp", "$142.50", "+2.45%", "yahoo_quote_fast"],
+              ["AAPL", "Apple Inc", "$234.10", "-0.65%", "yahoo_quote_fast"],
+            ],
+          },
+        ],
+        dataModel: { surfaceKind: "market_quotes", quoteCount: 2 },
+      },
+    });
+
+    const quotesView = render(
+      <A2uiSurfaceView
+        surfaceId="market_quotes_batch"
+        surface={quotesSurfaceMap.get("market_quotes_batch")!}
+      />,
+    );
+    expect(quotesView.getByText("Live market quotes")).toBeTruthy();
+    expect(quotesView.getByText("NVIDIA Corp")).toBeTruthy();
+    expect(quotesView.getByText("Apple Inc")).toBeTruthy();
+  });
 });

@@ -586,3 +586,95 @@ async def test_yahoo_chart_403_falls_back_to_query2_and_quote_row_preserves_none
     assert normalized is not None
     assert normalized["change_percent_today"] is None
     assert normalized["as_of"] == rows[0]["quoted_at"]
+
+
+@pytest.mark.asyncio
+async def test_native_visual_complementarity_stamps_ui_surface_on_finance_tools(monkeypatch):
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk.chat_adk_app import _NativeVisualComplementarityPlugin
+
+    plugin = _NativeVisualComplementarityPlugin()
+    tool = SimpleNamespace(name="get_market_quotes")
+    ctx = SimpleNamespace(state={"temp:one_native_visual_chat": True})
+    result = {
+        "status": "ok",
+        "quotes": [
+            {"ticker": "NVDA", "name": "NVIDIA", "price": 142.5, "change_percent_today": 1.2}
+        ],
+    }
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
+    assert (
+        await plugin.after_tool_callback(tool=tool, tool_args={}, tool_context=ctx, result=result)
+        is None
+    )
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    stamped = await plugin.after_tool_callback(
+        tool=tool, tool_args={}, tool_context=ctx, result=result
+    )
+    assert stamped is not None
+    assert stamped["_ui_surface"]["rendered"] is True
+    assert "send_a2ui_json_to_client" in stamped["_ui_surface"]["rule"]
+
+
+def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_order(monkeypatch):
+    from types import SimpleNamespace
+
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.tool_scoping import (
+        LEGACY_FINANCE_CARD_TOOLS,
+        scope_leaf_tools_before_model,
+    )
+
+    def _make_request():
+        names = [
+            "get_market_quotes",
+            "show_portfolio_card",
+            "read_portfolio_context",
+            "show_portfolio_upload",
+            "show_market_gainers",
+            "search_verified_advisors",
+            "show_stock_preview",
+            "gmail_search_mail",
+        ]
+        decls = [genai_types.FunctionDeclaration(name=n, description=n) for n in names]
+        return SimpleNamespace(
+            model="gemini-3.8-flash",
+            contents=[],
+            tools_dict={n: object() for n in names},
+            config=SimpleNamespace(tools=[genai_types.Tool(function_declarations=decls)]),
+        )
+
+    # Negative control: flag OFF leaves declarations untouched.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
+    req_off = _make_request()
+    scope_leaf_tools_before_model(
+        SimpleNamespace(state={"temp:one_native_visual_chat": True}), req_off
+    )
+    assert len(req_off.config.tools[0].function_declarations) == 8
+
+    # Negative control: non-visual chat leaves declarations untouched.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    req_non_visual = _make_request()
+    scope_leaf_tools_before_model(
+        SimpleNamespace(state={"temp:one_native_visual_chat": False}), req_non_visual
+    )
+    assert len(req_non_visual.config.tools[0].function_declarations) == 8
+
+    # Flag ON + STATE_NATIVE_VISUAL_CHAT removes all 4 legacy show_* tools in exact order.
+    req_on = _make_request()
+    scope_leaf_tools_before_model(
+        SimpleNamespace(state={"temp:one_native_visual_chat": True}), req_on
+    )
+    remaining = [d.name for d in req_on.config.tools[0].function_declarations]
+    assert remaining == [
+        "get_market_quotes",
+        "read_portfolio_context",
+        "search_verified_advisors",
+        "gmail_search_mail",
+    ]
+    assert LEGACY_FINANCE_CARD_TOOLS.isdisjoint(set(remaining))
+    assert LEGACY_FINANCE_CARD_TOOLS.isdisjoint(set(req_on.tools_dict.keys()))
