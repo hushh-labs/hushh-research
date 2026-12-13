@@ -1006,7 +1006,9 @@ export function FilesWorkspace({
                       }
                       const mediaKind =
                         entryItem.kind === "file" && entryItem.state === "ready"
-                          ? classifyMediaPreviewKind(entryItem.name)
+                          ? classifyMediaPreviewKind(entryItem.name, undefined, {
+                              includeTextAndBinary: true,
+                            })
                           : null;
                       if (mediaKind && typeof FilesService.readBytes === "function") {
                         const activeSignal = work.current.signal;

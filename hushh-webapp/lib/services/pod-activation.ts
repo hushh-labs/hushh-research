@@ -23,6 +23,12 @@ export async function activatePuppyWhenIdle(
       headers: { Authorization: `Bearer ${vaultOwnerToken}` },
     },
   );
+  if (response.status === 403) {
+    const refusal = await response.json().catch(() => null);
+    if (refusal?.detail?.code === "PUPPY_OWNER_APPROVAL_REQUIRED") {
+      throw new Error("PUPPY_OWNER_APPROVAL_REQUIRED");
+    }
+  }
   if (!response.ok)
     throw new Error(`PUPPY_ACTIVATION_UNAVAILABLE:${response.status}`);
   const deadline = Date.now() + 35_000;
@@ -43,6 +49,7 @@ export async function activatePuppyWhenIdle(
     signal?.throwIfAborted();
     const status = await ports.status(deviceId);
     if (status?.inference_ready) return;
+    if (status?.state === "busy") throw new Error("LOCAL_MODEL_OVERLOADED");
     // A withdrawn device keeps its revoked pod subject until the approved
     // device obtains a fresh binding and readmits. The successful hub
     // activation above proves the current owner grant; this pod observation

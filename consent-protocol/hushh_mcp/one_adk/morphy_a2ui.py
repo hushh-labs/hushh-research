@@ -10,10 +10,15 @@ and zero raw CSS or hex literals.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
+from datetime import date as _dt_date
+from datetime import datetime as _dt_datetime
 from functools import lru_cache
 from typing import Any, Literal
+from urllib.parse import urlparse
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from hushh_mcp.services.generated_contracts import generated_contract_path
 
@@ -482,6 +487,18 @@ def _clamp_table_cell(raw: Any, *, max_len: int = 200) -> str:
     return f"{text[: max_len - 1].rstrip()}…"
 
 
+def _safe_open_mail_url(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    candidate = raw.strip()
+    if not candidate or len(candidate) > 512 or any(ch.isspace() for ch in candidate):
+        return None
+    parsed = urlparse(candidate)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return None
+    return candidate
+
+
 def build_mail_brief_surface(
     *,
     items: Sequence[Any],
@@ -497,17 +514,55 @@ def build_mail_brief_surface(
 
     Emits plain two-column rows (``Email``, ``Summary``) with every cell clamped
     to at most 200 characters and never includes opaque ``source_ref`` values.
-    Optionally includes connected account badges, quick follow-up chips, and
-    governed footer actions while keeping the default shape deterministic.
+    Preserves readable subject, sender, date, snippet, and clickable ``Open mail``
+    URL metadata on ``dataModel.messages`` when provided by structured mail items.
     """
     rows: list[list[str]] = []
+    mail_items: list[dict[str, Any]] = []
+    has_rich_metadata = False
     for item in items:
         if isinstance(item, dict):
-            subject = item.get("subject") or item.get("email") or "Mail"
-            summary = item.get("detail") or item.get("summary") or item.get("state") or ""
+            subject = str(item.get("subject") or item.get("email") or "Mail").strip() or "Mail"
+            sender = str(item.get("from") or item.get("sender") or "").strip()
+            raw_date = item.get("received_at_local") or item.get("received_at") or item.get("date")
+            date_label = (
+                format_human_a2ui_datetime(raw_date)
+                or (str(raw_date).strip() if isinstance(raw_date, str) else "")
+            ).strip()
+            base_detail = str(
+                item.get("detail")
+                or item.get("summary")
+                or item.get("snippet")
+                or item.get("state")
+                or ""
+            ).strip()
+            summary_parts: list[str] = []
+            if sender and (not base_detail or sender.lower() not in base_detail.lower()):
+                summary_parts.append(sender)
+            if date_label and (not base_detail or date_label.lower() not in base_detail.lower()):
+                summary_parts.append(date_label)
+            if base_detail:
+                summary_parts.append(base_detail)
+            summary = " · ".join(summary_parts) if summary_parts else "Matched message"
+            open_url = _safe_open_mail_url(
+                item.get("gmail_web_link") or item.get("open_mail_url") or item.get("url")
+            )
+            if sender or date_label or open_url:
+                has_rich_metadata = True
+            entry: dict[str, Any] = {"subject": _clamp_table_cell(subject, max_len=200)}
+            if sender:
+                entry["sender"] = sender[:120]
+            if date_label:
+                entry["date"] = date_label[:60]
+            if base_detail:
+                entry["snippet"] = base_detail[:240]
+            if open_url:
+                entry["openMailUrl"] = open_url
+                entry["openMailLabel"] = "Open mail"
+            mail_items.append(entry)
         elif isinstance(item, (tuple, list)) and len(item) >= 2:
-            subject = item[0] or "Mail"
-            summary = item[1] or ""
+            subject = str(item[0] or "Mail").strip() or "Mail"
+            summary = str(item[1] or "").strip()
         else:
             raise ValueError("Each mail brief item must be a mapping or (subject, summary) pair")
         rows.append([_clamp_table_cell(subject), _clamp_table_cell(summary)])
@@ -568,6 +623,11 @@ def build_mail_brief_surface(
                 "chips": clean_chips,
             }
         )
+    data_model = (
+        {"surfaceKind": "mail_brief", "messages": mail_items}
+        if has_rich_metadata and mail_items
+        else None
+    )
     return _compose_card_surface(
         surface_id=surface_id or uuid4().hex,
         title=title,
@@ -576,6 +636,7 @@ def build_mail_brief_surface(
         body_ids=body_ids,
         components=components,
         footer_actions=footer_actions,
+        data_model=data_model,
     )
 
 
@@ -2076,22 +2137,143 @@ def build_sensitive_code_surface(
     )
 
 
+_TIME_WINDOW_DURATION_RE = re.compile(
+    r"(\d{1,2}:\d{2}\s*[AP]M)\s*-\s*(\d{1,2}:\d{2}\s*[AP]M)",
+    re.IGNORECASE,
+)
+
+
+def _format_duration_minutes(minutes: int) -> str:
+    mins = max(1, int(minutes))
+    hours, rem = divmod(mins, 60)
+    if hours == 0:
+        return f"{rem} min"
+    if rem == 0:
+        return f"{hours} hr"
+    return f"{hours} hr {rem} min"
+
+
+def _compute_duration_label(
+    start_at: str | None,
+    end_at: str | None,
+    *,
+    all_day: bool = False,
+    time_window: str | None = None,
+) -> str | None:
+    if all_day:
+        return "All day"
+    if isinstance(start_at, str) and isinstance(end_at, str):
+        s_raw = start_at.strip()
+        e_raw = end_at.strip()
+        if s_raw and e_raw:
+            try:
+                s_dt = _dt_datetime.fromisoformat(
+                    s_raw[:-1] + "+00:00" if s_raw.endswith("Z") else s_raw
+                )
+                e_dt = _dt_datetime.fromisoformat(
+                    e_raw[:-1] + "+00:00" if e_raw.endswith("Z") else e_raw
+                )
+                diff_min = int(round((e_dt - s_dt).total_seconds() / 60))
+                if diff_min > 0:
+                    return _format_duration_minutes(diff_min)
+            except ValueError:
+                pass
+    if isinstance(time_window, str) and time_window.strip():
+        if "all day" in time_window.lower():
+            return "All day"
+        match = _TIME_WINDOW_DURATION_RE.search(time_window)
+        if match:
+            try:
+                s_t = _dt_datetime.strptime(re.sub(r"\s+", "", match.group(1).upper()), "%I:%M%p")
+                e_t = _dt_datetime.strptime(re.sub(r"\s+", "", match.group(2).upper()), "%I:%M%p")
+                diff_min = int((e_t - s_t).total_seconds() // 60)
+                if diff_min <= 0:
+                    diff_min += 24 * 60
+                if 1 <= diff_min <= 24 * 60:
+                    return _format_duration_minutes(diff_min)
+            except ValueError:
+                pass
+    return None
+
+
+def _combine_local_window(start_label: str, end_label: str | None) -> tuple[str, str]:
+    if " · " in start_label:
+        s_date, s_time = start_label.split(" · ", 1)
+    else:
+        return start_label, ""
+    if not end_label or " · " not in end_label:
+        return s_date, s_time
+    e_date, e_time = end_label.split(" · ", 1)
+    if s_date == e_date and s_time != e_time:
+        # Avoid repeating the same trailing timezone abbreviation on both start and end.
+        s_parts = s_time.rsplit(" ", 1)
+        e_parts = e_time.rsplit(" ", 1)
+        if (
+            len(s_parts) == 2
+            and len(e_parts) == 2
+            and s_parts[1] == e_parts[1]
+            and s_parts[1].upper() not in {"AM", "PM"}
+        ):
+            s_time = s_parts[0]
+        return s_date, f"{s_time} - {e_time}"
+    return s_date, f"{s_time} - {e_date}, {e_time}" if e_time else s_time
+
+
 def build_calendar_proposal_surface(
     *,
     action: Literal["create", "reschedule", "cancel"] = "create",
     title: str,
     date_label: str,
     time_window: str,
-    duration_label: str = "30m",
+    duration_label: str = "30 min",
     attendees_summary: str | None = None,
     location_or_meet: str | None = None,
     conflict_summary: str | None = None,
     slot_options: Sequence[dict[str, str]] = (),
     proposal_id: str | None = None,
     surface_id: str | None = None,
+    time_zone: str | None = None,
+    start_at: str | None = None,
+    end_at: str | None = None,
+    all_day: bool = False,
 ) -> dict[str, Any]:
     """Compose Archetype #4 Visual Time-Block A2UI v1.0 surface for Calendar proposals."""
     sid = surface_id or f"cal_proposal_{uuid4().hex[:12]}"
+    resolved_date = (date_label or "").strip()
+    resolved_window = (time_window or "").strip()
+    clean_tz = (time_zone or "").strip() or None
+    if start_at:
+        fmt_start = format_human_a2ui_datetime(
+            start_at, all_day_hint=all_day, time_zone=clean_tz, include_tz=bool(clean_tz)
+        )
+        fmt_end = (
+            format_human_a2ui_datetime(
+                end_at, all_day_hint=all_day, time_zone=clean_tz, include_tz=bool(clean_tz)
+            )
+            if end_at
+            else None
+        )
+        if fmt_start:
+            local_date, local_window = _combine_local_window(fmt_start, fmt_end)
+            if local_date:
+                resolved_date = local_date
+            if all_day:
+                resolved_window = "All day"
+            elif local_window:
+                resolved_window = local_window
+    resolved_duration = (duration_label or "").strip()
+    if (
+        not resolved_duration
+        or resolved_duration.casefold() == "event"
+        or (start_at and end_at and resolved_duration in {"30m", "30 min"})
+    ):
+        computed_dur = _compute_duration_label(
+            start_at, end_at, all_day=all_day, time_window=resolved_window
+        )
+        if computed_dur:
+            resolved_duration = computed_dur
+        elif resolved_duration.casefold() == "event":
+            resolved_duration = "All day" if all_day else "30 min"
     heading = (
         f"Reschedule: {title}"
         if action == "reschedule"
@@ -2105,9 +2287,9 @@ def build_calendar_proposal_surface(
             "id": "time_block_metrics",
             "component": "MetricStrip",
             "items": [
-                {"label": "Date", "value": (date_label or "Upcoming").strip()[:60]},
-                {"label": "Window", "value": (time_window or "Time TBD").strip()[:60]},
-                {"label": "Duration", "value": (duration_label or "30m").strip()[:60]},
+                {"label": "Date", "value": (resolved_date or "Upcoming")[:60]},
+                {"label": "Window", "value": (resolved_window or "Time TBD")[:60]},
+                {"label": "Duration", "value": (resolved_duration or "30 min")[:60]},
             ],
         }
     ]
@@ -2159,7 +2341,9 @@ def build_calendar_proposal_surface(
                 "defaultValue": clean_slots[0]["value"],
             }
         )
-    suffix = f":{proposal_id.strip().lower()}" if proposal_id and proposal_id.strip() else ""
+    # Preserve exact base64url case of gcal_<token> proposal IDs for pod claim verification.
+    clean_proposal_id = proposal_id.strip() if proposal_id and proposal_id.strip() else ""
+    suffix = f":{clean_proposal_id}" if clean_proposal_id else ""
     primary_label = (
         "Confirm cancellation"
         if action == "cancel"
@@ -2196,7 +2380,8 @@ def build_calendar_proposal_surface(
         data_model={
             "surfaceKind": "calendar_proposal",
             "calendarAction": action,
-            **({"proposalId": proposal_id.strip()} if proposal_id and proposal_id.strip() else {}),
+            **({"proposalId": clean_proposal_id} if clean_proposal_id else {}),
+            **({"timeZone": clean_tz} if clean_tz else {}),
         },
     )
 
@@ -2231,14 +2416,25 @@ def _humanize_a2ui_status(raw: str) -> str:
     return _A2UI_STATUS_LABELS.get(cleaned.lower(), cleaned)
 
 
-def format_human_a2ui_datetime(raw: Any, *, all_day_hint: bool = False) -> str | None:
+def format_human_a2ui_datetime(
+    raw: Any,
+    *,
+    all_day_hint: bool = False,
+    time_zone: str | None = None,
+    include_tz: bool = False,
+) -> str | None:
     """Format Google Calendar dicts, civil dates, or ISO-8601 strings into human date/time copy."""
-    from datetime import date as _date
-    from datetime import datetime as _dt
-
     if isinstance(raw, dict):
+        dict_tz = time_zone or (
+            raw.get("timeZone") if isinstance(raw.get("timeZone"), str) else None
+        )
         if raw.get("dateTime"):
-            return format_human_a2ui_datetime(raw.get("dateTime"), all_day_hint=False)
+            return format_human_a2ui_datetime(
+                raw.get("dateTime"),
+                all_day_hint=False,
+                time_zone=dict_tz,
+                include_tz=include_tz or bool(dict_tz),
+            )
         if raw.get("date"):
             return format_human_a2ui_datetime(raw.get("date"), all_day_hint=True)
         return None
@@ -2250,7 +2446,7 @@ def format_human_a2ui_datetime(raw: Any, *, all_day_hint: bool = False) -> str |
     # Civil date YYYY-MM-DD
     if len(val) == 10 and val[4] == "-" and val[7] == "-":
         try:
-            d = _date.fromisoformat(val)
+            d = _dt_date.fromisoformat(val)
             base = f"{d.strftime('%a, %b')} {d.day}"
             return f"{base} · All day" if all_day_hint else base
         except ValueError:
@@ -2258,20 +2454,36 @@ def format_human_a2ui_datetime(raw: Any, *, all_day_hint: bool = False) -> str |
     # ISO-8601 timestamp
     iso_candidate = val[:-1] + "+00:00" if val.endswith("Z") else val
     try:
-        dt = _dt.fromisoformat(iso_candidate)
+        dt = _dt_datetime.fromisoformat(iso_candidate)
+        tz_applied = False
+        if dt.tzinfo is not None and isinstance(time_zone, str) and time_zone.strip():
+            try:
+                dt = dt.astimezone(ZoneInfo(time_zone.strip()))
+                tz_applied = True
+            except (ValueError, ZoneInfoNotFoundError):
+                pass
         date_part = f"{dt.strftime('%a, %b')} {dt.day}"
         hour = dt.hour % 12 or 12
         ampm = "AM" if dt.hour < 12 else "PM"
         time_part = f"{hour}:{dt.minute:02d} {ampm}"
+        if (include_tz or tz_applied) and dt.tzinfo is not None:
+            tz_abbr = (dt.tzname() or "").strip()
+            if tz_abbr:
+                time_part = f"{time_part} {tz_abbr}"
         return f"{date_part} · {time_part}"
     except ValueError:
         return val
 
 
-def _format_calendar_event_when(ev: dict[str, Any]) -> str:
+def _format_calendar_event_when(ev: dict[str, Any], *, time_zone: str | None = None) -> str:
+    ev_tz = (
+        time_zone
+        or (ev.get("display_time_zone") if isinstance(ev.get("display_time_zone"), str) else None)
+        or (ev.get("time_zone") if isinstance(ev.get("time_zone"), str) else None)
+    )
     explicit = ev.get("when") or ev.get("time")
     if isinstance(explicit, str) and explicit.strip() and not explicit.strip().startswith("{"):
-        formatted = format_human_a2ui_datetime(explicit)
+        formatted = format_human_a2ui_datetime(explicit, time_zone=ev_tz, include_tz=bool(ev_tz))
         return formatted or explicit.strip()
 
     start_raw = (
@@ -2292,15 +2504,14 @@ def _format_calendar_event_when(ev: dict[str, Any]) -> str:
     if isinstance(all_day_date, str) and all_day_date.strip() and not start_raw:
         return format_human_a2ui_datetime(all_day_date, all_day_hint=True) or "All day"
 
-    start_label = format_human_a2ui_datetime(start_raw)
+    start_label = format_human_a2ui_datetime(start_raw, time_zone=ev_tz, include_tz=bool(ev_tz))
     if not start_label:
         return "Upcoming"
-    end_label = format_human_a2ui_datetime(end_raw)
+    end_label = format_human_a2ui_datetime(end_raw, time_zone=ev_tz, include_tz=bool(ev_tz))
     if end_label and " · " in start_label and " · " in end_label:
-        s_date, s_time = start_label.split(" · ", 1)
-        e_date, e_time = end_label.split(" · ", 1)
-        if s_date == e_date and s_time != e_time:
-            return f"{s_date} · {s_time} - {e_time}"
+        s_date, window = _combine_local_window(start_label, end_label)
+        if window:
+            return f"{s_date} · {window}"
     return start_label
 
 
@@ -2312,13 +2523,14 @@ def build_calendar_schedule_surface(
     conflict_count: int = 0,
     free_window_summary: str | None = None,
     surface_id: str | None = None,
+    time_zone: str | None = None,
 ) -> dict[str, Any]:
     """Compose a read-only Visual Schedule Summary A2UI v1.0 surface."""
     rows: list[list[str]] = []
     for ev in events[:25]:
         if not isinstance(ev, dict):
             continue
-        when = _clamp_table_cell(_format_calendar_event_when(ev), max_len=80)
+        when = _clamp_table_cell(_format_calendar_event_when(ev, time_zone=time_zone), max_len=80)
         ev_title = _clamp_table_cell(
             ev.get("title") or ev.get("summary") or "Calendar event", max_len=120
         )

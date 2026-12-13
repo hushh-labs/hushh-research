@@ -56,8 +56,8 @@ export function ProfilePaneDrag({ open, presentationKey, panelRef, semanticRef =
       } else {
         panel.removeAttribute("data-profile-pull"); scrim.removeAttribute("data-profile-pull");
       }
-      for (const property of ["transform", "transition", "will-change", "--profile-pull-x"]) panel.style.removeProperty(property);
-      for (const property of ["opacity", "transition", "will-change", "--profile-pull-opacity"]) scrim.style.removeProperty(property);
+      for (const property of ["transform", "transition", "transition-duration", "transition-timing-function", "will-change", "--profile-pull-x"]) panel.style.removeProperty(property);
+      for (const property of ["opacity", "transition", "transition-duration", "transition-timing-function", "will-change", "--profile-pull-opacity"]) scrim.style.removeProperty(property);
       settling = false;
       setDragging(false);
     };
@@ -72,13 +72,17 @@ export function ProfilePaneDrag({ open, presentationKey, panelRef, semanticRef =
       settling = true;
       panel.dataset.profilePull = "drag";
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const durationMs = 185;
+      const durationMs = 180;
       const normSlope = startOffset > 2
         ? Math.min(1.04, Math.max(0.55, 0.18 * ((Math.abs(releaseVelocityPxPerSec) * (durationMs / 1000)) / startOffset)))
         : 1;
       const curve = `cubic-bezier(0.18, ${normSlope.toFixed(3)}, 0.3, 1)`;
-      panel.style.transition = reduced ? "none" : `transform ${durationMs}ms ${curve}`;
-      scrim.style.transition = reduced ? "none" : `opacity ${durationMs}ms ${curve}`;
+      panel.dataset.profilePull = "settle";
+      scrim.dataset.profilePull = "settle";
+      panel.style.setProperty("transition-duration", reduced ? "0ms" : `${durationMs}ms`, "important");
+      panel.style.setProperty("transition-timing-function", curve, "important");
+      scrim.style.setProperty("transition-duration", reduced ? "0ms" : `${durationMs}ms`, "important");
+      scrim.style.setProperty("transition-timing-function", curve, "important");
       panel.style.setProperty("--profile-pull-x", "0px");
       panel.style.transform = "translate3d(0px, 0, 0)";
       scrim.style.opacity = "1";
@@ -89,7 +93,7 @@ export function ProfilePaneDrag({ open, presentationKey, panelRef, semanticRef =
       }
       timer = window.setTimeout(() => {
         if (generation === currentGeneration) clear();
-      }, 190);
+      }, durationMs + 10);
     };
     reconcile.current = (nextOpen) => {
       if (nextOpen) {
@@ -98,6 +102,7 @@ export function ProfilePaneDrag({ open, presentationKey, panelRef, semanticRef =
         return;
       }
       cancelSettlement();
+      if (panel.dataset.profilePull === "exit") return;
       if (!pull?.engaged && !settling) return;
       // Close may interrupt spring-back, after the pointer was cleared. Exit
       // from the rendered position rather than suppressing the exit animation.
@@ -116,7 +121,7 @@ export function ProfilePaneDrag({ open, presentationKey, panelRef, semanticRef =
       if (event.touches.length !== 1) { restore(); return; }
       const target = event.target instanceof Element ? event.target : null;
       if (blocked() || !target || !panel.contains(target) || target.closest(
-        'button, a, input, textarea, select, [contenteditable]:not([contenteditable="false"]), [inert], [hidden], [data-no-profile-swipe], [data-no-route-swipe], [data-swipe-views-horizontal-scroll], [data-slot="carousel"], [data-slot="slider"], [role="slider"]',
+        'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [inert], [hidden], .profile-pane-close, [aria-label="Close Profile"], [aria-label="Back"], [data-no-profile-swipe], [data-no-route-swipe], [data-swipe-views-horizontal-scroll], [data-slot="carousel"], [data-slot="slider"], [role="slider"]',
       ) || window.getSelection()?.toString()) return;
       for (let node: Element | null = target; node; node = node.parentElement) {
         if (["auto", "scroll"].includes(getComputedStyle(node).overflowX) && node.scrollWidth > node.clientWidth + 4) return;
@@ -176,17 +181,31 @@ export function ProfilePaneDrag({ open, presentationKey, panelRef, semanticRef =
       const instantVx = velocityTracker.velocityPxPerSec(event.timeStamp);
       const avgVelocity = dx / Math.max(1, event.timeStamp - pull.time);
       const effectiveVelocity = Math.max(avgVelocity, instantVx / 1000);
+      // Apple exponential momentum projection (decelerationRate = 0.992 for drawers)
+      const projectedOffset = pull.offset + dx + ((Math.max(0, instantVx) / 1000) * 0.992) / (1 - 0.992);
       const commit = !blocked() && dx > Math.abs(dy) * 1.12 &&
-        (dx >= 72 || (dx >= 16 && effectiveVelocity >= 0.48));
+        (dx >= 72 || projectedOffset >= pull.width * 0.48 || (dx >= 16 && effectiveVelocity >= 0.42));
       event.stopPropagation();
       suppressClickUntil = performance.now() + 500;
       if (!commit) { restore(instantVx); return; }
+      const exitWidth = pull.width;
+      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const exitDurationMs = reduced ? 0 : 210;
       pull = null;
       settling = true;
       panel.dataset.profilePull = "exit";
       scrim.dataset.profilePull = "exit";
+      panel.style.setProperty("transition-duration", `${exitDurationMs}ms`, "important");
+      panel.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
+      scrim.style.setProperty("transition-duration", `${exitDurationMs}ms`, "important");
+      scrim.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
+      panel.style.transform = `translate3d(${exitWidth}px, 0, 0)`;
+      scrim.style.opacity = "0";
       appHaptic("selection");
       owner.current.onClose(); // Once, through the existing controlled Sheet.
+      timer = window.setTimeout(() => {
+        clear(false);
+      }, exitDurationMs + 20);
     };
     const click = (event: MouseEvent) => {
       if (event.detail !== 0 && performance.now() < suppressClickUntil) {

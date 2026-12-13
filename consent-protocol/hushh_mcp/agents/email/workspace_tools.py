@@ -266,12 +266,21 @@ async def gmail_manage_drafts(
         confirmed: Set ``True`` ONLY after the person explicitly confirms
             ``delete`` or ``cancel_scheduled``.
     """
+    act = str(action or "list").strip().lower()
+    if tool_context.state.get("temp:one_execution_surface") == "scheduled_task" and act not in {
+        "list",
+        "get",
+        "list_scheduled",
+    }:
+        return {
+            "status": "blocked",
+            "message": "Scheduled runs can return unsent text. Open Chat to change Gmail drafts.",
+        }
     user_id = await _owner_id(tool_context)
     if user_id is None:
         return {"status": "unavailable", "message": "Gmail drafts require an authorized chat."}
     tz_name = str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip() or "UTC"
     svc = get_gmail_labels_drafts_settings_service()
-    act = str(action or "list").strip().lower()
 
     try:
         if act == "list":

@@ -94,6 +94,10 @@ class _Holding(_Closed):
     name: Label
     currency: Currency | None
     market_value: FiniteFloat | None
+    quantity: FiniteFloat | None = None
+    unit_price: FiniteFloat | None = None
+    cost_basis: FiniteFloat | None = None
+    unrealized_gain: FiniteFloat | None = None
 
 
 class _Holdings(_Closed):
@@ -126,6 +130,13 @@ class _Available(_Closed):
     date_kind: Literal["statement_end", "last_synced", "unknown"]
     as_of: str | None = Field(max_length=30)
     currency: Currency | None
+    total_value: FiniteFloat | None = None
+    cash_value: FiniteFloat | None = None
+    receivables_value: FiniteFloat | None = None
+    statement_date: str | None = Field(default=None, max_length=30)
+    stale_days: SafeCount | None = None
+    is_stale: bool | None = None
+    is_synthetic_test: bool | None = None
     holdings: _Holdings | None = None
     allocation: list[_Allocation] | None = Field(default=None, max_length=6)
     allocation_total: Annotated[FiniteFloat, Field(gt=0)] | None = None
@@ -189,6 +200,8 @@ def validate_portfolio_context_result(
         raise ValueError("Portfolio observation date has the wrong source.")
     else:
         datetime.fromisoformat(result.as_of.replace("Z", "+00:00"))
+    if result.statement_date is not None:
+        datetime.fromisoformat(result.statement_date.replace("Z", "+00:00"))
     if result.holdings and not (
         len(result.holdings.positions)
         <= result.holdings.matched_count

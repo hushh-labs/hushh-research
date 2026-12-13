@@ -635,6 +635,10 @@ async def resolve_personal_agent_status(
         row=row,
         registry_read_ok=registry_read_ok,
     )
+    from hushh_mcp.services.puppy_placement import puppy_sandbox_ready
+
+    if result["hostingMode"] == "hussh_pods" and puppy_sandbox_ready(row):
+        result["puppySandboxRelayEnabled"] = True
     result["connectorCustody"] = "private_agent"
     credential_mode = str((row or {}).get("model_credential_mode") or "").strip()
     if credential_mode:

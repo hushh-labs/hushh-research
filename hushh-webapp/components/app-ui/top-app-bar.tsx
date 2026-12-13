@@ -226,7 +226,7 @@ function resolveCommonRouteBreadcrumb(
 ): TopShellBreadcrumbConfig | null {
   const section = getAgentSection(lastAgentSectionId);
   const backHref = section?.href ?? ROUTES.ONE_HOME;
-  const parentLabel = section?.label ?? "One";
+  const parentLabel = section?.label ?? "Dashboard";
 
   if (pathname === ROUTES.PROFILE) {
     return {
@@ -257,9 +257,16 @@ function getScrolledRouteTitle(pathname: string): {
   if (pathname === ROUTES.DEVELOPERS) {
     return { label: "Developers", icon: Code2, interactive: false as const };
   }
-  if (pathname === ROUTES.HOME || pathname === ROUTES.ONE_HOME) {
+  if (pathname === ROUTES.HOME) {
     return {
       label: "One",
+      icon: LayoutDashboard,
+      interactive: false as const,
+    };
+  }
+  if (pathname === ROUTES.ONE_HOME) {
+    return {
+      label: "Dashboard",
       icon: LayoutDashboard,
       interactive: false as const,
     };

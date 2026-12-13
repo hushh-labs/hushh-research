@@ -39,10 +39,9 @@ async def test_location_review_is_admitted_only_for_main_owner_chat(monkeypatch)
 
     props = {"mainChat": True, "locationChatReview": True}
     monkeypatch.delenv("ONE_MAIN_CHAT_LOCATION_ENABLED", raising=False)
-    assert not admit_location_chat_review(props, owner_admitted=True)
-    for env in ("dev", "development", "uat"):
+    assert admit_location_chat_review(props, owner_admitted=True)
+    for env in ("dev", "development", "uat", "staging", "production"):
         assert admit_location_chat_review(props, owner_admitted=True, pod_environment=env)
-    assert not admit_location_chat_review(props, owner_admitted=True, pod_environment="production")
     monkeypatch.setenv("ONE_MAIN_CHAT_LOCATION_ENABLED", "false")
     assert not admit_location_chat_review(props, owner_admitted=True, pod_environment="uat")
     monkeypatch.setenv("ONE_MAIN_CHAT_LOCATION_ENABLED", "true")
@@ -55,13 +54,20 @@ async def test_location_review_is_admitted_only_for_main_owner_chat(monkeypatch)
     assert not admit_location_chat_review(
         {**regular, "locationChatReview": False}, owner_admitted=True
     )
-    for pathname in ("/?locationSetupReturn=example", "/#chat", "/?panel=connectors"):
+    for pathname in (
+        "/?locationSetupReturn=example",
+        "/#chat",
+        "/?panel=connectors",
+        "/one",
+        "/chat",
+        "/one/chat",
+    ):
         assert admit_location_chat_review(
             {**regular, "screenContext": {"route": {"pathname": pathname}}}, owner_admitted=True
         )
     for screen in (
         {"route": {"pathname": "//example.com/?"}},
-        {"route": {"pathname": "/one?next=/"}},
+        {"route": {"pathname": "/one/settings?next=/"}},
         {},
         [],
         {"route": None},

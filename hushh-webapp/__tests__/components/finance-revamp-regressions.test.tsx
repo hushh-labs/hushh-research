@@ -963,7 +963,7 @@ describe("Finance revamp regressions", () => {
     expect(screen.queryByTestId("analysis-public-only-upsell")).toBeNull();
   });
 
-  it("projects cash-flow totals, holdings snapshot, concentration, winners/losers, health score, risk profile, and saved stock verdicts into Consented Financial Summary without leaking account numbers", async () => {
+  it("projects cash-flow totals, holdings snapshot, concentration, winners/losers, risk profile, and saved stock verdicts into Consented Financial Summary without leaking account numbers or device-local reviews", async () => {
     const { formatConsentedFinancialSummary } = await import("@/lib/agent/agent-pkm-memory");
     const summary = formatConsentedFinancialSummary({
       account_number: "9999-SECRET-ACCT",
@@ -993,7 +993,7 @@ describe("Finance revamp regressions", () => {
     expect(summary).toContain("Portfolio Snapshot: 3 holdings, total $410,019");
     expect(summary).toContain("Portfolio Posture: top 5 weight 32.8%, cash cushion 4.5% ($18,450)");
     expect(summary).toContain("Portfolio Movers: 2 up, 1 down; top winner VOO (+23.6%); weakest JNJ (-7.4%)");
-    expect(summary).toContain("Portfolio Health Score: 82/100 (Well diversified across 12 positions.)");
+    expect(summary).not.toContain("Portfolio Health Score");
     expect(summary).toContain("Investor Profile: Aggressive Growth");
     expect(summary).toContain("Saved Stock Analyses: NVDA BUY (85%, 2026-12-12); AAPL HOLD (72%, 2026-12-11)");
     expect(summary).not.toContain("9999-SECRET-ACCT");

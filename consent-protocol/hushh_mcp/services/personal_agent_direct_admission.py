@@ -12,10 +12,10 @@ import json
 from typing import Any, Optional
 
 from hushh_mcp.services.compute_backend import (
-    is_owner_cloud_target,
     is_private_pod_row,
     owner_cloud_bind,
 )
+from hushh_mcp.services.puppy_placement import puppy_placement_matches
 
 
 def _detached_endpoint_floor(metadata: Any) -> int:
@@ -247,10 +247,11 @@ async def record_binding(
             if puppy_approval is not None:
                 approval = (metadata.get("puppyAccess") or {}).get(device_id) or {}
                 if (
-                    not is_owner_cloud_target(owner["deployment_target"])
+                    approval != puppy_approval
                     or approval.get("enabled") is not True
-                    or approval.get("podKeyId") != puppy_approval["podKeyId"]
-                    or approval.get("serviceUid") != puppy_approval["serviceUid"]
+                    or approval.get("podKeyId") != owner["pod_key_id"]
+                    or approval.get("serviceUid") != metadata.get("serviceUid")
+                    or not puppy_placement_matches(owner, approval)
                 ):
                     return False
             conn.execute(

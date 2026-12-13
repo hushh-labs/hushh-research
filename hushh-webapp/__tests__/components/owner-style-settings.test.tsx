@@ -227,7 +227,10 @@ describe("Settings commits through the reserved writer", () => {
       avoid_em_dashes: true,
       owner_style_note: "Lead with numbers.",
     });
-    await screen.findByText("Saved in your vault.");
+    await waitFor(() =>
+      expect(screen.getByTestId("style-settings-save")).toBeDisabled(),
+    );
+    expect(screen.queryByText("Saved in your vault.")).toBeNull();
   });
 
   it("keeps the proposed name across a Settings remount until it is saved", async () => {
@@ -241,7 +244,10 @@ describe("Settings commits through the reserved writer", () => {
     await waitFor(() => expect(screen.getByLabelText("Name One calls you")).toHaveValue("Kay"));
     expect(mocks.saveMergedDomain).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId("style-settings-save"));
-    await screen.findByText("Saved in your vault.");
+    await waitFor(() => expect(mocks.saveMergedDomain).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(screen.getByTestId("style-settings-save")).toBeDisabled(),
+    );
     const write = mocks.saveMergedDomain.mock.calls[0]![0];
     expect(write.build({ currentDomainData: {} }).domainData.communication_preferences.preferred_name).toBe("Kay");
     expect(takeOwnerStyleProposal("owner-1")).toBeNull();

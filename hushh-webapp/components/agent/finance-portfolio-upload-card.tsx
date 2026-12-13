@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRef, useState, useSyncExternalStore, type DragEvent } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { Building2, CheckCircle2, FileUp, Loader2 } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
@@ -23,6 +23,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { cn } from "@/lib/utils";
 import { Button } from "@/lib/morphy-ux/button";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
 
 const PortfolioReviewView = dynamic(
@@ -43,16 +44,55 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const fileInput = useRef<HTMLInputElement>(null);
+  const mountedRef = useRef(true);
+  const plaidPendingRef = useRef(false);
+  const plaidRequestRef = useRef(0);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [plaidBusy, setPlaidBusy] = useState(false);
-  const [plaidState, setPlaidState] = useState<{ kind: "connected" | "error"; message: string } | null>(null);
+  const [plaidState, setPlaidState] = useState<{
+    kind: "connected" | "error";
+    message: string;
+    userId: string;
+    offerId: string;
+    epoch: number;
+    vaultKey: string;
+    vaultOwnerToken: string;
+  } | null>(null);
+  const epoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
   const current = useSyncExternalStore(subscribeChatStatementImport, readChatStatementImport, () => null);
   const currentMeta = useSyncExternalStore(subscribeChatStatementImport, readChatStatementImportMeta, () => null);
   const unlocked = Boolean(userId && isVaultUnlocked && vaultKey && vaultOwnerToken);
   const state = unlocked && current?.userId === userId && current.offerId === offerId ? current : null;
   const meta = unlocked && currentMeta?.userId === userId && currentMeta.offerId === offerId ? currentMeta : null;
-  const busy = current?.phase === "processing" || current?.phase === "review" || plaidBusy;
+  const activePlaidState =
+    unlocked &&
+    plaidState &&
+    plaidState.userId === userId &&
+    plaidState.offerId === offerId &&
+    plaidState.epoch === epoch &&
+    plaidState.vaultKey === vaultKey &&
+    plaidState.vaultOwnerToken === vaultOwnerToken
+      ? plaidState
+      : null;
+  const isPlaidBusy = unlocked && plaidBusy;
+  const busy = current?.phase === "processing" || current?.phase === "review" || isPlaidBusy;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const unsubscribeEpoch = subscribeVaultSessionEpoch(() => {
+      plaidRequestRef.current += 1;
+      plaidPendingRef.current = false;
+      setPlaidBusy(false);
+      setPlaidState(null);
+    });
+    return () => {
+      mountedRef.current = false;
+      plaidRequestRef.current += 1;
+      plaidPendingRef.current = false;
+      unsubscribeEpoch();
+    };
+  }, []);
 
   const beginFileImport = (file: File | undefined | null) => {
     if (!file || !unlocked || !userId || !vaultKey || !vaultOwnerToken || busy) return;
@@ -68,38 +108,80 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
   };
 
   const handlePlaidConnect = async () => {
-    if (!unlocked || !userId || !vaultKey || !vaultOwnerToken || busy) return;
+    if (!unlocked || !userId || !vaultKey || !vaultOwnerToken || busy || plaidPendingRef.current) return;
+    const capturedEpoch = snapshotVaultSessionEpoch();
+    const capturedUserId = userId;
+    const capturedOfferId = offerId;
+    const capturedVaultKey = vaultKey;
+    const capturedVaultOwnerToken = vaultOwnerToken;
+    const requestId = ++plaidRequestRef.current;
+    const isCurrent = () =>
+      mountedRef.current &&
+      plaidRequestRef.current === requestId &&
+      isVaultSessionEpochCurrent(capturedEpoch);
+
+    plaidPendingRef.current = true;
     setPlaidBusy(true);
     setPlaidState(null);
     try {
       const result = await connectVaultPlaid({
-        userId,
-        vaultKey,
-        vaultOwnerToken,
+        userId: capturedUserId,
+        vaultKey: capturedVaultKey,
+        vaultOwnerToken: capturedVaultOwnerToken,
         originSurface: "agentone_chat",
       });
+      if (!isCurrent()) return;
       if (result.status === "connected") {
         void syncPlaidPostureToPersonalWikiBestEffort({
-          userId,
-          vaultKey,
-          vaultOwnerToken,
-          financial: PkmDomainResourceService.peek({ userId, domain: "financial" })?.data?.data ?? null,
+          userId: capturedUserId,
+          vaultKey: capturedVaultKey,
+          vaultOwnerToken: capturedVaultOwnerToken,
+          financial: PkmDomainResourceService.peek({ userId: capturedUserId, domain: "financial" })?.data?.data ?? null,
         }).catch(() => undefined);
         const label = result.institutionName
           ? `${result.institutionName} connected and synced to your encrypted vault.`
           : "Brokerage account connected and synced to your encrypted vault.";
-        setPlaidState({ kind: "connected", message: label });
+        setPlaidState({
+          kind: "connected",
+          message: label,
+          userId: capturedUserId,
+          offerId: capturedOfferId,
+          epoch: capturedEpoch,
+          vaultKey: capturedVaultKey,
+          vaultOwnerToken: capturedVaultOwnerToken,
+        });
       } else if (result.status === "blocked") {
-        setPlaidState({ kind: "error", message: result.reason });
+        setPlaidState({
+          kind: "error",
+          message: result.reason,
+          userId: capturedUserId,
+          offerId: capturedOfferId,
+          epoch: capturedEpoch,
+          vaultKey: capturedVaultKey,
+          vaultOwnerToken: capturedVaultOwnerToken,
+        });
       }
     } catch {
-      setPlaidState({ kind: "error", message: "Could not open Plaid Link right now. Please try again." });
+      if (isCurrent()) {
+        setPlaidState({
+          kind: "error",
+          message: "Could not open Plaid Link right now. Please try again.",
+          userId: capturedUserId,
+          offerId: capturedOfferId,
+          epoch: capturedEpoch,
+          vaultKey: capturedVaultKey,
+          vaultOwnerToken: capturedVaultOwnerToken,
+        });
+      }
     } finally {
-      setPlaidBusy(false);
+      if (plaidRequestRef.current === requestId) {
+        plaidPendingRef.current = false;
+        if (mountedRef.current) setPlaidBusy(false);
+      }
     }
   };
 
-  const isSaved = state?.phase === "saved" || plaidState?.kind === "connected";
+  const isSaved = state?.phase === "saved" || activePlaidState?.kind === "connected";
 
   return (
     <SurfaceCard>
@@ -132,8 +214,8 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
               <p role="status" className="flex items-center gap-2 ui-text-row-description text-foreground">
                 <CheckCircle2 aria-hidden="true" className="size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
                 <span>
-                  {plaidState?.kind === "connected"
-                    ? plaidState.message
+                  {activePlaidState?.kind === "connected"
+                    ? activePlaidState.message
                     : state?.phase === "saved" && meta?.holdingsCount
                       ? `Portfolio saved to your vault (${meta.holdingsCount} holdings).`
                       : "Portfolio saved to your vault."}
@@ -211,8 +293,8 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
             {state?.phase === "failed" ? (
               <p role="alert" className="ui-text-row-description text-destructive">{state.message}</p>
             ) : null}
-            {plaidState?.kind === "error" ? (
-              <p role="alert" className="ui-text-row-description text-destructive">{plaidState.message}</p>
+            {activePlaidState?.kind === "error" ? (
+              <p role="alert" className="ui-text-row-description text-destructive">{activePlaidState.message}</p>
             ) : null}
             <div className="space-y-0.5">
               <p className="ui-text-row-label-emphasized text-foreground">Import your portfolio</p>
@@ -245,12 +327,12 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                 disabled={!unlocked || busy}
                 onClick={() => void handlePlaidConnect()}
               >
-                {plaidBusy ? (
+                {isPlaidBusy ? (
                   <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />
                 ) : (
                   <Building2 aria-hidden="true" className="size-4" />
                 )}
-                {plaidBusy ? "Opening Plaid…" : "Link via Plaid"}
+                {isPlaidBusy ? "Opening Plaid…" : "Link via Plaid"}
               </Button>
             </div>
           </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import { supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/lib/firebase";
@@ -73,7 +74,7 @@ function withoutExchange(turns: readonly PuppyChatTurn[], questionId: string): P
 async function confirmPuppyTarget(signal: AbortSignal, onConnecting: () => void): Promise<TurnTarget> {
   const status = await ApiService.getPersonalAgentStatus({ signal });
   signal.throwIfAborted();
-  if (status.hostingMode !== "byoc") throw new Error("PUPPY_REQUIRES_BYOC_POD");
+  if (!supportsPuppyRelay(status)) throw new Error("PUPPY_REQUIRES_BYOC_POD");
   if (status.state !== "active" || !status.hushhId) throw new Error("PRIVATE_AGENT_UNAVAILABLE");
   onConnecting();
   window.performance.mark("puppy.turn.hosting-confirmed");

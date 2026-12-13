@@ -353,14 +353,18 @@ async def clear_pod_goals_projection(
     return ts
 
 
-def format_pod_goals_grounding(plan: PodGoalsPlanPayload | None) -> str | None:
+def format_pod_goals_grounding(
+    plan: PodGoalsPlanPayload | None, *, goal_id: str | None = None
+) -> str | None:
     """Render a bounded, prompt-safe summary of active Goals and Tasks for sleeping runs."""
     if plan is None or (not plan.goals and not plan.tasks):
         return None
 
     tasks_by_id = {task.id: task for task in plan.tasks}
     active_goals = [g for g in plan.goals if g.status in {"active", "paused"}]
-    open_tasks = [t for t in plan.tasks if t.status == "pending"]
+    if goal_id is not None:
+        active_goals = [g for g in active_goals if g.id == goal_id]
+    open_tasks = [t for t in plan.tasks if t.status == "pending"] if goal_id is None else []
     if not active_goals and not open_tasks:
         return None
 

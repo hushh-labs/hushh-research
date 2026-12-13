@@ -393,9 +393,8 @@ test("Accent stays coherent through repeated selection and Profile close/reopen"
   const trigger = page.getByRole("combobox", { name: "App accent color" });
   for (let cycle = 0; cycle < 10; cycle += 1) {
     const accent = cycle % 2 === 0 ? "Molten Gold" : "Blue";
-    const value = cycle % 2 === 0 ? "gold" : "blue";
-    await trigger.selectOption(value);
-    await expect(trigger).toHaveValue(value);
+    await trigger.click();
+    await page.getByRole("option", { name: accent, exact: true }).click();
     await expect(trigger).toContainText(accent);
     if (accent === "Molten Gold") await expect(page.locator("html")).toHaveAttribute("data-accent", "gold");
     else await expect(page.locator("html")).not.toHaveAttribute("data-accent", /.+/);
@@ -406,8 +405,8 @@ test("Accent stays coherent through repeated selection and Profile close/reopen"
     await expect(pane(page)).toBeVisible();
     const root = pane(page).locator('[data-profile-stack-screen="root"][data-profile-stack-active="true"]');
     await expect(root).toBeVisible();
-    await root.getByRole("button", { name: "Appearance & preferences", exact: true }).click();
-    await expect(trigger).toHaveValue(value);
+    await root.getByRole("button", { name: "Preferences", exact: true }).click();
+    await expect(trigger).toContainText(accent);
   }
   expect(errors).toEqual([]);
 });

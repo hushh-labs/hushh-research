@@ -105,6 +105,7 @@ class DeviceLink:
     catalog_default_model: str = ""
     catalog_models: tuple[str, ...] = ()
     catalog_version: str = ""
+    loaded_context_tokens: dict[str, int] = field(default_factory=dict)
     catalog_observed_at: int | None = None
     catalog_received_at: int | None = None
 
@@ -285,6 +286,15 @@ class PuppyBroker:
                 raise ValueError("invalid Puppy model catalog version")
         elif models or raw_default or raw_version:
             raise ValueError("unavailable Puppy catalog must be empty")
+        # Optional device telemetry travels inside the sealed catalog. Keep it
+        # off the public selection surface and discard it with the link.
+        windows = frame.get("loadedContextTokens", {})
+        if not isinstance(windows, dict) or any(
+            model not in models or type(size) is not int or not 0 < size <= 1_048_576
+            for model, size in windows.items()
+        ):
+            raise ValueError("invalid Puppy context window")
+        link.loaded_context_tokens = dict(windows)
         link.catalog_status = status
         link.catalog_default_model = raw_default
         link.catalog_models = models
@@ -311,6 +321,19 @@ class PuppyBroker:
             "observedAt": link.catalog_observed_at,
             "receivedAt": link.catalog_received_at,
         }
+
+    async def context_tokens(
+        self, key: tuple[str, str], model: str, catalog_version: str
+    ) -> int | None:
+        """Use only a live, matching device observation for the admitted selection."""
+        link = await self.get(key)
+        if link is None or link.replaced or link.status not in {"ready", "busy"}:
+            return None
+        if model == "local" and not catalog_version:
+            model, catalog_version = link.catalog_default_model, link.catalog_version
+        if self._model_refusal(link, model, catalog_version):
+            return None
+        return link.loaded_context_tokens.get(model)
 
     async def require_model(
         self, key: tuple[str, str], model: str, catalog_version: str

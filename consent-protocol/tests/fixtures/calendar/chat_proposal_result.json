@@ -24,7 +24,15 @@
     "conflicts": [],
     "primary_conflicts": [],
     "account_id": "default",
-    "calendar_id": "primary"
+    "calendar_id": "primary",
+    "date": "Thu, Jan 17",
+    "time_window": "2:00 PM - 2:30 PM IST",
+    "duration": "30 min",
+    "duration_minutes": 30,
+    "local_start_at": "2030-01-17T14:00:00+05:30",
+    "local_end_at": "2030-01-17T14:30:00+05:30",
+    "time_zone_label": "IST",
+    "add_meet": true
   },
   "conflicts": [],
   "directive": {
@@ -35,13 +43,20 @@
       "proposalId": "gcal_local_review",
       "action": "create",
       "summary": "Schedule \u201cCall\u201d for Thu, Jan 17 at 2:00 PM IST and notify 1 attendee?",
-      "confirmLabel": "Schedule meeting",
+      "confirmLabel": "Add to Calendar",
       "expiresAt": "2030-01-17T10:00:00Z",
       "eventId": null,
       "title": "Call",
       "startAt": "2030-01-17T08:30:00Z",
       "endAt": "2030-01-17T09:00:00Z",
       "timeZone": "Asia/Kolkata",
+      "dateLabel": "Thu, Jan 17",
+      "timeWindow": "2:00 PM - 2:30 PM IST",
+      "durationLabel": "30 min",
+      "durationMinutes": 30,
+      "timeZoneLabel": "IST",
+      "localStartAt": "2030-01-17T14:00:00+05:30",
+      "localEndAt": "2030-01-17T14:30:00+05:30",
       "attendees": [
         "guest@example.com"
       ],
@@ -58,5 +73,5 @@
       "descriptionCleared": false
     }
   },
-  "message": "The app is showing the meeting details for owner confirmation. A Google Meet link will be added after scheduling."
+  "message": "The app is showing the meeting details for owner confirmation. Tap \"Add to Calendar\" to confirm. A Google Meet link will be added after scheduling."
 }

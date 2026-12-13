@@ -71,7 +71,7 @@ async def test_personal_sandbox_gates_schemas_on_live_connection(monkeypatch):
             "contacts": "absent",
         },
     )
-    monkeypatch.setattr(creds, "mail_account_credentials", lambda: ())
+    monkeypatch.setattr(creds, "connector_account_credentials", lambda provider: ())
     monkeypatch.setattr("hushh_mcp.services.pod_hub_client.hub_base_url", lambda: "")
 
     cal = CalendarToolset([_dummy_a])
@@ -94,6 +94,36 @@ async def test_personal_sandbox_gates_schemas_on_live_connection(monkeypatch):
     assert [t.name for t in await cal.get_tools(explicit_ctx)] == ["_dummy_a"]
     assert await drive.get_tools(explicit_ctx) == []
     assert await contacts.get_tools(explicit_ctx) == []
+
+    connected = {STATE_CONNECTED_WORKSPACE_PROVIDERS: ["gmail"]}
+    mail = GmailToolset([_dummy_a, agent_tree.open_gmail_email_draft])
+    for surface, expected in (
+        ("typed_chat", ["_dummy_a", "open_gmail_email_draft"]),
+        ("scheduled_task", ["_dummy_a"]),
+    ):
+        ctx = SimpleNamespace(state={**connected, "temp:one_execution_surface": surface})
+        assert [tool.name for tool in await mail.get_tools(ctx)] == expected
+
+
+async def test_scheduled_mail_cannot_persist_drafts_even_with_confirmation(monkeypatch):
+    from hushh_mcp.agents.email import workspace_tools
+
+    service = AsyncMock()
+    service.list_drafts.return_value = {"draft_ids": []}
+    monkeypatch.setattr(workspace_tools, "_owner_id", AsyncMock(return_value="owner"))
+    monkeypatch.setattr(
+        workspace_tools, "get_gmail_labels_drafts_settings_service", lambda: service
+    )
+    ctx = SimpleNamespace(state={"temp:one_execution_surface": "scheduled_task"})
+    for action in (" CREATE ", "update", "delete", "cancel_scheduled"):
+        response = await workspace_tools.gmail_manage_drafts(ctx, action=action, confirmed=True)
+        assert response["status"] == "blocked"
+    assert not service.mock_calls
+    await workspace_tools.gmail_manage_drafts(ctx, action="list")
+    service.list_drafts.assert_awaited_once()
+    ctx.state["temp:one_execution_surface"] = "typed_chat"
+    await workspace_tools.gmail_manage_drafts(ctx, action="create", body="For review")
+    service.create_draft.assert_awaited_once()
 
 
 async def test_personal_sandbox_hub_bridged_credential_unlocks_toolset(monkeypatch):
@@ -127,6 +157,15 @@ async def test_personal_sandbox_hub_bridged_credential_unlocks_toolset(monkeypat
             "hussh:consent_token": "one_secret_ref:tok",
         }
     )
+
+    # Isolate both local lookups from the machine's credential log. A broken
+    # log must not fall through to the hub, while an empty healthy one may.
+    def unreadable(provider):
+        raise creds.ConnectorCredentialsUnavailable("unreadable fixture")
+
+    monkeypatch.setattr(creds, "connector_account_credentials", unreadable)
+    assert await cal.get_tools(live_ctx) == []
+    monkeypatch.setattr(creds, "connector_account_credentials", lambda provider: ())
     assert [t.name for t in await cal.get_tools(live_ctx)] == ["_dummy_a"]
 
 
@@ -280,6 +319,7 @@ def test_append_grounded_sources_formats_unique_https_links():
                 web=SimpleNamespace(title="Duplicate", uri="https://google.github.io/adk-docs/")
             ),
             SimpleNamespace(web=SimpleNamespace(title="Unsafe", uri="javascript:alert(1)")),
+            SimpleNamespace(web=SimpleNamespace(title="Edition", uri="https://example.org/v(2)")),
             SimpleNamespace(
                 web=SimpleNamespace(title="PyPI", uri="https://pypi.org/project/google-adk/")
             ),
@@ -290,3 +330,11 @@ def test_append_grounded_sources_formats_unique_https_links():
     assert "- [PyPI](https://pypi.org/project/google-adk/)" in rendered
     assert "javascript:" not in rendered
     assert rendered.count("google.github.io/adk-docs/") == 1
+    mixed = _append_grounded_sources(
+        "See [home](https://google.github.io/) and https://pypi.org/project/google-adk/.",
+        grounding,
+    )
+    assert mixed.count("https://google.github.io/adk-docs/") == 1
+    assert mixed.count("https://example.org/v%282%29") == 1
+    assert mixed.count("https://pypi.org/project/google-adk/") == 1
+    assert _append_grounded_sources(mixed, grounding) == mixed

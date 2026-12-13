@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { resolveAppEnvironment } from "@/lib/app-env";
 import { isPrivateHostingMode } from "@/lib/one/owner-cloud";
 import { AuthService } from "./auth-service";
 import { hasAuthSessionIdentity, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
@@ -117,6 +118,7 @@ const OWNER_POD_ROUTES = new Set([
   "turn/cancel",
   "agent-chat/migration/import",
   "puppy/models",
+  "puppy/probe",
   "ai-selection",
   "ai-selection/activate",
   "ai-selection/deactivate",
@@ -199,6 +201,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   // Voice and typed command proposals checkpointed in the agent.
   new RegExp(`^agent-chat/proposals/${UUID}(/(settle|dispatch))?$`),
 ];
+const PLAID_CHAT_RESULT = "agent-chat/plaid-context";
 const OWNER_POD_AGENT_ROUTES = new Set([
   "agent-chat",
   "agent-chat/capabilities",
@@ -210,6 +213,7 @@ const OWNER_POD_AGENT_ROUTES = new Set([
 
 /** The only pod routes this app reaches directly. */
 export function isOwnerPodRoute(route: string): boolean {
+  if (route === PLAID_CHAT_RESULT) return resolveAppEnvironment() === "development";
   if (OWNER_POD_ROUTES.has(route) || OWNER_POD_AGENT_ROUTES.has(route))
     return true;
   return OWNER_POD_ROUTE_PATTERNS.some((pattern) => pattern.test(route));
@@ -450,6 +454,15 @@ export async function ownerPodRequest(
     }
   }
   const validateBrowserSession = (session: OwnerPodConnection["session"]) => {
+    // The existing Chat callback returns to the Pod that admitted this turn.
+    // Recheck on credential refresh before any result leaves the browser.
+    if (route === PLAID_CHAT_RESULT) {
+      if (!expectedHushhId || path !== route || method !== "POST" ||
+          session.role !== "app" || !session.scopes.includes("pkm.read")) {
+        throw new Error("POD_CHAT_REQUEST_INVALID");
+      }
+      if (!isVaultSessionEpochCurrent(vaultEpoch)) throw new Error("POD_VAULT_SESSION_CHANGED");
+    }
     if (route === "agent-chat/browser-activity" && (method !== "POST" || session.role !== "app" || !session.scopes.includes("pod.status") || !session.scopes.includes("pkm.read") || !session.scopes.includes("browser.observe"))) throw new Error("POD_CHAT_REQUEST_INVALID");
     if (route.startsWith("browser/")) {
       const read =

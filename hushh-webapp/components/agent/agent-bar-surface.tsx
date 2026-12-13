@@ -82,7 +82,7 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
   useLayoutEffect(() => {
     if (!voiceSeat || embedded || retained) return;
     return voiceSeat.registerPress(props.onPointerDown);
-  });
+  }, [voiceSeat, embedded, retained, props.onPointerDown]);
   // This is an explicitly authored presentation slot, not DOM-derived action
   // mapping. Embedded Chat always renders into the retained composer seat.
   if (!embedded && !retained && voiceSeat !== undefined) {

@@ -43,6 +43,7 @@ import {
   snapshotVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { peekLiveMirror } from "@/lib/pkm/memory-refresh";
+import { summarizePortfolioSnapshot } from "@/lib/kai/portfolio-snapshot-summary";
 import {
   appendLiveMirrorPacket,
   buildLiveMirrorFactsPacket,
@@ -962,50 +963,19 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
     }
   }
 
-  // 2. Compact active holdings & total value summary (zero account numbers or raw transaction rows)
-  const directHoldings = Array.isArray(fin.holdings) ? fin.holdings : null;
-  const nestedPortfolio =
-    fin.portfolio && typeof fin.portfolio === "object" && !Array.isArray(fin.portfolio)
-      ? (fin.portfolio as Record<string, unknown>)
-      : null;
-  const holdingsRaw =
-    directHoldings ??
-    (nestedPortfolio && Array.isArray(nestedPortfolio.holdings) ? nestedPortfolio.holdings : []);
-  const cleanHoldings = holdingsRaw
-    .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object"))
-    .map((row) => {
-      const symbol = String(row.symbol ?? row.ticker ?? "").trim().toUpperCase();
-      const value =
-        typeof row.market_value === "number" && Number.isFinite(row.market_value)
-          ? row.market_value
-          : 0;
-      const costBasis =
-        typeof row.cost_basis === "number" && Number.isFinite(row.cost_basis) && row.cost_basis > 0
-          ? row.cost_basis
-          : null;
-      const rawGainPct =
-        typeof row.unrealized_gain_loss_pct === "number" &&
-        Number.isFinite(row.unrealized_gain_loss_pct)
-          ? row.unrealized_gain_loss_pct
-          : typeof row.gain_loss_pct === "number" && Number.isFinite(row.gain_loss_pct)
-            ? row.gain_loss_pct
-            : costBasis !== null && value > 0
-              ? ((value - costBasis) / costBasis) * 100
-              : null;
-      const isCash =
-        row.is_cash_equivalent === true ||
-        symbol === "CASH" ||
-        String(row.asset_type ?? "").toLowerCase().includes("cash");
-      return { symbol, value, gainPct: rawGainPct, isCash };
-    })
-    .filter((row) => /^[A-Z0-9.\-]{1,10}$/.test(row.symbol));
+  // 2. Compact active holdings & total value summary via unified snapshot helper
+  //    (consistent holdings + cash + receivables total, statement staleness, and zero account numbers)
+  const snapshot = summarizePortfolioSnapshot(fin);
+  const cleanHoldings = snapshot.holdings
+    .filter((row) => /^[A-Z0-9.\-]{1,10}$/.test(row.symbol))
+    .map((row) => ({
+      symbol: row.symbol,
+      value: row.market_value,
+      gainPct: row.unrealized_gain_pct,
+      isCash: row.is_cash,
+    }));
 
-  const totalValue =
-    typeof fin.total_value === "number" && Number.isFinite(fin.total_value)
-      ? fin.total_value
-      : typeof nestedPortfolio?.total_value === "number" && Number.isFinite(nestedPortfolio.total_value)
-        ? nestedPortfolio.total_value
-        : cleanHoldings.reduce((acc, row) => acc + Math.max(0, row.value), 0);
+  const totalValue = snapshot.total_value;
 
   if (cleanHoldings.length > 0 || totalValue > 0) {
     const sortedByVal = cleanHoldings.slice().sort((a, b) => b.value - a.value);
@@ -1017,19 +987,20 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
           : row.symbol,
       );
     const totalLabel = totalValue > 0 ? `$${Math.round(totalValue).toLocaleString("en-US")}` : "value unavailable";
+    const dateNote = snapshot.statement_date
+      ? `, statement date ${snapshot.statement_date.slice(0, 10)}${snapshot.is_stale && snapshot.stale_days !== null ? ` (stale: ${snapshot.stale_days}d old)` : ""}`
+      : "";
+    const syntheticNote = snapshot.is_synthetic_test ? " [sample/test data]" : "";
     lines.push(
-      `- Financial > Portfolio Snapshot: ${cleanHoldings.length} holdings, total ${totalLabel}${topTickers.length > 0 ? `, top holdings: ${topTickers.join(", ")}` : ""}`,
+      `- Financial > Portfolio Snapshot: ${cleanHoldings.length} holdings, total ${totalLabel}${dateNote}${syntheticNote}${topTickers.length > 0 ? `, top holdings: ${topTickers.join(", ")}` : ""}`,
     );
 
-    // Concentration & cash cushion posture (zero PII / zero account numbers)
+    // Concentration, cash cushion & receivables posture (zero PII / zero account numbers)
     if (totalValue > 0) {
       const nonCash = sortedByVal.filter((row) => !row.isCash && row.value > 0);
       const top5Val = nonCash.slice(0, 5).reduce((sum, row) => sum + row.value, 0);
-      const cashVal =
-        typeof nestedPortfolio?.cash_value === "number" &&
-        Number.isFinite(nestedPortfolio.cash_value)
-          ? nestedPortfolio.cash_value
-          : cleanHoldings.filter((row) => row.isCash).reduce((sum, row) => sum + Math.max(0, row.value), 0);
+      const cashVal = snapshot.cash_value;
+      const receivablesVal = snapshot.receivables_value;
       const postureParts: string[] = [];
       if (nonCash.length > 0) {
         postureParts.push(`top 5 weight ${((top5Val / totalValue) * 100).toFixed(1)}%`);
@@ -1038,6 +1009,9 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
         postureParts.push(
           `cash cushion ${((cashVal / totalValue) * 100).toFixed(1)}% ($${Math.round(cashVal).toLocaleString("en-US")})`,
         );
+      }
+      if (receivablesVal > 0) {
+        postureParts.push(`receivables $${Math.round(receivablesVal).toLocaleString("en-US")}`);
       }
       if (postureParts.length > 0) {
         lines.push(`- Financial > Portfolio Posture: ${postureParts.join(", ")}`);
@@ -1063,7 +1037,7 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
     }
   }
 
-  // 3. Investor risk profile / persona & saved portfolio score (RAM-only summary, zero personal identifiers)
+  // 3. Investor risk profile / persona (RAM-only summary, zero personal identifiers)
   const profileObj =
     fin.profile && typeof fin.profile === "object" && !Array.isArray(fin.profile)
       ? (fin.profile as Record<string, unknown>)
@@ -1073,17 +1047,6 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
   );
   if (rawRiskProfile) {
     lines.push(`- Financial > Investor Profile: ${titleize(rawRiskProfile)}`);
-  }
-
-  const savedReview =
-    fin.portfolio_review && typeof fin.portfolio_review === "object" && !Array.isArray(fin.portfolio_review)
-      ? (fin.portfolio_review as Record<string, unknown>)
-      : null;
-  if (savedReview && typeof savedReview.score === "number" && Number.isFinite(savedReview.score)) {
-    const takeaway = compactText(savedReview.takeaway, 120);
-    lines.push(
-      `- Financial > Portfolio Health Score: ${Math.round(savedReview.score)}/100${takeaway ? ` (${takeaway})` : ""}`,
-    );
   }
 
   // 4. Recent saved Kai stock debate verdicts (up to 5 latest tickers)

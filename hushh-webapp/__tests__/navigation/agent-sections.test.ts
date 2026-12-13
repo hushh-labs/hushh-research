@@ -8,16 +8,16 @@ import {
 import { ROUTES } from "@/lib/navigation/routes";
 
 describe("agent sections", () => {
-  it("lists One first while preserving the internal root action id", () => {
+  it("lists Dashboard first while preserving the internal root action id", () => {
     const sections = getAgentSections();
 
     expect(sections[0]).toMatchObject({
       id: "agents",
-      label: "One",
+      label: "Dashboard",
       href: ROUTES.ONE_HOME,
       voiceRouteActionId: "route.one_agents",
     });
-    expect(resolveAgentSectionForPath(ROUTES.ONE_HOME)?.label).toBe("One");
+    expect(resolveAgentSectionForPath(ROUTES.ONE_HOME)?.label).toBe("Dashboard");
   });
 
   it("exposes Finance and RIA as standalone adjacent top-level agents", () => {

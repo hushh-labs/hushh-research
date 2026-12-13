@@ -933,6 +933,10 @@ export interface HushhLocationPlugin {
     opened: boolean;
     sourcePlatform: "web" | "ios" | "android" | "native";
   }>;
+  openNotificationSettings?(): Promise<{
+    opened: boolean;
+    sourcePlatform: "web" | "ios" | "android" | "native";
+  }>;
   openLocationSettings(): Promise<{
     opened: boolean;
     sourcePlatform: "web" | "ios" | "android" | "native";

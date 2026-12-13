@@ -48,9 +48,9 @@ from api.routes.one.pod_turn_target import (
 )
 from hushh_mcp.hushh_adk.events import AdkEventCleanupError, AdkEventTimeoutError
 from hushh_mcp.runtime_settings import pod_mode, pod_turn_enabled
-from hushh_mcp.services.compute_backend import is_owner_cloud_target
 from hushh_mcp.services.pod_commit_log import PodLogFenced
 from hushh_mcp.services.pod_pkm_resolver import PodPkmOwnerMismatch
+from hushh_mcp.services.puppy_placement import puppy_runtime_matches
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
@@ -370,7 +370,7 @@ async def _require_local_puppy_admission(
         and status.trust is not None
         and status.trust.role == ROLE_DEVICE
         and SCOPE_PUPPY_INFERENCE in (binding.get("scopes") or [])
-        and is_owner_cloud_target(binding.get("deployment_target"))
+        and puppy_runtime_matches(binding)
         and str(binding.get("user_id") or "") == user_id
         and str(binding.get("hushh_id") or "") == hushh_id
         and str(session.get("user_id") or "") == user_id
@@ -439,13 +439,16 @@ async def run_pod_turn(
 
     # The manifest's model, or an explicit Puppy device; a sealed selection wins below.
     provider, model = _resolve_model(payload) if payload.runtime_provider else _resolve_model()
+    puppy_context_tokens = None
     if provider == "puppy":
+        from hushh_mcp.services.puppy_broker import BROKER  # noqa: PLC0415
+
         if session is None:
             raise HTTPException(
                 status_code=403,
                 detail={
                     "code": "PUPPY_DIRECT_BYOC_SESSION_REQUIRED",
-                    "message": "Puppy inference requires a direct session on the owner's BYOC pod.",
+                    "message": "Puppy inference requires a direct session on the owner's private pod.",
                 },
             )
         await _require_local_puppy_admission(
@@ -454,11 +457,11 @@ async def run_pod_turn(
             user_id=user_id,
             hushh_id=str(session.get("hushh_id") or ""),
         )
+        device_key = (str(session.get("hushh_id") or ""), str(payload.puppy_device_id))
+        version = str(payload.puppy_catalog_version or "")
         if payload.puppy_model:
             from api.routes.one.pod_puppy_relay import valid_model_name  # noqa: PLC0415
-            from hushh_mcp.services.puppy_broker import BROKER  # noqa: PLC0415
 
-            version = str(payload.puppy_catalog_version or "")
             if (
                 payload.puppy_model == "local"
                 or valid_model_name(payload.puppy_model) != payload.puppy_model
@@ -467,15 +470,12 @@ async def run_pod_turn(
                 raise HTTPException(
                     status_code=400, detail={"code": "PUPPY_MODEL_SELECTION_INVALID"}
                 )
-            refusal = await BROKER.require_model(
-                (str(session.get("hushh_id") or ""), str(payload.puppy_device_id)),
-                payload.puppy_model,
-                version,
-            )
+            refusal = await BROKER.require_model(device_key, payload.puppy_model, version)
             if refusal:
                 raise HTTPException(status_code=409, detail={"code": refusal})
         elif payload.puppy_catalog_version:
             raise HTTPException(status_code=400, detail={"code": "PUPPY_MODEL_SELECTION_INVALID"})
+        puppy_context_tokens = await BROKER.context_tokens(device_key, model, version)
         if not str(payload.runtime_credential or "").strip():
             # The session IS the Puppy authority on the local path; the marker keeps
             # every existing non-empty credential check honest without a hub grant.
@@ -616,6 +616,7 @@ async def run_pod_turn(
                 runtime_credential_transport=payload.runtime_credential_transport,  # type: ignore[arg-type]
                 puppy_device_id=payload.puppy_device_id,
                 puppy_catalog_version=payload.puppy_catalog_version,
+                puppy_context_tokens=puppy_context_tokens,
                 runtime_vertex_project=payload.vertex_project,
                 runtime_vertex_location=payload.vertex_location,
                 # The couriered per-specialist read scopes. Seeded into the runtime so
@@ -1031,6 +1032,61 @@ async def pod_puppy_models(
 
     catalog: dict[str, Any] = await BROKER.catalog((authority.hushh_id, device_id))
     return catalog
+
+
+@router.post("/puppy/probe")
+async def pod_puppy_probe(
+    device_id: str = Query(..., alias="deviceId", min_length=1, max_length=128),
+    authorization: Optional[str] = Header(default=None),
+) -> dict[str, str]:
+    """Exercise the linked default model without reading owner context or saving a turn."""
+    from contextlib import aclosing
+    from uuid import uuid4
+
+    from hushh_mcp.services.puppy_broker import BROKER, PuppyBrokerFenced, PuppyBrokerOffline
+
+    _require_enabled()
+    authority, claims = _direct_turn_session(authorization)
+    await authority.require_held()
+    await _require_local_puppy_admission(
+        claims, device_id, user_id=claims["user_id"], hushh_id=authority.hushh_id
+    )
+    key = (authority.hushh_id, device_id)
+    catalog = await BROKER.catalog(key)
+    if catalog["status"] != "available" or not catalog["defaultModel"]:
+        return {"state": "offline"}
+    frame = {
+        "type": "inference.request",
+        "requestId": uuid4().hex,
+        "deviceId": device_id,
+        "model": catalog["defaultModel"],
+        "catalogVersion": catalog["catalogVersion"],
+        "messages": [{"role": "user", "text": "Reply with OK."}],
+        # Reasoning models spend part of this budget before emitting visible text.
+        "maxOutputTokens": 256,
+        "temperature": 0,
+    }
+    answered = False
+    try:
+        async with (
+            asyncio.timeout(60),
+            aclosing(BROKER.dispatch(key, frame, incarnation=authority.lease)) as stream,
+        ):
+            async for response in stream:
+                kind = response["type"]
+                if kind == "inference.error":
+                    return {
+                        "state": "busy" if response.get("code") == "PUPPY_BUSY" else "unavailable"
+                    }
+                text = response.get("text")
+                answered |= isinstance(text, str) and bool(text.strip())
+                # The broker stops at the first terminal frame. Hermes sends result before done.
+                if kind in {"inference.result", "inference.done"} and answered:
+                    await authority.require_held()
+                    return {"state": "ready"}
+    except (TimeoutError, PuppyBrokerOffline, PuppyBrokerFenced):
+        return {"state": "offline"}
+    return {"state": "unavailable"}
 
 
 @router.post("/turn/stream")

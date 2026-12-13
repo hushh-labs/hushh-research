@@ -16,7 +16,10 @@ type Dock = {
 };
 
 const DockContext = createContext<Dock | null>(null);
-const VoiceSurfaceContext = createContext(false);
+const VoiceSurfaceContext = createContext<{ persistent: boolean; expectsComposer: boolean }>({
+  persistent: false,
+  expectsComposer: false,
+});
 
 /** Presentation only. Drafts, submission and microphone ownership stay with
  * their existing feature authorities; nothing is copied into a shell store. */
@@ -44,14 +47,32 @@ export function AgentDockProvider({ children }: { children: ReactNode }) {
   return <DockContext.Provider value={value}><NativeDockPortProvider>{children}</NativeDockPortProvider></DockContext.Provider>;
 }
 
-export function AgentDockVoiceBoundary({ children }: { children: ReactNode }) {
-  return <VoiceSurfaceContext.Provider value>{children}</VoiceSurfaceContext.Provider>;
+export function AgentDockVoiceBoundary({
+  children,
+  expectsComposer = false,
+}: {
+  children: ReactNode;
+  expectsComposer?: boolean;
+}) {
+  const value = useMemo(
+    () => ({ persistent: true, expectsComposer }),
+    [expectsComposer],
+  );
+  return <VoiceSurfaceContext.Provider value={value}>{children}</VoiceSurfaceContext.Provider>;
 }
 
 export function useAgentDockSurface() {
   const dock = useContext(DockContext);
-  const persistent = useContext(VoiceSurfaceContext);
-  return persistent ? dock : null;
+  const surface = useContext(VoiceSurfaceContext);
+  return useMemo(() => {
+    if (!surface.persistent || !dock) return null;
+    if (dock.composerVisible || !surface.expectsComposer) return dock;
+    const hasMountedComposer = Boolean(
+      dock.host?.querySelector("[data-agent-dock-owner]"),
+    );
+    if (!hasMountedComposer) return dock;
+    return { ...dock, composerVisible: true };
+  }, [dock, surface.expectsComposer, surface.persistent]);
 }
 
 /** The canonical composer is projected into the same retained bar. Embedded

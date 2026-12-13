@@ -75,6 +75,8 @@ export type PkmWriteCoordinatorSaveState =
 
 class PkmAutomaticUpgradeRequired extends Error {}
 
+export class PkmWriteReviewConflict extends Error {}
+
 type BaseContext = {
   currentDomainData: Record<string, unknown>;
   currentManifest: DomainManifest | null;
@@ -202,6 +204,9 @@ function pkmWriteFailureResult(
   error: unknown,
   userId: string,
 ): PkmWriteCoordinatorResult {
+  if (error instanceof PkmWriteReviewConflict) {
+    return { ...emptyResult("failed", error.message), conflict: true };
+  }
   if (error instanceof PkmMetadataReviewRequired) {
     return emptyResult(
       "failed",

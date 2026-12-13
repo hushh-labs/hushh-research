@@ -21,6 +21,7 @@ import {
   PodScheduledTasksClient,
   PodScheduleError,
   SCHEDULE_WEEKDAYS,
+  formatLocalScheduleDateTime,
   type ScheduleControl,
   type ScheduledRun,
   type ScheduledTask,
@@ -72,7 +73,7 @@ const controlLabels: Record<ScheduleControl, { pending: string; success: string 
 };
 
 export function runSummary(run: ScheduledRun): string {
-  const when = new Date((run.finished_at ?? run.started_at) * 1000).toLocaleString();
+  const when = formatLocalScheduleDateTime(run.finished_at ?? run.started_at);
   return `${runLabels[run.state] ?? "Unavailable"} · ${when}`;
 }
 
@@ -94,7 +95,9 @@ export function ScheduledTasksPanel({ ownerId }: { ownerId: string }) {
   return <OwnerScheduledTasksPanel key={`${ownerId}:${generation}`} ownerId={ownerId} />;
 }
 
-export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.ONE_HOME, inline = false) {
+export function useScheduledTasksModel(
+  ownerId: string, route: string = ROUTES.ONE_HOME, inline = false, occurrenceLink: string | null = null,
+) {
   const [open, setOpen] = useState(false);
   const visible = open || inline;
   const [review, setReview] = useState<{
@@ -113,6 +116,18 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
     return true;
   };
   useBackLayer(route, open ? 2 : 0, close);
+  // Query-only navigation keeps Tasks mounted. A new occurrence needs a fresh read,
+  // but the first load already covers cold links and controls must finish undisturbed.
+  const observedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!visible || !occurrenceLink) {
+      observedLink.current = null;
+      return;
+    }
+    if (busy || active.current || observedLink.current === occurrenceLink) return;
+    observedLink.current = occurrenceLink;
+    if (work.current) setReadRevision(value => value + 1);
+  }, [visible, occurrenceLink, busy]);
   useEffect(() => {
     if (!areScheduledTasksAvailable() || !visible) return;
     const owner = snapshotValidatedAuthSessionPrincipal();
@@ -246,7 +261,7 @@ function OwnerScheduledTasksPanel({ ownerId }: { ownerId: string }) {
   return <ScheduledTasksPanelBody model={useScheduledTasksModel(ownerId)} />;
 }
 
-function scheduledStateLabel(task: ScheduledTask) {
+export function scheduledStateLabel(task: ScheduledTask) {
   return task.run_now_pending ? "Run requested" : scheduledTaskLabels[task.state];
 }
 
@@ -261,7 +276,7 @@ export function ScheduledRunInformation({ task, renderResult }: {
     <div className="space-y-1">
       <p role="status">{scheduledStateLabel(task)}</p>
       {task.state === "scheduled" && (
-        <p>Next run: {new Date(task.next_run_at * 1000).toLocaleString()}</p>
+        <p>Next run: {formatLocalScheduleDateTime(task.next_run_at)}</p>
       )}
       <p>{repeat}</p>
       {task.missed_run_policy && (

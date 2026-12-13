@@ -213,7 +213,7 @@ function AgentStructuredExperienceBody({
         <FinancePortfolioCard
           section={experience.section}
           conversationId={conversationId}
-          defaultOpen={experience.section !== "sources"}
+          defaultOpen={experience.section !== "sources" && Boolean(allowPortfolioUpload && !experience.historical)}
           onFollowUpPrompt={followUp}
         />
       );

@@ -184,6 +184,7 @@ def _runtime_model(
     runtime_provider: str = "gemini",
     puppy_device_id: str | None = None,
     puppy_catalog_version: str | None = None,
+    puppy_context_tokens: int | None = None,
     runtime_credential_transport: Literal["developer_api", "vertex_api_key"] = "developer_api",
     runtime_vertex_project: str | None = None,
     runtime_vertex_location: str | None = None,
@@ -211,6 +212,7 @@ def _runtime_model(
             credential=credential,
             device_id=puppy_device_id,
             puppy_catalog_version=puppy_catalog_version,
+            loaded_context_tokens=puppy_context_tokens,
         )
     if runtime_mode == "byok" and not credential:
         raise ValueError("One text BYOK credential is missing")
@@ -290,6 +292,32 @@ def _event_text(event: Any) -> str:
         if isinstance(getattr(part, "text", None), str)
         and not bool(getattr(part, "thought", False))
     )
+
+
+@dataclass
+class _StepText:
+    """Stream partials once and keep independent model steps visually separate."""
+
+    streaming: bool = False
+    ends_in_text: bool = False
+
+    def take(self, event: Event) -> str:
+        if event.author != "one":
+            return ""
+        text = _event_text(event)
+        partial = bool(event.partial)
+        if not text:
+            # A tool-only aggregate can finish a step that streamed a preamble.
+            if not partial and (event.get_function_calls() or event.get_function_responses()):
+                self.streaming = False
+            return ""
+        first = not self.streaming
+        self.streaming = partial
+        if not partial and (not first or not event.is_final_response()):
+            return ""
+        separate = first and self.ends_in_text and not text[0].isspace()
+        self.ends_in_text = not text[-1].isspace()
+        return "\n\n" + text if separate else text
 
 
 def _event_thought(event: Any) -> str:
@@ -617,6 +645,7 @@ async def _stream_one_text_turn_once(
     runtime_credential: str | None,
     puppy_device_id: str | None = None,
     puppy_catalog_version: str | None = None,
+    puppy_context_tokens: int | None = None,
     runtime_credential_transport: Literal["developer_api", "vertex_api_key"] = "developer_api",
     runtime_vertex_project: str | None = None,
     runtime_vertex_location: str | None = None,
@@ -658,6 +687,7 @@ async def _stream_one_text_turn_once(
         runtime_provider=runtime_provider,
         puppy_device_id=puppy_device_id,
         puppy_catalog_version=puppy_catalog_version,
+        puppy_context_tokens=puppy_context_tokens,
         runtime_credential_transport=runtime_credential_transport,
         runtime_vertex_project=runtime_vertex_project,
         runtime_vertex_location=runtime_vertex_location,
@@ -767,7 +797,7 @@ async def _stream_one_text_turn_once(
     )
     emitted_directives: set[str] = set()
     observed_recalls: list[dict[str, Any]] = []
-    saw_partial_text = False
+    step_text = _StepText()
     emitted_visible_output = False
     started_at = time.perf_counter()
     first_visible_at: float | None = None
@@ -831,29 +861,14 @@ async def _stream_one_text_turn_once(
             and reported_model
         ):
             yield OneTextStreamEvent(kind="model", model_version=reported_model)
-        text = _event_text(event)
-        if not text:
-            continue
-        if bool(getattr(event, "partial", False)):
-            saw_partial_text = True
+        text = step_text.take(event)
+        if text:
             emitted_visible_output = True
             if first_visible_at is None:
                 first_visible_at = time.perf_counter()
             yield OneTextStreamEvent(
                 kind="token", text=text, model_version=_event_model_version(event)
             )
-            continue
-        is_final_response = getattr(event, "is_final_response", None)
-        if not saw_partial_text and callable(is_final_response) and is_final_response():
-            emitted_visible_output = True
-            if first_visible_at is None:
-                first_visible_at = time.perf_counter()
-            yield OneTextStreamEvent(
-                kind="token", text=text, model_version=_event_model_version(event)
-            )
-        # Partials suppress only their own model step's aggregate, not a later
-        # answer after a tool call.
-        saw_partial_text = False
 
     if not emitted_visible_output:
         raise OneTextEmptyResponseError(
@@ -1045,6 +1060,7 @@ async def stream_one_text_turn(
     runtime_credential: str | None,
     puppy_device_id: str | None = None,
     puppy_catalog_version: str | None = None,
+    puppy_context_tokens: int | None = None,
     runtime_credential_transport: Literal["developer_api", "vertex_api_key"] = "developer_api",
     runtime_vertex_project: str | None = None,
     runtime_vertex_location: str | None = None,
@@ -1085,6 +1101,7 @@ async def stream_one_text_turn(
                 runtime_credential=runtime_credential,
                 puppy_device_id=puppy_device_id,
                 puppy_catalog_version=puppy_catalog_version,
+                puppy_context_tokens=puppy_context_tokens,
                 runtime_credential_transport=runtime_credential_transport,
                 runtime_vertex_project=runtime_vertex_project,
                 runtime_vertex_location=runtime_vertex_location,
@@ -1187,7 +1204,7 @@ async def stream_one_intro_text_turn(
         parts=[genai_types.Part.from_text(text=str(message or "").strip()[:4000])],
     )
     emitted_directives: set[str] = set()
-    saw_partial_text = False
+    step_text = _StepText()
     async for event in runner.run_async(
         user_id=clean_user_id,
         session_id=session.id,
@@ -1207,14 +1224,6 @@ async def stream_one_intro_text_turn(
         for outcome in _event_specialists(event):
             yield OneTextStreamEvent(kind="specialist", specialist=outcome)
 
-        text = _event_text(event)
-        if not text:
-            continue
-        if bool(getattr(event, "partial", False)):
-            saw_partial_text = True
+        text = step_text.take(event)
+        if text:
             yield OneTextStreamEvent(kind="token", text=text)
-            continue
-        is_final_response = getattr(event, "is_final_response", None)
-        if not saw_partial_text and callable(is_final_response) and is_final_response():
-            yield OneTextStreamEvent(kind="token", text=text)
-        saw_partial_text = False
