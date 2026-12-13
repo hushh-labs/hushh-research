@@ -473,6 +473,9 @@ async def test_core_files_read_propose_apply_and_tier3_cache_invalidation() -> N
         assert "Prefers morning workouts" in mem["untrusted_content"]
         assert "Opened Files" not in mem["untrusted_content"]
         assert mem["editable_via_proposal"] is False
+        later = await core_files_tools.read_core_file("memory", _typed_ctx(owner=owner))
+        assert later["source"] == "default_template"
+        assert "Prefers morning workouts" not in later["untrusted_content"]
 
         ident = await core_files_tools.read_core_file("identity", ctx)
         assert ident["file_name"] == "identity.md"

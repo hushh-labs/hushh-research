@@ -2441,7 +2441,8 @@ async function streamAgentChatAttempt(input: {
               handlers.onStart?.(start);
             },
             onNativeOutput(output) {
-              terminal = output.status !== "streaming";
+              // A review is recoverable until its approval card reaches the owner.
+              terminal = output.status === "complete" || output.status === "error";
               handlers.onNativeOutput?.(output);
             },
           },
@@ -2460,6 +2461,7 @@ async function streamAgentChatAttempt(input: {
           if (!current() || !reviews.length) throw new Error("Reconnect to restore the connector review.");
           for (const review of reviews) handlers.onMcpReview?.(review);
           handlers.onInterrupt?.({ conversationId: threadId });
+          terminal = true;
         } else {
           handlers.onComplete?.({ conversationId: threadId });
         }

@@ -75,8 +75,7 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(?:\d[ -]*?){15,16}\b"),
 )
 
-# Per-owner Tier 3 Core Files cache and applied overrides (in-memory, owner-keyed).
-_CORE_FILES_CACHE: dict[str, dict[str, tuple[int, str, str]]] = {}
+# Never retain consented packets or rendered private content between turns.
 _CORE_FILES_OVERRIDES: dict[str, dict[str, str]] = {}
 _CORE_FILES_VERSIONS: dict[str, int] = {}
 
@@ -277,12 +276,6 @@ def invalidate_core_files_cache(owner_id: str, doc_id: str | None = None) -> int
     clean_owner = str(owner_id or "").strip()
     if not clean_owner:
         return 0
-    if doc_id is None:
-        _CORE_FILES_CACHE.pop(clean_owner, None)
-    else:
-        owner_cache = _CORE_FILES_CACHE.get(clean_owner)
-        if owner_cache is not None:
-            owner_cache.pop(doc_id, None)
     next_version = _CORE_FILES_VERSIONS.get(clean_owner, 0) + 1
     _CORE_FILES_VERSIONS[clean_owner] = next_version
 
@@ -299,11 +292,9 @@ def invalidate_core_files_cache(owner_id: str, doc_id: str | None = None) -> int
 def clear_owner_core_files_state(owner_id: str | None = None) -> None:
     """Reset in-memory Core Files cache and overrides (used in tests or owner teardown)."""
     if owner_id is None:
-        _CORE_FILES_CACHE.clear()
         _CORE_FILES_OVERRIDES.clear()
         _CORE_FILES_VERSIONS.clear()
         return
-    _CORE_FILES_CACHE.pop(owner_id, None)
     _CORE_FILES_OVERRIDES.pop(owner_id, None)
     _CORE_FILES_VERSIONS.pop(owner_id, None)
 
@@ -506,21 +497,12 @@ async def read_core_file(
             source = "consented_turn"
             content = extracted
         else:
-            cached = _CORE_FILES_CACHE.get(owner, {}).get(doc_id)
-            if cached is not None and cached[0] == version and not style:
-                _, source, content = cached
-            else:
-                timezone_name = str(state.get("hussh:timezone") or "UTC")
-                source = (
-                    "owner_style"
-                    if (doc_id in {"soul.md", "style.md"} and style)
-                    else "default_template"
-                )
-                content = _default_core_file_markdown(
-                    doc_id, style=style, timezone_name=timezone_name
-                )
+            timezone_name = str(state.get("hussh:timezone") or "UTC")
+            source = (
+                "owner_style" if doc_id in {"soul.md", "style.md"} and style else "default_template"
+            )
+            content = _default_core_file_markdown(doc_id, style=style, timezone_name=timezone_name)
 
-    _CORE_FILES_CACHE.setdefault(owner, {})[doc_id] = (version, source, content)
     return {
         "status": "ok",
         "file_name": doc_id,

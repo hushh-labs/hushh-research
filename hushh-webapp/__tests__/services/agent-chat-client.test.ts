@@ -123,17 +123,18 @@ describe("native Cloud chat", () => {
     publishValidatedAuthSessionOwner(null);
   });
 
-  it.each(["background", "navigation", "owner", "vault", "stop", "complete"] as const)(
+  it.each(["background", "navigation", "owner", "vault", "stop", "complete", "review"] as const)(
     "recovers only admitted unfinished native turns after %s", async reason => {
       clearWatchedAgentTurns();
       const abort = new AbortController();
       const start = 'event: start\ndata: {"sessionId":"native-thread"}\n\n';
-      const terminal = reason === "complete" ? 'event: done\ndata: {}\n\n' : "";
+      const terminal = reason === "complete" ? 'event: done\ndata: {}\n\n'
+        : reason === "review" ? 'event: review\ndata: {}\n\n' : "";
       vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
         new Response(start + terminal, { headers: { "Content-Type": "text/event-stream" } }),
       );
       const onStart = vi.fn(() => {
-        if (reason === "complete") return;
+        if (reason === "complete" || reason === "review") return;
         if (reason === "owner") publishValidatedAuthSessionOwner(null);
         if (reason === "vault") advanceVaultSessionEpoch();
         if (reason === "stop") abort.abort();
@@ -141,7 +142,7 @@ describe("native Cloud chat", () => {
         else detachAttachedAgentTurns();
       });
       const onNativeOutput = vi.fn(output => {
-        if (output.status === "complete") detachAttachedAgentTurns();
+        if (output.status === "complete" || output.status === "awaiting_review") detachAttachedAgentTurns();
       });
       try {
         const turn = streamAgentChat({ ...input, signal: abort.signal, handlers: { onStart, onNativeOutput } });
@@ -152,7 +153,7 @@ describe("native Cloud chat", () => {
           expect(onNativeOutput.mock.calls.filter(([output]) => output.status === "complete")).toHaveLength(1);
         }
         expect(isAgentTurnWatched(input.userId, input.conversationId))
-          .toBe(reason === "background" || reason === "navigation");
+          .toBe(reason === "background" || reason === "navigation" || reason === "review");
       } finally {
         clearWatchedAgentTurns();
       }
