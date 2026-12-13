@@ -48,6 +48,41 @@ async def flush_span_tasks(*, timeout: float = 0.5) -> None:
     except Exception:  # noqa: BLE001 - telemetry drain never affects callers
         return
 
+_INSERT_OBSERVATION_SQL: dict[tuple[bool, bool], str] = {
+    (False, False): """INSERT INTO one_product_activity_observations
+          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at)
+          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days'
+          FROM one_product_activity_epochs epoch
+          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
+            AND (SELECT COUNT(*) FROM one_product_activity_observations
+              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
+          ON CONFLICT(event_id) DO NOTHING RETURNING event_id""",
+    (True, False): """INSERT INTO one_product_activity_observations
+          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at,event_result)
+          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days',:event_result
+          FROM one_product_activity_epochs epoch
+          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
+            AND (SELECT COUNT(*) FROM one_product_activity_observations
+              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
+          ON CONFLICT(event_id) DO NOTHING RETURNING event_id""",
+    (False, True): """INSERT INTO one_product_activity_observations
+          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at,surface)
+          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days',:surface
+          FROM one_product_activity_epochs epoch
+          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
+            AND (SELECT COUNT(*) FROM one_product_activity_observations
+              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
+          ON CONFLICT(event_id) DO NOTHING RETURNING event_id""",
+    (True, True): """INSERT INTO one_product_activity_observations
+          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at,event_result,surface)
+          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days',:event_result,:surface
+          FROM one_product_activity_epochs epoch
+          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
+            AND (SELECT COUNT(*) FROM one_product_activity_observations
+              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
+          ON CONFLICT(event_id) DO NOTHING RETURNING event_id""",
+}
+
 
 def normalize_execution_surface(raw: str | None) -> str | None:
     """Map runtime execution surface identifiers to the closed observation enum."""
@@ -226,8 +261,8 @@ def observe(
         # Optional expansions (event_result, surface): old schemas and rolled-back
         # columns keep accepting observations as unknown. Use the same table lock as
         # INSERT before checking capability, so a concurrent rollback cannot race it.
-        extra_cols: list[str] = []
-        extra_params: list[str] = []
+        supports_result = False
+        supports_surface = False
         if event_result is not None or surface is not None:
             conn.execute(text("LOCK TABLE one_product_activity_observations IN ROW EXCLUSIVE MODE"))
             supported_rows = conn.execute(
@@ -238,22 +273,9 @@ def observe(
                 AND NOT attisdropped""")
             ).fetchall()
             supported = {row[0] for row in supported_rows}
-            if event_result is not None and "event_result" in supported:
-                extra_cols.append("event_result")
-                extra_params.append(":event_result")
-            if surface is not None and "surface" in supported:
-                extra_cols.append("surface")
-                extra_params.append(":surface")
-        cols_suffix = ("," + ",".join(extra_cols)) if extra_cols else ""
-        vals_suffix = ("," + ",".join(extra_params)) if extra_params else ""
-        insert_sql = f"""INSERT INTO one_product_activity_observations
-          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at{cols_suffix})
-          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days'{vals_suffix}
-          FROM one_product_activity_epochs epoch
-          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
-            AND (SELECT COUNT(*) FROM one_product_activity_observations
-              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
-          ON CONFLICT(event_id) DO NOTHING RETURNING event_id"""
+            supports_result = event_result is not None and "event_result" in supported
+            supports_surface = surface is not None and "surface" in supported
+        insert_sql = _INSERT_OBSERVATION_SQL[(supports_result, supports_surface)]
         result = conn.execute(
             text(insert_sql),
             {

@@ -209,17 +209,48 @@ async def report_activity(request: Request, uid: str = Depends(require_firebase_
     try:
         payload = Observation.model_validate_json(body)
         UUID(payload.generation)
-        recorded = await run_in_threadpool(
-            product_activity.observe,
-            uid,
-            payload.generation,
-            payload.actionId,
-            payload.phase,
-            "client_reported",
-            payload.operationId,
-            **({"event_result": payload.result} if payload.result is not None else {}),
-            **({"surface": payload.surface} if payload.surface is not None else {}),
-        )
+        def _record() -> bool:
+            if payload.result is not None and payload.surface is not None:
+                return product_activity.observe(
+                    uid,
+                    payload.generation,
+                    payload.actionId,
+                    payload.phase,
+                    "client_reported",
+                    payload.operationId,
+                    event_result=payload.result,
+                    surface=payload.surface,
+                )
+            if payload.result is not None:
+                return product_activity.observe(
+                    uid,
+                    payload.generation,
+                    payload.actionId,
+                    payload.phase,
+                    "client_reported",
+                    payload.operationId,
+                    event_result=payload.result,
+                )
+            if payload.surface is not None:
+                return product_activity.observe(
+                    uid,
+                    payload.generation,
+                    payload.actionId,
+                    payload.phase,
+                    "client_reported",
+                    payload.operationId,
+                    surface=payload.surface,
+                )
+            return product_activity.observe(
+                uid,
+                payload.generation,
+                payload.actionId,
+                payload.phase,
+                "client_reported",
+                payload.operationId,
+            )
+
+        recorded = await run_in_threadpool(_record)
     except (ValueError, ValidationError):
         raise HTTPException(400, "Invalid product observation", headers=NO_STORE) from None
     except Exception:

@@ -35,7 +35,7 @@ def _owner(context) -> str | None:
 
 def _surface(context) -> str | None:
     state = getattr(context, "state", None)
-    if not isinstance(state, dict) and not hasattr(state, "get"):
+    if state is None or not hasattr(state, "get"):
         return None
     normalized = sink.normalize_execution_surface(state.get("temp:one_execution_surface"))
     if normalized is not None:
