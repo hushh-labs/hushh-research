@@ -63476,7 +63476,7 @@
       "actions:wallet.list",
       "actions:wallet.reveal"
     ],
-    "from_revision": "b0d0ca02841770a2",
+    "from_revision": "bde013a82ef17e29",
     "migrated": [],
     "removed": []
   },
