@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import type { User } from "firebase/auth";
 import { Capacitor } from "@capacitor/core";
+import { shouldSkipReviewerBackgroundWritesForAutomation } from "@/lib/testing/native-test";
 import { ReferralService } from "@/lib/services/referral-service";
 import { snapshotValidatedAuthSessionPrincipal, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { subscribeReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
@@ -15,6 +16,7 @@ import { subscribeReferralPresenceEligibilityChanged } from "@/lib/referral/pres
 export function useReferralPresence(user: User | null | undefined): void {
   useEffect(() => {
     if (!user || typeof globalThis.crypto?.randomUUID !== "function") return;
+    if (shouldSkipReviewerBackgroundWritesForAutomation()) return;
     let cancelled = false;
     let pending = false;
     let refreshPending = false;
