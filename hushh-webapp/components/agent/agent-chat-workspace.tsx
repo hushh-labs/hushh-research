@@ -1171,7 +1171,16 @@ export function settledChatText(
   hasSchedule: boolean,
   hasNativeSurface: boolean,
 ): string {
-  if (message.text.trim()) return message.text;
+  const text = message.text.trimEnd();
+  if (text) {
+    // The picker displays this question and keeps it in the transcript after a tap.
+    const question = goal && !("workspace" in goal) && goal.clarification?.question;
+    if (question && message.planningActivity?.question === question &&
+        (text === question || text.endsWith(`\n${question}`))) {
+      return text.slice(0, -question.length).trimEnd();
+    }
+    return message.text;
+  }
   if (goal) {
     if ("workspace" in goal) return "Choose a saved item below.";
     // The question already anchors the picker and remains in the transcript after the answer.
