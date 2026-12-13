@@ -87,6 +87,7 @@ from hushh_mcp.services.connector_feature_admission import connector_feature_ena
 from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime
 
 STATE_MODEL_FAMILY_HINT = "temp:hussh:model_name"
+STATE_FINANCE_LAYER3_PREWARM = "temp:one_finance_layer3_prewarm"
 
 # Model-agnostic execution kernel appended to Layer 1 static identity.
 # Kept ultra-crisp, byte-stable across turns, zero em/en dashes, and free of
@@ -794,6 +795,13 @@ def build_one_instruction_blocks(
             )
         )
 
+    raw_finance_prewarm = _get(STATE_FINANCE_LAYER3_PREWARM)
+    finance_prewarm_layer = (
+        f"\n\n{raw_finance_prewarm.strip()[:1600]}"
+        if isinstance(raw_finance_prewarm, str) and raw_finance_prewarm.strip()
+        else ""
+    )
+
     volatile_layer = (
         split_mail_clock
         + selected_drive_instruction
@@ -809,6 +817,7 @@ def build_one_instruction_blocks(
         + gmail_req_instruction
         + consent_continuation_block
         + pending_draft_instruction
+        + finance_prewarm_layer
         + voice_off_note
     )
 

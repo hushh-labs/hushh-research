@@ -686,3 +686,380 @@ def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_
     ]
     assert LEGACY_FINANCE_CARD_TOOLS.isdisjoint(set(remaining))
     assert LEGACY_FINANCE_CARD_TOOLS.isdisjoint(set(req_on.tools_dict.keys()))
+
+
+@pytest.mark.asyncio
+async def test_finance_semantic_prerouter_baking_principle9_and_prefetch_cancellation(
+    monkeypatch, tmp_path
+):
+    import asyncio
+    import json
+    import math
+    import time
+    from types import SimpleNamespace
+
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk import agui_turn_timing
+    from hushh_mcp.one_adk.finance_accelerator_plugin import (
+        FinanceLatencyBudgetPlugin,
+        FinanceSemanticAcceleratorPlugin,
+    )
+    from hushh_mcp.one_adk.prompt_kernel import (
+        STATE_FINANCE_LAYER3_PREWARM,
+        build_one_instruction_blocks,
+    )
+    from hushh_mcp.one_adk.semantic_prerouter import (
+        FINANCE_ROUTE_SPECS,
+        FinanceSemanticPreRouter,
+        load_baked_finance_vectors,
+        write_baked_finance_vectors,
+    )
+
+    dim = len(FINANCE_ROUTE_SPECS) + 1
+    route_index = {spec.route_id: idx for idx, spec in enumerate(FINANCE_ROUTE_SPECS)}
+
+    class _CoordinateFinanceEncoder:
+        def __call__(self, docs: list[str]) -> list[list[float]]:
+            out: list[list[float]] = []
+            for doc in docs:
+                vec = [0.0] * dim
+                matched = False
+                for spec in FINANCE_ROUTE_SPECS:
+                    if doc in spec.exemplars:
+                        vec[route_index[spec.route_id]] = 1.0
+                        matched = True
+                        break
+                if not matched:
+                    lower = doc.lower()
+                    if "nvda" in lower and "email" in lower:
+                        vec[route_index["finance.market_quote"]] = 0.96
+                        vec[dim - 1] = 0.28
+                    elif "full debate" in lower:
+                        vec[route_index["finance.stock_verdict_debate"]] = 1.0
+                    elif "apple pay" in lower:
+                        vec[route_index["finance.wallet_cards"]] = 1.0
+                    elif "weekly money" in lower:
+                        vec[route_index["finance.cross_domain_money"]] = 1.0
+                    else:
+                        vec[dim - 1] = 1.0
+                norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+                out.append([v / norm for v in vec])
+            return out
+
+    encoder = _CoordinateFinanceEncoder()
+    # 1. Build-time SHA-256 vector baking + tamper-detection negative control.
+    vectors_path = tmp_path / "finance-router-vectors.v1.json"
+    vectors_by_route = {
+        spec.route_id: encoder(list(spec.exemplars)) for spec in FINANCE_ROUTE_SPECS
+    }
+    checksum = write_baked_finance_vectors(vectors_path, vectors_by_route=vectors_by_route)
+    loaded = load_baked_finance_vectors(vectors_path)
+    assert loaded is not None and loaded.artifact_sha256 == checksum
+
+    tampered_path = tmp_path / "tampered.json"
+    raw = json.loads(vectors_path.read_text(encoding="utf-8"))
+    raw["vectors"][0][0] = 0.123456
+    tampered_path.write_text(json.dumps(raw), encoding="utf-8")
+    assert load_baked_finance_vectors(tampered_path) is None
+
+    # 2. Sub-15ms classification, adaptive ThinkingConfig, wallet no-prefetch, Phase 4 gating.
+    router = FinanceSemanticPreRouter(encoder=encoder, vectors_path=vectors_path)
+    quote_decision = await router.classify("check NVDA and email Neelesh")
+    assert quote_decision.matched
+    assert quote_decision.route_id == "finance.market_quote"
+    assert quote_decision.thinking_level == "MINIMAL"
+    assert "NVDA" in quote_decision.extracted_tickers
+    assert quote_decision.elapsed_ms < 15.0
+
+    debate_decision = await router.classify("run a full debate on AAPL")
+    assert debate_decision.route_id == "finance.stock_verdict_debate"
+    assert debate_decision.thinking_level == "MEDIUM"
+
+    wallet_decision = await router.classify("can I sync Apple Pay?")
+    assert wallet_decision.route_id == "finance.wallet_cards"
+    assert wallet_decision.thinking_level == "MINIMAL"
+    assert wallet_decision.prefetch_targets == ()
+
+    # Phase 4 cross-domain route stays closed when flywheel is disabled.
+    assert not (
+        await router.classify("give me my weekly money summary", allow_phase4_flywheel=False)
+    ).matched
+    assert (
+        await router.classify("give me my weekly money summary", allow_phase4_flywheel=True)
+    ).route_id == "finance.cross_domain_money"
+
+    # Non-finance query falls back cleanly without false positive.
+    unmatched = await router.classify("write a poem about mountains")
+    assert not unmatched.matched and unmatched.fallback_reason == "low_confidence"
+
+    # 3. Principle 9 non-hiding + Layer 1 byte-stability + shield-free prefetch cancellation.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    cancelled_event = asyncio.Event()
+    started_event = asyncio.Event()
+
+    async def _slow_quote_prefetch(_owner: str, _decision):
+        started_event.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled_event.set()
+            raise
+
+    plugin = FinanceSemanticAcceleratorPlugin(
+        router=router,
+        prefetchers={"yahoo_quote_fast": _slow_quote_prefetch},
+    )
+    budget_plugin = FinanceLatencyBudgetPlugin()
+
+    timing = agui_turn_timing.TurnTiming(head="one", run="prer0001", started_at=time.perf_counter())
+    token = agui_turn_timing._CURRENT_TURN.set(timing)
+    try:
+        session_state: dict[str, object] = {"hussh:user_id": "owner-1"}
+        inv_ctx = SimpleNamespace(
+            invocation_id="inv-finance-1",
+            user_content=SimpleNamespace(
+                parts=[SimpleNamespace(text="check NVDA and email Neelesh")]
+            ),
+            session=SimpleNamespace(user_id="owner-1", state=session_state),
+        )
+        await plugin.before_run_callback(invocation_context=inv_ctx)
+        await asyncio.wait_for(started_event.wait(), timeout=2.0)
+
+        assert STATE_FINANCE_LAYER3_PREWARM in session_state
+        assert timing.preroute_route == "finance.market_quote"
+        assert timing.preroute_score >= 0.78
+
+        # Layer 1 stable prompt stays 100% byte-identical with or without Layer 3 prewarm.
+        blocks_without = build_one_instruction_blocks(
+            SimpleNamespace(
+                state={"hussh:user_id": "owner-1", "temp:one_execution_surface": "typed_chat"}
+            ),
+            base_text_identity="One text identity",
+            base_voice_identity="One voice identity",
+        )
+        blocks_with = build_one_instruction_blocks(
+            SimpleNamespace(
+                state={
+                    "hussh:user_id": "owner-1",
+                    "temp:one_execution_surface": "typed_chat",
+                    STATE_FINANCE_LAYER3_PREWARM: session_state[STATE_FINANCE_LAYER3_PREWARM],
+                }
+            ),
+            base_text_identity="One text identity",
+            base_voice_identity="One voice identity",
+        )
+        assert blocks_with.stable == blocks_without.stable
+        assert "[PRE-WARMED L2 FINANCE SLICE: market_quote]" in blocks_with.volatile
+
+        # Principle 9: non-Finance tools (Mail, Calendar, Drive) stay 100% visible!
+        all_tools = [
+            "get_market_quotes",
+            "gmail_search_mail",
+            "calendar_events",
+            "read_google_drive",
+        ]
+        decls = [genai_types.FunctionDeclaration(name=n, description=n) for n in all_tools]
+        llm_req = SimpleNamespace(
+            config=SimpleNamespace(
+                system_instruction="BYTE_STABLE_LAYER_1",
+                thinking_config=None,
+                tools=[genai_types.Tool(function_declarations=decls)],
+            )
+        )
+        await plugin.before_model_callback(
+            callback_context=SimpleNamespace(invocation_id="inv-finance-1"),
+            llm_request=llm_req,
+        )
+        assert llm_req.config.system_instruction == "BYTE_STABLE_LAYER_1"
+        assert [d.name for d in llm_req.config.tools[0].function_declarations] == all_tools
+        assert timing.thinking_level == "MINIMAL"
+
+        # LatencyBudgetPlugin records stage timings cleanly.
+        tctx = SimpleNamespace(function_call_id="call-q-1")
+        await budget_plugin.before_tool_callback(
+            tool=SimpleNamespace(name="get_market_quotes"), tool_args={}, tool_context=tctx
+        )
+        await asyncio.sleep(0.01)
+        await budget_plugin.after_tool_callback(
+            tool=SimpleNamespace(name="get_market_quotes"),
+            tool_args={},
+            tool_context=tctx,
+            result={"status": "ok"},
+        )
+        assert timing.quote_fetch_ms >= 5.0
+
+        # Unused prefetch task is cancelled cleanly on after_run_callback.
+        await plugin.after_run_callback(invocation_context=inv_ctx)
+        await asyncio.wait_for(cancelled_event.wait(), timeout=2.0)
+        assert STATE_FINANCE_LAYER3_PREWARM not in session_state
+    finally:
+        agui_turn_timing._CURRENT_TURN.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_retirement(
+    monkeypatch,
+):
+    """PR-2B: Sentinel cache opt-in, consent-safe compaction negative controls, 4-plugin order, retired stubs."""
+    from types import SimpleNamespace
+
+    from google.adk.agents import LlmAgent
+    from google.adk.events.event import Event
+    from google.adk.events.event_actions import EventActions
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk import agent_tree, chat_adk_app
+    from hushh_mcp.one_adk.consent_safe_summarizer import ConsentSafeEventSummarizer
+    from hushh_mcp.one_adk.finance_accelerator_plugin import (
+        FinanceLatencyBudgetPlugin,
+        FinanceSemanticAcceleratorPlugin,
+    )
+    from hushh_mcp.one_adk.multimodal_attachments import PodMultimodalAttachmentPlugin
+    from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
+
+    # 1. Empty hollow stubs (_build_ria_agent, _build_wallet_agent) are retired.
+    assert not hasattr(agent_tree, "_build_ria_agent")
+    assert not hasattr(agent_tree, "_build_wallet_agent")
+
+    # 2. Sentinel ContextCacheConfig stays OFF by default and activates on SENTINEL_CONTEXT_CACHE_ENABLED=1.
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_URL", "http://127.0.0.1:8082")
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_TOKEN", "test-gateway-token")
+    monkeypatch.setenv("HUSHH_ADK_CONTEXT_CACHE_FORCE_TEST", "1")
+    monkeypatch.delenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", raising=False)
+    monkeypatch.delenv("SENTINEL_CONTEXT_CACHE_ENABLED", raising=False)
+
+    dummy_root = SimpleNamespace(model="gemini-2.5-flash")
+    assert chat_adk_app._adk_context_cache_config(dummy_root) is None
+
+    monkeypatch.setenv("SENTINEL_CONTEXT_CACHE_ENABLED", "1")
+    sentinel_cache = chat_adk_app._adk_context_cache_config(dummy_root)
+    assert sentinel_cache is not None
+    assert sentinel_cache.min_tokens == 2048
+    assert sentinel_cache.ttl_seconds == 900
+    assert sentinel_cache.cache_intervals == 10
+
+    dossier_cache = chat_adk_app._adk_context_cache_config(dummy_root, ttl_seconds=300)
+    assert dossier_cache is not None and dossier_cache.ttl_seconds == 300
+
+    # Kill switch still dominates.
+    monkeypatch.setenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", "1")
+    assert chat_adk_app._adk_context_cache_config(dummy_root) is None
+    monkeypatch.delenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", raising=False)
+
+    # 3. build_native_visual_chat_app wires the finance plugins & ConsentSafeEventSummarizer.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setenv("HUSHH_ADK_EVENTS_COMPACTION_FORCE_TEST", "1")
+    monkeypatch.delenv("HUSHH_ADK_EVENTS_COMPACTION_DISABLED", raising=False)
+    root = LlmAgent(name="one", model="gemini-2.5-flash", instruction="Test root")
+    app = chat_adk_app.build_native_visual_chat_app(root, app_name="one")
+
+    plugin_types = [type(p) for p in app.plugins]
+    assert plugin_types == [
+        SafeSchemaRetryToolPlugin,
+        PodMultimodalAttachmentPlugin,
+        FinanceSemanticAcceleratorPlugin,
+        FinanceLatencyBudgetPlugin,
+    ]
+    assert app.events_compaction_config is not None
+    assert app.events_compaction_config.compaction_interval == 12
+    assert app.events_compaction_config.overlap_size == 2
+    assert app.events_compaction_config.token_threshold == 48000
+    assert app.events_compaction_config.event_retention_size == 8
+    assert isinstance(app.events_compaction_config.summarizer, ConsentSafeEventSummarizer)
+
+    # 4. Revoked tagged_bundles + PAN/CVV/Plaid redaction + A2UI receipt + date/currency preservation.
+    revoked_bundle = "bundle-revoked-01"
+    events = [
+        Event(
+            author="user",
+            invocation_id="inv-revoked",
+            timestamp=100.0,
+            content=genai_types.Content(
+                role="user",
+                parts=[genai_types.Part(text="What did Alice share with me?")],
+            ),
+            actions=EventActions(
+                state_delta={
+                    f"hussh:consent_invocations:{revoked_bundle}": ["inv-revoked"],
+                }
+            ),
+        ),
+        Event(
+            author="one",
+            invocation_id="inv-revoked",
+            timestamp=101.0,
+            content=genai_types.Content(
+                role="model",
+                parts=[genai_types.Part(text="Alice's private restaurant favorite is Nopa.")],
+            ),
+            actions=EventActions(
+                state_delta={
+                    f"hussh:consent_access_ended:{revoked_bundle}": "revoked",
+                }
+            ),
+        ),
+        Event(
+            author="user",
+            invocation_id="inv-finance-safe",
+            timestamp=102.0,
+            content=genai_types.Content(
+                role="user",
+                parts=[
+                    genai_types.Part(
+                        text=(
+                            "My USD portfolio as_of=2026-12-11 card 4111-2222-3333-4444 "
+                            "cvv: 987 token access-production-abc123456789 "
+                            "account_number=987654321012"
+                        )
+                    )
+                ],
+            ),
+        ),
+        Event(
+            author="one",
+            invocation_id="inv-finance-safe",
+            timestamp=103.0,
+            content=genai_types.Content(
+                role="model",
+                parts=[
+                    genai_types.Part(
+                        function_call=genai_types.FunctionCall(
+                            name="send_a2ui_json_to_client",
+                            args={
+                                "surfaceId": "kai-portfolio-1",
+                                "components": [{"id": "root", "component": {"SavedPortfolio": {}}}],
+                                "root": "root",
+                            },
+                        )
+                    ),
+                    genai_types.Part(
+                        text="Your USD portfolio observation_date=2026-12-11 is $410,018.75."
+                    ),
+                ],
+            ),
+        ),
+    ]
+
+    summarizer = ConsentSafeEventSummarizer(max_output_tokens=768)
+    compacted = await summarizer.maybe_summarize_events(events=events)
+    assert compacted is not None
+    assert compacted.actions.compaction is not None
+    summary_text = compacted.actions.compaction.compacted_content.parts[0].text
+    # Revoked consent content MUST NEVER survive compaction.
+    assert "Nopa" not in summary_text
+    assert "Alice" not in summary_text
+    # PAN, CVV, Plaid token, and 12-digit account number MUST NEVER survive compaction.
+    assert "4111" not in summary_text
+    assert "987" not in summary_text
+    assert "access-production-abc123456789" not in summary_text
+    assert "987654321012" not in summary_text
+    # A2UI JSON is compacted to a 1-line receipt, and observation_date + USD currency are preserved.
+    assert "[A2UI receipt:" in summary_text
+    assert "2026-12-11" in summary_text
+    assert "USD" in summary_text
+
+    # Negative control: if ALL events belong to revoked bundles, return None (no compaction written).
+    only_revoked = await summarizer.maybe_summarize_events(events=events[:2])
+    assert only_revoked is None
