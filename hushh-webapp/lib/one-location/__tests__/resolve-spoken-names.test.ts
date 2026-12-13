@@ -33,30 +33,30 @@ describe("normalizeSpokenName", () => {
   });
 });
 
-describe("Hindi conjunction splitting and exact/word-boundary priority", () => {
+describe("Hindi conjunction splitting and Devanagari resolution", () => {
   it("splits on Hindi 'और' and Romanized 'aur' without splitting names like Gaurav", () => {
     expect(splitSpokenNames("राहुल और प्रिया")).toEqual(["राहुल", "प्रिया"]);
     expect(splitSpokenNames("Rahul aur Priya")).toEqual(["Rahul", "Priya"]);
     expect(splitSpokenNames("Gaurav Sharma")).toEqual(["Gaurav Sharma"]);
   });
 
-  it("prioritizes exact and whole-word hits over partial substrings", () => {
-    const exactSet = [
-      { id: "1", name: "Raj" },
-      { id: "2", name: "Rajesh" },
-      { id: "3", name: "Raju" },
+  it("resolves Devanagari multi-person utterances while keeping partial overlaps ambiguous", () => {
+    const hindiPeople = [
+      { id: "1", name: "राहुल शर्मा" },
+      { id: "2", name: "प्रिया वर्मा" },
     ];
-    const exactRes = resolveSpokenNames(exactSet, "Raj", (p) => p.name);
-    expect(exactRes.resolved.map((p) => p.id)).toEqual(["1"]);
-    expect(exactRes.unresolved).toEqual([]);
+    const hindiRes = resolveSpokenNames(hindiPeople, "राहुल और प्रिया", (p) => p.name);
+    expect(hindiRes.resolved.map((p) => p.id)).toEqual(["1", "2"]);
+    expect(hindiRes.unresolved).toEqual([]);
 
-    const wordSet = [
-      { id: "1", name: "Raj Sharma" },
-      { id: "2", name: "Rajesh Verma" },
+    const overlapSet = [
+      { id: "1", name: "Sam Lee" },
+      { id: "2", name: "Samantha Ray" },
     ];
-    const wordRes = resolveSpokenNames(wordSet, "Raj", (p) => p.name);
-    expect(wordRes.resolved.map((p) => p.id)).toEqual(["1"]);
-    expect(wordRes.unresolved).toEqual([]);
+    const overlapRes = resolveSpokenNames(overlapSet, "Sam", (p) => p.name);
+    expect(overlapRes.resolved).toEqual([]);
+    expect(overlapRes.unresolved).toHaveLength(1);
+    expect(overlapRes.unresolved[0]?.kind).toBe("ambiguous");
   });
 });
 

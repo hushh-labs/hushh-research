@@ -150,21 +150,6 @@ export function resolveSpokenNames<T>(
     let matches = indexed
       .filter(({ normalized }) => normalized.includes(target))
       .map(({ item }) => item);
-    if (matches.length > 1) {
-      const exact = indexed
-        .filter(({ normalized }) => normalized === target)
-        .map(({ item }) => item);
-      if (exact.length === 1) {
-        matches = exact;
-      } else {
-        const wordHits = indexed
-          .filter(({ normalized }) => normalized.split(" ").includes(target))
-          .map(({ item }) => item);
-        if (wordHits.length >= 1 && wordHits.length < matches.length) {
-          matches = wordHits;
-        }
-      }
-    }
     if (matches.length === 0) {
       matches = indexed
         .filter(

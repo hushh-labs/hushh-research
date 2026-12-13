@@ -111,22 +111,24 @@ class TestNormalizeSpokenName:
         assert normalize_spoken_name("राहुल") != normalize_spoken_name("राहल")
 
 
-class TestMultilingualAndExactResolution:
+class TestMultilingualResolution:
     def test_splits_hindi_conjunctions_without_splitting_inside_names(self):
         assert split_spoken_names("राहुल और प्रिया") == ["राहुल", "प्रिया"]
         assert split_spoken_names("Rahul aur Priya") == ["Rahul", "Priya"]
         assert split_spoken_names("Gaurav Sharma") == ["Gaurav Sharma"]
 
-    def test_exact_and_whole_word_matches_beat_raw_substrings(self):
-        exact_set = [_person("1", "Raj"), _person("2", "Rajesh"), _person("3", "Raju")]
-        exact_res = resolve_spoken_names(exact_set, "Raj", _by_name)
-        assert [r["id"] for r in exact_res.resolved] == ["1"]
-        assert exact_res.unresolved == []
+    def test_resolves_devanagari_multi_person_turn_without_silent_ambiguity_guess(self):
+        hindi_people = [_person("1", "राहुल शर्मा"), _person("2", "प्रिया वर्मा")]
+        hindi_res = resolve_spoken_names(hindi_people, "राहुल और प्रिया", _by_name)
+        assert [r["id"] for r in hindi_res.resolved] == ["1", "2"]
+        assert hindi_res.unresolved == []
 
-        word_set = [_person("1", "Raj Sharma"), _person("2", "Rajesh Verma")]
-        word_res = resolve_spoken_names(word_set, "Raj", _by_name)
-        assert [r["id"] for r in word_res.resolved] == ["1"]
-        assert word_res.unresolved == []
+        # Safety invariant: whole-word vs partial overlap still asks the user.
+        overlap_set = [_person("1", "Sam Lee"), _person("2", "Samantha Ray")]
+        overlap_res = resolve_spoken_names(overlap_set, "Sam", _by_name)
+        assert overlap_res.resolved == []
+        assert len(overlap_res.unresolved) == 1
+        assert overlap_res.unresolved[0].kind == "ambiguous"
 
 
 class TestJoinNamesForSpeech:

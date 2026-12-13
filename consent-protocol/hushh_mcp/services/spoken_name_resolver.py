@@ -150,16 +150,6 @@ def resolve_spoken_names(
             continue
         indexed = [(item, normalize_spoken_name(str(search(item) or ""))) for item in candidates]
         matches = [item for item, normalized in indexed if target in normalized]
-        if len(matches) > 1:
-            exact = [item for item, normalized in indexed if normalized == target]
-            if len(exact) == 1:
-                matches = exact
-            else:
-                word_hits = [
-                    item for item, normalized in indexed if target in normalized.split(" ")
-                ]
-                if 1 <= len(word_hits) < len(matches):
-                    matches = word_hits
         if not matches:
             matches = [item for item, normalized in indexed if _matches_fuzzy(target, normalized)]
         if not matches:
