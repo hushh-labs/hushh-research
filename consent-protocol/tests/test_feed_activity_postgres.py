@@ -131,6 +131,25 @@ def test_opt_in_attention_groups_real_sources_retains_proof_and_preserves_legacy
         )
     assert location["id"] in {case["id"] for case in attention.page(OWNER)["items"]}
     assert legacy.list_feed(OWNER, limit=100)["items"] == baseline["items"]
+    proof = legacy.search_activity(OWNER, scope="location")["items"]
+    assert len(proof) == 10
+    with attention_db.begin() as connection:
+        connection.execute(text("UPDATE feed_attention_runtime SET enabled=FALSE"))
+    with pytest.raises(AttentionUnavailable):
+        attention.page(OWNER)
+    assert legacy.list_feed(OWNER, limit=100)["items"] == baseline["items"]
+    assert legacy.search_activity(OWNER, scope="location")["items"] == proof
+    with attention_db.begin() as connection:
+        assert (
+            connection.execute(text("SELECT count(*) FROM one_location_share_grants")).scalar_one()
+            == 10
+        )
+        assert (
+            connection.execute(text("SELECT count(*) FROM feed_attention_case_state")).scalar_one()
+            == 1
+        )
+        connection.execute(text("UPDATE feed_attention_runtime SET enabled=TRUE"))
+    assert attention.capabilities(OWNER)["enabled"] is True
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
     assert attention.capabilities(OWNER)["enabled"] is False
     with pytest.raises(AttentionUnavailable):
@@ -231,7 +250,9 @@ def test_attention_account_activation_and_global_rollback_apply_on_next_request(
         assert listed.get(path).status_code == 200
         assert other.get(path + "/capabilities").json()["enabled"] is False
         assert other.get(path).status_code == 404
-        assert other.get(path + "/" + "a" * 64).status_code == 404
+        detail = other.get(path + "/" + "a" * 64)
+        assert detail.status_code == 404
+        assert detail.json()["detail"]["code"] == "FEED_ATTENTION_DISABLED"
         assert (
             other.post(
                 path + "/" + "a" * 64 + "/feedback",
