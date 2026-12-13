@@ -20,7 +20,7 @@ async def test_free_time_is_local_and_the_whole_slot_must_fit():
     assert labels == ["Mon 14 Dec 14:00 IST", "Tue 15 Dec 14:00 IST"]
     assert not valid("Sorry we missed each other. What time works?", labels)
     assert not valid(" or ".join(labels), labels)
-    assert valid("Sorry we missed each other. Could we try " + " or ".join(labels), labels)
+    assert valid("Sorry we missed each other. Could we try " + " or ".join(labels) + "?", labels)
 
 
 @pytest.mark.asyncio

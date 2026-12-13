@@ -575,6 +575,31 @@ async def write_reply(
         # The greeting is the first name of the person the reply goes to. Code sets it when the writer
         # greeted anyone else, so a reply is never addressed to the wrong person by name.
         if greet and isinstance(result, dict):
+            # A transport display name can differ from the writer's signature.
+            # Accept the model's greeting only with an exact signed tail on the
+            # selected incoming message. The envelope and role checks still apply.
+            signed = str(result.get("signed_by") or "").strip()
+            selected = next(
+                (
+                    row
+                    for row in prompt.get("untrusted_thread", [])
+                    if row.get("selected") and row.get("direction") == "received"
+                ),
+                {},
+            )
+            if (
+                signed.isalpha()
+                and len(signed) <= 40
+                and not selected.get("text_cut")
+                and not prompt.get("roles")
+                and not result.get("delegate")
+                and mail_roles.greeting_name(str(result.get("greeting") or "")) == signed
+                and re.search(
+                    r"(?<!\w)" + re.escape(signed) + r"[.!\s]*$",
+                    _authored_tail(selected.get("text")),
+                )
+            ):
+                return {**result, "greeting": f"Hi {signed},"}
             named = mail_roles.greeting_name(str(result.get("greeting") or ""))
             if named is None or named.split()[0].casefold() != greet.casefold():
                 result = {**result, "greeting": f"Hi {greet},"}

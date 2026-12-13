@@ -53,6 +53,10 @@ async def options(now: dict[str, str], lookup: Lookup | None) -> list[str]:
 
 def valid(body: str, labels: list[str]) -> bool:
     """Check the writer honoured the explicit rescheduling contract."""
+    if labels and (
+        "?" not in body or re.search(r"\bI (?:can offer|am free|am available)\b", body, re.I)
+    ):
+        return False
     return bool(re.search(r"\b(sorry|apologi[sz]e|apologies)\b", body, re.I)) and all(
         label in body for label in labels
     )

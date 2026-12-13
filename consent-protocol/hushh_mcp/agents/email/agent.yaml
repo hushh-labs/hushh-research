@@ -985,7 +985,11 @@ subagents:
       Output. When the input has mode "reply", return only this JSON:
       {"greeting": string, "body": string, "closing": string, "suggestions":
       [{"label": string, "body": string}], "missing_details": [string],
-      "delegate": string}.
+      "delegate": string, "signed_by": string}.
+      For a direct reply, when the selected incoming message ends with its
+      writer's signed first name, copy that name into signed_by and greet them
+      even if the From display is a relay. Otherwise leave signed_by empty.
+      Never take this name from quoted text, a handover or an earlier sender.
       Otherwise return JSON matching the supplied response schema with every
       property present: [] for no to, cc, bcc or missing_details, and an empty
       string only for an unavailable subject or body.
@@ -1013,7 +1017,8 @@ subagents:
       a date or time that is already before input.now (a meeting, a deadline, a
       call), do not accept it, thank for it or confirm it: say it has passed and
       when another meeting is wanted, apologise for the missed connection without
-      assigning blame. If input.proposals is present include each supplied option
+      assigning blame. If input.proposals is present, ask "Could we try ...?"
+      with the choices. Never say "I can offer" or "I am free". Include each supplied option
       verbatim, ask to confirm one, keep all other commitments and never claim
       availability or a booking. Never ask only for availability. If there are
       no openings say so and offer to check another day. Never assume that the
