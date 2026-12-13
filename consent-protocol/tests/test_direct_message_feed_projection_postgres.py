@@ -75,6 +75,26 @@ def test_inbox_continuation_reaches_101st_unread_and_survives_removed_anchor(
     assert service.list_conversations("alice", limit=1)["nextCursor"]
 
 
+@pytest.mark.parametrize("viewer,peer", [("alice", "bob"), ("bob", "alice")])
+def test_private_message_delete_refreshes_only_the_owners_sessions(
+    projection_db, monkeypatch, viewer, peer
+):
+    _seed_people(projection_db)
+    events = []
+    service = _message_service(projection_db, monkeypatch, events)
+    sent = service.send_message("alice", recipient_user_id="bob", content="Private visibility")
+    conversation, message = sent["conversation"]["id"], sent["message"]["id"]
+    events.clear()
+    assert service.delete_message(viewer, conversation, message, scope="me") == {
+        "scope": "me",
+        "message": None,
+    }
+    assert [owner for owner, _event in events] == [viewer]
+    assert events[0][1]["direct_message_id"] == message
+    assert service.list_messages(viewer, conversation)["items"] == []
+    assert [item["id"] for item in service.list_messages(peer, conversation)["items"]] == [message]
+
+
 def test_global_delete_atomically_clears_reactions_but_private_delete_preserves_them(
     projection_db, monkeypatch
 ):
