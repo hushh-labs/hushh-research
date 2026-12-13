@@ -1025,3 +1025,38 @@ describe("Feed document price step", () => {
     expect(prompt.submit).toHaveBeenCalledExactlyOnceWith(1000);
   });
 });
+
+it.each(["Allow", "Pay", "Send", "Share"])("opening a Feed case never runs %s", async label => {
+  const execute = vi.fn();
+  const onOpen = vi.fn();
+  const action: FeedActionable = {
+    id: "request", operationKey: "request:42", title: "Review request", description: "",
+    icon: () => null, iconTone: "capability", sortAt: 1, onSelect: execute,
+    actions: [{ key: label, label, tone: "primary", run: execute }],
+  };
+  const item = {
+    id: "a".repeat(64), material_version: "b".repeat(64), intent: "information_request",
+    agent: "connected_systems", state: "pending", why: "A decision is needed",
+    child_count: 1, needs_you: true, at: "2026-12-13T10:00:00Z",
+    children: [{ source_id: "42", operation_key: action.operationKey, state: "pending" }],
+  };
+  mocks.attentionPage.mockResolvedValue({
+    items: [item], live: [], covered_operation_keys: [action.operationKey], view: "for_you",
+    config: { snooze_days: 30 },
+  });
+  mocks.attentionDetail.mockResolvedValue(item);
+  mocks.attentionFeedback.mockClear().mockResolvedValue(undefined);
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[action]} onOpen={onOpen} onDisabled={vi.fn()} />
+  );
+  fireEvent.click(await screen.findByText(action.title));
+  await waitFor(() => expect(mocks.attentionFeedback).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(), "feed-user", item, "seen"
+  ));
+  expect(mocks.attentionDetail).toHaveBeenLastCalledWith(expect.anything(), item.id);
+  expect(screen.getByTestId("feed-actionable-request")).toBeInTheDocument();
+  expect(execute).not.toHaveBeenCalled();
+  expect(onOpen).not.toHaveBeenCalled();
+  view.unmount();
+});
