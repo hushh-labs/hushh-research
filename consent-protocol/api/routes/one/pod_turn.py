@@ -439,7 +439,10 @@ async def run_pod_turn(
 
     # The manifest's model, or an explicit Puppy device; a sealed selection wins below.
     provider, model = _resolve_model(payload) if payload.runtime_provider else _resolve_model()
+    puppy_context_tokens = None
     if provider == "puppy":
+        from hushh_mcp.services.puppy_broker import BROKER  # noqa: PLC0415
+
         if session is None:
             raise HTTPException(
                 status_code=403,
@@ -454,11 +457,11 @@ async def run_pod_turn(
             user_id=user_id,
             hushh_id=str(session.get("hushh_id") or ""),
         )
+        device_key = (str(session.get("hushh_id") or ""), str(payload.puppy_device_id))
+        version = str(payload.puppy_catalog_version or "")
         if payload.puppy_model:
             from api.routes.one.pod_puppy_relay import valid_model_name  # noqa: PLC0415
-            from hushh_mcp.services.puppy_broker import BROKER  # noqa: PLC0415
 
-            version = str(payload.puppy_catalog_version or "")
             if (
                 payload.puppy_model == "local"
                 or valid_model_name(payload.puppy_model) != payload.puppy_model
@@ -467,15 +470,12 @@ async def run_pod_turn(
                 raise HTTPException(
                     status_code=400, detail={"code": "PUPPY_MODEL_SELECTION_INVALID"}
                 )
-            refusal = await BROKER.require_model(
-                (str(session.get("hushh_id") or ""), str(payload.puppy_device_id)),
-                payload.puppy_model,
-                version,
-            )
+            refusal = await BROKER.require_model(device_key, payload.puppy_model, version)
             if refusal:
                 raise HTTPException(status_code=409, detail={"code": refusal})
         elif payload.puppy_catalog_version:
             raise HTTPException(status_code=400, detail={"code": "PUPPY_MODEL_SELECTION_INVALID"})
+        puppy_context_tokens = await BROKER.context_tokens(device_key, model, version)
         if not str(payload.runtime_credential or "").strip():
             # The session IS the Puppy authority on the local path; the marker keeps
             # every existing non-empty credential check honest without a hub grant.
@@ -616,6 +616,7 @@ async def run_pod_turn(
                 runtime_credential_transport=payload.runtime_credential_transport,  # type: ignore[arg-type]
                 puppy_device_id=payload.puppy_device_id,
                 puppy_catalog_version=payload.puppy_catalog_version,
+                puppy_context_tokens=puppy_context_tokens,
                 runtime_vertex_project=payload.vertex_project,
                 runtime_vertex_location=payload.vertex_location,
                 # The couriered per-specialist read scopes. Seeded into the runtime so

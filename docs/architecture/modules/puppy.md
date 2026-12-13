@@ -41,6 +41,10 @@ The diagram shows the sandbox path. Google Cloud and Azure owner-cloud pods use 
 5. Open **Puppy** and choose a model from the computer's list. Puppy has its own conversation history. Stop cancels the current request. After an interrupted turn, check its status before retrying.
 6. Choose **Disable Puppy** to withdraw inference access without unlinking the Mac. If delivery is pending, reconnect and retry withdrawal. The hub stops issuing new grants immediately. Existing pod authority ends when the pod applies revocation or the grant expires.
 
+## Conversation context
+
+The app sends completed exchanges from this Puppy conversation to the private pod. The pod considers up to 20 previous messages and trims whole exchanges to fit the model. When Hermes can identify the loaded instance, its sealed catalog reports the active context window to the pod. Otherwise the pod uses its existing model budget. A small or unknown window can leave room for only the current question. Replies from separate model steps keep their own spacing across tool calls.
+
 ## Qualification
 
 Sandbox support is a Dev pilot. Local protocol checks do not establish installed-device acceptance. Use a dedicated non-review owner and a physical Mac. Record the exact builds, model, placement, timings and outcomes without prompt content, identifiers or credentials.

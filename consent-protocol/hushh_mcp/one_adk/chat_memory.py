@@ -416,7 +416,20 @@ def _record_usage(value: dict) -> None:
 def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
     """Final root callback: account, schedule without awaiting, then fit context."""
     session = callback_context.session
-    budget = context_budget(llm_request.model)
+    # Capacity belongs to the admitted model instance. A local model ID
+    # alone cannot tell us which window the owner actually loaded.
+    from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
+
+    get_invocation = getattr(callback_context, "get_invocation_context", None)
+    model = get_invocation().agent.model if callable(get_invocation) else None
+    if (
+        isinstance(model, ProviderAdkModel)
+        and model.provider == "puppy"
+        and model.loaded_context_tokens
+    ):
+        budget = ContextBudget(model.loaded_context_tokens, 2048, "device_loaded_window")
+    else:
+        budget = context_budget(llm_request.model)
     reserve = getattr(llm_request.config, "max_output_tokens", None) or budget.output
     state = callback_context.state
     ratio = _calibration_ratio(llm_request, state)

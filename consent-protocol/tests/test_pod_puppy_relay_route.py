@@ -555,6 +555,7 @@ async def test_sealed_model_catalog_is_bound_to_the_current_device_link(pod):
                     "status": "available",
                     "defaultModel": "qwen3-8b-mlx",
                     "models": [{"id": "qwen3-8b-mlx"}],
+                    "loadedContextTokens": {"qwen3-8b-mlx": 128217},
                     "catalogVersion": version,
                     "observedAt": 1000,
                 },
@@ -565,6 +566,12 @@ async def test_sealed_model_catalog_is_bound_to_the_current_device_link(pod):
         catalog = pod["client"].portal.call(pb.BROKER.catalog, (OWNER, device.subject_id))
         assert catalog["catalogVersion"] == version
         assert catalog["models"] == [{"id": "qwen3-8b-mlx"}]
+        assert "loadedContextTokens" not in catalog
+        key = (OWNER, device.subject_id)
+        window = pb.BROKER.context_tokens
+        assert pod["client"].portal.call(window, key, "qwen3-8b-mlx", version) == 128217
+        assert pod["client"].portal.call(window, key, "qwen3-8b-mlx", "0" * 64) is None
+        assert pod["client"].portal.call(window, key, "other", version) is None
         assert (
             pod["client"].portal.call(
                 pb.BROKER.require_model, (OWNER, device.subject_id), "qwen3-8b-mlx", version
