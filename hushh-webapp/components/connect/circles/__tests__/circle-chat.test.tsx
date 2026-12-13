@@ -275,11 +275,11 @@ it("shows the transcript while its quoted message is still opening", async () =>
 });
 
 it("keeps the freshest original when jumping and can leave an empty deleted history window", async () => {
-  const target = { ...message, id: "original", sequence: 1, revision: 0 };
-  const child = { ...message, id: "child", sequence: 100, replyToMessageId: target.id };
+  const target = { ...message, id: "original", sequence: 1, revision: 0, senderUserId: "alice" };
+  const child = { ...message, id: "child", sequence: 100, replyToMessageId: target.id, senderUserId: "alice" };
   api.messages.mockImplementation(async (_session, cursor) => cursor.before
-    ? { items: [target], hasMore: false }
-    : { items: cursor.after ? [] : [child], replyTargets: [target], hasMore: false });
+    ? { items: [target], receipts: [{ id: target.id, recipientCount: 2, readCount: 2 }], hasMore: false }
+    : { items: cursor.after ? [] : [child], receipts: [{ id: child.id, recipientCount: 2, readCount: 1 }], replyTargets: [target], hasMore: false });
   api.open.mockImplementation(async (_session, row) => ({ text: row.id === child.id ? "Reply body" : row.revision === 1 ? "Corrected original" : "Original body" }));
   api.resolve.mockResolvedValue({ items: [{ ...target, revision: 1 }] });
   render(<CircleChat session={session} circleName="Family" initialOpen />);
@@ -288,6 +288,7 @@ it("keeps the freshest original when jumping and can leave an empty deleted hist
   fireEvent.click(quote);
   await screen.findByText("Corrected original");
   expect(screen.queryByText("Original body")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Seen by everyone")).toBeVisible();
   api.updates.mockResolvedValue({ states: [{ id: target.id, revision: 1, hidden: true, deletedForEveryoneAt: null }], unavailableIds: [] });
   act(() => window.dispatchEvent(new Event("online")));
   await waitFor(() => expect(screen.queryByText("Corrected original")).not.toBeInTheDocument());
@@ -295,6 +296,7 @@ it("keeps the freshest original when jumping and can leave an empty deleted hist
   fireEvent.click(latest);
   await screen.findByText("Reply body");
   expect(screen.getByText("Original message unavailable")).toBeInTheDocument();
+  expect(screen.getByLabelText("Sent · Read by 1 of 2")).toBeVisible();
 });
 
 it("ignores an obsolete decryption failure after private deletion so later reads can advance", async () => {
