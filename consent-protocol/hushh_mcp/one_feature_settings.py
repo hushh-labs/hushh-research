@@ -57,4 +57,4 @@ def one_finance_cross_agent_flywheel_enabled(user_id: str = "") -> bool:
     """Fail-closed Phase 4 cross-agent weekly money flywheel admission reader."""
     from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 
-    return connector_feature_enabled("one_finance_cross_agent_flywheel", user_id)
+    return bool(connector_feature_enabled("one_finance_cross_agent_flywheel", user_id))
