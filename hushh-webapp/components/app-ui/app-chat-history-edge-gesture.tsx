@@ -9,10 +9,12 @@ import { createPointerVelocityTracker } from "@/lib/motion/closed-form-spring";
 import { renderedDrawerOffset } from "./drawer-motion";
 
 const EDGE_BACK_LANE = 28;
-const AXIS_LOCK = 8;
-const DIRECTION_RATIO = 1.12;
-const COMMIT_DISTANCE = 72;
-const COMMIT_VELOCITY = 0.48;
+const VERTICAL_CANCEL = 8;
+const AXIS_LOCK = 18;
+const DIRECTION_RATIO = 1.85;
+const COMMIT_DISTANCE = 84;
+const MIN_VELOCITY_DISTANCE = 44;
+const COMMIT_VELOCITY = 0.62;
 type Gesture = {
   identifier: number; x: number; y: number; time: number;
   axis: "undecided" | "horizontal";
@@ -213,7 +215,8 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       const dy = touch.clientY - gesture.y;
       if (Math.abs(dx) >= AXIS_LOCK) gesture.moved = true;
       if (gesture.axis === "undecided") {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < AXIS_LOCK) return;
+        if (Math.abs(dy) >= VERTICAL_CANCEL && Math.abs(dx) <= Math.abs(dy) * DIRECTION_RATIO) { gesture = null; return; }
+        if (Math.abs(dx) < AXIS_LOCK) return;
         const directed = gesture.initialOpen ? -dx : dx;
         if (directed <= 0 || Math.abs(dx) <= Math.abs(dy) * DIRECTION_RATIO || (!gesture.initialOpen && nativeShellOverlayBlocked())) { gesture = null; return; }
         gesture.axis = "horizontal";
@@ -245,7 +248,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       const projectedTravel = directed + ((Math.max(0, directedVx) / 1000) * 0.992) / (1 - 0.992);
       const committed = !domBlocked() && semantic.getAttribute("aria-hidden") === String(!gesture.initialOpen) &&
         directed > Math.abs(dy) * DIRECTION_RATIO &&
-        (directed >= COMMIT_DISTANCE || projectedTravel >= gesture.width * 0.45 || (directed >= AXIS_LOCK * 2 && directedVelocity >= COMMIT_VELOCITY));
+        (directed >= COMMIT_DISTANCE || projectedTravel >= gesture.width * 0.45 || (directed >= MIN_VELOCITY_DISTANCE && directedVelocity >= COMMIT_VELOCITY));
       settle(gesture, committed ? !gesture.initialOpen : gesture.initialOpen, true, instantVx);
     };
     const click = (event: MouseEvent) => {

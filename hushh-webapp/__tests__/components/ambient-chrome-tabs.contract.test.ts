@@ -62,6 +62,9 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).toContain('[data-infinity-scroll-self="true"][data-infinity-scroll-active="true"]');
     expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-top-edge, 0))) 0px");
     expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%");
+    // Dark mode stays a subtle transparent dim, never a heavy 0.90 black curtain or 0.97 hard cutoff.
+    expect(styles).not.toContain("rgba(14, 14, 16, 0.90)");
+    expect(styles).not.toContain("--infinity-cut-1: 0.97");
     expect(styles).toContain(
       "--ambient-chrome-wash: var(--ambient-chrome-fade-solid)",
     );

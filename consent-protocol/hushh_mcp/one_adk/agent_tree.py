@@ -2600,9 +2600,8 @@ def _one_roster_tools(
 
     from hushh_mcp.one_adk.memory_tool_schema import memory_recall_tools
 
-    memory_tools = list(memory_recall_tools(memory_available))
-    if memory_tools:
-        memory_tools.append(forget_personal_memory)
+    memory_tools = memory_recall_tools(memory_available)
+    memory_mutation_tools = [forget_personal_memory] if memory_tools else []
 
     from hushh_mcp.one_adk.workspace_toolsets import (
         CalendarToolset,
@@ -2646,6 +2645,7 @@ def _one_roster_tools(
     contacts_tools: list[Any] = []
     tools = [
         *memory_tools,
+        *memory_mutation_tools,
         # Empty for a head that cannot ground on Google Search (web_search.py).
         *web_search_tools(
             google_search_model if google_search_model is not None else text_model,
