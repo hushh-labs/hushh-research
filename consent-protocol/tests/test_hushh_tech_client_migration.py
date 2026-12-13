@@ -20,6 +20,7 @@ DRIVE_RETIREMENT_MIGRATION_NAME = "360_uat_drive_collection_retirement.sql"
 MATRIX_REFERRAL_READER_MIGRATION_NAME = "483_one_matrix_referral_period_reader.sql"
 FEED_ATTENTION_MIGRATION_NAME = "488_feed_attention.sql"
 FEED_ATTENTION_TABLES = {
+    "feed_attention_activations",
     "feed_attention_case_state",
     "feed_attention_preferences",
     "feed_attention_runtime",

@@ -33,7 +33,7 @@ def unavailable(exc: Exception) -> HTTPException:
 @router.get("/capabilities")
 def capabilities(response: Response, owner: str = Depends(require_firebase_auth)):
     response.headers["Cache-Control"] = "private, no-store"
-    return service().capabilities()
+    return service().capabilities(owner)
 
 
 @router.get("")

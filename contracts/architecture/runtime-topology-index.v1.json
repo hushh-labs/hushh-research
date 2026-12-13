@@ -1392,6 +1392,7 @@
     {
       "data_class": "personal_metadata",
       "exact_tables": [
+        "feed_attention_activations",
         "feed_attention_case_state",
         "feed_attention_preferences"
       ],
@@ -7680,7 +7681,7 @@
     "action_gateway": "4f807b1e60c299403292c839ad223daf2a3c1e3818625dbb5eaa5fddee0baf09",
     "agent_registry": "c95160bfacea6a3edcf76996cda68cad233ee6eccad05e286bae87f38034cfd7",
     "cache_manifest": "ab664e30a385265a09253736b4d24cf30d3020462dc383a1c1742ad36326d013",
-    "data_plane": "20aaad251745edcbf3d8b877f424bb67ffb49aa9845344f0f8a35f93925c9722",
+    "data_plane": "cf381685259e695a21400f495a4642e079fd33f189c6619cb35d1e900c2dea9f",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "9c091fc28aa1035f2a529fc5ab93011bd6e71346fdae68e704f83cb1e55bca1c",
     "route_index": "2bcabb259f421930806d179305c9be98b37bcbce05a3b30126e9d173e79f193b",

@@ -2507,6 +2507,10 @@
       "updated_at",
       "user_id"
     ],
+    "feed_attention_activations": [
+      "created_at",
+      "user_id"
+    ],
     "feed_attention_case_state": [
       "case_id",
       "dismissed_version",

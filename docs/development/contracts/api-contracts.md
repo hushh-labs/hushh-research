@@ -820,3 +820,25 @@ or outcome-unknown state. It reads the existing sealed proposal ledger and never
 contacts Google, dispatches an action or falls back to the hub. Executing or failed
 settlement remains uncertain; only durable executed settlement proves delivery.
 Unknown, foreign and non-send proposals are unavailable.
+
+
+## UAT Feed attention preview
+
+`GET /api/one/feed/attention/capabilities` is authenticated and owner-specific,
+with `Cache-Control: private, no-store`. Preview requires an unambiguous UAT
+runtime identity, all required columns of the four migration488 tables, the
+operator's global `attention_v1.enabled=true`, and the authenticated Firebase UID
+in `feed_attention_activations`. The global switch defaults false and the
+activation list defaults empty. There is no public activation endpoint.
+
+Page, detail, presentation feedback and `attention_proof=true` search enforce the
+same admission on every request. Missing/partial schema, including a schema race,
+returns disabled (`FEED_ATTENTION_DISABLED` for preview operations); the client
+uses ordinary legacy Feed and search without an error notice. Capabilities
+returns `enabled=false`. Other operational failures retain their error contract.
+Legacy endpoints and the default `attention_proof=false` search remain unchanged.
+
+Remove an activation to return that account to legacy on its next request. Set
+`feed_attention_runtime.enabled=false` for one-switch rollback for all accounts;
+retain activation, case, preference, source and proof records. No preview tap or
+presentation feedback grants access, sends a message, or initiates payment.

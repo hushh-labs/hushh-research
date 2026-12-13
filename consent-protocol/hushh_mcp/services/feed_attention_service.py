@@ -8,6 +8,8 @@ import json
 import time
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
+from functools import wraps
+from typing import Callable, ParamSpec, TypeVar
 
 from hushh_mcp.services.feed_activity_policy import POLICY, POLICY_REVISION
 from hushh_mcp.services.feed_attention_policy import (
@@ -17,12 +19,32 @@ from hushh_mcp.services.feed_attention_policy import (
     select_attention,
 )
 from hushh_mcp.services.feed_attention_sources import read_source_rows, source_event
-from hushh_mcp.services.feed_attention_store import FeedAttentionStore
+from hushh_mcp.services.feed_attention_store import (
+    AttentionUnavailable,
+    FeedAttentionStore,
+    log_schema_fallback,
+    schema_missing_error,
+)
 from hushh_mcp.services.feed_search_contract import cursor_mac
 
+P = ParamSpec("P")
+R = TypeVar("R")
 
-class AttentionUnavailable(ValueError):
-    pass
+
+def legacy_on_missing_schema(method: Callable[P, R]) -> Callable[P, R]:
+    """A schema rollout race selects legacy just like the admission check."""
+
+    @wraps(method)
+    def guarded(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            return method(*args, **kwargs)
+        except Exception as exc:
+            if not schema_missing_error(exc):
+                raise
+            log_schema_fallback()
+            raise AttentionUnavailable("Attention is disabled") from None
+
+    return guarded
 
 
 class AttentionChanged(ValueError):
@@ -36,23 +58,23 @@ class FeedAttentionService:
         self.config = AttentionConfig.from_contract(POLICY)
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
-    def capabilities(self) -> dict:
+    def capabilities(self, owner: str) -> dict:
         from hushh_mcp.one_feature_settings import one_feed_attention_uat_admitted
 
         return {
-            **self.store.runtime(),
+            **self.store.runtime(owner),
             "admitted": one_feed_attention_uat_admitted(),
             "policy_revision": POLICY_REVISION,
             "config": asdict(self.config),
             "digest_mode": "overflow_only",
         }
 
-    def _require_enabled(self) -> None:
-        if self.store.runtime()["enabled"] is not True:
+    def _require_enabled(self, owner: str) -> None:
+        if self.store.runtime(owner)["enabled"] is not True:
             raise AttentionUnavailable("Attention is disabled")
 
     def _snapshot(self, owner: str):
-        self._require_enabled()
+        self._require_enabled(owner)
         now = self.clock()
         rows = read_source_rows(self.reader, owner)
         events, by_source = [], {}
@@ -170,6 +192,7 @@ class FeedAttentionService:
             return bool(states[case.id]["seen_version"] != case.material_version)
         return any(rows[event.receipt_id].get("read_at") is None for event in case.events)
 
+    @legacy_on_missing_schema
     def page(self, owner: str, *, view="for_you", cursor=None, limit=20) -> dict:
         if view not in {"for_you", "needs_you", "digest"}:
             raise ValueError("Unknown attention view")
@@ -194,7 +217,7 @@ class FeedAttentionService:
         size = max(1, min(limit, 100))
         page = cases[offset : offset + size]
         all_cases = [*selection.live, *selection.visible, *selection.digest]
-        return {
+        result = {
             "items": [self._case(case, rows, states) for case in page],
             "live": [self._case(case, rows, states) for case in selection.live],
             "next_cursor": self._sign_cursor(owner, view, offset + size, revision)
@@ -211,8 +234,12 @@ class FeedAttentionService:
             "config": asdict(self.config),
         }
 
+        self._require_enabled(owner)
+        return result
+
+    @legacy_on_missing_schema
     def search_proof(self, owner: str, **criteria) -> dict:
-        self._require_enabled()
+        self._require_enabled(owner)
         # Exact source authorization is still applied. Preferences and
         # attention dismissal deliberately do not filter this proof reader.
         result = self.reader._activity_reader(
@@ -220,8 +247,10 @@ class FeedAttentionService:
         ).search_activity(owner, **criteria)
         if not isinstance(result, dict):
             raise AttentionUnavailable("Proof search is unavailable")
+        self._require_enabled(owner)
         return result
 
+    @legacy_on_missing_schema
     def detail(self, owner: str, case_id: str) -> dict | None:
         now, events, rows, states, _ = self._snapshot(owner)
         case = next(
@@ -232,8 +261,11 @@ class FeedAttentionService:
             ),
             None,
         )
-        return self._case(case, rows, states) if case else None
+        result = self._case(case, rows, states) if case else None
+        self._require_enabled(owner)
+        return result
 
+    @legacy_on_missing_schema
     def feedback(self, owner: str, case_id: str, version: str, operation: str) -> dict:
         now, events, _, _, _ = self._snapshot(owner)
         case = next(
