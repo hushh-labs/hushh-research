@@ -1,10 +1,10 @@
 import type { ComponentProps } from "react";
 import type { NativeWorkspaceRoute } from "@/lib/capacitor/native-workspace-surface";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import GoalsPage from "@/app/one/goals/page";
 import { GoalsWorkspace } from "@/components/goals/goals-workspace";
-import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
+import { ChatGoalDraft, ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { readGoalChatProposal, readGoalPlanProposal, type GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
@@ -190,6 +190,10 @@ describe("Goals workspace", () => {
       onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, clarification: question })!} />);
     expect(screen.getByText(question.question)).toBeVisible();
     expect(screen.getByText("Read the agenda")).toBeVisible();
+    rerender(<ChatGoalPlanCard key="first" conversational hidden credentials={credentials}
+      onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, clarification: question })!} />);
+    expect(screen.getByText(question.question)).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Answers" })).not.toBeInTheDocument();
     rerender(<ChatGoalPlanCard key="choose-first" conversational credentials={credentials}
       onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps: [], clarification: question })!} />);
     expect(screen.getByText(question.question)).toBeVisible();
@@ -201,9 +205,15 @@ describe("Goals workspace", () => {
     expect(mocks.create).not.toHaveBeenCalled();
 
     const steps = ["Map launch-day support hours", "Flag coverage gaps"];
-    rerender(<ChatGoalPlanCard key="next" conversational credentials={credentials}
-      onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps })!} />);
-    expect(screen.queryByText(question.question)).not.toBeInTheDocument();
+    rerender(<>
+      <ChatGoalDraft plan={readGoalPlanProposal({ ...wire, steps: [], clarification: question })!} />
+      <ChatGoalPlanCard key="next" conversational credentials={credentials}
+        onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps })!} />
+    </>);
+    expect(screen.getByText(question.question)).toBeVisible();
+    const earlier = within(screen.getByRole("region", { name: "Earlier goal draft" }));
+    for (const answer of question.answers) expect(earlier.getByRole("button", { name: answer })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Refine in Chat" })).not.toBeInTheDocument();
     expect(screen.getByText(steps[0])).toBeVisible();
     expect(screen.getByRole("button", { name: "Edit details" })).toBeVisible();
     mocks.create.mockResolvedValueOnce({ goalId: goal.id, result: { success: true } });
@@ -370,12 +380,25 @@ describe("Goals workspace", () => {
     fireEvent.click(description);
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(approaches[2].label));
     expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
+    view.rerender(<ChatGoalPlanCard conversational earlierTurn hidden proposal={proposal!} credentials={credentials} onAnswer={onAnswer} />);
+    for (const option of approaches) {
+      const button = screen.getByRole("button", { name: option.label });
+      expect(button).toBeDisabled();
+      expect(screen.getByText(option.tradeoff)).toBeVisible();
+      fireEvent.click(button);
+    }
+    expect(onAnswer).toHaveBeenCalledTimes(1);
     view.rerender(<ChatGoalPlanCard conversational proposal={proposal!} credentials={credentials} />);
     fireEvent.click(screen.getByRole("button", { name: approaches[2].label }));
     expect(screen.getByRole("button", { name: approaches[2].label })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(approaches[2].steps[0])).toBeVisible();
     expect(screen.queryByText(approaches[0].steps[0])).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save goal" })).toBeEnabled();
+    view.rerender(<ChatGoalDraft plan={{ ...proposal!, approaches: undefined, steps: approaches[2].steps }} />);
+    expect(screen.getByText(approaches[2].steps[0])).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save goal" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit details" })).toBeDisabled();
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("reconciles a chosen approach after an uncertain save (saved: %s)", async (alreadySaved) => {

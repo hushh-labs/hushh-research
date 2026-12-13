@@ -1,28 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Unified on-demand read-only connector reader across Shared, Sandbox, BYOC, and Puppy.
-
-Uses ``pod_drive.transport_for`` (5-tool MCP interface over REST) so Private Pod / BYOC /
-Puppy owners read strictly via their pod-sealed OAuth login while legacy Shared owners use
-the hub transport. Holds zero DB connections during Google I/O and bounds read concurrency.
-"""
+"""Bounded read-only candidate inspection via the owner pod's Drive REST transport."""
 
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import logging
 import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from hushh_mcp.runtime_settings import pod_mode
 from hushh_mcp.services.external_connector_google_oauth import DriveOAuthError
-from hushh_mcp.services.pod_drive import transport_for
+from hushh_mcp.services.pod_drive import pod_drive_transport
 
 from .contracts import (
     MAX_EXCERPT_BYTES,
     MAX_PDF_BYTES,
+    MAX_QUERY_LENGTH,
     MAX_READ_CONCURRENCY,
     CandidateDocument,
     ExchangeError,
@@ -45,12 +41,6 @@ class ReaderPage:
     next_page_token: str | None
     scanned_count: int
     capped_count: int
-
-
-def _default_hub_transport() -> Any:
-    from hushh_mcp.services.google_drive_rest_transport import get_google_drive_rest_transport
-
-    return get_google_drive_rest_transport()
 
 
 def _is_rate_limit_error(exc: Exception) -> bool:
@@ -136,7 +126,9 @@ class ConnectorReader:
     def _resolve_transport(self, owner_user_id: str) -> Any:
         if self._transport_resolver is not None:
             return self._transport_resolver(owner_user_id)
-        return transport_for(owner_user_id, _default_hub_transport)
+        if not pod_mode():
+            raise ExchangeError("owner_pod_session_required", status=403)
+        return pod_drive_transport(owner_user_id)
 
     async def _invoke_tool(
         self,
@@ -146,16 +138,9 @@ class ConnectorReader:
         arguments: dict[str, Any],
     ) -> dict[str, Any]:
         async def _call() -> Any:
-            if hasattr(transport, "call_tool"):
-                return await transport.call_tool(
-                    user_id=owner_user_id,
-                    tool_name=tool_name,
-                    arguments=arguments,
-                )
-            method = getattr(transport, tool_name, None)
-            if method is None:
-                raise ExchangeError("connector_tool_unavailable", status=503)
-            return await method(owner_user_id, arguments)
+            return await transport.read_tool(
+                user_id=owner_user_id, tool_name=tool_name, arguments=arguments
+            )
 
         try:
             result = await _call_with_backoff(_call, sleep=self._sleep, jitter=self._jitter)
@@ -173,7 +158,9 @@ class ConnectorReader:
         if getattr(result, "is_error", False):
             raise ExchangeError("connector_tool_error", status=502)
         payload = getattr(result, "payload", result)
-        return payload if isinstance(payload, dict) else {}
+        if not isinstance(payload, dict):
+            raise ExchangeError("connector_read_failed", status=502)
+        return payload
 
     async def _read_single_candidate(
         self,
@@ -188,41 +175,25 @@ class ConnectorReader:
         if not file_id or not name:
             return None
 
+        target = {"fileId": file_id}
+        if account := entry.get("accountId"):
+            target["account"] = account
+
         async with sem:
-            meta = await self._invoke_tool(
-                transport, owner_user_id, "get_file_metadata", {"fileId": file_id}
+            metadata = await self._invoke_tool(
+                transport, owner_user_id, "get_file_metadata", dict(target)
             )
+            meta = metadata.get("file")
+            if not isinstance(meta, dict) or meta.get("id") != file_id:
+                raise ExchangeError("connector_metadata_mismatch", status=502)
             size_bytes = _safe_int(meta.get("size") or entry.get("size"))
             if size_bytes > MAX_PDF_BYTES:
                 return None
-
             content_payload = await self._invoke_tool(
-                transport,
-                owner_user_id,
-                "read_file_content",
-                {"fileId": file_id, "maxBytes": MAX_EXCERPT_BYTES},
+                transport, owner_user_id, "read_file_content", target
             )
 
-        raw_text = (
-            content_payload.get("text")
-            or content_payload.get("content")
-            or content_payload.get("excerpt")
-        )
-        excerpt, truncated = _normalize_excerpt(raw_text)
-        raw_bytes = content_payload.get("rawBytes")
-        sha256: str | None = None
-        if isinstance(raw_bytes, bytes):
-            if len(raw_bytes) > MAX_PDF_BYTES:
-                return None
-            sha256 = hashlib.sha256(raw_bytes).hexdigest()
-            size_bytes = len(raw_bytes)
-        elif (
-            isinstance(content_payload.get("sha256"), str) and len(content_payload["sha256"]) == 64
-        ):
-            sha256 = content_payload["sha256"].lower()
-        elif excerpt:
-            sha256 = hashlib.sha256(excerpt.encode("utf-8")).hexdigest()
-
+        excerpt, truncated = _normalize_excerpt(content_payload.get("fileContent"))
         return CandidateDocument(
             file_id=file_id[:256],
             name=name[:255],
@@ -234,9 +205,10 @@ class ConnectorReader:
             source_revision=(
                 str(meta.get("headRevisionId") or meta.get("version") or "")[:200] or None
             ),
-            source_sha256=sha256,
+            # Extracted text is not the file bytes. Only the sealed artifact
+            # producer can attest to the complete document digest.
             excerpt_text=excerpt,
-            truncated=bool(truncated or content_payload.get("truncated")),
+            truncated=bool(truncated or content_payload.get("contentTruncated")),
         )
 
     async def search_and_inspect(
@@ -248,28 +220,32 @@ class ConnectorReader:
         max_candidates: int = 10,
     ) -> ReaderPage:
         """Search connected Drive on demand and read bounded candidate excerpts concurrently."""
+        query = query.strip()
+        if not 2 <= len(query) <= MAX_QUERY_LENGTH:
+            raise ExchangeError("invalid_query", status=422)
         transport = self._resolve_transport(owner_user_id)
         bounded_limit = max(1, min(max_candidates, 25))
-        search_args: dict[str, Any] = {"query": query.strip(), "pageSize": bounded_limit}
+        search_args: dict[str, Any] = {"text": query, "pageSize": bounded_limit}
         if page_token:
             search_args["pageToken"] = page_token
 
-        tool = "search_files" if query.strip() else "list_recent_files"
-        if tool == "list_recent_files":
-            search_args.pop("query", None)
-
-        payload = await self._invoke_tool(transport, owner_user_id, tool, search_args)
+        payload = await self._invoke_tool(transport, owner_user_id, "search_files", search_args)
         entries, next_token = _extract_file_entries(payload)
         capped = entries[:bounded_limit]
         sem = asyncio.Semaphore(self._max_concurrency)
 
-        results = await asyncio.gather(
-            *(
-                self._read_single_candidate(sem, transport, owner_user_id, entry)
-                for entry in capped
-            ),
-            return_exceptions=False,
-        )
+        reads = [
+            asyncio.create_task(self._read_single_candidate(sem, transport, owner_user_id, entry))
+            for entry in capped
+        ]
+        try:
+            results = await asyncio.gather(*reads)
+        except BaseException:
+            # Keep every read inside the admitted session, including error and cancellation.
+            for read in reads:
+                read.cancel()
+            await asyncio.gather(*reads, return_exceptions=True)
+            raise
         candidates = [doc for doc in results if doc is not None]
         return ReaderPage(
             candidates=candidates,

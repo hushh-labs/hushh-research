@@ -99,22 +99,6 @@ function useAnimatedAssistantText(targetText: string, active: boolean) {
   return useAnimatedStreamText(targetText, active, AGENT_STREAM_RENDER_FRAME_MS);
 }
 
-function AgentThinkingDots({
-  phase = "thinking",
-  label = null,
-  hideLabel = false,
-}: {
-  phase?: OneTurnPendingPhase;
-  label?: string | null;
-  hideLabel?: boolean;
-}) {
-  return (
-    <span role="status" aria-live="polite" aria-label="Agent status">
-      <OneThinkingIndicator phase={phase} label={label} hideLabel={hideLabel} />
-    </span>
-  );
-}
-
 export function GmailInformationRequestAttachment({
   loadPreview,
 }: {
@@ -1059,7 +1043,7 @@ export const AgentBubble = memo(function AgentBubble({
             </>
           ) : backgroundOnly || canRenderConsentActions ||
             canRenderPendingConsentRequest || canRenderOneStreamEvent ? null : !isStreaming ? null : message.ephemeral ? null : (
-            <AgentThinkingDots phase={pendingPhase} label={pendingLabel} />
+            <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />
           )}
           {!isUser && isError && message.errorNotice ? (
             <p

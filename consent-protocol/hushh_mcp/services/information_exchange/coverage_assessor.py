@@ -1,15 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Hussh
-"""Bounded inside-document statement period and coverage assessor.
-
-Runs a single structured Gemini assessment call over bounded PDF text excerpts or bytes.
-Zero local PyTorch, zero sentence-transformers, zero Tesseract OCR, zero ClamAV calls.
-"""
+"""Match document periods locally unless the caller supplies an admitted model port."""
 
 from __future__ import annotations
 
 import io
-import json
 import logging
 import re
 from collections.abc import Awaitable, Callable
@@ -107,43 +102,39 @@ def _deterministic_assess(
     if not req_periods:
         req_periods = _extract_periods_from_text(query)
 
+    subject = _YEAR_RE.sub(" ", _MONTH_YEAR_RE.sub(" ", _YEAR_MONTH_RE.sub(" ", query)))
     query_tokens = {
         tok
-        for tok in re.findall(r"[a-z0-9]{3,}", query.lower())
-        if tok not in {"all", "the", "and", "for", "from", "with", "statements", "documents"}
+        for tok in re.findall(r"[^\W_]{2,}", subject.lower())
+        if tok not in {"all", "the", "and", "for", "from", "with", "documents"}
     }
     matched_files: list[MatchedPeriodFile] = []
     covered: set[str] = set()
 
     for doc in candidates:
         haystack = f"{doc.name}\n{doc.excerpt_text or ''}"
-        doc_periods = _extract_periods_from_text(haystack)
-        lower_hay = haystack.lower()
-        keyword_hits = sum(1 for tok in query_tokens if tok in lower_hay)
+        doc_periods = _extract_periods_from_text(doc.excerpt_text or "")
+        if query_tokens.isdisjoint(re.findall(r"[^\W_]+", haystack.lower())):
+            continue
         period_overlap = (
-            [
-                p
-                for p in doc_periods
-                if any(p.startswith(rp) or rp.startswith(p) for rp in req_periods)
-            ]
+            [p for p in doc_periods if any(p == rp or p.startswith(rp + "-") for rp in req_periods)]
             if req_periods
             else doc_periods
         )
-        if keyword_hits > 0 or period_overlap:
-            covered.update(period_overlap or doc_periods)
-            matched_files.append(
-                MatchedPeriodFile(
-                    file_id=doc.file_id,
-                    name=doc.name,
-                    covered_periods=doc_periods[:24],
-                    relevance_reason=(
-                        f"Matched periods {', '.join(period_overlap[:6])}"
-                        if period_overlap
-                        else "Matched document title or content terms"
-                    )[:240],
-                    source_sha256=doc.source_sha256,
-                )
+        covered.update(period_overlap or doc_periods)
+        matched_files.append(
+            MatchedPeriodFile(
+                file_id=doc.file_id,
+                name=doc.name,
+                covered_periods=doc_periods[:24],
+                relevance_reason=(
+                    f"Matched periods {', '.join(period_overlap[:6])}"
+                    if period_overlap
+                    else "Matched document title or content terms"
+                )[:240],
+                source_sha256=doc.source_sha256,
             )
+        )
 
     if not matched_files:
         return CoverageAssessment(
@@ -156,11 +147,11 @@ def _deterministic_assess(
         )
 
     missing = [
-        rp for rp in req_periods if not any(c.startswith(rp) or rp.startswith(c) for c in covered)
+        rp for rp in req_periods if not any(c == rp or c.startswith(rp + "-") for c in covered)
     ]
     status: Literal["matched", "partial", "no_match"] = "matched" if not missing else "partial"
     summary = (
-        f"Verified {len(matched_files)} matching document(s) covering all requested periods."
+        f"Found {len(matched_files)} matching document(s) for review."
         if status == "matched"
         else (
             f"Found {len(matched_files)} document(s); missing requested period(s): "
@@ -177,49 +168,8 @@ def _deterministic_assess(
     )
 
 
-async def _default_gemini_assessor(
-    query: str,
-    requested_periods: list[str],
-    candidate_payloads: list[dict[str, Any]],
-) -> dict[str, Any]:
-    """Single structured Gemini call for inside-document period & coverage verification."""
-    import os
-
-    from hushh_mcp.runtime_providers.factory import build_managed_runtime_client
-    from hushh_mcp.runtime_providers.gemini_config import resolve_fleet_model_name
-
-    client = build_managed_runtime_client("gemini", os.environ.get("GEMINI_API_KEY") or "")
-    model = resolve_fleet_model_name(None)
-    prompt = json.dumps(
-        {
-            "task": "Verify which candidate documents actually cover the requested statement periods.",
-            "rules": [
-                "Inspect inside-document excerpts, not filenames alone.",
-                "Return strict JSON with keys: coverage_status (matched|partial|no_match), "
-                "requested_periods, covered_periods, missing_periods, matched_files "
-                "([{file_id, name, covered_periods, relevance_reason}]), summary.",
-                "Never fabricate coverage for missing periods.",
-            ],
-            "query": query,
-            "requested_periods": requested_periods,
-            "candidates": candidate_payloads,
-        },
-        ensure_ascii=False,
-    )
-    response = await client.aio.models.generate_content(
-        model=model,
-        contents=prompt,
-        config={"response_mime_type": "application/json", "temperature": 0.0},
-    )
-    raw = getattr(response, "text", None) or "{}"
-    parsed = json.loads(raw)
-    if not isinstance(parsed, dict):
-        raise ValueError("structured assessment must be a JSON object")
-    return parsed
-
-
 class CoverageAssessor:
-    """Verifies actual inside-document statement periods via one structured Gemini call."""
+    """Assess bounded excerpts without selecting a model on the owner’s behalf."""
 
     def __init__(
         self,
@@ -240,10 +190,10 @@ class CoverageAssessor:
         if not candidates:
             return _deterministic_assess(query, requested_periods, [])
 
-        if not self._use_model:
+        if not self._use_model or self._model_port is None:
             return _deterministic_assess(query, requested_periods, candidates)
 
-        port = self._model_port or _default_gemini_assessor
+        port = self._model_port
         payloads = [
             {
                 "file_id": doc.file_id,

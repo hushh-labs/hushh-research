@@ -55,9 +55,10 @@ def propose_pod_schedule(
     instruction: str,
     repeat: Literal["once", "daily", "weekdays", "weekly", "monthly"] = "daily",
     run_at: str = "",
-    timezone_name: str = "UTC",
+    timezone_name: str = "",
     ends_at: str = "",
     goal_title: str = "",
+    tool_context: ToolContext | None = None,
 ) -> dict[str, Any]:
     """Propose a general scheduled or recurring private-pod task for owner review.
 
@@ -78,7 +79,12 @@ def propose_pod_schedule(
         return {"status": "invalid_argument", "message": "title and instruction are required."}
     if repeat not in _POD_SCHEDULE_REPEATS:
         return {"status": "invalid_argument", "message": "Choose a supported recurrence."}
-    clean_tz = " ".join(str(timezone_name or "UTC").split()).strip()[:64] or "UTC"
+    owner_zone = tool_context.state.get("hussh:timezone") if tool_context else None
+    clean_tz = str(timezone_name or "").strip() or str(owner_zone or "UTC").strip()
+    try:
+        ZoneInfo(clean_tz)
+    except (ValueError, ZoneInfoNotFoundError):
+        return {"status": "invalid_argument", "message": "Choose a valid IANA time zone."}
     instant = _instant(run_at)
     end = _schedule_expiry(ends_at, clean_tz) if repeat != "once" else None
     run_at_local, display_time = format_schedule_local_time(instant, clean_tz)

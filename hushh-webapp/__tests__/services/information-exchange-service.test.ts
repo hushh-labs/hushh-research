@@ -36,6 +36,21 @@ describe("InformationExchangeService & zero-knowledge client sealing", () => {
     vi.restoreAllMocks();
   });
 
+  it("prepares only over the direct owner session with the typed query", async () => {
+    const hub = vi.spyOn(ApiService, "apiFetch");
+    const pod = vi.spyOn(ApiService, "ownerPodRequest").mockResolvedValue(Response.json({
+      request_id: "test_request", execution_mode: "pod_direct", status: "session_locked",
+      assessment: null, hosting_mode: "hussh_pods", message: "Locked", scanned_count: 0,
+    }));
+    const input = { request_id: "test_request", query: "statements", requested_periods: ["2025-01"] };
+    const response = await InformationExchangeService.prepare(input);
+    expect(response.status).toBe("session_locked");
+    expect(pod).toHaveBeenCalledWith("information-exchange/prepare", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
+    });
+    expect(hub).not.toHaveBeenCalled();
+  });
+
   it("seals and opens X25519 + AES-256-GCM envelopes end-to-end", async () => {
     const recipient = await generateX25519Keypair();
     const secretPayload = JSON.stringify({
@@ -53,8 +68,36 @@ describe("InformationExchangeService & zero-knowledge client sealing", () => {
     expect(sealed.ciphertext_b64).not.toContain("48,200");
     expect(sealed.ciphertext_sha256).toMatch(/^[0-9a-f]{64}$/);
 
+    const { wrapped_key_b64, ...encrypted } = sealed;
+    const input: Parameters<typeof InformationExchangeService.allowEnvelope>[0] = {
+      request_id: "req_cashflow_01", recipient_user_id: "recipient",
+      exchange_kind: "connected_answer", recipient_key_id: "rk_chris_1",
+      recipient_key_fingerprint: "c".repeat(64), amount_cents: 0,
+      scope: "documents.statement", wrapped_key_b64,
+      artifacts: [{
+        ...encrypted, artifact_id: "answer_1", name: "private-bank-name.json",
+        mime_type: "application/json", source_sha256: "b".repeat(64),
+        plaintext_bytes: new TextEncoder().encode(secretPayload).length,
+      }],
+    };
+    const api = vi.spyOn(ApiService, "apiFetch").mockResolvedValueOnce(
+      Response.json({ envelope_id: "env_1", status: "escrowed" }),
+    );
+    const invalid = structuredClone(input);
+    invalid.artifacts.push(input.artifacts[0]);
+    await expect(InformationExchangeService.allowEnvelope(invalid, "owner"))
+      .rejects.toMatchObject({ status: 422 });
+    expect(api).not.toHaveBeenCalled();
+    const receipt = await InformationExchangeService.allowEnvelope(input, "owner");
+    const submitted = String(api.mock.calls[0]?.[1]?.body);
+    expect(submitted).not.toContain("private-bank-name");
+    expect(submitted).not.toContain("48,200");
+    api.mockResolvedValueOnce(Response.json({
+      ...JSON.parse(submitted), ...receipt, status: "released",
+    }));
+    const opened = await InformationExchangeService.openEnvelope(receipt.envelope_id, "recipient");
     const openedBytes = await openSealedExchangeEnvelope({
-      envelope: sealed,
+      envelope: { ...opened.artifacts[0], wrapped_key_b64: opened.wrapped_key_b64 },
       recipientKeyId: "rk_chris_1",
       recipientPrivateKey: recipient.privateKeyB64,
     });
@@ -115,18 +158,25 @@ describe("InformationExchangeService & zero-knowledge client sealing", () => {
         amount_cents: 500,
         funding_id: "fund_123",
         recipient_key_id: "rk_1",
-        recipient_key_fingerprint: "fp_1",
-        wrapped_key_b64: "d3JhcA==",
-        ciphertext_b64: "Y2lwaGVy",
-        iv_b64: "MTIzNDU2Nzg5MDEy",
-        aad_b64: "YWFk",
-        ciphertext_sha256: "a".repeat(64),
+        recipient_key_fingerprint: "c".repeat(64),
+        scope: "documents.statement",
+        wrapped_key_b64: bytesToBase64(new Uint8Array(32)),
+        artifacts: [{
+          artifact_id: "document_1", name: "statement.pdf", mime_type: "application/pdf",
+          ciphertext_b64: "Y2lwaGVydGV4dC1kYXRh", iv_b64: "MTIzNDU2Nzg5MDEy",
+          aad_b64: "YWFk", ciphertext_sha256: "a".repeat(64),
+          source_sha256: "b".repeat(64), plaintext_bytes: 123,
+        }],
         view_only: true,
       },
       "vault_token_xyz",
     );
 
     expect(record.status).toBe("escrowed");
+    const body = JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body));
+    expect(body.scope).toEqual("documents.statement");
+    expect(body.artifacts[0].artifact_id).toEqual("document_1");
+    expect(body).not.toHaveProperty("ciphertext_b64");
     expect(fetchSpy).toHaveBeenCalledWith(
       "/api/one/information-exchange/envelopes/allow",
       expect.objectContaining({

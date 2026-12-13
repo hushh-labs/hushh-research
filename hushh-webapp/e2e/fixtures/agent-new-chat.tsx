@@ -5,6 +5,15 @@ import { AgentBarSurface } from "../../components/agent/agent-bar-surface";
 import { Toaster } from "../../components/ui/sonner";
 import { publishValidatedAuthSessionPrincipal } from "../../lib/auth/session-owner";
 import { OneModelConnection } from "../../components/agent/one-model-connection";
+import { ApiService } from "../../lib/services/api-service";
+
+const typingProof = new URLSearchParams(location.search).has("typing");
+if (typingProof) {
+  // The typing fixture represents a synthetic owner with a loopback runtime.
+  // Keep the app stream parser and history client behind its transport boundary.
+  // eslint-disable-next-line no-restricted-syntax -- The fixture implements the browser transport stub.
+  ApiService.agentChatRequest = (path, init) => fetch(path, init);
+}
 
 publishValidatedAuthSessionPrincipal(location.search.includes("anonymous=1") ? null : {
   firebaseUid: "new-chat-test-owner", ownerId: "new-chat-test-owner", accountGeneration: 0,
@@ -20,7 +29,7 @@ if (location.search.includes("model_frame=1")) {
     <div className="fixed inset-x-0 bottom-0 z-50 p-3">
       <AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary>
     </div>
-    <AgentChatWorkspace />
+    <AgentChatWorkspace className={typingProof ? "h-dvh" : undefined} />
     <Toaster />
   </AgentDockProvider>,
 );
