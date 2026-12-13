@@ -574,7 +574,7 @@ def test_signed_requester_survives_a_short_quote_and_multi_task_finishing():
     items = [
         _item(
             title,
-            "Please handle this.",
+            "Noor asks for this.",
             "Please file the minutes and send the agenda",
             requester="Noor",
             summary="Noor asks you to file the minutes and send the agenda.",
@@ -587,6 +587,10 @@ def test_signed_requester_survives_a_short_quote_and_multi_task_finishing():
     complete = mail_card_copy.finish_card(card, today=NOW.date())
     assert complete["summary"] == "Noor asks you to file the minutes and send the agenda."
     for item in items:
-        item.update(requester="Invented", summary="Invented asks you to send the agenda.")
+        item.update(
+            reason="Please handle this.",
+            requester="Invented",
+            summary="Invented asks you to send the agenda.",
+        )
     [card] = _verify(rows, items)["attention"]
     assert "Invented" not in mail_card_copy.finish_card(card, today=NOW.date())["summary"]
