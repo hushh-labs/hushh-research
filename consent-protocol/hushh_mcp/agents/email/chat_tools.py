@@ -2013,8 +2013,6 @@ async def gmail_mailbox_insights(
         if not re.fullmatch(r"\d{1,3}[dmy]", window):
             window = "30d"
         last_error = None
-        selected_reader: GmailMetadataReader | None = None
-        scanned: dict[str, Any] | None = None
         for svc, _ in _candidate_services():
             reader = GmailMetadataReader(
                 gmail=svc,
@@ -2031,24 +2029,24 @@ async def gmail_mailbox_insights(
                     max_messages=60,
                     max_body_hydrations=0,
                 )
-                selected_reader = reader
                 break
+            except PermissionError:
+                return _error_payload("unavailable", tool_context)
             except GmailMetadataError as exc:
                 last_error = exc.code
-                continue
-            except Exception:  # noqa: BLE001
-                last_error = "retryable"
-                continue
-        if selected_reader is None or scanned is None:
+        else:
             return _error_payload(last_error or "connect_required", tool_context)
-        reader = selected_reader
+
+        if scanned.get("failed_count"):
+            return _error_payload("unavailable", tool_context)
 
         # Check full-thread inbound replies in the same window so replied sent threads
         # are not falsely reported as unreplied.
         latest_inbound_by_thread: dict[str, str] = {}
         try:
             inbound_reader = GmailMetadataReader(
-                gmail=reader._gmail,
+                gmail=svc,
+                expect_account=reader.account,
                 user_id=user_id,
                 require_access=_make_require_access(tool_context, user_id),
                 expose_message_links=True,
@@ -2061,6 +2059,12 @@ async def gmail_mailbox_insights(
                 max_messages=150,
                 max_body_hydrations=0,
             )
+            await reader.require_current()
+            if inbound_scanned.get("all_matches_scanned") is not True:
+                return {
+                    **_error_payload("unavailable", tool_context),
+                    "message": "I couldn’t check all replies. Try a shorter date range.",
+                }
             for in_msg, in_tid in zip(
                 list(inbound_scanned.get("messages") or []),
                 list(inbound_scanned.get("thread_ids") or []),
@@ -2072,8 +2076,10 @@ async def gmail_mailbox_insights(
                 prev = latest_inbound_by_thread.get(in_tid)
                 if prev is None or in_ts > prev:
                     latest_inbound_by_thread[in_tid] = in_ts
-        except Exception:  # noqa: BLE001
-            latest_inbound_by_thread = {}
+        except PermissionError:
+            return _error_payload("unavailable", tool_context)
+        except GmailMetadataError as exc:
+            return _error_payload(exc.code, tool_context)
 
         msgs = list(scanned.get("messages") or [])
         tids = list(scanned.get("thread_ids") or [])
