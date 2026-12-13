@@ -142,9 +142,12 @@ async def test_actual_one_task_claim_runs_to_native_terminal_once(
     world.permit.release.assert_awaited_once()
 
 
+@pytest.mark.parametrize("correction", ["finish_task", "propose_scheduled_checkpoint_note"])
 async def test_recurring_agent_occurrences_keep_their_exact_owner_results(
-    one_scheduler, monkeypatch
+    one_scheduler, monkeypatch, correction
 ):
+    from google.genai.errors import ClientError
+
     world = one_scheduler
     first_at = world.task.clock[0] + 120
     summaries = ["Manual rehearsal result.", "Regular rehearsal result."]
@@ -165,17 +168,39 @@ async def test_recurring_agent_occurrences_keep_their_exact_owner_results(
     ]
 
     class RehearsalModel(_ScriptedModel):
+        attempts: int = 0
+
         async def generate_content_async(self, llm_request, stream=False):
-            # Gemini may answer this informational task in plain prose under AUTO.
-            config = llm_request.config.tool_config
-            if not config or config.function_calling_config.mode != "ANY":
+            self.attempts += 1
+            calling = llm_request.config.tool_config.function_calling_config
+            assert not calling.allowed_function_names
+            if self.attempts == 2:
+                assert calling.mode == "ANY"
+                raise ClientError(400, {"error": {"code": 400, "status": "INVALID_ARGUMENT"}})
+            if self.attempts == 3:
+                assert calling.mode == "AUTO"
                 yield LlmResponse(
+                    finish_reason=types.FinishReason.STOP,
                     content=types.Content(
                         role="model", parts=[types.Part(text="Cello, sheet music.")]
+                    ),
+                )
+                return
+            assert calling.mode == ("ANY" if self.attempts == 1 else "AUTO")
+            if self.attempts == 4 and correction != "finish_task":
+                yield LlmResponse(
+                    content=types.Content(
+                        role="model",
+                        parts=[
+                            types.Part(
+                                function_call=types.FunctionCall(
+                                    name=correction, args={"label": "Unexpected", "note": "No"}
+                                )
+                            )
+                        ],
                     )
                 )
                 return
-            assert not config.function_calling_config.allowed_function_names
             async for response in super().generate_content_async(llm_request, stream=stream):
                 yield response
 
@@ -196,7 +221,17 @@ async def test_recurring_agent_occurrences_keep_their_exact_owner_results(
     rows, _ = await runtime.journal.snapshot()
     assert "checkpoint" not in rows[created["id"]]
     world.task.clock[0] = first_at
+    if correction != "finish_task":
+        with pytest.raises(ClientError):
+            await runtime.run(*runtime.delivery.offer.call_args.args[:3])
+        assert model.attempts == 4
+        rows, _ = await runtime.journal.snapshot()
+        row = rows[created["id"]]
+        assert row["last_run"]["state"] == "outcome_uncertain"
+        assert not (row.get("checkpoint") or {}).get("pending")
+        return
     second = await runtime.run(*runtime.delivery.offer.call_args.args[:3])
+    assert model.attempts == 4
     assert first["last_run"]["id"] != second["last_run"]["id"]
     for occurrence, summary in zip((first, second), summaries, strict=True):
         response = await _owner_request(
