@@ -7,6 +7,8 @@ import Image from "next/image";
 import { useAuth } from "@/hooks/use-auth";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { OneLocationService } from "@/lib/one-location/service";
+import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
+import { CIRCLE_CHAT_CHANGED } from "@/lib/circle-chat/events";
 import type { OneLocationCircleSummary } from "@/lib/one-location/types";
 import { ROUTES } from "@/lib/navigation/routes";
 import { CONNECT_CIRCLES_LIST_HREF, CONNECT_CIRCLE_ACTION_PARAM, CONNECT_CIRCLE_ID_PARAM } from "@/lib/navigation/connect-routes";
@@ -96,9 +98,22 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
         if (active && version === requestVersion) setLoading(false);
       }
     };
+    const onChatChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ userId?: string; membershipChanged?: boolean }>).detail;
+      if (detail?.userId === ownerId && detail.membershipChanged) void refresh();
+    };
+    const removeLocationListener = subscribeToOneLocationStateChanges((detail) => {
+      if (detail.userId === ownerId && detail.domains.includes("circles")) void refresh();
+    });
     void refresh();
     window.addEventListener("focus", refresh);
-    return () => { active = false; window.removeEventListener("focus", refresh); };
+    window.addEventListener(CIRCLE_CHAT_CHANGED, onChatChanged);
+    return () => {
+      active = false;
+      removeLocationListener();
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener(CIRCLE_CHAT_CHANGED, onChatChanged);
+    };
   }, [token, ownerId, refreshRevision]);
 
   const circles = useMemo(() => loaded?.token === token && loaded.ownerId === ownerId ? loaded.circles : [], [loaded, token, ownerId]);
