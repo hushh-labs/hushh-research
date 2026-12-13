@@ -246,7 +246,6 @@ _ACTIVITY_TOOLS = frozenset(
         "get_market_quotes",
         "get_ticker_news",
         "get_cached_stock_verdict",
-        "wallet",
         "ask_memory_agent",
         "read_my_pkm_domain_summary",
         "add_to_pkm",
@@ -366,6 +365,20 @@ _ACTIVITY_TOOLS = frozenset(
         "list_skills",
         "load_skill",
         "load_skill_resource",
+        "list_recent_messages",
+        "read_message_thread",
+        "list_circle_messages",
+        "list_circle_members",
+        "propose_send_message",
+        "propose_send_circle_message",
+        "get_advisor_setup_status",
+        "search_verified_advisors",
+        "prepare_advisor_review_brief",
+        "propose_advisor_enquiry_or_booking",
+        "get_my_earnings_summary",
+        "get_my_request_pricing",
+        "list_my_payout_history",
+        "propose_request_pricing_update",
     }
 )
 _MCP_ACTIVITY_TOOL = re.compile(r"^mcp_[0-9a-f]{40}$")

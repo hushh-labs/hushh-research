@@ -140,6 +140,7 @@ function openConnectorHub(
   ) {
     const trigger = resolveTriggerButton();
     if (trigger) {
+      trigger.dataset.connectorAction = "manage";
       ctx.onOpenConnections(cleanProvider as WorkspaceConnectorProvider, trigger);
       return;
     }

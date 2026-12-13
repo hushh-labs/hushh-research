@@ -31,7 +31,7 @@ import logging
 import re
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -1814,6 +1814,95 @@ async def _pod_location_state(user_id: str) -> dict[str, Any] | None:
     return await asyncio.to_thread(client.read, "location", user_id)
 
 
+async def _pod_location_summary_state(user_id: str) -> dict[str, Any] | None:
+    """Read signed location_summary projection from the hub owner feed inside a pod."""
+    from hushh_mcp.runtime_settings import pod_mode
+
+    if not pod_mode():
+        return None
+    from hushh_mcp.services.pod_owner_feed_client import OwnerFeedUnavailable, owner_feed_client
+
+    client = owner_feed_client()
+    if client is None:
+        raise OwnerFeedUnavailable("location summary authority unavailable")
+    return await asyncio.to_thread(client.read, "location_summary", user_id)
+
+
+async def _pod_circle_chat_state(user_id: str) -> dict[str, Any] | None:
+    """Read signed circle_chat projection (circles + full member rosters) inside a pod."""
+    from hushh_mcp.runtime_settings import pod_mode
+
+    if not pod_mode():
+        return None
+    from hushh_mcp.services.pod_owner_feed_client import OwnerFeedUnavailable, owner_feed_client
+
+    client = owner_feed_client()
+    if client is None:
+        raise OwnerFeedUnavailable("circle roster authority unavailable")
+    return await asyncio.to_thread(client.read, "circle_chat", user_id)
+
+
+def _parse_iso_utc(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _filter_by_days(
+    rows: list[dict[str, Any]], *, days: int, ts_key: str = "createdAt"
+) -> list[dict[str, Any]]:
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    kept: list[dict[str, Any]] = []
+    for row in rows:
+        stamp = _parse_iso_utc(row.get(ts_key))
+        if stamp is None or stamp >= cutoff:
+            kept.append(dict(row))
+    return kept
+
+
+def _fresh_public_links_summary(raw_links: list[dict[str, Any]]) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    links: list[dict[str, Any]] = []
+    for row in raw_links:
+        if not isinstance(row, dict) or row.get("status") != "active":
+            continue
+        expires_raw = row.get("expiresAt")
+        remaining_minutes = row.get("remainingMinutes")
+        remaining_label = str(row.get("remainingLabel") or "active")
+        exp_dt = _parse_iso_utc(expires_raw)
+        if exp_dt is not None:
+            secs = int((exp_dt - now).total_seconds())
+            if secs <= 0:
+                continue
+            remaining_minutes = max(1, (secs + 59) // 60)
+            if remaining_minutes < 60:
+                remaining_label = (
+                    f"{remaining_minutes} minute{'s' if remaining_minutes != 1 else ''} left"
+                )
+            else:
+                hrs = remaining_minutes // 60
+                mins = remaining_minutes % 60
+                remaining_label = (
+                    f"{hrs}h {mins}m left" if mins else f"{hrs} hour{'s' if hrs != 1 else ''} left"
+                )
+        links.append(
+            {
+                "inviteId": str(row.get("inviteId") or ""),
+                "status": "active",
+                "remainingMinutes": remaining_minutes,
+                "remainingLabel": remaining_label,
+                "expiresAt": str(expires_raw) if expires_raw else None,
+            }
+        )
+    return {"activeCount": len(links), "links": links}
+
+
 async def list_my_location_circles(tool_context: ToolContext) -> dict[str, Any]:
     """List the person's own Location circles: name, kind, and role in each.
 
@@ -1876,6 +1965,26 @@ async def list_eligible_location_recipients(tool_context: ToolContext) -> dict[s
     if user_id is None:
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
     try:
+        pod_summary = await _pod_location_summary_state(user_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("list_eligible_location_recipients pod_feed_unavailable")
+        return {
+            "status": "unavailable",
+            "code": "LOCATION_FEED_UNAVAILABLE",
+            "message": "Could not check who you can share your location with right now. Try again in a moment.",
+        }
+    if pod_summary is not None:
+        eligible = pod_summary.get("eligible") or {}
+        people = list(eligible.get("people") or [])
+        circles = list(eligible.get("circles") or [])
+        return {
+            "status": "ok",
+            "people": people,
+            "peopleCount": len(people),
+            "circles": circles,
+            "circlesCount": len(circles),
+        }
+    try:
         summary = await asyncio.to_thread(
             lambda: OneLocationAgentService().list_eligible_location_recipients(
                 owner_user_id=user_id
@@ -1905,6 +2014,26 @@ async def get_location_sharing_history(
     if user_id is None:
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
     bounded_days = max(1, min(int(days or 7), 30))
+    try:
+        pod_summary = await _pod_location_summary_state(user_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("get_location_sharing_history pod_feed_unavailable")
+        return {
+            "status": "unavailable",
+            "code": "LOCATION_FEED_UNAVAILABLE",
+            "message": "Could not load your location sharing history right now. Try again in a moment.",
+        }
+    if pod_summary is not None:
+        raw_hist = pod_summary.get("sharingHistory") or {}
+        entries = _filter_by_days(list(raw_hist.get("entries") or []), days=bounded_days)
+        active_count = sum(1 for row in entries if row.get("status") == "active")
+        return {
+            "status": "ok",
+            "days": bounded_days,
+            "totalCount": len(entries),
+            "activeCount": active_count,
+            "entries": entries,
+        }
     try:
         summary = await asyncio.to_thread(
             lambda: OneLocationAgentService().get_owner_sharing_history_summary(
@@ -1936,6 +2065,29 @@ async def get_location_checkin_history(
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
     bounded_days = max(1, min(int(days or 30), 90))
     try:
+        pod_summary = await _pod_location_summary_state(user_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("get_location_checkin_history pod_feed_unavailable")
+        return {
+            "status": "unavailable",
+            "code": "LOCATION_FEED_UNAVAILABLE",
+            "message": "Could not load your check-in history right now. Try again in a moment.",
+        }
+    if pod_summary is not None:
+        raw_checkins = pod_summary.get("checkinHistory") or {}
+        entries = _filter_by_days(list(raw_checkins.get("entries") or []), days=bounded_days)
+        by_place: dict[str, int] = {}
+        for row in entries:
+            place = str(row.get("place") or "Check-in")
+            by_place[place] = by_place.get(place, 0) + 1
+        return {
+            "status": "ok",
+            "days": bounded_days,
+            "totalCount": len(entries),
+            "byPlace": by_place,
+            "entries": entries[:25],
+        }
+    try:
         summary = await asyncio.to_thread(
             lambda: OneLocationAgentService().get_owner_checkin_history_summary(
                 owner_user_id=user_id, days=bounded_days
@@ -1961,6 +2113,20 @@ async def get_last_sos_summary(tool_context: ToolContext) -> dict[str, Any]:
     if user_id is None:
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
     try:
+        pod_summary = await _pod_location_summary_state(user_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("get_last_sos_summary pod_feed_unavailable")
+        return {
+            "status": "unavailable",
+            "code": "LOCATION_FEED_UNAVAILABLE",
+            "message": "Could not load your last SOS summary right now. Try again in a moment.",
+        }
+    if pod_summary is not None:
+        last_sos = dict(pod_summary.get("lastSos") or {})
+        if not last_sos.get("hasSosHistory"):
+            return {"status": "ok", "hasSosHistory": False, "recipientCount": 0, "recipients": []}
+        return {"status": "ok", **last_sos}
+    try:
         summary = await asyncio.to_thread(
             lambda: OneLocationAgentService().get_last_sos_summary(owner_user_id=user_id)
         )
@@ -1983,6 +2149,18 @@ async def list_my_public_location_links(tool_context: ToolContext) -> dict[str, 
         return blocked
     if user_id is None:
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    try:
+        pod_summary = await _pod_location_summary_state(user_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("list_my_public_location_links pod_feed_unavailable")
+        return {
+            "status": "unavailable",
+            "code": "LOCATION_FEED_UNAVAILABLE",
+            "message": "Could not check your active public location links right now. Try again in a moment.",
+        }
+    if pod_summary is not None:
+        raw_links = list((pod_summary.get("publicLinks") or {}).get("links") or [])
+        return {"status": "ok", **_fresh_public_links_summary(raw_links)}
     try:
         summary = await asyncio.to_thread(
             lambda: OneLocationAgentService().list_owner_public_links_summary(owner_user_id=user_id)
@@ -2007,6 +2185,18 @@ async def get_location_setup_status(tool_context: ToolContext) -> dict[str, Any]
         return blocked
     if user_id is None:
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    try:
+        pod_summary = await _pod_location_summary_state(user_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("get_location_setup_status pod_feed_unavailable")
+        return {
+            "status": "unavailable",
+            "code": "LOCATION_FEED_UNAVAILABLE",
+            "message": "Could not check your Location setup status right now. Try again in a moment.",
+        }
+    if pod_summary is not None:
+        setup = dict(pod_summary.get("setupStatus") or {})
+        return {"status": "ok", **setup}
     try:
         summary = await asyncio.to_thread(
             lambda: OneLocationAgentService().get_location_setup_status(owner_user_id=user_id)
@@ -2077,10 +2267,36 @@ async def list_location_shared_with_me(
     if user_id is None:
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
     if include_expired:
+        bounded_days = max(1, min(int(days or 7), 30))
+        try:
+            pod_summary = await _pod_location_summary_state(user_id)
+        except Exception:  # noqa: BLE001
+            logger.warning(
+                "list_location_shared_with_me(include_expired=True) pod_feed_unavailable"
+            )
+            return {
+                "status": "unavailable",
+                "code": "LOCATION_FEED_UNAVAILABLE",
+                "message": "Could not check your incoming location shares right now. Try again in a moment.",
+            }
+        if pod_summary is not None:
+            incoming = pod_summary.get("incomingShares") or {}
+            active_shares = list(incoming.get("activeShares") or [])
+            expired_shares = _filter_by_days(
+                list(incoming.get("expiredShares") or []), days=bounded_days
+            )
+            return {
+                "status": "ok",
+                "activeCount": len(active_shares),
+                "activeShares": active_shares,
+                "expiredWindowDays": bounded_days,
+                "expiredCount": len(expired_shares),
+                "expiredShares": expired_shares,
+            }
         try:
             summary = await asyncio.to_thread(
                 lambda: OneLocationAgentService().list_incoming_shares_summary(
-                    recipient_user_id=user_id, include_expired=True, days=days
+                    recipient_user_id=user_id, include_expired=True, days=bounded_days
                 )
             )
         except Exception:  # noqa: BLE001
@@ -4646,23 +4862,59 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
     does (_resolve_named_circle): exact, then word-boundary, then substring,
     refusing to guess on ambiguity.
     """
-    user_id, blocked = await _read_tool_user_id(tool_context)
+    user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
     if user_id is None:
-        raise AssertionError("_read_tool_user_id returned no user_id with blocked=None")
-    circle_service = OneLocationCircleService()
+        raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
     try:
-        resolved = _resolve_named_circle(circle_service, user_id, circle)
-        detail = circle_service.get_circle(user_id=user_id, circle_id=str(resolved.get("id") or ""))
-    except OneLocationCircleError as exc:
-        return {"status": "not_found", "message": str(exc)}
-    except Exception:  # noqa: BLE001 - the model must be told something failed, not why internally
-        logger.exception("one_adk_read_tool_failed label=%s reason=unexpected", "circle members")
+        pod_circles_state = await _pod_circle_chat_state(user_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("get_location_circle_members pod_feed_unavailable")
         return {
-            "status": "failed",
-            "message": "Could not check who's in that circle right now. Try again in a moment.",
+            "status": "unavailable",
+            "code": "CIRCLE_FEED_UNAVAILABLE",
+            "message": "Could not check who is in that circle right now. Try again in a moment.",
         }
+    if pod_circles_state is not None:
+        all_circles = list(pod_circles_state.get("circles") or [])
+        needle = " ".join(str(circle or "").strip().lower().split())
+        matched = [
+            row for row in all_circles if str(row.get("name") or "").strip().lower() == needle
+        ]
+        if not matched and needle:
+            matched = [
+                row for row in all_circles if needle in str(row.get("name") or "").strip().lower()
+            ]
+        if not matched:
+            return {
+                "status": "not_found",
+                "message": f"No circle matching '{circle}' was found.",
+            }
+        if len(matched) > 1:
+            names = ", ".join(str(row.get("name") or "Circle") for row in matched[:5])
+            return {
+                "status": "ambiguous",
+                "message": f"Multiple circles match '{circle}': {names}.",
+            }
+        detail = matched[0]
+    else:
+        circle_service = OneLocationCircleService()
+        try:
+            resolved = _resolve_named_circle(circle_service, user_id, circle)
+            detail = circle_service.get_circle(
+                user_id=user_id, circle_id=str(resolved.get("id") or "")
+            )
+        except OneLocationCircleError as exc:
+            return {"status": "not_found", "message": str(exc)}
+        except Exception:  # noqa: BLE001 - the model must be told something failed, not why internally
+            logger.exception(
+                "one_adk_read_tool_failed label=%s reason=unexpected", "circle members"
+            )
+            return {
+                "status": "failed",
+                "message": "Could not check who's in that circle right now. Try again in a moment.",
+            }
     # Deliberately not the raw member payload: that also carries each
     # member's public recipient key (keyId/publicKeyJwk/keyAlgorithm), which
     # has no business flowing through a voice transcript even though it is

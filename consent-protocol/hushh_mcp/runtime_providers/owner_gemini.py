@@ -15,7 +15,7 @@ from google.auth.exceptions import RefreshError
 
 from hushh_mcp.services.pod_inference_bridge import owner_inference_bridge
 
-from .factory import ManagedGeminiRuntimeBinding
+from .factory import ManagedGeminiRuntimeBinding, build_streaming_http_options
 
 
 class _AttachedPodCredentials(Credentials):
@@ -67,15 +67,26 @@ def build_owner_gemini_adk_model(
     *,
     vertex_location: str | None = None,
     require_hosted: bool = False,
+    http_options: Any | None = None,
 ) -> Any:
     model = require_admitted_model(model)
     binding, credentials = _binding(require_hosted=require_hosted)
-    return binding.build_adk_model(model, location=vertex_location, credentials=credentials)
+    resolved_options = http_options if http_options is not None else build_streaming_http_options()
+    return binding.build_adk_model(
+        model,
+        location=vertex_location,
+        http_options=resolved_options,
+        credentials=credentials,
+    )
 
 
-def build_owner_gemini_client() -> Any:
+def build_owner_gemini_client(*, http_options: Any | None = None) -> Any:
     binding, credentials = _binding()
-    return binding.build_direct_client(credentials=credentials)
+    resolved_options = http_options if http_options is not None else build_streaming_http_options()
+    return binding.build_direct_client(
+        http_options=resolved_options,
+        credentials=credentials,
+    )
 
 
 def require_admitted_model(model: str) -> str:

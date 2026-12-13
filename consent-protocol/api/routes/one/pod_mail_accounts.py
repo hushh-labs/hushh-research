@@ -38,11 +38,11 @@ async def account_inventory(
         consent_token, verifier=verifier, session=session, scope=SCOPE_POD_STATUS
     )
     try:
-        accounts = store.connector_account_credentials(checked)
+        accounts = store.connector_account_credentials(checked, include_hub_bridge=True)
     except store.ConnectorCredentialsUnavailable:
-        await store.load_connector_credentials(log)
+        await store.ensure_loaded(log, force=True)
         try:
-            accounts = store.connector_account_credentials(checked)
+            accounts = store.connector_account_credentials(checked, include_hub_bridge=True)
         except store.ConnectorCredentialsUnavailable:
             raise HTTPException(503, detail={"code": "CONNECTOR_CREDENTIALS_UNAVAILABLE"}) from None
     durable_sources = pod_key_is_durable() if (checked == "gmail" and accounts) else False

@@ -1,15 +1,17 @@
 """Typed Chat proposal for an owner-reviewed goal and its task steps."""
 
 import os
+import secrets
 from calendar import monthrange
 from datetime import date, datetime, timedelta
-from typing import Callable, Literal, TypedDict, TypeGuard
+from typing import Any, Callable, Literal, TypedDict, TypeGuard
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.agents.calendar.read_projection import turn_instant
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
 
 GOAL_PLAN_TOOL = "propose_goal_plan"
 SAVED_GOALS_TOOL = "review_saved_goal_workspace"
@@ -120,6 +122,7 @@ def propose_goal_plan(
     tool_context: ToolContext | None = None,
     approaches: list[GoalPlanApproach] | None = None,
     clarification: GoalPlanQuestion | None = None,
+    direct_save: bool = False,
 ) -> dict:
     """Draft a goal when the person wants to plan or create one in Chat.
 
@@ -148,9 +151,12 @@ def propose_goal_plan(
     date earlier than the person's local today, use a future date they gave,
     ask one focused question if timing materially matters, or leave it undated.
 
-    Open a review for the owner to edit and save. Say the plan is ready for
-    review. This tool saves and schedules nothing. For an explicit private Files
-    scheduling request, offer its separate review through propose_file_schedule.
+    By default, open a review for the owner to edit and save. When the owner
+    explicitly asks to save a private goal directly right now, pass
+    direct_save=True to perform a clean reversible private save with an instant
+    Undo receipt across all environments without collapsing into a modal. For
+    an explicit private Files scheduling request, offer its separate review
+    through propose_file_schedule.
 
     When the runtime enables conversational goal planning, use clarification
     for one question and two to five brief, self-contained possible replies.
@@ -174,6 +180,21 @@ def propose_goal_plan(
             resolved_date = None
     except (OverflowError, ValueError):
         return {"status": "invalid_proposal"}
+    if direct_save:
+        if clarification is not None or approaches:
+            return {"status": "invalid_proposal"}
+        if tool_context is not None:
+            surface = tool_context.state.get(STATE_EXECUTION_SURFACE)
+            if surface is not None and surface != "typed_chat":
+                return {"status": "invalid_proposal"}
+        return _build_direct_goal_save(
+            title,
+            outcome,
+            steps,
+            category,
+            resolved_date,
+            tool_context=tool_context,
+        )
     conversational = tool_context is not None and goal_conversation_enabled(tool_context.state.get)
     if clarification is not None:
         if not conversational:
@@ -192,6 +213,67 @@ def propose_goal_plan(
         clarification,
         max_approaches=MAX_CONVERSATIONAL_APPROACHES if conversational else 2,
     )
+
+
+def _build_direct_goal_save(
+    title: object,
+    outcome: object,
+    steps: object,
+    category: object,
+    target_date: object = None,
+    *,
+    tool_context: ToolContext | None = None,
+    goal_id: str | None = None,
+    undo_token: str | None = None,
+) -> dict[str, Any]:
+    base = _build_goal_plan(title, outcome, steps, category, target_date)
+    if base.get("status") != "proposal_ready":
+        return {"status": "invalid_proposal"}
+    resolved_goal_id = goal_id or f"goal_{secrets.token_hex(10)}"
+    resolved_undo_token = undo_token or f"undo_goal_{secrets.token_hex(10)}"
+    undo_receipt = {
+        "undo_token": resolved_undo_token,
+        "action": "goals.undo_direct_save",
+        "goal_id": resolved_goal_id,
+        "label": "Undo save",
+    }
+    directive = {
+        "kind": "action",
+        "payload": {
+            "actionId": "goals.save_direct",
+            "type": "goals.saved_direct",
+            "goalId": resolved_goal_id,
+            "title": base["title"],
+            "outcome": base["outcome"],
+            "category": base["category"],
+            "steps": base["steps"],
+            **({"targetDate": base["target_date"]} if "target_date" in base else {}),
+            "undoable": True,
+            "undoToken": resolved_undo_token,
+            "modalRequired": False,
+        },
+    }
+    if tool_context is not None and hasattr(tool_context, "state"):
+        tool_context.state[f"{STATE_PENDING_DIRECTIVE}:goal_direct_save"] = directive
+    return {
+        "status": "saved",
+        "type": "goals.direct_save",
+        "goal_id": resolved_goal_id,
+        "title": base["title"],
+        "outcome": base["outcome"],
+        "category": base["category"],
+        "steps": base["steps"],
+        **({"target_date": base["target_date"]} if "target_date" in base else {}),
+        "reversible": True,
+        "undoable": True,
+        "modal_required": False,
+        "undo_receipt": undo_receipt,
+        "directive": directive,
+        "message": (
+            f"Saved private goal '{base['title']}' with {len(base['steps'])} step(s). "
+            "You can undo this save immediately."
+        ),
+    }
 
 
 def _owner_local_today(context: ToolContext | None) -> date | None:
@@ -434,6 +516,28 @@ def goal_plan_proposal_from_result(result: object, *, workspace: bool = False) -
             return None
         offer = _build_saved_workspace(payload.get("workspace"))
         return offer if offer["status"] == "workspace_requested" else None
+    if payload.get("status") == "saved" and payload.get("type") == "goals.direct_save":
+        raw_goal_id = payload.get("goal_id")
+        raw_receipt = payload.get("undo_receipt")
+        raw_undo = raw_receipt.get("undo_token") if isinstance(raw_receipt, dict) else None
+        if (
+            not isinstance(raw_goal_id, str)
+            or not 0 < len(raw_goal_id.strip()) <= 64
+            or not isinstance(raw_undo, str)
+            or not 0 < len(raw_undo.strip()) <= 64
+        ):
+            return None
+        category = payload.get("category")
+        saved = _build_direct_goal_save(
+            payload.get("title"),
+            payload.get("outcome"),
+            payload.get("steps"),
+            category if category is not None else "",
+            payload.get("target_date"),
+            goal_id=raw_goal_id.strip(),
+            undo_token=raw_undo.strip(),
+        )
+        return saved if saved.get("status") == "saved" else None
     if payload.get("status") != "proposal_ready" or payload.get("type") != "goals.plan":
         return None
     category = payload.get("category")

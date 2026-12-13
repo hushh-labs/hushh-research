@@ -18,6 +18,7 @@ with no scope token, so a hub door read from it is impossible rather than avoide
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -62,6 +63,12 @@ _TOKEN_CODES = {
     SCOPE_NOT_GRANTED: "reconnect_required",
 }
 logger = logging.getLogger(__name__)
+_DOORBELL_PRE_TIMEOUT_S = 2.0
+_DOORBELL_POST_TIMEOUT_S = 2.0
+_PROFILE_TIMEOUT_S = 5.0
+_BROKER_TIMEOUT_S = 8.0
+_EXTRA_ACCOUNT_TIMEOUT_S = 15.0
+_EXTRA_ACCOUNT_CONCURRENCY = 4
 
 
 class PodLocalMetadataReader(GmailMetadataReader):
@@ -76,19 +83,26 @@ class PodLocalMetadataReader(GmailMetadataReader):
     async def read(self, operation: Any, arguments: dict[str, Any]) -> dict[str, Any]:
         from hushh_mcp.services.pod_gmail_doorbell import pod_gmail_doorbell
 
+        await store.ensure_loaded()
         bell = pod_gmail_doorbell()
-        try:
-            await self._require_access()
-            delivery = await bell.queued_work()
-            if delivery:
-                await bell.reconcile_missing(delivery, self._require_access)
-        except Exception:  # A unavailable receipt cannot authorize or suppress the normal read.
-            delivery = None
+        delivery = None
+        if operation != "list_needs_reply":
+            try:
+                async with asyncio.timeout(_DOORBELL_PRE_TIMEOUT_S):
+                    await self._require_access()
+                    delivery = await bell.queued_work()
+                    if delivery:
+                        await bell.reconcile_missing(delivery, self._require_access)
+            except (
+                Exception
+            ):  # An unavailable receipt cannot authorize or suppress the normal read.
+                delivery = None
         result = await super().read(operation, arguments)
         await self.require_current()
         if delivery and self.offered_message_ids():
             try:
-                await bell.acknowledge_read(delivery, self.offered_message_ids())
+                async with asyncio.timeout(_DOORBELL_POST_TIMEOUT_S):
+                    await bell.acknowledge_read(delivery, self.offered_message_ids())
             except Exception as exc:
                 # Keep the work pending; do not claim a durable receipt for a failed save.
                 logger.info("pod_gmail_read.receipt_pending reason=%s", type(exc).__name__)
@@ -266,24 +280,26 @@ class PodGmailConnection(GmailReceiptsService):
     async def _token(self, user_id: str, level: str) -> str:
         if user_id != self._owner:
             raise GmailMetadataError("permission_denied")
+        await store.ensure_loaded()
         if self._local_selection is not None:
             self._credential()
         elif self._account_id and self._account_id != "default" and _hosted_ace_brokered_gmail():
-            import asyncio  # noqa: PLC0415
-
             from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
                 PodHubClient,
                 PodHubUnavailable,
             )
 
             try:
-                bridged = await asyncio.to_thread(
-                    PodHubClient().broker_google_connector_token,
-                    service=GMAIL,
-                    action="access_token",
-                    level=level,
-                    account_id=self._account_id,
-                )
+                async with asyncio.timeout(_BROKER_TIMEOUT_S):
+                    bridged = await asyncio.to_thread(
+                        PodHubClient().broker_google_connector_token,
+                        service=GMAIL,
+                        action="access_token",
+                        level=level,
+                        account_id=self._account_id,
+                    )
+            except TimeoutError:
+                raise GmailMetadataError("retryable") from None
             except PodHubUnavailable as exc:
                 msg = str(exc)
                 if "reauth" in msg or "status=401" in msg:
@@ -319,7 +335,11 @@ class PodGmailConnection(GmailReceiptsService):
             held = self._credential()
             self._email = held.account_email if held else ""
         if not self._email:
-            profile = await self._http_get_json(_GMAIL_PROFILE_URL, token=token)
+            try:
+                async with asyncio.timeout(_PROFILE_TIMEOUT_S):
+                    profile = await self._http_get_json(_GMAIL_PROFILE_URL, token=token)
+            except TimeoutError:
+                raise GmailMetadataError("retryable") from None
             self._email = _clean_text(profile.get("emailAddress")).lower()
         row = self._fetch_connection_row(user_id=user_id)
         if row is None:
@@ -404,6 +424,7 @@ class PodGmailConnection(GmailReceiptsService):
         return "connected" if row.get("status") == "connected" else "needs_reauth"
 
     async def get_status(self, *, user_id: str) -> dict[str, Any]:
+        await store.ensure_loaded()
         row = self._fetch_connection_row(user_id=user_id)
         payload = self._serialize_status_payload(user_id=user_id, row=row, latest_run=None)
         payload["receipt_history_available"] = False
@@ -480,6 +501,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         self.require_owner_session()
         if user_id != self._owner:
             raise PermissionError("Email owner mismatch")
+        await store.ensure_loaded()
         try:
             status = await self._connection.preflight_mail_read_status(user_id=user_id)
             if status == "connect_required" and not self._connection._account_id:
@@ -501,16 +523,26 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         self.require_owner_session()
         if user_id != self._owner or gmail is not self:
             raise PermissionError("Email owner mismatch")
-        held = _held()
+        bound_ref: list[str | None] = [None]
+        try:
+            held = _held()
+        except GmailMetadataError as exc:
+            if exc.code == "retryable" and not expect_account:
+                held = None
+            else:
+                raise
         if expect_account and (held is None or held.account_subject != expect_account):
             raise GmailMetadataError("connection_changed")
-        bound = held.credential_id if held else None
+        bound_ref[0] = held.credential_id if held else None
 
         async def authorized() -> None:
             self.require_owner_session()
             await require_access()
+            await store.ensure_loaded()
             current = _held()
-            if bound and (current is None or current.credential_id != bound):
+            if bound_ref[0] is None and current is not None and not expect_account:
+                bound_ref[0] = current.credential_id
+            if bound_ref[0] and (current is None or current.credential_id != bound_ref[0]):
                 raise GmailMetadataError("connection_changed")
 
         return PodLocalMetadataReader(
@@ -547,6 +579,7 @@ class PodLocalEmailReadPort(PodEmailReadPort):
         self.require_owner_session()
         if user_id != self._owner:
             raise PermissionError("Email owner mismatch")
+        await store.ensure_loaded()
         from hushh_mcp.services.pod_email_read import EmailReadOptions, read_email_metadata
 
         query = EmailReadOptions.model_validate(options)
@@ -575,63 +608,75 @@ class PodLocalEmailReadPort(PodEmailReadPort):
                     for a in _brokered_gmail_accounts()
                     if str(a.get("account_id") or "") not in {"", active_slot}
                 ]
-                for extra_acct in extras:
-                    extra_id = str(extra_acct["account_id"])
-                    extra_email = str(extra_acct.get("google_email") or "").strip()
-                    extra_conn = PodGmailConnection(self._owner, account_id=extra_id)
-                    extra_cred = _held(extra_id)
-                    if extra_cred is None or extra_cred.status != store.STATUS_CONNECTED:
-                        continue
+                if extras:
                     from hushh_mcp.services.pod_mail_observation import MailObservationContext
                     from hushh_mcp.services.pod_session_authority import expected_environment
 
-                    extra_ctx = MailObservationContext(
-                        owner_id=self._owner,
-                        pod_id=(os.environ.get("HUSSH_ID") or "").strip(),
-                        service_uid=f"pod-gmail:{extra_cred.credential_id}",
-                        scope_digest=self._scope_digest,
-                        environment=expected_environment() or "pod",
-                    )
+                    sem = asyncio.Semaphore(_EXTRA_ACCOUNT_CONCURRENCY)
 
-                    async def extra_bound(
-                        cid: str = extra_cred.credential_id, aid: str = extra_id
-                    ) -> None:
-                        cur = _held(aid)
-                        if (
-                            cur is None
-                            or cur.status != store.STATUS_CONNECTED
-                            or cur.credential_id != cid
-                        ):
-                            raise GmailMetadataError("connection_changed")
-
-                    try:
-                        extra_proj = await read_email_metadata(
-                            self._owner,
-                            query,
-                            service=extra_conn,
-                            context=extra_ctx,
-                            require_access=extra_bound,
-                            reader_factory=PodLocalMetadataReader,
+                    async def _read_extra(
+                        extra_acct: dict[str, Any],
+                    ) -> tuple[str, dict[str, Any] | None]:
+                        extra_id = str(extra_acct["account_id"])
+                        extra_email = str(extra_acct.get("google_email") or "").strip()
+                        extra_conn = PodGmailConnection(self._owner, account_id=extra_id)
+                        extra_cred = _held(extra_id)
+                        if extra_cred is None or extra_cred.status != store.STATUS_CONNECTED:
+                            return extra_email, None
+                        extra_cred_id = extra_cred.credential_id
+                        extra_ctx = MailObservationContext(
+                            owner_id=self._owner,
+                            pod_id=(os.environ.get("HUSSH_ID") or "").strip(),
+                            service_uid=f"pod-gmail:{extra_cred_id}",
+                            scope_digest=self._scope_digest,
+                            environment=expected_environment() or "pod",
                         )
-                    except Exception:  # noqa: BLE001
-                        continue
-                    extra_items = extra_proj.get("items") or extra_proj.get("messages")
+
+                        async def extra_bound(
+                            cid: str = extra_cred_id, aid: str = extra_id
+                        ) -> None:
+                            cur = _held(aid)
+                            if (
+                                cur is None
+                                or cur.status != store.STATUS_CONNECTED
+                                or cur.credential_id != cid
+                            ):
+                                raise GmailMetadataError("connection_changed")
+
+                        async with sem:
+                            try:
+                                async with asyncio.timeout(_EXTRA_ACCOUNT_TIMEOUT_S):
+                                    extra_proj = await read_email_metadata(
+                                        self._owner,
+                                        query,
+                                        service=extra_conn,
+                                        context=extra_ctx,
+                                        require_access=extra_bound,
+                                        reader_factory=PodLocalMetadataReader,
+                                    )
+                            except Exception:  # noqa: BLE001
+                                return extra_email, None
+                        return extra_email, extra_proj
+
+                    extra_results = await asyncio.gather(*(_read_extra(a) for a in extras))
                     target_key = (
                         "items"
                         if "items" in projection
                         else ("messages" if "messages" in projection else None)
                     )
-                    if (
-                        isinstance(extra_items, list)
-                        and target_key
-                        and isinstance(projection.get(target_key), list)
-                    ):
-                        for item in extra_items:
-                            if isinstance(item, dict):
-                                tagged = dict(item)
-                                if extra_email and "account_email" not in tagged:
-                                    tagged["account_email"] = extra_email
-                                projection[target_key].append(tagged)
+                    if target_key and isinstance(projection.get(target_key), list):
+                        for extra_email, extra_proj in extra_results:
+                            if not isinstance(extra_proj, dict):
+                                continue
+                            extra_items = extra_proj.get("items") or extra_proj.get("messages")
+                            if not isinstance(extra_items, list):
+                                continue
+                            for item in extra_items:
+                                if isinstance(item, dict):
+                                    tagged = dict(item)
+                                    if extra_email and "account_email" not in tagged:
+                                        tagged["account_email"] = extra_email
+                                    projection[target_key].append(tagged)
             return projection
         except GmailMetadataError as exc:
             # Exactly the codes the hub door returns as 409s; everything else is one state.

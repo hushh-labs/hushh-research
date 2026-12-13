@@ -10,7 +10,7 @@ import time
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Literal, Protocol
 
 from google.adk.agents.readonly_context import ReadonlyContext
@@ -652,7 +652,62 @@ async def apply_remove_task_proposal(
     return {"status": "ok", "task_id": clean_id, "removed": True}
 
 
-def _safe_feed_row(raw: dict[str, Any]) -> dict[str, Any]:
+_ACT_NOW_TOKENS = (
+    "request",
+    "pending",
+    "approval",
+    "approve",
+    "sos",
+    "alert",
+    "urgent",
+    "security",
+    "payment",
+    "billing",
+    "meeting",
+    "invite",
+    "action_required",
+)
+_ACT_NOW_DOMAINS = frozenset({"consent", "location", "messages", "connections", "advisor_reviews"})
+_BUCKET_ORDER = {"act_now": 0, "today": 1, "later": 2}
+
+
+def _classify_feed_item(row: dict[str, Any], *, now_utc: datetime) -> tuple[str, str]:
+    domain = str(row.get("source_domain") or "activity").strip().lower()
+    event_type = str(row.get("event_type") or "update").strip().lower()
+    actor = str(row.get("actor_label") or "").strip()
+    is_unread = row.get("read_at") is None and row.get("read") is not True
+
+    created_dt: datetime | None = None
+    raw_created = row.get("created_at")
+    if isinstance(raw_created, str) and raw_created.strip():
+        try:
+            parsed = datetime.fromisoformat(raw_created.strip().replace("Z", "+00:00"))
+            created_dt = (
+                parsed.replace(tzinfo=timezone.utc)
+                if parsed.tzinfo is None
+                else parsed.astimezone(timezone.utc)
+            )
+        except ValueError:
+            created_dt = None
+    is_recent = created_dt is not None and (now_utc - created_dt) <= timedelta(hours=24)
+
+    actor_phrase = f" from {actor}" if actor else ""
+    event_phrase = event_type.replace("_", " ").strip() or "update"
+
+    if is_unread and (
+        any(tok in event_type for tok in _ACT_NOW_TOKENS) or domain in _ACT_NOW_DOMAINS
+    ):
+        why = f"Unread {domain} {event_phrase}{actor_phrase} needs your attention."
+        return "act_now", why[:140]
+    if is_unread or is_recent:
+        prefix = "Unread" if is_unread else "Recent"
+        why = f"{prefix} {domain} {event_phrase}{actor_phrase} from today."
+        return "today", why[:140]
+    why = f"Earlier {domain} {event_phrase}{actor_phrase} kept for reference."
+    return "later", why[:140]
+
+
+def _safe_feed_row(raw: dict[str, Any], *, now_utc: datetime | None = None) -> dict[str, Any]:
     row: dict[str, Any] = {
         "id": raw.get("id"),
         "source_domain": raw.get("source_domain"),
@@ -663,6 +718,9 @@ def _safe_feed_row(raw: dict[str, Any]) -> dict[str, Any]:
     }
     if isinstance(raw.get("read"), bool):
         row["read"] = raw["read"]
+    bucket, why_shown = _classify_feed_item(row, now_utc=now_utc or datetime.now(timezone.utc))
+    row["priority_bucket"] = bucket
+    row["why_shown"] = why_shown
     return row
 
 
@@ -672,7 +730,7 @@ async def list_feed_activity(
     domain: str = "",
     unread_only: bool = False,
 ) -> dict[str, Any]:
-    """List recent Feed activity items for the signed-in owner."""
+    """List recent Feed activity ranked into Act now, Today, and Later with a one-line why_shown."""
     owner, err = _admit_owner(tool_context)
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "TASKS_FEED_AUTH_REQUIRED"}
@@ -696,6 +754,7 @@ async def list_feed_activity(
             "message": "Feed activity is temporarily unavailable right now.",
         }
 
+    now_utc = datetime.now(timezone.utc)
     raw_items = list(page.get("items") or ()) if isinstance(page, dict) else []
     filtered: list[dict[str, Any]] = []
     for item in raw_items:
@@ -705,13 +764,23 @@ async def list_feed_activity(
             continue
         if unread_only and (item.get("read_at") is not None or item.get("read") is True):
             continue
-        filtered.append(_safe_feed_row(item))
+        filtered.append(_safe_feed_row(item, now_utc=now_utc))
+
+    filtered.sort(key=lambda row: _BUCKET_ORDER.get(str(row.get("priority_bucket") or "later"), 2))
+    bounded_items = filtered[:bounded_limit]
+    buckets: dict[str, list[dict[str, Any]]] = {
+        "act_now": [row for row in bounded_items if row.get("priority_bucket") == "act_now"],
+        "today": [row for row in bounded_items if row.get("priority_bucket") == "today"],
+        "later": [row for row in bounded_items if row.get("priority_bucket") == "later"],
+    }
 
     return {
         "status": "ok",
-        "count": len(filtered),
+        "count": len(bounded_items),
         "unread_count": int(page.get("unread_count") or 0) if isinstance(page, dict) else 0,
-        "items": filtered[:bounded_limit],
+        "items": bounded_items,
+        "buckets": buckets,
+        "bucket_counts": {key: len(rows) for key, rows in buckets.items()},
     }
 
 

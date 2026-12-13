@@ -387,10 +387,11 @@ async def manage_connector(
         )
 
     if normalized_provider == "location":
-        from hushh_mcp.one_adk.turn_location import STATE_TURN_LOCATION
+        from hushh_mcp.one_adk.turn_location import STATE_TURN_LOCATION, _turn_location
 
         state = getattr(tool_context, "state", None)
-        turn_loc = state.get(STATE_TURN_LOCATION) if state is not None else None
+        raw_turn_loc = state.get(STATE_TURN_LOCATION) if state is not None else None
+        turn_loc = raw_turn_loc if isinstance(raw_turn_loc, dict) else _turn_location(tool_context)
         loc_status = (
             str(turn_loc.get("status") or "").strip().lower()
             if isinstance(turn_loc, dict)
@@ -434,6 +435,7 @@ async def manage_connector(
         from hushh_mcp.services import pod_connector_credentials as credentials
 
         try:
+            await credentials.ensure_loaded()
             contact_creds = await asyncio.to_thread(
                 credentials.connector_account_credentials, "contacts"
             )
@@ -511,6 +513,7 @@ async def manage_connector(
             from hushh_mcp.services import pod_connector_credentials as credentials
 
             try:
+                await credentials.ensure_loaded()
                 cred = await asyncio.to_thread(
                     credentials.active_connector_credential, normalized_provider
                 )
@@ -543,11 +546,15 @@ async def manage_connector(
                             "primary": not bool(getattr(p_cred, "account_id", "")),
                         }
                     )
-                if cred is None:
-                    cred = next(
+                if cred is None or cred.status != credentials.STATUS_CONNECTED:
+                    connected_alt = next(
                         (c for c in provider_creds if c.status == credentials.STATUS_CONNECTED),
-                        provider_creds[0] if provider_creds else None,
+                        None,
                     )
+                    if connected_alt is not None:
+                        cred = connected_alt
+                    elif cred is None and provider_creds:
+                        cred = provider_creds[0]
             except credentials.ConnectorCredentialsUnavailable:
                 cred = cred
             connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)

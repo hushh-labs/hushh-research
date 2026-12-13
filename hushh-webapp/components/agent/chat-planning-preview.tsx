@@ -14,7 +14,7 @@ export type ChatPlanningOutcome =
   | { kind: "files"; state: "dismissed" }
   | { kind: "files" | "schedule"; state: "scheduled" | "running" | "completed"; taskId: string }
   | { kind: "schedule_view"; taskId?: string }
-  | { kind: "schedule_control"; state: "paused" | "scheduled" | "pending_delivery"; taskId: string };
+  | { kind: "schedule_control"; state: "paused" | "scheduled" | "pending_delivery" | "cancelled" | "cancelling"; taskId: string };
 
 export function ChatPlanningReceipt({ outcome }: { outcome: ChatPlanningOutcome }) {
   if (outcome.kind === "schedule_view") return null;
@@ -27,7 +27,13 @@ export function ChatPlanningReceipt({ outcome }: { outcome: ChatPlanningOutcome 
     </p>
   );
   const label = outcome.kind === "schedule_control"
-    ? { paused: "Run paused", scheduled: "Run resumed", pending_delivery: "Resuming run. Delivery is pending." }[outcome.state]
+    ? {
+        paused: "Run paused",
+        scheduled: "Run resumed",
+        pending_delivery: "Resuming run. Delivery is pending.",
+        cancelled: "Run cancelled",
+        cancelling: "Stopping run",
+      }[outcome.state]
     : outcome.kind === "schedule"
     ? { scheduled: "Run scheduled", running: "Run started", completed: "Run completed" }[outcome.state]
     : { dismissed: "File schedule dismissed", scheduled: "File organization scheduled",

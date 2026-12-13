@@ -11,7 +11,7 @@ export type PodScheduleProposal = {
 };
 
 export type PodScheduleControlOffer = {
-  operation: "view" | "pause" | "resume";
+  operation: "view" | "pause" | "resume" | "cancel";
   query: string;
   referToLast: boolean;
 };
@@ -22,7 +22,7 @@ export function readPodScheduleControl(value: unknown): PodScheduleControlOffer 
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const { status, type, operation, query, refer_to_last: recent } = value as Record<string, unknown>;
   if (status !== "review_requested" || type !== "pod.schedule_control" ||
-      (operation !== "view" && operation !== "pause" && operation !== "resume") ||
+      (operation !== "view" && operation !== "pause" && operation !== "resume" && operation !== "cancel") ||
       typeof query !== "string" || query.length > 160 || /[\p{C}\p{Zl}\p{Zp}]/u.test(query) ||
       typeof recent !== "boolean" || (recent && query.trim())) return null;
   return { operation, query: query.trim(), referToLast: recent };

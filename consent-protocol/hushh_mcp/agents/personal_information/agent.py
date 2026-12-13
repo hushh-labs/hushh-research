@@ -8,6 +8,7 @@ from typing import Any
 
 from hushh_mcp.hushh_adk.core import HushhAgent
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
+from hushh_mcp.hushh_adk.turn import hushh_tool_error_callback
 
 from .tools import PERSONAL_INFORMATION_AGENT_TOOLS, PERSONAL_INFORMATION_CHAT_TOOLS
 
@@ -38,6 +39,7 @@ class PersonalInformationAgent(HushhAgent):
         )
         self.manifest = manifest
         self.hushh_tools = selected_tools
+        self.on_tool_error_callback = hushh_tool_error_callback
 
     async def handle_message(
         self,

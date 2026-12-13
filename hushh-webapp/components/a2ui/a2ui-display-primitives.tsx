@@ -53,7 +53,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
 import { SurfaceDataTableShell } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
-import { CheckIcon, FileText, Globe } from "@/components/icons";
+import { CheckIcon, ExternalLink, FileText, Globe } from "@/components/icons";
 import {
   a2uiTableRows,
   readA2uiBinding,
@@ -104,6 +104,8 @@ export function A2uiInstitutionChip({ badge }: { badge: A2uiInstitutionBadge }) 
 }
 
 const A2UI_NUMERIC_CELL_RE = /^[+-]?(?:\$[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?%?|~?\$[\d,]+(?:\.\d+)?)$/;
+const SAFE_GMAIL_URL_RE = /^https:\/\/mail\.google\.com\/mail\/[^\s"'<>]+$/i;
+const SAFE_GMAIL_THREAD_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 
 function isA2uiNumericValue(cell: A2uiTableCell): boolean {
   if (typeof cell === "number") return true;
@@ -111,16 +113,150 @@ function isA2uiNumericValue(cell: A2uiTableCell): boolean {
   return A2UI_NUMERIC_CELL_RE.test(cell.trim());
 }
 
+function resolveSafeMailUrl(
+  rawUrl: unknown,
+  threadId?: unknown,
+  accountEmail?: unknown,
+): string | null {
+  if (typeof rawUrl === "string") {
+    const trimmed = rawUrl.trim();
+    if (SAFE_GMAIL_URL_RE.test(trimmed)) return trimmed;
+    const embedded = trimmed.match(/https:\/\/mail\.google\.com\/mail\/[^\s"'<>)]+/i);
+    if (embedded?.[0] && SAFE_GMAIL_URL_RE.test(embedded[0])) return embedded[0];
+  }
+  if (typeof threadId === "string" && SAFE_GMAIL_THREAD_ID_RE.test(threadId.trim())) {
+    const cleanId = threadId.trim();
+    if (typeof accountEmail === "string" && accountEmail.includes("@")) {
+      return `https://mail.google.com/mail/?authuser=${encodeURIComponent(accountEmail.trim())}#all/${encodeURIComponent(cleanId)}`;
+    }
+    return `https://mail.google.com/mail/#all/${encodeURIComponent(cleanId)}`;
+  }
+  return null;
+}
+
+function isMailTableSurface(label: string, columns: string[], surface?: A2uiSurface): boolean {
+  const surfaceKind =
+    typeof surface?.dataModel?.surfaceKind === "string"
+      ? surface.dataModel.surfaceKind.trim().toLowerCase()
+      : "";
+  if (surfaceKind === "mail_brief" || surfaceKind === "matched_mail") return true;
+  if (/\bmail\b|\binbox\b|\bemail\b/i.test(label)) return true;
+  const lowerCols = columns.map((col) => col.trim().toLowerCase());
+  return (
+    lowerCols.includes("email") ||
+    lowerCols.includes("subject") ||
+    (lowerCols.includes("from") && (lowerCols.includes("summary") || lowerCols.includes("snippet")))
+  );
+}
+
+type MailRowPresentation = {
+  subject: string;
+  sender: string | null;
+  date: string | null;
+  snippet: string | null;
+  openUrl: string | null;
+};
+
+function buildMailRowPresentation(
+  columns: string[],
+  row: A2uiTableCell[],
+  rowIndex: number,
+  surface?: A2uiSurface,
+): MailRowPresentation {
+  const lowerCols = columns.map((col) => col.trim().toLowerCase());
+  const readCol = (matcher: (col: string) => boolean): string | null => {
+    const idx = lowerCols.findIndex(matcher);
+    if (idx < 0) return null;
+    const raw = row[idx];
+    if (raw === null || raw === undefined) return null;
+    const str = String(raw).trim();
+    return str || null;
+  };
+
+  const dataItems = Array.isArray(surface?.dataModel?.items)
+    ? surface.dataModel.items
+    : Array.isArray(surface?.dataModel?.mailItems)
+      ? surface.dataModel.mailItems
+      : null;
+  const metaRecord =
+    dataItems &&
+    dataItems[rowIndex] &&
+    typeof dataItems[rowIndex] === "object" &&
+    !Array.isArray(dataItems[rowIndex])
+      ? (dataItems[rowIndex] as Record<string, unknown>)
+      : null;
+
+  const rawLinkCell = readCol((c) => c === "link" || c === "url" || c === "open" || c === "gmail");
+  const anyCellUrl = row
+    .map((cell) => resolveSafeMailUrl(cell))
+    .find((url): url is string => Boolean(url)) ?? null;
+  const openUrl =
+    resolveSafeMailUrl(
+      metaRecord?.gmailUrl ?? metaRecord?.gmail_url ?? metaRecord?.openUrl ?? metaRecord?.open_url ?? metaRecord?.url ?? rawLinkCell,
+      metaRecord?.threadId ?? metaRecord?.thread_id ?? metaRecord?.messageId ?? metaRecord?.message_id,
+      metaRecord?.accountEmail ?? metaRecord?.account_email,
+    ) ?? anyCellUrl;
+
+  let subject =
+    (typeof metaRecord?.subject === "string" && metaRecord.subject.trim()) ||
+    readCol((c) => c === "subject" || c === "email" || c === "title" || c === "thread") ||
+    humanizeA2uiCellValue(row[0] ?? "Mail");
+  let sender =
+    (typeof metaRecord?.sender === "string" && metaRecord.sender.trim()) ||
+    (typeof metaRecord?.from === "string" && metaRecord.from.trim()) ||
+    readCol((c) => c === "from" || c === "sender" || c === "account");
+  let date =
+    (typeof metaRecord?.date === "string" && metaRecord.date.trim()) ||
+    (typeof metaRecord?.receivedAt === "string" && metaRecord.receivedAt.trim()) ||
+    (typeof metaRecord?.received_at === "string" && metaRecord.received_at.trim()) ||
+    readCol((c) => c === "date" || c === "received" || c === "when" || c === "time");
+  let snippet =
+    (typeof metaRecord?.snippet === "string" && metaRecord.snippet.trim()) ||
+    (typeof metaRecord?.summary === "string" && metaRecord.summary.trim()) ||
+    (typeof metaRecord?.detail === "string" && metaRecord.detail.trim()) ||
+    readCol((c) => c === "summary" || c === "snippet" || c === "detail" || c === "preview") ||
+    (columns.length >= 2 && row[1] !== null && row[1] !== undefined ? String(row[1]).trim() : null);
+
+  // Strip raw Gmail URLs out of display prose when surfaced as a dedicated link.
+  if (snippet && openUrl) {
+    snippet = snippet.replace(openUrl, "").replace(/\s{2,}/g, " ").trim() || null;
+  }
+  if (subject && openUrl) {
+    subject = subject.replace(openUrl, "").trim() || "Mail";
+  }
+
+  // If 2-column ("Email", "Summary") packs "From: X · Date" or "Sender | Subject" into summary/subject, unpack cleanly.
+  if (!sender && snippet) {
+    const fromPrefix = /^From:\s*([^|·\n]+?)(?:\s*[|·]\s*(.+))?$/i.exec(snippet);
+    if (fromPrefix?.[1]) {
+      sender = fromPrefix[1].trim();
+      snippet = fromPrefix[2]?.trim() || null;
+    }
+  }
+  if (date) {
+    date = humanizeA2uiCellValue(date);
+  }
+  return {
+    subject: humanizeA2uiCopy(subject) ?? subject,
+    sender: sender ? humanizeA2uiCopy(sender) ?? sender : null,
+    date,
+    snippet: snippet ? humanizeA2uiCopy(snippet) ?? snippet : null,
+    openUrl,
+  };
+}
+
 function SurfaceTable({
   label,
   columns,
   rows,
   previewRows,
+  surface,
 }: {
   label: string;
   columns: string[];
   rows: A2uiTableCell[][];
   previewRows?: number;
+  surface?: A2uiSurface;
 }) {
   const tableId = useId();
   const [expanded, setExpanded] = useState(false);
@@ -128,6 +264,80 @@ function SurfaceTable({
 
   const canExpand = previewRows !== undefined && previewRows < rows.length;
   const visible = canExpand && !expanded ? rows.slice(0, previewRows) : rows;
+
+  if (isMailTableSurface(label, columns, surface)) {
+    return (
+      <div className="min-w-0 space-y-2.5" data-slot="a2ui-mail-table">
+        <ul
+          id={tableId}
+          aria-label={label}
+          data-slot="a2ui-mail-list"
+          className="divide-y divide-[color:var(--app-separator)]/50 overflow-hidden rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-foreground/[0.015] dark:bg-white/[0.02]"
+        >
+          {visible.map((row, index) => {
+            const mail = buildMailRowPresentation(columns, row, index, surface);
+            return (
+              <li
+                key={index}
+                data-slot="a2ui-mail-row"
+                className="flex min-w-0 flex-col gap-1.5 px-3.5 py-3 transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.025]"
+              >
+                {mail.sender || mail.date ? (
+                  <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[12px] leading-[1.35] text-muted-foreground">
+                    {mail.sender ? (
+                      <span className="min-w-0 break-words font-medium text-foreground/85 [overflow-wrap:anywhere]">
+                        {mail.sender}
+                      </span>
+                    ) : <span />}
+                    {mail.date ? (
+                      <span className="shrink-0 tabular-nums text-[11.5px] text-muted-foreground">
+                        {mail.date}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+                <p className="min-w-0 whitespace-normal break-words text-[14px] font-semibold leading-[1.38] text-foreground [overflow-wrap:anywhere]">
+                  {mail.subject}
+                </p>
+                {mail.snippet ? (
+                  <p className="min-w-0 whitespace-normal break-words text-[13px] leading-[1.45] text-muted-foreground [overflow-wrap:anywhere]">
+                    {mail.snippet}
+                  </p>
+                ) : null}
+                {mail.openUrl ? (
+                  <div className="pt-0.5">
+                    <a
+                      href={mail.openUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-slot="a2ui-mail-open-link"
+                      className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline dark:text-[color:var(--app-accent-bright)]"
+                    >
+                      Open mail
+                      <ExternalLink aria-hidden="true" className="size-3" />
+                    </a>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+        {canExpand ? (
+          <Button
+            type="button"
+            size="compact"
+            variant="outline"
+            aria-controls={tableId}
+            aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? "Show fewer rows" : `Show all ${rows.length} rows`}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
+
   const numericCols = columns.map((_, colIdx) => {
     const nonNull = visible
       .map((row) => row[colIdx] ?? null)
@@ -137,15 +347,15 @@ function SurfaceTable({
   return (
     <div className="min-w-0 space-y-2" data-slot="a2ui-data-table">
       <SurfaceDataTableShell className="rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none">
-        <Table id={tableId} aria-label={label}>
+        <Table id={tableId} aria-label={label} className="w-full min-w-0 table-auto">
           <TableHeader>
             <TableRow className="bg-foreground/[0.025] dark:bg-white/[0.03]">
               {columns.map((column, index) => (
                 <TableHead
                   key={index}
                   className={cn(
-                    "text-[12px] font-semibold text-muted-foreground",
-                    numericCols[index] && "text-right",
+                    "whitespace-normal break-words text-[12px] font-semibold text-muted-foreground",
+                    numericCols[index] && "whitespace-nowrap text-right",
                   )}
                 >
                   {column}
@@ -159,17 +369,32 @@ function SurfaceTable({
                 key={index}
                 className="transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.025]"
               >
-                {row.map((cell, columnIndex) => (
-                  <TableCell
-                    key={columnIndex}
-                    className={cn(
-                      "tabular-nums",
-                      numericCols[columnIndex] && "text-right font-semibold",
-                    )}
-                  >
-                    {humanizeA2uiCellValue(cell)}
-                  </TableCell>
-                ))}
+                {row.map((cell, columnIndex) => {
+                  const safeUrl = resolveSafeMailUrl(cell);
+                  return (
+                    <TableCell
+                      key={columnIndex}
+                      className={cn(
+                        "align-top tabular-nums whitespace-normal break-words [overflow-wrap:anywhere]",
+                        numericCols[columnIndex] && "whitespace-nowrap text-right font-semibold",
+                      )}
+                    >
+                      {safeUrl ? (
+                        <a
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline dark:text-[color:var(--app-accent-bright)]"
+                        >
+                          Open mail
+                          <ExternalLink aria-hidden="true" className="size-3" />
+                        </a>
+                      ) : (
+                        humanizeA2uiCellValue(cell)
+                      )}
+                    </TableCell>
+                  );
+                })}
               </TableRow>
             ))}
           </TableBody>
@@ -597,6 +822,7 @@ export function renderA2uiDisplayPrimitive(
           columns={node.columns}
           rows={rows}
           previewRows={node.previewRows}
+          surface={surface}
         />
       ) : null;
     }

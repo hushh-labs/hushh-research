@@ -43,7 +43,19 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/one/pod/owner-feed", tags=["personal-agent"])
 
-_SNAPSHOT_KINDS = frozenset({"location", "nav", "marketplace", "feed"})
+_SNAPSHOT_KINDS = frozenset(
+    {
+        "location",
+        "location_summary",
+        "messages",
+        "circle_chat",
+        "advisors",
+        "earnings",
+        "nav",
+        "marketplace",
+        "feed",
+    }
+)
 
 
 async def _resolve_owner(verified: Any, registry: Any) -> tuple[str, bytes, str, str]:

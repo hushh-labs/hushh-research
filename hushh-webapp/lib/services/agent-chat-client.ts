@@ -244,6 +244,7 @@ export type AdkToolTrace = {
   status: AdkToolTraceStatus;
   item_count?: number;
   window?: AdkToolTraceWindow;
+  error_code?: string;
 };
 
 export type AgentChatToolEvent = {
@@ -521,6 +522,11 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "tasks.complete": "Complete task",
   "tasks.remove": "Remove task",
   "feed.dismiss_item": "Dismiss Feed item",
+  "messages.send_direct": "Send direct message",
+  "circle_chat.send": "Send circle message",
+  "advisor_reviews.create": "Send advisor request",
+  "earnings.update_request_pricing": "Update request pricing",
+  "goals.save_direct": "Save goal",
 };
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
@@ -530,6 +536,10 @@ const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
   "core_files.apply_edit",
   "tasks.remove",
   "feed.dismiss_item",
+  "messages.send_direct",
+  "circle_chat.send",
+  "advisor_reviews.create",
+  "earnings.update_request_pricing",
 ]);
 
 export function parseNativeClientDirectiveToToolEvent(
@@ -858,11 +868,6 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Stock verdict",
     message: "Checking stock thesis and valuation.",
     activity: "Checking stock verdict",
-  },
-  wallet: {
-    label: "Wallet",
-    message: "Checking your wallet.",
-    activity: "Checking your wallet",
   },
   ask_memory_agent: {
     label: "Your memory",
@@ -1488,6 +1493,76 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Preparing to dismiss the Feed update.",
     activity: "Dismissing Feed update",
   },
+  list_recent_messages: {
+    label: "Messages",
+    message: "Checking your recent direct messages.",
+    activity: "Checking direct messages",
+  },
+  read_message_thread: {
+    label: "Messages",
+    message: "Reading the message conversation.",
+    activity: "Reading a message thread",
+  },
+  list_circle_messages: {
+    label: "Circle chat",
+    message: "Checking recent messages in your circle.",
+    activity: "Checking circle chat",
+  },
+  list_circle_members: {
+    label: "Circle members",
+    message: "Checking who is in your circle.",
+    activity: "Checking circle members",
+  },
+  propose_send_message: {
+    label: "Messages",
+    message: "Preparing a direct message for your approval.",
+    activity: "Drafting a direct message",
+  },
+  propose_send_circle_message: {
+    label: "Circle chat",
+    message: "Preparing a circle message for your approval.",
+    activity: "Drafting a circle message",
+  },
+  get_advisor_setup_status: {
+    label: "Advisors",
+    message: "Checking your financial advisor setup.",
+    activity: "Checking advisor setup",
+  },
+  search_verified_advisors: {
+    label: "Advisors",
+    message: "Searching verified financial advisors.",
+    activity: "Searching verified advisors",
+  },
+  prepare_advisor_review_brief: {
+    label: "Advisor brief",
+    message: "Preparing an advisor review brief for your approval.",
+    activity: "Preparing advisor brief",
+  },
+  propose_advisor_enquiry_or_booking: {
+    label: "Advisor request",
+    message: "Preparing your advisor enquiry or booking for confirmation.",
+    activity: "Preparing advisor request",
+  },
+  get_my_earnings_summary: {
+    label: "Earnings",
+    message: "Checking your earnings summary.",
+    activity: "Checking earnings",
+  },
+  get_my_request_pricing: {
+    label: "Request pricing",
+    message: "Checking your request pricing rules.",
+    activity: "Checking request pricing",
+  },
+  list_my_payout_history: {
+    label: "Payouts",
+    message: "Checking your payout history.",
+    activity: "Checking payout history",
+  },
+  propose_request_pricing_update: {
+    label: "Request pricing",
+    message: "Preparing a pricing update for your confirmation.",
+    activity: "Preparing pricing update",
+  },
 };
 
 const WORKSPACE_PROVIDER_NAMES: Record<string, string> = {
@@ -1593,7 +1668,81 @@ export function parseSafeAdkTrace(source: unknown): AdkToolTrace | null {
       trace.window = window;
     }
   }
+  const rawErrorCode =
+    typeof candidate.error_code === "string"
+      ? candidate.error_code
+      : typeof candidate.reason === "string"
+        ? candidate.reason
+        : typeof candidate.code === "string"
+          ? candidate.code
+          : "";
+  const safeErrorCode = rawErrorCode.trim().toLowerCase();
+  if (/^[a-z0-9_.:-]{2,64}$/.test(safeErrorCode)) {
+    trace.error_code = safeErrorCode;
+  }
   return trace;
+}
+
+const TRACE_PROVIDER_LABELS: Record<AdkToolTraceProvider, string> = {
+  gmail: "Gmail",
+  calendar: "Google Calendar",
+  drive: "Google Drive",
+  memory: "private memory",
+  consent: "consent access",
+  location: "Location",
+  finance: "financial data",
+  wallet: "saved cards",
+  web: "the web",
+  browser: "the browser",
+};
+
+function formatFailedAdkTraceSummary(trace: AdkToolTrace): string {
+  const providerLabel = TRACE_PROVIDER_LABELS[trace.provider] ?? "that service";
+  const code = (trace.error_code ?? "").toLowerCase();
+  if (
+    code.includes("reauth") ||
+    code.includes("reconnect") ||
+    code.includes("invalid_grant") ||
+    code.includes("token_expired") ||
+    code.includes("auth_expired") ||
+    code.includes("unauthorized") ||
+    code.includes("insufficient_scope") ||
+    code === "401" ||
+    code === "403"
+  ) {
+    return `${providerLabel} needs to be reconnected before checking that.`;
+  }
+  if (code.includes("vault_locked") || code.includes("unlock_required")) {
+    return "Unlock your vault, then try that step again.";
+  }
+  if (code.includes("timeout") || code.includes("deadline")) {
+    return `${providerLabel} took too long to respond. Try again in a moment.`;
+  }
+  if (code.includes("rate_limit") || code.includes("quota") || code === "429") {
+    return `${providerLabel} is temporarily busy. Try again shortly.`;
+  }
+  if (code.includes("not_found") || code === "404") {
+    return `No matching ${providerLabel} item was found. Check the name or try a broader search.`;
+  }
+  if (
+    code.includes("unavailable") ||
+    code.includes("network") ||
+    code.includes("connection") ||
+    code === "502" ||
+    code === "503"
+  ) {
+    return `Could not reach ${providerLabel} right now. Check your connection and try again.`;
+  }
+  if (trace.provider === "gmail" || trace.provider === "calendar" || trace.provider === "drive") {
+    return `Could not finish checking ${providerLabel}. Try again or reconnect ${providerLabel} in Connectors.`;
+  }
+  if (trace.provider === "finance" || trace.provider === "wallet" || trace.provider === "memory") {
+    return `Could not read ${providerLabel} right now. Make sure your vault is unlocked and try again.`;
+  }
+  if (trace.provider === "location") {
+    return "Could not read Location right now. Check location permissions and try again.";
+  }
+  return `Could not finish checking ${providerLabel} right now. Try again.`;
 }
 
 export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
@@ -1604,7 +1753,7 @@ export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
     if (trace.provider === "finance") return "Needs financial connection.";
     return "Needs permission or review.";
   }
-  if (trace.status === "failed") return "Step could not complete.";
+  if (trace.status === "failed") return formatFailedAdkTraceSummary(trace);
   if (trace.status === "input_required") return "Waiting for more detail.";
   if (trace.status === "proposal_ready" && trace.item_count === undefined) {
     return "Ready for your confirmation.";
@@ -3260,17 +3409,30 @@ async function streamAgentChatAttempt(input: {
       }
       const emitToolResult = (payload: AgentChatToolEvent) => {
         if (wireAdkTrace) {
-          payload.adkTrace = wireAdkTrace;
-          const summary = formatAdkTraceSummary(wireAdkTrace);
+          const envelopeCode =
+            envelopeRecord &&
+            typeof (envelopeRecord.error_code ?? envelopeRecord.reason ?? envelopeRecord.code) === "string"
+              ? String(envelopeRecord.error_code ?? envelopeRecord.reason ?? envelopeRecord.code)
+                  .trim()
+                  .toLowerCase()
+              : "";
+          const enrichedTrace: AdkToolTrace =
+            !wireAdkTrace.error_code &&
+            wireAdkTrace.status === "failed" &&
+            /^[a-z0-9_.:-]{2,64}$/.test(envelopeCode)
+              ? { ...wireAdkTrace, error_code: envelopeCode }
+              : wireAdkTrace;
+          payload.adkTrace = enrichedTrace;
+          const summary = formatAdkTraceSummary(enrichedTrace);
           if (summary) {
             payload.message = summary;
           }
-          if (wireAdkTrace.status === "blocked") {
+          if (enrichedTrace.status === "blocked") {
             payload.status = "blocked";
             payload.execution = "blocked";
-          } else if (wireAdkTrace.status === "failed") {
+          } else if (enrichedTrace.status === "failed") {
             payload.status = "error";
-          } else if (wireAdkTrace.status === "input_required") {
+          } else if (enrichedTrace.status === "input_required") {
             payload.status = "waiting";
           }
         }

@@ -15,6 +15,8 @@ ever ran and nothing of One's answer reached memory.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from typing import Any
@@ -27,6 +29,12 @@ from google.genai import types
 from pydantic import Field
 
 from . import factory
+
+logger = logging.getLogger(__name__)
+
+
+class StreamIdleTimeoutError(TimeoutError):
+    """Raised when a model stream produces zero chunks past its idle watchdog."""
 
 
 def build_runtime_client(*args: Any, **kwargs: Any) -> Any:
@@ -84,6 +92,8 @@ class ProviderAdkModel(BaseLlm):
     gemini_byok_transport: str = "developer_api"
     vertex_project: str | None = None
     vertex_location: str | None = None
+    connect_timeout_seconds: float | None = None
+    stream_idle_timeout_seconds: float | None = None
 
     @staticmethod
     def _parts(*, text: str = "", function_calls: Any = ()) -> list[types.Part]:
@@ -235,20 +245,69 @@ class ProviderAdkModel(BaseLlm):
     async def _generate_owned(
         self, client: Any, llm_request: LlmRequest, stream: bool
     ) -> AsyncGenerator[LlmResponse, None]:
+        idle_timeout = factory.resolved_stream_idle_timeout_seconds(
+            self.stream_idle_timeout_seconds
+        )
         if stream:
             for attempt in range(2):
                 aggregator = StreamingResponseAggregator()
-                chunks = await client.aio.models.generate_content_stream(
-                    model=self.model,
-                    contents=llm_request.contents,
-                    config=self._request_config(llm_request.config),
-                )
                 trailing_usage = None
                 trailing_model_version = None
                 saw_content = False
                 safety_blocked = False
+                try:
+                    chunks = await asyncio.wait_for(
+                        client.aio.models.generate_content_stream(
+                            model=self.model,
+                            contents=llm_request.contents,
+                            config=self._request_config(llm_request.config),
+                        ),
+                        timeout=idle_timeout,
+                    )
+                except TimeoutError as exc:
+                    logger.warning(
+                        "provider_adk_model.stream_open_timeout provider=%s model=%s "
+                        "attempt=%d timeout_s=%.2f",
+                        self.provider,
+                        self.model,
+                        attempt + 1,
+                        idle_timeout,
+                    )
+                    if attempt == 0:
+                        continue
+                    raise StreamIdleTimeoutError(
+                        f"Model stream failed to open within {idle_timeout:.1f}s"
+                    ) from exc
+
+                stalled_before_content = False
                 async with aclosing(chunks):
-                    async for chunk in chunks:
+                    chunk_iter = chunks.__aiter__()
+                    while True:
+                        try:
+                            # Reset watchdog on every received chunk/heartbeat so healthy
+                            # long-running multi-step turns never hit a whole-turn cap.
+                            chunk = await asyncio.wait_for(
+                                chunk_iter.__anext__(),
+                                timeout=idle_timeout,
+                            )
+                        except StopAsyncIteration:
+                            break
+                        except TimeoutError as exc:
+                            logger.warning(
+                                "provider_adk_model.stream_idle_timeout provider=%s model=%s "
+                                "attempt=%d saw_content=%s timeout_s=%.2f",
+                                self.provider,
+                                self.model,
+                                attempt + 1,
+                                saw_content,
+                                idle_timeout,
+                            )
+                            if not saw_content and attempt == 0:
+                                stalled_before_content = True
+                                break
+                            raise StreamIdleTimeoutError(
+                                f"Model stream stalled with zero chunks for {idle_timeout:.1f}s"
+                            ) from exc
                         # Terminal metadata can arrive after the last text or tool delta.
                         trailing_usage = self._usage_metadata(chunk) or trailing_usage
                         trailing_model_version = (
@@ -262,6 +321,8 @@ class ProviderAdkModel(BaseLlm):
                         saw_content = True
                         async for llm_response in aggregator.process_response(response):
                             yield llm_response
+                if stalled_before_content:
+                    continue
                 final = aggregator.close()
                 empty_final = final is None or (
                     final.content is None and not getattr(final, "function_calls", None)
@@ -277,11 +338,22 @@ class ProviderAdkModel(BaseLlm):
                 return
 
         for attempt in range(2):
-            response = await client.aio.models.generate_content(
-                model=self.model,
-                contents=llm_request.contents,
-                config=self._request_config(llm_request.config),
-            )
+            try:
+                response = await client.aio.models.generate_content(
+                    model=self.model,
+                    contents=llm_request.contents,
+                    config=self._request_config(llm_request.config),
+                )
+            except TimeoutError as exc:
+                logger.warning(
+                    "provider_adk_model.generate_timeout provider=%s model=%s attempt=%d",
+                    self.provider,
+                    self.model,
+                    attempt + 1,
+                )
+                if attempt == 0:
+                    continue
+                raise StreamIdleTimeoutError("Model request timed out without response") from exc
             content = self._content(
                 text=getattr(response, "text", "") or "",
                 function_calls=getattr(response, "function_calls", ()) or (),

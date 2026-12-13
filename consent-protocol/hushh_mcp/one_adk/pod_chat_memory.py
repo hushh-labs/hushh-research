@@ -13,6 +13,21 @@ logger = logging.getLogger(__name__)
 _memory_replay: tuple[Any, Any] | None = None
 _WIKI_HYGIENE_MIN_INTERVAL_SECONDS = 300.0
 _LAST_WIKI_HYGIENE_AT: dict[str, float] = {}
+_CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS = 45.0
+_BACKGROUND_REVIEW_TASKS: set[asyncio.Task[Any]] = set()
+_ACTIVE_OWNER_REVIEW_TASKS: dict[str, asyncio.Task[Any]] = {}
+
+
+async def cancel_pending_catch_up_reviews() -> int:
+    """Cancel and drain any in-flight background memory catch-up tasks cleanly."""
+    pending = [task for task in tuple(_BACKGROUND_REVIEW_TASKS) if not task.done()]
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+    _BACKGROUND_REVIEW_TASKS.clear()
+    _ACTIVE_OWNER_REVIEW_TASKS.clear()
+    return len(pending)
 
 
 class PodChatMemory(BaseMemoryService):
@@ -20,6 +35,95 @@ class PodChatMemory(BaseMemoryService):
         self.context, self.service = context, service
         self.wiki_library = wiki_library
         self._prior_event_ids: set[str] = set()
+        self._catch_up_task: asyncio.Task[Any] | None = None
+
+    def _schedule_catch_up_memory_review(
+        self,
+        *,
+        model: Any,
+        provider: str,
+        model_id: str,
+    ) -> asyncio.Task[Any] | None:
+        """Schedule bounded fire-and-forget memory catch-up off the pre-turn critical path."""
+        if self.service is None:
+            return None
+        pending = getattr(self.service, "unreviewed_count", None)
+        if callable(pending):
+            try:
+                if int(pending()) <= 0:
+                    return None
+            except Exception:  # noqa: BLE001 - fall through safely
+                pass
+
+        owner_key = str(getattr(self.context, "hushh_id", "") or getattr(self.context, "owner", ""))
+        existing = _ACTIVE_OWNER_REVIEW_TASKS.get(owner_key)
+        if existing is not None and not existing.done():
+            self._catch_up_task = existing
+            return existing
+
+        from api.routes.one.pod_memory import review_policy_for_session
+        from hushh_mcp.one_adk.text_runtime import _catch_up_memory_review
+
+        review_policy = review_policy_for_session(getattr(self.context, "claims", None))
+
+        async def _run_catch_up() -> None:
+            try:
+                await self.context.require_access()
+                await asyncio.wait_for(
+                    _catch_up_memory_review(
+                        memory_service=self.service,
+                        model=model,
+                        runtime_provider=provider,
+                        runtime_model=model_id,
+                        session_owner_id=self.context.hushh_id,
+                        review_policy=review_policy,
+                    ),
+                    timeout=_CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS,
+                )
+            except asyncio.CancelledError:
+                raise
+            except TimeoutError:
+                logger.warning(
+                    "pod_chat.catch_up_review_timeout owner=%s timeout_s=%.1f",
+                    owner_key,
+                    _CATCH_UP_REVIEW_TASK_TIMEOUT_SECONDS,
+                )
+            except Exception as exc:  # noqa: BLE001 - background review must never disrupt turns
+                logger.warning(
+                    "pod_chat.catch_up_review_failed owner=%s kind=%s",
+                    owner_key,
+                    type(exc).__name__,
+                )
+
+        task = asyncio.create_task(_run_catch_up(), name=f"pod_catch_up_review:{owner_key}")
+        _BACKGROUND_REVIEW_TASKS.add(task)
+        _ACTIVE_OWNER_REVIEW_TASKS[owner_key] = task
+        self._catch_up_task = task
+
+        def _cleanup(done_task: asyncio.Task[Any]) -> None:
+            _BACKGROUND_REVIEW_TASKS.discard(done_task)
+            if _ACTIVE_OWNER_REVIEW_TASKS.get(owner_key) is done_task:
+                _ACTIVE_OWNER_REVIEW_TASKS.pop(owner_key, None)
+            if done_task.cancelled():
+                return
+            exc = done_task.exception()
+            if exc is not None:
+                logger.warning(
+                    "pod_chat.catch_up_review_unhandled owner=%s kind=%s",
+                    owner_key,
+                    type(exc).__name__,
+                )
+
+        task.add_done_callback(_cleanup)
+        return task
+
+    async def cancel_catch_up(self) -> None:
+        """Cancel this instance's background memory catch-up task if still running."""
+        task = self._catch_up_task
+        if task is None or task.done():
+            return
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
 
     async def search_memory(self, *, app_name: str, user_id: str, query: str):
         if user_id != self.context.owner:
@@ -83,13 +187,12 @@ class PodChatMemory(BaseMemoryService):
         await self._add_session_to_memory_with_status(session)
 
     async def prepare(self, input, *, model: Any, provider: str, model_id: str) -> None:
-        from api.routes.one.pod_memory import review_policy_for_session
         from hushh_mcp.one_adk.agent_tree import (
             ONE_APP_NAME,
             STATE_MEMORY_AVAILABLE,
             STATE_MEMORY_DIGEST,
         )
-        from hushh_mcp.one_adk.text_runtime import _catch_up_memory_review, _memory_digest
+        from hushh_mcp.one_adk.text_runtime import _memory_digest
         from hushh_mcp.one_adk.wiki_recall_tools import (
             STATE_WIKI_HOT_DIGEST,
             build_wiki_hot_digest_context,
@@ -104,15 +207,13 @@ class PodChatMemory(BaseMemoryService):
         )
         self._prior_event_ids = {event.id for event in previous.events} if previous else set()
         if self.service is not None:
-            await _catch_up_memory_review(
-                memory_service=self.service,
+            # Schedule catch-up review asynchronously off the pre-turn critical path so
+            # first-token latency is never blocked waiting on background memory review.
+            self._schedule_catch_up_memory_review(
                 model=model,
-                runtime_provider=provider,
-                runtime_model=model_id,
-                session_owner_id=self.context.hushh_id,
-                review_policy=review_policy_for_session(self.context.claims),
+                provider=provider,
+                model_id=model_id,
             )
-            await self.context.require_access()
 
         wiki_hot = await read_fenced_pod_wiki_hot_digest()
         if not wiki_hot and self.wiki_library is not None:

@@ -81,7 +81,14 @@ async def calendar_shared_free_slots(
         public.update(coverage_complete=True, **options)
         slots = options["openings"]
         if not slots:
-            return public
+            rollover = tools._opening_rollover_context(
+                query_start=result["time_min"],
+                openings=[],
+                time_zone=result["time_zone"],
+                duration_minutes=duration_minutes,
+                blocking_events=[],
+            )
+            return {**public, **rollover}
         offer = CalendarSharedOpeningOffer.model_validate(
             {
                 "owner_id": user_id,
@@ -98,12 +105,21 @@ async def calendar_shared_free_slots(
             }
         )
         tool_context.state[STATE_OPENING_OFFER] = offer.model_dump(mode="json")
+        formatted_openings = [
+            dict(ordinal=index, **slot.model_dump()) for index, slot in enumerate(offer.slots, 1)
+        ]
+        rollover = tools._opening_rollover_context(
+            query_start=result["time_min"],
+            openings=formatted_openings,
+            time_zone=result["time_zone"],
+            duration_minutes=duration_minutes,
+            blocking_events=[],
+        )
         return {
             **public,
-            "openings": [
-                dict(ordinal=index, **slot.model_dump())
-                for index, slot in enumerate(offer.slots, 1)
-            ],
+            "openings": formatted_openings,
+            "duration_label": tools._format_duration_label(duration_minutes),
+            **rollover,
             "bounded": options["suggestions_limited"],
         }
 
@@ -130,17 +146,26 @@ def _shared_offer(tool_context: ToolContext, user_id: str) -> CalendarSharedOpen
 
 
 async def _verify_shared_source(offer: CalendarSharedOpeningOffer, user_id: str) -> None:
+    from hushh_mcp.agents.calendar import tools
     from hushh_mcp.one_adk.pod_connector_tools import calendar_reads_via_door
-    from hushh_mcp.services.pod_google_connections import calendar_runs_locally
+    from hushh_mcp.services.pod_google_connections import (
+        PodGoogleConnections,
+        calendar_runs_locally,
+    )
 
-    if calendar_reads_via_door() or calendar_runs_locally():
+    pod_multi = tools._pod_local_multi_account_enabled()
+    if calendar_reads_via_door() or (calendar_runs_locally() and not pod_multi):
         raise GoogleConnectionError(
             "Cross-account Calendar is unavailable in this runtime", status_code=422
         )
     from hushh_mcp.services.google_calendar_booking import _verify_board_snapshot
     from hushh_mcp.services.google_connection_service import get_google_connection_service
 
-    owner = get_google_connection_service()
+    owner: Any = (
+        PodGoogleConnections(owner_user_id=user_id)
+        if pod_multi and calendar_runs_locally()
+        else get_google_connection_service()
+    )
     status = await owner.calendar_accounts_status(user_id=user_id)
     accounts = status.get("accounts", [])
     if [(item.get("account_id"), item.get("google_email")) for item in accounts] != [

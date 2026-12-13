@@ -29,7 +29,6 @@ import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/
 import type { AgentChatToolEvent, AgentSource } from "@/lib/services/agent-chat-client";
 import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
-import { resolveProductionTurnGoogleNote } from "@/lib/agent/production-visitor-posture";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { Activity, AccountProfileIcon, ConnectedSystemsAgentIcon, ConsentAgentIcon, FinanceAgentIcon, Globe, LocationAgentIcon, MemoryAgentIcon, WalletAgentIcon } from "@/components/icons";
 
@@ -784,7 +783,6 @@ export function AgentTurnStreamPanel({
       isError={isError}
       collapseSingleLiveStep
       opportunities={opportunities}
-      footerNote={resolveProductionTurnGoogleNote({ isStreaming, streamEvents, sources, experienceItems, responseText, isError })}
       className={className}
     />
   );

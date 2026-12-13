@@ -179,7 +179,8 @@ class TestAgentTreeShape:
             getattr(t, "name", getattr(t, "__name__", type(t).__name__))
             for t in finance_tool.agent.tools
         }
-        assert {"ria", "investor"} <= finance_sub_names
+        assert "ria" not in finance_sub_names
+        assert "investor" in finance_sub_names
         # Finance and Investor read public market information through the
         # ticker-only tools instead of answering prices from memory.
         market_tools = {"get_market_quotes", "get_ticker_news", "get_cached_stock_verdict"}
@@ -327,7 +328,7 @@ class TestAgentTreeShape:
         assert children["google_search"].model is search_model
         assert any(isinstance(tool, GoogleSearchTool) for tool in children["google_search"].tools)
         assert children["finance"].model is turn_model
-        assert children["wallet"].model is turn_model
+        assert "wallet" not in children
         assert all(
             tool.agent.model is turn_model
             for tool in children["finance"].tools

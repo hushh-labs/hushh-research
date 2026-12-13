@@ -5,6 +5,7 @@ import { resolveFinancePortfolio } from "@/lib/kai/brokerage/resolve-portfolio-s
 import { groupHoldingPositions } from "@/lib/kai/holding-positions";
 import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/kai/kai-financial-resource";
 import { sinceBought } from "@/lib/kai/portfolio-performance";
+import { extractHoldingMetrics, summarizePortfolioSnapshot } from "@/lib/kai/portfolio-snapshot-summary";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 export const PORTFOLIO_CONTEXT_TOOL = "read_portfolio_context";
@@ -76,6 +77,14 @@ const currencyCode = (value: unknown) => {
 
 function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSource, portfolio: PortfolioData) {
   const asOf = observationDate(resource, source, portfolio);
+  const statementSnapshot = source.kind === "statement"
+    ? resource.statementSnapshots.find(snapshot => snapshot.id === source.snapshotId)
+    : undefined;
+  const unifiedSummary = summarizePortfolioSnapshot(portfolio, {
+    asOfOverride: asOf,
+    fileName: statementSnapshot?.fileName ?? null,
+    label: statementSnapshot?.label ?? null,
+  });
   const statementCurrency = source.kind === "statement" ? currencyCode(portfolio.account_info?.currency) : null;
   const positions = groupHoldingPositions(portfolio.holdings || [])
     .filter(position => !position.pending_delete)
@@ -90,10 +99,16 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
         currencyCode(entry.currency || entry.iso_currency_code) ?? statementCurrency));
       const valueUnavailable = entries.some(entry =>
         entry.market_value_unavailable || knownNumber(entry.market_value) === null);
+      const metrics = extractHoldingMetrics(position as unknown as Record<string, unknown>);
       return { position, facts: {
         ticker, name: name || "Holding",
         currency: currencies.size === 1 ? currencies.values().next().value ?? null : null,
         market_value: valueUnavailable || currencies.size > 1 ? null : knownNumber(position.market_value),
+        ...(metrics.quantity !== null ? { quantity: metrics.quantity } : {}),
+        ...(metrics.unit_price !== null ? { unit_price: metrics.unit_price } : {}),
+        ...(metrics.cost_basis !== null ? { cost_basis: metrics.cost_basis } : {}),
+        ...(metrics.unrealized_gain !== null ? { unrealized_gain: metrics.unrealized_gain } : {}),
+        ...(metrics.unrealized_gain_pct !== null ? { unrealized_gain_pct: metrics.unrealized_gain_pct } : {}),
       } };
     })
     .sort(({ facts: a }, { facts: b }) =>
@@ -106,30 +121,41 @@ function portfolioChatView(resource: KaiFinancialResource, source: PortfolioSour
   const currency = currencies.size === 1 ? currencies.values().next().value ?? null : null;
   const model = mapPortfolioToDashboardViewModel(portfolio);
   const gain = sinceBought(model.canonicalModel.positions);
+  const unifiedTotalValue =
+    knownNumber(model.hero.totalValue) && model.hero.totalValue > 0
+      ? model.hero.totalValue
+      : unifiedSummary.total_value;
   const observedValue = positions.some(({ facts }) => facts.market_value !== null) ||
-    knownNumber(portfolio.account_summary?.ending_value) !== null || model.hero.totalValue > 0;
+    knownNumber(portfolio.account_summary?.ending_value) !== null || unifiedTotalValue > 0;
   // Match the chart's saved allocation rows, including an authored allocation
   // mix supplied with the statement, and its portfolio-value denominator.
   const allocation = currency && (!statementCurrency || statementCurrency === currency) &&
       model.quality.allocationReady &&
-      model.allocation.length <= 6 && model.hero.totalValue > 0
+      model.allocation.length <= 6 && unifiedTotalValue > 0
     ? model.allocation.filter(row => Number.isFinite(row.value) && row.value > 0)
-      .map(row => ({ ...row, percent: row.value / model.hero.totalValue * 100 }))
+      .map(row => ({ ...row, percent: row.value / unifiedTotalValue * 100 }))
     : null;
   const { invested, cash } = overviewFacts(model, portfolio);
   return {
     as_of: asOf,
     date_kind: asOf ? (source.kind === "plaid" ? "last_synced" : "statement_end") : "unknown",
+    stale_days: unifiedSummary.stale_days,
+    is_stale: unifiedSummary.is_stale,
+    is_synthetic_test: unifiedSummary.is_synthetic_test,
     currency,
     singleCurrency: currency !== null,
     positions,
     allocation,
     gain: currency ? gain : null,
     invested: currency ? invested : null,
-    cash: currency ? cash : null,
+    cash: currency ? (cash ?? (unifiedSummary.cash_value > 0 ? unifiedSummary.cash_value : null)) : null,
+    receivables: currency && unifiedSummary.receivables_value > 0 ? unifiedSummary.receivables_value : null,
     history: model.history,
     performance: {
-      value: currency && observedValue ? knownNumber(model.hero.totalValue) : null,
+      value: currency && observedValue ? knownNumber(unifiedTotalValue) : null,
+      holdings_market_value: currency ? knownNumber(unifiedSummary.holdings_market_value) : null,
+      cash_value: currency ? knownNumber(unifiedSummary.cash_value) : null,
+      receivables_value: currency ? knownNumber(unifiedSummary.receivables_value) : null,
       unrealized_gain: currency ? knownNumber(gain?.gain) : null,
       unrealized_percent: currency ? knownNumber(gain?.pct) : null,
       covered: currency ? gain?.covered ?? 0 : 0,
@@ -146,10 +172,10 @@ export function activePortfolioChatView(resource: KaiFinancialResource) {
 }
 
 function portfolioFacts(resource: KaiFinancialResource, source: PortfolioSource, portfolio: PortfolioData) {
-  const { as_of, date_kind, currency, positions, allocation, performance } =
+  const { as_of, date_kind, stale_days, is_stale, is_synthetic_test, currency, positions, allocation, performance } =
     portfolioChatView(resource, source, portfolio);
   return {
-    as_of, date_kind, currency,
+    as_of, date_kind, stale_days, is_stale, is_synthetic_test, currency,
     positions: positions.map(({ facts }) => facts),
     allocation: allocation?.map(({ name, percent, value }) => ({ bucket: name, percent, value })) ?? null,
     performance,
