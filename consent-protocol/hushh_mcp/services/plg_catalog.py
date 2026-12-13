@@ -74,6 +74,16 @@ STATIC_MEASURED_RUNTIME_TOOLS: dict[str, tuple[str, ...]] = {
         "assess_identity",
         "record_findings",
     ),
+    "agent_connections": (
+        "list_my_connections",
+        "list_pending_requests",
+        "find_people",
+        "propose_send_request",
+        "propose_accept_request",
+        "propose_reject_request",
+        "propose_remove_connection",
+        "request_person_choice",
+    ),
 }
 
 
@@ -137,6 +147,13 @@ def activity_catalog(environment: str = "production") -> dict:
                 # Root LlmAgent executes under name="one" (one_adk/agent_tree.py)
                 # while the authored manifest declares id="agent_one" / name="Agent One".
                 names.add("one")
+            elif node_id == "agent_nav":
+                # Nav LlmAgent executes under name="nav" (agents/nav/agent.py).
+                names.add("nav")
+            elif node_id == "agent_connections":
+                # Connections LlmAgent executes under name="connections"
+                # (agents/connections/agent.py).
+                names.add("connections")
             for name in names - {""}:
                 if name in aliases and aliases[name]["agentId"] != agent_id:
                     raise ValueError("Ambiguous product agent measurement identity")

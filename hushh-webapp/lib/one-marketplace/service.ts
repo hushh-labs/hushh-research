@@ -177,12 +177,13 @@ export class OneMarketplaceService {
     if (await ownerContentIsPrivate()) {
       return privateAgentSpecialistTurn({ focus: "information", ...params });
     }
+    const chatKeyHeaders = await oneChatKeyHeaders(params.vaultKey);
     return observeSpecialistChatTurn("chat:agent_personal_information", async () =>
       apiJson<InformationChatResponse>("/api/one/information/chat", {
         method: "POST",
         headers: {
           ...jsonAuthHeaders(params.vaultOwnerToken),
-          ...(await oneChatKeyHeaders(params.vaultKey)),
+          ...chatKeyHeaders,
         },
         body: JSON.stringify({
           message: params.message,

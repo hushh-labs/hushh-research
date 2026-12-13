@@ -6,6 +6,7 @@ import {
   type ProductActivityScope,
 } from "./product-activity-scope";
 import { ApiService } from "@/lib/services/api-service";
+import { chatKeyRefusalCode } from "@/lib/vault/one-chat-key";
 import { touchSubagentFromAction } from "./subagent-email-touch-client";
 
 type Phase = "started" | "returned" | "failed" | "cancelled" | "blocked";
@@ -128,6 +129,27 @@ export function captureScopedProductAttempt(actionId: string, operationId?: stri
   return captureProductAttempt(actionId, scope.owner.userId, operationId);
 }
 
+function isUncertainTransportError(error: unknown): boolean {
+  return (
+    error instanceof TypeError ||
+    ((error instanceof Error || error instanceof DOMException) &&
+      ["AbortError", "TimeoutError"].includes(error.name))
+  );
+}
+
+function isBlockedSpecialistTurnError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === "ChatKeyUnavailableError" || error.name === "ChatKeyRefusalError") {
+    return true;
+  }
+  const status = (error as { status?: unknown }).status;
+  if (typeof status === "number" && (status === 401 || status === 403 || status === 423)) {
+    return true;
+  }
+  const payload = (error as { payload?: unknown }).payload;
+  return chatKeyRefusalCode(payload) !== null || chatKeyRefusalCode(error.message) !== null;
+}
+
 /** Wrap a direct shared-custody specialist chat turn with paired started/terminal observations. */
 export async function observeSpecialistChatTurn<T>(
   actionId:
@@ -145,9 +167,9 @@ export async function observeSpecialistChatTurn<T>(
     return result;
   } catch (error: unknown) {
     // Losing the transport or deadline is not an authoritative action outcome.
-    const uncertain = (error instanceof Error || error instanceof DOMException) &&
-      ["AbortError", "TimeoutError"].includes(error.name);
-    if (!uncertain) attempt.settled("failed");
+    if (!isUncertainTransportError(error)) {
+      attempt.settled(isBlockedSpecialistTurnError(error) ? "blocked" : "failed");
+    }
     throw error;
   }
 }

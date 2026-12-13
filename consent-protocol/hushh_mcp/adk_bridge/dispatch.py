@@ -35,18 +35,26 @@ _REGISTRY: dict[str, _Registration] = {}
 _RUNTIME: ContextVar[SpecialistRuntime | None] = ContextVar("specialist_runtime", default=None)
 
 # Specialists whose A2A handlers execute domain services directly without running
-# run_specialist_adk_turn / ProductActivityPlugin. agent_nav and
-# agent_connected_systems already emit execution_observed through ADK plugins.
+# run_specialist_adk_turn / ProductActivityPlugin for the root agent_id.
+# ADK specialists (agent_nav, agent_connected_systems, agent_location,
+# agent_personal_information, agent_connections) emit execution_observed through
+# ProductActivityPlugin; agent_kai attaches product_activity_plugins in official_a2a.
 _BRIDGE_OBSERVED_SPECIALISTS = frozenset(
     {
         "agent_email",
-        "agent_location",
         "agent_documents",
-        "agent_personal_information",
-        "agent_kai",
-        "agent_connections",
     }
 )
+
+
+def _has_verified_owner_authority(task: A2ATask) -> bool:
+    """Verify first-party owner authority before emitting telemetry on unbound dispatch."""
+    if not task.user_id or not task.consent_token:
+        return False
+    from hushh_mcp.consent.token import validate_token
+
+    valid, _, token = validate_token(task.consent_token)
+    return bool(valid and token is not None and token.user_id == task.user_id)
 
 
 def specialist_runtime_bound() -> bool:
@@ -104,10 +112,15 @@ async def dispatch(agent_id: str, task: A2ATask) -> SpecialistTurnResult:
     except KeyError as exc:
         raise KeyError(f"No A2A specialist registered for {agent_id!r}") from exc
     if runtime is None:
-        if agent_id in _BRIDGE_OBSERVED_SPECIALISTS:
+        if agent_id in _BRIDGE_OBSERVED_SPECIALISTS and _has_verified_owner_authority(task):
+            from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
             from hushh_mcp.services.product_activity import observe_execution_span
 
-            async with observe_execution_span(task.user_id, f"agent:{agent_id}"):
+            async with observe_execution_span(
+                task.user_id,
+                f"agent:{agent_id}",
+                blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
+            ):
                 return await registered.handler(task)
         return await registered.handler(task)
     if registered.service_handler is None:
@@ -116,9 +129,14 @@ async def dispatch(agent_id: str, task: A2ATask) -> SpecialistTurnResult:
     if service is None:
         raise RuntimeError("specialist runtime dependencies unavailable")
     if agent_id in _BRIDGE_OBSERVED_SPECIALISTS:
+        from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
         from hushh_mcp.services.product_activity import observe_execution_span
 
-        async with observe_execution_span(task.user_id, f"agent:{agent_id}"):
+        async with observe_execution_span(
+            task.user_id,
+            f"agent:{agent_id}",
+            blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
+        ):
             result = await registered.service_handler(task, service)
             await runtime.require_access()
             return result

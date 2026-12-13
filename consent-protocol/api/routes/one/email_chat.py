@@ -41,12 +41,22 @@ async def email_chat(
     if not request.message:
         raise HTTPException(status_code=422, detail="message is required")
     try:
+        service = _service()
+        if getattr(service, "_use_adk", False):
+            # ADK-backed email turns already emit execution_observed via ProductActivityPlugin.
+            result: dict[str, Any] = await service.handle_turn(
+                user_id=token_data["user_id"],
+                message=request.message,
+                consent_token=token_data.get("token", ""),
+                conversation_id=request.conversation_id,
+            )
+            return result
         async with observe_execution_span(
             token_data["user_id"],
             "agent:agent_email",
             blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
         ):
-            result: dict[str, Any] = await _service().handle_turn(
+            result = await service.handle_turn(
                 user_id=token_data["user_id"],
                 message=request.message,
                 consent_token=token_data.get("token", ""),

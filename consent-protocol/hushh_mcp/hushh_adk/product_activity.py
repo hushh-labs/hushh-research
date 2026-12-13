@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 import time
 from types import SimpleNamespace
 
@@ -13,7 +12,7 @@ from hushh_mcp.hushh_adk.context import HushhContext
 from hushh_mcp.services import product_activity as sink
 from hushh_mcp.services.plg_catalog import action_descriptor, runtime_descriptor
 
-_capacity = threading.BoundedSemaphore(4)
+_capacity = sink.OBSERVE_CAPACITY
 
 
 def _owner(context) -> str | None:

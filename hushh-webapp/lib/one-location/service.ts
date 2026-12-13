@@ -1366,10 +1366,11 @@ export class OneLocationService {
   }): Promise<LocationChatResponse> {
     // A private agent answers its own owner; the question never reaches the hub.
     if (await ownerContentIsPrivate()) return privateAgentSpecialistTurn({ focus: "location", ...params });
+    const chatKeyHeaders = await oneChatKeyHeaders(params.vaultKey);
     return observeSpecialistChatTurn("chat:agent_location", async () =>
       apiJson<LocationChatResponse>("/api/one/location/chat", {
         method: "POST",
-        headers: { ...jsonAuthHeaders(params.vaultOwnerToken), ...(await oneChatKeyHeaders(params.vaultKey)) },
+        headers: { ...jsonAuthHeaders(params.vaultOwnerToken), ...chatKeyHeaders },
         body: JSON.stringify({
           message: params.message ?? null,
           conversationId: params.conversationId ?? null,

@@ -64,27 +64,42 @@ async def location_chat(
             status_code=422, detail="message, actionResult, or selectionResult is required"
         )
     try:
-        async with observe_execution_span(
-            token_data["user_id"],
-            "agent:agent_location",
-            blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
-        ):
-            result: dict[str, Any] = await _service().handle_turn(
-                user_id=token_data["user_id"],
-                message=request.message,
-                consent_token=token_data.get("token", ""),
-                conversation_id=request.conversation_id,
-                action_result=(
-                    request.action_result.model_dump(by_alias=True, exclude_none=True)
-                    if request.action_result is not None
-                    else None
-                ),
-                selection_result=(
-                    request.selection_result.model_dump(by_alias=True, exclude_none=True)
-                    if request.selection_result is not None
-                    else None
-                ),
-            )
+        action_result = (
+            request.action_result.model_dump(by_alias=True, exclude_none=True)
+            if request.action_result is not None
+            else None
+        )
+        selection_result = (
+            request.selection_result.model_dump(by_alias=True, exclude_none=True)
+            if request.selection_result is not None
+            else None
+        )
+        # Normal conversational turns run through run_specialist_adk_turn, where
+        # ProductActivityPlugin already records execution_observed. Only the
+        # deterministic client action/selection confirmation branches bypass ADK.
+        if action_result is not None or selection_result is not None:
+            async with observe_execution_span(
+                token_data["user_id"],
+                "agent:agent_location",
+                blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
+            ):
+                result: dict[str, Any] = await _service().handle_turn(
+                    user_id=token_data["user_id"],
+                    message=request.message,
+                    consent_token=token_data.get("token", ""),
+                    conversation_id=request.conversation_id,
+                    action_result=action_result,
+                    selection_result=selection_result,
+                )
+            return result
+        result = await _service().handle_turn(
+            user_id=token_data["user_id"],
+            message=request.message,
+            consent_token=token_data.get("token", ""),
+            conversation_id=request.conversation_id,
+            action_result=None,
+            selection_result=None,
+        )
         return result
     except CHAT_KEY_ERRORS:
         # Refuse with the recoverable chat-key message (app handler), not a 500.

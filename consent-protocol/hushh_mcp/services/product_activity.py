@@ -6,9 +6,10 @@ import asyncio
 import hashlib
 import os
 import threading
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
@@ -18,7 +19,33 @@ from hushh_mcp.services.plg_catalog import action_descriptor, activity_catalog
 
 PHASES = frozenset({"started", "returned", "failed", "cancelled", "blocked"})
 DAILY_LIMIT = 500
-_SPAN_CAPACITY = threading.BoundedSemaphore(4)
+OBSERVE_CAPACITY = threading.BoundedSemaphore(4)
+_PENDING_SPAN_TASKS: set[asyncio.Task[None]] = set()
+_MAX_PENDING_SPAN_TASKS = 64
+
+
+def _schedule_span_task(coro: Coroutine[Any, Any, None]) -> None:
+    """Schedule a bounded, strongly-referenced background telemetry task."""
+    if len(_PENDING_SPAN_TASKS) >= _MAX_PENDING_SPAN_TASKS:
+        coro.close()
+        return
+    try:
+        task = asyncio.create_task(coro)
+    except RuntimeError:
+        coro.close()
+        return
+    _PENDING_SPAN_TASKS.add(task)
+    task.add_done_callback(_PENDING_SPAN_TASKS.discard)
+
+
+async def flush_span_tasks(*, timeout: float = 0.5) -> None:
+    """Drain bounded background span observation tasks without raising."""
+    if not _PENDING_SPAN_TASKS:
+        return
+    try:
+        await asyncio.wait(tuple(_PENDING_SPAN_TASKS), timeout=timeout)
+    except Exception:  # noqa: BLE001 - telemetry drain never affects callers
+        return
 
 
 def registered_uat_enabled() -> bool:
@@ -271,30 +298,30 @@ async def observe_execution_span(
 ) -> AsyncIterator[None]:
     """Best-effort bounded execution_observed span for non-ADK specialist turns.
 
-    Preserves the exact admission, epoch pinning, capacity, and timeout bounds
-    of ProductActivityPlugin. Never alters specialist behavior or propagates
-    telemetry exceptions.
+    Preserves the exact admission, epoch pinning, shared capacity, and non-blocking
+    background dispatch semantics of ProductActivityPlugin. Never alters specialist
+    behavior or propagates telemetry exceptions.
     """
     generation: str | None = None
     op_id: str | None = None
 
     def _admit() -> dict | None:
-        if not _SPAN_CAPACITY.acquire(blocking=False):
+        if not OBSERVE_CAPACITY.acquire(blocking=False):
             return None
         try:
             return admission(user_id)
         finally:
-            _SPAN_CAPACITY.release()
+            OBSERVE_CAPACITY.release()
 
     def _write(phase: str) -> None:
         if not generation or not op_id:
             return
-        if not _SPAN_CAPACITY.acquire(blocking=False):
+        if not OBSERVE_CAPACITY.acquire(blocking=False):
             return
         try:
             observe(user_id, generation, action_id, phase, "execution_observed", op_id)
         finally:
-            _SPAN_CAPACITY.release()
+            OBSERVE_CAPACITY.release()
 
     async def _emit(phase: str) -> None:
         if not generation or not op_id:
@@ -303,6 +330,27 @@ async def observe_execution_span(
             await asyncio.wait_for(asyncio.to_thread(_write, phase), timeout=0.3)
         except Exception:  # noqa: BLE001 - best-effort telemetry never alters execution
             return
+
+    def _dispatch_phase(phase: str) -> None:
+        if not generation or not op_id:
+            return
+        _schedule_span_task(_emit(phase))
+
+    def _dispatch_subagent_touch() -> None:
+        if len(os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) < 32:
+            return
+
+        async def _touch() -> None:
+            try:
+                from hushh_mcp.services.subagent_discovery_email_service import (
+                    record_subagent_touch,
+                )
+
+                await record_subagent_touch(user_id, action_id)
+            except Exception:  # noqa: BLE001 - discovery touch never affects callers
+                return
+
+        _schedule_span_task(_touch())
 
     try:
         if enabled_for(user_id):
@@ -316,13 +364,7 @@ async def observe_execution_span(
                         if operation_id and 1 <= len(operation_id) <= 256
                         else str(uuid4())
                     )
-                    await _emit("started")
-                    if len(os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) >= 32:
-                        from hushh_mcp.services.subagent_discovery_email_service import (
-                            record_subagent_touch,
-                        )
-
-                        asyncio.create_task(record_subagent_touch(user_id, action_id))
+                    _dispatch_phase("started")
     except Exception:  # noqa: BLE001 - telemetry setup never blocks execution
         generation = None
         op_id = None
@@ -330,17 +372,15 @@ async def observe_execution_span(
     try:
         yield
     except asyncio.CancelledError:
-        if generation and op_id:
-            try:
-                asyncio.create_task(_emit("cancelled"))
-            except Exception:  # noqa: BLE001
-                pass
+        _dispatch_phase("cancelled")
         raise
     except blocked_exceptions:
-        await _emit("blocked")
+        _dispatch_phase("blocked")
         raise
     except Exception:
-        await _emit("failed")
+        _dispatch_phase("failed")
         raise
     else:
-        await _emit("returned")
+        _dispatch_phase("returned")
+        if generation and op_id:
+            _dispatch_subagent_touch()

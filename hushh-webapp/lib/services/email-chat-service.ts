@@ -39,12 +39,13 @@ export class EmailChatService {
     if (await ownerUsesPrivateConnectorCustody()) {
       return privateAgentSpecialistTurn({ focus: "email", ...params });
     }
+    const chatKeyHeaders = await oneChatKeyHeaders(params.vaultKey);
     return observeSpecialistChatTurn("chat:agent_email", async () =>
       apiJson<EmailChatResponse>("/api/one/email/chat", {
         method: "POST",
         headers: {
           ...jsonAuthHeaders(params.vaultOwnerToken),
-          ...(await oneChatKeyHeaders(params.vaultKey)),
+          ...chatKeyHeaders,
         },
         body: JSON.stringify({
           message: params.message,
