@@ -933,6 +933,50 @@ def test_concurrent_uuid_replay_commits_one_message_feed_and_push(projection_db,
         )
 
 
+def test_send_replay_returns_current_reactions_without_repeating_delivery(
+    projection_db, monkeypatch
+):
+    _seed_people(projection_db)
+    events, pushes = [], []
+    service = _message_service(projection_db, monkeypatch, events, pushes)
+    message_id = str(uuid.uuid4())
+    sent = service.send_message(
+        "alice", recipient_user_id="bob", content="React before retry", client_message_id=message_id
+    )
+    conversation = sent["conversation"]["id"]
+    service.react_to_message("bob", conversation, message_id, emoji="👍")
+    service.react_to_message("alice", conversation, message_id, emoji="👍")
+    service.react_to_message("bob", conversation, message_id, emoji="❤️")
+    events.clear()
+    pushes.clear()
+
+    def replay():
+        result = service.send_message(
+            "alice",
+            recipient_user_id="bob",
+            content="React before retry",
+            client_message_id=message_id,
+        )
+        assert result["message"]["id"] == sent["message"]["id"]
+        assert result["message"]["content"] == sent["message"]["content"]
+        assert events == pushes == []
+        return {reaction["emoji"]: reaction for reaction in result["message"]["reactions"]}
+
+    reactions = replay()
+    assert reactions == {
+        "👍": {"emoji": "👍", "count": 2, "reactedByViewer": True},
+        "❤️": {"emoji": "❤️", "count": 1, "reactedByViewer": False},
+    }
+    service.remove_reaction("bob", conversation, message_id, emoji="👍")
+    service.remove_reaction("alice", conversation, message_id, emoji="👍")
+    service.remove_reaction("bob", conversation, message_id, emoji="❤️")
+    events.clear()
+    assert replay() == {}
+    with projection_db.engine.connect() as connection:
+        for table in ["messages", "feed_events", "direct_message_push_outbox"]:
+            assert connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 1
+
+
 def test_uuid_conflicts_do_not_replace_content_or_cross_recipient_authority(
     projection_db, monkeypatch
 ):
