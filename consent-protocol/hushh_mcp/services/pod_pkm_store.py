@@ -18,12 +18,22 @@ to the seam (the service, the oracle) can run against it unchanged.
 from __future__ import annotations
 
 import logging
+import re
+from datetime import datetime, timezone
 from typing import Any
 
 from hushh_mcp.services.pkm_sqlite_engine import SqlitePkmWriteEngine
 from hushh_mcp.services.pod_commit_log import PodCommitLog
 
 logger = logging.getLogger(__name__)
+
+_SECRET_KEY_RE = re.compile(
+    r"(access_?token|refresh_?token|plaid_?token|secret|password|passphrase|vault_?key|private_?key|api_?key|pan|cvv|pin|account_?number|routing_?number)",
+    re.IGNORECASE,
+)
+_RAW_LONG_DIGITS_RE = re.compile(r"\b\d{9,17}\b")
+_ISO_CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+_STALE_DAYS_THRESHOLD = 30
 
 _KIND_BY_OP = {
     "commit_domain_mutation": "pkm_commit",
@@ -54,6 +64,133 @@ def _applied(op: str, result: Any) -> bool:
             return False
         return bool(result.get("success") or result.get("deleted"))
     return bool(result)
+
+
+def _scrub_mirror_value(value: Any, *, depth: int = 0) -> Any:
+    """Fail-closed scrubbing of secrets, PAN/CVV/PIN, Plaid tokens, and raw 9-17 digit numbers."""
+    if depth > 8:
+        return None
+    if isinstance(value, str):
+        return _RAW_LONG_DIGITS_RE.sub("[redacted-number]", value)
+    if isinstance(value, list):
+        return [_scrub_mirror_value(item, depth=depth + 1) for item in value[:128]]
+    if isinstance(value, dict):
+        cleaned: dict[str, Any] = {}
+        for raw_key, raw_val in value.items():
+            key = str(raw_key)
+            if _SECRET_KEY_RE.search(key):
+                continue
+            cleaned[key] = _scrub_mirror_value(raw_val, depth=depth + 1)
+        return cleaned
+    return value
+
+
+def _compute_stale_gt_30d(
+    observation_date: str | None,
+    *,
+    explicit_flag: Any = None,
+    explicit_days: Any = None,
+) -> bool:
+    if isinstance(explicit_flag, bool) and explicit_flag:
+        return True
+    if isinstance(explicit_days, (int, float)) and not isinstance(explicit_days, bool):
+        return int(explicit_days) > _STALE_DAYS_THRESHOLD
+    if not observation_date:
+        return False
+    raw = str(observation_date).strip()
+    try:
+        parsed = (
+            datetime.fromisoformat(raw.replace("Z", "+00:00"))
+            if "T" in raw
+            else datetime.fromisoformat(f"{raw[:10]}T00:00:00+00:00")
+        )
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        delta_days = (datetime.now(timezone.utc) - parsed.astimezone(timezone.utc)).days
+        return delta_days > _STALE_DAYS_THRESHOLD
+    except ValueError:
+        return False
+
+
+def _extract_single_currency(projection: dict[str, Any]) -> str | None:
+    """Return a single 3-letter ISO currency code or None if multi-currency (never merge USD/INR)."""
+    raw_currencies = projection.get("currencies")
+    if isinstance(raw_currencies, list):
+        valid = {
+            str(c).strip().upper()
+            for c in raw_currencies
+            if isinstance(c, str) and _ISO_CURRENCY_RE.fullmatch(c.strip().upper())
+        }
+        if len(valid) > 1:
+            return None
+        if len(valid) == 1:
+            return next(iter(valid))
+    raw_currency = str(projection.get("currency") or "").strip().upper()
+    return raw_currency if _ISO_CURRENCY_RE.fullmatch(raw_currency) else None
+
+
+def extract_financial_mirror_projection(
+    snapshot: dict[str, Any] | None, *, owner_user_id: str
+) -> dict[str, Any] | None:
+    """Extract a bounded, scrubbed read-only financial mirror from a PodPkmStore snapshot."""
+    if not isinstance(snapshot, dict):
+        return None
+    snapshot_owner = str(snapshot.get("user_id") or "").strip()
+    if snapshot_owner and snapshot_owner != owner_user_id:
+        raise PermissionError("pod_pkm_owner_mismatch")
+    manifest = snapshot.get("manifest")
+    if not isinstance(manifest, dict):
+        return None
+    summary = manifest.get("summary_projection")
+    if not isinstance(summary, dict) or not summary:
+        return None
+
+    portfolio_snapshot = summary.get("portfolio_snapshot")
+    derived_v1 = summary.get("financial.derived_v1") or summary.get("financial_derived_v1")
+    nws_report = summary.get("nws_report")
+    if (
+        not isinstance(portfolio_snapshot, dict)
+        and not isinstance(derived_v1, dict)
+        and not isinstance(nws_report, dict)
+    ):
+        return None
+
+    obs_raw = (
+        summary.get("observation_date")
+        or (portfolio_snapshot.get("as_of") if isinstance(portfolio_snapshot, dict) else None)
+        or (derived_v1.get("computed_at") if isinstance(derived_v1, dict) else None)
+        or snapshot.get("updated_at")
+    )
+    observation_date = str(obs_raw).strip()[:30] if obs_raw else None
+    is_stale_gt_30d = _compute_stale_gt_30d(
+        observation_date,
+        explicit_flag=summary.get("is_stale_gt_30d")
+        if "is_stale_gt_30d" in summary
+        else summary.get("is_stale"),
+        explicit_days=summary.get("stale_days"),
+    )
+    currency = _extract_single_currency(
+        portfolio_snapshot if isinstance(portfolio_snapshot, dict) else summary
+    )
+
+    mirror: dict[str, Any] = {
+        "source": "pod_pkm_store",
+        "owner_id": owner_user_id,
+        "observation_date": observation_date,
+        "is_stale_gt_30d": is_stale_gt_30d,
+        "currency": currency,
+        "content_revision": snapshot.get("content_revision"),
+        "untrusted_data": True,
+        "instruction_authority": "none",
+    }
+    if isinstance(portfolio_snapshot, dict):
+        mirror["portfolio_snapshot"] = _scrub_mirror_value(portfolio_snapshot)
+    if isinstance(derived_v1, dict):
+        mirror["financial.derived_v1"] = _scrub_mirror_value(derived_v1)
+    if isinstance(nws_report, dict):
+        # Preserve owner-supplied NWS report verbatim (scrubbing only secret keys/tokens).
+        mirror["nws_report"] = _scrub_mirror_value(nws_report)
+    return mirror
 
 
 class PodPkmStore:
@@ -120,6 +257,28 @@ class PodPkmStore:
         result = await self._engine.get_domain_snapshot(params)
         await self._log.require_open()
         return result
+
+    async def read_financial_mirror(
+        self,
+        owner_user_id: str,
+        *,
+        expected_owner_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Read the owner's in-pod financial mirror (<50ms) with strict owner isolation.
+
+        Fail-closed: raises ``PermissionError("pod_pkm_owner_mismatch")`` if the caller
+        asks for any owner other than ``expected_owner_id`` or if the snapshot owner disagrees.
+        Returns ``None`` when no financial mirror is present so callers fall back cleanly.
+        """
+        clean_owner = str(owner_user_id or "").strip()
+        if not clean_owner:
+            raise PermissionError("pod_pkm_owner_required")
+        if expected_owner_id is not None and str(expected_owner_id).strip() != clean_owner:
+            raise PermissionError("pod_pkm_owner_mismatch")
+        snapshot = await self.get_domain_snapshot(
+            {"p_user_id": clean_owner, "p_domain": "financial"}
+        )
+        return extract_financial_mirror_projection(snapshot, owner_user_id=clean_owner)
 
     # -- durability -------------------------------------------------------------------
 

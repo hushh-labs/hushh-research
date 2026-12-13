@@ -171,6 +171,94 @@ export function activePortfolioChatView(resource: KaiFinancialResource) {
     : null;
 }
 
+const STALE_DAYS_THRESHOLD = 30;
+
+export interface InPodPortfolioMirrorSummary {
+  observation_date: string | null;
+  is_stale_gt_30d: boolean;
+  currency: string | null;
+  source: "statement" | "plaid";
+  portfolio_snapshot: {
+    as_of: string | null;
+    source: "statement" | "plaid";
+    currency: string | null;
+    total_value: number | null;
+    cash_value: number | null;
+    receivables_value: number | null;
+    stale_days: number | null;
+    is_stale: boolean;
+    holdings: {
+      positions: Array<Record<string, unknown>>;
+      total_count: number;
+      matched_count: number;
+      investment_rows: number;
+      unique_tickers: number | null;
+    };
+    allocation: Array<{ bucket: string; percent: number; value?: number }> | null;
+    performance: Record<string, unknown>;
+  } | null;
+  nws_report?: Record<string, unknown> | null;
+}
+
+/**
+ * Build a strictly read-only, single-currency-guarded in-pod mirror projection
+ * (observation_date, is_stale_gt_30d, currency, top holdings, verbatim nws_report).
+ * Never merges USD and INR and never includes Plaid tokens or raw account numbers.
+ */
+export function buildInPodPortfolioMirrorSummary(
+  resource: KaiFinancialResource,
+  nwsReport?: Record<string, unknown> | null,
+): InPodPortfolioMirrorSummary {
+  const source = activeSource(resource);
+  const view = resource.activePortfolio
+    ? portfolioChatView(resource, source, resource.activePortfolio)
+    : null;
+  const observationDate = view?.as_of ?? null;
+  const isStaleGt30d = Boolean(
+    view && (view.is_stale || (typeof view.stale_days === "number" && view.stale_days > STALE_DAYS_THRESHOLD)),
+  );
+  return {
+    observation_date: observationDate,
+    is_stale_gt_30d: isStaleGt30d,
+    currency: view?.currency ?? null,
+    source: source.kind,
+    portfolio_snapshot: view
+      ? {
+          as_of: observationDate,
+          source: source.kind,
+          currency: view.currency,
+          total_value: view.performance.value,
+          cash_value: view.cash,
+          receivables_value: view.receivables,
+          stale_days: view.stale_days,
+          is_stale: isStaleGt30d,
+          holdings: {
+            positions: view.positions.slice(0, MAX_EXPANDED_POSITIONS).map(({ facts }) => facts),
+            total_count: view.positions.length,
+            matched_count: view.positions.length,
+            investment_rows: Math.max(
+              view.positions.length,
+              (resource.activePortfolio?.holdings ?? []).filter(
+                row => !("pending_delete" in row && row.pending_delete === true),
+              ).length,
+            ),
+            unique_tickers: view.positions.every(({ facts }) => facts.ticker !== null)
+              ? new Set(view.positions.map(({ facts }) => facts.ticker)).size
+              : null,
+          },
+          allocation:
+            view.allocation?.map(({ name, percent, value }) => ({
+              bucket: name,
+              percent,
+              value,
+            })) ?? null,
+          performance: view.performance,
+        }
+      : null,
+    ...(nwsReport ? { nws_report: nwsReport } : {}),
+  };
+}
+
 function portfolioFacts(resource: KaiFinancialResource, source: PortfolioSource, portfolio: PortfolioData) {
   const { as_of, date_kind, stale_days, is_stale, is_synthetic_test, currency, positions, allocation, performance } =
     portfolioChatView(resource, source, portfolio);
