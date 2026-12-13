@@ -284,14 +284,14 @@ def test_a_hub_process_refuses_puppy_even_when_a_hub_relay_is_configured(monkeyp
     monkeypatch.delenv("HUSSH_POD_MODE", raising=False)
     monkeypatch.setenv("PUPPY_INFERENCE_RELAY_URL", "wss://hub.example/api/one/puppy/relay")
     assert local.select_puppy_transport(device_id="tdv_mac_1") is None
-    with pytest.raises(PuppyRelayUnavailable, match="BYOC pod"):
+    with pytest.raises(PuppyRelayUnavailable, match="private pod"):
         factory.build_runtime_client("puppy", "grant", puppy_device_id="tdv_mac_1")
 
 
 def test_a_byoc_pod_refuses_until_the_device_has_a_direct_link(pod_env, monkeypatch):
     monkeypatch.setenv("PUPPY_INFERENCE_RELAY_URL", "wss://hub.example/api/one/puppy/relay")
     assert local.select_puppy_transport(device_id="tdv_mac_1") is None
-    with pytest.raises(PuppyRelayUnavailable, match="BYOC pod"):
+    with pytest.raises(PuppyRelayUnavailable, match="private pod"):
         factory.build_runtime_client("puppy", "pod-session:sid", puppy_device_id="tdv_mac_1")
 
 

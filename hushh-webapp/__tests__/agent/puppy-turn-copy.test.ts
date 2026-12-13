@@ -83,6 +83,8 @@ describe("Puppy turn copy", () => {
   });
 
   it("places a failed model-list read on its side", () => {
+    expect(puppyCatalogProblem(new Error("PUPPY_OWNER_APPROVAL_REQUIRED"), false)).toBe("approval");
+    expect(puppyCatalogMessage("approval", "your Mac", true)).toMatch(/Trusted devices/);
     expect(puppyCatalogProblem(new Error("anything"), true)).toBe("waking");
     // Once the agent answered, a timeout is the machine still sharing its list.
     expect(puppyCatalogProblem(new Error("anything"), true, true)).toBe("not-shared");
