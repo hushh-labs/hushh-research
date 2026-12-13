@@ -76,7 +76,13 @@ import {
 } from "@/components/one-location/onboarding/one-location-onboarding-flow";
 
 import { LocationTypographyProvider } from "@/components/one-location/redesign/location-typography";
-import { SaveLocationModal } from "@/components/one-location/onboarding/save-location-modal";
+const SaveLocationModal = dynamic(
+  () =>
+    import("@/components/one-location/onboarding/save-location-modal").then(
+      (mod) => mod.SaveLocationModal,
+    ),
+  { ssr: false },
+);
 import type { PickedLocation } from "@/components/one-location/onboarding/location-picker-map";
 import {
   addSavedLocation,
@@ -276,7 +282,13 @@ import {
   requestMoreTimeKey,
   type RequestMoreTimeHours,
 } from "@/components/one-location/redesign/request-more-time";
-import { LocationImmersiveMap } from "@/components/one-location/location-immersive-map";
+const LocationImmersiveMap = dynamic(
+  () =>
+    import("@/components/one-location/location-immersive-map").then(
+      (mod) => mod.LocationImmersiveMap,
+    ),
+  { ssr: false },
+);
 import { buildOneLocationActivityFallback } from "@/lib/one-location/activity";
 import { ONE_LOCATION_SHARE_NOTE_MAX_LENGTH } from "@/lib/one-location/message-limits";
 import {
@@ -4095,7 +4107,13 @@ export function OneLocationAgentPageContent({
     [focusedSection],
   );
   useEffect(() => {
-    if (!auth.userId || !vaultOwnerToken || !state) {
+    if (
+      !SHOW_LOCATION_ACTIVITY_SECTION ||
+      locationTab !== "activity" ||
+      !auth.userId ||
+      !vaultOwnerToken ||
+      !state
+    ) {
       setActivitySnapshot(null);
       setActivityLoading(false);
       return;
@@ -4123,7 +4141,7 @@ export function OneLocationAgentPageContent({
     return () => {
       active = false;
     };
-  }, [activityRange, auth.userId, state, vaultOwnerToken]);
+  }, [activityRange, auth.userId, locationTab, state, vaultOwnerToken]);
 
   useEffect(() => {
     if (!pendingCircleInviteToken || !vaultOwnerToken) return;
@@ -13578,6 +13596,23 @@ export function OneLocationAgentPageContent({
     },
     [accountSettingsRevision, auth.userId],
   );
+
+  // Reconcile server-authoritative timed pause into the local publish switch so
+  // pausing updates on another device immediately halts publishing here as well,
+  // without overriding a user's manual indefinite local hide/pause toggle.
+  useEffect(() => {
+    if (!auth.userId) return;
+    const settings = accountSettingsSnapshot.settings;
+    if (!settings?.is_paused) return;
+    const pausedUntilMs = settings.paused_until ? Date.parse(settings.paused_until) : Number.NaN;
+    if (Number.isFinite(pausedUntilMs) && pausedUntilMs <= Date.now()) return;
+    updateOneLocationControlState(auth.userId, (current) =>
+      current.paused ? current : { ...current, paused: true },
+    );
+  }, [
+    accountSettingsSnapshot.settings,
+    auth.userId,
+  ]);
 
   const handleLoadLocationAccountSettings = useCallback(() => {
     if (!auth.userId || !vaultOwnerToken) return;

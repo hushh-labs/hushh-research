@@ -39,4 +39,39 @@ class BackgroundPublishQueueTest {
         assertEquals(100, queue.size)
         assertEquals("payload-0", queue.next()?.body)
     }
+    @Test fun gpsVsNetworkArbitratorRejectsCoarseJitterAndAcceptsFreshFixes() {
+        // Coarse 300 m Network fix 3 s after a 6 m GPS fix must be rejected.
+        assertFalse(
+            LocationFixArbitrator.isBetterFix(
+                candidateTimeMs = 103_000L,
+                candidateAccuracyM = 300f,
+                candidateProvider = "network",
+                currentTimeMs = 100_000L,
+                currentAccuracyM = 6f,
+                currentProvider = "gps"
+            )
+        )
+        // Fresh Network fix after >15 s without GPS must be accepted.
+        assertTrue(
+            LocationFixArbitrator.isBetterFix(
+                candidateTimeMs = 120_000L,
+                candidateAccuracyM = 80f,
+                candidateProvider = "network",
+                currentTimeMs = 100_000L,
+                currentAccuracyM = 6f,
+                currentProvider = "gps"
+            )
+        )
+        // More accurate GPS fix arriving slightly earlier/same time wins immediately.
+        assertTrue(
+            LocationFixArbitrator.isBetterFix(
+                candidateTimeMs = 100_500L,
+                candidateAccuracyM = 4f,
+                candidateProvider = "gps",
+                currentTimeMs = 101_000L,
+                currentAccuracyM = 35f,
+                currentProvider = "network"
+            )
+        )
+    }
 }

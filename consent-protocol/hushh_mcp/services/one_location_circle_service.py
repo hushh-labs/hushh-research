@@ -926,7 +926,7 @@ class OneLocationCircleService:
         )
         active = active_directory_user_ids(
             [str(row["user_id"]) for row in (result.data or []) if row.get("user_id")],
-            use_cache=False,
+            use_cache=True,
         )
         return sorted(
             exclude_retired_account_ids(
@@ -3693,7 +3693,7 @@ class OneLocationCircleService:
         if not ids:
             return rows
         try:
-            active = active_directory_user_ids(ids, use_cache=False)
+            active = active_directory_user_ids(ids, use_cache=True)
             active = exclude_retired_account_ids(
                 sorted(active),
                 lambda sql, params: self._db.execute_raw(sql, params).data or [],
@@ -4820,7 +4820,7 @@ class OneLocationCircleService:
             raise self._safe_db_failure("plan_direct_connection_adds", exc) from exc
 
         candidate_ids = [str(row["user_id"]) for row in connection_rows if row.get("user_id")]
-        active_ids = active_directory_user_ids(candidate_ids, use_cache=False)
+        active_ids = active_directory_user_ids(candidate_ids, use_cache=True)
         active_ids = exclude_retired_account_ids(
             sorted(active_ids),
             lambda sql, params: self._db.execute_raw(sql, params).data or [],

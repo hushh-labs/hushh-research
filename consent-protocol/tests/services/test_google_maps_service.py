@@ -1248,3 +1248,39 @@ async def test_nearby_places_never_shows_the_word_lodging(monkeypatch):
     # Still a place to stay -- the chip was never the problem here.
     assert result[0]["categories"] == ["other_stays"]
     assert result[0]["category"] == "Place to stay"
+
+
+@pytest.mark.asyncio
+async def test_nearby_places_reuses_cache_across_small_gps_jitter(monkeypatch):
+    """Stationary 3-5 m GPS drift stays in the same 4-decimal cache cell."""
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={"places": []})
+
+    monkeypatch.setattr(gms, "GOOGLE_MAPS_API_KEY", "k")
+    monkeypatch.setattr(gms, "_async_client", lambda: _client_with(handler))
+
+    svc = gms.GoogleMapsService()
+    await svc.nearby_places(lat=37.42751234, lng=-122.1697189, category="education")
+    await svc.nearby_places(lat=37.42748891, lng=-122.1696812, category="education")
+
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_async_client_reuses_loop_pooled_client_without_closing():
+    """Consecutive requests on the same loop borrow one warm pooled AsyncClient."""
+
+    gms.clear_places_cache()
+    async with gms._async_client() as first:
+        pass
+    assert not first.is_closed
+    async with gms._async_client() as second:
+        assert second is first
+    assert not second.is_closed
+    await first.aclose()
+    gms.clear_places_cache()

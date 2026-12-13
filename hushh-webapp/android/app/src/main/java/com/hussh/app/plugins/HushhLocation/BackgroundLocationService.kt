@@ -43,6 +43,7 @@ class BackgroundLocationService : Service(), LocationListener {
     }
     private val handler = Handler(Looper.getMainLooper())
     private var ownerUid: String? = null
+    private var bestLocation: Location? = null
     private val authListener = FirebaseAuth.AuthStateListener { auth ->
         if (ownerUid != null && auth.currentUser?.uid != ownerUid) clearSession(true)
     }
@@ -121,6 +122,7 @@ class BackgroundLocationService : Service(), LocationListener {
         try {
             enterForeground()
             manager.removeUpdates(this)
+            bestLocation = null
             publisher.start(session)
             ownerUid = session.ownerUid
             val precise = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -134,10 +136,19 @@ class BackgroundLocationService : Service(), LocationListener {
         } catch (_: Exception) { publisher.stop(); callback?.invoke(false); stopSelf() }
         return START_NOT_STICKY
     }
-    override fun onLocationChanged(location: Location) { if (hasPermission()) publisher.handle(location) else publisher.stop() }
+    override fun onLocationChanged(location: Location) {
+        if (!hasPermission()) {
+            publisher.stop()
+            return
+        }
+        if (!LocationFixArbitrator.isBetterLocation(location, bestLocation)) return
+        bestLocation = location
+        publisher.handle(location)
+    }
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         FirebaseAuth.getInstance().removeAuthStateListener(authListener)
+        bestLocation = null
         publisher.stop(false)
         manager.removeUpdates(this)
         if (instance === this) instance = null

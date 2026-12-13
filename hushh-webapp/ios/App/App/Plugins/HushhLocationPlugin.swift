@@ -309,6 +309,14 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         manager.requestLocation()
     }
 
+    /// Reused on the main thread for every location payload to avoid per-fix
+    /// formatter allocations and preserve millisecond precision matching Android & JS.
+    private let isoFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
+
     /// The single shape a CLLocation is handed to JS in. Shared by the cached
     /// fast path, the one-shot delegate callback, and every active watch, so
     /// they can never drift apart.
@@ -321,7 +329,7 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
             "latitude": location.coordinate.latitude,
             "longitude": location.coordinate.longitude,
             "accuracyM": location.horizontalAccuracy >= 0 ? location.horizontalAccuracy : NSNull(),
-            "capturedAt": ISO8601DateFormatter().string(from: location.timestamp),
+            "capturedAt": isoFormatter.string(from: location.timestamp),
             "sourcePlatform": "ios"
         ]
         return payload

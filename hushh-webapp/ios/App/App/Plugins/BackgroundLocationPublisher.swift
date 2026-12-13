@@ -83,7 +83,11 @@ final class BackgroundLocationPublisher {
         self.urlSession = urlSession
         self.onStop = onStop
     }
-    private let iso = ISO8601DateFormatter()
+    private let iso: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 
     private struct QueuedPost { let grantId: String; let envelope: [String: Any] }
     // Latest-envelope-per-grant queue: overwrites stale ciphertext for the same

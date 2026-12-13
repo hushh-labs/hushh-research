@@ -38,6 +38,58 @@ import java.lang.ref.WeakReference
  * Coordinates are returned only to the local web layer. The web layer encrypts
  * before calling the backend.
  */
+/**
+ * Pure-JVM GPS vs Network fix arbitrator. Rejects coarse Network fixes that
+ * arrive shortly after a fine GPS fix so pins never teleport 50-500 m between
+ * providers, while still admitting fresher fixes once the previous fix ages
+ * past [SIGNIFICANT_TIME_DELTA_MS].
+ */
+internal object LocationFixArbitrator {
+    private const val SIGNIFICANT_TIME_DELTA_MS = 15_000L
+    private const val MAX_ACCEPTABLE_ACCURACY_DEGRADATION_M = 25f
+    private const val MAX_SAME_PROVIDER_DEGRADATION_M = 100f
+
+    internal fun isBetterFix(
+        candidateTimeMs: Long,
+        candidateAccuracyM: Float,
+        candidateProvider: String?,
+        currentTimeMs: Long,
+        currentAccuracyM: Float,
+        currentProvider: String?
+    ): Boolean {
+        val timeDeltaMs = candidateTimeMs - currentTimeMs
+        if (timeDeltaMs > SIGNIFICANT_TIME_DELTA_MS) return true
+        if (timeDeltaMs < -SIGNIFICANT_TIME_DELTA_MS) return false
+
+        val accuracyDelta = candidateAccuracyM - currentAccuracyM
+        val isNewer = timeDeltaMs >= 0L
+        val isMoreAccurate = accuracyDelta <= 0f
+        val isSlightlyLessAccurate = accuracyDelta <= MAX_ACCEPTABLE_ACCURACY_DEGRADATION_M
+        val isSameProvider = candidateProvider != null && candidateProvider == currentProvider
+
+        return when {
+            isMoreAccurate -> true
+            isNewer && isSlightlyLessAccurate -> true
+            isNewer && isSameProvider && accuracyDelta <= MAX_SAME_PROVIDER_DEGRADATION_M -> true
+            else -> false
+        }
+    }
+
+    internal fun isBetterLocation(candidate: Location, currentBest: Location?): Boolean {
+        if (currentBest == null) return true
+        val candidateAccuracy = if (candidate.hasAccuracy()) candidate.accuracy else Float.MAX_VALUE
+        val currentAccuracy = if (currentBest.hasAccuracy()) currentBest.accuracy else Float.MAX_VALUE
+        return isBetterFix(
+            candidateTimeMs = candidate.time,
+            candidateAccuracyM = candidateAccuracy,
+            candidateProvider = candidate.provider,
+            currentTimeMs = currentBest.time,
+            currentAccuracyM = currentAccuracy,
+            currentProvider = currentBest.provider
+        )
+    }
+}
+
 @CapacitorPlugin(
     name = "HushhLocation",
     permissions = [
@@ -52,6 +104,11 @@ import java.lang.ref.WeakReference
     ]
 )
 class HushhLocationPlugin : Plugin() {
+
+    companion object {
+        private const val DEFAULT_CACHED_FIX_MAX_AGE_MS = 30_000
+        private const val FALLBACK_CACHED_FIX_MAX_AGE_MS = 60_000L
+    }
 
     // Active continuous-tracking watches keyed by the saved callback id returned
     // to JS. Each holds its LocationListener so clearWatch can detach it.
@@ -361,14 +418,16 @@ class HushhLocationPlugin : Plugin() {
             return
         }
 
-        val maxAgeMs = (call.getInt("maxAgeMs", 120_000) ?: 120_000)
-            .coerceIn(5_000, 600_000)
+        val maxAgeMs = (call.getInt("maxAgeMs", DEFAULT_CACHED_FIX_MAX_AGE_MS) ?: DEFAULT_CACHED_FIX_MAX_AGE_MS)
+            .coerceIn(5_000, 120_000)
             .toLong()
         val freshLocation = providers
             .mapNotNull { provider ->
                 runCatching { locationManager.getLastKnownLocation(provider) }.getOrNull()
             }
-            .maxByOrNull { location -> location.time }
+            .fold<Location, Location?>(null) { best, candidate ->
+                if (LocationFixArbitrator.isBetterLocation(candidate, best)) candidate else best
+            }
 
         if (freshLocation != null && System.currentTimeMillis() - freshLocation.time <= maxAgeMs) {
             call.resolve(locationPayload(freshLocation))
@@ -410,7 +469,7 @@ class HushhLocationPlugin : Plugin() {
             }
             if (!requestedProvider && !completed) {
                 completed = true
-                if (freshLocation != null && System.currentTimeMillis() - freshLocation.time <= 600_000L) {
+                if (freshLocation != null && System.currentTimeMillis() - freshLocation.time <= FALLBACK_CACHED_FIX_MAX_AGE_MS) {
                     call.resolve(locationPayload(freshLocation))
                 } else {
                     call.reject(
@@ -424,7 +483,7 @@ class HushhLocationPlugin : Plugin() {
             if (!completed) {
                 completed = true
                 locationManager.removeUpdates(listener)
-                if (freshLocation != null && System.currentTimeMillis() - freshLocation.time <= 600_000L) {
+                if (freshLocation != null && System.currentTimeMillis() - freshLocation.time <= FALLBACK_CACHED_FIX_MAX_AGE_MS) {
                     call.resolve(locationPayload(freshLocation))
                 } else {
                     call.reject("Precise location unavailable before timeout.")
@@ -451,8 +510,11 @@ class HushhLocationPlugin : Plugin() {
         bridge.saveCall(call)
         val watchId = call.callbackId
 
+        var bestLocation: Location? = null
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
+                if (!LocationFixArbitrator.isBetterLocation(location, bestLocation)) return
+                bestLocation = location
                 val saved = bridge.getSavedCall(watchId) ?: return
                 saved.resolve(locationPayload(location))
             }

@@ -6,13 +6,16 @@ calls our own /api/one/location/maps/* endpoints, which call this service.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
 import os
 import time
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal
 from urllib.parse import quote
+from weakref import WeakKeyDictionary
 
 import httpx
 from cachetools import TTLCache
@@ -33,6 +36,14 @@ from hushh_mcp.services.place_geometry import (
 logger = logging.getLogger(__name__)
 
 _TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+_HTTP_LIMITS = httpx.Limits(
+    max_keepalive_connections=20,
+    max_connections=50,
+    keepalive_expiry=60.0,
+)
+_POOLED_HTTP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    WeakKeyDictionary()
+)
 _PLACES_BASE = "https://places.googleapis.com"
 _PLACES_NEARBY_URL = f"{_PLACES_BASE}/v1/places:searchNearby"
 _PLACES_TEXT_URL = f"{_PLACES_BASE}/v1/places:searchText"
@@ -51,9 +62,10 @@ _NEARBY_DISCOVERY_CONCURRENCY = 6
 _NEARBY_DISCOVERY_TIMEOUT_SECONDS = 25.0
 
 # Repeat opens at the same spot reuse a short-lived response cache. Check-in
-# keys use the exact origin because shaped rows already carry distances and a
-# 500 m inclusion decision. The separate, wider-radius directory keeps its
-# existing coarse grid cache, at three decimal places (roughly 110 m).
+# keys snap to a fine 4-decimal grid (roughly 11 m) so normal stationary GPS
+# jitter hits the cache instead of re-sweeping Places, while a real 30+ m walk
+# still re-evaluates the 500 m radius edges. The separate, wider-radius
+# directory keeps its coarse 3-decimal grid cache (roughly 110 m).
 #
 # Google's Maps Platform terms permit exactly this: temporary caching for
 # Customer Application performance is allowed for under 30 consecutive
@@ -72,6 +84,7 @@ _NEARBY_DISCOVERY_TIMEOUT_SECONDS = 25.0
 #         nothing breaks.
 _PLACES_CACHE_TTL_SECONDS = 600.0
 _PLACES_CACHE_CELL_DECIMALS = 3
+_NEARBY_CACHE_CELL_DECIMALS = 4
 _PLACES_CACHE_MAX_ENTRIES = 2_000
 # Version shaped results with the taxonomy and discovery strategy so a rolling
 # deployment cannot mix old category assignments with this revision.
@@ -114,6 +127,7 @@ def clear_places_cache() -> None:
     global _redis_client
     _nearby_places_cache.clear()
     _directory_cache.clear()
+    _POOLED_HTTP_CLIENTS.clear()
     _redis_client = None
 
 
@@ -121,6 +135,13 @@ def _geo_cell(lat: float, lng: float) -> tuple[float, float]:
     return (
         round(float(lat), _PLACES_CACHE_CELL_DECIMALS),
         round(float(lng), _PLACES_CACHE_CELL_DECIMALS),
+    )
+
+
+def _nearby_geo_cell(lat: float, lng: float) -> tuple[float, float]:
+    return (
+        round(float(lat), _NEARBY_CACHE_CELL_DECIMALS),
+        round(float(lng), _NEARBY_CACHE_CELL_DECIMALS),
     )
 
 
@@ -418,9 +439,32 @@ def is_configured() -> bool:
     return bool(GOOGLE_MAPS_API_KEY)
 
 
-def _async_client() -> httpx.AsyncClient:
-    # Wrapped so tests can inject a MockTransport client.
-    return httpx.AsyncClient(timeout=_TIMEOUT)
+class _SharedAsyncClientLease(AbstractAsyncContextManager[httpx.AsyncClient]):
+    """Borrow the loop-local pooled AsyncClient without closing it on exit."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        self._client = client
+
+    async def __aenter__(self) -> httpx.AsyncClient:
+        return self._client
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+def _async_client() -> AbstractAsyncContextManager[httpx.AsyncClient]:
+    # Wrapped so tests can inject a MockTransport client (`httpx.AsyncClient`
+    # itself is an AsyncContextManager). Production calls reuse a loop-scoped
+    # connection pool so repeated Google Maps requests avoid repeated TLS setup.
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return httpx.AsyncClient(timeout=_TIMEOUT, limits=_HTTP_LIMITS)
+    client = _POOLED_HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(timeout=_TIMEOUT, limits=_HTTP_LIMITS)
+        _POOLED_HTTP_CLIENTS[loop] = client
+    return _SharedAsyncClientLease(client)
 
 
 def _require_key() -> str:
@@ -894,7 +938,7 @@ class GoogleMapsService:
         category: NearbyPlaceCategory = "all",
     ) -> list[dict[str, Any]]:
         """Discover within 500 m; preserve partial results without caching them."""
-        cache_key_parts = (category, float(lat), float(lng))
+        cache_key_parts = (category, *_nearby_geo_cell(lat, lng))
         cached = await _places_cache_get(_nearby_places_cache, "nearby", cache_key_parts)
         if cached is not None:
             return cached

@@ -4670,6 +4670,41 @@ class OneLocationAgentService:
             ) from None
         return cast(set[str], exclude_retired_account_ids(sorted(active), self._execute_many))
 
+    def _live_location_account_ids_cached(self, user_ids: Sequence[str]) -> set[str]:
+        """Read-path account liveness check using the 60s Firebase status L1 cache.
+
+        Mutations and directory searches continue calling `_live_location_account_ids`
+        with `use_cache=False`. Falls back to `_live_location_account_ids` whenever
+        a subclass or test doubles either seam.
+        """
+        if (
+            "_live_location_account_ids" in self.__dict__
+            or type(self)._live_location_account_ids is not _DEFAULT_LIVE_LOCATION_ACCOUNT_IDS
+            or "_active_directory_user_ids" in self.__dict__
+            or type(self)._active_directory_user_ids is not _DEFAULT_ACTIVE_DIRECTORY_USER_IDS
+        ):
+            return self._live_location_account_ids(user_ids)
+        deduped = list(dict.fromkeys(user_ids))
+        try:
+            connection = getattr(self, "_key_writer_connection", None)
+            if connection is not None:
+                active = cast(
+                    set[str],
+                    active_directory_user_ids(deduped, use_cache=True, connection=connection),
+                )
+            else:
+                active = cast(
+                    set[str],
+                    active_directory_user_ids(deduped, use_cache=True),
+                )
+        except DirectoryIdentityUnavailableError:
+            raise OneLocationAgentError(
+                "DIRECTORY_IDENTITY_UNAVAILABLE",
+                "Could not verify these accounts. Try again.",
+                status_code=503,
+            ) from None
+        return cast(set[str], exclude_retired_account_ids(sorted(active), self._execute_many))
+
     def _assert_location_accounts_active(self, *user_ids: str) -> None:
         try:
             active = self._live_location_account_ids(user_ids)
@@ -4839,9 +4874,9 @@ class OneLocationAgentService:
             unverified_ids = [uid for uid in candidate_ids if uid not in _preverified_active_ids]
             active_ids = set(_preverified_active_ids)
             if unverified_ids:
-                active_ids |= self._live_location_account_ids(unverified_ids)
+                active_ids |= self._live_location_account_ids_cached(unverified_ids)
         else:
-            active_ids = self._live_location_account_ids(candidate_ids)
+            active_ids = self._live_location_account_ids_cached(candidate_ids)
         bounded_limit = max(1, min(int(limit), 100))
         rows = [row for row in candidates if str(row.get("user_id") or "") in active_ids][
             :bounded_limit
@@ -5024,7 +5059,7 @@ class OneLocationAgentService:
         }
         eligible_sql, remainder = statement.split("), matched AS (", 1)
         candidates = self._execute_many(eligible_sql + ") SELECT user_id FROM eligible", params)  # nosec B608 # Static CTE suffix.
-        active_ids = self._live_location_account_ids(
+        active_ids = self._live_location_account_ids_cached(
             [str(row["user_id"]) for row in candidates if row.get("user_id")]
         )
         # Re-run local eligibility after the provider read, before ranking/counts.
@@ -5963,7 +5998,7 @@ class OneLocationAgentService:
         ids = self._list_raw_sms_contact_ids(owner_user_id=owner_user_id)
         if not ids or not verify_directory:
             return ids
-        active_ids = self._live_location_account_ids(ids)
+        active_ids = self._live_location_account_ids_cached(ids)
         return [user_id for user_id in ids if user_id in active_ids]
 
     def _add_sms_contact_with_locked_eligibility(
@@ -8727,7 +8762,7 @@ class OneLocationAgentService:
             """,
             {"user_id": user_id, "retention_seconds": retention_seconds},
         )
-        active_owners = self._live_location_account_ids(
+        active_owners = self._live_location_account_ids_cached(
             [str(row["owner_user_id"]) for row in rows if row.get("owner_user_id")]
         )
         rows = [
@@ -9282,7 +9317,7 @@ class OneLocationAgentService:
             )
         owner = str(row.get("owner_user_id") or "")
         if _verified_owner is None:
-            active = self._live_location_account_ids([owner])
+            active = self._live_location_account_ids_cached([owner])
         else:
             active = exclude_retired_account_ids([owner], self._execute_many)
         if owner not in active or (_verified_owner is not None and owner != _verified_owner):
@@ -10334,7 +10369,7 @@ class OneLocationAgentService:
                 for row in rows
                 if row.get(key) and row[key] != user_id
             }
-            active_ids = self._live_location_account_ids(sorted(peer_ids)) | {user_id}
+            active_ids = self._live_location_account_ids_cached(sorted(peer_ids)) | {user_id}
             owner_grants = [
                 row for row in owner_grants if row.get("recipient_user_id") in active_ids
             ]
@@ -14029,6 +14064,10 @@ class OneLocationAgentService:
             "available": unavailable_reason is None,
             "unavailableReason": unavailable_reason,
         }
+
+
+_DEFAULT_LIVE_LOCATION_ACCOUNT_IDS = OneLocationAgentService._live_location_account_ids
+_DEFAULT_ACTIVE_DIRECTORY_USER_IDS = OneLocationAgentService._active_directory_user_ids
 
 
 def location_error_detail(exc: OneLocationAgentError) -> dict[str, str]:
