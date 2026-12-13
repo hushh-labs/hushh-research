@@ -47,7 +47,7 @@ def _require_uuid(value: str, label: str) -> str:
     except (ValueError, TypeError, AttributeError) as exc:
         raise ValueError(
             f"{label} '{value}' is not a valid id. "
-            "Call list_active_location_shares to get real ids first."
+            "Call list_incoming_location_shares or list_public_links to get real ids first."
         ) from exc
     return str(value)
 

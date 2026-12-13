@@ -910,6 +910,12 @@ export type BackgroundShareGrant = {
   grantId: string;
   recipientKeyId: string;
   recipientPublicKeyJwk: JsonWebKey;
+  expiresAtMs?: number;
+  precision?: "precise" | "approximate" | "city";
+  publicationContext?:
+    | "private_background"
+    | "private_foreground"
+    | "foreground_map_visible";
 };
 
 export type BackgroundShareSession = {
@@ -918,6 +924,11 @@ export type BackgroundShareSession = {
   grants: BackgroundShareGrant[];
   minMoveMeters: number;
   minIntervalMs: number;
+  precision?: "precise" | "approximate" | "city";
+  publicationContext?:
+    | "private_background"
+    | "private_foreground"
+    | "foreground_map_visible";
 };
 
 export interface HushhLocationPlugin {

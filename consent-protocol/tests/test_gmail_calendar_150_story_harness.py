@@ -204,22 +204,41 @@ def test_q33_q35_standalone_six_digit_reference_not_falsely_masked_as_otp() -> N
 
 
 @pytest.mark.asyncio
-async def test_q36_q39_unreplied_sent_excludes_threads_with_inbound_reply(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "replies",
+    ["complete", "failed", "partial", "changed", "revoked", "sent_failed", "sent_revoked"],
+)
+async def test_q36_q39_unreplied_sent_excludes_threads_with_inbound_reply(
+    monkeypatch, replies
+) -> None:
     """gmail_mailbox_insights(mode='unreplied_sent') must inspect inbound replies and reject bad modes."""
     monkeypatch.setattr(
         chat_tools, "_admitted_owner", AsyncMock(return_value=("owner-151", "conv-151"))
     )
-    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: SimpleNamespace())
+    mailbox = SimpleNamespace()
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: mailbox)
+    monkeypatch.setattr(chat_tools, "_additional_gmail_accounts", AsyncMock(return_value=[]))
 
     class _FakeReader:
-        def __init__(self, **_: object) -> None:
-            self._gmail = _.get("gmail")  # reused by the inbound reader
+        account = "work"
+
+        async def require_current(self):
+            if replies == "revoked":
+                raise PermissionError("Owner admission expired")
+            if replies == "changed":
+                raise chat_tools.GmailMetadataError("connection_changed")
+
+        def __init__(self, *, gmail, **_: object) -> None:
+            assert gmail is mailbox
             self._offered_message_ids: tuple[str, ...] = ()
             self._offered_thread_ids: tuple[str, ...] = ()
 
         async def scan_messages_multipage(self, *, query: str, **_: object) -> dict:
+            if replies == "sent_revoked":
+                raise PermissionError("Owner admission expired")
             if query.startswith("in:sent"):
                 return {
+                    "failed_count": int(replies == "sent_failed"),
                     "messages": [
                         {
                             "recipient": "replied@example.com",
@@ -240,8 +259,10 @@ async def test_q36_q39_unreplied_sent_excludes_threads_with_inbound_reply(monkey
                     "thread_ids": ["t-replied", "t-unreplied"],
                     "has_more_pages": False,
                 }
-            # Inbound scan: t-replied got a reply AFTER the sent message
+            if replies == "failed":
+                raise chat_tools.GmailMetadataError("retryable")
             return {
+                "all_matches_scanned": replies != "partial",
                 "messages": [{"received_at": "2026-11-20T11:30:00Z"}],
                 "message_ids": ["m-in-1"],
                 "thread_ids": ["t-replied"],
@@ -255,6 +276,11 @@ async def test_q36_q39_unreplied_sent_excludes_threads_with_inbound_reply(monkey
     assert bad["status"] == "invalid_argument"
 
     res = await chat_tools.gmail_mailbox_insights(_tool_ctx(), mode="unreplied_sent")
+    if replies != "complete":
+        assert res["status"] == ("connection_changed" if replies == "changed" else "unavailable")
+        assert "unreplied_count" not in res
+        assert "items" not in res
+        return
     assert res["status"] == "ok"
     assert res["unreplied_count"] == 1
     assert res["items"][0]["recipient"] == "ghosted@example.com"
@@ -341,6 +367,19 @@ def test_cross_source_chained_reads_parallel_step1_and_403_drive_tolerance() -> 
     ):
         blocked = external_read_boundary.before_external_read_tool(FunctionTool(fn), call_args, ctx)
         assert blocked is None
+
+    for count, allowed in [(23, True), (24, False)]:
+        ctx.state[external_read_boundary.STATE_CHAINED_READ_COUNT] = {
+            "invocation": ctx.invocation_id,
+            "count": count,
+        }
+        assert (
+            external_read_boundary._chainable_owner_read_tool(
+                FunctionTool(calendar_events), {}, ctx
+            )
+            is allowed
+        )
+    del ctx.state[external_read_boundary.STATE_CHAINED_READ_COUNT]
 
     # A single inaccessible Drive file (403/404/unsupported) must NOT set STATE_DRIVE_READ_OUTCOME = "failed"
     external_read_boundary.after_external_read_tool(

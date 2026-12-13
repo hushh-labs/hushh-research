@@ -59,7 +59,7 @@ const titles: Record<MainLocationAction, string> = {
   ask_extension: "Request extra time", approve: "Approve request", decline: "Decline request",
   setup_location: "Set up Location", enable_location: "Turn on Location sharing", enable_device_location: "Enable device location",
   resume_updates: "Resume location updates", pause_updates: "Pause location updates",
-  sos_review: "Save My Soul", sos_stop: "Stop Save My Soul", sos_test: "Test SOS mode", emergency_share: "Emergency location sharing", sms_contacts: "Emergency contacts",
+  sos_review: "SMS (Save My Soul)", sos_stop: "Stop Save My Soul", sos_test: "Test SMS (Save My Soul)", emergency_share: "SMS (Save My Soul)", sms_contacts: "Emergency contacts",
   manage_circles: "Location Circles", manage_places: "Saved places", manage_ratings: "Place ratings", manage_contacts: "Find contacts", manage_settings: "Location settings", manage_links: "Public location links",
   enable_auto_approve: "Turn on automatic approval", disable_auto_approve: "Turn off automatic approval",
   check_in: "Private check-in", nearby_check_in: "Nearby check-in",
@@ -1021,17 +1021,37 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     const ids = viewIds.split(",");
     let cancelled = false;
     let running = false;
+    const lastEnvelopeIds = new Map<string, string>();
+    const etags = new Map<string, string>();
     async function read() {
       if (cancelled || running || !navigator.onLine || document.visibilityState === "hidden") return;
       running = true;
       try {
         const next = await settleMainLocationBatch(ids, async (id) => {
           if (cancelled) throw new Error("The Location view was closed.");
-          const response = await OneLocationService.viewEnvelope({ vaultOwnerToken: token!, grantId: id });
+          const lastEnvelopeId = lastEnvelopeIds.get(id);
+          const ifNoneMatch = etags.get(id);
+          const response = await OneLocationService.viewEnvelope({
+            vaultOwnerToken: token!,
+            grantId: id,
+            ...(ifNoneMatch ? { ifNoneMatch } : {}),
+            ...(lastEnvelopeId ? { lastEnvelopeId } : {}),
+          });
+          if (response.etag) etags.set(id, response.etag);
+          if (response.status === "not_modified") {
+            return [id, "not_modified"] as const;
+          }
+          if (response.envelope?.id) lastEnvelopeIds.set(id, response.envelope.id);
           return [id, response.envelope ? await decryptLocationEnvelope({ userId: ownerId!, envelope: response.envelope }) : null] as const;
         });
         if (!cancelled) setPoints((previous) => Object.fromEntries(next.flatMap((result, index) => {
-          if (result.status === "fulfilled") return result.value[1] ? [[result.value[0], result.value[1]]] : [];
+          if (result.status === "fulfilled") {
+            const [grantId, value] = result.value;
+            if (value === "not_modified") {
+              return previous[grantId] ? [[grantId, previous[grantId]]] : [];
+            }
+            return value ? [[grantId, value]] : [];
+          }
           if (result.reason instanceof ApiError && [401, 403, 404, 410].includes(result.reason.status)) return [];
           const id = ids[index];
           return id && previous[id] ? [[id, previous[id]]] : [];

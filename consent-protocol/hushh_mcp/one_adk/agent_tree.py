@@ -198,7 +198,11 @@ from hushh_mcp.one_adk.message_reactions import react_to_message, reaction_instr
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT
 from hushh_mcp.one_adk.one_persona import build_one_persona_grounding
 from hushh_mcp.one_adk.owner_style import propose_style_settings
-from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent, pod_connector_roster
+from hushh_mcp.one_adk.pod_connector_tools import (
+    owner_cloud_agent,
+    pod_connector_roster,
+    workspace_unavailable_message,
+)
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PORTFOLIO_CONTEXT_TOOL,
 )
@@ -1692,10 +1696,7 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
             resolve_request_secret(grants.get("email")) if isinstance(grants, dict) else ""
         )
         if not email_grant:
-            message = (
-                "Gmail isn’t connected inside a Hussh-hosted pod. Switch to Shared or "
-                "an owner-cloud pod to connect Gmail."
-            )
+            message = workspace_unavailable_message("Gmail")
             return {
                 "status": "unavailable",
                 "reason": "hosted_pod_unavailable",
@@ -1790,10 +1791,7 @@ async def ask_documents_agent(request: str, tool_context: ToolContext) -> dict[s
     ):
         return {"status": "unavailable", "message": "Drive chat reads are not available here."}
     if private_pod_runtime() and not (owner_cloud_agent() or hosted_ace_runtime()):
-        message = (
-            "Google Drive isn’t connected inside a Hussh-hosted pod. Switch to Shared or "
-            "an owner-cloud pod to connect Google Drive."
-        )
+        message = workspace_unavailable_message("Google Drive")
         return {
             "status": "unavailable",
             "reason": "hosted_pod_unavailable",

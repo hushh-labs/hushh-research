@@ -383,6 +383,10 @@ def test_postgres_rating_mutations_recompute_in_the_same_statement(monkeypatch):
         assert "consent_version = :consent_version" in sql
         assert params["consent_version"] == PLACE_RATING_CONSENT_VERSION
         assert "medical_clinic" in params["sensitive_categories"]
+    # Guard: delete_rating_and_recompute must suppress the 0-row aggregate upsert
+    # via HAVING when the caller had no rating to delete (otherwise COUNT(*) emits
+    # a 0-row aggregate that overwrites the venue's community rating with 0).
+    assert "HAVING EXISTS (SELECT 1 FROM removed)" in calls[1][0]
 
 
 def test_postgres_public_read_rechecks_consent_and_sensitive_category(monkeypatch):
