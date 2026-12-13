@@ -472,7 +472,7 @@ async def review_task(
         raise review_refused(exc) from None
 
 
-_RESUME_SOURCES = {
+_EXECUTION_SOURCES = {
     **_READ_SOURCES,
     "hushh_mcp.services.pod_action_proposals": "proposals",
     "hushh_mcp.services.pod_scheduled_runner": "runner",
@@ -481,8 +481,11 @@ _RESUME_SOURCES = {
     "hushh_mcp.one_adk.scheduled_action_approval": "approval",
     "hushh_mcp.one_adk.scheduled_session_service": "session",
     "hushh_mcp.one_adk.scheduled_one_execution": "execution",
+    "hushh_mcp.services.pod_scheduled_notices": "notice",
+    "hushh_mcp.services.pod_sandbox_scheduled_delivery": "delivery",
+    "hushh_mcp.runtime_providers.lifecycle": "cleanup",
 }
-_RESUME_ERRORS = _READ_ERROR_TYPES | {
+_EXECUTION_ERRORS = _READ_ERROR_TYPES | {
     "RuntimeError",
     "PermissionError",
     "ClientError",
@@ -493,13 +496,13 @@ _RESUME_ERRORS = _READ_ERROR_TYPES | {
 }
 
 
-def _log_resume_failure(exc: Exception) -> None:
+def _log_execution_failure(exc: Exception, *, worker: bool = False) -> None:
     # ADK can wrap tool failures. Never log provider text, arguments, IDs or frames.
     site, line = "unknown", 0
     cause: BaseException = exc
     for _ in range(3):
         for frame, lineno in traceback.walk_tb(cause.__traceback__):
-            source = _RESUME_SOURCES.get(frame.f_globals.get("__name__", ""))
+            source = _EXECUTION_SOURCES.get(frame.f_globals.get("__name__", ""))
             if source is not None:
                 site, line = source, lineno
         if cause.__cause__ is None:
@@ -507,8 +510,10 @@ def _log_resume_failure(exc: Exception) -> None:
         cause = cause.__cause__
     kind = type(cause).__name__
     logger.error(
-        "pod.schedule_resume_failed kind=%s site=%s line=%d",
-        kind if kind in _RESUME_ERRORS else "unexpected",
+        "pod.schedule_worker_failed kind=%s site=%s line=%d"
+        if worker
+        else "pod.schedule_resume_failed kind=%s site=%s line=%d",
+        kind if kind in _EXECUTION_ERRORS else "unexpected",
         site,
         line,
     )
@@ -552,7 +557,7 @@ async def continue_task(
         raise
     except Exception as exc:
         if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev":
-            _log_resume_failure(exc)
+            _log_execution_failure(exc)
         raise
 
 
@@ -593,3 +598,9 @@ async def task_worker(
         reason = _WORKER_DIAGNOSTICS.get(exc.code, "other")
         logger.warning("pod.schedule_worker_refused reason=%s", reason)
         raise refused(exc) from None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev":
+            _log_execution_failure(exc, worker=True)
+        raise
