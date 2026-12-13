@@ -431,13 +431,9 @@ async def ensure_pooled_sandbox_placement(
     }
 
     grants = grant_service or PersonalAgentGrantService()
-    try:
-        await grants.issue_or_reuse_standing_pkm_read(user_id)
-    except PermissionError:
-        reapprove = getattr(grants, "reapprove_standing_pkm_read", None)
-        if not callable(reapprove):
-            raise
-        await reapprove(user_id)
+    # Status polling and registry discovery also reach this path. Only the explicit
+    # owner approval route may reopen a revoked grant. Lookup failures deny placement.
+    await grants.issue_or_reuse_standing_pkm_read(user_id)
 
     await repo.upsert(
         user_id=user_id,

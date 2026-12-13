@@ -2522,3 +2522,49 @@ async def test_reapprove_standing_pkm_read_reopens_lineage_through_real_postgres
         assert reused["token"] == reapproved["token"]
     finally:
         engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup_unavailable", [False, True])
+async def test_pooled_status_cannot_reapprove_a_revoked_read(pg, monkeypatch, lookup_unavailable):
+    from sqlalchemy import create_engine
+
+    from api.routes.one import personal_agent
+    from db.db_client import DatabaseClient
+    from hushh_mcp.services import consent_audit_chain_service, personal_agent_grant_service
+    from hushh_mcp.services.byoc_setup_job_service import ByocSetupJobRepo
+    from hushh_mcp.services.consent_db import ConsentDBService
+    from tests.test_pooled_sandbox_cutover import _enable_cutover, _FakeRegistry
+
+    _enable_cutover(monkeypatch)
+    owner = "synthetic-owner"
+    with connect(pg) as conn:
+        insert(conn, event("REVOKED", token="denial"))
+    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    monkeypatch.setattr(ConsentDBService, "_get_db", lambda self: DatabaseClient(engine))
+    monkeypatch.setattr(consent_audit_chain_service, "append_consent_receipt_safe", AsyncMock())
+    monkeypatch.setattr(personal_agent_grant_service, "personal_agent_enabled", lambda: True)
+    monkeypatch.setattr(
+        personal_agent_grant_service,
+        "issue_token",
+        lambda **_: SimpleNamespace(
+            token="synthetic-only", expires_at=int(time.time() * 1000) + 86400000
+        ),
+    )
+    lookup = AsyncMock(side_effect=OSError()) if lookup_unavailable else AsyncMock(return_value=[])
+    monkeypatch.setattr(ConsentDBService, "get_active_tokens", lookup)
+    monkeypatch.setattr(ByocSetupJobRepo, "_current", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        personal_agent.ActorIdentityService,
+        "get_many",
+        AsyncMock(return_value={owner: {"phone_verified": True}}),
+    )
+    registry = _FakeRegistry()
+    try:
+        for _ in range(2):
+            await personal_agent.resolve_personal_agent_status(user_id=owner, registry=registry)
+        assert pg.execute("SELECT action FROM consent_audit") == [("REVOKED",)]
+        assert registry.upserts == []
+        assert lookup.await_count == 2
+    finally:
+        engine.dispose()
