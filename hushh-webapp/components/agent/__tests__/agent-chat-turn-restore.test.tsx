@@ -585,6 +585,11 @@ describe("a turn whose stream was lost", () => {
     expect(text).toBe("");
     expect(isEmptySettledAssistantMessage({ ...message, text })).toBe(false);
     expect(settledChatText({ ...message, text: "Both options fit." }, draft, false, false)).toBe("Both options fit.");
+    const withQuestion = { ...message, text: `Both options fit.\n\n${question}\n` };
+    expect(settledChatText(withQuestion, draft, false, false)).toBe("Both options fit.");
+    expect(settledChatText({ ...message, text: question }, draft, false, false)).toBe("");
+    expect(settledChatText({ ...withQuestion, planningActivity: undefined }, draft, false, false)).toBe(withQuestion.text);
+    expect(settledChatText(withQuestion, undefined, false, false)).toBe(withQuestion.text);
     expect(settledChatText({ ...message, planningActivity: undefined }, undefined, false, false)).toContain("try again");
   });
 

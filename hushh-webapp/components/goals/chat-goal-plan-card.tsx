@@ -224,18 +224,18 @@ export function ChatGoalPlanCard({
             )}
           </div>
           {approaches && !submitted && (
-            <div role="group" aria-label="Goal approaches" className="grid min-w-0 gap-2">
+            <div role="group" aria-label="Goal approaches" className="grid min-w-0 grid-cols-1 gap-2">
               {approaches.map((approach, index) => (
                 <Button key={approach.label} type="button" variant="plain"
                   aria-pressed={selection === String(index)} disabled={inlineDisabled}
                   aria-labelledby={`${approachPickerId}-choice-${index}`}
                   aria-describedby={`${approachPickerId}-effect-${index}`}
-                  className="h-auto min-h-11 w-full min-w-0 justify-start whitespace-normal rounded-xl border border-border px-3 py-2 text-left aria-pressed:bg-muted"
+                  className="h-auto min-h-11 w-full min-w-0 justify-start rounded-xl border border-border px-3 py-2.5 text-left aria-pressed:bg-muted [&>span]:min-w-0 [&>span]:w-full"
                   onClick={() => {
                     if (onAnswer) onAnswer(`I prefer ${approach.label}. Update the goal and tasks for that approach.`);
                     else setSelection(String(index));
                   }}>
-                  <span className="min-w-0 space-y-0.5 text-left [overflow-wrap:anywhere]">
+                  <span className="min-w-0 w-full space-y-0.5 whitespace-normal text-left [overflow-wrap:anywhere]">
                     <span id={`${approachPickerId}-choice-${index}`} className="block text-sm font-medium">{approach.label}</span>
                     <span id={`${approachPickerId}-effect-${index}`} className="block text-sm font-normal text-muted-foreground">{approach.tradeoff}</span>
                   </span>
@@ -254,8 +254,10 @@ export function ChatGoalPlanCard({
               <div role="group" aria-label="Answers" className="flex flex-wrap gap-2">
                 {clarification.answers.map(answer => (
                   <Button key={answer} type="button" variant="plain" disabled={inlineDisabled || !onAnswer}
-                    className="h-auto min-h-11 max-w-full whitespace-normal break-words border border-border py-2 text-left aria-pressed:bg-muted"
-                    onClick={() => onAnswer?.(answer)}>{answer}</Button>
+                    className="h-auto min-h-11 max-w-full rounded-2xl border border-border py-2 text-left aria-pressed:bg-muted [&>span]:min-w-0"
+                    onClick={() => onAnswer?.(answer)}>
+                    <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{answer}</span>
+                  </Button>
                 ))}
                 {stepCount > 0 && (
                   <Button type="button" variant="none" disabled={inlineDisabled || !onAnswer}

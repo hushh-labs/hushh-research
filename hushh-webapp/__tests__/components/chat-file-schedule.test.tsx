@@ -115,6 +115,8 @@ describe("private Files schedule review in Chat", () => {
     const pause = await screen.findByRole("button", { name: "Pause run" });
     expect(control).not.toHaveBeenCalled();
     fireEvent.click(pause);
+    expect(pause).toHaveTextContent("Pausing…");
+    expect(screen.getByRole("button", { name: "Cancel run" })).toBeDisabled();
     await waitFor(() => expect(onSettled).toHaveBeenLastCalledWith(paused, "paused"));
     view.rerender(<ChatScheduleControlReview key="resume" ownerId={credentials.userId}
       offer={{ operation: "resume", query: "", referToLast: true }} recentScheduleId={taskId}
@@ -123,6 +125,8 @@ describe("private Files schedule review in Chat", () => {
     expect(screen.queryByText(unrelated.title)).not.toBeInTheDocument();
     expect(control).toHaveBeenCalledTimes(1);
     fireEvent.click(resume);
+    expect(resume).toHaveTextContent("Resuming…");
+    expect(screen.getByRole("button", { name: "Cancel run" })).toBeDisabled();
     await waitFor(() => expect(onSettled).toHaveBeenLastCalledWith({ ...task, revision: 3 }, "scheduled"));
     expect(control.mock.calls.map(([target, operation]) => [target.id, target.revision, operation]))
       .toEqual([[taskId, 1, "pause"], [taskId, 2, "resume"]]);

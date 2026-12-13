@@ -350,7 +350,7 @@ describe("Goals workspace", () => {
     const approaches = [
       { label: "Buy gradually", tradeoff: "Spread out purchases.", steps: ["Prioritize purchases"] },
       { label: "Upgrade comfort first", tradeoff: "Spend more on seating.", steps: ["Try chairs"] },
-      { label: "Reuse what I own", tradeoff: "Keep initial costs low.", steps: ["Inventory available gear"] },
+      { label: "Reuse what I own", tradeoff: "Keep initial costs low, but check the old desk and chair for comfort first.", steps: ["Inventory available gear"] },
     ];
     const proposal = readGoalPlanProposal({ status: "proposal_ready", type: "goals.plan",
       title: "Set up a home office", outcome: "A comfortable place for focused work",
@@ -363,7 +363,11 @@ describe("Goals workspace", () => {
       expect(screen.getByRole("button", { name: option.label })).toHaveAccessibleDescription(option.tradeoff);
       expect(screen.getByText(option.tradeoff)).toBeVisible();
     }
-    fireEvent.click(screen.getByRole("button", { name: approaches[2].label }));
+    // The shared button label is single-line. Both lines must wrap inside it and select the same path.
+    const description = screen.getByText(approaches[2].tradeoff);
+    const wrappingContent = description.closest("span.whitespace-normal");
+    expect(wrappingContent).toContainElement(screen.getByText(approaches[2].label));
+    fireEvent.click(description);
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(approaches[2].label));
     expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
     view.rerender(<ChatGoalPlanCard conversational proposal={proposal!} credentials={credentials} />);

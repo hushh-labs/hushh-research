@@ -25,6 +25,9 @@ const CANCELLABLE_STATES = new Set<ScheduledTask["state"]>([
   "needs_review",
 ]);
 
+const CONTROL_PROGRESS = { pause: "Pausing…", resume: "Resuming…", cancel: "Cancelling…" } as const;
+type ControlOperation = keyof typeof CONTROL_PROGRESS;
+
 export function ChatScheduleControlReview({
   offer, ownerId, vaultOwnerToken, recentScheduleId, disabled, onViewed, onSettled, onDismiss,
 }: {
@@ -45,7 +48,8 @@ export function ChatScheduleControlReview({
   const [selectedId, setSelectedId] = useState("");
   const [showOtherRuns, setShowOtherRuns] = useState(false);
   const [error, setError] = useState("");
-  const [acting, setActing] = useState(false);
+  const [pendingOperation, setPendingOperation] = useState<ControlOperation | null>(null);
+  const acting = pendingOperation !== null;
   const [reviewing, setReviewing] = useState(false);
   const [refreshCount, setRefreshCount] = useState(0);
   const request = useRef<AbortController | null>(null);
@@ -117,13 +121,13 @@ export function ChatScheduleControlReview({
     setRefreshCount(count => count + 1);
   }
 
-  async function runControlOperation(operation: "pause" | "resume" | "cancel") {
+  async function runControlOperation(operation: ControlOperation) {
     const signal = request.current?.signal;
     if (disabled || !task || !signal || signal.aborted || attempted.current) return;
     if (operation === "cancel" && !canCancel) return;
     if (operation !== "cancel" && !canControl) return;
     attempted.current = true;
-    setActing(true);
+    setPendingOperation(operation);
     setError("");
     try {
       const updated = await client.control(task, operation, signal);
@@ -153,7 +157,7 @@ export function ChatScheduleControlReview({
         );
       }
     } finally {
-      if (!signal.aborted) setActing(false);
+      if (!signal.aborted) setPendingOperation(null);
     }
   }
 
@@ -179,7 +183,7 @@ export function ChatScheduleControlReview({
               disabled={disabled || acting || attempted.current}
               onClick={() => void runControlOperation("cancel")}
             >
-              {acting ? "Cancelling…" : "Cancel run"}
+              {pendingOperation === "cancel" ? CONTROL_PROGRESS.cancel : "Cancel run"}
             </Button>
           )}
         </div>
@@ -191,7 +195,9 @@ export function ChatScheduleControlReview({
         </p>
         <div className="flex flex-wrap gap-2">
           {canControl && <Button type="button" disabled={disabled || acting || attempted.current}
-            onClick={() => void runControlOperation(cancelOp ? "cancel" : pause ? "pause" : "resume")}>{acting ? "Updating…" : label}</Button>}
+            onClick={() => void runControlOperation(cancelOp ? "cancel" : pause ? "pause" : "resume")}>
+            {pendingOperation === offer.operation ? CONTROL_PROGRESS[pendingOperation] : label}
+          </Button>}
           {!cancelOp && canCancel && (
             <Button
               type="button"
@@ -199,7 +205,7 @@ export function ChatScheduleControlReview({
               disabled={disabled || acting || attempted.current}
               onClick={() => void runControlOperation("cancel")}
             >
-              {acting ? "Cancelling…" : "Cancel run"}
+              {pendingOperation === "cancel" ? CONTROL_PROGRESS.cancel : "Cancel run"}
             </Button>
           )}
         </div>
