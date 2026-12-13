@@ -138,7 +138,13 @@ class CalendarInsightsService:
     async def overview(
         self, *, user_id, date, time_zone, working_hours: WorkingHoursConfig | None = None
     ):
+        from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule
+        from hushh_mcp.services.calendar_booking_store import internal_schedule
+
         hours = working_hours or WorkingHoursConfig()
+        schedule = None if working_hours else await internal_schedule(self.calendar, user_id)
+        schedule = schedule or AvailabilitySchedule.standard(time_zone, hours)
+        time_zone = schedule.time_zone
         time_zone = hours.time_zone or time_zone
         minimum = timedelta(minutes=hours.minimum_focus_minutes)
         first = datetime.fromisoformat(date).date()
@@ -195,10 +201,7 @@ class CalendarInsightsService:
         back_to_back = sum(a[1] == b[0] for i, a in enumerate(busy) for b in busy[i + 1 :])
         focus = []
         if focus_safe:
-            for index, day in enumerate(days):
-                if index not in hours.days:
-                    continue
-                left, right = day_window(day["date"], time_zone, hours.start_time, hours.end_time)
+            for left, right in schedule.windows(start, end):
                 cursor = left
                 for begin, finish, _ in busy:
                     if finish <= left or begin >= right:

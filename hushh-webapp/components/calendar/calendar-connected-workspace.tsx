@@ -1,5 +1,6 @@
 "use client";
 
+import { BookingWorkspace } from "@/components/calendar/booking-workspace";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { sameCalendarInvitationOccurrence } from "@/lib/calendar/calendar-recipient-copy";
 import { CalendarLoading } from "./calendar-loading";
@@ -454,6 +455,7 @@ function ConnectedSchedule({ userId, status, busy, onConnect, onAllowMeetingFile
         </DropdownMenuContent></DropdownMenu>
       </>} />
       {connectionNotice}
+      <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
       <NativeCalendarReactOnly>
         <TopBarRouteExtension width="agent">
           <div data-top-chrome-collapse-consumer="">

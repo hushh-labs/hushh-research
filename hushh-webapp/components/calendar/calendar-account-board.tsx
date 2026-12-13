@@ -1,5 +1,6 @@
 "use client";
 
+import { BookingWorkspace } from "@/components/calendar/booking-workspace";
 import { NativeCalendarLayer, NativeCalendarBoardScope, NativeCalendarReactOnly, calendarNativeDayControls, useNativeCalendarFrame, useNativeCalendarEnabled, type CalendarNativeSection, type CalendarNativeRow } from "./native-calendar-workspace";
 import { shiftCalendarDate } from "./calendar-schedule-presentation";
 import { Browser } from "@capacitor/browser";
@@ -435,6 +436,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <AppPageContentRegion>
     <div className={styles.content} data-calendar-account-board data-calendar-presentation>
       {connectionNotice}
+      <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
       <div role="tabpanel" id={`top-shell-calendar-panel-${tab}`} aria-labelledby={`top-shell-calendar-tab-${tab}`}>
       {tab === "board" ? scheduleView : tab === "invitations" ? <section className={styles.secondary} aria-label="Invitations">
         {/* The account is chosen in the top bar beside the profile, the one selector for this tab. */}

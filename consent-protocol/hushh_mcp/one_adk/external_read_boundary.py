@@ -114,6 +114,8 @@ _CALENDAR_READ_TOOLS = frozenset(
         "calendar_events",
         "calendar_event_detail",
         "calendar_availability",
+        "calendar_schedules",
+        "calendar_booking_links",
         "calendar_free_slots",
     }
 )
@@ -164,6 +166,8 @@ READ_TOOLS = {
     "calendar_events": None,
     "calendar_event_detail": None,
     "calendar_availability": None,
+    "calendar_schedules": None,
+    "calendar_booking_links": None,
     "calendar_free_slots": None,
     "calendar_shared_free_slots": None,
     "calendar_opening_detail": None,
@@ -181,6 +185,7 @@ READ_TOOLS = {
 
 _OWNER_AVAILABILITY_READ_TOOLS = frozenset(
     {
+        "calendar_schedules",
         "calendar_calendars",
         "calendar_availability",
         "calendar_free_slots",
@@ -329,6 +334,14 @@ def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
     if type(tool) is not FunctionTool:
         return False
     name = getattr(tool, "name", None)
+    if name in {"propose_calendar_schedule", "propose_calendar_booking_link"}:
+        from hushh_mcp.agents.calendar import booking_tools
+
+        return (
+            context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+            and tool.func is getattr(booking_tools, name)
+            and not calendar_untrusted_read(context)
+        )
     if name in {"propose_goal_plan", "propose_pod_schedule"}:
         from hushh_mcp.one_adk.goal_plan_proposal import (
             goal_conversation_enabled,
@@ -465,6 +478,10 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
             if isinstance(contact_guard, Mapping) and contact_guard.get("invocation") == invocation:
                 return False
         return True
+    if name in {"calendar_schedules", "calendar_booking_links"}:
+        from hushh_mcp.agents.calendar import booking_tools
+
+        return tool.func is getattr(booking_tools, name)
     if name in {"calendar_shared_free_slots", "calendar_opening_detail"}:
         from hushh_mcp.agents.calendar import opening_tools as calendar_opening_tools
 

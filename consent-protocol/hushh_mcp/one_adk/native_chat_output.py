@@ -99,6 +99,8 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "pkm.add",
         "gmail.connect",
         "calendar.connect",
+        "calendar.review_booking",
+        "calendar.booking_requests",
         "drive.connect",
         "contacts.connect",
         "consent.cancel_request",

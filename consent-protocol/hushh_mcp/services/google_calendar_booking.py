@@ -673,10 +673,19 @@ async def execute_create(
     plan: dict[str, Any],
     binding: tuple[str, ...] | None,
     before_write: Callable[[], Awaitable[None]] | None = None,
+    link_booking_id: str | None = None,
 ) -> dict[str, Any]:
+    if link_booking_id is not None and (
+        not before_write or not binding or plan.get("booking_source") != "booking_link"
+    ):
+        raise GoogleConnectionError("Missing booking authority", status_code=403)
     if not str(plan.get("conference_request_id") or "").strip():
         plan["conference_request_id"] = f"meet_legacy_{proposal_id.removeprefix('gcal_')}"
-    if plan.get("booking_source") != "board" and not plan.get("shared_opening_selection"):
+    if (
+        link_booking_id is None
+        and plan.get("booking_source") != "board"
+        and not plan.get("shared_opening_selection")
+    ):
         calendar._reject_new_conflicts(
             planned=plan.get("primary_conflicts", plan.get("conflicts")),
             current=await plan_conflicts(
@@ -700,7 +709,7 @@ async def execute_create(
         else before_write
     )
     payload = calendar._event_payload(plan)
-    event_id = payload.get("id") or booking_event_id(user_id, plan)
+    event_id = link_booking_id or payload.get("id") or booking_event_id(user_id, plan)
 
     async def insert(payload: dict[str, Any]) -> dict[str, Any]:
         return await calendar._request(
