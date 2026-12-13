@@ -24,9 +24,15 @@ import { cn } from "@/lib/utils";
 import { money, signedMoney, signedPercent, tone } from "./performance-strip";
 import styles from "./portfolio-performance.module.css";
 
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
-export function ConcentrationCard({ data, label }: { data: readonly ConcentrationDatum[]; label: string }) {
-  useMarketCurrency();
+export function ConcentrationCard({
+  data,
+  label,
+  currency = "USD",
+}: {
+  data: readonly ConcentrationDatum[];
+  label: string;
+  currency?: string;
+}) {
   if (!data.length) return null;
   const summary = concentrationSummary(data);
   const widest = Math.max(...data.map((row) => row.weightPct), 0.01);
@@ -52,7 +58,7 @@ export function ConcentrationCard({ data, label }: { data: readonly Concentratio
               <span className={styles.track} aria-hidden="true"><span className={styles.fill} style={{ width: `${(row.weightPct / widest) * 100}%` }} /></span>
               <span className={styles.end}>
                 <span className={cn("block", styles.rowLabel, styles.number)}>{row.weightPct.toFixed(1)}%</span>
-                <span className={cn("block", styles.label, styles.number)}>{money(row.marketValue)}</span>
+                <span className={cn("block", styles.label, styles.number)}>{money(row.marketValue, currency)}</span>
               </span>
             </div>
           ))}
@@ -65,13 +71,14 @@ export function ConcentrationCard({ data, label }: { data: readonly Concentratio
 export function WinnersLosersCard({
   bands,
   positions,
+  currency = "USD",
   onOpenHolding,
 }: {
   bands: readonly GainLossBandDatum[];
   positions?: readonly DashboardPosition[];
+  currency?: string;
   onOpenHolding?: (id: string) => void;
 }) {
-  useMarketCurrency();
   const [expandedTone, setExpandedTone] = useState<BandTone | null>(null);
   const summary = winnersLosers(bands);
   if (summary.total === 0) return null;
@@ -155,7 +162,7 @@ export function WinnersLosersCard({
                             </span>
                             {typeof gain === "number" && Number.isFinite(gain) ? (
                               <span className="block text-[11px] text-muted-foreground">
-                                {signedMoney(gain)}
+                                {signedMoney(gain, position.currency || currency)}
                               </span>
                             ) : null}
                           </span>
@@ -173,7 +180,17 @@ export function WinnersLosersCard({
   );
 }
 
-function MoverRow({ position, onOpen, className }: { position: DashboardPosition; onOpen: () => void; className?: string }) {
+function MoverRow({
+  position,
+  currency = "USD",
+  onOpen,
+  className,
+}: {
+  position: DashboardPosition;
+  currency?: string;
+  onOpen: () => void;
+  className?: string;
+}) {
   const gain = position.gainLoss ?? 0;
   return (
     <button type="button" aria-haspopup="dialog" className={cn(styles.mover, financeStyles.interactiveRow, "relative isolate", className)} onClick={onOpen}>
@@ -183,7 +200,7 @@ function MoverRow({ position, onOpen, className }: { position: DashboardPosition
         {position.name && position.name !== position.displaySymbol ? <span className={cn("block truncate", styles.label)}>{position.name}</span> : null}
       </span>
       <span className={styles.end}>
-        <span className={cn("block", styles.rowLabel, styles.number, tone(gain))}>{signedMoney(gain)}</span>
+        <span className={cn("block", styles.rowLabel, styles.number, tone(gain))}>{signedMoney(gain, position.currency || currency)}</span>
         {position.gainLossPct !== null ? <span className={cn("block", styles.label, styles.number)}>{signedPercent(position.gainLossPct)}</span> : null}
       </span>
     </button>
@@ -191,8 +208,15 @@ function MoverRow({ position, onOpen, className }: { position: DashboardPosition
 }
 
 /** One biggest gain and one biggest loss. Tapping opens the top three of each; each row opens that holding. */
-export function BiggestMoversCard({ positions, onOpenHolding }: { positions: readonly DashboardPosition[]; onOpenHolding: (id: string) => void }) {
-  useMarketCurrency();
+export function BiggestMoversCard({
+  positions,
+  currency = "USD",
+  onOpenHolding,
+}: {
+  positions: readonly DashboardPosition[];
+  currency?: string;
+  onOpenHolding: (id: string) => void;
+}) {
   const [open, setOpen] = useState(false);
   const { gains, losses } = rankMovers(positions, 3);
   if (!gains.length && !losses.length) return null;
@@ -207,23 +231,22 @@ export function BiggestMoversCard({ positions, onOpenHolding }: { positions: rea
             <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
           </button>
           <div className={styles.movers}>
-            {preview.map((position) => <MoverRow key={position.id} position={position} onOpen={() => onOpenHolding(position.id)} />)}
+            {preview.map((position) => <MoverRow key={position.id} position={position} currency={currency} onOpen={() => onOpenHolding(position.id)} />)}
           </div>
         </SurfaceCardContent>
       </SurfaceCard>
       <KaiControlSurface open={open} onOpenChange={setOpen} title="Biggest gains and losses" presentation="sheet" surfaceClassName={cn(financeStyles.detail, financeStyles.sheetFrame)}>
         {gains.length ? <p className={cn(styles.sheetSection, styles.positive)}>Gains</p> : null}
-        {gains.map((position) => <MoverRow key={position.id} position={position} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
+        {gains.map((position) => <MoverRow key={position.id} position={position} currency={currency} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
         {losses.length ? <p className={cn(styles.sheetSection, styles.negative)}>Losses</p> : null}
-        {losses.map((position) => <MoverRow key={position.id} position={position} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
+        {losses.map((position) => <MoverRow key={position.id} position={position} currency={currency} className={styles.sheetRow} onOpen={() => choose(position.id)} />)}
       </KaiControlSurface>
     </>
   );
 }
 
 /** Statement income and fees. Only what the statement reports is shown. */
-export function IncomeFeesCard({ metrics }: { metrics: DashboardSummaryMetrics }) {
-  useMarketCurrency();
+export function IncomeFeesCard({ metrics, currency = "USD" }: { metrics: DashboardSummaryMetrics; currency?: string }) {
   const tiles: Array<{ label: string; value: number }> = [];
   const add = (label: string, value: number | null) => { if (typeof value === "number" && Number.isFinite(value)) tiles.push({ label, value }); };
   add("Income", metrics.totalIncomePeriod);
@@ -240,7 +263,7 @@ export function IncomeFeesCard({ metrics }: { metrics: DashboardSummaryMetrics }
           {tiles.map((tile) => (
             <div key={tile.label}>
               <dt>{tile.label}</dt>
-              <dd className={tone(tile.value)}>{tile.value === 0 ? money(0) : signedMoney(tile.value)}</dd>
+              <dd className={tone(tile.value)}>{tile.value === 0 ? money(0, currency) : signedMoney(tile.value, currency)}</dd>
             </div>
           ))}
         </dl>
@@ -250,25 +273,26 @@ export function IncomeFeesCard({ metrics }: { metrics: DashboardSummaryMetrics }
 }
 
 /** Concentration beside winners and losers plus the movers card, then income and fees. */
-export function PortfolioDetailCards({ concentration, concentrationLabel, bands, positions, metrics, showStatementMetrics, onOpenHolding }: {
+export function PortfolioDetailCards({ concentration, concentrationLabel, bands, positions, metrics, showStatementMetrics, currency = "USD", onOpenHolding }: {
   concentration: readonly ConcentrationDatum[];
   concentrationLabel: string;
   bands: readonly GainLossBandDatum[];
   positions: readonly DashboardPosition[];
   metrics: DashboardSummaryMetrics;
   showStatementMetrics: boolean;
+  currency?: string;
   onOpenHolding: (id: string) => void;
 }) {
   return (
     <div className="space-y-3">
       <div className={styles.grid}>
-        <ConcentrationCard data={concentration} label={concentrationLabel} />
+        <ConcentrationCard data={concentration} label={concentrationLabel} currency={currency} />
         <div className={styles.column}>
-          <WinnersLosersCard bands={bands} positions={positions} onOpenHolding={onOpenHolding} />
-          <BiggestMoversCard positions={positions} onOpenHolding={onOpenHolding} />
+          <WinnersLosersCard bands={bands} positions={positions} currency={currency} onOpenHolding={onOpenHolding} />
+          <BiggestMoversCard positions={positions} currency={currency} onOpenHolding={onOpenHolding} />
         </div>
       </div>
-      {showStatementMetrics ? <IncomeFeesCard metrics={metrics} /> : null}
+      {showStatementMetrics ? <IncomeFeesCard metrics={metrics} currency={currency} /> : null}
     </div>
   );
 }

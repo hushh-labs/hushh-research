@@ -160,6 +160,7 @@ _BACKEND_RUNTIME_ENV_MAP: dict[str, str] = {
     "gmail_chat_reads": "GMAIL_CHAT_READS",
     "google_drive_chat_reads": "GOOGLE_DRIVE_CHAT_READS",
     "curated_mcp_connectors": "CURATED_MCP_CONNECTORS",
+    "one_finance_cross_agent_flywheel": "ONE_FINANCE_CROSS_AGENT_FLYWHEEL",
     "connector_internal_owner_cohort": "CONNECTOR_INTERNAL_OWNER_COHORT",
     "connector_uat_all_users": "CONNECTOR_UAT_ALL_USERS",
     "connector_production_owner_cohort": "CONNECTOR_PRODUCTION_OWNER_COHORT",

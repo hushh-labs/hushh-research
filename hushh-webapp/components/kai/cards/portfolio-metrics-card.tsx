@@ -18,8 +18,7 @@ import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
 import { Icon } from "@/lib/morphy-ux/ui";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
 interface Holding {
   symbol: string;
   name: string;
@@ -45,7 +44,6 @@ export function PortfolioMetricsCard({
   totalValue,
   className,
 }: PortfolioMetricsCardProps) {
-  useMarketCurrency();
   // Calculate diversification score (0-100)
   // Based on Herfindahl-Hirschman Index (HHI)
   const diversificationScore = useMemo(() => {

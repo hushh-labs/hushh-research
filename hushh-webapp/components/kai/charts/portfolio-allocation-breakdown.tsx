@@ -3,14 +3,14 @@
 import type { PortfolioAllocationDatum } from "./portfolio-allocation-bar";
 import styles from "@/components/kai/shared/finance-workspace.module.css";
 import { allocationColor } from "@/lib/kai/allocation-colors";
-import { formatCurrency, formatCurrencyShort } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney, formatSavedPortfolioMoneyShort } from "@/lib/kai/market-value-format";
 import { cn } from "@/lib/utils";
 
 interface PortfolioAllocationBreakdownProps {
   data: PortfolioAllocationDatum[];
   totalValue: number;
   selectedName?: string | null;
+  currency?: string;
   onSelectionChange: (name: string | null) => void;
 }
 
@@ -18,9 +18,11 @@ export function PortfolioAllocationBreakdown({
   data,
   totalValue,
   selectedName,
+  currency = "USD",
   onSelectionChange,
 }: PortfolioAllocationBreakdownProps) {
-  useMarketCurrency();
+  const money = (amount: number) => formatSavedPortfolioMoney(amount, currency);
+  const moneyShort = (amount: number) => formatSavedPortfolioMoneyShort(amount, currency);
   const allocations = data.filter(({ value }) => Number.isFinite(value) && value > 0);
   const allocated = allocations.reduce((sum, { value }) => sum + value, 0);
   const hasReportedTotal = Number.isFinite(totalValue) && totalValue > 0;
@@ -66,9 +68,9 @@ export function PortfolioAllocationBreakdown({
       {canShowRing ? (
         <div className={cn(styles.allocationRing, styles.allocationGlow)} style={{ background: `conic-gradient(from -90deg, ${stops.join(", ")})` }}>
           <div className={styles.allocationRingCenter}>
-            <strong title={formatCurrency(centerValue)}>
-              <span aria-hidden="true">{formatCurrencyShort(centerValue)}</span>
-              <span className="sr-only">{formatCurrency(centerValue)}</span>
+            <strong title={money(centerValue)}>
+              <span aria-hidden="true">{moneyShort(centerValue)}</span>
+              <span className="sr-only">{money(centerValue)}</span>
             </strong>
             <span className={styles.description}>{centerLabel}</span>
           </div>
@@ -93,7 +95,7 @@ export function PortfolioAllocationBreakdown({
                     <span className={styles.allocationDot} style={{ backgroundColor: color }} aria-hidden="true" />
                     {name}
                   </span>
-                  <span className={styles.breakdownAmount}>{formatCurrency(value)}</span>
+                  <span className={styles.breakdownAmount}>{money(value)}</span>
                 </span>
                 <span className={styles.description}>{percent.toFixed(1)}% {hasReportedTotal ? "of portfolio" : "of allocated value"}</span>
                 <span className={styles.breakdownTrack} aria-hidden="true">

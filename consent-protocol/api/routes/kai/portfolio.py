@@ -1088,7 +1088,7 @@ def _derive_account_metadata_from_filename(filename: str) -> dict[str, Any]:
     name = str(filename or "").strip()
     if not name:
         return {}
-    stem = re.sub(r"\.(pdf|csv)$", "", name, flags=re.IGNORECASE).strip()
+    stem = re.sub(r"\.(pdf|csv|xlsx)$", "", name, flags=re.IGNORECASE).strip()
     stem = stem.replace("_", " ").replace("  ", " ")
 
     inferred: dict[str, Any] = {}
@@ -3390,17 +3390,29 @@ async def start_portfolio_import_run(
 
     filename_lower = file.filename.lower()
     content_type = (file.content_type or "").lower()
-    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type
+    is_xlsx_upload = filename_lower.endswith(".xlsx") or "spreadsheetml.sheet" in content_type
+    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type or is_xlsx_upload
     is_pdf_upload = filename_lower.endswith(".pdf") or "pdf" in content_type
     if not (is_pdf_upload or is_csv_upload):
         raise HTTPException(
             status_code=400,
-            detail="Invalid file type. Please upload a PDF or CSV statement.",
+            detail="Invalid file type. Please upload a PDF, CSV, or XLSX statement.",
         )
 
     content = await file.read()
     if len(content) > _MAX_IMPORT_FILE_BYTES:
         raise HTTPException(status_code=400, detail=_MAX_IMPORT_FILE_SIZE_MESSAGE)
+
+    if is_xlsx_upload:
+        from hushh_mcp.agents.portfolio_import.parsers.xlsx_converter import (
+            InvalidXlsxStatementError,
+            convert_xlsx_to_csv_bytes,
+        )
+
+        try:
+            content = convert_xlsx_to_csv_bytes(content)
+        except InvalidXlsxStatementError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     state, run = await _IMPORT_RUN_MANAGER.start_or_get_active(
         user_id=user_id,
@@ -3532,17 +3544,29 @@ async def import_portfolio_stream(
 
     filename_lower = file.filename.lower()
     content_type = (file.content_type or "").lower()
-    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type
+    is_xlsx_upload = filename_lower.endswith(".xlsx") or "spreadsheetml.sheet" in content_type
+    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type or is_xlsx_upload
     is_pdf_upload = filename_lower.endswith(".pdf") or "pdf" in content_type
     if not (is_pdf_upload or is_csv_upload):
         raise HTTPException(
             status_code=400,
-            detail="Invalid file type. Please upload a PDF or CSV statement.",
+            detail="Invalid file type. Please upload a PDF, CSV, or XLSX statement.",
         )
 
     content = await file.read()
     if len(content) > _MAX_IMPORT_FILE_BYTES:
         raise HTTPException(status_code=400, detail=_MAX_IMPORT_FILE_SIZE_MESSAGE)
+
+    if is_xlsx_upload:
+        from hushh_mcp.agents.portfolio_import.parsers.xlsx_converter import (
+            InvalidXlsxStatementError,
+            convert_xlsx_to_csv_bytes,
+        )
+
+        try:
+            content = convert_xlsx_to_csv_bytes(content)
+        except InvalidXlsxStatementError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     state, run = await _IMPORT_RUN_MANAGER.start_or_get_active(
         user_id=user_id,
