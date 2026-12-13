@@ -34,19 +34,25 @@ class _FakeDriveTransport:
         self.in_flight = 0
         self.peak_concurrency = 0
 
-    async def call_tool(
+    async def read_tool(
         self, *, user_id: str, tool_name: str, arguments: dict[str, Any]
     ) -> ExternalMcpToolResult:
         self.calls.append((tool_name, arguments))
         if tool_name == "search_files":
+            assert "text" in arguments and "query" not in arguments
             if self._fail_once:
                 self._fail_once = False
                 raise DriveOAuthError("rate_limited", status_code=429)
             return ExternalMcpToolResult(
                 is_error=False,
-                payload={"files": self._files, "nextPageToken": "tok_page_2"},
+                payload={
+                    "files": [dict(item, accountId="drive_2") for item in self._files],
+                    "nextPageToken": "tok_page_2",
+                },
                 truncated=False,
             )
+        assert arguments.pop("account") == "drive_2"
+        assert set(arguments) == {"fileId"}
         if tool_name == "get_file_metadata":
             self.in_flight += 1
             self.peak_concurrency = max(self.peak_concurrency, self.in_flight)
@@ -55,14 +61,19 @@ class _FakeDriveTransport:
             f = next(item for item in self._files if item["id"] == arguments["fileId"])
             return ExternalMcpToolResult(
                 is_error=False,
-                payload={"id": f["id"], "size": f.get("size", 1024), "headRevisionId": "rev-1"},
+                payload={
+                    "file": {"id": f["id"], "size": f.get("size", 1024), "headRevisionId": "rev-1"}
+                },
                 truncated=False,
             )
         if tool_name == "read_file_content":
             f = next(item for item in self._files if item["id"] == arguments["fileId"])
             return ExternalMcpToolResult(
                 is_error=False,
-                payload={"text": f.get("text", "Statement Jan 2025")},
+                payload={
+                    "fileContent": f.get("text", "Statement Jan 2025"),
+                    "contentTruncated": True,
+                },
                 truncated=False,
             )
         raise AssertionError(f"unexpected tool {tool_name}")
@@ -122,6 +133,9 @@ async def test_connector_reader_bounds_concurrency_size_and_retries_429():
     ids = {doc.file_id for doc in page.candidates}
     assert "f_big" not in ids
     long_doc = next(doc for doc in page.candidates if doc.file_id == "f_long")
+    assert long_doc.source_sha256 is None
+    assert long_doc.source_revision == "rev-1"
+    assert all(doc.truncated for doc in page.candidates)
     assert long_doc.truncated is True
     assert len((long_doc.excerpt_text or "").encode("utf-8")) <= MAX_EXCERPT_BYTES
 
@@ -281,3 +295,159 @@ def test_information_exchange_modules_enforce_400_line_bacterial_limit():
         assert len(lines) <= 400, (
             f"{path.name} exceeded 400-line bacterial limit ({len(lines)} lines)"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["unknown", "pending", "unplaced", "shared", "hussh_pods"])
+async def test_hub_never_uses_owner_drive_or_unauthenticated_relay(mode):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services.information_exchange.contracts import ExchangeError
+
+    reader = AsyncMock()
+    service = PreparationDispatcher(
+        reader=reader,
+        in_pod_override=False,
+        placement_resolver=lambda _: asyncio.sleep(0, result=mode),
+    )
+    with pytest.raises(ExchangeError) as failure:
+        await service.prepare(
+            owner_user_id="owner",
+            request=PreparationRequest(request_id="request", query="my files"),
+        )
+    assert failure.value.code == (
+        "owner_pod_session_required" if mode == "hussh_pods" else "owner_placement_unavailable"
+    )
+    reader.search_and_inspect.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_pod_locks_before_read_and_rechecks_before_assessment(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import pod_config, pod_session_authority
+    from hushh_mcp.services.information_exchange.contracts import ExchangeError
+
+    reader, assessor = AsyncMock(), AsyncMock()
+    service = PreparationDispatcher(
+        reader=reader,
+        assessor=assessor,
+        in_pod_override=True,
+        placement_resolver=lambda _: asyncio.sleep(0, result="hussh_pods"),
+    )
+    request = PreparationRequest(request_id="request", query="my files")
+    auth = SimpleNamespace(
+        hushh_id="pod", store=SimpleNamespace(_log=None), require_held=AsyncMock()
+    )
+    monkeypatch.setattr(pod_session_authority, "active_session_authority", lambda: auth)
+    with pytest.raises(ExchangeError) as failure:
+        await service.prepare(owner_user_id="owner", request=request)
+    assert failure.value.code == "pod_custody_unavailable"
+    auth.store._log = SimpleNamespace(_owner_id="pod")
+    locked = pod_config.PodConfig(session_only_lockdown=True)
+    monkeypatch.setattr(
+        pod_config,
+        "resolve_pod_config",
+        AsyncMock(side_effect=[locked, pod_config.PodConfig(), locked]),
+    )
+    assert (
+        await service.prepare(owner_user_id="owner", request=request)
+    ).status == "session_locked"
+    reader.search_and_inspect.assert_not_awaited()
+    assert (
+        await service.prepare(owner_user_id="owner", request=request)
+    ).status == "session_locked"
+    reader.search_and_inspect.assert_awaited_once()
+    assessor.assess.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_private_coverage_requires_evidence_inside_the_file(monkeypatch):
+    from unittest.mock import Mock
+
+    from hushh_mcp.runtime_providers import factory
+
+    provider = Mock(side_effect=AssertionError("no provider selection"))
+    monkeypatch.setattr(factory, "build_managed_runtime_client", provider)
+    service = CoverageAssessor()
+    document = CandidateDocument(
+        file_id="file",
+        name="statement_2025-02.pdf",
+        mime_type="application/pdf",
+        excerpt_text="Account statement for 2025",
+    )
+    result = await service.assess(
+        query="account", requested_periods=["2025-02"], candidates=[document]
+    )
+    provider.assert_not_called()
+    assert result.coverage_status == "partial"
+    assert result.missing_periods == ["2025-02"]
+    corrected = document.model_copy(update={"excerpt_text": "Account statement for February 2025"})
+    result = await service.assess(
+        query="account", requested_periods=["2025-02"], candidates=[corrected]
+    )
+    assert result.coverage_status == "matched"
+    assert result.covered_periods == ["2025-02"]
+    provider.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_candidate_failure_joins_pending_reads_before_returning():
+    from hushh_mcp.services.information_exchange.contracts import ExchangeError
+
+    reading = asyncio.Event()
+    finished = asyncio.Event()
+    release = asyncio.Event()
+
+    class Transport:
+        async def read_tool(self, *, user_id, tool_name, arguments):
+            if tool_name == "search_files":
+                return {"files": [{"id": k, "name": k} for k in ("slow", "failed")]}
+            if arguments["fileId"] == "failed":
+                await reading.wait()
+                raise ExchangeError("lease_lost", status=403)
+            reading.set()
+            try:
+                await release.wait()
+            finally:
+                finished.set()
+
+    reader = ConnectorReader(transport_resolver=lambda _: Transport())
+    try:
+        with pytest.raises(ExchangeError, match="lease_lost"):
+            await asyncio.wait_for(reader.search_and_inspect(owner_user_id="user", query="tax"), 2)
+        assert finished.is_set()
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", ["   ", " a  ", "a" * 201])
+async def test_invalid_query_never_opens_the_drive_transport(query):
+    from pydantic import ValidationError
+
+    from hushh_mcp.services.information_exchange.contracts import ExchangeError
+
+    with pytest.raises(ValidationError):
+        PreparationRequest(request_id="request", query=query)
+    reader = ConnectorReader(transport_resolver=lambda _: pytest.fail("transport opened"))
+    with pytest.raises(ExchangeError) as exc:
+        await reader.search_and_inspect(owner_user_id="user", query=query)
+    assert exc.value.status == 422
+
+
+@pytest.mark.asyncio
+async def test_dates_alone_are_never_evidence_of_the_requested_document():
+    doc = CandidateDocument(
+        file_id="file",
+        name="trip.pdf",
+        mime_type="application/pdf",
+        excerpt_text="Vacation plans for February 2025",
+    )
+    result = await CoverageAssessor().assess(
+        query="February 2025 bank statements", requested_periods=["2025-02"], candidates=[doc]
+    )
+    assert result.coverage_status == "no_match"
+    assert not result.matched_files
+    assert not result.covered_periods
