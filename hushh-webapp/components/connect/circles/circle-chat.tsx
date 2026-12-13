@@ -628,9 +628,12 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       await cacheTargets(page.replyTargets);
       if (!active.current || generation !== historyGeneration.current) return;
       const refreshed = new Map([...targetsRef.current, ...messagesRef.current.map((item) => [item.id, item] as const)]);
+      const receipts = new Map(page.receipts?.map((receipt) => [receipt.id, receipt]));
       messagesRef.current = opened.map((item) => {
         const current = refreshed.get(item.id);
-        return current && (current.revision ?? 0) > (item.revision ?? 0) ? current : item;
+        const latest = current && (current.revision ?? 0) > (item.revision ?? 0) ? current : item;
+        const receipt = receipts.get(item.id);
+        return receipt ? { ...latest, receipt: { recipientCount: receipt.recipientCount, readCount: receipt.readCount } } : latest;
       }).filter(accepts);
       setMessages(messagesRef.current); setHasOlder(page.hasMore);
       mergeMembershipEvents(page.events); last.current = messagesRef.current.at(-1)?.sequence ?? 0;
