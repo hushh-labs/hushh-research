@@ -213,6 +213,7 @@ async def test_q36_q39_unreplied_sent_excludes_threads_with_inbound_reply(monkey
 
     class _FakeReader:
         def __init__(self, **_: object) -> None:
+            self._gmail = _.get("gmail")  # reused by the inbound reader
             self._offered_message_ids: tuple[str, ...] = ()
             self._offered_thread_ids: tuple[str, ...] = ()
 
@@ -316,8 +317,8 @@ def test_calendar_event_summary_and_duration_crosses_midnight_projection() -> No
 
 
 def test_cross_source_chained_reads_parallel_step1_and_403_drive_tolerance() -> None:
-    """Up to 16 chained owner reads succeed, Step-1 parallel reads don't self-block, and 403 Drive doesn't poison."""
-    assert external_read_boundary._MAX_CHAINED_OWNER_READS == 16
+    """Up to 24 chained owner reads succeed, Step-1 parallel reads don't self-block, and 403 Drive doesn't poison."""
+    assert external_read_boundary._MAX_CHAINED_OWNER_READS == 24
     assert external_read_boundary._MAX_MAIL_DRILLDOWNS == 4
     assert history_projection._MAX_ACTIVITY_STEPS == 32
 
