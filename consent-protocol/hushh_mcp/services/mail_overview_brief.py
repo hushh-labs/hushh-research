@@ -1109,6 +1109,11 @@ def _card(
         ],
         "_thread": thread,
         "_body": lead["_body"],
+        "_sender_key": hashlib.sha256(
+            norm(primary.from_address or primary.from_name).encode()
+        ).hexdigest()
+        if primary.from_address or primary.from_name
+        else "",
         "_body_long": lead["_body_long"],
         "_sort": lead["_key"],
         # Not shown and not stored: how far back the open requests reach, so a caller can tell
@@ -1437,6 +1442,7 @@ def verify_items(
             sender_of=lambda message: norm(message.from_address or message.from_name),
         )
         card["_proofs"] = sorted(proofs)
+        card["repeats_verified"] = True
         if len(proofs) > 1:
             card["repeat_count"] = len(proofs)
     for card in attention:

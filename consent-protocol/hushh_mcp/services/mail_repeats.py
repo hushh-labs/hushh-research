@@ -40,7 +40,7 @@ COPY_QUOTE_WORDS = 8
 # The client reads at most this many proofs for one card.
 MAX_EVIDENCE = 4
 # Not shown and not sent to the model: how a card was grouped and which messages it counted.
-PRIVATE_KEYS = ("_requester", "_body", "_body_long", "_proofs")
+PRIVATE_KEYS = ("_sender_key", "_requester", "_body", "_body_long", "_proofs")
 
 _TYPOGRAPHY = str.maketrans(
     {
@@ -159,8 +159,9 @@ def _keys(card: dict[str, Any]) -> set[tuple[str, ...]]:
     digest = card.get("_body")
     keys: set[tuple[str, ...]] = set()
     if isinstance(digest, str) and digest:
-        if person:
-            keys.add(("body", person, digest))
+        sender = card.get("_sender_key") or person
+        if sender:
+            keys.add(("body", sender, digest))
         if card.get("_body_long"):
             keys.add(("copy", digest))
         return keys
@@ -262,6 +263,8 @@ def occurrences(
 def merge_repeats(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The cards with every repeat of an ask folded into one, in the order of their first member.
 
+    Count distinct message identities across the retained open findings of this mailbox.
+    A new subject or a later delivery does not reset an open request.
     A card that is merged gains ``repeat_count`` (how many times the ask came, at least two). One that
     is not merged is returned unchanged. The input is never modified. Cards are grouped oldest first,
     so the same set of cards always gives the same groups whatever order they were passed in.
@@ -342,7 +345,10 @@ def _fold(cluster: list[dict[str, Any]]) -> dict[str, Any]:
     if all(item is not None for item in held):
         distinct: set[str] = set().union(*held)  # type: ignore[arg-type]
         merged["_proofs"] = sorted(distinct)
-        merged["repeat_count"] = max(len(distinct), 2)
+        if len(distinct) > 1:
+            merged["repeat_count"] = len(distinct)
+        else:
+            merged.pop("repeat_count", None)
     else:
         merged.pop("_proofs", None)
         merged["repeat_count"] = sum(_count(card) for card in cluster)

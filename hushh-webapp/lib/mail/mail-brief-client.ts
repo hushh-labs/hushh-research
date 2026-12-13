@@ -97,6 +97,7 @@ export type BriefPriority = { level: PriorityLevel; why: string | null };
 export type AskedRole = "direct" | "cc_only";
 
 export type AttentionItem = {
+  repeatsVerified?: boolean;
   id: string;
   kind: AttentionKind;
   title: string;
@@ -386,6 +387,7 @@ function parseAttention(value: unknown): AttentionItem {
     action: { kind: action.kind, sourceId, draft },
     evidence,
     obligations,
+    ...(item.repeats_verified === true && { repeatsVerified: true }),
     ...summaryOf(item),
     ...askedRoleOf(item),
     ...priorityOf(item),
