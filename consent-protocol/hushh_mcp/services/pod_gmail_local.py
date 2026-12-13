@@ -43,6 +43,7 @@ from hushh_mcp.services.pod_connector_tokens import (
     NOT_CONNECTED,
     SCOPE_NOT_GRANTED,
     ConnectorTokenError,
+    brokered_access_token,
     google_token_source,
     required_scopes,
 )
@@ -148,7 +149,7 @@ def _held(account_id: str = "") -> Optional[store.ConnectorCredential]:
                 service=GMAIL, action="grant", account_id=account_id
             )
         except PodHubUnavailable:
-            return None
+            raise GmailMetadataError("retryable") from None
         status = str(body.get("status") or store.STATUS_ABSENT)
         if status not in {store.STATUS_CONNECTED, store.STATUS_NEEDS_REAUTH}:
             return None
@@ -284,31 +285,14 @@ class PodGmailConnection(GmailReceiptsService):
         if self._local_selection is not None:
             self._credential()
         elif self._account_id and self._account_id != "default" and _hosted_ace_brokered_gmail():
-            from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
-                PodHubClient,
-                PodHubUnavailable,
-            )
-
             try:
                 async with asyncio.timeout(_BROKER_TIMEOUT_S):
-                    bridged = await asyncio.to_thread(
-                        PodHubClient().broker_google_connector_token,
-                        service=GMAIL,
-                        action="access_token",
-                        level=level,
-                        account_id=self._account_id,
-                    )
+                    token, _ = await brokered_access_token(GMAIL, level, self._account_id)
+                    return token
             except TimeoutError:
                 raise GmailMetadataError("retryable") from None
-            except PodHubUnavailable as exc:
-                msg = str(exc)
-                if "reauth" in msg or "status=401" in msg:
-                    raise GmailMetadataError("reconnect_required") from None
-                raise GmailMetadataError("retryable") from None
-            tok = str(bridged.get("accessToken") or "").strip()
-            if not tok:
-                raise GmailMetadataError("connect_required")
-            return tok
+            except ConnectorTokenError as exc:
+                raise GmailMetadataError(_TOKEN_CODES.get(exc.code, "retryable")) from None
         try:
             effective_account_id = (
                 self._account_id if self._account_id and self._account_id != "default" else ""

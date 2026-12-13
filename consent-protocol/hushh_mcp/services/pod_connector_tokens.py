@@ -55,6 +55,53 @@ class ConnectorTokenError(RuntimeError):
         self.code = code
 
 
+async def brokered_access_token(service: str, level: str, account_id: str) -> tuple[str, int]:
+    """A rejected pod request says nothing about the owner's Google grant."""
+    from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable
+
+    try:
+        result = await asyncio.to_thread(
+            PodHubClient().broker_google_connector_token,
+            service=service,
+            action="access_token",
+            level=level,
+            account_id=account_id,
+        )
+    except PodHubUnavailable as exc:
+        if exc.reason_code in {
+            "SCOPE_NOT_GRANTED",
+            "google_permission_required",
+            "GMAIL_READ_PERMISSION_REQUIRED",
+        }:
+            raise ConnectorTokenError(SCOPE_NOT_GRANTED) from None
+        if exc.reason_code in {
+            "NEEDS_REAUTH",
+            "GMAIL_REAUTH_REQUIRED",
+            "google_reauthorization_required",
+        }:
+            raise ConnectorTokenError(NEEDS_REAUTH) from None
+        if exc.reason_code in {"google_not_connected", "GMAIL_NOT_CONNECTED"}:
+            raise ConnectorTokenError(NOT_CONNECTED) from None
+        raise ConnectorTokenError(PROVIDER_UNREACHABLE) from None
+    status = result.get("status")
+    if status == store.STATUS_NEEDS_REAUTH:
+        raise ConnectorTokenError(NEEDS_REAUTH)
+    if status == store.STATUS_ABSENT:
+        raise ConnectorTokenError(NOT_CONNECTED)
+    token = result.get("accessToken")
+    ttl = result.get("expiresInS", 900)
+    if (
+        status != store.STATUS_CONNECTED
+        or result.get("connected") is False
+        or not isinstance(token, str)
+        or not token.strip()
+        or type(ttl) is not int
+        or ttl <= 0
+    ):
+        raise ConnectorTokenError(PROVIDER_UNREACHABLE)
+    return token.strip(), ttl
+
+
 def required_scopes(service: str, level: str, granted: tuple[str, ...]) -> tuple[str, ...]:
     """The first scope set for (service, level) that the login fully holds."""
     alternatives = (CONNECTOR_SCOPES.get(service) or {}).get(level)
@@ -190,32 +237,15 @@ class PodGoogleTokenSource:
         post: Optional[google.Post] = None,
     ) -> str:
         if credential.client_profile == store.HUB_BRIDGED_PROFILE:
-            from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
-                PodHubClient,
-                PodHubUnavailable,
-            )
-
             try:
-                bridged = await asyncio.to_thread(
-                    PodHubClient().broker_google_connector_token,
-                    service=service,
-                    action="access_token",
-                    level=level,
-                    account_id=credential.account_id or "default",
+                token_val, ttl = await brokered_access_token(
+                    service, level, credential.account_id or "default"
                 )
-            except PodHubUnavailable as exc:
-                msg = str(exc)
-                if "SCOPE_NOT_GRANTED" in msg or "google_permission_required" in msg:
-                    raise ConnectorTokenError(SCOPE_NOT_GRANTED) from None
-                if "NEEDS_REAUTH" in msg or "reauth" in msg or "status=401" in msg:
+            except ConnectorTokenError as exc:
+                if exc.code in {NEEDS_REAUTH, NOT_CONNECTED}:
                     self.forget(service, account_id=credential.account_id)
-                    raise ConnectorTokenError(NEEDS_REAUTH) from None
-                raise ConnectorTokenError(PROVIDER_UNREACHABLE) from None
-            token_val = str(bridged.get("accessToken") or "").strip()
-            if not token_val:
-                self.forget(service, account_id=credential.account_id)
-                raise ConnectorTokenError(NOT_CONNECTED)
-            expires_at = now + max(int(bridged.get("expiresInS") or 900), 120)
+                raise
+            expires_at = now + ttl
             self._cache[(credential_key(service, credential.account_id), scopes)] = (
                 credential.credential_id,
                 credential.generation,

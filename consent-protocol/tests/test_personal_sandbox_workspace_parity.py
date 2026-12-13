@@ -328,3 +328,94 @@ async def test_personal_sandbox_multi_account_calendar_and_inline_mail_directive
     assert err["status"] == "connect_required"
     assert ctx.state["hussh:pending_directive:gmail_mailbox"]["payload"]["type"] == "gmail.connect"
     assert ctx.state["hussh:pending_directive:gmail_mailbox"]["payload"]["purpose"] == "read"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "body", "mail", "calendar"),
+    [
+        (401, {"detail": {"code": "POD_IDENTITY_REQUIRED"}}, "retryable", None),
+        (503, {"detail": {"code": "unknown_reauth_state"}}, "retryable", None),
+        (200, {"status": "connected"}, "retryable", None),
+        (200, {"status": "needs_reauth"}, "reconnect_required", "google_reauthorization_required"),
+        (200, {"status": "absent"}, "connect_required", "google_not_connected"),
+        (
+            403,
+            {"detail": {"code": "SCOPE_NOT_GRANTED"}},
+            "reconnect_required",
+            "google_permission_required",
+        ),
+        (
+            401,
+            {"detail": {"code": "google_reauthorization_required"}},
+            "reconnect_required",
+            "google_reauthorization_required",
+        ),
+    ],
+)
+async def test_broker_read_recovery_requires_a_grant_outcome(
+    monkeypatch, status, body, mail, calendar
+):
+    from hushh_mcp.services import pod_connector_credentials as creds
+    from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
+    from hushh_mcp.services.google_connection_service import GoogleConnectionError
+    from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+    from hushh_mcp.services.pod_google_connections import PodGoogleConnections
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+
+    _activate_personal_sandbox(monkeypatch)
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example.test")
+    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock())
+    monkeypatch.setattr(creds, "_ACTIVE", {})
+
+    def respond(self, path, *, json):
+        assert path == "/api/one/google/pod-access-token"
+        assert json["accountId"] == "work"
+        if json["action"] == "grant":
+            return SimpleNamespace(status_code=200, json=lambda: {"status": "connected"})
+        assert json["action"] == "access_token"
+        return SimpleNamespace(status_code=status, json=lambda: body)
+
+    monkeypatch.setattr(PodHubClient, "post", respond)
+    with pytest.raises(GmailMetadataError) as gmail:
+        await PodGmailConnection(OWNER_UID, account_id="work")._token(OWNER_UID, "read")
+    assert gmail.value.code == mail
+    connection = PodGoogleConnections(owner_user_id=OWNER_UID, account_id="work")
+    with pytest.raises(GoogleConnectionError) as cal:
+        await connection.access_token(user_id=OWNER_UID, service="calendar", access_level="read")
+    assert cal.value.reason_code == calendar
+    if calendar is None:
+        assert cal.value.status_code >= 500
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("account", ["default", "work"])
+@pytest.mark.parametrize("status", [401, 503, 200])
+async def test_failed_grant_observation_is_not_a_disconnection(monkeypatch, account, status):
+    from hushh_mcp.services import pod_connector_credentials as creds
+    from hushh_mcp.services.google_connection_service import GoogleConnectionError
+    from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+    from hushh_mcp.services.pod_google_connections import PodGoogleConnections
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+
+    _activate_personal_sandbox(monkeypatch)
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example.test")
+    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock())
+    monkeypatch.setattr(creds, "_ACTIVE", {})
+    monkeypatch.setattr(creds, "_HUB_GRANT_CACHE", {})
+
+    def refuse(self, path, *, json):
+        assert json["action"] == "grant"
+        assert json["accountId"] == account
+        return SimpleNamespace(status_code=status, json=lambda: {"status": "unknown"})
+
+    monkeypatch.setattr(PodHubClient, "post", refuse)
+    connection = PodGmailConnection(OWNER_UID, account_id=account)
+    port = PodLocalEmailReadPort(OWNER_UID, owner_session=True, connection=connection)
+    assert await port.preflight_mail_read_status(user_id=OWNER_UID) == "unavailable"
+    calendar = PodGoogleConnections(owner_user_id=OWNER_UID, account_id=account)
+    with pytest.raises(GoogleConnectionError) as error:
+        await calendar.access_token(user_id=OWNER_UID, service="calendar", access_level="read")
+    assert error.value.status_code == 503
+    assert not error.value.reason_code
+    assert not creds._HUB_GRANT_CACHE
