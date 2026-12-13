@@ -41,15 +41,34 @@ export type ExchangeEvidenceRef = {
 
 export type ExchangePreparationResponse = {
   request_id: string;
-  dispatch_mode: "inline" | "pod" | "session_locked";
-  coverage: CoverageStatus;
-  summary: string;
-  missing_periods: string[];
-  evidence: ExchangeEvidenceRef[];
+  status: "session_locked" | "ready" | "partial_page";
+  execution_mode: "pod_direct";
+  hosting_mode: string;
+  assessment: {
+    coverage_status: CoverageStatus;
+    requested_periods: string[];
+    covered_periods: string[];
+    missing_periods: string[];
+    matched_files: Array<{
+      file_id: string;
+      name: string;
+      covered_periods: string[];
+      relevance_reason: string;
+      source_sha256: string | null;
+    }>;
+    summary: string;
+  } | null;
+  next_page_token: string | null;
   scanned_count: number;
-  read_count: number;
-  truncated: boolean;
-  session_lockdown_notice?: string | null;
+  message: string;
+};
+
+export type SealedExchangeArtifact = Omit<SealedExchangePayload, "wrapped_key_b64"> & {
+  artifact_id: string;
+  name: string;
+  mime_type: string;
+  source_sha256: string;
+  plaintext_bytes: number;
 };
 
 export type ExchangeEnvelopeRecord = {
@@ -67,7 +86,6 @@ export type ExchangeEnvelopeRecord = {
   purchase_id?: string | null;
   recipient_key_id: string;
   recipient_key_fingerprint: string;
-  ciphertext_sha256?: string;
   view_only: boolean;
   coverage?: CoverageStatus;
   summary_hint?: string | null;
@@ -77,10 +95,14 @@ export type ExchangeEnvelopeRecord = {
   expires_at?: string | null;
   revoked_at?: string | null;
   payment_event_id?: string | null;
-  ciphertext_b64?: string;
-  iv_b64?: string;
-  aad_b64?: string;
+  artifacts?: SealedExchangeArtifact[];
   wrapped_key_b64?: string;
+};
+
+type OpenedEnvelope = ExchangeEnvelopeRecord & {
+  status: "released";
+  wrapped_key_b64: string;
+  artifacts: SealedExchangeArtifact[];
 };
 
 export type SecretShareMode = "named_connection" | "fragment_link";
@@ -276,10 +298,7 @@ export async function sealExchangeEnvelopePayload(input: {
  * Open a released X25519 + AES-256-GCM envelope on the recipient device.
  */
 export async function openSealedExchangeEnvelope(input: {
-  envelope: Pick<
-    ExchangeEnvelopeRecord,
-    "ciphertext_b64" | "iv_b64" | "aad_b64" | "wrapped_key_b64" | "ciphertext_sha256"
-  >;
+  envelope: SealedExchangePayload;
   recipientKeyId: string;
   recipientPrivateKey: string;
 }): Promise<Uint8Array> {
@@ -439,23 +458,17 @@ function authHeaders(vaultOwnerToken?: string | null): Record<string, string> {
 }
 
 export const InformationExchangeService = {
-  async prepare(
-    input: {
-      request_id: string;
-      exchange_kind: ExchangeKind;
-      query_text: string;
-      connector_id?: string;
-      folder_id?: string | null;
-      period_start?: string | null;
-      period_end?: string | null;
-      max_files?: number;
-      recipient_user_id?: string | null;
-    },
-    vaultOwnerToken: string,
-  ): Promise<ExchangePreparationResponse> {
-    const res = await ApiService.apiFetch("/api/one/information-exchange/prepare", {
+  async prepare(input: {
+    request_id: string;
+    query: string;
+    requested_periods?: string[];
+    connector?: "google_drive";
+    page_token?: string | null;
+    max_candidates?: number;
+  }): Promise<ExchangePreparationResponse> {
+    const res = await ApiService.ownerPodRequest("information-exchange/prepare", {
       method: "POST",
-      headers: authHeaders(vaultOwnerToken),
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(input),
     });
     return parseJson<ExchangePreparationResponse>(res);
@@ -472,21 +485,23 @@ export const InformationExchangeService = {
       recipient_key_id: string;
       recipient_key_fingerprint: string;
       wrapped_key_b64: string;
-      ciphertext_b64: string;
-      iv_b64: string;
-      aad_b64: string;
-      ciphertext_sha256: string;
+      scope: string;
+      artifacts: [SealedExchangeArtifact];
+      purchase_id?: string | null;
       view_only?: boolean;
-      coverage?: CoverageStatus;
-      summary_hint?: string | null;
       expires_in_hours?: number;
     },
     vaultOwnerToken: string,
   ): Promise<ExchangeEnvelopeRecord> {
+    // Each call to sealExchangeEnvelopePayload generates one fresh content key.
+    if (input.artifacts.length !== 1) {
+      throw new InformationExchangeError("single_sealed_artifact_required", 422);
+    }
+    const artifact = { ...input.artifacts[0], name: "Sealed attachment" };
     const res = await ApiService.apiFetch("/api/one/information-exchange/envelopes/allow", {
       method: "POST",
       headers: authHeaders(vaultOwnerToken),
-      body: JSON.stringify(input),
+      body: JSON.stringify({ ...input, artifacts: [artifact] }),
     });
     return parseJson<ExchangeEnvelopeRecord>(res);
   },
@@ -516,12 +531,12 @@ export const InformationExchangeService = {
   async openEnvelope(
     envelopeId: string,
     authToken: string,
-  ): Promise<ExchangeEnvelopeRecord> {
+  ): Promise<OpenedEnvelope> {
     const res = await ApiService.apiFetch(
       `/api/one/information-exchange/envelopes/${encodeURIComponent(envelopeId)}/open`,
       { method: "GET", headers: authHeaders(authToken) },
     );
-    return parseJson<ExchangeEnvelopeRecord>(res);
+    return parseJson<OpenedEnvelope>(res);
   },
 
   async cancelOrRevokeEnvelope(
