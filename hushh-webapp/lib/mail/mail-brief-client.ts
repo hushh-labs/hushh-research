@@ -67,6 +67,7 @@ export type DueRole = "promised" | "needed_by" | "due";
 
 /** One independent request or promise inside a conversation. A card holds all of its conversation's. */
 export type Obligation = {
+  rescheduleMissed?: boolean;
   id: string;
   kind: AttentionKind;
   title: string;
@@ -317,6 +318,7 @@ function parseObligation(value: unknown): Obligation {
     due: parseDue(item.due),
     term,
     status: item.status,
+    ...(item.reschedule_missed === true && { rescheduleMissed: true }),
     evidence: parseEvidenceList(item.evidence),
     resolution,
     ...summaryOf(item),

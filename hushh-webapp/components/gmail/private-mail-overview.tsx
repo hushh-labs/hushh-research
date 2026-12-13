@@ -475,6 +475,7 @@ export function PrivateMailOverview({
           reason: obligation.reason,
           ...(obligation.due ? { due: obligation.due.label } : {}),
           status: obligation.status,
+          ...(obligation.rescheduleMissed && { reschedule_missed: true }),
         })),
         // The finding the brief already checked against the email, so the follow-up is recorded from it.
         ...(() => {

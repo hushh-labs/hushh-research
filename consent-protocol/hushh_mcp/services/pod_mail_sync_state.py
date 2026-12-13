@@ -106,7 +106,7 @@ def fingerprint(identity: str) -> str:
     # model either.
     attention = copy.deepcopy(properties.get("attention", {}))
     item = attention.get("items", {})
-    optional = {"summary", "requester"}
+    optional = {"summary", "requester", "reschedule_missed"}
     for field in optional:
         item.get("properties", {}).pop(field, None)
     if "required" in item:

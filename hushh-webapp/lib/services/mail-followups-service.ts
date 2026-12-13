@@ -17,6 +17,7 @@ import {
 
 /** What One already worked out about a conversation, handed to the reply writer as context. */
 export type DraftObligation = {
+  reschedule_missed?: boolean;
   title: string;
   reason?: string;
   due?: string;

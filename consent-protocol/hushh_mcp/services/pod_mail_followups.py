@@ -108,6 +108,7 @@ class DraftObligation(BaseModel):
     """What One already worked out about the email, shown to the reply writer as context."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
+    reschedule_missed: Literal[True] | None = None
     title: str = Field(min_length=1, max_length=160)
     reason: str | None = Field(default=None, max_length=220)
     due: str | None = Field(default=None, max_length=60)
@@ -428,7 +429,15 @@ _SAVED_FINDINGS_LIMIT = 8
 
 
 async def run_mail(
-    operation, selection, *, owner, check, consent_token, model_factory, progressive=False
+    operation,
+    selection,
+    *,
+    owner,
+    check,
+    consent_token,
+    model_factory,
+    progressive=False,
+    free_time=None,
 ):
     await check()
 
@@ -523,6 +532,7 @@ async def run_mail(
         model_factory=model_factory,
         delivery_context=(connection, held),
         settlement=settlement,
+        free_time=free_time,
     )
 
 
@@ -543,6 +553,16 @@ async def _draft_reply(selection, source, **context):
         "signer": getattr(selection, "signer", None),
         "today": drafting.local_now(selection.timezone)["date"],
     }
+    lookup = context.pop("free_time", None)
+    proposals = None
+    if any(
+        getattr(item, "reschedule_missed", False) and item.status == "open"
+        for item in selection.obligations
+    ):
+        from hushh_mcp.services.mail_proposals import options
+
+        proposals = await options(drafting.local_now(selection.timezone), lookup)
+        ask["proposals"] = proposals
     kept = drafting.draft_key(
         owner=context["owner"],
         connection=context["credential_id"],
@@ -556,7 +576,7 @@ async def _draft_reply(selection, source, **context):
             # Nothing is written again, but the mailbox must still be the one this was written for.
             await context["reader"].require_current()
             return held
-    written = await _write_draft_reply(selection, source, **context)
+    written = await _write_draft_reply(selection, source, proposals=proposals, **context)
     drafting.remember_draft(kept, written)
     return written
 
@@ -575,6 +595,7 @@ async def _write_draft_reply(
     consent_token,
     model_factory,
     credential_id,
+    proposals=None,
 ):
     """A reply written from the whole conversation, today's date and the person actually writing."""
     from hushh_mcp.services import pod_mail_draft as drafting
@@ -661,6 +682,8 @@ async def _write_draft_reply(
         if handed_to_owner or (roles is not None and roles.reading != "clear")
         else None,
     )
+    if proposals is not None:
+        prompt["proposals"] = proposals
     revision = ai_selection_revision()
     model = model_factory()
 
@@ -675,7 +698,7 @@ async def _write_draft_reply(
             timeout_seconds=35,
             retry_on_failure=False,
             # Only when the owner is watching: the words are reported as the model writes them.
-            on_partial_text=_watch_words if drafting.watching() else None,
+            on_partial_text=_watch_words if drafting.watching() and proposals is None else None,
         )
 
     def _watch_words(raw: str) -> None:
@@ -919,6 +942,7 @@ async def assess_mail(
     model_factory,
     delivery_context=None,
     settlement=None,
+    free_time=None,
 ):
     reader = new_reader()
     if operation == "account":
@@ -1230,6 +1254,7 @@ async def assess_mail(
         return await _draft_reply(
             selection,
             source,
+            free_time=free_time,
             rows=rows,
             ids=ids,
             reader=reader,

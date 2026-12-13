@@ -416,11 +416,12 @@ _SCHEDULING = re.compile(
     re.IGNORECASE,
 )
 _FIXES = {
+    "missed_meeting": "Apologise with Sorry and offer every supplied proposal verbatim. Ask to confirm one.",
     "no_next_step": (
         "The reply only thanks or acknowledges. Rewrite it so it carries the concrete next step the "
         "conversation calls for: the answer, the question to ask, a proposal, or a decision, using only "
         "facts in the thread. If a date or time in the thread has already passed (compare it with `now`), "
-        "do not confirm it as upcoming: ask for a new time or for the other person's availability."
+        "do not confirm it as upcoming: propose a new time from proposals when supplied."
     ),
 }
 
@@ -585,7 +586,17 @@ async def write_reply(
         return result
 
     answer = await ask(prompt)
-    parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+
+    def checked(answer: dict[str, Any]) -> dict[str, Any]:
+        parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+        if "proposals" in prompt:
+            from hushh_mcp.services.mail_proposals import valid
+
+            if not valid(parts["body"], prompt["proposals"]):
+                parts["problems"].append("missed_meeting")
+        return parts
+
+    parts = checked(answer)
     wrong = faults(parts)
     if parts["problems"] or wrong:
         again = {
@@ -601,7 +612,7 @@ async def write_reply(
             },
         }
         answer = await ask(again)
-        parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+        parts = checked(answer)
         wrong = faults(parts)
     if wrong:
         # A backwards reply is never shown. Code writes the plain one the roles call for, or there is none.
@@ -636,6 +647,14 @@ async def write_reply(
                     {"label": "Ask for availability", "body": ask},
                     *parts["suggestions"],
                 ][:3]
+    if "proposals" in prompt:
+        from hushh_mcp.services.mail_proposals import valid
+
+        if not valid(parts["body"], prompt["proposals"]):
+            raise ValueError("missed_meeting")
+        parts["suggestions"] = [
+            s for s in parts["suggestions"] if valid(s["body"], prompt["proposals"])
+        ]
     parts.pop("_loose", None)
     parts.pop("problems", None)
     return parts
