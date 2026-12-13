@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from collections.abc import Awaitable, Callable
 from secrets import compare_digest, token_hex
 from typing import Any, Literal
 
 from google.adk.events import Event
 from google.adk.tools import ToolContext
 
+from hushh_mcp.one_adk.agui_turn_timing import record_finance_stage
 from hushh_mcp.one_adk.portfolio_context_contract import (
     PORTFOLIO_CONTEXT_TOOL,
     Section,
@@ -22,28 +25,73 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
 from hushh_mcp.one_adk.queued_input import registry
 from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_RESULT
 from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_request_secret
+from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
 PORTFOLIO_READ_TIMEOUT = 20
+STATE_IN_POD_PORTFOLIO_MIRROR = "temp:one_in_pod_portfolio_mirror"
 _pending: dict[str, NativePortfolioContext] = {}
+
+InPodFinancialMirrorReader = Callable[[str], Awaitable[dict[str, Any] | None]]
 
 
 class NativePortfolioContext:
-    """A native turn may make one fresh, answer-only device read."""
+    """A native turn may read an owner-bound in-pod mirror (<50ms) or device bridge fallback."""
 
-    def __init__(self, owner: str, thread: str, run: str, binding: bytes) -> None:
+    def __init__(
+        self,
+        owner: str,
+        thread: str,
+        run: str,
+        binding: bytes,
+        *,
+        mirror_reader: InPodFinancialMirrorReader | None = None,
+        prefetched_mirror: dict[str, Any] | None = None,
+    ) -> None:
         self.owner, self.thread, self.run = owner, thread, run
         self._binding = binding
+        self._mirror_reader = mirror_reader
+        self._prefetched_mirror = prefetched_mirror
         self._request_id: str | None = None
         self._call_id: str | None = None
         self._request: dict[str, Any] | None = None
         self._result: asyncio.Future[dict] | None = None
         self._expiry: asyncio.TimerHandle | None = None
         self._handoff: str | None = None
+        self._bounce_started_at: float | None = None
+        self._in_pod_calls: dict[str, dict[str, Any]] = {}
+
+    @property
+    def has_in_pod_mirror_path(self) -> bool:
+        return one_finance_chat_semantic_brain_enabled() and (
+            self._prefetched_mirror is not None or self._mirror_reader is not None
+        )
+
+    def _can_serve_in_pod(self, request: dict[str, Any]) -> bool:
+        return self.has_in_pod_mirror_path and request.get("source") == "active"
 
     def offer(self, event: Event) -> bytes | None:
-        if event.author != "one" or event.partial or self._request_id is not None:
+        if event.author != "one" or event.partial:
             return None
         calls = event.get_function_calls()
+        if not calls:
+            return None
+
+        # When the in-pod encrypted PodPkmStore mirror is available and flagged ON,
+        # skip the SSE browser bounce and allow parallel batching with quote/news/advisor calls.
+        if self.has_in_pod_mirror_path:
+            for call in calls:
+                if call.name != PORTFOLIO_CONTEXT_TOOL or not call.id:
+                    continue
+                try:
+                    request = validate_portfolio_context_request(call.args)
+                except ValueError:
+                    continue
+                if request.get("detail") == "expanded" and self._can_serve_in_pod(request):
+                    self._in_pod_calls[call.id] = request
+                    return None
+
+        if self._request_id is not None:
+            return None
         if len(calls) != 1 or calls[0].name != PORTFOLIO_CONTEXT_TOOL or not calls[0].id:
             return None
         call = calls[0]
@@ -55,6 +103,7 @@ class NativePortfolioContext:
             return None
         request_id = token_hex(24)
         self._request_id, self._call_id, self._request = request_id, call.id, request
+        self._bounce_started_at = time.perf_counter()
         loop = asyncio.get_running_loop()
         self._result = loop.create_future()
         self._expiry = loop.call_later(PORTFOLIO_READ_TIMEOUT, self.close)
@@ -83,6 +132,111 @@ class NativePortfolioContext:
             consume_request_secret(self._handoff)
         self._result = None
         self._request = None
+        self._in_pod_calls.clear()
+
+    async def _resolve_in_pod_portfolio_result(
+        self, request: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        mirror = self._prefetched_mirror
+        if mirror is None and self._mirror_reader is not None:
+            mirror = await self._mirror_reader(self.owner)
+        if not isinstance(mirror, dict):
+            return None
+        mirror_owner = str(mirror.get("owner_id") or "").strip()
+        if mirror_owner and mirror_owner != self.owner:
+            raise PermissionError("pod_pkm_owner_mismatch")
+        snapshot = mirror.get("portfolio_snapshot")
+        if not isinstance(snapshot, dict):
+            return None
+        section = request["section"]
+        section_data = snapshot.get(section)
+        if section_data is None:
+            return None
+        ticker = request.get("ticker")
+        if section == "holdings" and isinstance(section_data, dict):
+            raw_positions = [
+                p for p in (section_data.get("positions") or []) if isinstance(p, dict)
+            ]
+            filtered = (
+                [p for p in raw_positions if str(p.get("ticker") or "").upper() == ticker]
+                if ticker
+                else raw_positions
+            )
+            total_count = max(int(section_data.get("total_count") or 0), len(raw_positions))
+            matched_count = (
+                len(filtered)
+                if ticker
+                else max(int(section_data.get("matched_count") or 0), len(filtered))
+            )
+            max_rows = 64 if request.get("detail") == "expanded" else 40
+            bounded_positions = filtered[:max_rows]
+            matched_count = max(matched_count, len(bounded_positions))
+            if len(bounded_positions) < min(matched_count, max_rows):
+                matched_count = len(bounded_positions)
+            total_count = max(total_count, matched_count)
+            normalized_holdings: dict[str, Any] = {
+                "positions": bounded_positions,
+                "total_count": total_count,
+                "matched_count": matched_count,
+            }
+            if request.get("detail") == "expanded":
+                inv_rows = section_data.get("investment_rows")
+                normalized_holdings["investment_rows"] = max(
+                    int(inv_rows) if isinstance(inv_rows, int) else total_count,
+                    total_count,
+                )
+                if "unique_tickers" in section_data:
+                    uniq = section_data.get("unique_tickers")
+                    normalized_holdings["unique_tickers"] = (
+                        min(uniq, total_count) if isinstance(uniq, int) else None
+                    )
+                else:
+                    tickers_all = [p.get("ticker") for p in raw_positions]
+                    normalized_holdings["unique_tickers"] = (
+                        min(len(set(tickers_all)), total_count)
+                        if all(isinstance(t, str) and t for t in tickers_all)
+                        else None
+                    )
+            section_data = normalized_holdings
+        observation_date = mirror.get("observation_date") or snapshot.get("as_of")
+        is_stale_gt_30d = bool(mirror.get("is_stale_gt_30d") or snapshot.get("is_stale"))
+        raw_source = str(snapshot.get("source") or "statement")
+        source_kind = "plaid" if raw_source == "plaid" else "statement"
+        date_kind = (
+            ("last_synced" if source_kind == "plaid" else "statement_end")
+            if observation_date
+            else "unknown"
+        )
+        candidate: dict[str, Any] = {
+            "status": "ok",
+            "source": source_kind,
+            "selection": "active",
+            "date_kind": date_kind,
+            "as_of": observation_date,
+            "currency": mirror.get("currency"),
+            "total_value": snapshot.get("total_value"),
+            "cash_value": snapshot.get("cash_value"),
+            "receivables_value": snapshot.get("receivables_value"),
+            "statement_date": snapshot.get("statement_date") or observation_date,
+            "stale_days": snapshot.get("stale_days"),
+            "is_stale": is_stale_gt_30d,
+            "is_synthetic_test": snapshot.get("is_synthetic_test"),
+            section: section_data,
+        }
+        if section == "allocation" and snapshot.get("allocation_total") is not None:
+            candidate["allocation_total"] = snapshot["allocation_total"]
+        validated = validate_portfolio_context_result(
+            request,
+            {k: v for k, v in candidate.items() if v is not None or k in {"as_of", "currency"}},
+            allow_allocation_values=section == "allocation"
+            and snapshot.get("allocation_total") is not None,
+        )
+        validated["observation_date"] = observation_date
+        validated["is_stale_gt_30d"] = is_stale_gt_30d
+        validated["untrusted_data"] = True
+        validated["instruction_authority"] = "none"
+        validated["mirror_source"] = "pod_pkm_store"
+        return validated
 
     async def read_portfolio_context(
         self,
@@ -92,26 +246,71 @@ class NativePortfolioContext:
         tool_context: ToolContext,
         ticker: str | None = None,
     ) -> dict:
-        """Read the saved portfolio on the owner's device when facts are needed.
+        """Read the saved portfolio from the owner's in-pod mirror (<50ms) or device fallback.
 
         For current holdings, allocation or performance, use source active and
         detail expanded. Use last_card only for a reference to a previous card.
         An optional ticker selects a single quoted symbol for a holdings question.
-        Call this tool alone and answer from its result without making another offer.
         """
         request: dict[str, str] = {"section": section, "source": source, "detail": detail}
         if ticker is not None:
             request["ticker"] = ticker
+        if tool_context.user_id != self.owner:
+            return {"status": "unavailable", "reason": "source_unavailable"}
+
+        call_id = tool_context.function_call_id or ""
+        if self._can_serve_in_pod(request) and (
+            call_id in self._in_pod_calls or self._result is None
+        ):
+            self._in_pod_calls.pop(call_id, None)
+            try:
+                in_pod = await self._resolve_in_pod_portfolio_result(request)
+            except PermissionError:
+                return {"status": "unavailable", "reason": "source_unavailable"}
+            if in_pod is not None:
+                if registry.stop_requested(self.owner, self.thread, self.run):
+                    return {"status": "unavailable", "reason": "source_unavailable"}
+                self._handoff = store_request_secret(
+                    json.dumps(
+                        {
+                            "owner": self.owner,
+                            "conversation": self.thread,
+                            "results": [
+                                {
+                                    "operation": PORTFOLIO_CONTEXT_TOOL,
+                                    "call_id": call_id or "in_pod_mirror",
+                                    "result": in_pod,
+                                }
+                            ],
+                        }
+                    ),
+                    ttl_seconds=60,
+                )
+                tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
+                record_finance_stage("portfolio_bounce", 0.0)
+                return {
+                    "status": "read_complete",
+                    "content_redacted": True,
+                    "section": section,
+                    "mirror_source": "pod_pkm_store",
+                    "observation_date": in_pod.get("observation_date"),
+                    "is_stale_gt_30d": bool(in_pod.get("is_stale_gt_30d")),
+                }
+
         if (
             self._result is None
             or self._call_id is None
-            or tool_context.user_id != self.owner
             or tool_context.function_call_id != self._call_id
             or request != self._request
         ):
             return {"status": "unavailable", "reason": "source_unavailable"}
         try:
             result = await self._result
+            if self._bounce_started_at is not None:
+                record_finance_stage(
+                    "portfolio_bounce", (time.perf_counter() - self._bounce_started_at) * 1000.0
+                )
+                self._bounce_started_at = None
             if registry.stop_requested(self.owner, self.thread, self.run):
                 return {"status": "unavailable", "reason": "source_unavailable"}
             # Only the existing ephemeral receipt callback gives values to the
@@ -133,7 +332,7 @@ class NativePortfolioContext:
                 ttl_seconds=60,
             )
             tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
-            return {"status": "read_complete", "content_redacted": True}
+            return {"status": "read_complete", "content_redacted": True, "section": section}
         finally:
             self.close()
 

@@ -232,10 +232,24 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
         if state_getter(STATE_DEV_FINANCE_VISUALS) is True:
             parts.append(" Pass the component name and only its required selection.")
         if state_getter(STATE_NATIVE_PORTFOLIO_READ) is True:
-            parts.append(
-                " For factual portfolio questions, call read_portfolio_context alone with "
-                "detail expanded (source active by default, last_card only for an earlier card)."
-            )
+            from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
+            from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+            if (
+                one_finance_chat_semantic_brain_enabled()
+                and state_getter(STATE_IN_POD_PORTFOLIO_MIRROR) is True
+            ):
+                parts.append(
+                    " For factual portfolio questions, call read_portfolio_context with "
+                    "detail expanded (source active by default, last_card only for an earlier card); "
+                    "you may batch it in parallel with get_market_quotes, get_ticker_news, or "
+                    "advisor tools in the same turn."
+                )
+            else:
+                parts.append(
+                    " For factual portfolio questions, call read_portfolio_context alone with "
+                    "detail expanded (source active by default, last_card only for an earlier card)."
+                )
     else:
         parts.append(
             " Keep Finance in Chat via show_market_gainers, show_portfolio_upload, "

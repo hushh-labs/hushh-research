@@ -326,11 +326,16 @@ def test_private_pod_keyless_quote_prioritizes_yahoo_fast_and_rescues_yfinance_t
     import hushh_mcp.runtime_settings as runtime_settings
 
     monkeypatch.setattr(runtime_settings, "pod_mode", lambda: True)
+    monkeypatch.delenv("HUSSH_HUB_BASE_URL", raising=False)
     pod_fast_plan = fetchers._quote_provider_plan("NVDA", False, False, False)
     assert [name for name, _fn in pod_fast_plan] == ["yahoo_quote_fast"]
 
     pod_full_plan = fetchers._quote_provider_plan("NVDA", False, False, True)
     assert [name for name, _fn in pod_full_plan] == ["yahoo_quote_fast", "yfinance"]
+
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://uat.one.hussh.ai")
+    pod_hub_plan = fetchers._quote_provider_plan("NVDA", False, False, False)
+    assert [name for name, _fn in pod_hub_plan] == ["hub_public_quote", "yahoo_quote_fast"]
 
     # Even outside pod mode, a yfinance timeout must NOT skip yahoo_quote_fast rescue.
     monkeypatch.setattr(runtime_settings, "pod_mode", lambda: False)
@@ -421,3 +426,263 @@ def test_cross_agent_flywheel_feature_flag_and_prompt_kernel_gating(monkeypatch)
     assert "CROSS-AGENT MONEY FLYWHEEL" not in _build_finance_cue(
         state.get, typed_finance_chat=True
     )
+
+
+@pytest.mark.asyncio
+async def test_private_pod_closed_market_replays_hub_public_quotes_and_seeds_l1(monkeypatch):
+    """PR-1A: Closed US market inside a cold Private Pod replays Hub L2 via public /api/market/quotes."""
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    import hushh_mcp.runtime_settings as runtime_settings
+    from hushh_mcp.market_data.ports import MarketDataRequest
+    from hushh_mcp.services import market_provider_cache
+    from hushh_mcp.services.market_insights_cache import MarketInsightsCache
+    from hushh_mcp.services.market_refresh_policy import MarketPriceRefreshPaused
+
+    # Sunday 2026-12-13 15:00 UTC -> US market closed.
+    closed_ts = datetime(2026, 12, 13, 15, 0, 0, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr(market_provider_cache.time, "time", lambda: closed_ts)
+    monkeypatch.setattr(market_provider_cache, "us_market_is_open", lambda _m=None: False)
+
+    class _NoDbPodStore:
+        async def get_entry(self, _key: str):
+            return None
+
+        async def find_latest_by_prefix(self, _prefix: str, *, limit: int = 6):
+            return []
+
+    local_cache = MarketInsightsCache()
+    monkeypatch.setattr(market_provider_cache, "market_insights_cache", local_cache)
+    monkeypatch.setattr(
+        market_provider_cache, "get_market_cache_store_service", lambda: _NoDbPodStore()
+    )
+
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "quotes": [
+                    {
+                        "symbol": "NVDA",
+                        "price": 127.95,
+                        "change_percent": 1.895,
+                        "change_pct": 1.895,
+                        "as_of": "2026-12-11T20:55:24+00:00",
+                        "is_stale": True,
+                        "market_state": "closed",
+                        "company_name": "NVIDIA Corporation",
+                        "source": "Yahoo Chart (Batch)",
+                    }
+                ],
+            },
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        fetchers.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+    req = MarketDataRequest("quote", ("NVDA",), allow_slow_fallbacks=False)
+
+    # Negative control: non-pod Hub mode must NOT call Hub public quotes on closed cold miss.
+    monkeypatch.setattr(runtime_settings, "pod_mode", lambda: False)
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://uat.one.hussh.ai")
+    with pytest.raises(MarketPriceRefreshPaused):
+        await market_provider_cache.cached_market_provider_read(
+            req,
+            provider_identity="legacy:fh0:fmp0",
+            fetcher=AsyncMock(side_effect=AssertionError("live external fetcher must not run")),
+        )
+    assert seen_requests == []
+
+    # Positive path: Private Pod reads Hub's public last-close cache with zero PII/auth headers.
+    monkeypatch.setattr(runtime_settings, "pod_mode", lambda: True)
+    quote = await market_provider_cache.cached_market_provider_read(
+        req,
+        provider_identity="legacy:fh0:fmp0",
+        fetcher=AsyncMock(side_effect=AssertionError("live external fetcher must not run")),
+    )
+    assert quote["ticker"] == "NVDA"
+    assert quote["price"] == pytest.approx(127.95)
+    assert quote["change_percent"] == pytest.approx(1.895)
+    assert quote["is_stale"] is True
+    assert quote["stale_reason"] == "market_closed"
+    assert quote["quoted_at"] == "2026-12-11T20:55:24+00:00"
+    assert len(seen_requests) == 1
+    assert str(seen_requests[0].url) == "https://uat.one.hussh.ai/api/market/quotes?symbols=NVDA"
+    req_header_keys = {k.lower() for k in seen_requests[0].headers.keys()}
+    assert "authorization" not in req_header_keys
+    assert "x-hushh-pod-id" not in req_header_keys
+    assert "x-hushh-pod-space" not in req_header_keys
+
+    # Repeat read inside the same pod hits seeded L1 memory with zero Hub HTTP hops.
+    second = await market_provider_cache.cached_market_provider_read(
+        req,
+        provider_identity="legacy:fh0:fmp0",
+        fetcher=AsyncMock(side_effect=AssertionError("live external fetcher must not run")),
+    )
+    assert second["price"] == pytest.approx(127.95)
+    assert len(seen_requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_yahoo_chart_403_falls_back_to_query2_and_quote_row_preserves_none_change(
+    monkeypatch,
+):
+    """PR-1A: 403 on query1 fails over to query2; unknown change_pct stays None (never 0.0)."""
+    import httpx
+
+    from hushh_mcp.one_adk import finance_market_tools
+
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "query1.finance.yahoo.com":
+            return httpx.Response(403, json={})
+        return httpx.Response(
+            200,
+            json={
+                "chart": {
+                    "result": [
+                        {
+                            "meta": {
+                                "symbol": "NVDA",
+                                "regularMarketPrice": 127.95,
+                                "longName": "NVIDIA Corporation",
+                                "currency": "USD",
+                                "regularMarketTime": 1797022524,
+                            }
+                        }
+                    ]
+                }
+            },
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(fetchers, "_provider_in_cooldown", lambda _k: False)
+    monkeypatch.setattr(
+        fetchers.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+    rows = await fetchers._fetch_yahoo_quotes(["NVDA"])
+    assert hosts == ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
+    assert len(rows) == 1
+    assert rows[0]["price"] == pytest.approx(127.95)
+    assert rows[0]["change_percent"] is None
+
+    normalized = finance_market_tools._quote_row("NVDA", rows[0])
+    assert normalized is not None
+    assert normalized["change_percent_today"] is None
+    assert normalized["as_of"] == rows[0]["quoted_at"]
+
+
+def test_native_chat_projects_one_finance_card_without_changing_the_tool_result(monkeypatch):
+    import json
+
+    from google.adk.events import Event
+    from google.genai import types
+
+    from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+
+    result = {
+        "status": "ok",
+        "quotes": [
+            {"ticker": "NVDA", "name": "NVIDIA", "price": 142.5, "change_percent_today": 1.2}
+        ],
+    }
+
+    event = Event(
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[types.Part.from_function_response(name="get_market_quotes", response=result)],
+        ),
+    )
+    original = event.model_dump()
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
+    assert encode_native_chat_output(event) == b""
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    frame = json.loads(encode_native_chat_output(event).removeprefix(b"data: "))
+    [part] = frame["content"]["parts"]
+    response = part["functionResponse"]
+    assert response["name"] == "send_a2ui_json_to_client"
+    [message] = response["response"]["validated_a2ui_json"]
+    surface = message["createSurface"]
+    assert surface["catalogId"] == "hussh.ai:morphy-one/v1"
+    assert surface["dataModel"]["ticker"] == "NVDA"
+    assert surface["dataModel"]["stock"]["price"] == "$142.50"
+    assert event.model_dump() == original
+
+
+def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_order(monkeypatch):
+    from types import SimpleNamespace
+
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.tool_scoping import (
+        LEGACY_FINANCE_CARD_TOOLS,
+        scope_leaf_tools_before_model,
+    )
+
+    def _make_request():
+        names = [
+            "get_market_quotes",
+            "show_portfolio_card",
+            "read_portfolio_context",
+            "show_portfolio_upload",
+            "show_market_gainers",
+            "search_verified_advisors",
+            "show_stock_preview",
+            "gmail_search_mail",
+        ]
+        decls = [genai_types.FunctionDeclaration(name=n, description=n) for n in names]
+        return SimpleNamespace(
+            model="gemini-3.8-flash",
+            contents=[],
+            tools_dict={n: object() for n in names},
+            config=SimpleNamespace(tools=[genai_types.Tool(function_declarations=decls)]),
+        )
+
+    # Negative control: flag OFF leaves declarations untouched.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
+    req_off = _make_request()
+    scope_leaf_tools_before_model(
+        SimpleNamespace(state={"temp:one_native_visual_chat": True}), req_off
+    )
+    assert len(req_off.config.tools[0].function_declarations) == 8
+
+    # Negative control: non-visual chat leaves declarations untouched.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    req_non_visual = _make_request()
+    scope_leaf_tools_before_model(
+        SimpleNamespace(state={"temp:one_native_visual_chat": False}), req_non_visual
+    )
+    assert len(req_non_visual.config.tools[0].function_declarations) == 8
+
+    # Flag ON + STATE_NATIVE_VISUAL_CHAT removes all 4 legacy show_* tools in exact order.
+    req_on = _make_request()
+    scope_leaf_tools_before_model(
+        SimpleNamespace(state={"temp:one_native_visual_chat": True}), req_on
+    )
+    remaining = [d.name for d in req_on.config.tools[0].function_declarations]
+    assert remaining == [
+        "get_market_quotes",
+        "read_portfolio_context",
+        "search_verified_advisors",
+        "gmail_search_mail",
+    ]
+    assert LEGACY_FINANCE_CARD_TOOLS.isdisjoint(set(remaining))
+    assert LEGACY_FINANCE_CARD_TOOLS.isdisjoint(set(req_on.tools_dict.keys()))

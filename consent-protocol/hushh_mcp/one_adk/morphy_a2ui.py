@@ -1786,6 +1786,10 @@ def build_stock_preview_surface(
     *,
     ticker: str,
     company_name: str | None = None,
+    price_label: str | None = None,
+    change_label: str | None = None,
+    as_of_label: str | None = None,
+    quality_badge: str | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
     """Compose the single-ticker Stock Preview A2UI v1.0 surface."""
@@ -1794,14 +1798,24 @@ def build_stock_preview_surface(
         raise ValueError(f"Invalid ticker for stock preview: {ticker!r}")
     intent_ticker = clean_ticker.lower()
     sid = surface_id or f"stock_{intent_ticker}_{uuid4().hex[:12]}"
+    subtitle_parts: list[str] = []
+    if company_name and company_name.strip():
+        subtitle_parts.append(company_name.strip()[:80])
+    if quality_badge and quality_badge.strip():
+        subtitle_parts.append(quality_badge.strip()[:48])
+    if as_of_label and as_of_label.strip():
+        subtitle_parts.append(as_of_label.strip()[:40])
+    subtitle = (
+        " · ".join(subtitle_parts)[:140]
+        if subtitle_parts
+        else "Confirm before starting multi-horizon Kai analysis."
+    )
+    clean_price = str(price_label or "").strip()[:32] or "Loading..."
+    clean_change = str(change_label or "").strip()[:32] or "--"
     return _compose_card_surface(
         surface_id=sid,
         title=f"{clean_ticker} research preview",
-        subtitle=(
-            company_name.strip()[:120]
-            if company_name and company_name.strip()
-            else "Confirm before starting multi-horizon Kai analysis."
-        ),
+        subtitle=subtitle,
         capability_accent="finance",
         body_ids=["stock_metrics", "stock_chart"],
         components=[
@@ -1846,14 +1860,106 @@ def build_stock_preview_surface(
             "surfaceKind": "stock_preview",
             "ticker": clean_ticker,
             "stock": {
-                "price": "Loading...",
-                "change": "--",
+                "price": clean_price,
+                "change": clean_change,
                 "positionSummary": "Checking vault",
                 "points": [
                     {"label": "Prior", "value": 100},
                     {"label": "Latest", "value": 100},
                 ],
             },
+        },
+    )
+
+
+def build_market_quotes_surface(
+    *,
+    quotes: list[dict[str, Any]],
+    unavailable: list[str] | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a public live-spot MarketSnapshot A2UI v1.0 surface for 1+ quoted tickers.
+
+    Contains strictly public market quotes (spot price, daily change, source, as-of date)
+    kept completely distinct from any saved brokerage statement figures.
+    """
+    valid_quotes = [q for q in quotes if isinstance(q, dict) and str(q.get("ticker") or "").strip()]
+    if not valid_quotes:
+        raise ValueError("build_market_quotes_surface requires at least one valid quote row")
+    sid = surface_id or f"market_quotes_{uuid4().hex[:12]}"
+    metric_items: list[dict[str, Any]] = []
+    rows: list[list[str]] = []
+    as_of_seen = ""
+    for row in valid_quotes[:10]:
+        sym = str(row.get("ticker") or "").strip().upper()[:16]
+        name = str(row.get("name") or sym).strip()[:64]
+        raw_price = row.get("price")
+        price_str = (
+            f"${float(raw_price):,.2f}"
+            if isinstance(raw_price, (int, float)) and raw_price > 0
+            else "N/A"
+        )
+        raw_chg = row.get("change_percent_today")
+        if isinstance(raw_chg, (int, float)):
+            chg_val = float(raw_chg)
+            chg_str = f"{'+' if chg_val > 0 else ''}{chg_val:.2f}%"
+            role = "success" if chg_val > 0 else "danger" if chg_val < 0 else None
+        else:
+            chg_str = "--"
+            role = None
+        source = str(row.get("source") or "live").strip()[:28]
+        as_of = str(row.get("as_of") or "").strip()[:32]
+        if as_of and not as_of_seen:
+            as_of_seen = as_of
+        rows.append([sym, name, price_str, chg_str, source])
+        if len(metric_items) < 3:
+            item: dict[str, Any] = {"label": sym, "value": price_str, "delta": chg_str}
+            if role:
+                item["semanticRole"] = role
+            metric_items.append(item)
+
+    unavail_clean = [
+        str(sym).strip().upper()[:16] for sym in (unavailable or []) if str(sym or "").strip()
+    ]
+    subtitle_bits = [f"Live spot quotes ({len(rows)} ticker{'s' if len(rows) != 1 else ''})"]
+    if as_of_seen:
+        subtitle_bits.append(f"As of {as_of_seen[:19]}")
+    if unavail_clean:
+        subtitle_bits.append(f"Unavailable: {', '.join(unavail_clean[:3])}")
+
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Live market quotes",
+        subtitle=" · ".join(subtitle_bits)[:140],
+        capability_accent="finance",
+        body_ids=["quotes_metrics", "quotes_table"],
+        components=[
+            {
+                "id": "quotes_metrics",
+                "component": "MetricStrip",
+                "items": metric_items,
+            },
+            {
+                "id": "quotes_table",
+                "component": "DataTable",
+                "label": "Public live spot quotes",
+                "columns": ["Ticker", "Company", "Spot Price", "Today", "Source"],
+                "rows": rows,
+                "previewRows": 6,
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Refresh quotes",
+                "intent": "finance.refresh_market",
+                "variant": "outline",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "market_quotes",
+            "quoteCount": len(rows),
+            "asOf": as_of_seen or None,
         },
     )
 
