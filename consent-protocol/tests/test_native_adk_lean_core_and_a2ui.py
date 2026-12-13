@@ -45,7 +45,11 @@ from hushh_mcp.one_adk.morphy_a2ui_toolset import (
     send_a2ui_json_to_client,
 )
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
-from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
+from hushh_mcp.one_adk.pod_schedule_proposal import (
+    pod_schedule_control_from_result,
+    propose_pod_schedule,
+    review_pod_schedule_control,
+)
 from hushh_mcp.one_adk.skill_toolset import EXPECTED_ONE_SKILL_NAMES, load_one_domain_skills
 from hushh_mcp.one_adk.state_keys import STATE_USER_ID
 from hushh_mcp.one_adk.workspace_toolsets import GmailToolset
@@ -226,7 +230,70 @@ def test_send_a2ui_json_to_client_validates_and_sanitizes_history() -> None:
     assert any(d.get("activityType") == "one.a2ui_surface.v1" for d in descriptors)
 
 
-def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions() -> None:
+def test_saved_schedule_control_can_offer_review_only_in_dev_typed_chat(monkeypatch):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    context = SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"})
+    preview = review_pod_schedule_control("resume", refer_to_last=True, tool_context=context)
+    assert preview == {
+        "status": "review_requested",
+        "type": "pod.schedule_control",
+        "operation": "resume",
+        "query": "",
+        "refer_to_last": True,
+    }
+    assert pod_schedule_control_from_result({**preview, "schedule_id": "untrusted"}) == preview
+    assert pod_schedule_control_from_result({**preview, "query": "a different run"}) is None
+    context.state["temp:one_execution_surface"] = "scheduled_task"
+    assert review_pod_schedule_control("pause", "Pending work", tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+
+
+def test_dev_schedule_preview_delivers_reviewable_terms_without_a_standalone_card(monkeypatch):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    proposal = propose_pod_schedule(
+        "Next meeting prep",
+        "Prepare for the next meeting on Calendar.",
+        "weekly",
+        "2026-12-14T07:30:00-08:00",
+        "America/Los_Angeles",
+        "2026-12-28T07:30:00-08:00",
+    )
+    event = SimpleNamespace(
+        id="evt_1",
+        invocation_id="inv_1",
+        author="one",
+        partial=False,
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="propose_pod_schedule",
+                    response={**proposal, "request_id": "untrusted"},
+                )
+            ],
+        ),
+    )
+    raw = encode_native_chat_output(event)
+    decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
+    assert decoded["content"]["parts"] == [
+        {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
+    ]
+    assert proposal["ends_at"] == "2026-12-28T15:30:00+00:00"
+
+    # An inclusive final date must include that morning's run. The storage
+    # contract rejects every slot at or after the authorization cutoff.
+    recurring = ("Morning note", "Return one line", "daily", "2026-12-13T03:50:00+05:30")
+    inclusive = propose_pod_schedule(*recurring, "Asia/Kolkata", "2026-12-22")
+    assert inclusive["ends_at"] == "2026-12-22T18:30:00+00:00"
+    assert "ends_at" not in propose_pod_schedule(*recurring, "Asia/Kolkata", "2026-02-30")
+    assert "ends_at" not in propose_pod_schedule(*recurring, "Invalid/Zone", "2026-12-22")
+
+
+def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     cases = [
         (
             "manage_connector",
@@ -291,9 +358,10 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
 
 
 def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> None:
-    assert len(EXPECTED_ONE_SKILL_NAMES) == 13
+    assert len(EXPECTED_ONE_SKILL_NAMES) == 15
     skills = load_one_domain_skills()
-    assert len(skills) == 13
+    assert len(skills) == 15
+    assert tuple(skill.name for skill in skills) == EXPECTED_ONE_SKILL_NAMES
     for skill in skills:
         for text in (skill.frontmatter.description, skill.instructions):
             assert "\u2014" not in text, f"Em dash found in skill {skill.frontmatter.name}"

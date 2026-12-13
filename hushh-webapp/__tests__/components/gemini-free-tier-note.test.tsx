@@ -99,7 +99,10 @@ describe("Gemini free-tier note", () => {
     expect(GEMINI_FREE_TIER_NOTE).not.toMatch(/detect|checked|your key is (free|unpaid)/i);
     expect(GEMINI_FREE_TIER_NOTE).not.toContain(String.fromCharCode(0x2014));
 
-    fireEvent.change(screen.getByLabelText("API endpoint"), { target: { value: "vertex_api_key" } });
+    const endpointTrigger = screen.getByLabelText("API endpoint");
+    fireEvent.click(endpointTrigger);
+    fireEvent.keyDown(endpointTrigger, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "Google Cloud Vertex API key" }));
     expect(screen.queryByTestId("gemini-free-tier-note")).toBeNull();
   });
 

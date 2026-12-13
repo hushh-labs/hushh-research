@@ -9,6 +9,8 @@ Use this playbook when connecting, inspecting, refreshing, adding accounts to, o
 
 ## Unified 8-Connector Lifecycle
 - Call `manage_connector(provider=<provider>, operation="status")` in typed chat whenever a connector is disconnected, needs reconnection, or the owner asks to check status, add another account (for example a second Gmail inbox, an additional Plaid bank, or a new Custom MCP server), or manage permissions.
+- Call `manage_connector(provider=<provider>, operation="sync_now")` for an immediate reversible sync trigger on a connected provider (for example refreshing Plaid balances, Gmail metadata, or Calendar state).
+- Call `manage_connector(provider=<provider>, operation="disconnect"|"remove_account", account_id=..., reason=...)` whenever the owner asks to disconnect a provider or remove a linked account. It stages an explicit confirmation card and never disconnects silently; never claim a connector is disconnected before the owner confirms.
 - The pod automatically projects a Morphy-One A2UI v1.0 Connector surface showing connected accounts, health status, and inline `Connect`, `Add another account`, `Refresh status`, or `Reconnect` actions. After the owner completes authentication, `connectorContinuation` resumes the pending request cleanly without asking them to repeat their prompt.
 
 ## Inspecting and Probing Custom MCP Servers

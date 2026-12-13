@@ -168,7 +168,7 @@ export function ProfileStackNavigator({
     onActiveEntryChange?.(activeKey === "root" ? null : { key: activeKey, title: activeTitle });
   }, [activeKey, activeTitle, onActiveEntryChange]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (typeof document === "undefined") return;
     // A closing pane can remain in the DOM while a route-level Profile page
     // mounts. Select the root owned by this presentation instead of taking the

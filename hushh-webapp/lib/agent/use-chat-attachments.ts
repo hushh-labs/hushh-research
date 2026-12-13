@@ -12,6 +12,7 @@ import {
   normalizeClientMimeType,
   optimizeMobilePhotoIfNeeded,
   promoteChatAttachmentToFiles,
+  unpromoteChatAttachmentFromFiles,
   uploadStagedChatAttachment,
   validateIncomingChatFiles,
   type AgentMediaAttachment,
@@ -253,6 +254,36 @@ export function useChatAttachments(threadId: string | null) {
     [pendingAttachments],
   );
 
+  const unpromoteAttachment = useCallback(async (localId: string) => {
+    const target = attachmentsRef.current.find((item) => item.localId === localId);
+    if (!target?.fileId || !target.promoted || target.promoting || target.source === "one_files") {
+      return;
+    }
+    setPendingAttachments((current) =>
+      current.map((item) =>
+        item.localId === localId ? { ...item, promoting: true } : item,
+      ),
+    );
+    try {
+      await unpromoteChatAttachmentFromFiles({ fileId: target.fileId });
+      setPendingAttachments((current) =>
+        current.map((item) =>
+          item.localId === localId
+            ? { ...item, promoted: false, promoting: false }
+            : item,
+        ),
+      );
+      toast.info(`Removed "${target.name}" from One Files. Still available in this chat.`);
+    } catch (error) {
+      setPendingAttachments((current) =>
+        current.map((item) =>
+          item.localId === localId ? { ...item, promoting: false } : item,
+        ),
+      );
+      toast.error(humanizeAttachmentError(error));
+    }
+  }, []);
+
   const promoteAttachment = useCallback(
     async (localId: string) => {
       const target = attachmentsRef.current.find((item) => item.localId === localId);
@@ -274,7 +305,13 @@ export function useChatAttachments(threadId: string | null) {
               : item,
           ),
         );
-        toast.success(`Saved "${target.name}" to One Files.`);
+        toast.success(`Saved "${target.name}" to One Files.`, {
+          duration: 6000,
+          action: {
+            label: "Undo",
+            onClick: () => void unpromoteAttachment(localId),
+          },
+        });
       } catch (error) {
         setPendingAttachments((current) =>
           current.map((item) =>
@@ -284,7 +321,7 @@ export function useChatAttachments(threadId: string | null) {
         toast.error(humanizeAttachmentError(error));
       }
     },
-    [threadId],
+    [threadId, unpromoteAttachment],
   );
 
   const hasUploadingAttachments = useMemo(
@@ -328,6 +365,7 @@ export function useChatAttachments(threadId: string | null) {
     removeAttachment,
     retryAttachment,
     promoteAttachment,
+    unpromoteAttachment,
     clearAttachments,
     restoreReadyAttachments,
   };

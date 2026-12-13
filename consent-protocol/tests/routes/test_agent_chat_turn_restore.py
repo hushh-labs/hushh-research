@@ -230,8 +230,11 @@ def _roster_tool_names() -> set[str]:
         if isinstance(tool, SkillToolset):
             names.update(getattr(tool, "exposed_tool_names", ()))
             continue
-        if isinstance(tool, WorkspaceDomainToolset):
-            names.update(tool.declared_names)
+        declared = getattr(tool, "declared_names", None)
+        if isinstance(tool, WorkspaceDomainToolset) or isinstance(
+            declared, (tuple, list, set, frozenset)
+        ):
+            names.update(str(item) for item in (declared or ()) if item)
             continue
         names.add(
             tool.agent.name

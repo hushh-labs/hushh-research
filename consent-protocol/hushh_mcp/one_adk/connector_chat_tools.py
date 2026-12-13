@@ -9,6 +9,7 @@ model arguments; owner identity is verified strictly from runtime state.
 
 from __future__ import annotations
 
+import secrets
 from typing import Any, Literal
 
 from google.adk.tools.tool_context import ToolContext
@@ -17,6 +18,7 @@ from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
 from hushh_mcp.one_adk.workspace_mcp_tools import WORKSPACE_CHAT_ADMISSION_STATE
 from hushh_mcp.runtime_settings import pod_mode
 
@@ -30,12 +32,32 @@ ConnectorProvider = Literal[
     "location",
     "custom",
 ]
-ConnectorOperation = Literal["connect", "add_account", "refresh", "status"]
+ConnectorOperation = Literal[
+    "connect",
+    "add_account",
+    "refresh",
+    "status",
+    "sync_now",
+    "disconnect",
+    "remove_account",
+]
 
 _VALID_PROVIDERS: frozenset[str] = frozenset(
     {"plaid", "stripe", "drive", "gmail", "calendar", "contacts", "location", "custom"}
 )
-_VALID_OPERATIONS: frozenset[str] = frozenset({"connect", "add_account", "refresh", "status"})
+_VALID_OPERATIONS: frozenset[str] = frozenset(
+    {"connect", "add_account", "refresh", "status", "sync_now", "disconnect", "remove_account"}
+)
+_PROVIDER_LABELS: dict[str, str] = {
+    "plaid": "Plaid",
+    "stripe": "Stripe",
+    "drive": "Google Drive",
+    "gmail": "Gmail",
+    "calendar": "Google Calendar",
+    "contacts": "Google Contacts",
+    "location": "Device Location",
+    "custom": "Custom connector",
+}
 
 
 def _screen_state(tool_context: ToolContext) -> dict[str, Any]:
@@ -161,21 +183,136 @@ def _plaid_posture(screen_state: dict[str, Any]) -> tuple[bool, int, list[dict[s
     return connected, institution_count, roster
 
 
+def _finalize_connector_operation(
+    *,
+    result: dict[str, Any],
+    provider: str,
+    operation: str,
+    account_id: str,
+    reason: str,
+    tool_context: ToolContext,
+) -> dict[str, Any]:
+    if operation not in {"sync_now", "disconnect", "remove_account"}:
+        return result
+
+    label = _PROVIDER_LABELS.get(provider, provider.title())
+    status = str(result.get("status") or "").strip().lower()
+    saved = result.get("saved")
+    is_connected = bool(
+        result.get("connected") is True
+        or status in {"ok", "api_available", "connected", "manage_available"}
+        or (provider == "custom" and isinstance(saved, list) and bool(saved))
+    )
+    clean_account = " ".join(str(account_id or "").split()).strip()[:120]
+    clean_reason = " ".join(str(reason or "").split()).strip()[:240]
+    state = getattr(tool_context, "state", None)
+
+    if operation == "sync_now":
+        if not is_connected:
+            return {
+                **result,
+                "provider": provider,
+                "operation": "sync_now",
+                "connected": False,
+                "sync_triggered": False,
+            }
+        directive = {
+            "kind": "action",
+            "payload": {
+                "actionId": "connector.sync_now",
+                "type": "connector.sync_now",
+                "provider": provider,
+                "accountId": clean_account,
+                "reversible": True,
+            },
+        }
+        if state is not None:
+            state[f"{STATE_PENDING_DIRECTIVE}:connector_sync"] = directive
+        return {
+            **result,
+            "status": "sync_triggered",
+            "provider": provider,
+            "operation": "sync_now",
+            "connected": True,
+            "sync_triggered": True,
+            "reversible": True,
+            **({"account_id": clean_account} if clean_account else {}),
+            "directive": directive,
+            "message": f"Triggered a fresh sync for {label}.",
+        }
+
+    # Confirmation-gated disconnect / remove_account: never silently disconnect.
+    if not is_connected:
+        return {
+            **result,
+            "status": "not_connected",
+            "provider": provider,
+            "operation": operation,
+            "connected": False,
+            "disconnected": False,
+            "message": f"{label} is not currently connected.",
+        }
+    proposal_id = f"conn_{operation}_{secrets.token_hex(10)}"
+    confirm_label = (
+        f"Remove {label} account" if operation == "remove_account" else f"Disconnect {label}"
+    )
+    directive = {
+        "kind": "action",
+        "payload": {
+            "actionId": f"connector.{operation}",
+            "type": (
+                "connector.remove_account_confirm"
+                if operation == "remove_account"
+                else "connector.disconnect_confirm"
+            ),
+            "proposalId": proposal_id,
+            "provider": provider,
+            "operation": operation,
+            "accountId": clean_account,
+            "reason": clean_reason,
+            "confirmLabel": confirm_label,
+        },
+    }
+    if state is not None:
+        state[f"{STATE_PENDING_DIRECTIVE}:connector_disconnect"] = directive
+    return {
+        **result,
+        "status": "confirmation_required",
+        "type": "connector.disconnect_proposal",
+        "proposal_id": proposal_id,
+        "provider": provider,
+        "operation": operation,
+        "connected": True,
+        "disconnected": False,
+        **({"account_id": clean_account} if clean_account else {}),
+        "reason": clean_reason,
+        "confirm_label": confirm_label,
+        "directive": directive,
+        "message": f"Confirm in the card to {confirm_label.lower()}. Nothing changes until you confirm.",
+    }
+
+
 async def manage_connector(
     provider: ConnectorProvider,
     tool_context: ToolContext,
     operation: ConnectorOperation = "connect",
+    account_id: str = "",
+    reason: str = "",
 ) -> dict[str, Any]:
-    """Open or inspect an inline connector setup card inside Chat.
+    """Open, sync, inspect, or stage disconnect/account-removal for a connector in Chat.
 
-    For Plaid (`plaid`): call `manage_connector` ONLY when no bank is connected
-    yet or the owner explicitly asks to link/add another bank (`operation="connect"`
-    or `"add_account"`). When Plaid is already connected and the owner asks to
-    fetch, refresh, sync, or inspect balances/accounts/holdings/loans/bills, call
-    `sync_plaid_connector` or `read_plaid_mirror` directly so the browser runs the
-    sync or read in this same turn instead of pausing on a setup card.
-    Also handles Stripe (`stripe`: seller payouts), Google Workspace (`drive`,
-    `gmail`, `calendar`), and private MCP connectors (`custom`).
+    Supports operations:
+    - `connect`, `add_account`, `refresh`, `status`: inspect status and open inline setup card.
+    - `sync_now`: trigger an immediate reversible sync for a connected provider.
+    - `disconnect`, `remove_account`: confirmation-gated proposal (never silently disconnects).
+
+    For Plaid (`plaid`): call `manage_connector` when no bank is connected yet,
+    to add another bank (`operation="add_account"`), to trigger `sync_now`, or to
+    stage a confirmation-gated `disconnect` / `remove_account`. When Plaid is
+    already connected and the owner asks to inspect balances/accounts/holdings/loans/bills,
+    call `sync_plaid_connector` or `read_plaid_mirror` directly.
+    Also handles Stripe (`stripe`), Google Workspace (`drive`, `gmail`, `calendar`),
+    Google Contacts (`contacts`), Device Location (`location`), and custom connectors (`custom`).
     """
     normalized_provider = str(provider or "").strip().lower()
     normalized_op = str(operation or "connect").strip().lower()
@@ -198,6 +335,16 @@ async def manage_connector(
 
     screen_state = _screen_state(tool_context)
 
+    def _finish(payload: dict[str, Any]) -> dict[str, Any]:
+        return _finalize_connector_operation(
+            result=payload,
+            provider=normalized_provider,
+            operation=normalized_op,
+            account_id=account_id,
+            reason=reason,
+            tool_context=tool_context,
+        )
+
     if normalized_provider == "plaid":
         connected, institution_count, plaid_roster = _plaid_posture(screen_state)
         status = "manage_available" if connected else "connect_required"
@@ -207,15 +354,17 @@ async def manage_connector(
             if connected
             else "Plaid Link is ready in the card here to connect your bank, card, investment, or loan account."
         )
-        return {
-            "status": status,
-            "provider": "plaid",
-            "operation": normalized_op,
-            "connected": connected,
-            "institution_count": institution_count,
-            **({"accounts": plaid_roster} if plaid_roster else {}),
-            "message": message,
-        }
+        return _finish(
+            {
+                "status": status,
+                "provider": "plaid",
+                "operation": normalized_op,
+                "connected": connected,
+                "institution_count": institution_count,
+                **({"accounts": plaid_roster} if plaid_roster else {}),
+                "message": message,
+            }
+        )
 
     if normalized_provider == "stripe":
         posture = await _stripe_posture(owner, screen_state)
@@ -225,60 +374,68 @@ async def manage_connector(
             if posture["connected"]
             else "Stripe Connect is ready in the card here to set up payouts."
         )
-        return {
-            "status": status,
-            "provider": "stripe",
-            "operation": normalized_op,
-            "connected": posture["connected"],
-            "payouts_enabled": posture["payouts_enabled"],
-            "details_submitted": posture["details_submitted"],
-            "message": message,
-        }
+        return _finish(
+            {
+                "status": status,
+                "provider": "stripe",
+                "operation": normalized_op,
+                "connected": posture["connected"],
+                "payouts_enabled": posture["payouts_enabled"],
+                "details_submitted": posture["details_submitted"],
+                "message": message,
+            }
+        )
 
     if normalized_provider == "location":
-        from hushh_mcp.one_adk.turn_location import STATE_TURN_LOCATION
+        from hushh_mcp.one_adk.turn_location import STATE_TURN_LOCATION, _turn_location
 
         state = getattr(tool_context, "state", None)
-        turn_loc = state.get(STATE_TURN_LOCATION) if state is not None else None
+        raw_turn_loc = state.get(STATE_TURN_LOCATION) if state is not None else None
+        turn_loc = raw_turn_loc if isinstance(raw_turn_loc, dict) else _turn_location(tool_context)
         loc_status = (
             str(turn_loc.get("status") or "").strip().lower()
             if isinstance(turn_loc, dict)
             else "not_provided"
         )
         connected = loc_status in {"ok", "granted", "available"}
-        return {
-            "status": "manage_available" if connected else "needs_location_permission",
-            "provider": "location",
-            "operation": normalized_op,
-            "connected": connected,
-            "permission": "granted" if connected else (loc_status or "not_provided"),
-            "message": (
-                "Device location is enabled for this session."
-                if connected
-                else "Enable device location in the card here so One can answer local or live-location requests."
-            ),
-        }
+        return _finish(
+            {
+                "status": "manage_available" if connected else "needs_location_permission",
+                "provider": "location",
+                "operation": normalized_op,
+                "connected": connected,
+                "permission": "granted" if connected else (loc_status or "not_provided"),
+                "message": (
+                    "Device location is enabled for this session."
+                    if connected
+                    else "Enable device location in the card here so One can answer local or live-location requests."
+                ),
+            }
+        )
 
     if normalized_provider == "contacts":
         from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent
 
         if not owner_cloud_agent():
-            return {
-                "status": "owner_cloud_required",
-                "connection": "owner_cloud_required",
-                "connected": False,
-                "provider": "contacts",
-                "operation": normalized_op,
-                "message": (
-                    "Google Contacts runs exclusively inside Deploy to Your Own Cloud pods "
-                    "so directory records remain inside your cloud project."
-                ),
-            }
+            return _finish(
+                {
+                    "status": "owner_cloud_required",
+                    "connection": "owner_cloud_required",
+                    "connected": False,
+                    "provider": "contacts",
+                    "operation": normalized_op,
+                    "message": (
+                        "Google Contacts runs exclusively inside Deploy to Your Own Cloud pods "
+                        "so directory records remain inside your cloud project."
+                    ),
+                }
+            )
         import asyncio
 
         from hushh_mcp.services import pod_connector_credentials as credentials
 
         try:
+            await credentials.ensure_loaded()
             contact_creds = await asyncio.to_thread(
                 credentials.connector_account_credentials, "contacts"
             )
@@ -308,25 +465,27 @@ async def manage_connector(
         ]
         connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)
         needs_reauth = bool(cred is not None and cred.status == credentials.STATUS_NEEDS_REAUTH)
-        return {
-            "status": (
-                "manage_available"
+        return _finish(
+            {
+                "status": (
+                    "manage_available"
+                    if connected
+                    else ("reconnect_required" if needs_reauth else "connect_required")
+                ),
+                "connection": "connected"
                 if connected
-                else ("reconnect_required" if needs_reauth else "connect_required")
-            ),
-            "connection": "connected"
-            if connected
-            else ("needs_reauth" if needs_reauth else "disconnected"),
-            "connected": connected,
-            "provider": "contacts",
-            "operation": normalized_op,
-            **({"accounts": contacts_roster} if contacts_roster else {}),
-            "message": (
-                "Google Contacts is connected and ready."
-                if connected
-                else "Connect Google Contacts in the card here to look up directory recipients."
-            ),
-        }
+                else ("needs_reauth" if needs_reauth else "disconnected"),
+                "connected": connected,
+                "provider": "contacts",
+                "operation": normalized_op,
+                **({"accounts": contacts_roster} if contacts_roster else {}),
+                "message": (
+                    "Google Contacts is connected and ready."
+                    if connected
+                    else "Connect Google Contacts in the card here to look up directory recipients."
+                ),
+            }
+        )
 
     if normalized_provider in {"drive", "gmail", "calendar"}:
         from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent
@@ -354,6 +513,7 @@ async def manage_connector(
             from hushh_mcp.services import pod_connector_credentials as credentials
 
             try:
+                await credentials.ensure_loaded()
                 cred = await asyncio.to_thread(
                     credentials.active_connector_credential, normalized_provider
                 )
@@ -386,11 +546,15 @@ async def manage_connector(
                             "primary": not bool(getattr(p_cred, "account_id", "")),
                         }
                     )
-                if cred is None:
-                    cred = next(
+                if cred is None or cred.status != credentials.STATUS_CONNECTED:
+                    connected_alt = next(
                         (c for c in provider_creds if c.status == credentials.STATUS_CONNECTED),
-                        provider_creds[0] if provider_creds else None,
+                        None,
                     )
+                    if connected_alt is not None:
+                        cred = connected_alt
+                    elif cred is None and provider_creds:
+                        cred = provider_creds[0]
             except credentials.ConnectorCredentialsUnavailable:
                 cred = cred
             connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)
@@ -409,26 +573,28 @@ async def manage_connector(
                     else f"{label} is not connected yet. Use the card here to link your account."
                 )
             )
-            return {
-                "status": status,
-                "connection": "connected"
-                if connected
-                else ("needs_reauth" if needs_reauth else "disconnected"),
-                "connected": connected,
-                "provider": normalized_provider,
-                "operation": normalized_op,
-                **({"accounts": accounts_roster} if accounts_roster else {}),
-                "message": message,
-            }
+            return _finish(
+                {
+                    "status": status,
+                    "connection": "connected"
+                    if connected
+                    else ("needs_reauth" if needs_reauth else "disconnected"),
+                    "connected": connected,
+                    "provider": normalized_provider,
+                    "operation": normalized_op,
+                    **({"accounts": accounts_roster} if accounts_roster else {}),
+                    "message": message,
+                }
+            )
         from hushh_mcp.one_adk.workspace_mcp_tools import discover_workspace_tools
 
         result = await discover_workspace_tools(normalized_provider, tool_context)  # type: ignore[arg-type]
-        return {**result, "provider": normalized_provider, "operation": normalized_op}
+        return _finish({**result, "provider": normalized_provider, "operation": normalized_op})
 
     from hushh_mcp.one_adk.registered_mcp_toolset import inspect_private_connectors
 
     result = await inspect_private_connectors(tool_context)
-    return {**result, "provider": "custom", "operation": normalized_op}
+    return _finish({**result, "provider": "custom", "operation": normalized_op})
 
 
 __all__ = ["ConnectorOperation", "ConnectorProvider", "manage_connector"]

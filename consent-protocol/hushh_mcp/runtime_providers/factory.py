@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any, Iterator, Literal
 
+import httpx
 from google.auth.credentials import Credentials
 from google.genai.types import HttpOptions, HttpOptionsDict, HttpRetryOptions
 
@@ -36,6 +37,10 @@ VERTEX_ADC_AUTH_MODE = "vertex_adc"
 DEVELOPER_API_KEY_AUTH_MODE = "developer_api_key"
 VERTEX_LOCATIONS_ENV = "HUSHH_VERTEX_LOCATIONS"
 VERTEX_LOCATION_COOLDOWN_SECONDS_ENV = "HUSHH_VERTEX_LOCATION_COOLDOWN_SECONDS"
+MODEL_CONNECT_TIMEOUT_ENV = "HUSHH_MODEL_CONNECT_TIMEOUT_SECONDS"
+MODEL_STREAM_IDLE_TIMEOUT_ENV = "HUSHH_MODEL_STREAM_IDLE_TIMEOUT_SECONDS"
+DEFAULT_CONNECT_TIMEOUT_SECONDS = 15.0
+DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS = 60.0
 _HOSTED_ENVIRONMENTS = {"dev", "uat", "staging", "production", "prod"}
 
 GeminiByokTransport = Literal["developer_api", "vertex_api_key"]
@@ -64,6 +69,110 @@ def bind_managed_vertex_project(vertex_project: str | None) -> Iterator[None]:
 
 class GeminiByokTransportUnsupportedError(ValueError):
     """Raised when a caller names a Gemini transport outside the typed contract."""
+
+
+def _bounded_timeout_env(name: str, default: float, *, minimum: float, maximum: float) -> float:
+    raw = str(os.getenv(name) or "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    if value < minimum:
+        return minimum
+    if value > maximum:
+        return maximum
+    return value
+
+
+def resolved_connect_timeout_seconds(override: float | None = None) -> float:
+    """Bounded socket connect timeout so unreachable endpoints fail fast (~15s)."""
+    if override is not None and override > 0:
+        return float(override)
+    return _bounded_timeout_env(
+        MODEL_CONNECT_TIMEOUT_ENV,
+        DEFAULT_CONNECT_TIMEOUT_SECONDS,
+        minimum=2.0,
+        maximum=60.0,
+    )
+
+
+def resolved_stream_idle_timeout_seconds(override: float | None = None) -> float:
+    """Bounded per-chunk stream-idle watchdog (~60s) with zero whole-turn hard cap."""
+    if override is not None and override > 0:
+        return float(override)
+    return _bounded_timeout_env(
+        MODEL_STREAM_IDLE_TIMEOUT_ENV,
+        DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS,
+        minimum=5.0,
+        maximum=300.0,
+    )
+
+
+def build_streaming_http_options(
+    *,
+    retry_attempts: int | None = None,
+    base_url: str | None = None,
+    connect_timeout_seconds: float | None = None,
+    stream_idle_timeout_seconds: float | None = None,
+) -> HttpOptions:
+    """Build resilient socket/stream HTTP options without capping healthy long turns.
+
+    Uses ``httpx.Timeout(timeout=None, connect=..., read=..., write=30.0, pool=...)``
+    so dead sockets fail fast on connect or silent chunk stalls while long-running
+    multi-step turns that keep streaming chunks or heartbeats continue uninterrupted.
+    """
+    connect_s = resolved_connect_timeout_seconds(connect_timeout_seconds)
+    idle_s = resolved_stream_idle_timeout_seconds(stream_idle_timeout_seconds)
+    timeout = httpx.Timeout(
+        timeout=None,
+        connect=connect_s,
+        read=idle_s,
+        write=30.0,
+        pool=connect_s,
+    )
+    kwargs: dict[str, Any] = {
+        "client_args": {"timeout": timeout},
+        "async_client_args": {"timeout": timeout},
+    }
+    if base_url is not None:
+        kwargs["base_url"] = base_url
+    if retry_attempts is not None:
+        kwargs["retry_options"] = HttpRetryOptions(attempts=retry_attempts)
+    return HttpOptions(**kwargs)
+
+
+def model_family_operational_hint(model_name: str | None) -> str:
+    """Return an opt-in 1-line family operational micro-hint while keeping the core agnostic.
+
+    Returns an empty string when ``model_name`` is unset or does not match a tuned
+    family so default prompt assembly remains 100% model-agnostic and byte-stable.
+    """
+    normalized = str(model_name or "").strip().lower()
+    if not normalized:
+        return ""
+    if "gemini-4" in normalized or "hydrogen" in normalized:
+        return (
+            "Batch independent read tool calls together in one turn, avoid repeating "
+            "identical failing calls, and deliver complete synthesis for every requested part."
+        )
+    if any(token in normalized for token in ("gpt", "openai", "o1-", "o3-", "o4-")):
+        return (
+            "Prefer parallel read tool calls for multi-part requests, ground every figure "
+            "and date in tool outputs rather than memory, and finish every part before closing."
+        )
+    if "claude" in normalized or "anthropic" in normalized:
+        return (
+            "Batch independent read tool calls in parallel and deliver concise answer-first "
+            "synthesis without narrating intermediate tool steps."
+        )
+    if any(token in normalized for token in ("puppy", "gemma", "qwen", "llama")):
+        return (
+            "Use exact schema argument names on every tool call, keep responses concise, "
+            "and report unavailable tools plainly without guessing."
+        )
+    return ""
 
 
 def _vertex_api_key_http_options(location: str) -> HttpOptionsDict:
@@ -214,10 +323,15 @@ class ManagedGeminiRuntimeBinding:
             if http_options is not None:
                 client_kwargs["http_options"] = http_options
             return client_factory(**client_kwargs)
+        regional_factory = (
+            functools.partial(client_factory, http_options=http_options)
+            if http_options is not None
+            else client_factory
+        )
         return VertexRegionalClient(
             project=self.project,
             locations=locations,
-            client_factory=client_factory,
+            client_factory=regional_factory,
             cooldown_seconds=_vertex_location_cooldown_seconds(),
         )
 
@@ -342,7 +456,7 @@ class ManagedGeminiRuntimeBinding:
                 # fails over across regions inside VertexRegionalClient instead of
                 # burning inner SDK retries against the same unhealthy region.
                 client_kwargs: dict[str, Any] = {
-                    "http_options": HttpOptions(retry_options=HttpRetryOptions(attempts=1)),
+                    "http_options": build_streaming_http_options(retry_attempts=1),
                 }
                 if credentials:
                     client_kwargs["credentials"] = credentials
@@ -496,15 +610,13 @@ def _build(
         from .puppy_local_transport import select_puppy_transport
         from .puppy_transport import PuppyRelayUnavailable
 
-        # Puppy is available only through a linked, owner-local broker on the BYOC pod.
-        # A hub relay is not a fallback: it would move a private inference request out
-        # of the owner's deployment and could silently serve Shared or Hussh Pods.
+        # Private inference requires this pod's linked device. Never fall back to a hub relay.
         local = select_puppy_transport(
             device_id=puppy_device_id, catalog_version=puppy_catalog_version
         )
         if local is None:
             raise PuppyRelayUnavailable(
-                "Puppy requires an active device relay on the owner's BYOC pod"
+                "Puppy requires an active device relay on the owner's private pod"
             )
         return local
     # normalize_provider already rejects unknown providers, so this is defensive.

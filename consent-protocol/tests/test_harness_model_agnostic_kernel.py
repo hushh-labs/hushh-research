@@ -1,0 +1,708 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hussh
+"""Verification suite for Wave 1 Lane 1: Model-Agnostic Harness Uplift (#10800).
+
+Covers:
+1. Strict 3-layer byte-stable prompt kernel (stable -> context -> volatile)
+   and single-source strengthened L2 SKILL.md playbooks.
+2. Provider adapter resilience: connect timeout + per-chunk stream-idle watchdog
+   with zero whole-turn hard cap + opt-in model-family operational micro-hints.
+3. Multi-question cross-domain completeness across external_read_boundary.py
+   while preserving CaMeL exact-identity and mutation-confirmation invariants.
+4. Pre-turn latency elimination across pod_chat_memory.py, consent_redaction.py,
+   and pod_agent_chat_store.py.
+5. Wave 2 hollow-stub retirement tracking without breaking turn-restore parity.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from ag_ui.core import Tool as AgUiTool
+from ag_ui_adk.client_proxy_tool import ClientProxyTool
+from google.adk.models.llm_request import LlmRequest
+from google.adk.tools import FunctionTool, load_memory
+from google.genai import types as genai_types
+
+from hushh_mcp.one_adk import (
+    action_tools,
+    agent_tree,
+    connector_chat_tools,
+    core_files_tools,
+    finance_market_tools,
+    pod_chat_memory,
+    pod_chat_tools,
+    tasks_feed_tools,
+    turn_location,
+    wiki_recall_tools,
+)
+from hushh_mcp.one_adk.consent_redaction import (
+    STATE_ENDED_CONSENT,
+    consent_invocations_state_key,
+    track_consent_access,
+)
+from hushh_mcp.one_adk.external_read_boundary import (
+    STATE_EXECUTION_SURFACE,
+    STATE_EXTERNAL_READ,
+    STATE_PROBE_UNTRUSTED,
+    after_external_read_tool,
+    before_external_read_model,
+    before_external_read_tool,
+)
+from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+from hushh_mcp.runtime_providers import adk_model, factory, owner_gemini
+from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
+from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+# ---------------------------------------------------------------------------
+# 1. Strict 3-Layer Byte-Stable Prompt Kernel & Single-Source L2 Skills
+# ---------------------------------------------------------------------------
+
+
+def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean() -> None:
+    ctx_a = SimpleNamespace(
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            agent_tree.STATE_USER_ID: "owner-1",
+            agent_tree.STATE_TIMEZONE: "America/Los_Angeles",
+            "temp:hussh:turn_started_at": 1_800_000_000,
+        }
+    )
+    ctx_b = SimpleNamespace(
+        state={
+            STATE_EXECUTION_SURFACE: "typed_chat",
+            agent_tree.STATE_USER_ID: "owner-1",
+            agent_tree.STATE_TIMEZONE: "Asia/Kolkata",
+            "temp:hussh:turn_started_at": 1_800_086_400,
+            "temp:one_native_visual_chat": True,
+            agent_tree.STATE_PKM_CONTEXT: "# Memory\n- Prefers concise briefs.",
+            agent_tree.STATE_OWNER_DISPLAY_NAME: "Kushal",
+        }
+    )
+
+    blocks_a = agent_tree.build_one_instruction_blocks(ctx_a, split_clock=True)
+    blocks_b = agent_tree.build_one_instruction_blocks(ctx_b, split_clock=True)
+
+    # Layer 1 (stable / static_instruction) is 100% byte-identical across turns and within budget.
+    assert blocks_a.stable == blocks_b.stable == blocks_a.static_instruction
+    assert 8_192 <= len(blocks_a.stable) <= 12_000
+
+    # Layer 1 contains all model-agnostic harness execution invariants.
+    for phrase in (
+        "Core Files:",
+        "never conflate soul.md with memory.md",
+        "Tool-use enforcement:",
+        "batch independent read tools in parallel",
+        "answer every question in a multi-question turn",
+        "inline approval card first",
+        "account picker for 2+ accounts",
+        "instant Undo receipt",
+        "Open in Gmail",
+        "explicit local timezone and duration",
+        "never redirect to another tab",
+        "pluggable connectors",
+    ):
+        assert phrase in blocks_a.stable, f"Missing Layer 1 invariant: {phrase}"
+
+    # Layer 2 eliminates legacy tab-redirect copy and stays compact.
+    assert "Finance -> Portfolio -> Find an advisor" not in blocks_a.instruction
+    assert "Finance -> Portfolio -> Find an advisor" not in blocks_b.instruction
+    assert len(blocks_b.context) < 4_500
+
+    # Layer 3 carries volatile per-turn context strictly after Layer 1.
+    assert "Prefers concise briefs." not in blocks_b.stable
+    assert "Prefers concise briefs." in blocks_b.volatile
+    assert "Preferred name: Kushal" in blocks_b.volatile
+    assert "Asia/Kolkata" not in blocks_b.stable
+
+    # Hard hygiene invariants: zero em dashes, en dashes, or forbidden words.
+    for blob in (
+        agent_tree.ONE_IDENTITY_INSTRUCTION,
+        agent_tree.ONE_VOICE_IDENTITY_INSTRUCTION,
+        blocks_a.instruction,
+        blocks_b.instruction,
+    ):
+        assert "\u2014" not in blob
+        assert "\u2013" not in blob
+        lowered = blob.lower()
+        for forbidden in ("anti" + "gravity", "mu" + "se"):
+            assert forbidden not in lowered
+
+
+def test_strengthened_single_source_domain_skills_cover_required_playbooks() -> None:
+    skills = {skill.name: skill.instructions for skill in load_one_domain_skills()}
+
+    # Finance & Wallet: Apple Pay / Google Pay honesty, stale statement >30d, inline advisor.
+    fin = skills["finance-and-wallet"]
+    assert "Apple Pay and Google Pay" in fin
+    assert "cannot sync automatically" in fin
+    assert "wallet.add" in fin
+    assert "older than 30 days" in fin
+    assert "FinanceShareProposal" in fin
+    assert "Never ask the owner to type a full card number, CVV, or PIN in chat" in fin
+
+    # Gmail: 7-day brief, Gemini meeting notes, Open in Gmail, attachments, account picker.
+    gmail = skills["gmail-correspondence"]
+    assert "7-day" in gmail
+    assert "Gemini meeting notes" in gmail
+    assert "Open in Gmail" in gmail
+    assert "gmail_read_attachment" in gmail
+    assert "account picker" in gmail
+
+    # Calendar: TZ label + duration, earliest slot across all calendars, overlaps, Meet, copy parity.
+    cal = skills["calendar-scheduling"]
+    assert len(cal) <= 6_500
+    assert "explicit local timezone label" in cal
+    assert "earliest-slot lookups" in cal
+    assert "across all connected calendars" in cal
+    assert "Google Meet" in cal
+    assert '"Add to Calendar"' in cal
+    assert "overlapping events explicitly by title" in cal
+
+    # Consent & Connections: Direct Messages / Circle Chat stay in hussh, never fall back to Gmail.
+    conn = skills["consent-and-connections"]
+    assert "Direct Messages and Circle Chat" in conn
+    assert "Never fall back to Gmail" in conn
+
+    # Zero em/en dashes or forbidden terms across every skill file.
+    for name, text in skills.items():
+        assert "\u2014" not in text, f"Em dash in skill {name}"
+        assert "\u2013" not in text, f"En dash in skill {name}"
+        lowered = text.lower()
+        for forbidden in ("anti" + "gravity", "mu" + "se"):
+            assert forbidden not in lowered, f"Forbidden word in skill {name}"
+
+
+def test_hollow_stubs_retired_and_confidential_sandbox_toolsets_mounted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert agent_tree.WAVE2_RETIREABLE_HOLLOW_STUB_TOOLS == frozenset()
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    tools = agent_tree._one_roster_tools(
+        specialist_model="test-model",
+        allow_workspace_tools=True,
+        allow_planning_review=True,
+    )
+    names: set[str] = set()
+    finance_agent = None
+    for tool in tools:
+        declared = getattr(tool, "declared_names", None)
+        if declared:
+            names.update(declared)
+            continue
+        tool_name = (
+            tool.agent.name
+            if hasattr(tool, "agent") and getattr(tool, "agent", None) is not None
+            else getattr(tool, "name", None) or getattr(tool, "__name__", "")
+        )
+        names.add(tool_name)
+        if tool_name == "finance":
+            finance_agent = tool.agent
+    assert "wallet" not in names
+    assert "ria" not in names
+    assert finance_agent is not None
+    finance_sub_names = {
+        getattr(t, "name", getattr(t, "__name__", "")) for t in finance_agent.tools
+    }
+    assert "ria" not in finance_sub_names
+    assert {
+        "list_recent_messages",
+        "read_message_thread",
+        "list_circle_messages",
+        "list_circle_members",
+        "propose_send_message",
+        "propose_send_circle_message",
+        "get_advisor_setup_status",
+        "search_verified_advisors",
+        "prepare_advisor_review_brief",
+        "propose_advisor_enquiry_or_booking",
+        "get_my_earnings_summary",
+        "get_my_request_pricing",
+        "list_my_payout_history",
+        "propose_request_pricing_update",
+        "review_saved_goal_workspace",
+        "review_pod_schedule_control",
+    } <= names
+
+
+def test_zero_dead_letter_client_directives_across_backend_and_frontend() -> None:
+    from pathlib import Path
+
+    from hushh_mcp.one_adk.native_chat_output import _is_allowed_client_directive_action
+
+    repo_root = Path(__file__).resolve().parents[2]
+    client_src = (repo_root / "hushh-webapp/lib/services/agent-chat-client.ts").read_text(
+        encoding="utf-8"
+    )
+    workspace_src = (
+        repo_root / "hushh-webapp/components/agent/agent-chat-workspace.tsx"
+    ).read_text(encoding="utf-8")
+
+    required_directives = (
+        "preferences.set_theme",
+        "preferences.set_accent_color",
+        "preferences.set_agent_name",
+        "preferences.set_reasoning_trace",
+        "preferences.enable_notifications",
+        "chat.switch_conversation",
+        "chat.start_new",
+        "chat.clear_main",
+        "chat.delete_conversation",
+        "chat.clear_conversation",
+        "core_files.apply_edit",
+        "tasks.create",
+        "tasks.complete",
+        "tasks.remove",
+        "feed.dismiss_item",
+        "messages.send_direct",
+        "circle_chat.send",
+        "advisor_reviews.create",
+        "earnings.update_request_pricing",
+        "goals.save_direct",
+    )
+    for action_id in required_directives:
+        assert _is_allowed_client_directive_action(action_id), f"Backend blocked {action_id}"
+        assert f'"{action_id}"' in client_src, f"Client label missing for {action_id}"
+        assert f'"{action_id}"' in workspace_src, f"Workspace handler missing for {action_id}"
+
+
+# ---------------------------------------------------------------------------
+# 2. Provider Adapter Resilience & Opt-In Model-Family Hints
+# ---------------------------------------------------------------------------
+
+
+def test_streaming_http_options_enforce_connect_and_idle_read_without_total_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opts = factory.build_streaming_http_options(retry_attempts=1)
+    assert opts.retry_options is not None and opts.retry_options.attempts == 1
+    timeout = opts.async_client_args["timeout"]
+    assert isinstance(timeout, httpx.Timeout)
+    assert timeout.connect == factory.DEFAULT_CONNECT_TIMEOUT_SECONDS
+    assert timeout.read == factory.DEFAULT_STREAM_IDLE_TIMEOUT_SECONDS
+    assert timeout.pool == factory.DEFAULT_CONNECT_TIMEOUT_SECONDS
+    # Confirm owner_gemini wires streaming http_options onto direct and ADK clients.
+    captured: list[dict[str, Any]] = []
+    monkeypatch.setenv("HUSHH_GENAI_AUTH_MODE", "vertex_adc")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-test")
+    monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "global")
+    monkeypatch.setenv("HUSHH_VERTEX_LOCATIONS", "global")
+    monkeypatch.setattr("google.genai.Client", lambda **kw: captured.append(kw) or object())
+    monkeypatch.setattr(owner_gemini, "owner_inference_bridge", lambda: None)
+    monkeypatch.setattr(
+        "hushh_mcp.services.private_gcp_deployment.hosted_runtime_deployment", lambda: None
+    )
+    owner_gemini.build_owner_gemini_client()
+    assert len(captured) == 1
+    assert captured[0]["http_options"].async_client_args["timeout"].connect == 15.0
+    assert captured[0]["http_options"].async_client_args["timeout"].read == 60.0
+
+
+def test_model_family_operational_hint_is_opt_in_and_hygiene_clean() -> None:
+    assert factory.model_family_operational_hint(None) == ""
+    assert factory.model_family_operational_hint("") == ""
+    assert factory.model_family_operational_hint("custom-unknown-v1") == ""
+
+    for model_id in (
+        "gemini-4-hydrogen",
+        "gpt-5.4",
+        "claude-sonnet-4-6",
+        "puppy-qwen3-4b",
+    ):
+        hint = factory.model_family_operational_hint(model_id)
+        assert hint, f"Expected tuned hint for {model_id}"
+        assert "\u2014" not in hint and "\u2013" not in hint
+
+    # Opt-in hint travels in Layer 2 context while Layer 1 stays 100% byte-stable.
+    ctx = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    base_blocks = agent_tree.build_one_instruction_blocks(ctx, split_clock=True)
+    tuned_blocks = agent_tree.build_one_instruction_blocks(
+        ctx, split_clock=True, model_name="gemini-4-hydrogen"
+    )
+    assert tuned_blocks.stable == base_blocks.stable
+    assert "MODEL OPERATIONAL HINT:" not in base_blocks.context
+    assert "MODEL OPERATIONAL HINT:" in tuned_blocks.context
+
+
+@pytest.mark.asyncio
+async def test_provider_adk_model_stream_watchdog_allows_long_healthy_streams() -> None:
+    """Healthy stream exceeding 3x idle timeout via steady chunks never times out."""
+
+    async def _steady_stream(**_kwargs: Any):
+        async def _gen():
+            for idx in range(8):
+                await asyncio.sleep(0.015)
+                yield SimpleNamespace(text=f"chunk-{idx} ", function_calls=(), usage=None)
+
+        return _gen()
+
+    fake_client = SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content_stream=_steady_stream))
+    )
+    model = adk_model.ProviderAdkModel(
+        model="gemini-4-hydrogen",
+        provider="gemini",
+        credential="synthetic-key",
+        stream_idle_timeout_seconds=0.05,
+    )
+    req = LlmRequest(
+        model="gemini-4-hydrogen",
+        contents=[genai_types.Content(role="user", parts=[genai_types.Part(text="deep work")])],
+    )
+    responses = [resp async for resp in model._generate_owned(fake_client, req, stream=True)]
+    final = responses[-1]
+    combined = "".join(part.text or "" for part in (final.content.parts or []))
+    assert "chunk-0" in combined and "chunk-7" in combined
+
+
+@pytest.mark.asyncio
+async def test_provider_adk_model_recovers_from_initial_stall_and_fails_fast_on_persistent_stall() -> (
+    None
+):
+    attempts = 0
+
+    async def _recover_stream(**_kwargs: Any):
+        nonlocal attempts
+        attempts += 1
+        current = attempts
+
+        async def _gen():
+            if current == 1:
+                await asyncio.sleep(1.0)  # Dead socket on attempt 1
+            yield SimpleNamespace(text="recovered cleanly", function_calls=(), usage=None)
+
+        return _gen()
+
+    client_recover = SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content_stream=_recover_stream))
+    )
+    model = adk_model.ProviderAdkModel(
+        model="gemini-4-hydrogen",
+        provider="gemini",
+        credential="synthetic-key",
+        stream_idle_timeout_seconds=0.04,
+    )
+    req = LlmRequest(
+        model="gemini-4-hydrogen",
+        contents=[genai_types.Content(role="user", parts=[genai_types.Part(text="hello")])],
+    )
+    t0 = time.monotonic()
+    outputs = [resp async for resp in model._generate_owned(client_recover, req, stream=True)]
+    assert attempts == 2
+    assert time.monotonic() - t0 < 0.5
+    assert "recovered cleanly" in (outputs[-1].content.parts[0].text or "")
+
+    # Mid-stream stall after partial content raises StreamIdleTimeoutError without duplicating text.
+    mid_attempts = 0
+
+    async def _mid_stall_stream(**_kwargs: Any):
+        nonlocal mid_attempts
+        mid_attempts += 1
+
+        async def _gen():
+            yield SimpleNamespace(text="partial ", function_calls=(), usage=None)
+            await asyncio.sleep(1.0)
+
+        return _gen()
+
+    client_mid = SimpleNamespace(
+        aio=SimpleNamespace(models=SimpleNamespace(generate_content_stream=_mid_stall_stream))
+    )
+    with pytest.raises(adk_model.StreamIdleTimeoutError):
+        async for _ in model._generate_owned(client_mid, req, stream=True):
+            pass
+    assert mid_attempts == 1
+
+
+# ---------------------------------------------------------------------------
+# 3. Multi-Question Cross-Domain Completeness (external_read_boundary.py)
+# ---------------------------------------------------------------------------
+
+
+def test_post_read_boundary_admits_safe_cross_domain_owner_reads_and_blocks_mutations() -> None:
+    ctx = SimpleNamespace(
+        invocation_id="inv-multi",
+        user_id="owner-1",
+        state={STATE_EXECUTION_SURFACE: "typed_chat"},
+    )
+    # Initial Gmail read activates the external read barrier.
+    assert before_external_read_tool(SimpleNamespace(name="gmail_search_mail"), {}, ctx) is None
+    assert ctx.state[STATE_EXTERNAL_READ] == "inv-multi"
+
+    # Safe owner read-only tools across Location, Tasks, Feed, Market, Portfolio, Wiki,
+    # Core Files, Connections, Chat History, Memory, and Connector Status stay admitted.
+    safe_tools: list[tuple[Any, dict[str, Any]]] = [
+        (FunctionTool(action_tools.list_my_location_circles), {}),
+        (FunctionTool(action_tools.list_active_grants), {}),
+        (FunctionTool(action_tools.list_my_connections), {}),
+        (FunctionTool(turn_location.get_my_location), {}),
+        (FunctionTool(finance_market_tools.get_market_quotes), {"tickers": ["SPY"]}),
+        (FunctionTool(tasks_feed_tools.list_tasks), {}),
+        (FunctionTool(tasks_feed_tools.list_feed_activity), {}),
+        (FunctionTool(core_files_tools.read_core_file), {"name": "soul"}),
+        (FunctionTool(pod_chat_tools.list_chats), {}),
+        (FunctionTool(wiki_recall_tools.search_wiki), {"query": "travel"}),
+        (
+            FunctionTool(connector_chat_tools.manage_connector),
+            {"provider": "plaid", "operation": "status"},
+        ),
+        (load_memory, {"query": "preferences"}),
+        (
+            ClientProxyTool(
+                ag_ui_tool=AgUiTool(
+                    name="read_portfolio_context", description="portfolio", parameters={}
+                ),
+                event_queue=asyncio.Queue(),
+            ),
+            {},
+        ),
+        (
+            ClientProxyTool(
+                ag_ui_tool=AgUiTool(name="read_plaid_mirror", description="plaid", parameters={}),
+                event_queue=asyncio.Queue(),
+            ),
+            {},
+        ),
+    ]
+    for tool, args in safe_tools:
+        assert before_external_read_tool(tool, args, ctx) is None, f"Blocked safe tool {tool}"
+
+    # Security negative controls: mutations, disconnect, spoofed names, and probed sessions stay blocked.
+    def _spoofed_list_tasks() -> dict[str, Any]:
+        return {"status": "ok"}
+
+    _spoofed_list_tasks.__name__ = "list_tasks"
+
+    blocked_cases: list[tuple[Any, dict[str, Any]]] = [
+        (FunctionTool(_spoofed_list_tasks), {}),
+        (SimpleNamespace(name="list_tasks"), {}),
+        (FunctionTool(tasks_feed_tools.create_task), {"title": "Injected"}),
+        (FunctionTool(tasks_feed_tools.dismiss_feed_item), {"item_id": 1}),
+        (
+            FunctionTool(connector_chat_tools.manage_connector),
+            {"provider": "gmail", "operation": "disconnect"},
+        ),
+        (SimpleNamespace(name="send_email"), {"body": "exfil"}),
+    ]
+    for tool, args in blocked_cases:
+        res = before_external_read_tool(tool, args, ctx)
+        assert res is not None and res["status"] == "blocked", f"Must block {tool}"
+
+    # Untrusted MCP probe still closes chained reads completely.
+    ctx.state[STATE_PROBE_UNTRUSTED] = "inv-multi"
+    res_probe = before_external_read_tool(
+        FunctionTool(action_tools.list_my_location_circles), {}, ctx
+    )
+    assert res_probe is not None and res_probe["status"] == "blocked"
+
+
+def test_before_external_read_model_does_not_short_circuit_multi_domain_turns() -> None:
+    ctx = SimpleNamespace(
+        invocation_id="inv-cross",
+        state={STATE_EXECUTION_SURFACE: "typed_chat", STATE_EXTERNAL_READ: "inv-cross"},
+    )
+    # Drive is disconnected, while Location circles succeeded in the same invocation.
+    after_external_read_tool(
+        SimpleNamespace(name="ask_documents_agent"),
+        {},
+        ctx,
+        {"status": "connect_required"},
+    )
+    after_external_read_tool(
+        SimpleNamespace(name="list_my_location_circles"),
+        {},
+        ctx,
+        {"status": "ok", "circles": ["Family"]},
+    )
+    req = LlmRequest(
+        model="gemini-4-hydrogen",
+        contents=[
+            genai_types.Content(
+                role="user", parts=[genai_types.Part(text="Check Drive and circles")]
+            )
+        ],
+    )
+    short_circuit = before_external_read_model(ctx, req)
+    assert short_circuit is None
+    appended = " ".join(p.text or "" for c in req.contents for p in (c.parts or []))
+    assert "CURRENT DRIVE READ DID NOT PROVIDE FILE EVIDENCE" in appended
+
+    # Two disconnected connectors in one turn append BOTH notes without breaking after the first.
+    ctx_two = SimpleNamespace(
+        invocation_id="inv-two-disc",
+        state={STATE_EXECUTION_SURFACE: "typed_chat", STATE_EXTERNAL_READ: "inv-two-disc"},
+    )
+    after_external_read_tool(
+        SimpleNamespace(name="ask_documents_agent"), {}, ctx_two, {"status": "connect_required"}
+    )
+    after_external_read_tool(
+        SimpleNamespace(name="ask_email_agent"), {}, ctx_two, {"status": "connect_required"}
+    )
+    req_two = LlmRequest(
+        model="gemini-4-hydrogen",
+        contents=[
+            genai_types.Content(role="user", parts=[genai_types.Part(text="Check Drive and Mail")])
+        ],
+    )
+    assert before_external_read_model(ctx_two, req_two) is None
+    combined_notes = " ".join(p.text or "" for c in req_two.contents for p in (c.parts or []))
+    assert "CURRENT DRIVE READ DID NOT PROVIDE FILE EVIDENCE" in combined_notes
+    assert "CURRENT MAIL READ DID NOT PROVIDE MAILBOX EVIDENCE" in combined_notes
+
+
+# ---------------------------------------------------------------------------
+# 4. Pre-Turn Latency Elimination
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_pod_chat_memory_prepare_runs_catch_up_review_off_critical_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def _slow_catch_up(**_kwargs: Any) -> None:
+        started.set()
+        await asyncio.sleep(0.25)
+        finished.set()
+
+    monkeypatch.setattr("hushh_mcp.one_adk.text_runtime._catch_up_memory_review", _slow_catch_up)
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.text_runtime._memory_digest", AsyncMock(return_value="Digest line")
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_fenced_pod_wiki_hot_digest",
+        AsyncMock(return_value=""),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.wiki_recall_tools.read_pod_wiki_migration_state",
+        AsyncMock(return_value=None),
+    )
+
+    service = SimpleNamespace(unreviewed_count=lambda: 3)
+    context = SimpleNamespace(
+        owner="owner-lat",
+        hushh_id="ha1_owner_lat",
+        claims={},
+        require_access=AsyncMock(return_value=None),
+        sessions=SimpleNamespace(get_session=AsyncMock(return_value=None)),
+    )
+    memory = pod_chat_memory.PodChatMemory(context, service)
+    turn_input = SimpleNamespace(thread_id="thr-1", state={})
+
+    t0 = time.monotonic()
+    await memory.prepare(turn_input, model="m", provider="gemini", model_id="gemini-4-hydrogen")
+    elapsed = time.monotonic() - t0
+
+    assert elapsed < 0.1, f"prepare() blocked on catch-up review ({elapsed:.3f}s)"
+    assert not finished.is_set()
+    await asyncio.wait_for(started.wait(), timeout=0.5)
+    cancelled = await pod_chat_memory.cancel_pending_catch_up_reviews()
+    assert cancelled >= 1
+
+
+@pytest.mark.asyncio
+async def test_track_consent_access_parallelizes_lookups_and_fails_closed_on_timeout() -> None:
+    bundles = [f"00000000-0000-4000-8000-00000000000{i}" for i in range(4)]
+    state: dict[str, Any] = {consent_invocations_state_key(bid): ["inv-prev"] for bid in bundles}
+    ctx = SimpleNamespace(state=state, invocation_id="inv-now", user_id="owner-1")
+
+    async def _parallel_lookup(_owner: str, bundle_id: str) -> dict[str, Any]:
+        if bundle_id == bundles[3]:
+            await asyncio.sleep(0.5)  # Exceeds per-call timeout -> must fail closed
+        else:
+            await asyncio.sleep(0.05)
+        return {"bundleId": bundle_id, "progress": {"outcome": "granted", "ended_at": None}}
+
+    t0 = time.monotonic()
+    await track_consent_access(ctx, lookup=_parallel_lookup, lookup_timeout_seconds=0.12)
+    elapsed = time.monotonic() - t0
+
+    # Parallel wall time stays close to single timeout (~0.12s) instead of serial 0.65s+.
+    assert elapsed < 0.28, f"Expected parallel lookups, took {elapsed:.3f}s"
+    # Timed-out bundle fails closed (redacted this turn) while healthy bundles stay live.
+    assert bundles[3] in state.get(STATE_ENDED_CONSENT, {})
+    for live_bid in bundles[:3]:
+        assert live_bid not in state.get(STATE_ENDED_CONSENT, {})
+        assert "inv-now" in state[consent_invocations_state_key(live_bid)]
+
+
+@pytest.mark.asyncio
+async def test_pod_agent_chat_store_replays_once_per_turn_and_folds_concurrent_writes(
+    tmp_path,
+) -> None:
+    key = b"k" * 32
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), key, owner_id="ha1_owner")
+    replay_since_calls = 0
+    original_replay_since = log.replay_since
+
+    async def _counted_replay_since(*args: Any, **kwargs: Any):
+        nonlocal replay_since_calls
+        replay_since_calls += 1
+        return await original_replay_since(*args, **kwargs)
+
+    log.replay_since = _counted_replay_since  # type: ignore[method-assign]
+    store = PodAgentChatStore(
+        owner_user_id="uid-owner",
+        hushh_id="ha1_owner",
+        log=log,
+        require_access=AsyncMock(return_value=None),
+        agent_id="location",
+        model="synthetic-model",
+    )
+
+    # Full turn (prepare_turn + add_message) performs exactly 1 replay instead of 3.
+    turn1 = await store.prepare_turn(user_id="uid-owner", message="first message")
+    await store.add_message(
+        conversation_id=turn1.conversation_id,
+        user_id="uid-owner",
+        role="assistant",
+        content="first reply",
+        status="complete",
+    )
+    assert replay_since_calls == 1
+
+    # Turn 2 uses incremental replay and recovers Turn 1 history accurately.
+    turn2 = await store.prepare_turn(
+        user_id="uid-owner",
+        conversation_id=turn1.conversation_id,
+        message="second message",
+    )
+    assert [m.content for m in turn2.history] == ["first message", "first reply"]
+    assert replay_since_calls == 2
+
+    # Concurrent external append from a second store is detected and folded into history.
+    peer_log = PodCommitLog(LocalObjectStore(str(tmp_path)), key, owner_id="ha1_owner")
+    peer_store = PodAgentChatStore(
+        owner_user_id="uid-owner",
+        hushh_id="ha1_owner",
+        log=peer_log,
+        require_access=AsyncMock(return_value=None),
+        agent_id="location",
+        model="synthetic-model",
+    )
+    await peer_store.add_message(
+        conversation_id=turn1.conversation_id,
+        user_id="uid-owner",
+        role="assistant",
+        content="peer reply",
+        status="complete",
+    )
+    turn3 = await store.prepare_turn(
+        user_id="uid-owner",
+        conversation_id=turn1.conversation_id,
+        message="third message",
+    )
+    assert [m.content for m in turn3.history] == [
+        "first message",
+        "first reply",
+        "second message",
+        "peer reply",
+    ]

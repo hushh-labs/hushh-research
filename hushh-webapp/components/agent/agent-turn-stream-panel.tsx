@@ -29,7 +29,6 @@ import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/
 import type { AgentChatToolEvent, AgentSource } from "@/lib/services/agent-chat-client";
 import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
-import { resolveProductionTurnGoogleNote } from "@/lib/agent/production-visitor-posture";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { Activity, AccountProfileIcon, ConnectedSystemsAgentIcon, ConsentAgentIcon, FinanceAgentIcon, Globe, LocationAgentIcon, MemoryAgentIcon, WalletAgentIcon } from "@/components/icons";
 
@@ -233,6 +232,7 @@ export function canonicalAdkToolBadge(toolName: unknown): string | undefined {
     /^(open|run|propose|list|start|continue)_app_(screen|action|actions|goal)$/.test(toolName) ||
     toolName === "open_screen" ||
     toolName === "propose_goal_plan" ||
+    toolName === "review_saved_goal_workspace" ||
     toolName === "propose_style_settings" ||
     toolName === "list_available_models" ||
     toolName === "set_preferred_model" ||
@@ -783,7 +783,6 @@ export function AgentTurnStreamPanel({
       isError={isError}
       collapseSingleLiveStep
       opportunities={opportunities}
-      footerNote={resolveProductionTurnGoogleNote({ isStreaming, streamEvents, sources, experienceItems, responseText, isError })}
       className={className}
     />
   );

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import re
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any
@@ -62,15 +63,20 @@ def _append_grounded_sources(result: Any, grounding: Any) -> Any:
     Including verified ``https://`` grounding chunks in the tool result gives
     root ``One`` exact citations to link when synthesizing multi-tool turns.
     """
-    if not isinstance(result, str) or not result.strip() or "https://" in result:
+    if not isinstance(result, str) or not result.strip():
         return result
     chunks = getattr(grounding, "grounding_chunks", None) or ()
-    seen: set[str] = set()
+    # A link to a publisher's home page is not a citation for every page on
+    # that site. Keep distinct grounded links available to the planning agent.
+    seen = {link.rstrip(".,;:!?") for link in re.findall(r'https://[^\s<>()"\[\]]+', result)}
     lines: list[str] = []
     for chunk in chunks:
         web = getattr(chunk, "web", None)
         uri = str(getattr(web, "uri", "") or "").strip()
-        if not uri.startswith(("https://", "http://")) or uri in seen:
+        if not re.fullmatch(r'https://[^\s<>"\[\]\\]+', uri):
+            continue
+        uri = uri.replace("(", "%28").replace(")", "%29")
+        if uri in seen:
             continue
         seen.add(uri)
         raw_title = str(getattr(web, "title", "") or "Source").strip()

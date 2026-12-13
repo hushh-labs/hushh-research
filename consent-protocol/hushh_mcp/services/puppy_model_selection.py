@@ -199,7 +199,9 @@ class PuppyModelSelectionService:
             or row.get("status") != "provisioned"
         ):
             raise PodBindingError(
-                "PUPPY_OWNER_APPROVAL_REQUIRED", "Enable Puppy on your BYOC pod first.", status=403
+                "PUPPY_OWNER_APPROVAL_REQUIRED",
+                "Enable Puppy on your private pod first.",
+                status=403,
             )
         metadata = row["backend_metadata"]
         previous = _selection(row, device_id)

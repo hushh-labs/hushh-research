@@ -212,6 +212,10 @@ class SettingsServiceImpl {
     const settings = await this.getSettings();
     return settings.useRemoteLLM ? settings.preferredLLMProvider : "local";
   }
+  /** Synchronous read of already-warm in-memory settings to prevent mount flicker/CLS. */
+  peekSettings(): HushhSettings | null {
+    return this.cachedSettings ? { ...this.cachedSettings } : null;
+  }
 }
 
 // Export singleton
@@ -225,7 +229,9 @@ export function useSettings(): [
   HushhSettings | null,
   (updates: Partial<HushhSettings>) => Promise<void>
 ] {
-  const [settings, setSettings] = useState<HushhSettings | null>(null);
+  const [settings, setSettings] = useState<HushhSettings | null>(() =>
+    SettingsService.peekSettings(),
+  );
 
   useEffect(() => {
     // Load initial settings

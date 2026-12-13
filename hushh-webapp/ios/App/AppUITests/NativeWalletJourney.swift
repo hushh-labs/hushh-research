@@ -194,7 +194,7 @@ enum NativeWalletJourney {
                 if !repeatAddCancel {
                     captureWarmCheckpoint(["profile-detail", "referral-detail", "nws-detail"][cycle])
                 }
-                XCTAssertFalse(app.tabBars.firstMatch.buttons["Chat"].firstMatch.isHittable, "WALLET_DETAIL_LEAKED_NAVIGATION")
+                XCTAssertFalse(app.tabBars.firstMatch.buttons["One"].firstMatch.isHittable, "WALLET_DETAIL_LEAKED_NAVIGATION")
                 XCTAssertFalse(add.isHittable, "WALLET_DETAIL_LEAKED_BODY_ACTION")
                 if cycle == 0 {
                     var edit: XCUIElement { app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Edit shared information")).firstMatch }

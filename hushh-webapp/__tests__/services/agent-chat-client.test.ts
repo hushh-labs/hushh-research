@@ -152,7 +152,7 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
-  it("delivers the first valid native goal draft once through the review handler", async () => {
+  it("delivers only the final validated draft when a turn adds choices after a lookup", async () => {
     const approaches = [
       { label: "Write first", tradeoff: "Create a full agenda now.", steps: ["Draft agenda"] },
       { label: "Meet first", tradeoff: "Collect priorities early.", steps: ["Interview attendees"] },
@@ -160,12 +160,14 @@ describe("native Cloud chat", () => {
     const proposal = { status: "proposal_ready", type: "goals.plan", title: "Plan launch",
       outcome: "Agenda approved", category: null, steps: ["Draft agenda"],
       target_date: "2028-02-29", approaches, taskIds: ["untrusted"] };
-    const frame = (response: typeof proposal) => `data: ${JSON.stringify({ author: "one", content: { parts: [
+    const frame = (response: unknown) => `data: ${JSON.stringify({ author: "one", content: { parts: [
       { functionResponse: { name: "propose_goal_plan", response } },
     ] } })}\n\n`;
     vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
       'event: start\ndata: {"sessionId":"native-thread"}\n\n' + frame({ ...proposal, steps: [""] }) +
-      frame(proposal) + frame(proposal) + 'event: done\ndata: {}\n\n',
+      frame({ ...proposal, title: "Earlier draft", approaches: undefined }) + frame(proposal) +
+      frame({ ...proposal, approaches: undefined, steps: [] }) +
+      frame({ ...proposal, steps: [""] }) + 'event: done\ndata: {}\n\n',
       { headers: { "Content-Type": "text/event-stream" } },
     ));
     const onGoalPlanProposal = vi.fn();
@@ -176,6 +178,49 @@ describe("native Cloud chat", () => {
       category: null, steps: ["Draft agenda"], targetDate: "2028-02-29", approaches, taskIds: [] });
     expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("Interview attendees");
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("opens a saved goal review only from its typed tool receipt", async () => {
+    const request = { status: "workspace_requested", type: "goals.workspace",
+      workspace: { target: "goal", intent: "edit", query: "Garden", updates: { target_date: "2028-02-29" } } };
+    const frame = (name: string) => `data: ${JSON.stringify({ author: "one", content: { parts: [
+      { functionResponse: { name, response: request } },
+    ] } })}\n\n`;
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      'event: start\ndata: {"sessionId":"native-thread"}\n\n' + frame("propose_goal_plan") +
+      frame("review_saved_goal_workspace") + 'event: done\ndata: {}\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const onGoalPlanProposal = vi.fn();
+    const onNativeOutput = vi.fn();
+    await streamAgentChat({ ...input, mainChat: true, message: "Move my Garden goal to February 29, 2028",
+      handlers: { onGoalPlanProposal, onNativeOutput } });
+    expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({
+      workspace: { target: "goal", intent: "edit", query: "Garden", updates: { targetDate: "2028-02-29" } },
+    });
+    expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("Garden");
+  });
+
+  it("delivers general schedule terms only to the live Dev review handler", async () => {
+    const when = "2026-12-12T14:30:00+00:00";
+    const response = { status: "proposal_ready", type: "pod.scheduled_task", title: "Next meeting prep",
+      instruction: "Read the next Calendar meeting and prepare notes.", run_at: when, repeat: "once", timezone: "UTC" };
+    const frame = `data: ${JSON.stringify({ author: "one", content: { parts: [
+      { functionResponse: { name: "propose_pod_schedule", response } },
+    ] } })}\n\n`;
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      frame + 'event: start\ndata: {"sessionId":"native-thread"}\n\n' + frame + frame + 'event: done\ndata: {}\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const onPodScheduleProposal = vi.fn();
+    const onNativeOutput = vi.fn();
+    await streamAgentChat({ ...input, mainChat: true, message: "Schedule meeting prep",
+      handlers: { onPodScheduleProposal, onNativeOutput } });
+    expect(onPodScheduleProposal).toHaveBeenCalledExactlyOnceWith({
+      title: response.title, instruction: response.instruction, runAt: Date.parse(when) / 1000,
+      repeat: "once", timezone: "UTC", endsAt: null,
+    });
+    expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain(response.instruction);
   });
 
   it("delivers the first valid native Files draft once to the schedule review", async () => {

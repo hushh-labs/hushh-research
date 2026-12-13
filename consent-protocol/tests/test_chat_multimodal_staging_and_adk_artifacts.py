@@ -34,6 +34,7 @@ from hushh_mcp.services.pod_files.chat_staging import (
     is_staged_entry_expired,
     promote_staged_attachment,
     read_attachment_bytes,
+    unpromote_staged_attachment,
     write_generated_deliverable,
 )
 from hushh_mcp.services.pod_files.contracts import FilesRefused
@@ -160,6 +161,45 @@ async def test_staged_attachment_is_hidden_from_root_until_o1_promoted() -> None
     # Repeated promote is idempotent.
     again = await promote_staged_attachment(library, file_id)
     assert again["alreadyPromoted"] is True
+
+    # Reversible undo (unpromote) moves back to CHAT_STAGING_PARENT_ID with 90-day TTL and state=ready.
+    unpromoted = await unpromote_staged_attachment(library, file_id)
+    assert unpromoted["promoted"] is False
+    assert unpromoted["unpromoted"] is True
+    assert unpromoted["alreadyUnpromoted"] is False
+    assert unpromoted["parent"] == CHAT_STAGING_PARENT_ID
+    assert unpromoted["state"] == "ready"
+    assert unpromoted["chatStaging"]["promoted"] is False
+    assert isinstance(unpromoted["chatStaging"]["expiresAt"], int)
+    assert unpromoted["chatStaging"]["retentionDays"] == 90
+    assert "chatProvenance" not in unpromoted
+
+    # Hidden from One Files root again, while chat reads continue working cleanly.
+    assert (await library.list_folder("root"))["entries"] == []
+    _, raw_after_unpromote = await read_attachment_bytes(library, file_id)
+    assert raw_after_unpromote == payload
+
+    # Repeated unpromote is idempotent.
+    unpromoted_again = await unpromote_staged_attachment(library, file_id)
+    assert unpromoted_again["alreadyUnpromoted"] is True
+    assert unpromoted_again["promoted"] is False
+
+    # Re-promoting after undo works seamlessly.
+    repromoted = await promote_staged_attachment(library, file_id, target_parent="root")
+    assert repromoted["promoted"] is True
+    assert repromoted["alreadyPromoted"] is False
+    assert [entry["id"] for entry in (await library.list_folder("root"))["entries"]] == [file_id]
+
+    # Negative control: ordinary non-staged permanent file cannot be unpromoted.
+    perm = await library.create(
+        name="permanent.txt", parent="root", size=4, request_id="perm-file-0001"
+    )
+    await library.put_chunk(perm["id"], 0, b"data")
+    await library.complete(perm["id"])
+    with pytest.raises(FilesRefused) as exc_info:
+        await unpromote_staged_attachment(library, perm["id"])
+    assert exc_info.value.code == "CHAT_ATTACHMENT_NOT_STAGED"
+    assert exc_info.value.status == 409
 
 
 @pytest.mark.asyncio

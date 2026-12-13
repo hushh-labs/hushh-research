@@ -102,6 +102,40 @@ class HushhLocationPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun openNotificationSettings(call: PluginCall) {
+        val notificationIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent("android.settings.APP_NOTIFICATION_SETTINGS").apply {
+                putExtra("app_package", context.packageName)
+                putExtra("app_uid", context.applicationInfo.uid)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        val fallbackIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.parse("package:${context.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        try {
+            try {
+                context.startActivity(notificationIntent)
+            } catch (_: Exception) {
+                context.startActivity(fallbackIntent)
+            }
+            call.resolve(
+                JSObject()
+                    .put("opened", true)
+                    .put("sourcePlatform", "android")
+            )
+        } catch (error: Exception) {
+            call.reject("Could not open notification settings: ${error.message}")
+        }
+    }
+
+    @PluginMethod
     fun requestLocationPermission(call: PluginCall) {
         if (hasLocationPermission()) {
             call.resolve(permissionPayload())

@@ -27,10 +27,10 @@ from hushh_mcp.services import personal_agent_direct_admission as direct_admissi
 from hushh_mcp.services.compute_backend import (
     is_known_pod_target,
     is_owner_cloud_target,
-    owner_cloud_bind,
 )
 from hushh_mcp.services.placement_observation import read_placement_row
 from hushh_mcp.services.provision_attempt import ProvisionReconciliationRequired
+from hushh_mcp.services.puppy_placement import puppy_placement_bind
 
 from . import upgrade_host_binding as _binding
 from .personal_agent_registry_hosted_files import HostedFilesRegistryMixin
@@ -1352,7 +1352,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
             url=url,
         )
 
-    async def record_puppy_access(self, *, user_id: str, device_id: str, access: dict) -> int:
+    async def record_puppy_access(
+        self,
+        *,
+        user_id: str,
+        device_id: str,
+        access: dict,
+        readiness: dict | None,
+        previous: dict | None,
+    ) -> int | None:
         """Persist one owner's Puppy choice without replacing other pod metadata."""
         response = await asyncio.to_thread(
             self._db().execute_raw,
@@ -1366,14 +1374,40 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                     true
                 )
             WHERE user_id = :user_id
-            RETURNING coalesce((backend_metadata->'bindings'->:device_id->>'version')::int, 1)
+              AND status = 'provisioned' AND pod_key_id = :pod_key_id
+              AND backend_metadata->>'serviceUid' = :service_uid
+              AND (NOT :enabled OR (
+                  backend_metadata->>'ingress' = 'direct'
+                  AND backend_metadata->'directReadiness' = CAST(:readiness AS jsonb)
+                  AND backend_metadata->'puppyAccess'->:device_id IS NOT DISTINCT FROM CAST(:previous AS jsonb)
+              ))
+              AND NOT (backend_metadata ? 'erasure')
+              AND EXISTS (SELECT 1 FROM trusted_devices d
+                  WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
+                  AND d.status = 'active' AND d.platform = 'macos')
+              AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
+                OR (deployment_target = 'ace' AND backend = 'ace'
+                    AND backend_metadata->>'tenancy' = 'hussh-hosted'
+                    AND backend_metadata->'hostedAceAdmission' = CAST(:sandbox AS jsonb)
+                    AND backend_metadata->>'url' = (CAST(:sandbox AS jsonb)->>'url')))
+            RETURNING coalesce((backend_metadata->'bindings'->:device_id->>'version')::int, 0)
                 AS binding_version
             """,
-            {"user_id": user_id, "device_id": device_id, "record": json.dumps({device_id: access})},
+            {
+                **puppy_placement_bind(access),
+                "user_id": user_id,
+                "device_id": device_id,
+                "record": json.dumps({device_id: access}),
+                "enabled": access["enabled"],
+                "pod_key_id": access["podKeyId"],
+                "service_uid": access["serviceUid"],
+                "readiness": json.dumps(readiness),
+                "previous": json.dumps(previous) if previous is not None else None,
+            },
         )
         rows = list(getattr(response, "data", None) or [])
         if not rows:
-            raise RuntimeError("owner pod disappeared while Puppy access changed")
+            return None
         return int(rows[0]["binding_version"])
 
     async def record_puppy_model_selection(
@@ -1386,7 +1420,7 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
         approval: dict,
         readiness: dict,
     ) -> Optional[dict]:
-        """CAS one owner command to the current BYOC pod and Puppy grant.
+        """CAS one owner command to the current private pod and Puppy grant.
 
         A retry with the same request ID and payload reads back the first
         command. An unrelated write must present the current version. All
@@ -1408,7 +1442,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                 )
               END
             WHERE user_id = :user_id AND hushh_id = :hushh_id
-              AND status = 'provisioned' AND deployment_target = ANY(:owner_cloud_targets)
+              AND status = 'provisioned' AND NOT (backend_metadata ? 'erasure')
+              AND EXISTS (SELECT 1 FROM trusted_devices d
+                  WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
+                  AND d.status = 'active' AND d.platform = 'macos')
+              AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
+                OR (deployment_target = 'ace' AND backend = 'ace'
+                    AND backend_metadata->>'tenancy' = 'hussh-hosted'
+                    AND backend_metadata->'hostedAceAdmission' = CAST(:sandbox AS jsonb)
+                    AND backend_metadata->>'url' = (CAST(:sandbox AS jsonb)->>'url')))
               AND pod_key_id = :pod_key_id
               AND backend_metadata->>'serviceUid' = :service_uid
               AND backend_metadata->>'ingress' = 'direct'
@@ -1427,7 +1469,7 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
             RETURNING backend_metadata->'puppyModelSelection'->:device_id AS selection
             """,
             {
-                **owner_cloud_bind(),
+                **puppy_placement_bind(approval),
                 "user_id": user_id,
                 "device_id": device_id,
                 "hushh_id": command["hushhId"],
@@ -1468,7 +1510,15 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
                 true
             )
             WHERE user_id = :user_id AND hushh_id = :hushh_id
-              AND status = 'provisioned' AND deployment_target = ANY(:owner_cloud_targets)
+              AND status = 'provisioned' AND NOT (backend_metadata ? 'erasure')
+              AND EXISTS (SELECT 1 FROM trusted_devices d
+                  WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
+                  AND d.status = 'active' AND d.platform = 'macos')
+              AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
+                OR (deployment_target = 'ace' AND backend = 'ace'
+                    AND backend_metadata->>'tenancy' = 'hussh-hosted'
+                    AND backend_metadata->'hostedAceAdmission' = CAST(:sandbox AS jsonb)
+                    AND backend_metadata->>'url' = (CAST(:sandbox AS jsonb)->>'url')))
               AND pod_key_id = :pod_key_id
               AND backend_metadata->>'serviceUid' = :service_uid
               AND backend_metadata->>'ingress' = 'direct'
@@ -1480,7 +1530,7 @@ class PersonalAgentRegistryRepo(HostedFilesRegistryMixin):
             RETURNING backend_metadata->'puppyModelSelection'->:device_id AS selection
             """,
             {
-                **owner_cloud_bind(),
+                **puppy_placement_bind(approval),
                 "user_id": user_id,
                 "device_id": device_id,
                 "hushh_id": previous["hushhId"],

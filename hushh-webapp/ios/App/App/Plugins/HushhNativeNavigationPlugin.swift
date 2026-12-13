@@ -116,7 +116,7 @@ struct HushhNativeContentScrollState {
 
 enum HushhNativeNavigationArtwork {
     static func items(image: (String) -> UIImage? = { UIImage(named: $0) }) -> [UITabBarItem]? {
-        let labels = ["Chat", "One", "Connect", "Feed"]
+        let labels = ["One", "Dashboard", "Connect", "Feed"]
         var items = [UITabBarItem]()
         for (index, tab) in HushhNativeNavigationState.tabs.enumerated() {
             // Assets are generated from the shared Phosphor registry descriptor.

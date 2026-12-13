@@ -105,7 +105,7 @@ const AGENT_SECTION_OVERRIDES: Record<
 
 const AGENTS_ROOT_SECTION: AgentSection = {
   id: "agents",
-  label: "One",
+  label: "Dashboard",
   href: ROUTES.ONE_HOME,
   icon: lucideCapabilityIcon(LayoutDashboard),
   routeFamily: "one",

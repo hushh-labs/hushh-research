@@ -2696,7 +2696,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "fe5d3b5d0e3bf8e1b7dc76a2d6742c4afacb8a03d2ec4cb1568473ddcf7c5702",
+      "system_instruction_sha256": "7f13a25c6bbadcc6eca6ea8d53aa22dff8f88ee660417db6513bb31fa1b0ac2b",
       "telemetry_namespace": "agent.files",
       "tools": [
         {
@@ -2718,9 +2718,15 @@
           "required_scope": "files.read"
         },
         {
-          "description": "Create a bounded UTF-8 text, markdown, JSON, or CSV file with idempotent request_id.",
+          "description": "Create a bounded UTF-8 text, markdown, code, JSON, or CSV file with idempotent request_id.",
           "name": "write_file",
           "py_func": "hushh_mcp.one_adk.files_tools.write_file",
+          "required_scope": "files.manage"
+        },
+        {
+          "description": "Replace or append UTF-8 text, markdown, code, CSV, or JSON content (<= 256 KB) with undo history.",
+          "name": "edit_file",
+          "py_func": "hushh_mcp.one_adk.files_tools.edit_file",
           "required_scope": "files.manage"
         },
         {
@@ -2733,6 +2739,36 @@
           "description": "Apply a revision-checked reversible rename or move.",
           "name": "organize_file",
           "py_func": "hushh_mcp.one_adk.files_tools.organize_file",
+          "required_scope": "files.manage"
+        },
+        {
+          "description": "Stage a confirmation-gated proposal to move a private file or folder to trash.",
+          "name": "propose_file_trash",
+          "py_func": "hushh_mcp.one_adk.files_tools.propose_file_trash",
+          "required_scope": "files.manage"
+        },
+        {
+          "description": "Restore a trashed file or folder back into private Files.",
+          "name": "restore_file",
+          "py_func": "hushh_mcp.one_adk.files_tools.restore_file",
+          "required_scope": "files.manage"
+        },
+        {
+          "description": "Undo the most recent reversible rename, move, edit, trash, or restore on a file.",
+          "name": "undo_file_change",
+          "py_func": "hushh_mcp.one_adk.files_tools.undo_file_change",
+          "required_scope": "files.manage"
+        },
+        {
+          "description": "Save an uploaded or generated chat attachment into permanent private Files.",
+          "name": "promote_chat_attachment",
+          "py_func": "hushh_mcp.one_adk.files_tools.promote_chat_attachment",
+          "required_scope": "files.manage"
+        },
+        {
+          "description": "Undo Save-to-Files for a chat attachment while keeping it readable inside chat.",
+          "name": "unpromote_chat_attachment",
+          "py_func": "hushh_mcp.one_adk.files_tools.unpromote_chat_attachment",
           "required_scope": "files.manage"
         }
       ],
@@ -5871,6 +5907,24 @@
           "description": "Draft a goal and task steps for the owner to review. Saves and schedules nothing.",
           "name": "propose_goal_plan",
           "py_func": "hushh_mcp.one_adk.goal_plan_proposal.propose_goal_plan",
+          "required_scope": "cap.one.invoke"
+        },
+        {
+          "description": "Open saved goals or tasks for review in Dev Chat without reading or changing records.",
+          "name": "review_saved_goal_workspace",
+          "py_func": "hushh_mcp.one_adk.goal_plan_proposal.review_saved_goal_workspace",
+          "required_scope": "cap.one.invoke"
+        },
+        {
+          "description": "Prepare an exact Gmail envelope for one-time owner approval during a Dev scheduled occurrence.",
+          "name": "propose_scheduled_gmail_send",
+          "py_func": "hushh_mcp.one_adk.scheduled_action_approval.propose_scheduled_gmail_send",
+          "required_scope": "cap.one.invoke"
+        },
+        {
+          "description": "Open a saved run for status, result, or owner-confirmed control in Dev Chat. Reads and changes nothing.",
+          "name": "review_pod_schedule_control",
+          "py_func": "hushh_mcp.one_adk.pod_schedule_proposal.review_pod_schedule_control",
           "required_scope": "cap.one.invoke"
         },
         {

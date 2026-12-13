@@ -41,6 +41,58 @@ async def test_worker_refusal_is_identifiable_after_log_redaction(monkeypatch, c
     assert record.getMessage() == f"pod.schedule_worker_refused reason={label}"
 
 
+def test_resume_failure_keeps_wrapped_private_details_out_of_worker_logs(caplog):
+    from api.routes.one import pod_scheduled_tasks as route
+    from mcp_modules.log_redaction import SensitiveLogFilter
+
+    try:
+        try:
+            raise TimeoutError("private note content")
+        except TimeoutError as cause:
+            raise RuntimeError("private approval receipt") from cause
+    except RuntimeError as wrapped:
+        route._log_execution_failure(wrapped)
+
+    [record] = [r for r in caplog.records if r.name == route.logger.name]
+    SensitiveLogFilter().filter(record)
+    assert record.exc_info is None
+    assert record.getMessage() == "pod.schedule_resume_failed kind=TimeoutError site=unknown line=0"
+
+
+@pytest.mark.parametrize("environment", ["dev", "production"])
+async def test_worker_failure_stays_failed_and_only_dev_logs_a_safe_site(
+    monkeypatch, caplog, environment
+):
+    from unittest.mock import AsyncMock
+
+    from fastapi import Response
+
+    from api.routes.one import pod_scheduled_tasks as route
+    from hushh_mcp.services import scheduler_identity
+    from hushh_mcp.services.pod_files import jobs
+    from mcp_modules.log_redaction import SensitiveLogFilter
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+    monkeypatch.setattr(jobs, "worker_origin", lambda: "https://worker.example.test")
+    monkeypatch.setattr(scheduler_identity, "verify_scheduler_request", lambda **_: None)
+    failed = AsyncMock(side_effect=TimeoutError("private result"))
+    monkeypatch.setattr(route, "active_scheduled_tasks", lambda: SimpleNamespace(run=failed))
+    wake = route.Wake(schedule_id="schedule_" + "a" * 32, revision=1, occurrence_id="b" * 32)
+    with pytest.raises(TimeoutError):
+        await route.task_worker(wake, Response(), authorization="synthetic")
+    failed.assert_awaited_once()
+    records = [r for r in caplog.records if r.name == route.logger.name]
+    if environment == "production":
+        assert not records
+        return
+    [record] = records
+    SensitiveLogFilter().filter(record)
+    assert record.exc_info is None
+    message, line = record.getMessage().rsplit("=", 1)
+    assert message == "pod.schedule_worker_failed kind=TimeoutError site=tasks_route line"
+    assert int(line) > 0
+
+
 def test_sandbox_delivery_names_only_the_signed_owners_occurrence(monkeypatch):
     from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
         SandboxScheduleOffer,
@@ -961,6 +1013,7 @@ async def test_run_now_claims_a_distinct_occurrence_and_keeps_regular_due_time(s
 
 async def test_session_only_lockdown_pauses_due_work_after_runtime_recovery(scheduled_tasks):
     from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND
+    from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused
 
     world = scheduled_tasks
     task = await world.runtime.create(
@@ -975,6 +1028,23 @@ async def test_session_only_lockdown_pauses_due_work_after_runtime_recovery(sche
     paused = await world.build().run(*due[:3])
     assert paused["state"] == "paused" and paused["last_run"] is None
     world.capability.run.assert_not_awaited()
+    offers = world.delivery.offer.await_count
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_LOCKDOWN_PAUSED"):
+        await world.runtime.create(
+            schedule_request(request_id="second-request", first_run_at=world.clock[0] + 120),
+            grant={"subject_id": "browser", "version": 1},
+            require_background_access=True,
+        )
+    with pytest.raises(ScheduleRefused, match="SCHEDULE_LOCKDOWN_PAUSED"):
+        await world.runtime.control(
+            task["id"],
+            paused["revision"],
+            "resume",
+            confirmed=True,
+            require_background_access=True,
+        )
+    assert world.delivery.offer.await_count == offers
+    assert (await world.runtime.get(task["id"]))["state"] == "paused"
 
     await world.log.append(
         POD_CONFIG_RECORD_KIND,

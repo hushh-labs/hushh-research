@@ -404,7 +404,11 @@ async function routeNotificationClick(url, reason, data) {
     clientList.find((candidate) => typeof candidate.focus === "function");
   if (client) {
     if (typeof client.focus === "function") {
-      await client.focus();
+      try {
+        await client.focus();
+      } catch (_) {
+        if (self.clients.openWindow) return self.clients.openWindow(url);
+      }
     }
     const clickId = nextDeliveryId();
     const clickAck = waitForNotificationClickAck(clickId);

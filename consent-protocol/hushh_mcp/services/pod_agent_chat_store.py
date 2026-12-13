@@ -63,6 +63,11 @@ class PodAgentChatStore:
         if not isinstance(self.model, str) or not self.model.strip():
             raise PodAgentChatStoreError("Pod chat model unavailable")
         self._lock = asyncio.Lock()
+        self._cursor: Any | None = None
+        self._messages_by_seq: dict[int, tuple[str, AgentChatMessage]] = {}
+        self._message_id_to_seq: dict[str, int] = {}
+        self._cached_head_seq: int = 0
+        self._synced: bool = False
 
     async def _admit(self, user_id: str) -> None:
         # Check caller identity before callback, hydration, or any object-store I/O.
@@ -111,23 +116,75 @@ class PodAgentChatStore:
         except (TypeError, ValueError, KeyError):
             raise PodAgentChatStoreError("Pod chat record invalid") from None
 
+    def _record_local_message(self, seq: int, agent: str, message: AgentChatMessage) -> None:
+        existing_seq = self._message_id_to_seq.get(message.id)
+        if existing_seq is not None and existing_seq != seq:
+            raise PodAgentChatStoreError("Pod chat record identity duplicated")
+        self._message_id_to_seq[message.id] = seq
+        self._messages_by_seq[seq] = (agent, message)
+        if seq > self._cached_head_seq:
+            self._cached_head_seq = seq
+
+    def _ordered_cached_messages(self) -> list[tuple[int, str, AgentChatMessage]]:
+        return [
+            (seq, entry[0], entry[1])
+            for seq, entry in sorted(self._messages_by_seq.items(), key=lambda item: item[0])
+        ]
+
+    def _has_cached_conversation(self, conversation_id: str) -> bool:
+        return any(
+            agent == self._agent_id and message.conversation_id == conversation_id
+            for agent, message in self._messages_by_seq.values()
+        )
+
+    def _replay_overridden(self) -> bool:
+        return "replay" in getattr(self._log, "__dict__", {})
+
     async def _replay(self, user_id: str) -> list[tuple[int, str, AgentChatMessage]]:
         await self._admit(user_id)
+        replay_since = getattr(self._log, "replay_since", None)
+        if not self._replay_overridden() and callable(replay_since):
+            prev_cursor_seq = int(getattr(self._cursor, "seq", 0) or 0)
+            records, next_cursor = await replay_since(
+                self._cursor,
+                max_records=_MAX_RECORDS + 1,
+            )
+            if prev_cursor_seq + len(records) > _MAX_RECORDS:
+                raise PodAgentChatStoreError("Pod chat replay limit exceeded")
+            for record in records:
+                if record.get("kind") != _EVENT_KIND:
+                    continue
+                agent, message = self._decode(record.get("payload"))
+                self._record_local_message(int(record["seq"]), agent, message)
+            self._cursor = next_cursor
+            if next_cursor is not None and int(next_cursor.seq) > self._cached_head_seq:
+                self._cached_head_seq = int(next_cursor.seq)
+            self._synced = True
+            await self._admit(user_id)
+            return self._ordered_cached_messages()
+
         records = await self._log.replay()
-        # The existing replay API reads the chain as a whole. This bounds the
-        # projection, not the underlying replay I/O; no history is silently cut.
+        # Fallback full replay path for minimal log doubles without replay_since.
         if len(records) > _MAX_RECORDS:
             raise PodAgentChatStoreError("Pod chat replay limit exceeded")
         messages = []
         ids = set()
+        self._messages_by_seq.clear()
+        self._message_id_to_seq.clear()
+        self._cached_head_seq = 0
         for record in records:
+            seq = int(record["seq"])
+            if seq > self._cached_head_seq:
+                self._cached_head_seq = seq
             if record.get("kind") != _EVENT_KIND:
                 continue
             agent, message = self._decode(record.get("payload"))
             if message.id in ids:
                 raise PodAgentChatStoreError("Pod chat record identity duplicated")
             ids.add(message.id)
-            messages.append((record["seq"], agent, message))
+            self._record_local_message(seq, agent, message)
+            messages.append((seq, agent, message))
+        self._synced = True
         await self._admit(user_id)
         return messages
 
@@ -185,7 +242,8 @@ class PodAgentChatStore:
         conversation_id: str | None = None,
     ) -> PreparedAgentChatTurn:
         async with self._lock:
-            await self._replay(user_id)
+            committed = await self._replay(user_id)
+            prev_head_seq = self._cached_head_seq
             # The hub/browser keeps its root conversation id across pod turns.
             # A specialist-local generated id is not couriered back as that root
             # id, so replacing an unknown supplied id would lose every follow-up.
@@ -198,9 +256,16 @@ class PodAgentChatStore:
                 content=message,
                 status="complete",
             )
-            # Use durable append sequence, rather than the earlier read snapshot,
-            # to include messages that another process committed before this turn.
-            committed = await self._replay(user_id)
+            # When our CAS append landed immediately after the observed head
+            # sequence, no concurrent process wrote in between, so we reuse the
+            # verified projection directly (1x replay per turn instead of 3x).
+            # If another writer interleaved (seq > prev_head_seq + 1), replay
+            # incrementally from the watermark to fold those committed records.
+            if seq == prev_head_seq + 1:
+                self._record_local_message(seq, self._agent_id, current)
+                committed = self._ordered_cached_messages()
+            else:
+                committed = await self._replay(user_id)
             history = [
                 item
                 for number, agent, item in committed
@@ -221,15 +286,17 @@ class PodAgentChatStore:
         metadata: dict | None = None,
     ) -> AgentChatMessage:
         async with self._lock:
-            records = await self._replay(user_id)
-            matching = [
-                entry
-                for entry in records
-                if entry[1] == self._agent_id and entry[2].conversation_id == conversation_id
-            ]
-            if not matching:
-                raise PodAgentChatStoreError("Pod chat conversation unavailable")
-            _, message = await self._append(
+            await self._admit(user_id)
+            if not (self._synced and self._has_cached_conversation(conversation_id)):
+                records = await self._replay(user_id)
+                matching = [
+                    entry
+                    for entry in records
+                    if entry[1] == self._agent_id and entry[2].conversation_id == conversation_id
+                ]
+                if not matching:
+                    raise PodAgentChatStoreError("Pod chat conversation unavailable")
+            seq, message = await self._append(
                 user_id=user_id,
                 conversation_id=conversation_id,
                 role=role,
@@ -239,6 +306,7 @@ class PodAgentChatStore:
                 error_code=error_code,
                 metadata=metadata,
             )
+            self._record_local_message(seq, self._agent_id, message)
             return message
 
     async def get_recent_messages(

@@ -1057,6 +1057,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       {!hidesPersistentChrome ? <AgentVoiceEdgeGlow /> : null}
       {!hidesPersistentChrome ? <AppEdgeBackGesture /> : null}
       <AppProfileEdgeGesture enabled={profilePaneEnabled} />
+      <ConsentNotificationProvider>
       <Fragment key={interfaceRevision}>
         <AppBottomShell model={bottomShellModel} />
         {profilePaneEnabled ? (
@@ -1153,7 +1154,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                 </>
               }
             >
-              <ConsentNotificationProvider>
                 <ConsentSheetProvider>
                   <RetainedPrimaryTabDeck
                     key={`${userId ?? "anon"}:${interfaceRevision}`}
@@ -1226,11 +1226,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     </div>
                   ) : null}
                 </ConsentSheetProvider>
-              </ConsentNotificationProvider>
             </Suspense>
           </div>
         </ContactInvitationSessionProvider>
       </WorldModelProvider>
+      </ConsentNotificationProvider>
     </>
   );
 }
