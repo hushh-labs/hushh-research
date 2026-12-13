@@ -1,7 +1,7 @@
 "use client";
 
 import type { ColumnDef } from "@tanstack/react-table";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 import { cn } from "@/lib/utils";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -9,7 +9,7 @@ import { MoreHorizontal } from "@/components/icons";
 import { toHoldingViewModel, type HoldingsListItem } from "./holding-view-model";
 import { HoldingGainLoss } from "./holding-gain-loss";
 
-const money = (value: number | null, currency?: string) => value === null ? "—" : formatCurrency(value, currency);
+const money = (value: number | null, currency?: string) => value === null ? "—" : formatSavedPortfolioMoney(value, currency);
 const numeric = "block whitespace-nowrap text-right text-sm tabular-nums";
 
 /** Table and detail use the same statement values, missing-value and gain rules. */

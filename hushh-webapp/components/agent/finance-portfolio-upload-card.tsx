@@ -300,7 +300,7 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
               <p className="ui-text-row-label-emphasized text-foreground">Import your portfolio</p>
               <p className="ui-text-row-description text-muted-foreground">
                 {unlocked
-                  ? "Drop or upload a PDF/CSV brokerage statement, or link your brokerage directly via Plaid. Your holdings stay encrypted in your vault."
+                  ? "Drop or upload a PDF, CSV, or XLSX brokerage statement, or link your brokerage directly via Plaid. Your holdings stay encrypted in your vault."
                   : "Unlock your vault to upload a statement or link a brokerage account."}
               </p>
             </div>

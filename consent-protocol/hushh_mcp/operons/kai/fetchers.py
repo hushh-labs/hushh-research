@@ -1586,6 +1586,8 @@ async def _legacy_fetch_market_news(
 
 
 def _quote_provider_plan(symbol, finnhub_enabled, pmp_enabled, allow_slow_fallbacks):
+    from hushh_mcp.runtime_settings import pod_mode
+
     providers: list[tuple[str, Any]] = []
 
     # Index symbols are not supported by the equity plans. A rejected index
@@ -1594,6 +1596,14 @@ def _quote_provider_plan(symbol, finnhub_enabled, pmp_enabled, allow_slow_fallba
         providers.append(("finnhub", _fetch_finnhub_quote))
     if pmp_enabled and not symbol.startswith("^"):
         providers.append(("pmp", _fetch_pmp_quote))
+    # Inside Private Pods without paid provider keys, the keyless Yahoo v8 chart
+    # endpoint is allowlisted in Sentinel and resolves in <1s without hitting
+    # fc.yahoo.com or yfinance's crumb handshake. Run it ahead of yfinance.
+    if pod_mode() and not finnhub_enabled and not pmp_enabled:
+        providers.append(("yahoo_quote_fast", _fetch_yahoo_quote_fast))
+        if allow_slow_fallbacks:
+            providers.append(("yfinance", _fetch_yfinance_quote))
+        return providers
     # In fast-only mode we still use yfinance when rescue is explicitly requested
     # or when no paid providers are configured at all.
     should_include_yfinance = allow_slow_fallbacks or (not finnhub_enabled and not pmp_enabled)
@@ -1637,10 +1647,8 @@ def _quote_attempt_failed(
             provider_cooldown_key,
             _YFINANCE_TIMEOUT_COOLDOWN_SECONDS,
         )
-        if not allow_slow_fallbacks:
-            # Fast-mode requests prefer failing quickly over spending
-            # another network round-trip on Yahoo after yfinance timeout.
-            skip_yahoo_fast = True
+        # Keep yahoo_quote_fast eligible after a yfinance timeout: v8/finance/chart
+        # uses a separate lightweight keyless transport and resolves without crumbs.
     if isinstance(exc, httpx.HTTPStatusError) and provider_cooldown_key:
         _mark_provider_cooldown(
             provider_cooldown_key,

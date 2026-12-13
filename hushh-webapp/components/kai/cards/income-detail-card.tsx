@@ -17,8 +17,7 @@ import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
 import { Icon } from "@/lib/morphy-ux/ui";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
 // =============================================================================
 // TYPES
 // =============================================================================
@@ -101,7 +100,6 @@ export function IncomeDetailCard({
   ytdMetrics,
   className 
 }: IncomeDetailCardProps) {
-  useMarketCurrency();
   // Calculate total income from various sources
   const totalIncome = incomeSummary?.total || 
     ((incomeSummary?.dividends || 0) + (incomeSummary?.interest || 0));

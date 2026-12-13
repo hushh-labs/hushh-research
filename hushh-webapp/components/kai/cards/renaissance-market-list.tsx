@@ -22,11 +22,14 @@ import type {
   KaiMarketCompanyFacts,
 } from "@/lib/services/api-service";
 import { cn } from "@/lib/utils";
-import { formatCurrency, formatCompactNumber } from "@/lib/kai/market-value-format";
+import {
+  formatNativeCompactNumber,
+  formatNativeCurrency,
+  inferListingCurrency,
+} from "@/lib/kai/market-value-format";
 import { isMarketSessionOpen, useLiveMarketQuotes } from "@/lib/kai/use-live-market-quotes";
 import type { StockQuoteLoader } from "@/lib/services/public-stock-quote";
 
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 const ALL_FILTER = "all";
 // One continuous list: this many companies show first, and the next batch is
 // added as the end of the list nears the screen. Company facts load for the
@@ -101,7 +104,6 @@ export function RiaPicksList({
   loadCompanyNews?: (symbol: string, signal: AbortSignal) => Promise<KaiHomeNewsItem[]>;
 }) {
   const nativeActive = useNativeFinancePaneActive("analysis");
-  useMarketCurrency();
   const isMobile = useIsMobile();
   void controlMode;
   const [selectedSeed, setSelectedRow] = useState<KaiHomeRenaissanceItem | null>(
@@ -268,8 +270,12 @@ export function RiaPicksList({
                 Number.isFinite(row.change_pct)
                   ? row.change_pct
                   : null;
+              const rowCurrency = inferListingCurrency(
+                row.quote_symbol || row.symbol,
+                (row as { currency?: string | null }).currency ?? factsBySymbol[row.quote_symbol || row.symbol]?.currency,
+              );
               const cap = factsBySymbol[row.quote_symbol || row.symbol]?.market_cap ?? row.company_facts?.market_cap ?? row.market_cap;
-              const capLabel = typeof cap === "number" && cap > 0 ? `${formatCompactNumber(cap)} cap` : "Cap unavailable";
+              const capLabel = typeof cap === "number" && cap > 0 ? `${formatNativeCompactNumber(cap, rowCurrency)} cap` : null;
 
               const selected = selectedRow?.symbol === row.symbol && selectedRow?.tier === row.tier;
               return (
@@ -302,7 +308,7 @@ export function RiaPicksList({
                     <p data-stock-meta className="mt-1 text-xs leading-[18px] text-muted-foreground">{row.company_name || row.symbol}</p>
                     <p data-stock-meta className="mt-1 flex flex-wrap gap-x-2 text-xs leading-[18px] text-muted-foreground">
                       {row.sector ? <span>{row.sector}</span> : null}
-                      <span>{row.tier || "CORE"}</span><span>{capLabel}</span>
+                      <span>{row.tier || "CORE"}</span>{capLabel ? <span>{capLabel}</span> : null}
                       {row.degraded ? <span>Delayed</span> : null}
                     </p>
                   </div>
@@ -319,7 +325,7 @@ export function RiaPicksList({
                         flash === "down" && "bg-rose-500/15 text-rose-700 dark:text-rose-300",
                       )}
                     >
-                      {formatCurrency(row.price)}
+                      {formatNativeCurrency(row.price, rowCurrency)}
                     </p>
                     <p
                       className={cn(
@@ -414,10 +420,14 @@ export function RiaPicksList({
   filters.push({ key: "tier", label: "Tier", choices: ["all", "ACE", "KING", "QUEEN", "JACK"].map(value => ({ key: value, label: value === "all" ? "All tiers" : value, selected: tierFilter === value, run: () => setTierFilter(value) })) });
   if (sectors.length) filters.push({ key: "sector", label: "Sector", choices: ["all", ...sectors].map(value => ({ key: value, label: value === "all" ? "All sectors" : value, selected: sectorFilter === value, run: () => setSectorFilter(value) })) });
   const companies: NativeWorkspaceSurfaceRow[] = currentPageRows.map((row, index) => {
+    const rowCurrency = inferListingCurrency(
+      row.quote_symbol || row.symbol,
+      (row as { currency?: string | null }).currency ?? factsBySymbol[row.quote_symbol || row.symbol]?.currency,
+    );
     const cap = factsBySymbol[row.quote_symbol || row.symbol]?.market_cap ?? row.company_facts?.market_cap ?? row.market_cap;
     const change = typeof row.change_pct === "number" && Number.isFinite(row.change_pct) ? row.change_pct : undefined;
     return { key: `company:${row.quote_symbol || row.symbol}:${index}`, label: row.symbol, finance: { kind: "security", symbol: row.quote_symbol || row.symbol, artwork: symbolAvatarFallback(row.quote_symbol || row.symbol),
-      price: formatCurrency(row.price), ...(change === undefined ? {} : { change }), metadata: [row.company_name || row.symbol, row.sector, row.tier || "CORE", typeof cap === "number" && cap > 0 ? `${formatCompactNumber(cap)} cap` : "Cap unavailable", row.degraded ? "Delayed" : null].filter(Boolean).join(" · "),
+      price: formatNativeCurrency(row.price, rowCurrency), ...(change === undefined ? {} : { change }), metadata: [row.company_name || row.symbol, row.sector, row.tier || "CORE", typeof cap === "number" && cap > 0 ? `${formatNativeCompactNumber(cap, rowCurrency)} cap` : null, row.degraded ? "Delayed" : null].filter(Boolean).join(" · "),
       ...(change === undefined ? { note: "Change unavailable" } : {}) }, web: true, run: () => setSelectedRow(row) };
   });
   if (!companies.length) companies.push({ key: "no-stocks", label: rows.length ? "No stocks match the current filters." : `No stocks are available in ${activeSource?.label || "this list"}.` });
