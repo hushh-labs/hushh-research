@@ -1,3 +1,5 @@
+import { whileNotAborted } from "@/lib/agent/puppy-abort";
+
 /** Wake an already approved direct relay. A hint never grants inference access. */
 type ActivationPorts = {
   status: (
@@ -32,6 +34,7 @@ export async function activatePuppyWhenIdle(
   if (!response.ok)
     throw new Error(`PUPPY_ACTIVATION_UNAVAILABLE:${response.status}`);
   const deadline = Date.now() + 35_000;
+  let delay = 400;
   while (Date.now() < deadline) {
     signal?.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
@@ -42,7 +45,8 @@ export async function activatePuppyWhenIdle(
       const timer = setTimeout(() => {
         signal?.removeEventListener("abort", abort);
         resolve();
-      }, 2000);
+      }, delay);
+      delay = Math.min(2000, delay * 2);
       signal?.addEventListener("abort", abort, { once: true });
       if (signal?.aborted) abort();
     });
@@ -56,4 +60,32 @@ export async function activatePuppyWhenIdle(
     // may still describe the previous incarnation while Hermes reconnects.
   }
   throw new Error("PUPPY_OFFLINE");
+}
+
+type PendingActivation = { task: Promise<void>; controller: AbortController; users: number };
+const pending = new Map<string, PendingActivation>();
+
+/** Catalog and send can race. Only the last departing caller may cancel the wake. */
+export async function joinPuppyActivation(
+  scope: string,
+  signal: AbortSignal | undefined,
+  start: (shared: AbortSignal) => Promise<void>,
+): Promise<void> {
+  signal?.throwIfAborted();
+  let entry = pending.get(scope);
+  if (!entry) {
+    const controller = new AbortController();
+    const task = start(controller.signal);
+    entry = { task, controller, users: 0 };
+    pending.set(scope, entry);
+  }
+  entry.users++;
+  try {
+    await (signal ? whileNotAborted(entry.task, signal) : entry.task);
+  } finally {
+    if (--entry.users === 0) {
+      pending.delete(scope);
+      entry.controller.abort();
+    }
+  }
 }

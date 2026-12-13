@@ -510,6 +510,8 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/turn",
         "/api/one/pod/turn/stream",
         "/api/one/pod/turn/cancel",
+        "/api/one/pod/puppy/conversations",
+        "/api/one/pod/puppy/conversations/{thread}",
         "/api/one/pod/puppy/models",
         "/api/one/pod/puppy/probe",
         # NOT /api/one/pod/live: the Live websocket is walled on purpose, and
@@ -554,6 +556,7 @@ def _concrete(path: str) -> str:
     import re
 
     values = {
+        "thread": "00000000-0000-4000-8000-000000000001",
         "task_id": "browser_" + "0" * 32,
         "account_id": "0" * 32,
         "state": "tracking",

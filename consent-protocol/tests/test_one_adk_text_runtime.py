@@ -51,7 +51,9 @@ async def test_text_runtime_replays_history_and_extracts_generated_directive(mon
             observed["agent"] = agent
             self.session_service = session_service
 
-        async def run_async(self, *, user_id, session_id, new_message, run_config):
+        async def run_async(
+            self, *, user_id, session_id, new_message, run_config, state_delta=None
+        ):
             session = await self.session_service.get_session(
                 app_name=ONE_APP_NAME,
                 user_id=user_id,
@@ -413,7 +415,9 @@ async def test_text_runtime_persists_the_aggregated_final_and_commits_it_to_memo
             self.session_service = session_service
             self.memory_service = memory_service
 
-        async def run_async(self, *, user_id, session_id, new_message, run_config):
+        async def run_async(
+            self, *, user_id, session_id, new_message, run_config, state_delta=None
+        ):
             session = await self.session_service.get_session(
                 app_name=ONE_APP_NAME, user_id=user_id, session_id=session_id
             )
@@ -537,7 +541,9 @@ async def test_text_runtime_stamps_the_reported_model_on_token_events(
         def __init__(self, *, app_name, agent, session_service, memory_service=None, plugins=None):
             self.session_service = session_service
 
-        async def run_async(self, *, user_id, session_id, new_message, run_config):
+        async def run_async(
+            self, *, user_id, session_id, new_message, run_config, state_delta=None
+        ):
             yield Event(
                 author="one",
                 partial=True,
@@ -593,7 +599,9 @@ async def test_text_runtime_leaves_model_version_empty_when_unreported_negative_
         def __init__(self, *, app_name, agent, session_service, memory_service=None, plugins=None):
             self.session_service = session_service
 
-        async def run_async(self, *, user_id, session_id, new_message, run_config):
+        async def run_async(
+            self, *, user_id, session_id, new_message, run_config, state_delta=None
+        ):
             yield Event(author="agent_files", model_version="specialist-model")
             yield Event(
                 author="one",
@@ -677,7 +685,9 @@ async def test_text_runtime_reports_observed_recall_digest_and_catch_up(monkeypa
             self.session_service = session_service
             observed["agent_model"] = agent[1]
 
-        async def run_async(self, *, user_id, session_id, new_message, run_config: RunConfig):
+        async def run_async(
+            self, *, user_id, session_id, new_message, run_config: RunConfig, state_delta=None
+        ):
             session = await self.session_service.get_session(
                 app_name=ONE_APP_NAME, user_id=user_id, session_id=session_id
             )
@@ -803,7 +813,9 @@ async def test_the_catch_up_review_carries_the_turns_verified_authority(monkeypa
         def __init__(self, *, app_name, agent, session_service, memory_service=None, plugins=None):
             pass
 
-        async def run_async(self, *, user_id, session_id, new_message, run_config):
+        async def run_async(
+            self, *, user_id, session_id, new_message, run_config, state_delta=None
+        ):
             yield Event(
                 author="one",
                 partial=False,
@@ -994,7 +1006,9 @@ async def test_a_second_model_step_answer_is_not_discarded_as_a_duplicate(monkey
         def __init__(self, *, app_name, agent, session_service, memory_service=None, plugins=None):
             self.session_service = session_service
 
-        async def run_async(self, *, user_id, session_id, new_message, run_config):
+        async def run_async(
+            self, *, user_id, session_id, new_message, run_config, state_delta=None
+        ):
             # Step one: a preamble, streamed and then aggregated.
             yield Event(
                 author="one",
@@ -1069,7 +1083,9 @@ async def test_the_intro_turn_also_survives_a_second_model_step(monkeypatch):
         def __init__(self, *, app_name, agent, session_service, memory_service=None, plugins=None):
             self.session_service = session_service
 
-        async def run_async(self, *, user_id, session_id, new_message, run_config):
+        async def run_async(
+            self, *, user_id, session_id, new_message, run_config, state_delta=None
+        ):
             yield Event(
                 author="one",
                 partial=True,
@@ -1142,7 +1158,9 @@ def _one_step_runner():
         def __init__(self, *, app_name, agent, session_service, memory_service=None, plugins=None):
             self.session_service = session_service
 
-        async def run_async(self, *, user_id, session_id, new_message, run_config):
+        async def run_async(
+            self, *, user_id, session_id, new_message, run_config, state_delta=None
+        ):
             yield Event(
                 author="one",
                 partial=False,
@@ -1254,3 +1272,65 @@ async def test_no_gate_means_allowed_hub_and_tests(monkeypatch):
     recorder, _ = await _run_turn_with_gate(monkeypatch, None)
 
     assert recorder.writes == 1
+
+
+@pytest.mark.asyncio
+async def test_puppy_runner_keeps_owner_context_out_of_the_cached_prefix(monkeypatch):
+    from uuid import uuid4
+
+    from google.adk.models.llm_response import LlmResponse
+
+    from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
+    from hushh_mcp.runtime_providers.puppy_transport import _tools
+    from hushh_mcp.runtime_providers.translate import to_neutral_request
+
+    requests = []
+
+    async def capture(self, llm_request, stream=False):
+        requests.append(
+            to_neutral_request(llm_request.contents, self._request_config(llm_request.config))
+        )
+        yield LlmResponse(
+            content=genai_types.Content(
+                role="model", parts=[genai_types.Part.from_text(text="OK")]
+            ),
+            partial=False,
+        )
+
+    monkeypatch.setattr(ProviderAdkModel, "generate_content_async", capture)
+    for index in range(2):
+        history = [
+            SimpleNamespace(role=role, content=f"conversation {i} {role}")
+            for i in range(30 + index)
+            for role in ("user", "assistant")
+        ]
+        async for _ in text_runtime.stream_one_text_turn(
+            user_id="synthetic-test",
+            consent_token=uuid4().hex,
+            conversation_id="synthetic",
+            message="Reply OK",
+            history=history,
+            saved_puppy_history=True,
+            timezone="UTC",
+            screen_context=None,
+            pkm_context=f"SYNTHETIC_OWNER_{index}",
+            runtime_provider="puppy",
+            runtime_model="qwen/qwen4-35b-a3b",
+            runtime_mode="puppy_relay",
+            puppy_device_id="synthetic",
+            puppy_context_tokens=128217,
+            runtime_credential="synthetic",
+            memory_commit_allowed=False,
+        ):
+            pass
+    a, b = requests
+    assert (
+        a.system_instruction == b.system_instruction
+        and "SYNTHETIC_OWNER" not in a.system_instruction
+    )
+    assert _tools(a) == _tools(b)
+    for index, request in enumerate(requests):
+        messages = [m.text or "" for m in request.messages]
+        assert any(f"SYNTHETIC_OWNER_{index}" in text for text in messages)
+        assert sum("[EARLIER_THREAD_CONTEXT_DIGEST" in text for text in messages) == 1
+        assert 20 < len(messages) < 52

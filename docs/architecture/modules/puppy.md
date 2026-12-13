@@ -43,7 +43,11 @@ The diagram shows the sandbox path. Google Cloud and Azure owner-cloud pods use 
 
 ## Conversation context
 
-The app sends completed exchanges from this Puppy conversation to the private pod. The pod considers up to 20 previous messages and trims whole exchanges to fit the model. When Hermes can identify the loaded instance, its sealed catalog reports the active context window to the pod. Otherwise the pod uses its existing model budget. A small or unknown window can leave room for only the current question. Replies from separate model steps keep their own spacing across tool calls.
+In main Chat, select Puppy to see its own sidebar and model menu. On smaller screens, open the character sheet to choose the model. The private pod seals each completed question and answer together under the owner's chat key. A second signed-in device can reopen that conversation after vault unlock, even when the Mac is offline. The approved Mac must be available for a new answer. Deleting a conversation removes it from the active history and blocks late writes. Earlier ciphertext can remain in the recovery log until pod erasure.
+
+Puppy rebuilds recent context from the saved conversation. The rolling window keeps about 20 user turns and moves in blocks of four. A bounded digest summarizes older exchanges. The pod trims whole exchanges to fit the context window Hermes reports for the loaded model. A small or unknown window can leave room for only the current question. Earlier temporary conversations remain in memory only.
+
+The Mac can reuse matching system instructions, tool definitions and history through [LM Studio's MLX prefix cache](https://lmstudio.ai/blog/mlx-engine-agentic-workloads). A change to the prompt, eviction or model unload can require more processing. In Dev the awake Mac can load its configured default when no language model is resident. Set `hussh_one.puppy.keep_model_loaded` to `false` in the Hermes profile to disable this. Mac sleep and the ten-minute sandbox relay idle policy are unchanged. No dummy inference keeps the sandbox awake.
 
 ## Qualification
 
@@ -61,7 +65,7 @@ See [operational acceptance](../../operations/acceptance/private-agents.md), [on
 
 - The hub checks retained hosted ACE admission, owner, environment, direct readiness, key, service and configured Edge URL. Only a qualified Dev row exposes `puppySandboxRelayEnabled`. The switch `HUSSH_PUPPY_SANDBOX_RELAY_ENABLED` defaults on in Dev and cannot enable other lanes.
 - The Mac verifies both hub signatures and pins the owner, environment, URL, endpoint version and key. Only the matching `macos` device grant can carry `puppy.inference`. A sandbox uses `/u/{hushh_id}/api/one/puppy/relay`. The Edge forwards the bearer to the pod, which authenticates it. Device sessions cannot use app routes. The legacy hub relay remains owner-cloud only.
-- An activation hint lasts 120 seconds and confers no authority. The sealed model list belongs to the current link. The app uses `POST /api/one/pod/puppy/probe` and the existing private turn stream. No desktop tools are exposed.
+- An activation hint lasts 120 seconds and confers no authority. Idle Hermes can wait up to 15 seconds on the hub status request with `afterActivationId`. A device-specific notification triggers a fresh status read. Legacy hubs retain the polling interval. The sealed model list belongs to the current link. The app uses `POST /api/one/pod/puppy/probe` and the existing private turn stream. No desktop tools are exposed.
 - For rollback, set the switch to `0` on the hub, Edge and sandbox runtime. Drain old gateway connections and replace active sandbox instances under the normal deployment procedure. Confirm fresh grants, sockets and turns are refused. Preserve enrollment and owner-cloud routing. Disabling the pilot alone does not erase recorded approvals.
 - Verify binding, session, broker, pod turn and Edge tests, the Hermes direct relay suite, and `./bin/hushh protocol floci`. Use the Puppy harness for separate model quality evaluation.
 

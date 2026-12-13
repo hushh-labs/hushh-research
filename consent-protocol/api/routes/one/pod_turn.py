@@ -33,6 +33,7 @@ from fastapi import APIRouter, Body, Header, HTTPException, Query, WebSocket
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from api.routes.one import puppy_conversations
 from api.routes.one.pod_relay import POD_DATA_DOOR_NAMES
 from api.routes.one.pod_turn_memory_authority import commit_gate
 from api.routes.one.pod_turn_memory_authority import (
@@ -54,6 +55,7 @@ from hushh_mcp.services.puppy_placement import puppy_runtime_matches
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
+router.include_router(puppy_conversations.router)
 
 # Every grant key a text turn may carry. The door names are the Live wire
 # contract; the two scope-named keys are proposal authorities the pod's Location
@@ -94,6 +96,7 @@ class PodTurnRequest(BaseModel):
     # not let a caller select arbitrary hosted providers or bypass the authored
     # fleet manifest.
     runtime_provider: Optional[str] = Field(default=None, alias="runtimeProvider", max_length=32)
+    puppy_thread_revision: int | None = Field(None, alias="puppyThreadRevision", ge=0)
     puppy_device_id: Optional[str] = Field(default=None, alias="puppyDeviceId", max_length=128)
     puppy_model: Optional[str] = Field(default=None, alias="puppyModel", max_length=128)
     puppy_catalog_version: Optional[str] = Field(
@@ -395,6 +398,7 @@ async def run_pod_turn(
     stream_fn: Any = None,
     verifier: Any = None,
     session: dict | None = None,
+    saved: puppy_conversations.SavedTurn | None = None,
     on_token: Callable[[str], Awaitable[None]] | None = None,
 ) -> dict:
     """The testable core: validate, run one turn, collect. Injectable by keyword."""
@@ -476,6 +480,9 @@ async def run_pod_turn(
         elif payload.puppy_catalog_version:
             raise HTTPException(status_code=400, detail={"code": "PUPPY_MODEL_SELECTION_INVALID"})
         puppy_context_tokens = await BROKER.context_tokens(device_key, model, version)
+        if saved is not None and not version:
+            catalog = await BROKER.catalog(device_key)
+            version = catalog["catalogVersion"] if catalog.get("status") == "available" else ""
         if not str(payload.runtime_credential or "").strip():
             # The session IS the Puppy authority on the local path; the marker keeps
             # every existing non-empty credential check honest without a hub grant.
@@ -583,12 +590,9 @@ async def run_pod_turn(
                 consent_token=consent_token,
                 conversation_id=payload.conversation_id,
                 message=payload.message,
-                # Within-conversation continuity, memory-only. The browser-carried
-                # turns are wrapped as attribute-bearing objects because the runner
-                # reads `.role` / `.content` (text_runtime._history_content) and caps
-                # them itself; a non-dict item is skipped rather than raising, so a
-                # malformed history never fails a turn. Empty when the webapp sent
-                # none -> the pre-Phase-3 behaviour, unchanged.
+                **({"saved_puppy_history": True} if saved is not None else {}),
+                # Saved turns use the admitted pod snapshot. The legacy path
+                # still accepts bounded browser history for temporary chats.
                 history=[
                     SimpleNamespace(
                         role=str(m.get("role", "")),
@@ -706,6 +710,11 @@ async def run_pod_turn(
         raise HTTPException(
             status_code=502, detail=f"the agent could not complete this turn: {type(exc).__name__}"
         ) from None
+    else:
+        if saved is not None:
+            thread_summary = await saved.commit(
+                payload.message, "".join(chunks).strip(), observed_model or model, version
+            )
     finally:
         await turn_permit.release()
 
@@ -732,6 +741,7 @@ async def run_pod_turn(
         provider,
     )
     return {
+        **({"conversation": thread_summary} if saved is not None else {}),
         "text": text,
         # OBSERVED when the provider reported it, RESOLVED otherwise, and the next
         # field says which. This was the requested id on every turn, so a Puppy turn
@@ -972,6 +982,7 @@ async def _run_direct_turn(
     authority: Any,
     claims: dict,
     *,
+    saved: puppy_conversations.SavedTurn | None = None,
     on_token: Callable[[str], Awaitable[None]] | None = None,
 ) -> dict:
     """Share file scopes, consent verification and turn admission across both transports."""
@@ -994,6 +1005,7 @@ async def _run_direct_turn(
                 consent_token=authority.local_token(claims),
                 verifier=authority.local_verifier(claims),
                 session=claims,
+                **({"saved": saved} if saved is not None else {}),
                 on_token=on_token,
             )
         )
@@ -1006,6 +1018,8 @@ def _stream_error(exc: Exception) -> dict[str, str]:
         code = detail.get("code") if isinstance(detail, dict) else None
         if not isinstance(code, str):
             code = ""
+        if code == "PUPPY_THREAD_CHANGED":
+            return {"code": code, "message": "Reopen this conversation before sending again."}
         if code in {"PUPPY_OFFLINE", "PUPPY_TIMEOUT", "POD_TURN_TIMEOUT"}:
             return {"code": code, "message": "Puppy is unavailable. Try again shortly."}
         if code == "PUPPY_CATALOG_STALE":
@@ -1103,8 +1117,26 @@ async def pod_turn_stream_route(
         raise HTTPException(status_code=400, detail="Puppy inference target required")
     authority, claims = _direct_turn_session(authorization)
 
+    saved = None
+    if payload.puppy_thread_revision is not None:
+        if not isinstance(x_request_id, str) or payload.history is not None:
+            raise HTTPException(422, "Saved turns require a request id and pod history.")
+        owner = puppy_conversations.PodChatContext(authorization)
+        await owner.require_access()
+        saved = await puppy_conversations.SavedTurn.prepare(
+            owner, payload.conversation_id, payload.puppy_thread_revision, x_request_id
+        )
+        payload = payload.model_copy(update={"history": saved.history()})
+
     async def turn(on_token: Callable[[str], Awaitable[None]]) -> dict[str, Any]:
-        return await _run_direct_turn(payload, authorization, authority, claims, on_token=on_token)
+        return await _run_direct_turn(
+            payload,
+            authorization,
+            authority,
+            claims,
+            on_token=on_token,
+            **({"saved": saved} if saved is not None else {}),
+        )
 
     return StreamingResponse(
         stream_turn_events(

@@ -405,6 +405,19 @@ history restoration, with no Browser launch, live historical controller, idle
 polling, model call or GET-triggered write. Receipt metadata grants no execution
 or information authority.
 
+## Puppy conversations
+
+The private pod admits the owner app session with the vault chat key. The Puppy
+application namespace is separate from Cloud history. Device credentials cannot
+read or write conversations.
+
+- `GET /api/one/pod/puppy/conversations` returns the owner's saved Puppy sidebar.
+- `GET /api/one/pod/puppy/conversations/{thread}` returns up to 50 messages. Pass the returned `before` cursor for an older page. The thread identifier is a UUID.
+- `PATCH` on that item accepts a title. `DELETE` records a logical deletion.
+- `POST /api/one/pod/turn/stream` with `runtimeProvider=puppy` and `puppyThreadRevision` uses the pod transcript. Send revision zero for a new thread and omit browser history. A successful terminal event carries the saved `conversation`. Reopen on `PUPPY_THREAD_CHANGED`. Omitting the revision preserves the temporary protocol.
+
+See [Puppy conversation context](../../architecture/modules/puppy.md#conversation-context) for model residency and idle release.
+
 ## Private-agent scheduled tasks
 
 `POST /api/one/pod/tasks` accepts `once`, `daily`, `weekly`, and `monthly` in

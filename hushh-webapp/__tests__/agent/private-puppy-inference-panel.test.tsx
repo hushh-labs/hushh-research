@@ -39,7 +39,7 @@ vi.mock("@/components/agent/pod-memory-consent-row", () => ({
   PodMemoryConsentRow: () => null,
 }));
 vi.mock("@/components/agent/puppy-remote-model-picker", () => ({
-  PuppyRemoteModelPicker: () => null,
+  PuppyRemoteModelPicker: ({chatModel}: {chatModel?: string}) => <span data-testid="model-slot">{chatModel}</span>,
 }));
 
 import { PrivatePuppyInferencePanel } from "@/components/agent/private-puppy-inference-panel";
@@ -461,4 +461,50 @@ describe("private Puppy relay", () => {
     expect(top).toBe(1_000);
     await act(async () => { control.finish?.(); });
   });
+});
+
+it("hydrates the selected thread and its single header model together before the next send", async () => {
+  const { SavedPuppyPanel } = await import("@/components/agent/saved-puppy-panel");
+  const service = await import("@/lib/services/puppy-history");
+  const storage = await import("@/lib/storage/encrypted-owner-ui-cache");
+  const { snapshotVaultSessionEpoch } = await import("@/lib/vault/session-epoch");
+  const owner = { ownerId: "owner-1", vaultKey: "a".repeat(64), epoch: snapshotVaultSessionEpoch() };
+  const row = { id: crypto.randomUUID(), title: "Test", revision: 1, message_count: 2,
+    model: "prior", catalogVersion: "a".repeat(64), status: "active" };
+  const cache = vi.spyOn(storage, "readEncryptedOwnerUiRecord").mockResolvedValue({
+    value: { conversation: row, before: null, turns: [{id:"a",role:"assistant",text:"Old message"}] },
+    updatedAt: Date.now(),
+  });
+  let resolve!: (page: unknown) => void;
+  const read = vi.spyOn(service, "puppyHistoryRequest").mockImplementation(() => new Promise(done => { resolve = done; }));
+  const header = document.createElement("div");
+  document.body.append(header);
+  const saved = vi.fn();
+  try {
+    const view = render(<SavedPuppyPanel active conversationId={row.id} row={row} owner={owner}
+      pickerHost={header} onSaved={saved} refresh={vi.fn()} />);
+    await screen.findByText("Old message");
+    expect(header.textContent).toBe("prior");
+    expect(view.container.querySelector('[data-testid="model-slot"]')).toBeNull();
+    expect(screen.getByRole("textbox", {name:"Message Puppy One"})).toBeDisabled();
+    const conversation = { ...row, revision: 2, model:"qwen" };
+    act(() => resolve({ conversation, before:null, turns:[{ id:"b", role:"assistant", text:"Latest reply" }] }));
+    await screen.findByText("Latest reply");
+    expect(screen.queryByText("Old message")).toBeNull();
+    expect(header.textContent).toBe("qwen");
+    mocks.streamPuppyPodTurn.mockImplementationOnce(async ({onToken}) => {
+      onToken("Done");
+      return { model:"qwen", modelReported:true, conversation:{...conversation, revision:3} };
+    });
+    await ask("Continue");
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({revision:3})));
+    expect(mocks.streamPuppyPodTurn.mock.calls[0][0]).toMatchObject({
+      puppyModel:"qwen", saved:{revision:2}, history:[],
+    });
+    view.unmount();
+  } finally {
+    header.remove();
+    read.mockRestore();
+    cache.mockRestore();
+  }
 });
