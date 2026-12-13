@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -44,16 +45,18 @@ export function OneThinkingIndicator({
 }: {
   phase?: OneTurnPendingPhase;
   label?: string | null;
-  /** Kept for existing callers: the label is never drawn in the transcript. */
-  hideLabel?: boolean;
   className?: string;
 }) {
+  const labelId = useId();
   const explicitLabel =
     typeof label === "string" && label.trim().length > 0 ? label.trim() : null;
   const accessibleLabel = explicitLabel ?? ONE_TURN_PHASE_LABELS[phase];
 
   return (
     <span
+      role="status"
+      aria-live="polite"
+      aria-labelledby={labelId}
       data-testid="one-thinking-indicator"
       data-turn-phase={phase}
       className={cn("inline-flex h-6 items-center gap-1.5 py-0.5", className)}
@@ -61,7 +64,7 @@ export function OneThinkingIndicator({
       <span aria-hidden="true" className="one-typing-rhythm-dot" />
       <span aria-hidden="true" className="one-typing-rhythm-dot" />
       <span aria-hidden="true" className="one-typing-rhythm-dot" />
-      <span className="sr-only">{accessibleLabel}</span>
+      <span id={labelId} className="sr-only">{accessibleLabel}</span>
     </span>
   );
 }

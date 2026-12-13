@@ -190,13 +190,17 @@ describe("restoring a turn from history", () => {
 
 describe("the chat header during a turn", () => {
   it("names the running call, newest first, then clears One's idle subtitle", () => {
-    const gmail = { id: "a", label: "Gmail", activity: "Checking Gmail" };
+    const gmail = { id: "a", label: "Gmail", activity: "Checking your Gmail" };
     const drive = { id: "b", label: "Google Drive", activity: "Searching Drive" };
-    const header = (activeToolCalls: typeof gmail[], statusText: string | null = "Thinking") =>
+    const finance = { id: "c", label: "Finance", activity: "Checking your finances" };
+    const header = (activeToolCalls: typeof gmail[], statusText: string | null = "Thinking…") =>
       chatHeaderSubtitle({ isPuppySurface: false, activeToolCalls, statusText });
-    expect(header([gmail])).toBe("Checking Gmail…");
+    expect(header([gmail])).toBe("Checking your Gmail…");
     expect(header([gmail, drive])).toBe("Searching Drive…");
-    expect(header([])).toBe("Thinking");
+    expect(header([finance])).toBe("Checking your finances…");
+    expect(header([])).toBe("Thinking…");
+    expect(header([], "Writing…")).toBe("Writing…");
+    expect(header([], "Ready")).toBe("Ready");
     expect(header([], null)).toBe("");
     // Puppy One's header never narrates One's calls.
     expect(chatHeaderSubtitle({ isPuppySurface: true, activeToolCalls: [gmail], statusText: null }))
