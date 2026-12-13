@@ -611,3 +611,148 @@ def test_a2ui_surface_composition_lazy_skill_loads_cleanly() -> None:
         "Compact Activity Receipt",
     ):
         assert archetype in skill.instructions
+
+
+def test_zero_hop_finance_a2ui_auto_projection_respects_flag_and_records_timing(
+    monkeypatch,
+) -> None:
+    import time
+
+    from hushh_mcp.one_adk import agui_turn_timing
+    from hushh_mcp.one_adk.native_chat_output import (
+        project_durable_post_tool_a2ui_surfaces,
+        project_post_tool_a2ui_surfaces,
+    )
+
+    # Negative control: flag OFF produces zero new Finance auto-projections.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
+    assert (
+        project_post_tool_a2ui_surfaces(
+            "read_portfolio_snapshot", {"status": "ok", "section": "performance"}
+        )
+        == []
+    )
+    assert (
+        project_post_tool_a2ui_surfaces(
+            "get_market_quotes",
+            {"status": "ok", "quotes": [{"ticker": "NVDA", "name": "NVIDIA", "price": 142.5}]},
+        )
+        == []
+    )
+
+    # Flag ON projects validated hussh.ai:morphy-one/v1 surfaces in <1ms.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    timing = agui_turn_timing.TurnTiming(head="one", run="a2ui0001", started_at=time.perf_counter())
+    token = agui_turn_timing._CURRENT_TURN.set(timing)
+    try:
+        portfolio = project_post_tool_a2ui_surfaces(
+            "read_portfolio_snapshot",
+            {"status": "ok", "section": "performance", "picker_mode": "switch"},
+        )
+        assert [s["createSurface"]["dataModel"]["surfaceKind"] for s in portfolio] == [
+            "finance_portfolio",
+            "portfolio_picker",
+        ]
+        assert portfolio[0]["createSurface"]["dataModel"]["section"] == "performance"
+
+        single_quote = project_post_tool_a2ui_surfaces(
+            "get_market_quotes",
+            {
+                "status": "ok",
+                "quotes": [
+                    {
+                        "ticker": "NVDA",
+                        "name": "NVIDIA Corp",
+                        "price": 142.5,
+                        "change_percent_today": 2.45,
+                        "as_of": "2026-12-13T15:00:00Z",
+                    }
+                ],
+            },
+        )
+        assert len(single_quote) == 1
+        assert single_quote[0]["createSurface"]["dataModel"]["surfaceKind"] == "stock_preview"
+        assert single_quote[0]["createSurface"]["dataModel"]["stock"]["price"] == "$142.50"
+        assert single_quote[0]["createSurface"]["dataModel"]["stock"]["change"] == "+2.45%"
+
+        multi_quotes = project_post_tool_a2ui_surfaces(
+            "get_market_quotes",
+            {
+                "status": "ok",
+                "quotes": [
+                    {
+                        "ticker": "NVDA",
+                        "name": "NVIDIA Corp",
+                        "price": 142.5,
+                        "change_percent_today": 2.45,
+                        "source": "yahoo_quote_fast",
+                    },
+                    {
+                        "ticker": "AAPL",
+                        "name": "Apple Inc",
+                        "price": 234.1,
+                        "change_percent_today": -0.65,
+                        "source": "yahoo_quote_fast",
+                    },
+                ],
+                "unavailable": ["FAKE"],
+            },
+        )
+        assert len(multi_quotes) == 1
+        assert multi_quotes[0]["createSurface"]["dataModel"]["surfaceKind"] == "market_quotes"
+
+        verdict = project_post_tool_a2ui_surfaces(
+            "get_cached_stock_verdict",
+            {
+                "status": "ok",
+                "ticker": "MSFT",
+                "screening": {"tier": 1, "quality_verdict": "investable"},
+                "quote": {"name": "Microsoft", "price": 450.0, "change_percent_today": 1.1},
+            },
+        )
+        assert verdict[0]["createSurface"]["dataModel"]["surfaceKind"] == "stock_preview"
+        assert "Tier 1" in verdict[0]["createSurface"]["components"][0]["subtitle"]
+
+        upload = project_post_tool_a2ui_surfaces("import_portfolio_artifact", {"status": "staged"})
+        assert upload[0]["createSurface"]["dataModel"]["surfaceKind"] == "portfolio_upload"
+
+        advisors = project_post_tool_a2ui_surfaces(
+            "search_verified_advisors", {"status": "ok", "count": 2, "advisors": []}
+        )
+        assert advisors[0]["createSurface"]["dataModel"]["surfaceKind"] == "finance_share"
+        assert advisors[0]["createSurface"]["dataModel"]["audience"] == "verified_advisor"
+
+        plaid = project_post_tool_a2ui_surfaces(
+            "read_plaid_financial_posture",
+            {"status": "ok", "connected": True, "institution_count": 2, "account_count": 4},
+        )
+        assert plaid[0]["createSurface"]["dataModel"]["surfaceKind"] == "plaid_cashflow"
+
+        # Durable history projection stays PII-free for portfolio reads.
+        durable = project_durable_post_tool_a2ui_surfaces(
+            "read_portfolio_context",
+            {
+                "status": "read_complete",
+                "section": "allocation",
+                "private_balance": "$999,999.99",
+            },
+        )
+        assert len(durable) == 1
+        assert "999,999" not in str(durable)
+
+        for surface in [
+            *portfolio,
+            *single_quote,
+            *multi_quotes,
+            *verdict,
+            *upload,
+            *advisors,
+            *plaid,
+            *durable,
+        ]:
+            validate_surface_message(surface)
+            assert _read_only_visual_message(surface)
+
+        assert timing.a2ui_emit_ms > 0.0
+    finally:
+        agui_turn_timing._CURRENT_TURN.reset(token)

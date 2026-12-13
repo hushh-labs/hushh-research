@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import time
 from typing import Any
 from uuid import uuid4
 
@@ -33,13 +34,20 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_connector_status_surface,
     build_deliverable_preview_surface,
     build_drive_share_review_surface,
+    build_finance_portfolio_surface,
+    build_finance_share_surface,
     build_goal_plan_surface,
     build_location_proposal_surface,
     build_mail_brief_surface,
     build_mail_draft_review_surface,
+    build_market_movers_surface,
+    build_market_quotes_surface,
     build_plaid_cashflow_surface,
+    build_portfolio_picker_surface,
+    build_portfolio_upload_surface,
     build_schedule_proposal_surface,
     build_sensitive_code_surface,
+    build_stock_preview_surface,
     build_vault_blob_release_surface,
     validate_surface_message,
 )
@@ -1036,10 +1044,167 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     capability_accent=str(payload.get("capability_accent") or "neutral"),
                 )
             ]
+
+        finance_surfaces = _finance_tool_a2ui_surfaces(tool_name, payload, status)
+        if finance_surfaces:
+            return finance_surfaces
     except ValueError:
         return []
 
     return []
+
+
+_FINANCE_PORTFOLIO_TOOLS = frozenset({"read_portfolio_context", "read_portfolio_snapshot"})
+_FINANCE_VERDICT_TOOLS = frozenset(
+    {"get_cached_stock_verdict", "get_stock_verdict", "run_stock_debate"}
+)
+_FINANCE_UPLOAD_TOOLS = frozenset(
+    {"import_portfolio_artifact", "stage_portfolio_import", "request_portfolio_upload"}
+)
+_FINANCE_ADVISOR_TOOLS = frozenset(
+    {
+        "search_verified_advisors",
+        "list_verified_advisors",
+        "prepare_advisor_review_brief",
+        "prepare_advisor_brief",
+    }
+)
+_VALID_PORTFOLIO_SECTIONS = frozenset({"holdings", "allocation", "performance", "sources"})
+_VALID_MARKET_VIEWS = frozenset({"gainers", "losers", "movers"})
+
+
+def _format_spot_price(raw_price: Any) -> str | None:
+    if isinstance(raw_price, (int, float)) and math.isfinite(raw_price) and raw_price > 0:
+        return f"${float(raw_price):,.2f}"
+    return None
+
+
+def _format_change_pct(raw_change: Any) -> str | None:
+    if isinstance(raw_change, (int, float)) and math.isfinite(raw_change):
+        val = float(raw_change)
+        return f"{'+' if val > 0 else ''}{val:.2f}%"
+    return None
+
+
+def _finance_tool_a2ui_surfaces(
+    tool_name: str, payload: dict[str, Any], status: str
+) -> list[dict[str, Any]]:
+    """Zero-hop deterministic Morphy-One A2UI v1.0 auto-projection for Finance tools.
+
+    Gated behind ``one_finance_chat_semantic_brain`` so UAT/Production stay untouched
+    until Phase 4 sign-off while Dev eliminates the 2.5-4s follow-up card-emit LLM hop.
+    """
+    from hushh_mcp.one_adk.agui_turn_timing import record_finance_stage
+    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+    if not one_finance_chat_semantic_brain_enabled():
+        return []
+
+    started = time.perf_counter()
+    surfaces: list[dict[str, Any]] = []
+
+    if tool_name in _FINANCE_PORTFOLIO_TOOLS and status in {"ok", "read_complete", "ready"}:
+        raw_section = str(payload.get("section") or "holdings").strip().lower()
+        section: Any = raw_section if raw_section in _VALID_PORTFOLIO_SECTIONS else "holdings"
+        surfaces.append(build_finance_portfolio_surface(section=section))
+        raw_picker = str(payload.get("picker_mode") or "").strip().lower()
+        if raw_picker in {"switch", "delete"}:
+            surfaces.append(build_portfolio_picker_surface(mode=raw_picker))  # type: ignore[arg-type]
+
+    elif tool_name == "get_market_quotes" and status == "ok":
+        raw_quotes = payload.get("quotes")
+        if isinstance(raw_quotes, list) and raw_quotes:
+            valid = [
+                q for q in raw_quotes if isinstance(q, dict) and str(q.get("ticker") or "").strip()
+            ]
+            if len(valid) == 1:
+                row = valid[0]
+                as_of = str(row.get("as_of") or "").strip()[:19]
+                surfaces.append(
+                    build_stock_preview_surface(
+                        ticker=str(row["ticker"]),
+                        company_name=str(row.get("name") or "") or None,
+                        price_label=_format_spot_price(row.get("price")),
+                        change_label=_format_change_pct(row.get("change_percent_today")),
+                        as_of_label=f"As of {as_of}" if as_of else None,
+                    )
+                )
+            elif len(valid) > 1:
+                unavailable = payload.get("unavailable")
+                surfaces.append(
+                    build_market_quotes_surface(
+                        quotes=valid,
+                        unavailable=unavailable if isinstance(unavailable, list) else None,
+                    )
+                )
+
+    elif tool_name == "get_market_movers" and status == "ok":
+        raw_view = str(payload.get("view") or "movers").strip().lower()
+        view: Any = raw_view if raw_view in _VALID_MARKET_VIEWS else "movers"
+        surfaces.append(build_market_movers_surface(view=view))
+
+    elif tool_name in _FINANCE_VERDICT_TOOLS and status == "ok":
+        ticker = str(payload.get("ticker") or "").strip().upper()
+        if ticker:
+            raw_quote = payload.get("quote")
+            quote: dict[str, Any] = raw_quote if isinstance(raw_quote, dict) else {}
+            raw_screening = payload.get("screening")
+            screening: dict[str, Any] = raw_screening if isinstance(raw_screening, dict) else {}
+            quality_badge: str | None = None
+            tier = screening.get("tier")
+            verdict = str(
+                screening.get("quality_verdict")
+                or payload.get("decision")
+                or payload.get("verdict")
+                or ""
+            ).strip()
+            if tier:
+                quality_badge = f"Tier {tier}"
+            elif verdict:
+                quality_badge = verdict.replace("_", " ").title()
+            as_of = str(quote.get("as_of") or payload.get("as_of") or "").strip()[:19]
+            surfaces.append(
+                build_stock_preview_surface(
+                    ticker=ticker,
+                    company_name=str(quote.get("name") or payload.get("company_name") or "")
+                    or None,
+                    price_label=_format_spot_price(quote.get("price") or payload.get("price")),
+                    change_label=_format_change_pct(
+                        quote.get("change_percent_today")
+                        if "change_percent_today" in quote
+                        else payload.get("change_percent_today")
+                    ),
+                    as_of_label=f"As of {as_of}" if as_of else None,
+                    quality_badge=quality_badge,
+                )
+            )
+
+    elif tool_name in _FINANCE_UPLOAD_TOOLS and status in {
+        "ok",
+        "upload_ready",
+        "staged",
+        "confirmation_required",
+        "review_required",
+    }:
+        surfaces.append(build_portfolio_upload_surface())
+
+    elif tool_name in _FINANCE_ADVISOR_TOOLS and status in {"ok", "draft_ready"}:
+        surfaces.append(build_finance_share_surface(audience="verified_advisor"))
+
+    elif tool_name == "read_plaid_financial_posture" and status in {"ok", "synced", "ready"}:
+        inst_count = int(payload.get("institution_count") or len(payload.get("institutions") or ()))
+        acct_count = int(payload.get("account_count") or len(payload.get("accounts") or ()))
+        surfaces.append(
+            build_plaid_cashflow_surface(
+                connected=payload.get("connected", True) is not False,
+                institution_count=inst_count,
+                account_count=acct_count,
+            )
+        )
+
+    if surfaces:
+        record_finance_stage("a2ui_emit", (time.perf_counter() - started) * 1000.0)
+    return surfaces
 
 
 _DURABLE_HISTORY_POST_TOOLS = frozenset(
@@ -1050,7 +1215,10 @@ _DURABLE_HISTORY_POST_TOOLS = frozenset(
         "inspect_private_connectors",
         "probe_private_connector",
         "read_plaid_mirror",
+        "read_plaid_financial_posture",
         "sync_plaid_connector",
+        "read_portfolio_context",
+        "read_portfolio_snapshot",
         "record_compact_activity_receipt",
     }
 )
@@ -1087,12 +1255,18 @@ def project_durable_post_tool_a2ui_surfaces(
             "connected": payload.get("connected"),
         }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_payload)
-    if tool_name in {"read_plaid_mirror", "sync_plaid_connector"}:
+    if tool_name in {"read_plaid_mirror", "read_plaid_financial_posture", "sync_plaid_connector"}:
         redacted_plaid = {
             "status": payload.get("status"),
             "connected": payload.get("connected", True),
         }
         return _enriched_tool_a2ui_surfaces(tool_name, redacted_plaid)
+    if tool_name in _FINANCE_PORTFOLIO_TOOLS:
+        redacted_portfolio = {
+            "status": payload.get("status"),
+            "section": payload.get("section") or "holdings",
+        }
+        return _enriched_tool_a2ui_surfaces(tool_name, redacted_portfolio)
     if tool_name == "get_my_location":
         return _enriched_tool_a2ui_surfaces(tool_name, {"status": payload.get("status")})
     if tool_name == "record_compact_activity_receipt":
