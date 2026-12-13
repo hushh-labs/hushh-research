@@ -415,7 +415,30 @@ _SCHEDULING = re.compile(
     r"\b(?:demo|meeting|call|appointment|slot|schedule|reschedul\w*|availab\w*|session|interview)\b",
     re.IGNORECASE,
 )
+
+
+def _echoes_request(body: str, thread: list[dict[str, Any]]) -> bool:
+    """Compare contiguous phrasing within a single received message, never across turns."""
+    width = 7
+
+    def phrases(text: str):
+        words = re.findall(r"[\w']+", text.casefold().replace("’", "'"))
+        for start in range(len(words) - width + 1):
+            yield tuple(words[start : start + width])
+
+    reply = set(phrases(body))
+    return bool(reply) and any(
+        not reply.isdisjoint(phrases(str(message.get("text") or "")))
+        for message in thread
+        if message.get("direction") == "received"
+    )
+
+
 _FIXES = {
+    "echoed_request": (
+        "Answer in your own words. Do not copy seven consecutive words from the incoming mail. "
+        "Keep names, dates, amounts and required scheduling proposals exact. Change the surrounding phrasing."
+    ),
     "missed_meeting": "Apologise with Sorry and offer every supplied proposal verbatim. Ask to confirm one.",
     "no_next_step": (
         "The reply only thanks or acknowledges. Rewrite it so it carries the concrete next step the "
@@ -614,6 +637,8 @@ async def write_reply(
 
     def checked(answer: dict[str, Any]) -> dict[str, Any]:
         parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+        if _echoes_request(parts["body"], prompt.get("untrusted_thread") or []):
+            parts["problems"].append("echoed_request")
         if "proposals" in prompt:
             from hushh_mcp.services.mail_proposals import valid
 
