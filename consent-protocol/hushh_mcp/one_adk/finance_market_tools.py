@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 from typing import Any
 
@@ -72,19 +73,28 @@ def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
     price = _positive_float(payload.get("price"))
     if price is None:
         return None
-    try:
-        change_percent = round(float(payload.get("change_percent") or 0), 4)
-    except (TypeError, ValueError):
+    raw_change = payload.get("change_percent")
+    if raw_change is None or isinstance(raw_change, bool):
         change_percent = None
+    else:
+        try:
+            parsed_change = float(raw_change)
+            change_percent = round(parsed_change, 4) if math.isfinite(parsed_change) else None
+        except (TypeError, ValueError):
+            change_percent = None
+    as_of_raw = payload.get("quoted_at") or payload.get("fetched_at") or ""
     row: dict[str, Any] = {
         "ticker": symbol,
         "name": str(payload.get("company_name") or symbol)[:120],
         "price": price,
         "change_percent_today": change_percent,
         "source": str(payload.get("source") or "unknown")[:60],
-        "as_of": str(payload.get("fetched_at") or "")[:40] or None,
+        "as_of": str(as_of_raw)[:40] or None,
         "is_stale": bool(payload.get("is_stale", False)),
     }
+    market_state = str(payload.get("market_state") or "").strip().lower()[:24]
+    if market_state:
+        row["market_state"] = market_state
     for metric_key in (
         "pe_ratio",
         "pb_ratio",
