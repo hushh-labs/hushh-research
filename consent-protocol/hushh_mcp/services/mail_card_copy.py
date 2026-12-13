@@ -481,8 +481,12 @@ def finish_card(card: dict[str, Any], *, today: date | None = None) -> dict[str,
             # full rows, but try sharing the name before hiding a task.
             if len(meetings) == 1 and title.endswith(" more"):
                 first, *rest = titles
-                _, separator, participant = first.rpartition(" with ")
-                if separator and participant.isalpha() and participant[:1].isupper():
+                stem, _, participant = first.rpartition(" ")
+                if (
+                    stem.endswith((" with", " to"))
+                    and participant.isalpha()
+                    and participant[:1].isupper()
+                ):
                     compact = [item.removesuffix(f" to {participant}") for item in rest]
                     candidate = join_titles([first, *compact])
                     if not candidate.endswith(" more"):
