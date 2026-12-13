@@ -211,43 +211,51 @@ async def report_activity(request: Request, uid: str = Depends(require_firebase_
         UUID(payload.generation)
         def _record() -> bool:
             if payload.result is not None and payload.surface is not None:
-                return product_activity.observe(
-                    uid,
-                    payload.generation,
-                    payload.actionId,
-                    payload.phase,
-                    "client_reported",
-                    payload.operationId,
-                    event_result=payload.result,
-                    surface=payload.surface,
+                return bool(
+                    product_activity.observe(
+                        uid,
+                        payload.generation,
+                        payload.actionId,
+                        payload.phase,
+                        "client_reported",
+                        payload.operationId,
+                        event_result=payload.result,
+                        surface=payload.surface,
+                    )
                 )
             if payload.result is not None:
-                return product_activity.observe(
-                    uid,
-                    payload.generation,
-                    payload.actionId,
-                    payload.phase,
-                    "client_reported",
-                    payload.operationId,
-                    event_result=payload.result,
+                return bool(
+                    product_activity.observe(
+                        uid,
+                        payload.generation,
+                        payload.actionId,
+                        payload.phase,
+                        "client_reported",
+                        payload.operationId,
+                        event_result=payload.result,
+                    )
                 )
             if payload.surface is not None:
-                return product_activity.observe(
+                return bool(
+                    product_activity.observe(
+                        uid,
+                        payload.generation,
+                        payload.actionId,
+                        payload.phase,
+                        "client_reported",
+                        payload.operationId,
+                        surface=payload.surface,
+                    )
+                )
+            return bool(
+                product_activity.observe(
                     uid,
                     payload.generation,
                     payload.actionId,
                     payload.phase,
                     "client_reported",
                     payload.operationId,
-                    surface=payload.surface,
                 )
-            return product_activity.observe(
-                uid,
-                payload.generation,
-                payload.actionId,
-                payload.phase,
-                "client_reported",
-                payload.operationId,
             )
 
         recorded = await run_in_threadpool(_record)
