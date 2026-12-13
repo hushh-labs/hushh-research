@@ -85,4 +85,40 @@ describe("buildBackgroundShareSession", () => {
     expect(session.grants[0]).toMatchObject({ grantId: "future", expiresAtMs: future });
   });
 
+  it("propagates precision and publicationContext while keeping Save My Soul grants precise", () => {
+    const session = buildBackgroundShareSession({
+      activeGrants: [
+        grant({ id: "normal" }),
+        grant({ id: "city-grant", precision: "city" }),
+        grant({ id: "sms-grant", shareKind: "sos", precision: "approximate" }),
+      ],
+      recipients: [recipient()],
+      vaultOwnerToken: "tok",
+      backendBaseUrl: "https://api.example.com",
+      minMoveMeters: 25,
+      minIntervalMs: 8000,
+      precision: "approximate",
+      publicationContext: "foreground_map_visible",
+    });
+    expect(session.precision).toBe("approximate");
+    expect(session.publicationContext).toBe("foreground_map_visible");
+    expect(session.grants).toEqual([
+      expect.objectContaining({
+        grantId: "normal",
+        precision: "approximate",
+        publicationContext: "foreground_map_visible",
+      }),
+      expect.objectContaining({
+        grantId: "city-grant",
+        precision: "city",
+        publicationContext: "foreground_map_visible",
+      }),
+      expect.objectContaining({
+        grantId: "sms-grant",
+        precision: "precise",
+        publicationContext: "foreground_map_visible",
+      }),
+    ]);
+  });
+
 });

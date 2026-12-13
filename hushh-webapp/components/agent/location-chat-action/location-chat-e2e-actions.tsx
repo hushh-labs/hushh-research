@@ -128,39 +128,14 @@ export function LocationChatE2eActions({
     dispatchFeedStateChanged("arrived");
   }, [ownerId]);
 
-  // 1. Instant actions: stopAll (US-022), pause_updates (US-030), emergency_share (US-031),
-  //    sharing_history (US-033), manage_geofences (US-027/034).
+  // 1. Safe initial reads & reversible status actions: pause_updates (US-030),
+  //    sos_stop (LOC-056), sharing_history (US-033), manage_geofences (US-027/034).
+  //    High-impact actions (stopAll, emergency_share) require explicit user confirmation
+  //    in their review cards and NEVER auto-execute on mount.
   useEffect(() => {
     let active = true;
     async function runInitial() {
       setError(undefined);
-      if (proposal.action === "stop" && proposal.stopAll) {
-        if (!allowReview) return;
-        setBusy(true);
-        try {
-          const result = await OneLocationService.revokeAllOwnerGrants({
-            vaultOwnerToken: token,
-            includeSos: false,
-            includePublicLinks: true,
-          });
-          if (!active) return;
-          announce();
-          const total = result.revokedCount + result.revokedLinkIds.length;
-          const msg =
-            total === 0
-              ? "No active location shares or public links were running."
-              : `Stopped ${result.revokedCount} live ${result.revokedCount === 1 ? "share" : "shares"}${result.revokedLinkIds.length ? ` and ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}` : ""}.`;
-          setStatus(msg);
-          setSettled(true);
-          onConversationText?.(msg);
-        } catch (err) {
-          if (active) setError(err instanceof Error ? err.message : "Could not stop location shares.");
-        } finally {
-          if (active) setBusy(false);
-        }
-        return;
-      }
-
       if (proposal.action === "pause_updates") {
         if (!allowReview) return;
         setBusy(true);
@@ -184,63 +159,6 @@ export function LocationChatE2eActions({
         return;
       }
 
-      if (proposal.action === "emergency_share") {
-        if (!allowReview) return;
-        setBusy(true);
-        try {
-          let initialEnvelopes: Record<string, OneLocationEncryptedEnvelope> | undefined;
-          try {
-            const [{ point }, state] = await Promise.all([
-              captureChatLocation(),
-              OneLocationService.getState(token),
-            ]);
-            const precise = coarsenPoint(point, "precise", { sos: true });
-            const byId = indexRecipientsByUserId(state.recipients);
-            const built: Record<string, OneLocationEncryptedEnvelope> = {};
-            const targetIds = [
-              ...(state.smsContactUserIds ?? []),
-              ...state.recipients.filter((r) => r.canReceiveLocation).map((r) => r.userId),
-            ].slice(0, 25);
-            await Promise.all(
-              Array.from(new Set(targetIds)).map(async (uid) => {
-                const rec = byId.get(uid);
-                if (!rec?.keyId || !rec.publicKeyJwk) return;
-                const enc = await encryptLocationForRecipient({
-                  point: precise,
-                  recipientKeyId: rec.keyId,
-                  recipientPublicKeyJwk: rec.publicKeyJwk,
-                });
-                built[uid] = {
-                  ...enc,
-                  publicationContext: "foreground_map_visible",
-                  metadata: { precision: "precise" },
-                };
-              }),
-            );
-            initialEnvelopes = built;
-          } catch {
-            // Still establish emergency grants even if initial GPS capture is delayed.
-          }
-          const durationHours = proposal.durationHours ?? 2.0;
-          const result = await OneLocationService.startEmergencyOverride({
-            vaultOwnerToken: token,
-            initialEnvelopes,
-            durationHours,
-          });
-          if (!active) return;
-          announce();
-          const msg = `Emergency location sharing started with ${result.recipientCount} trusted ${result.recipientCount === 1 ? "contact" : "contacts"} for ${formatDurationMinutes(result.durationHours)}.`;
-          setStatus(msg);
-          setSettled(true);
-          onConversationText?.(msg);
-        } catch (err) {
-          if (active) setError(err instanceof Error ? err.message : "Could not start emergency share.");
-        } finally {
-          if (active) setBusy(false);
-        }
-        return;
-      }
-
       if (proposal.action === "sos_stop") {
         if (!allowReview) return;
         setBusy(true);
@@ -251,13 +169,13 @@ export function LocationChatE2eActions({
           announce();
           const msg =
             result.revokedCount > 0
-              ? `SOS sharing stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended). Trusted contacts notified you are safe.`
-              : "No active SOS sharing was running.";
+              ? `Save My Soul sharing stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended). Trusted contacts notified you are safe.`
+              : "No active Save My Soul sharing was running.";
           setStatus(msg);
           setSettled(true);
           onConversationText?.(msg);
         } catch (err) {
-          if (active) setError(err instanceof Error ? err.message : "Could not stop SOS sharing.");
+          if (active) setError(err instanceof Error ? err.message : "Could not stop Save My Soul sharing.");
         } finally {
           if (active) setBusy(false);
         }
@@ -569,17 +487,58 @@ export function LocationChatE2eActions({
     );
   }
 
-  // US-022: Stop all shares receipt
+  // US-022: Stop all shares requires explicit owner confirmation before revoking
   if (proposal.action === "stop" && proposal.stopAll) {
+    if (settled) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: "Stop all location sharing",
+            status,
+            error,
+          }}
+          busy={busy}
+        />
+      );
+    }
     return (
       <LocationChatActionCard
         model={{
-          phase: "result",
+          phase: "review",
           title: "Stop all location sharing",
-          status: status ?? (busy ? "Stopping all active shares…" : undefined),
+          description:
+            "Ends all active live location shares and temporary public links immediately. Active SMS (Save My Soul) alerts stay separate.",
+          confirmLabel: "Stop all shares",
           error,
         }}
         busy={busy}
+        onDismiss={() => setDismissed(true)}
+        onConfirm={async (_, event) => {
+          if (!allowReview || !event.nativeEvent.isTrusted) return;
+          setBusy(true);
+          setError(undefined);
+          try {
+            const result = await OneLocationService.revokeAllOwnerGrants({
+              vaultOwnerToken: token,
+              includeSos: false,
+              includePublicLinks: true,
+            });
+            announce();
+            const total = result.revokedCount + result.revokedLinkIds.length;
+            const msg =
+              total === 0
+                ? "No active location shares or public links were running."
+                : `Stopped ${result.revokedCount} live ${result.revokedCount === 1 ? "share" : "shares"}${result.revokedLinkIds.length ? ` and ${result.revokedLinkIds.length} public ${result.revokedLinkIds.length === 1 ? "link" : "links"}` : ""}.`;
+            setStatus(msg);
+            setSettled(true);
+            onConversationText?.(msg);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not stop location shares.");
+          } finally {
+            setBusy(false);
+          }
+        }}
       />
     );
   }
@@ -619,30 +578,100 @@ export function LocationChatE2eActions({
     );
   }
 
-  // US-031: Emergency override active card + immediate Stop all
+  // US-031: SMS (Save My Soul) emergency override requires explicit owner confirmation
   if (proposal.action === "emergency_share") {
+    const durationHours = proposal.durationHours ?? 2.0;
+    if (settled) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "active",
+            mode: "live",
+            title: "SMS (Save My Soul) active",
+            status,
+            error,
+            canStop: true,
+          }}
+          busy={busy}
+          onStop={async (event) => {
+            if (!event.nativeEvent.isTrusted) return;
+            setBusy(true);
+            try {
+              await OneLocationService.stopEmergencySos(token);
+              clearSosIncident();
+              announce();
+              setSettled(false);
+              setStatus("Save My Soul sharing stopped. Trusted contacts notified you are safe.");
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not stop Save My Soul sharing.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      );
+    }
     return (
       <LocationChatActionCard
         model={{
-          phase: settled ? "active" : "result",
-          mode: "live",
-          title: "Emergency location sharing",
-          status: status ?? (busy ? "Starting emergency share…" : undefined),
+          phase: "review",
+          title: "Start SMS (Save My Soul)",
+          description: `Immediately shares your precise live location with your emergency and trusted contacts for ${formatDurationMinutes(durationHours)}.`,
+          confirmLabel: "Start Save My Soul",
           error,
-          canStop: settled,
         }}
         busy={busy}
-        onStop={async (event) => {
-          if (!event.nativeEvent.isTrusted) return;
+        onDismiss={() => setDismissed(true)}
+        onConfirm={async (_, event) => {
+          if (!allowReview || !event.nativeEvent.isTrusted) return;
           setBusy(true);
+          setError(undefined);
           try {
-            await OneLocationService.stopEmergencySos(token);
-            clearSosIncident();
+            let initialEnvelopes: Record<string, OneLocationEncryptedEnvelope> | undefined;
+            try {
+              const [{ point }, state] = await Promise.all([
+                captureChatLocation(),
+                OneLocationService.getState(token),
+              ]);
+              const precise = coarsenPoint(point, "precise", { sos: true });
+              const byId = indexRecipientsByUserId(state.recipients);
+              const built: Record<string, OneLocationEncryptedEnvelope> = {};
+              const targetIds = [
+                ...(state.smsContactUserIds ?? []),
+                ...state.recipients.filter((r) => r.canReceiveLocation).map((r) => r.userId),
+              ].slice(0, 25);
+              await Promise.all(
+                Array.from(new Set(targetIds)).map(async (uid) => {
+                  const rec = byId.get(uid);
+                  if (!rec?.keyId || !rec.publicKeyJwk) return;
+                  const enc = await encryptLocationForRecipient({
+                    point: precise,
+                    recipientKeyId: rec.keyId,
+                    recipientPublicKeyJwk: rec.publicKeyJwk,
+                  });
+                  built[uid] = {
+                    ...enc,
+                    publicationContext: "foreground_map_visible",
+                    metadata: { precision: "precise" },
+                  };
+                }),
+              );
+              initialEnvelopes = built;
+            } catch {
+              // Still establish Save My Soul grants even if initial GPS capture is delayed.
+            }
+            const result = await OneLocationService.startEmergencyOverride({
+              vaultOwnerToken: token,
+              initialEnvelopes,
+              durationHours,
+            });
             announce();
-            setSettled(false);
-            setStatus("Emergency location sharing stopped. Trusted contacts notified you are safe.");
+            const msg = `SMS (Save My Soul) started with ${result.recipientCount} trusted ${result.recipientCount === 1 ? "contact" : "contacts"} for ${formatDurationMinutes(result.durationHours)}.`;
+            setStatus(msg);
+            setSettled(true);
+            onConversationText?.(msg);
           } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not stop emergency share.");
+            setError(err instanceof Error ? err.message : "Could not start Save My Soul sharing.");
           } finally {
             setBusy(false);
           }
@@ -651,14 +680,14 @@ export function LocationChatE2eActions({
     );
   }
 
-  // LOC-056: Safe-stop SOS sharing receipt
+  // LOC-056: Safe-stop Save My Soul sharing receipt
   if (proposal.action === "sos_stop") {
     return (
       <LocationChatActionCard
         model={{
           phase: "result",
           title: "Stop Save My Soul",
-          status: status ?? (busy ? "Stopping SOS sharing…" : undefined),
+          status: status ?? (busy ? "Stopping Save My Soul sharing…" : undefined),
           error,
         }}
         busy={busy}
@@ -666,14 +695,14 @@ export function LocationChatE2eActions({
     );
   }
 
-  // LOC-059: Dry-run SOS readiness test (no location sent, no alerts)
+  // LOC-059: Dry-run Save My Soul readiness test (no location sent, no alerts)
   if (proposal.action === "sos_test") {
     if (settled && sosTestResult) {
       return (
         <LocationChatActionCard
           model={{
             phase: "result",
-            title: "SOS dry-run test complete",
+            title: "Save My Soul dry-run test complete",
             status: sosTestResult.summary,
             facts: [
               { label: "Location sent", value: "No (dry run)" },
@@ -698,10 +727,10 @@ export function LocationChatE2eActions({
       <LocationChatActionCard
         model={{
           phase: "review",
-          title: "Test SOS mode (dry run)",
+          title: "Test SMS (Save My Soul) dry run",
           description:
             "Checks your emergency contact roster, sharing state, and device readiness without sending your location or alerting anyone.",
-          confirmLabel: "Run SOS dry-run test",
+          confirmLabel: "Run Save My Soul dry-run test",
           error,
         }}
         busy={busy}
@@ -717,7 +746,7 @@ export function LocationChatE2eActions({
             setSettled(true);
             onConversationText?.(res.summary);
           } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not run SOS test.");
+            setError(err instanceof Error ? err.message : "Could not run Save My Soul test.");
           } finally {
             setBusy(false);
           }

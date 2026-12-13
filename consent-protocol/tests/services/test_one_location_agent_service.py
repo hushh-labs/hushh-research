@@ -10048,6 +10048,7 @@ def test_list_eligible_location_recipients_filters_blocked_peers(monkeypatch):
 def test_stop_emergency_sos_revokes_only_sos_and_emergency_grants(monkeypatch):
     service = OneLocationAgentService()
     sqls: list[str] = []
+    sent_notifications: list[dict[str, object]] = []
 
     def _fake_many(sql, params=None):
         text = str(sql)
@@ -10058,13 +10059,109 @@ def test_stop_emergency_sos_revokes_only_sos_and_emergency_grants(monkeypatch):
 
     monkeypatch.setattr(service, "_execute_many", _fake_many)
     monkeypatch.setattr(service, "_insert_event", lambda **kwargs: None)
+    monkeypatch.setattr(service, "_identity_row", lambda uid: {"display_name": "Alex"})
+    monkeypatch.setattr(
+        service,
+        "_send_metadata_notification",
+        lambda **kwargs: sent_notifications.append(kwargs) or True,
+    )
     res = service.stop_emergency_sos(owner_user_id="owner_1")
     assert res["status"] == "sos_stopped"
     assert res["revokedCount"] == 1
     assert res["revokedGrantIds"] == ["g_sos_1"]
     assert res["notifiedRecipients"] == 1
+    assert res["pushQueuedRecipients"] == 1
+    assert len(sent_notifications) == 1
+    assert sent_notifications[0]["notification_type"] == "location_sos_safe_stopped"
+    assert "Save My Soul" in sent_notifications[0]["title"]
     # Guard boundary: SQL restricts revocation strictly to SOS/emergency grants, never normal live shares.
-    assert any("share_kind', '') = 'sos'" in q and "'emergency_override'" in q for q in sqls)
+    assert any(
+        "share_kind', '') = 'sos'" in q and "'sos_panic'" in q and "'emergency_override'" in q
+        for q in sqls
+    )
+
+
+def test_view_latest_envelope_returns_not_modified_without_emitting_view_event(monkeypatch):
+    service = OneLocationAgentService()
+    events: list[dict[str, object]] = []
+    monkeypatch.setattr(service, "_expire_stale_grants", lambda user_id: None)
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
+
+    def _fake_one(sql, params=None):
+        text = str(sql)
+        if "FROM one_location_share_grants" in text:
+            return {
+                "id": "11111111-1111-4111-8111-111111111111",
+                "owner_user_id": "owner_1",
+                "recipient_user_id": "rec_1",
+                "recipient_key_id": "key_1",
+                "status": "active",
+                "recipient_key_active": True,
+                "duration_mode": "timed",
+                "duration_hours": 1.0,
+                "metadata": {},
+            }
+        if "FROM one_location_envelopes" in text:
+            return {
+                "id": "22222222-2222-4222-8222-222222222222",
+                "grant_id": "11111111-1111-4111-8111-111111111111",
+                "owner_user_id": "owner_1",
+                "recipient_user_id": "rec_1",
+                "recipient_key_id": "key_1",
+                "algorithm": "ECDH-P256-AES256-GCM",
+                "ciphertext": "abc",
+                "iv": "def",
+                "sender_ephemeral_public_key_jwk": {},
+                "source_platform": "web",
+                "publication_context": "live",
+                "metadata": {},
+            }
+        return None
+
+    monkeypatch.setattr(service, "_execute_one", _fake_one)
+    res_etag = service.view_latest_envelope(
+        recipient_user_id="rec_1",
+        grant_id="11111111-1111-4111-8111-111111111111",
+        if_none_match='"22222222-2222-4222-8222-222222222222"',
+    )
+    res_param = service.view_latest_envelope(
+        recipient_user_id="rec_1",
+        grant_id="11111111-1111-4111-8111-111111111111",
+        last_envelope_id="22222222-2222-4222-8222-222222222222",
+    )
+    assert res_etag["status"] == "not_modified"
+    assert res_etag["envelope"] is None
+    assert res_param["status"] == "not_modified"
+    assert events == []
+
+
+def test_list_sos_email_recipients_ignores_invalid_uuids_and_stale_without_email(monkeypatch):
+    service = OneLocationAgentService()
+    captured_params: dict[str, object] = {}
+
+    def _fake_many(sql, params=None):
+        captured_params.update(params or {})
+        return [
+            {
+                "grant_id": "33333333-3333-4333-8333-333333333333",
+                "owner_user_id": "owner_1",
+                "recipient_user_id": "u_revoked",
+                "status": "revoked",
+                "share_kind": "sos",
+                "recipient_email": None,
+                "recipient_display_name": "Old Contact",
+                "created_at_epoch": 1.0,
+            }
+        ]
+
+    monkeypatch.setattr(service, "_execute_many", _fake_many)
+    out = service.list_sos_email_recipients(
+        owner_user_id="owner_1",
+        grant_ids=["not-a-uuid", "33333333-3333-4333-8333-333333333333"],
+    )
+    assert captured_params["grant_ids"] == ["33333333-3333-4333-8333-333333333333"]
+    assert out["recipients"] == []
+    assert out["withoutEmail"] == []
 
 
 def test_run_sos_dry_run_test_sends_no_location_and_alerts_no_contacts(monkeypatch):

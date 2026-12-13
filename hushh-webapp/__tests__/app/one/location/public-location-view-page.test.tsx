@@ -428,5 +428,10 @@ describe("PublicLocationViewPageClient", () => {
     expect(body).not.toMatch(/does not reveal the sender/i);
     expect(body).not.toMatch(/@[a-z0-9-]+\.[a-z]{2,}/i);
     expect(body).not.toMatch(/\+?\d[\d\s()-]{7,}\d/);
+    const tryCta = screen.getByRole("link", { name: "Try Hussh Location" });
+    expect(tryCta).toHaveAttribute(
+      "href",
+      "/one/location?utm_source=public_location_link",
+    );
   });
 });

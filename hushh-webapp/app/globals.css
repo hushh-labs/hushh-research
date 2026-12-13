@@ -9992,6 +9992,19 @@ body[data-vault-unlock-active] [data-agent-bar-shell] {
   pointer-events: none !important;
 }
 
+/* Never let an exiting boot mascot visually linger over or intercept clicks on
+   the Vault unlock CTA when the credential sheet is already active. */
+.boot-surface[data-boot-phase="exiting"] {
+  pointer-events: none !important;
+}
+html[data-vault-unlock-active] .boot-surface[data-boot-phase="exiting"],
+body[data-vault-unlock-active] .boot-surface[data-boot-phase="exiting"] {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+
 /* Session verification is a focused transition surface. The bottom controls
    are fixed siblings of the route guard, so suppress them before paint rather
    than allowing a stale Agent Bar/nav frame to overlap the session loader. */

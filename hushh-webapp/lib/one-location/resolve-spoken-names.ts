@@ -21,11 +21,12 @@
  * turn instead of failing the whole request over one bad name.
  */
 
-/** Normalize a spoken or stored name: no case, no accents, no punctuation. */
+/** Normalize a spoken or stored name: no case, no accents, no punctuation, NFC-composed. */
 export function normalizeSpokenName(value: string): string {
   return value
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "")
+    .normalize("NFC")
     .toLowerCase()
     // Punctuation out so "Mum & Dad" and "Mum and Dad" are not two different
     // circles to a speaker. Unicode classes, not [a-z0-9]: a circle named in
@@ -37,10 +38,11 @@ export function normalizeSpokenName(value: string): string {
     .trim();
 }
 
-// Matches ",", "&", ";", or the standalone word "and" (case-insensitive,
-// word-bounded so it never fires inside a name like "Anderson"). Applied to
-// the RAW utterance, before normalizeSpokenName would erase all of these.
-const NAME_DELIMITER_PATTERN = /\s*(?:,|&|;|\band\b)\s*/giu;
+// Matches ",", "&", ";", or the standalone conjunctions "and", "aur", or Hindi
+// "और" (case-insensitive, word-bounded so it never fires inside a name like
+// "Anderson" or "Gaurav"). Applied to the RAW utterance, before
+// normalizeSpokenName would erase all of these.
+const NAME_DELIMITER_PATTERN = /\s*(?:,|&|;|\band\b|\baur\b|(?<=^|\s)और(?=\s|$))\s*/giu;
 
 /** Split one spoken utterance into candidate names. A single name with no
  * delimiter returns a 1-element array, so every existing single-name call
@@ -141,17 +143,21 @@ export function resolveSpokenNames<T>(
   for (const spokenText of splitSpokenNames(raw)) {
     const target = normalizeSpokenName(spokenText);
     if (!target) continue;
-    let matches = candidates.filter((item) =>
-      normalizeSpokenName(String(searchText(item) || "")).includes(target),
-    );
+    const indexed = candidates.map((item) => ({
+      item,
+      normalized: normalizeSpokenName(String(searchText(item) || "")),
+    }));
+    let matches = indexed
+      .filter(({ normalized }) => normalized.includes(target))
+      .map(({ item }) => item);
     if (matches.length === 0) {
-      matches = candidates.filter((item) => {
-        const normalized = normalizeSpokenName(String(searchText(item) || ""));
-        return (
-          isFuzzyMatch(target, normalized) ||
-          normalized.split(" ").some((word) => isFuzzyMatch(target, word))
-        );
-      });
+      matches = indexed
+        .filter(
+          ({ normalized }) =>
+            isFuzzyMatch(target, normalized) ||
+            normalized.split(" ").some((word) => isFuzzyMatch(target, word)),
+        )
+        .map(({ item }) => item);
     }
     if (matches.length === 0) {
       unresolved.push({ spokenText, kind: "not_found" });

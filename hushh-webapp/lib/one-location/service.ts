@@ -15,6 +15,7 @@ import type { AutoApproveScope } from "@/lib/one-location/location-control-state
 import { resolveRuntimeFrontendUrl } from "@/lib/runtime/settings";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { ApiError, apiErrorCode, apiJson } from "@/lib/services/api-client";
+import { ApiService } from "@/lib/services/api-service";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 import { ownerContentIsPrivate, privateAgentSpecialistTurn } from "@/lib/services/private-agent-specialist-chat";
 import { trackNearbyCheckOutCompleted } from "@/lib/observability/location-events";
@@ -1802,19 +1803,76 @@ export class OneLocationService {
   static async viewEnvelope(params: {
     vaultOwnerToken: string;
     grantId: string;
+    ifNoneMatch?: string | null;
+    lastEnvelopeId?: string | null;
   }): Promise<{
-    grant: OneLocationGrant;
+    grant: OneLocationGrant | null;
     envelope: OneLocationEncryptedEnvelope | null;
-    status?: "published" | "awaiting_first_publish" | string;
+    status?: "published" | "awaiting_first_publish" | "not_modified" | string;
+    etag?: string | null;
   }> {
-    return apiJson(
-      `/api/one/location/grants/${encodeURIComponent(
-        params.grantId,
-      )}/envelope?allow_empty=1`,
-      {
-        headers: jsonAuthHeaders(params.vaultOwnerToken),
-      },
-    );
+    const headers: Record<string, string> = {
+      ...jsonAuthHeaders(params.vaultOwnerToken),
+    };
+    const isConditional = Boolean(params.ifNoneMatch || params.lastEnvelopeId);
+    if (!isConditional) {
+      return apiJson(
+        `/api/one/location/grants/${encodeURIComponent(
+          params.grantId,
+        )}/envelope?allow_empty=1`,
+        { headers },
+      );
+    }
+    const query = new URLSearchParams({ allow_empty: "1" });
+    if (params.lastEnvelopeId) {
+      query.set("last_envelope_id", params.lastEnvelopeId);
+    }
+    if (params.ifNoneMatch) {
+      headers["If-None-Match"] = params.ifNoneMatch;
+    }
+    const path = `/api/one/location/grants/${encodeURIComponent(
+      params.grantId,
+    )}/envelope?${query.toString()}`;
+    const res = await ApiService.apiFetch(path, { headers });
+    const etag = res.headers.get("etag");
+    if (res.status === 304) {
+      return {
+        grant: null,
+        envelope: null,
+        status: "not_modified",
+        etag: etag ?? params.ifNoneMatch ?? null,
+      };
+    }
+    const contentType = res.headers.get("content-type") || "";
+    const payload = contentType.includes("application/json")
+      ? await res.json().catch(() => undefined)
+      : undefined;
+    if (!res.ok) {
+      const record =
+        payload && typeof payload === "object"
+          ? (payload as Record<string, unknown>)
+          : undefined;
+      const detail = record?.detail;
+      const detailObj =
+        detail && typeof detail === "object" && !Array.isArray(detail)
+          ? (detail as Record<string, unknown>)
+          : undefined;
+      const message =
+        (typeof record?.error === "string" && record.error.trim()) ||
+        (typeof record?.message === "string" && record.message.trim()) ||
+        (typeof detail === "string" && detail.trim()) ||
+        (typeof detailObj?.message === "string" && detailObj.message.trim()) ||
+        `Request failed: ${res.status}`;
+      throw new ApiError(message, res.status, payload);
+    }
+    return {
+      ...(payload as {
+        grant: OneLocationGrant;
+        envelope: OneLocationEncryptedEnvelope | null;
+        status?: "published" | "awaiting_first_publish" | string;
+      }),
+      etag: etag ?? null,
+    };
   }
 
   /**

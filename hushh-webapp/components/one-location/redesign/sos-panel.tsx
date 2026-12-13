@@ -110,6 +110,7 @@ export function SosPanel({
   stopBusy,
   onEditContacts,
   onClose,
+  emergency,
 }: SosPanelProps) {
   const native = useNativeLocationEnabled();
   const [nativeSafetyRevision, setNativeSafetyRevision] = useState(0);
@@ -467,7 +468,9 @@ export function SosPanel({
         {recipientsLoading && noContacts ? (
           <PageSubtitle data-location-type-role="row-description">Checking emergency contacts…</PageSubtitle>
         ) : noContacts ? (
-          null
+          <PageSubtitle data-location-type-role="row-description">
+            Set up your emergency circle before you need it.
+          </PageSubtitle>
         ) : (
           <div className="flex items-center gap-3">
             <PageSubtitle data-location-type-role="row-description" className="min-w-0 flex-1 truncate">
@@ -495,7 +498,59 @@ export function SosPanel({
           Updating your SMS Circle…
         </div>
       ) : !active && noContacts ? (
-        <div className="mt-6">
+        <div className="mt-6 space-y-5" data-testid="sms-empty-setup-guide">
+          <div className="space-y-4 rounded-[20px] bg-[color:var(--app-card-surface-default-solid)] p-5">
+            <RowLabel as="h2">How Save My Soul works</RowLabel>
+            <ol className="space-y-3">
+              <li className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)]/12 text-[12px] font-semibold text-[color:var(--app-destructive)]">
+                  1
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <RowLabel as="p">Choose trusted emergency contacts</RowLabel>
+                  <RowDescription>
+                    Add people to your SMS Circle so they receive your live location during an alert.
+                  </RowDescription>
+                </div>
+              </li>
+              <li className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)]/12 text-[12px] font-semibold text-[color:var(--app-destructive)]">
+                  2
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <RowLabel as="p">Hold 2 seconds to alert</RowLabel>
+                  <RowDescription>
+                    Deliberate confirmation prevents accidental triggers and starts precise live sharing right away.
+                  </RowDescription>
+                </div>
+              </li>
+              <li className="flex items-start gap-3">
+                <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)]/12 text-[12px] font-semibold text-[color:var(--app-destructive)]">
+                  3
+                </span>
+                <div className="min-w-0 space-y-0.5">
+                  <RowLabel as="p">Stop anytime once you are safe</RowLabel>
+                  <RowDescription>
+                    End the alert with one confirmation to stop live sharing and let your SMS Circle know.
+                  </RowDescription>
+                </div>
+              </li>
+            </ol>
+            {emergency?.number ? (
+              <HelperText
+                as="p"
+                data-testid="sms-local-emergency-reference"
+                className="border-t border-[color:var(--app-separator)] pt-3 text-[color:var(--sos-label)]"
+              >
+                Local emergency number
+                {emergency.countryName ? ` (${emergency.countryName})` : ""}:{" "}
+                <span className="font-semibold text-[color:var(--app-label)]">
+                  {emergency.number}
+                </span>
+                . Dial emergency services directly in an immediate emergency.
+              </HelperText>
+            ) : null}
+          </div>
           <Button
             type="button"
             size="prominent"
