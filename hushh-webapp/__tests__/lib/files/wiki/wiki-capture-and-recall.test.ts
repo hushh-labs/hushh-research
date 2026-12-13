@@ -101,9 +101,12 @@ describe("SharedWikiKnowledgeWriter & Recall Tools (Phase 2 #9370)", () => {
     sharedRequest.mockReset();
   });
 
-  it("enforces opt-in default false, zero authority expansion, exclusions, credential scrubbing, and withdrawal", async () => {
+  it("enforces default-on auto-save, explicit opt-out, zero authority expansion, exclusions, credential scrubbing, and withdrawal", async () => {
     const { wiki, isUnlocked } = createHarness();
     const writer = new SharedWikiKnowledgeWriter(wiki);
+
+    expect((await wiki.readCaptureCheckpoint()).capture_opt_in).toBe(true);
+    await writer.setCaptureOptIn(false);
 
     const disabled = await writer.captureEvents([
       {
@@ -290,6 +293,7 @@ describe("SharedWikiKnowledgeWriter & Recall Tools (Phase 2 #9370)", () => {
   it("honors explicitOwnerSave from Chat even when passive capture_opt_in remains false", async () => {
     const { wiki } = createHarness("fixture-explicit-save-owner");
     const writer = new SharedWikiKnowledgeWriter(wiki);
+    await writer.setCaptureOptIn(false);
 
     const outcome = await writer.captureEvents(
       [

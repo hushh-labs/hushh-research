@@ -515,7 +515,6 @@ POST /api/one/runtime/hosting/switch
 GET /api/one/runtime/managed/readiness
 POST /api/one/runtime/managed/select
 POST /api/one/runtime/pooled-sandbox/adopt
-POST /api/one/runtime/shared/select
 POST /api/one/runtime/standby/sync
 POST /api/one/sandbox/claims
 DELETE,GET /api/one/sandbox/claims/{lease_id}

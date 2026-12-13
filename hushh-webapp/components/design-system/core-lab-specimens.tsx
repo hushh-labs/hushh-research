@@ -752,8 +752,8 @@ export function CoreLabSpecimens({
               ariaLabel="Modern bottom dock specimen"
               className="kai-bottom-nav-pill relative z-10 w-full chrome-bottom-foreground"
               options={[
-                { value: "chat", label: "Chat", ...BOTTOM_NAVIGATION_ICONS.chat },
-                { value: "dashboard", label: "One", ...BOTTOM_NAVIGATION_ICONS.dashboard },
+                { value: "chat", label: "One", ...BOTTOM_NAVIGATION_ICONS.chat },
+                { value: "dashboard", label: "Dashboard", ...BOTTOM_NAVIGATION_ICONS.dashboard },
                 { value: "connect", label: "Connect", ...BOTTOM_NAVIGATION_ICONS.connect },
                 { value: "feed", label: "Feed", ...BOTTOM_NAVIGATION_ICONS.feed, badge: "dot" },
               ]}

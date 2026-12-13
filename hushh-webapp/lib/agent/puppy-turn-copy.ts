@@ -117,10 +117,15 @@ const AGENT_REFUSALS: Readonly<Record<string, string>> = {
   PUPPY_STREAM_FAILED: AGENT_UNREADABLE,
 };
 
+function approvalMessage(machine: string): string {
+  return `Open Trusted devices in Settings and enable Puppy for ${machine}.`;
+}
+
 /** Refusals from Hussh itself, which asks the Mac to wake on the agent's behalf. */
 function hubRefusals(machine: string): Record<string, string> {
   return {
     PUPPY_ACTIVATION_UNAVAILABLE: `Hussh couldn't ask ${machine} to wake up. Try again in a moment.`,
+    PUPPY_OWNER_APPROVAL_REQUIRED: approvalMessage(machine),
     PUPPY_ACTIVATION_REQUIRES_UNLOCK: "Unlock Agent One to chat with Puppy.",
   };
 }
@@ -165,7 +170,7 @@ export function puppyFailureMessage(
 }
 
 /** Why the model list could not be read fresh. */
-export type PuppyCatalogProblem = "waking" | "not-shared" | "machine" | "hub" | "agent";
+export type PuppyCatalogProblem = "approval" | "waking" | "not-shared" | "machine" | "hub" | "agent";
 
 const MACHINE_CATALOG_CODES = new Set(["PUPPY_OFFLINE", "LOCAL_MODEL_OVERLOADED", "PUPPY_REVOKED"]);
 
@@ -175,6 +180,7 @@ export function puppyCatalogProblem(cause: unknown, timedOut: boolean, agentAnsw
   // that the wait is the machine publishing its list.
   if (timedOut) return agentAnswered ? "not-shared" : "waking";
   const reason = cause instanceof Error ? cause.message : "";
+  if (reason === "PUPPY_OWNER_APPROVAL_REQUIRED") return "approval";
   if (MACHINE_CATALOG_CODES.has(reason)) return "machine";
   if (reason.startsWith("PUPPY_ACTIVATION_")) return "hub";
   return "agent";
@@ -184,17 +190,19 @@ export function puppyCatalogProblem(cause: unknown, timedOut: boolean, agentAnsw
 export function puppyCatalogMessage(problem: PuppyCatalogProblem, machine: string, remembered: boolean): string {
   const Machine = capitalized(machine);
   const lead: Record<PuppyCatalogProblem, string> = {
+    approval: approvalMessage(machine),
     waking: remembered ? "Your agent is still waking up." : "Waking your agent… This can take a minute after a break.",
     "not-shared": remembered ? `${Machine} hasn't shared a fresh list yet.` : `${Machine} hasn't shared its models yet. Send a message to wake it.`,
     machine: `${Machine} isn't answering right now.`,
     hub: `Hussh couldn't ask ${machine} for its list.`,
     agent: "Couldn't reach Agent One for the list.",
   };
+  if (problem === "approval") return lead.approval;
   if (remembered) return `${lead[problem]} These are the models ${machine} had last time.`;
   return problem === "waking" || problem === "not-shared" ? lead[problem] : `${lead[problem]} Try again in a moment.`;
 }
 
 /** Whether "Try again" makes sense: not after the owner chose to stop. */
 export function puppyFailureIsRetryable(reason: string, cancelled: boolean): boolean {
-  return !cancelled && reason !== "PUPPY_REVOKED" && reason !== "PUPPY_REQUIRES_BYOC_POD";
+  return !cancelled && reason !== "PUPPY_OWNER_APPROVAL_REQUIRED" && reason !== "PUPPY_REVOKED" && reason !== "PUPPY_REQUIRES_BYOC_POD";
 }

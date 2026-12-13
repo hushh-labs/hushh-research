@@ -41,7 +41,7 @@
         }
       ],
       "kind": "root",
-      "reason": "Chat entry is an application root."
+      "reason": "Chat entry is an application root. In-chat advisor overlays (AdvisorRequestFlow and AdvisorWorkspace) register local Back layers without mutating / query parameters; preview returns to advisor selection before closing and in-flight mutations consume Back."
     }
   },
   {

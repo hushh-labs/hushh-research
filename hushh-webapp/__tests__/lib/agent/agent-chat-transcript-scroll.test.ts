@@ -205,9 +205,7 @@ describe("chat workspace send path", () => {
 
   it("uses one-shot user-owned send reveal with header clearance and removes streaming hijackers", () => {
     expect(source).toContain("if (!scrollToSubmittedTurnRef.current) return;");
-    expect(source).toContain("findLatestUserTurn(transcript) ??");
-    expect(source).toContain("findPendingAssistantTurn(transcript) ??");
-    expect(source).toContain("measureTranscriptReveal(transcript, target, overlay, topInsetPx)");
+    expect(source).toContain("computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx)");
     expect(source).toContain("const shouldReveal = transcriptFollowsLatest({");
     expect(source).not.toMatch(/messagesEnd\.scrollIntoView\(/);
     expect(source).not.toContain("oneScrollTopRef.current <= 2 || distanceFromBottom <= 48");

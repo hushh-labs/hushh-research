@@ -2,7 +2,7 @@
 
 import { NativeEmailWorkspace } from "@/components/gmail/native-email-workspace";
 import { useCallback } from "react";
-import { CheckCircle2, Mail } from "@/components/icons";
+import { CheckCircle2, Loader2, Mail } from "@/components/icons";
 import { useRouter } from "next/navigation";
 
 import { AskOneButton } from "@/components/agent/ask-one-button";
@@ -15,10 +15,14 @@ import { PageHeader } from "@/components/app-ui/page-sections";
 import { SurfaceInset, SurfaceStack } from "@/components/app-ui/surfaces";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/hooks/use-auth";
+import { peekPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
+import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import { Button } from "@/lib/morphy-ux/button";
 import { navigateToAgentChat } from "@/lib/navigation/agent-navigation";
 import { ROUTES } from "@/lib/navigation/routes";
+import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 /**
  * A compact entry point for Gmail-powered drafting. The connection itself is
@@ -27,19 +31,56 @@ import { ROUTES } from "@/lib/navigation/routes";
 export function EmailAgentPageClient() {
   const router = useRouter();
   const { user, userId, loading: authLoading } = useAuth();
+  const mailSession = usePrivateMailSession();
+  const privateCustody = Boolean(
+    mailSession?.private || (userId && knownConnectorCustody(userId) === true),
+  );
+  const warmPeek = userId
+    ? peekPrivateGoogleConnectorStatuses(userId, snapshotVaultSessionEpoch())
+    : null;
   const idTokenProvider = useCallback(
     () => (user?.getIdToken ? user.getIdToken() : Promise.resolve("")),
     [user],
   );
   const gmail = useGmailConnectorStatus({
     userId: userId || null,
-    enabled: Boolean(userId) && !authLoading,
+    enabled: Boolean(userId) && !authLoading && !privateCustody,
     idTokenProvider: user?.getIdToken ? idTokenProvider : null,
     routeHref: ROUTES.EMAIL_AGENT,
     refreshKey: userId || "",
   });
-  const connected = gmail.presentation.isConnected;
-  const dataState = authLoading || gmail.loadingStatus
+
+  const warmGmailStatus = warmPeek?.data.statuses.gmail;
+  const privateConnected = Boolean(
+    mailSession?.selected ||
+      (mailSession?.accounts.some((row) => row.status === "connected" && row.capabilities.read)) ||
+      warmGmailStatus === "connected",
+  );
+  const connected = mailSession?.private
+    ? privateConnected
+    : privateConnected || gmail.presentation.isConnected;
+  const hasWarmState = Boolean(
+    connected ||
+      warmGmailStatus !== undefined ||
+      (mailSession && !mailSession.resolving),
+  );
+  const isInitialLoading =
+    authLoading ||
+    (!hasWarmState && (mailSession ? mailSession.resolving : gmail.loadingStatus));
+  const isLiveSyncing = Boolean(
+    connected &&
+      (mailSession?.revalidating ||
+        mailSession?.briefUpdating ||
+        gmail.syncingRun ||
+        gmail.refreshingStatus),
+  );
+  const connectedEmail =
+    mailSession?.selected?.email ||
+    mailSession?.accounts.find((row) => row.email)?.email ||
+    gmail.status?.google_email ||
+    null;
+
+  const dataState = isInitialLoading
     ? "loading"
     : connected
       ? "loaded"
@@ -59,12 +100,6 @@ export function EmailAgentPageClient() {
       as="main"
       width="reading"
       headerContentSpacing="compact"
-      // Subtract BOTH edges the scroll root spends, not just the top bar. The
-      // shell renders a top spacer of --app-top-content-offset AND pads the
-      // scroll root by --app-bottom-content-clearance; a floor that only
-      // subtracts the bar turns the rest into empty travel. No pb- either: the
-      // scroll root already owns the bottom bars.
-      // Canonical idiom: components/calendar/calendar-agent-page-layout.ts:48.
       className="min-h-[calc(100dvh-var(--app-top-content-offset,6rem)-var(--app-bottom-content-clearance,7rem))]"
       nativeTest={{
         routeId: ROUTES.EMAIL_AGENT,
@@ -81,7 +116,7 @@ export function EmailAgentPageClient() {
       </AppPageHeaderRegion>
       <AppPageContentRegion>
         <SurfaceStack compact>
-          {authLoading || gmail.loadingStatus ? (
+          {isInitialLoading ? (
             <SurfaceInset aria-busy="true" aria-label="Loading Mail connection" className="space-y-4 px-4 py-5 sm:px-5">
               <Skeleton className="h-4 w-28" />
               <Skeleton className="h-7 w-44" />
@@ -89,22 +124,52 @@ export function EmailAgentPageClient() {
               <Skeleton className="h-10 w-44" />
             </SurfaceInset>
           ) : connected ? (
-            <SurfaceInset className="space-y-4 px-4 py-5 sm:px-5">
-              <div className="flex items-start gap-3">
-                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" aria-hidden />
-                <div className="space-y-1">
-                  <h2 className="font-semibold text-foreground">Mail connected</h2>
-                  <p className="text-sm leading-6 text-muted-foreground">
-                    {explanation}
-                  </p>
+            <SurfaceInset className="space-y-4 px-4 py-5 transition-[opacity,transform] duration-150 ease-(--motion-curve-enter) sm:px-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex min-w-0 items-start gap-3">
+                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" aria-hidden />
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="font-semibold text-foreground">Mail connected</h2>
+                      {connectedEmail ? (
+                        <span className="truncate rounded-full bg-foreground/[0.05] px-2.5 py-0.5 text-xs font-medium text-muted-foreground dark:bg-white/[0.08]">
+                          {connectedEmail}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="text-sm leading-6 text-muted-foreground">
+                      {explanation}
+                    </p>
+                  </div>
                 </div>
+                {isLiveSyncing ? (
+                  <span
+                    role="status"
+                    data-testid="mail-agent-live-sync-pill"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent)]/10 px-2.5 py-1 text-xs font-medium text-[color:var(--app-accent)]"
+                  >
+                    <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
+                    <span>Syncing</span>
+                  </span>
+                ) : null}
               </div>
-              <AskOneButton onClick={openOneForDraft}>
-                Ask One about Mail
-              </AskOneButton>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <AskOneButton onClick={openOneForDraft}>
+                  Ask One about Mail
+                </AskOneButton>
+                <Button
+                  type="button"
+                  variant="none"
+                  effect="fade"
+                  onClick={() => router.push(ROUTES.GMAIL)}
+                  className="w-full sm:w-auto"
+                >
+                  Open Mail workspace
+                </Button>
+              </div>
             </SurfaceInset>
           ) : (
-            <SurfaceInset className="space-y-4 px-4 py-5 sm:px-5">
+            <SurfaceInset className="space-y-4 px-4 py-5 transition-[opacity,transform] duration-150 ease-(--motion-curve-enter) sm:px-5">
               <div className="flex items-start gap-3">
                 <Mail className="mt-0.5 h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="space-y-1">
@@ -124,7 +189,7 @@ export function EmailAgentPageClient() {
       </AppPageContentRegion>
     </AppPageShell>
   );
-  return <NativeEmailWorkspace owner={userId || null} loading={authLoading || gmail.loadingStatus} connected={connected}
+  return <NativeEmailWorkspace owner={userId || null} loading={isInitialLoading} connected={connected}
     introduction={introduction} explanation={explanation} askOne={openOneForDraft} openMail={() => router.push(ROUTES.GMAIL)} fallback={fallback} />;
 
 }

@@ -137,7 +137,7 @@ describe("describeOneVoiceLiveStatus", () => {
       status: "unavailable",
       label: "Unavailable",
       description:
-        "Voice is not supported on Azure hosting yet. Switch to Confidential Sandbox, Google Cloud, or Shared in Hosting to use voice.",
+        "Voice is not supported on Azure hosting yet. Switch to Confidential Sandbox or Google Cloud in Hosting to use voice.",
     });
   });
 });

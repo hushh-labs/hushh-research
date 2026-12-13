@@ -62,8 +62,10 @@ export function createComputerUseCanvas(
         try {
           if (closed || generation !== observed || !accepts(pending)) continue;
           const isPasswordSafePlaceholder = image.width === 1 && image.height === 1;
+          const isJpegScreencast = mimeType === "image/jpeg";
           if (
             !isPasswordSafePlaceholder &&
+            !isJpegScreencast &&
             (image.width !== pending.width || image.height !== pending.height)
           ) {
             continue;
@@ -78,6 +80,8 @@ export function createComputerUseCanvas(
             // triggers SAFE_PAUSED_PNG after a viewport resize.
             context.fillStyle = "rgba(15, 23, 42, 0.08)";
             context.fillRect(0, 0, canvas.width, canvas.height);
+          } else if (image.width !== canvas.width || image.height !== canvas.height) {
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
           } else {
             context.drawImage(image, 0, 0);
           }

@@ -979,6 +979,7 @@ def create_sandbox_edge_gateway_app(
                 upstream_url,
                 additional_headers=forward_headers,
                 open_timeout=max(2.0, min(15.0, manager.proxy_connect_timeout_s * 2.0)),
+                max_size=5 * 1024 * 1024,
             ) as upstream_ws:
                 await websocket.accept()
 
@@ -1003,6 +1004,11 @@ def create_sandbox_edge_gateway_app(
                                 await websocket.send_bytes(payload)
                             else:
                                 await websocket.send_text(str(payload))
+                        if upstream_path == "/api/one/puppy/relay":
+                            await websocket.close(
+                                code=upstream_ws.close_code or 1000,
+                                reason=upstream_ws.close_reason or "",
+                            )
                     except ConnectionClosed as closed:
                         rc = getattr(closed, "rcvd", None)
                         code = rc.code if rc and 1000 <= rc.code <= 4999 else 1000
@@ -1041,6 +1047,17 @@ def create_sandbox_edge_gateway_app(
 
     @gateway.websocket("/u/{hushh_id}/api/one/puppy/relay")
     async def puppy_relay_bridge(websocket: WebSocket, hushh_id: str) -> None:
+        from hushh_mcp.services.puppy_placement import puppy_sandbox_relay_enabled
+
+        # The pod authenticates the bearer. Reject unrelated traffic before claiming a lease.
+        auth = websocket.headers.get("authorization", "")
+        if (
+            not puppy_sandbox_relay_enabled(manager.deploy_env)
+            or websocket.scope.get("query_string")
+            or not re.fullmatch(r"Bearer pst1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", auth)
+        ):
+            await websocket.close(code=1008, reason="Puppy relay unavailable")
+            return
         await _bridge_pod_websocket(
             websocket, hushh_id, upstream_path="/api/one/puppy/relay", include_voice_headers=False
         )

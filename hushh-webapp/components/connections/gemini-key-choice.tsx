@@ -16,6 +16,13 @@ import { GeminiLogo } from "@/components/brand/gemini-logo";
 import { GeminiFreeTierNote } from "./gemini-free-tier-note";
 import { Badge } from "@/components/ui/badge";
 import { Input, INPUT_CLASSNAME } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { Button } from "@/lib/morphy-ux/button";
 import type { GeminiRuntimeTransport } from "@/lib/services/personal-knowledge-model-service";
@@ -164,11 +171,11 @@ export function GeminiKeyChoice({
           />
           <FormLabel className="block space-y-1">
             API endpoint
-            <select
-              data-ui-role="input-text"
+            <Select
+              preferMorphyPopover
               value={transport}
-              onChange={(event) => {
-                setTransport(event.target.value as GeminiRuntimeTransport);
+              onValueChange={(next) => {
+                setTransport(next as GeminiRuntimeTransport);
                 invalidateCredentialValidation();
               }}
               disabled={
@@ -176,40 +183,21 @@ export function GeminiKeyChoice({
                 isRemoving ||
                 credentialValidation.status === "checking"
               }
-              /* The SAME class the key field under it uses, so the two
-                   stacked controls finally agree on radius, height, inset,
-                   surface, border and focus ring — they were 24px/40px/12px
-                   against 14px/44px/14px.
-
-                   `appearance-none` is not cosmetic and is not optional. This
-                   is a native <select>, and WebKit — the engine inside the iOS
-                   app — draws `appearance: menulist` itself and OVERRIDES the
-                   author's border-radius and padding. Measured in WebKit: the
-                   select computes 5px against the input's 14px, and simply
-                   handing it the input's classes leaves it at 5px. Without this
-                   line the reported mismatch survives the fix on the only
-                   platform most of our users are on.
-
-                   `pr-9` then reserves the space the arrow used to get for
-                   free, now that we are drawing the control ourselves. */
-              className={cn(
-                INPUT_CLASSNAME,
-                "appearance-none bg-no-repeat pr-9",
-              )}
-              style={{
-                // The disclosure arrow, drawn by us because appearance-none
-                // removes the UA's. Inline because it is a data: URI keyed to
-                // the label colour token, not a reusable utility.
-                backgroundImage:
-                  "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8' fill='none'><path d='M1 1.5L6 6.5L11 1.5' stroke='%236e6e73' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/></svg>\")",
-                backgroundPosition: "right 14px center",
-              }}
             >
-              <option value="developer_api">Google AI Studio</option>
-              <option value="vertex_api_key">
-                Google Cloud Vertex API key
-              </option>
-            </select>
+              <SelectTrigger
+                data-ui-role="input-text"
+                aria-label="API endpoint"
+                className={cn(INPUT_CLASSNAME, "w-full justify-between")}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start" position="popper">
+                <SelectItem value="developer_api">Google AI Studio</SelectItem>
+                <SelectItem value="vertex_api_key">
+                  Google Cloud Vertex API key
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </FormLabel>
           <GeminiFreeTierNote transport={transport} />
           {transport === "vertex_api_key" ? (

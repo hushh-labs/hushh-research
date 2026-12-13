@@ -1135,9 +1135,14 @@ async def calendar_calendars(
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
         tool_context.state[STATE_CALENDAR_OFFER] = None
         before = await _read_binding(service, user_id)
-        result = await service.list_calendars(
-            user_id=user_id, max_results=_bounded_limit(limit), page_token=page_token
-        )
+        list_kwargs: dict[str, Any] = {
+            "user_id": user_id,
+            "max_results": _bounded_limit(limit),
+            "page_token": page_token,
+        }
+        if getattr(service, "supports_primary_fallback", False):
+            list_kwargs["fallback_to_primary"] = True
+        result = await service.list_calendars(**list_kwargs)
         await _check_stable_binding(service, user_id, before)
         _remember_offer(
             tool_context,
@@ -1420,6 +1425,9 @@ async def calendar_free_slots(
         from hushh_mcp.services.google_connection_service import CALENDAR_LIST_READ_SCOPE
 
         before = await _read_binding(service, user_id)
+        effective_tz = normalize_time_zone(
+            time_zone if time_zone is not None else _timezone(tool_context)
+        )
         start = _calendar_iso(start_at, tool_context, time_zone)
         end = _calendar_iso(end_at, tool_context, time_zone)
         include_calendars = not owner_cloud_agent() or await service.connections.has_service_scope(
@@ -1434,8 +1442,20 @@ async def calendar_free_slots(
             include_subscribed_calendars=include_calendars,
             **({"expected_binding": before} if before else {}),
         )
+        raw_openings = list(result.get("openings") or [])
+        checked_calendars = list(result.get("calendar_ids") or ["primary"])
+        blocking_events = await _blocking_events_for_openings(
+            service=service,
+            user_id=user_id,
+            query_start=start,
+            query_end=end,
+            openings=raw_openings,
+            calendar_ids=checked_calendars,
+            time_zone=effective_tz,
+            expected_binding=before,
+        )
         await _check_stable_binding(service, user_id, before)
-        if before and result.get("openings"):
+        if before and raw_openings:
             try:
                 offer = CalendarOpeningOffer.model_validate(
                     {
@@ -1446,16 +1466,14 @@ async def calendar_free_slots(
                         "created_at_ms": int(time.time() * 1000),
                         "window": {
                             "calendar_id": "primary",
-                            "calendar_ids": result.get("calendar_ids", ["primary"]),
+                            "calendar_ids": checked_calendars,
                             "coverage_policy": result.get("coverage_policy", "legacy_primary"),
                             "query_start": start,
                             "query_end": end,
                             "duration_minutes": duration_minutes,
-                            "time_zone": normalize_time_zone(
-                                time_zone if time_zone is not None else _timezone(tool_context)
-                            ),
+                            "time_zone": effective_tz,
                         },
-                        "slots": result["openings"],
+                        "slots": raw_openings,
                     }
                 )
             except (ValidationError, TypeError, ValueError) as exc:
@@ -1464,19 +1482,53 @@ async def calendar_free_slots(
                 ) from exc
             tool_context.state[STATE_OPENING_OFFER] = offer.model_dump(mode="json")
             result["openings"] = [
-                {**item, "opening_ordinal": ordinal}
-                for ordinal, item in enumerate(result["openings"], 1)
+                {
+                    **item,
+                    "opening_ordinal": ordinal,
+                    **_format_slot_local(
+                        item, time_zone=effective_tz, duration_minutes=duration_minutes
+                    ),
+                }
+                for ordinal, item in enumerate(raw_openings, 1)
             ]
-        return {
+        elif raw_openings:
+            result["openings"] = [
+                {
+                    **item,
+                    **_format_slot_local(
+                        item, time_zone=effective_tz, duration_minutes=duration_minutes
+                    ),
+                }
+                for item in raw_openings
+            ]
+        rollover = _opening_rollover_context(
+            query_start=start,
+            openings=result.get("openings") or [],
+            time_zone=effective_tz,
+            duration_minutes=duration_minutes,
+            blocking_events=blocking_events,
+        )
+        conflicts_summary = _blocking_conflicts_summary(blocking_events)
+        response: dict[str, Any] = {
             "status": "ok",
             **result,
             "calendar_id": "primary",
-            "calendar_ids": result.get("calendar_ids", ["primary"]),
+            "calendar_ids": checked_calendars,
             "availability_scope": "included_calendars" if include_calendars else "primary_calendar",
-            "time_zone": normalize_time_zone(
-                time_zone if time_zone is not None else _timezone(tool_context)
-            ),
+            "time_zone": effective_tz,
+            "duration_label": _format_duration_label(duration_minutes),
+            **rollover,
         }
+        if blocking_events:
+            response["blocking_events"] = blocking_events
+            if conflicts_summary:
+                response["conflicts_summary"] = conflicts_summary
+        if not include_calendars:
+            response["calendar_list_note"] = (
+                "Checked your primary calendar because secondary calendar list access is not "
+                "granted on this connection."
+            )
+        return response
 
     tool_context.state[STATE_OPENING_OFFER] = None
     return await _run_calendar_read(
@@ -2234,28 +2286,35 @@ async def _propose(
     if conflicts:
         confirm_label = f"{verb} anyway"
     elif action == "create":
-        confirm_label = "Schedule meeting"
+        confirm_label = "Add to Calendar"
+    elif action == "reschedule":
+        confirm_label = "Confirm reschedule"
+    elif action == "cancel":
+        confirm_label = "Confirm cancellation"
     else:
         confirm_label = verb
     reply_preview = (plan.get("linked_gmail_reply") or {}).get("draft")
     if isinstance(reply_preview, dict):
         confirm_label = (
-            "Schedule and send reply" if not conflicts else "Schedule anyway and send reply"
+            "Add to Calendar and send reply" if not conflicts else "Schedule anyway and send reply"
         )
     # Presentation belongs to the active chat session, not to the provider's
     # event payload.  A proposal can legitimately contain UTC instants while
     # the person is using One in another local timezone.
+    owner_zone = _timezone(tool_context)
+    plan_zone = str(plan.get("time_zone") or "").strip()
     display_zone = (
-        plan.get("time_zone", _timezone(tool_context))
+        plan_zone or owner_zone
         if plan.get("all_day")
         or plan.get("opening_selection")
         or plan.get("shared_opening_selection")
         or clarification_time_zone is not None
-        or (action == "create" and source_binding is not None)
-        else _timezone(tool_context)
+        or (action == "create" and source_binding is not None and bool(plan_zone))
+        else owner_zone
     )
     if plan.get("all_day") and plan.get("calendar_time_zone"):
         display_zone = plan["calendar_time_zone"]
+    display_zone = normalize_time_zone(display_zone)
     summary = _proposal_summary(
         action=action,
         plan=plan,
@@ -2263,6 +2322,18 @@ async def _propose(
         display_time_zone=display_zone,
     )
     event_fields = _directive_event_fields(action=action, plan=plan)
+    local_display = _local_proposal_display(
+        action=action,
+        plan=plan,
+        event_fields=event_fields,
+        display_time_zone=display_zone,
+    )
+    conflict_details = [
+        _conflict_detail(item, time_zone=display_zone)
+        for item in conflicts
+        if isinstance(item, dict)
+    ]
+    conflict_summary = f"Overlaps {', '.join(conflict_details)}." if conflict_details else None
     # New events always request a unique Google Meet conference after the
     # owner confirms. A link does not exist yet, so the directive deliberately
     # communicates the reviewed outcome rather than inventing one.
@@ -2291,6 +2362,37 @@ async def _propose(
             "startAt": event_fields["startAt"],
             "endAt": event_fields["endAt"],
             "timeZone": display_zone,
+            **({"dateLabel": local_display["date"]} if local_display.get("date") else {}),
+            **(
+                {"timeWindow": local_display["time_window"]}
+                if local_display.get("time_window")
+                else {}
+            ),
+            **(
+                {"durationLabel": local_display["duration"]}
+                if local_display.get("duration")
+                else {}
+            ),
+            **(
+                {"durationMinutes": local_display["duration_minutes"]}
+                if isinstance(local_display.get("duration_minutes"), int)
+                else {}
+            ),
+            **(
+                {"timeZoneLabel": local_display["time_zone_label"]}
+                if local_display.get("time_zone_label")
+                else {}
+            ),
+            **(
+                {"localStartAt": local_display["local_start_at"]}
+                if local_display.get("local_start_at")
+                else {}
+            ),
+            **(
+                {"localEndAt": local_display["local_end_at"]}
+                if local_display.get("local_end_at")
+                else {}
+            ),
             "attendees": event_fields["attendees"],
             "location": event_fields["location"],
             "description": event_fields["description"],
@@ -2387,36 +2489,63 @@ async def _propose(
             "linked_review": True,
             "message": "The meeting and threaded Gmail reply are ready for the owner's review.",
         }
+    public_plan = {
+        key: value
+        for key, value in plan.items()
+        if key
+        not in {
+            "attendee_grant_binding",
+            "mail_attendee_grant",
+            "connection_binding",
+            "linked_gmail_reply",
+            "shared_opening_selection",
+            "board_accounts",
+            "chat_conversation_id",
+        }
+    }
+    for display_key in (
+        "date",
+        "time_window",
+        "duration",
+        "duration_minutes",
+        "local_start_at",
+        "local_end_at",
+        "time_zone_label",
+    ):
+        if local_display.get(display_key) is not None:
+            public_plan[display_key] = local_display[display_key]
+    if conflict_summary:
+        public_plan["conflict_summary"] = conflict_summary
+    if google_meet:
+        public_plan["add_meet"] = True
+    if conflicts:
+        confirmation_message = (
+            "Your requested time overlaps an existing Calendar event. The app is showing "
+            f'the exact conflict and will only proceed after you tap "{confirm_label}".'
+        )
+    elif action == "create":
+        confirmation_message = (
+            "The app is showing the meeting details for owner confirmation. "
+            'Tap "Add to Calendar" to confirm.'
+            + (" A Google Meet link will be added after scheduling." if google_meet else "")
+        )
+    elif action == "reschedule":
+        confirmation_message = (
+            "The app is showing the updated event details for owner confirmation. "
+            'Tap "Confirm reschedule" to apply the change.'
+        )
+    else:
+        confirmation_message = (
+            "The app is showing the cancellation details for owner confirmation. "
+            'Tap "Confirm cancellation" to remove the event.'
+        )
     return {
         "status": "confirmation_required",
         "proposal_id": proposal_id,
-        "plan": {
-            key: value
-            for key, value in plan.items()
-            if key
-            not in {
-                "attendee_grant_binding",
-                "mail_attendee_grant",
-                "connection_binding",
-                "linked_gmail_reply",
-                "shared_opening_selection",
-                "board_accounts",
-                "chat_conversation_id",
-            }
-        },
+        "plan": public_plan,
         "conflicts": conflicts,
         "directive": directive,
-        "message": (
-            "Your requested time overlaps an existing Calendar event. The app is showing "
-            "the exact conflict and will only schedule after you explicitly choose to proceed."
-            if conflicts
-            else (
-                "The app is showing the meeting details for owner confirmation. "
-                "A Google Meet link will be added after scheduling."
-                if google_meet
-                else "The app is showing the exact calendar change for owner confirmation."
-            )
-        ),
+        "message": confirmation_message,
     }
 
 
@@ -2614,6 +2743,252 @@ def _display_time(value: object, time_zone: object) -> str:
         return f"{local:%a, %b} {local.day} at {local.hour % 12 or 12}:{local:%M %p %Z}"
     except (ValueError, ZoneInfoNotFoundError):
         return text
+
+
+def _format_duration_label(minutes: int) -> str:
+    mins = max(1, int(minutes))
+    hours, rem = divmod(mins, 60)
+    if hours == 0:
+        return f"{rem} min"
+    if rem == 0:
+        return f"{hours} hr"
+    return f"{hours} hr {rem} min"
+
+
+def _fmt_clock_12h(local_dt: datetime) -> str:
+    return f"{local_dt.hour % 12 or 12}:{local_dt:%M %p}"
+
+
+def _parse_local_dt(raw: object, zone_name: str) -> datetime | None:
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            return None
+        return parsed.astimezone(ZoneInfo(zone_name))
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+
+
+def _local_proposal_display(
+    *,
+    action: str,
+    plan: dict[str, Any],
+    event_fields: dict[str, Any],
+    display_time_zone: str,
+) -> dict[str, Any]:
+    """Build owner-local date, time window, timezone label, and human duration for proposal cards."""
+    del action
+    zone = normalize_time_zone(display_time_zone)
+    if plan.get("all_day"):
+        start_date = plan.get("start_date") or event_fields.get("startAt")
+        end_date = plan.get("end_date") or event_fields.get("endAt")
+        date_text = (
+            _display_all_day(start_date, end_date).removesuffix(" (all day)")
+            if start_date
+            else "All day"
+        )
+        return {
+            "date": date_text,
+            "time_window": "All day",
+            "duration": "All day",
+            "duration_minutes": None,
+            "local_start_at": None,
+            "local_end_at": None,
+            "time_zone_label": zone,
+        }
+    start_local = _parse_local_dt(event_fields.get("startAt") or plan.get("start_at"), zone)
+    end_local = _parse_local_dt(event_fields.get("endAt") or plan.get("end_at"), zone)
+    if start_local is None:
+        return {}
+    tz_label = (start_local.tzname() or zone).strip()
+    date_label = f"{start_local:%a, %b} {start_local.day}"
+    out: dict[str, Any] = {
+        "date": date_label,
+        "local_start_at": start_local.isoformat(),
+        "time_zone_label": tz_label,
+    }
+    if end_local is not None:
+        out["local_end_at"] = end_local.isoformat()
+        if end_local.date() == start_local.date():
+            out["time_window"] = (
+                f"{_fmt_clock_12h(start_local)} - {_fmt_clock_12h(end_local)} {tz_label}"
+            )
+        else:
+            out["time_window"] = (
+                f"{_fmt_clock_12h(start_local)} - {end_local:%a, %b} {end_local.day}, "
+                f"{_fmt_clock_12h(end_local)} {tz_label}"
+            )
+        diff_minutes = int(round((end_local - start_local).total_seconds() / 60))
+        if diff_minutes > 0:
+            out["duration_minutes"] = diff_minutes
+            out["duration"] = _format_duration_label(diff_minutes)
+    else:
+        out["time_window"] = f"{_fmt_clock_12h(start_local)} {tz_label}"
+    return out
+
+
+def _format_slot_local(
+    slot: dict[str, Any], *, time_zone: str, duration_minutes: int
+) -> dict[str, Any]:
+    zone = normalize_time_zone(time_zone)
+    start_local = _parse_local_dt(slot.get("start_at"), zone)
+    end_local = _parse_local_dt(slot.get("end_at"), zone)
+    if start_local is None:
+        return {}
+    tz_label = (start_local.tzname() or zone).strip()
+    date_label = f"{start_local:%a, %b} {start_local.day}"
+    if end_local is not None and end_local.date() == start_local.date():
+        window = f"{_fmt_clock_12h(start_local)} - {_fmt_clock_12h(end_local)} {tz_label}"
+    elif end_local is not None:
+        window = (
+            f"{_fmt_clock_12h(start_local)} - {end_local:%a, %b} {end_local.day}, "
+            f"{_fmt_clock_12h(end_local)} {tz_label}"
+        )
+    else:
+        window = f"{_fmt_clock_12h(start_local)} {tz_label}"
+    return {
+        "local_date": date_label,
+        "local_window": window,
+        "local_start_at": start_local.isoformat(),
+        **({"local_end_at": end_local.isoformat()} if end_local is not None else {}),
+        "time_zone_label": tz_label,
+        "duration_label": _format_duration_label(duration_minutes),
+    }
+
+
+async def _blocking_events_for_openings(
+    *,
+    service: Any,
+    user_id: str,
+    query_start: str,
+    query_end: str,
+    openings: list[dict[str, Any]],
+    calendar_ids: list[str],
+    time_zone: str,
+    expected_binding: tuple[str, ...] | None,
+) -> list[dict[str, Any]]:
+    """Name overlapping events when the requested start was blocked or no opening fit."""
+    list_events = getattr(service, "list_events", None)
+    if not callable(list_events):
+        return []
+    q_start = _parse_local_dt(query_start, time_zone)
+    q_end = _parse_local_dt(query_end, time_zone)
+    if q_start is None or q_end is None or (q_end - q_start) > timedelta(days=7):
+        return []
+    inspect_end = query_end
+    if openings:
+        first_start = _parse_local_dt(openings[0].get("start_at"), time_zone)
+        if first_start is None or first_start <= q_start:
+            # Earliest requested time is already open; no extra event list read needed.
+            return []
+        inspect_end = str(openings[0].get("start_at") or query_end)
+    blocking: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+    for cal_id in (calendar_ids or ["primary"])[:4]:
+        try:
+            page = await list_events(
+                user_id=user_id,
+                start_at=query_start,
+                end_at=inspect_end,
+                max_results=25,
+                calendar_id=cal_id,
+                **({"expected_binding": expected_binding} if expected_binding else {}),
+            )
+        except Exception:  # noqa: BLE001 - best-effort conflict naming must never break slot search
+            continue
+        events = page.get("events") if isinstance(page, dict) else None
+        if not isinstance(events, list):
+            continue
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            if str(ev.get("status") or "").lower() == "cancelled":
+                continue
+            if str(ev.get("transparency") or "").lower() == "transparent":
+                continue
+            title = str(ev.get("title") or ev.get("summary") or "Untitled event").strip()
+            ev_start_raw = _flat_iso(ev.get("start")) or ev.get("start_at")
+            ev_end_raw = _flat_iso(ev.get("end")) or ev.get("end_at")
+            ev_start = _parse_local_dt(ev_start_raw, time_zone)
+            ev_end = _parse_local_dt(ev_end_raw, time_zone)
+            dedupe_key = (title.casefold(), str(ev_start_raw or ""), str(ev_end_raw or ""))
+            if dedupe_key in seen_keys:
+                continue
+            seen_keys.add(dedupe_key)
+            if ev_start is not None:
+                tz_label = (ev_start.tzname() or time_zone).strip()
+                ev_date = f"{ev_start:%a, %b} {ev_start.day}"
+                ev_window = (
+                    f"{_fmt_clock_12h(ev_start)} - {_fmt_clock_12h(ev_end)} {tz_label}"
+                    if ev_end is not None and ev_end.date() == ev_start.date()
+                    else f"{_fmt_clock_12h(ev_start)} {tz_label}"
+                )
+                summary_text = f'"{title}" ({ev_date}, {ev_window})'
+            else:
+                ev_date = str(ev_start_raw or "")
+                ev_window = "All day"
+                summary_text = f'"{title}" ({ev_date} All day)' if ev_date else f'"{title}"'
+            blocking.append(
+                {
+                    "title": title,
+                    "calendar_id": cal_id,
+                    "local_date": ev_date,
+                    "local_window": ev_window,
+                    "summary": summary_text,
+                }
+            )
+            if len(blocking) >= 10:
+                return blocking
+    return blocking
+
+
+def _blocking_conflicts_summary(blocking_events: list[dict[str, Any]]) -> str | None:
+    if not blocking_events:
+        return None
+    parts = [str(item.get("summary") or "").strip() for item in blocking_events[:5]]
+    clean = [p for p in parts if p]
+    if not clean:
+        return None
+    suffix = f" (and {len(blocking_events) - 5} more)" if len(blocking_events) > 5 else ""
+    return f"Busy during {', '.join(clean)}{suffix}."
+
+
+def _opening_rollover_context(
+    *,
+    query_start: str,
+    openings: list[dict[str, Any]],
+    time_zone: str,
+    duration_minutes: int,
+    blocking_events: list[dict[str, Any]],
+) -> dict[str, Any]:
+    zone = normalize_time_zone(time_zone)
+    dur_label = _format_duration_label(duration_minutes)
+    q_start = _parse_local_dt(query_start, zone)
+    if not openings:
+        conflict_text = _blocking_conflicts_summary(blocking_events)
+        base = f"No {dur_label} opening is available in the requested window ({zone})."
+        if conflict_text:
+            base = f"{base} {conflict_text}"
+        return {
+            "rolls_to_next_day": False,
+            "no_slots_note": f"{base} Try checking the next day or a wider time window.",
+        }
+    first_start = _parse_local_dt(openings[0].get("start_at"), zone)
+    if q_start is not None and first_start is not None and first_start.date() > q_start.date():
+        tz_label = (first_start.tzname() or zone).strip()
+        note = (
+            f"No {dur_label} opening fit on {q_start:%a, %b} {q_start.day} ({tz_label}); "
+            f"the earliest available slot rolls to {first_start:%a, %b} {first_start.day} "
+            f"at {_fmt_clock_12h(first_start)} {tz_label}."
+        )
+        return {
+            "rolls_to_next_day": True,
+            "next_day_note": note,
+        }
+    return {"rolls_to_next_day": False}
 
 
 async def calendar_invitations(

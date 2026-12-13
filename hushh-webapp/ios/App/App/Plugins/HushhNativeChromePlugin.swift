@@ -388,6 +388,7 @@ final class HushhNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "cancelContentPane", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getContentPaneRetirementState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setCanvasAppearance", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getSystemAppearance", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepare", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepareBackReplacement", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "prepareHistoryReplacement", returnType: CAPPluginReturnPromise),
@@ -411,6 +412,10 @@ final class HushhNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
     private var document: String?
     private var retiredDocuments = Set<String>()
     private var observers = [NSObjectProtocol]()
+    private var lastPublishedSystemAppearance: String?
+    private var viewControllerTraitRegistration: UITraitChangeRegistration?
+    private var windowSceneTraitRegistration: UITraitChangeRegistration?
+    private weak var observedWindowScene: UIWindowScene?
     private(set) var keyboardVisible = false
     private var keyboardHidePending = false
     private var interactionGeneration = 0
@@ -524,6 +529,32 @@ final class HushhNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
                           Self.focusedElement(element, belongsTo: host) else { return }
                     self?.completeFocus(controlId)
                 })
+            self.lastPublishedSystemAppearance = self.currentSystemAppearance()
+            self.attachSystemAppearanceObserversIfNeeded()
+            self.observers.append(NotificationCenter.default.addObserver(
+                forName: NativePresentationContainer.systemAppearanceDidChange,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                guard let self else { return }
+                if let container = note.object as? NativePresentationContainer,
+                   let compositor = self.compositor,
+                   container !== compositor {
+                    return
+                }
+                self.attachSystemAppearanceObserversIfNeeded()
+                self.publishSystemAppearanceIfChanged()
+            })
+            for name in [UIApplication.didBecomeActiveNotification, UIScene.willEnterForegroundNotification] {
+                self.observers.append(NotificationCenter.default.addObserver(
+                    forName: name,
+                    object: nil,
+                    queue: .main
+                ) { [weak self] _ in
+                    self?.attachSystemAppearanceObserversIfNeeded()
+                    self?.publishSystemAppearanceIfChanged()
+                })
+            }
         }
     }
 
@@ -719,7 +750,7 @@ final class HushhNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
             }
             if !contentBacked, self?.compositor != nil, self?.chatControlsAdmitted == true { families.append("history-close") }
             call.resolve(["contractVersion": HushhNativeControlAppearance.contractVersion,
-                          "families": families, "canvasAppearance": true, "independentControls": true,
+                          "families": families, "canvasAppearance": true, "systemAppearance": true, "independentControls": true,
                           "inPlaceUpdates": true,
                           "panelPresentation": self?.compositor != nil && !contentBacked,
                           "contentBackedPresentation": contentBacked,
@@ -1010,7 +1041,9 @@ final class HushhNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// App-authored canvas only, including pages without admitted navigation.
-    /// Never restyle the window, alter WebView opacity or uncover privacy/maps.
+    /// Never force Light/Dark on the window, alter WebView opacity, or uncover
+    /// privacy/maps. Passing "system" clears explicit overrides back to
+    /// `.unspecified` so WKWebView inherits the live iOS OS traitCollection.
     @objc func setCanvasAppearance(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [weak self] in
             guard let self, let document = call.getString("documentId"),
@@ -1024,23 +1057,50 @@ final class HushhNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
             }
             let shield = HushhSessionPrivacyShield.shared
             guard self.isCommittedMainFrameDocument(document) else { call.reject("NATIVE_CANVAS_DOCUMENT_STALE"); return }
+            let rawAppearance = call.getString("appearance")
             let appearance: UIUserInterfaceStyle?
             if self.compositor?.contentBackedPresentation == true {
-                guard let value = call.getString("appearance"), ["light", "dark"].contains(value) else {
+                guard let value = rawAppearance, ["light", "dark", "system"].contains(value) else {
                     call.reject("NATIVE_CANVAS_INVALID_STATE"); return
                 }
-                appearance = value == "dark" ? .dark : .light
-            } else { appearance = nil }
+                switch value {
+                case "dark": appearance = .dark
+                case "light": appearance = .light
+                default: appearance = .unspecified
+                }
+            } else if let value = rawAppearance {
+                guard ["light", "dark", "system"].contains(value) else {
+                    call.reject("NATIVE_CANVAS_INVALID_STATE"); return
+                }
+                appearance = value == "system" ? .unspecified : nil
+            } else {
+                appearance = nil
+            }
             shield.observeDocument(document)
             guard shield.acceptsDocument(document), !self.retiredDocuments.contains(document),
                   self.canvasState.prepare(.init(document: document, ownerEpoch: "app-canvas", revision: revision)) else {
                 call.reject("NATIVE_CANVAS_STALE_STATE"); return
             }
             guard self.acceptDocument(document) else { call.reject("NATIVE_CANVAS_DOCUMENT_STALE"); return }
+            self.attachSystemAppearanceObserversIfNeeded()
             // Capacitor's bridge root can be the WebView itself. In that case
             // respect the same transparency guard as its backing canvas.
             if let compositor = self.compositor { compositor.setCanvas(color, appearance: appearance) }
             else if host !== webView { host.backgroundColor = color }
+            if rawAppearance == "system" {
+                if host.overrideUserInterfaceStyle != .unspecified {
+                    host.overrideUserInterfaceStyle = .unspecified
+                }
+                if let vc = self.bridge?.viewController, vc.overrideUserInterfaceStyle != .unspecified {
+                    vc.overrideUserInterfaceStyle = .unspecified
+                }
+                if let window = host.window, window.overrideUserInterfaceStyle != .unspecified {
+                    window.overrideUserInterfaceStyle = .unspecified
+                }
+                if webView.overrideUserInterfaceStyle != .unspecified {
+                    webView.overrideUserInterfaceStyle = .unspecified
+                }
+            }
             // Google Maps may own a transparent WebView. Preserve that mode;
             // the opaque page's backing and overscroll canvas follow CSS.
             if webView.isOpaque {
@@ -1050,6 +1110,56 @@ final class HushhNativeChromePlugin: CAPPlugin, CAPBridgedPlugin {
             }
             call.resolve(["documentId": document, "revision": revision])
         }
+    }
+
+    @objc func getSystemAppearance(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            self?.attachSystemAppearanceObserversIfNeeded()
+            let resolved = self?.currentSystemAppearance()
+                ?? MainActor.assumeIsolated { NativePresentationContainer.resolvedSystemAppearance() }
+            self?.lastPublishedSystemAppearance = resolved
+            call.resolve(["appearance": resolved])
+        }
+    }
+
+    private func currentSystemAppearance() -> String {
+        MainActor.assumeIsolated {
+            NativePresentationContainer.resolvedSystemAppearance(window: bridge?.viewController?.view.window)
+        }
+    }
+
+    private func attachSystemAppearanceObserversIfNeeded() {
+        guard #available(iOS 17.0, *) else { return }
+        MainActor.assumeIsolated {
+            if viewControllerTraitRegistration == nil, let vc = bridge?.viewController {
+                viewControllerTraitRegistration = vc.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIViewController, _) in
+                    self?.publishSystemAppearanceIfChanged()
+                }
+            }
+            let scene = bridge?.viewController?.view.window?.windowScene
+                ?? UIApplication.shared.connectedScenes
+                    .compactMap { $0 as? UIWindowScene }
+                    .first(where: { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive })
+            if observedWindowScene !== scene {
+                if let registration = windowSceneTraitRegistration {
+                    observedWindowScene?.unregisterForTraitChanges(registration)
+                    windowSceneTraitRegistration = nil
+                }
+                observedWindowScene = scene
+                if let scene {
+                    windowSceneTraitRegistration = scene.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIWindowScene, _) in
+                        self?.publishSystemAppearanceIfChanged()
+                    }
+                }
+            }
+        }
+    }
+
+    private func publishSystemAppearanceIfChanged() {
+        let resolved = currentSystemAppearance()
+        guard resolved != lastPublishedSystemAppearance else { return }
+        lastPublishedSystemAppearance = resolved
+        notifyListeners("systemAppearanceChange", data: ["appearance": resolved])
     }
 
     /// Preferences use the same renderer for preparation and in-place updates.

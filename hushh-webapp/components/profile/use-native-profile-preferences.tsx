@@ -48,7 +48,7 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
     try { await operation; }
     finally { pendingHaptics.current = false; if (mounted.current) setSavingHaptics(false); }
   };
-  const page: NativeProfilePage = { id: "preferences", title: "Appearance & preferences", sections: [
+  const page: NativeProfilePage = { id: "preferences", title: "Preferences", sections: [
     { id: "preferences-appearance", rows: [
       { id: "preferences-theme", label: "Appearance", enabled: activeTheme !== null, artworkId: "appearance", options: [
         { id: "theme-light", label: "Light", symbol: "sun.max", selected: activeTheme === "light" },
@@ -95,6 +95,20 @@ export function useNativeProfilePreferences({ enabled, retainDraft, onGemini, on
     ["preferences-notifications", async () => {
       if (!enabled || isRetryingPushRegistration) return;
       if (!openDeviceSettings) {
+        try {
+          const { FirebaseMessaging } = await import("@capacitor-firebase/messaging");
+          const current = await FirebaseMessaging.checkPermissions();
+          if (current.receive === "denied") {
+            await NotificationSettingsService.open();
+            return;
+          }
+          if (current.receive !== "granted") {
+            const requested = await FirebaseMessaging.requestPermissions();
+            if (requested.receive !== "granted") return;
+          }
+        } catch {
+          /* Fall through to provider registration if direct bridge is unavailable. */
+        }
         retryPushRegistration();
         return;
       }

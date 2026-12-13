@@ -19,7 +19,7 @@ import {
 } from "@/lib/kai/plaid-vault/vault-sync";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
-import { ConnectedSystemsAgentIcon, LocationAgentIcon } from "@/components/icons";
+import { ConnectedSystemsAgentIcon, ExternalLink, LocationAgentIcon } from "@/components/icons";
 import { Switch } from "@/components/ui/switch";
 import { LocationBus, type LocationBusState } from "@/lib/one-location/location-bus";
 import type { TurnLocationPermissionExperience } from "@/lib/agent/agui-structured-experiences";
@@ -152,7 +152,12 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
                             </span>
                           ) : null}
                         </div>
-                        <p className="truncate text-sm font-medium text-foreground">{source.subject}</p>
+                        <p className="whitespace-normal break-words text-sm font-medium leading-[1.35] text-foreground [overflow-wrap:anywhere]">{source.subject}</p>
+                        {source.snippet ? (
+                          <p className="mt-0.5 line-clamp-2 whitespace-normal break-words text-xs leading-[1.4] text-muted-foreground [overflow-wrap:anywhere]">
+                            {source.snippet}
+                          </p>
+                        ) : null}
                         {source.attachments.length > 0 ? (
                           <p className="truncate text-xs text-muted-foreground">
                             {source.attachments.length} {source.attachments.length === 1 ? "attachment" : "attachments"}: {source.attachments.join(", ")}
@@ -163,26 +168,42 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
                         <span className="shrink-0 text-xs text-muted-foreground">{when}</span>
                       ) : null}
                     </div>
-                    {onMailQuickAction ? (
+                    {onMailQuickAction || source.gmailUrl ? (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        <Button
-                          type="button"
-                          variant="muted"
-                          size="compact"
-                          data-testid={`mail-source-read-${source.ordinal}`}
-                          onClick={() => onMailQuickAction(`Read email #${source.ordinal} in full.`)}
-                        >
-                          Read thread
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="muted"
-                          size="compact"
-                          data-testid={`mail-source-reply-${source.ordinal}`}
-                          onClick={() => onMailQuickAction(`Draft a reply to email #${source.ordinal}.`)}
-                        >
-                          Reply
-                        </Button>
+                        {onMailQuickAction ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="muted"
+                              size="compact"
+                              data-testid={`mail-source-read-${source.ordinal}`}
+                              onClick={() => onMailQuickAction(`Read email #${source.ordinal} in full.`)}
+                            >
+                              Read thread
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="muted"
+                              size="compact"
+                              data-testid={`mail-source-reply-${source.ordinal}`}
+                              onClick={() => onMailQuickAction(`Draft a reply to email #${source.ordinal}.`)}
+                            >
+                              Reply
+                            </Button>
+                          </>
+                        ) : null}
+                        {source.gmailUrl ? (
+                          <a
+                            href={source.gmailUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-testid={`mail-source-open-${source.ordinal}`}
+                            className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-[color:var(--app-accent-deep)] transition-colors hover:bg-foreground/[0.05] dark:text-[color:var(--app-accent-bright)]"
+                          >
+                            Open mail
+                            <ExternalLink aria-hidden="true" className="size-3" />
+                          </a>
+                        ) : null}
                       </div>
                     ) : null}
                   </li>

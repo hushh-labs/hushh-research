@@ -486,6 +486,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/files/chat-staging/complete",
         "/api/one/pod/files/chat-staging/content",
         "/api/one/pod/files/chat-staging/promote",
+        "/api/one/pod/files/chat-staging/unpromote",
         "/api/one/pod/files/wiki/overview",
         "/api/one/pod/files/wiki/page",
         "/api/one/pod/files/wiki/opt-in",
@@ -510,6 +511,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/turn/stream",
         "/api/one/pod/turn/cancel",
         "/api/one/pod/puppy/models",
+        "/api/one/pod/puppy/probe",
         # NOT /api/one/pod/live: the Live websocket is walled on purpose, and
         # test_a_walled_websocket_is_closed_before_accept pins the 1008 close.
         "/api/one/puppy/relay",

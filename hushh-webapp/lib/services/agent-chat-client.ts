@@ -82,7 +82,8 @@ import {
 } from "@/lib/agent/agui-structured-experiences";
 import { ownerStyleRequestField, type OwnerStyleSettings } from "@/lib/agent/owner-style-settings";
 import type { FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
-import { readGoalPlanProposal, type GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
+import type { PodScheduleReview } from "@/lib/agent/pod-schedule-proposal";
+import { readGoalChatProposal, type GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
 import { ownerAiRunErrorMessage } from "@/lib/agent/owner-ai-turn-errors";
 import {
   WIKI_TOOL_DECLARATIONS,
@@ -243,6 +244,7 @@ export type AdkToolTrace = {
   status: AdkToolTraceStatus;
   item_count?: number;
   window?: AdkToolTraceWindow;
+  error_code?: string;
 };
 
 export type AgentChatToolEvent = {
@@ -287,8 +289,9 @@ export type AgentSource = {
 export type AgentChatStreamHandlers = {
   /** Complete projection of one live native turn. Keep surface payloads out of history. */
   onNativeOutput?: (output: import("@/lib/a2ui/native-adk-visual-stream").NativeAdkTurnOutput) => void;
-  onGoalPlanProposal?: (proposal: GoalPlanProposal) => void;
+  onGoalPlanProposal?: (proposal: GoalChatProposal) => void;
   onFileScheduleProposal?: (proposal: FileScheduleProposal) => void;
+  onPodScheduleProposal?: (proposal: PodScheduleReview) => void;
   /** Invocation metadata triggers owner-pod rediscovery, never private browser content. */
   onBrowserTaskCreated?: (taskId?: string) => void;
   /** Receipt detail/answer is current-turn only, excluded from replay and PKM. */
@@ -502,6 +505,96 @@ function parkedDirectiveDedupeKey(actionId: string, slots: Record<string, unknow
   return `${actionId}:${stableSerializeDirectiveValue(slots)}`;
 }
 
+const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
+  "pkm.add": "Add to Memory",
+  "preferences.set_theme": "Switch theme",
+  "preferences.set_accent_color": "Switch accent color",
+  "preferences.set_agent_name": "Rename agent",
+  "preferences.set_reasoning_trace": "Toggle reasoning trace",
+  "preferences.enable_notifications": "Enable notifications",
+  "chat.switch_conversation": "Switch chat",
+  "chat.start_new": "Start new chat",
+  "chat.clear_main": "Clear Main Chat",
+  "chat.delete_conversation": "Delete chat",
+  "chat.clear_conversation": "Clear chat",
+  "core_files.apply_edit": "Update Core File",
+  "tasks.create": "Create task",
+  "tasks.complete": "Complete task",
+  "tasks.remove": "Remove task",
+  "feed.dismiss_item": "Dismiss Feed item",
+  "messages.send_direct": "Send direct message",
+  "circle_chat.send": "Send circle message",
+  "advisor_reviews.create": "Send advisor request",
+  "earnings.update_request_pricing": "Update request pricing",
+  "goals.save_direct": "Save goal",
+};
+
+const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
+  "chat.clear_main",
+  "chat.delete_conversation",
+  "chat.clear_conversation",
+  "core_files.apply_edit",
+  "tasks.remove",
+  "feed.dismiss_item",
+  "messages.send_direct",
+  "circle_chat.send",
+  "advisor_reviews.create",
+  "earnings.update_request_pricing",
+]);
+
+export function parseNativeClientDirectiveToToolEvent(
+  directive: { id: string; kind: "action" | "confirm_action" | "navigate"; payload: Record<string, unknown> },
+  threadId: string,
+): AgentChatToolEvent | null {
+  const payload = asRecord(directive.payload);
+  if (!payload) return null;
+  const actionId = String(payload.actionId || payload.type || "").trim();
+  const action = getKaiActionById(actionId);
+  const localActionLabel = LOCAL_CHAT_CLIENT_ACTION_LABELS[actionId];
+  if (!actionId || (!action && !localActionLabel)) return null;
+  const explicitSlots = asRecord(payload.slots);
+  const slots: Record<string, unknown> = explicitSlots ? { ...explicitSlots } : { ...payload };
+  if (payload.undo && typeof payload.undo === "object") {
+    slots.__undo = payload.undo;
+  }
+  const label = action?.label ?? localActionLabel ?? "Run action";
+  const needsConfirmation =
+    directive.kind === "confirm_action" ||
+    directive.kind === "navigate" ||
+    payload.needsConfirmation === true ||
+    CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId) ||
+    action?.execution_policy === "confirm_required";
+  const trustedActivationRequired =
+    payload.trustedActivationRequired === true ||
+    action?.activation_policy === "trusted_activation_required";
+  const directiveId = directive.id;
+  const callId = `${threadId}:native-directive:${directiveId}`;
+  return {
+    callId,
+    directiveId,
+    conversationId: threadId,
+    contextRevision: null,
+    expiresAt: null,
+    actionId,
+    label,
+    execution: "frontend",
+    slots,
+    message: describeDirectiveForOwner(actionId, label, slots, {
+      requiresConfirmation: needsConfirmation || trustedActivationRequired,
+    }),
+    requiresConfirmation: needsConfirmation,
+    trustedActivationRequired,
+    raw: {
+      protocol: "native-adk-v1",
+      toolName: "pending_directive",
+      args: {},
+      parked: true,
+      statePath: `/hussh:pending_directive:${directiveId}`,
+      resume: async () => undefined,
+    },
+  };
+}
+
 function parseStateActionDirective(
   path: string,
   value: unknown,
@@ -511,18 +604,26 @@ function parseStateActionDirective(
   if (!record || record.kind !== "action") return null;
   const payload = asRecord(record.payload);
   const actionId = String(payload?.actionId || "").trim();
-  const slots = asRecord(payload?.slots);
+  const explicitSlots = asRecord(payload?.slots);
   const action = getKaiActionById(actionId);
-  // `pkm.add` is a private-memory tool owned by the chat workspace, not a
-  // navigable Kai action. It intentionally is not generated into the route
-  // gateway, but its parked directive must still reach the local executor.
-  const localMemoryAction = actionId === "pkm.add";
-  if (!actionId || !slots || (!action && !localMemoryAction)) return null;
+  const localActionLabel = LOCAL_CHAT_CLIENT_ACTION_LABELS[actionId];
+  if (!actionId || (!action && !localActionLabel)) return null;
+  const slots: Record<string, unknown> = explicitSlots
+    ? { ...explicitSlots }
+    : payload
+      ? { ...payload }
+      : {};
+  if (!explicitSlots && !localActionLabel) return null;
+  if (payload?.undo && typeof payload.undo === "object") {
+    slots.__undo = payload.undo;
+  }
 
-  const label = action?.label ?? "Add to Memory";
+  const label = action?.label ?? localActionLabel ?? "Run action";
 
   const needsConfirmation =
-    payload?.needsConfirmation === true || action?.execution_policy === "confirm_required";
+    payload?.needsConfirmation === true ||
+    CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId) ||
+    action?.execution_policy === "confirm_required";
   const trustedActivationRequired =
     payload?.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
@@ -767,11 +868,6 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Stock verdict",
     message: "Checking stock thesis and valuation.",
     activity: "Checking stock verdict",
-  },
-  wallet: {
-    label: "Wallet",
-    message: "Checking your wallet.",
-    activity: "Checking your wallet",
   },
   ask_memory_agent: {
     label: "Your memory",
@@ -1043,6 +1139,16 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Preparing a recurring schedule for your review.",
     activity: "Preparing a recurring schedule",
   },
+  review_pod_schedule_control: {
+    label: "Scheduled runs",
+    message: "Preparing the scheduled run for your review.",
+    activity: "Reviewing a scheduled run",
+  },
+  review_saved_goal_workspace: {
+    label: "Saved goals and tasks",
+    message: "Opening saved items for you to review.",
+    activity: "Finding saved goals and tasks",
+  },
   propose_goal_plan: {
     label: "Goal plan",
     message: "Preparing a goal plan for you to review.",
@@ -1262,6 +1368,201 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Loaded domain capabilities.",
     activity: "Loading capabilities",
   },
+  edit_file: {
+    label: "Private Files",
+    message: "Updating a private file.",
+    activity: "Editing a private file",
+  },
+  propose_file_trash: {
+    label: "Private Files",
+    message: "Preparing a file deletion for your confirmation.",
+    activity: "Preparing file deletion",
+  },
+  restore_file: {
+    label: "Private Files",
+    message: "Restoring a private file from trash.",
+    activity: "Restoring a private file",
+  },
+  undo_file_change: {
+    label: "Private Files",
+    message: "Undoing the latest file change.",
+    activity: "Undoing file change",
+  },
+  promote_chat_attachment: {
+    label: "Private Files",
+    message: "Saving the chat attachment to your private files.",
+    activity: "Saving attachment to files",
+  },
+  unpromote_chat_attachment: {
+    label: "Private Files",
+    message: "Removing the saved attachment copy from your files.",
+    activity: "Undoing saved attachment",
+  },
+  read_core_file: {
+    label: "Core Files",
+    message: "Reading one of your core agent files.",
+    activity: "Reading a core file",
+  },
+  propose_core_file_edit: {
+    label: "Core Files",
+    message: "Preparing a core file update for your confirmation.",
+    activity: "Preparing core file update",
+  },
+  set_theme: {
+    label: "Appearance",
+    message: "Updating your app theme.",
+    activity: "Updating app theme",
+  },
+  set_accent_color: {
+    label: "Appearance",
+    message: "Updating your accent color.",
+    activity: "Updating accent color",
+  },
+  set_agent_name: {
+    label: "Preferences",
+    message: "Updating your agent display name.",
+    activity: "Updating agent name",
+  },
+  set_reasoning_trace: {
+    label: "Preferences",
+    message: "Updating your reasoning display preference.",
+    activity: "Updating reasoning display",
+  },
+  check_or_enable_notifications: {
+    label: "Notifications",
+    message: "Checking your notification preference.",
+    activity: "Checking notifications",
+  },
+  list_chats: {
+    label: "Chats",
+    message: "Listing your recent conversations.",
+    activity: "Checking your chats",
+  },
+  search_chats: {
+    label: "Chats",
+    message: "Searching your past conversations.",
+    activity: "Searching your chats",
+  },
+  rename_chat: {
+    label: "Chats",
+    message: "Renaming the conversation.",
+    activity: "Renaming conversation",
+  },
+  switch_chat: {
+    label: "Chats",
+    message: "Opening the requested conversation.",
+    activity: "Switching conversation",
+  },
+  start_new_chat: {
+    label: "Chats",
+    message: "Starting a fresh conversation.",
+    activity: "Starting a new chat",
+  },
+  propose_clear_or_delete_chat: {
+    label: "Chats",
+    message: "Preparing a chat clear or delete confirmation.",
+    activity: "Preparing chat removal",
+  },
+  list_tasks: {
+    label: "Tasks",
+    message: "Checking your saved tasks.",
+    activity: "Checking your tasks",
+  },
+  create_task: {
+    label: "Tasks",
+    message: "Saving a new task.",
+    activity: "Creating a task",
+  },
+  complete_task: {
+    label: "Tasks",
+    message: "Marking the task complete.",
+    activity: "Completing a task",
+  },
+  propose_remove_task: {
+    label: "Tasks",
+    message: "Preparing a task removal for your confirmation.",
+    activity: "Preparing task removal",
+  },
+  list_feed_activity: {
+    label: "Feed",
+    message: "Checking your recent Feed updates.",
+    activity: "Checking your Feed",
+  },
+  dismiss_feed_item: {
+    label: "Feed",
+    message: "Preparing to dismiss the Feed update.",
+    activity: "Dismissing Feed update",
+  },
+  list_recent_messages: {
+    label: "Messages",
+    message: "Checking your recent direct messages.",
+    activity: "Checking direct messages",
+  },
+  read_message_thread: {
+    label: "Messages",
+    message: "Reading the message conversation.",
+    activity: "Reading a message thread",
+  },
+  list_circle_messages: {
+    label: "Circle chat",
+    message: "Checking recent messages in your circle.",
+    activity: "Checking circle chat",
+  },
+  list_circle_members: {
+    label: "Circle members",
+    message: "Checking who is in your circle.",
+    activity: "Checking circle members",
+  },
+  propose_send_message: {
+    label: "Messages",
+    message: "Preparing a direct message for your approval.",
+    activity: "Drafting a direct message",
+  },
+  propose_send_circle_message: {
+    label: "Circle chat",
+    message: "Preparing a circle message for your approval.",
+    activity: "Drafting a circle message",
+  },
+  get_advisor_setup_status: {
+    label: "Advisors",
+    message: "Checking your financial advisor setup.",
+    activity: "Checking advisor setup",
+  },
+  search_verified_advisors: {
+    label: "Advisors",
+    message: "Searching verified financial advisors.",
+    activity: "Searching verified advisors",
+  },
+  prepare_advisor_review_brief: {
+    label: "Advisor brief",
+    message: "Preparing an advisor review brief for your approval.",
+    activity: "Preparing advisor brief",
+  },
+  propose_advisor_enquiry_or_booking: {
+    label: "Advisor request",
+    message: "Preparing your advisor enquiry or booking for confirmation.",
+    activity: "Preparing advisor request",
+  },
+  get_my_earnings_summary: {
+    label: "Earnings",
+    message: "Checking your earnings summary.",
+    activity: "Checking earnings",
+  },
+  get_my_request_pricing: {
+    label: "Request pricing",
+    message: "Checking your request pricing rules.",
+    activity: "Checking request pricing",
+  },
+  list_my_payout_history: {
+    label: "Payouts",
+    message: "Checking your payout history.",
+    activity: "Checking payout history",
+  },
+  propose_request_pricing_update: {
+    label: "Request pricing",
+    message: "Preparing a pricing update for your confirmation.",
+    activity: "Preparing pricing update",
+  },
 };
 
 const WORKSPACE_PROVIDER_NAMES: Record<string, string> = {
@@ -1367,7 +1668,81 @@ export function parseSafeAdkTrace(source: unknown): AdkToolTrace | null {
       trace.window = window;
     }
   }
+  const rawErrorCode =
+    typeof candidate.error_code === "string"
+      ? candidate.error_code
+      : typeof candidate.reason === "string"
+        ? candidate.reason
+        : typeof candidate.code === "string"
+          ? candidate.code
+          : "";
+  const safeErrorCode = rawErrorCode.trim().toLowerCase();
+  if (/^[a-z0-9_.:-]{2,64}$/.test(safeErrorCode)) {
+    trace.error_code = safeErrorCode;
+  }
   return trace;
+}
+
+const TRACE_PROVIDER_LABELS: Record<AdkToolTraceProvider, string> = {
+  gmail: "Gmail",
+  calendar: "Google Calendar",
+  drive: "Google Drive",
+  memory: "private memory",
+  consent: "consent access",
+  location: "Location",
+  finance: "financial data",
+  wallet: "saved cards",
+  web: "the web",
+  browser: "the browser",
+};
+
+function formatFailedAdkTraceSummary(trace: AdkToolTrace): string {
+  const providerLabel = TRACE_PROVIDER_LABELS[trace.provider] ?? "that service";
+  const code = (trace.error_code ?? "").toLowerCase();
+  if (
+    code.includes("reauth") ||
+    code.includes("reconnect") ||
+    code.includes("invalid_grant") ||
+    code.includes("token_expired") ||
+    code.includes("auth_expired") ||
+    code.includes("unauthorized") ||
+    code.includes("insufficient_scope") ||
+    code === "401" ||
+    code === "403"
+  ) {
+    return `${providerLabel} needs to be reconnected before checking that.`;
+  }
+  if (code.includes("vault_locked") || code.includes("unlock_required")) {
+    return "Unlock your vault, then try that step again.";
+  }
+  if (code.includes("timeout") || code.includes("deadline")) {
+    return `${providerLabel} took too long to respond. Try again in a moment.`;
+  }
+  if (code.includes("rate_limit") || code.includes("quota") || code === "429") {
+    return `${providerLabel} is temporarily busy. Try again shortly.`;
+  }
+  if (code.includes("not_found") || code === "404") {
+    return `No matching ${providerLabel} item was found. Check the name or try a broader search.`;
+  }
+  if (
+    code.includes("unavailable") ||
+    code.includes("network") ||
+    code.includes("connection") ||
+    code === "502" ||
+    code === "503"
+  ) {
+    return `Could not reach ${providerLabel} right now. Check your connection and try again.`;
+  }
+  if (trace.provider === "gmail" || trace.provider === "calendar" || trace.provider === "drive") {
+    return `Could not finish checking ${providerLabel}. Try again or reconnect ${providerLabel} in Connectors.`;
+  }
+  if (trace.provider === "finance" || trace.provider === "wallet" || trace.provider === "memory") {
+    return `Could not read ${providerLabel} right now. Make sure your vault is unlocked and try again.`;
+  }
+  if (trace.provider === "location") {
+    return "Could not read Location right now. Check location permissions and try again.";
+  }
+  return `Could not finish checking ${providerLabel} right now. Try again.`;
 }
 
 export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
@@ -1378,7 +1753,7 @@ export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
     if (trace.provider === "finance") return "Needs financial connection.";
     return "Needs permission or review.";
   }
-  if (trace.status === "failed") return "Step could not complete.";
+  if (trace.status === "failed") return formatFailedAdkTraceSummary(trace);
   if (trace.status === "input_required") return "Waiting for more detail.";
   if (trace.status === "proposal_ready" && trace.item_count === undefined) {
     return "Ready for your confirmation.";
@@ -2329,7 +2704,12 @@ async function streamAgentChatAttempt(input: {
     initialMessages: input.resumeMcpReview ? [] : [{
       id: input.messageId || crypto.randomUUID(),
       role: "user",
-      content: buildAgentUserMessageContent(input.message, input.attachments),
+      content: buildAgentUserMessageContent(
+        input.message.trim() || (input.attachments?.length ? input.message : input.mediaAttachments?.length
+          ? `Attached ${input.mediaAttachments.length} file(s): ${input.mediaAttachments.map((a) => a.name).join(", ")}`
+          : input.message),
+        input.attachments,
+      ),
     }],
     fetch: (_url, init) => liveness.fetch(init),
   });
@@ -2996,7 +3376,7 @@ async function streamAgentChatAttempt(input: {
           return;
         }
       }
-      const safeArgs = toolCallName === "propose_file_schedule" || toolCallName === "propose_pod_schedule" || toolCallName === "propose_goal_plan" || toolCallName === "propose_location_action"
+      const safeArgs = toolCallName === "propose_file_schedule" || toolCallName === "propose_pod_schedule" || toolCallName === "review_pod_schedule_control" || toolCallName === "propose_goal_plan" || toolCallName === "review_saved_goal_workspace" || toolCallName === "propose_location_action"
         ? {} : privateToolProgressArgs(toolCallName, toolCallArgs);
       toolArgs.set(event.toolCallId, safeArgs);
       handlers.onToolWaiting?.(
@@ -3029,17 +3409,30 @@ async function streamAgentChatAttempt(input: {
       }
       const emitToolResult = (payload: AgentChatToolEvent) => {
         if (wireAdkTrace) {
-          payload.adkTrace = wireAdkTrace;
-          const summary = formatAdkTraceSummary(wireAdkTrace);
+          const envelopeCode =
+            envelopeRecord &&
+            typeof (envelopeRecord.error_code ?? envelopeRecord.reason ?? envelopeRecord.code) === "string"
+              ? String(envelopeRecord.error_code ?? envelopeRecord.reason ?? envelopeRecord.code)
+                  .trim()
+                  .toLowerCase()
+              : "";
+          const enrichedTrace: AdkToolTrace =
+            !wireAdkTrace.error_code &&
+            wireAdkTrace.status === "failed" &&
+            /^[a-z0-9_.:-]{2,64}$/.test(envelopeCode)
+              ? { ...wireAdkTrace, error_code: envelopeCode }
+              : wireAdkTrace;
+          payload.adkTrace = enrichedTrace;
+          const summary = formatAdkTraceSummary(enrichedTrace);
           if (summary) {
             payload.message = summary;
           }
-          if (wireAdkTrace.status === "blocked") {
+          if (enrichedTrace.status === "blocked") {
             payload.status = "blocked";
             payload.execution = "blocked";
-          } else if (wireAdkTrace.status === "failed") {
+          } else if (enrichedTrace.status === "failed") {
             payload.status = "error";
-          } else if (wireAdkTrace.status === "input_required") {
+          } else if (enrichedTrace.status === "input_required") {
             payload.status = "waiting";
           }
         }
@@ -3053,9 +3446,9 @@ async function streamAgentChatAttempt(input: {
         emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }
-      if (toolName === "propose_goal_plan") {
-        const proposal = readGoalPlanProposal(event.content);
-        if (proposal) handlers.onGoalPlanProposal?.(proposal);
+      if (toolName === "propose_goal_plan" || toolName === "review_saved_goal_workspace") {
+        const proposal = readGoalChatProposal(toolName, event.content);
+        if (proposal && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
         emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }

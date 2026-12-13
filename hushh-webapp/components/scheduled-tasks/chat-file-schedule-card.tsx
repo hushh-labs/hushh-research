@@ -104,9 +104,11 @@ export function ChatFileScheduleCard({ proposal, credentials, onSettled, onEdito
   return (
     <div hidden={hidden && !outcome}>
       {outcome ? <ChatPlanningReceipt outcome={outcome} /> : !hidden ? (
-        <ChatPlanningPreview kind="files" title="Organize a file later" description={proposal.repeat
-            ? `Choose a file and review the ${proposal.repeat === "weekdays" ? "weekday" : proposal.repeat} schedule.`
-            : "Choose a file and confirm when your private agent should organize it."}
+        <ChatPlanningPreview kind="files" title="Organize a file later" description={proposal.monthlyRule
+            ? "Choose a file and review the month-end schedule."
+            : proposal.repeat
+              ? `Choose a file and review the ${proposal.repeat === "weekdays" ? "weekday" : proposal.repeat} schedule.`
+              : "Choose a file and confirm when your private agent should organize it."}
           onReview={() => setChoosing(true)} onDismiss={() => settle({ kind: "files", state: "dismissed" })} />
       ) : null}
       <Dialog modal open={choosing} onOpenChange={setChoosing}>
@@ -134,7 +136,8 @@ export function ChatFileScheduleCard({ proposal, credentials, onSettled, onEdito
         </DialogContent>
       </Dialog>
       {selection ? <ScheduleFileDialog file={selection} route={ROUTES.HOME} open
-        initialTime={localScheduleInput(proposal.runAt)} initialRepeat={proposal.repeat} reviewedClient={client} beforeConfirm={verifySelection}
+        initialTime={localScheduleInput(proposal.runAt)} initialRepeat={proposal.repeat}
+        initialMonthlyRule={proposal.monthlyRule} reviewedClient={client} beforeConfirm={verifySelection}
         onOpenChange={open => { if (!open) setSelection(null); }} onScheduled={task => {
           if (task.state === "scheduled" || task.state === "running" || task.state === "completed") {
             settle({ kind: "files", state: task.state, taskId: task.id });

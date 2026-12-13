@@ -90,6 +90,8 @@ def _clean_pod_env() -> Generator[None, None, None]:
         "HUSSH_POD_METADATA_IDENTITY_DISABLED",
         "POD_HOST_KIND",
         "POD_FILES_ENABLED",
+        "POD_LOCAL_PKM_ENABLED",
+        "POD_IDLE_GRACE_SECONDS",
         "HUSSH_POD_FILES_ENABLED",
     )
     saved = {k: os.environ.get(k) for k in tracked}
@@ -287,6 +289,7 @@ async def test_edge_gateway_http_ws_continuity_internal_block_and_reaper(
     manager = SandboxEdgeGatewayManager(
         claim_client=claim_client,
         master_seed=master_seed,
+        deploy_env="dev",
         idle_timeout_s=10.0,
         activation_header_value=guard,
         admin_header_value=admin_check,
@@ -342,7 +345,11 @@ async def test_edge_gateway_http_ws_continuity_internal_block_and_reaper(
 
             # Puppy bidirectional WebSocket frame relay keeps sandbox exempt from idle reap.
             ws_uri = f"ws://127.0.0.1:{gw_port}/u/owner_alice/api/one/puppy/relay"
-            async with websockets.connect(ws_uri, open_timeout=5.0) as ws:
+            async with websockets.connect(
+                ws_uri,
+                open_timeout=5.0,
+                additional_headers={"Authorization": "Bearer pst1.synthetic.test"},
+            ) as ws:
                 await ws.send("ping-from-puppy")
                 echoed = json.loads(await ws.recv())
                 assert echoed["echo"] == "ping-from-puppy"

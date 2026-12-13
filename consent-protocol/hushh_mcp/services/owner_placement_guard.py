@@ -1,20 +1,12 @@
-"""The one hub content guard: only Shared owners' content may reach the hub runtime.
+"""The one hub content guard: authenticated chat/voice never executes on the hub.
 
-The hub is the control plane. A person whose agent runs anywhere else (their own
-cloud, a Hussh pod, a setup still in progress, or no placement chosen yet) talks to
-that agent directly, so their messages, records and prompts must never be accepted
-by a hub route. Every hub route classified ``CONTENT`` in
-``api/hub_route_classes.py`` admits its caller through this module, and
-``tests/test_hub_content_routes_guarded.py`` proves each one does.
-
-Decisions, all fail closed:
-
-* anonymous caller: admitted (the intro tier only; it carries no owner content)
-* ``shared``: admitted
-* ``unknown``, an unreadable placement, or any value this module does not
-  recognise: 503 ``AGENT_HOSTING_UNAVAILABLE`` (ask again shortly)
-* every private placement (``byoc``, ``pending``, ``hussh_pods``, ``unplaced``):
-  409 ``AGENT_PRIVATE_RUNTIME_REQUIRED`` with the ``hostingMode``
+The hub is the control plane. Legacy Shared Hosting has been completely removed:
+authenticated ``One`` chat and live voice routes admit zero hub placements and
+execute exclusively on the owner's Private Pod (Confidential Sandbox or BYOC).
+Supporting hub routes not in ``PRIVATE_POD_ONLY_SURFACES`` admit ``hussh_pods``
+(and anonymous intro visitors where applicable), while refusing ``byoc``,
+``pending``, and ``unplaced`` with 409 ``AGENT_PRIVATE_RUNTIME_REQUIRED`` and
+unreadable/unknown placements with 503 ``AGENT_HOSTING_UNAVAILABLE``.
 
 Inside a pod process the routes that share these modules run in the owner's own
 agent, which is where the content belongs, so the guard admits there.
@@ -43,12 +35,11 @@ logger = logging.getLogger(__name__)
 ModeResolver = Callable[[str], Awaitable[str]]
 AccountLifecycleCheck = Callable[[str], None]
 
-SHARED_MODE = "shared"
-ADMITTED_HUB_MODES = frozenset({SHARED_MODE, "hussh_pods"})
-SHARED_ONLY_HUB_SURFACES = frozenset(
-    {"agent_chat", "adk_live", "adk_relay_session", "live_courier"}
+ADMITTED_HUB_MODES = frozenset({"hussh_pods"})
+PRIVATE_POD_ONLY_SURFACES = frozenset(
+    {"agent_chat", "adk_live", "adk_relay_session", "live_courier", "voice_session", "voice_live"}
 )
-PRIVATE_MODES = frozenset({"byoc", "pending", "unplaced"})
+PRIVATE_MODES = frozenset({"byoc", "pending", "unplaced", "hussh_pods"})
 PRIVATE_RUNTIME_REQUIRED = "AGENT_PRIVATE_RUNTIME_REQUIRED"
 HOSTING_UNAVAILABLE = "AGENT_HOSTING_UNAVAILABLE"
 INLINE_GUARD_ATTRIBUTE = "__hub_content_guard__"
@@ -94,7 +85,7 @@ async def admit_hub_content(
 ) -> str:
     """Admit a caller to a hub content surface, or raise before any content is read.
 
-    Returns the placement that was admitted (``anonymous``, ``shared`` or
+    Returns the placement that was admitted (``anonymous``, ``hussh_pods``, or
     ``pod_process``). ``resolve_mode`` lets a route module keep its own imported
     placement reader as the seam; it defaults to ``get_owner_hosting_mode``.
     The lifecycle port defaults to real account admission; trusted offline replay
@@ -112,14 +103,12 @@ async def admit_hub_content(
     lifecycle_check = assert_account_active or _assert_account_not_deleted
     await settle_cleanup_database_call(lifecycle_check, owner)
     mode = await _read_mode(owner, resolve_mode)
-    admitted_modes = (
-        frozenset({SHARED_MODE}) if surface in SHARED_ONLY_HUB_SURFACES else ADMITTED_HUB_MODES
-    )
+    admitted_modes = frozenset() if surface in PRIVATE_POD_ONLY_SURFACES else ADMITTED_HUB_MODES
     if mode in admitted_modes:
         logger.info("hub_content_admission.admitted surface=%s mode=%s", surface, mode)
         return mode
     logger.info("hub_content_admission.refused surface=%s mode=%s", surface, mode)
-    if mode in PRIVATE_MODES or mode == "hussh_pods":
+    if mode in PRIVATE_MODES:
         raise private_runtime_required(mode)
     raise hosting_unavailable()
 

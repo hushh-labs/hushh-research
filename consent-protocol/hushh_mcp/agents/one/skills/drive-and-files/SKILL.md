@@ -8,7 +8,12 @@ description: Google Drive search, document reading, file creation/organization, 
 Use this playbook when working across Google Drive, the private `/one/files` encrypted library, Core files (`memory.md`, `identity.md`, `soul.md`, `style.md`), or Personal Wiki topic pages.
 
 ## Private Files vs Google Drive Routing
-- For current work on uploads or private documents in `/one/files`, call `files`. When the person explicitly asks to organize a private file later, use `propose_file_schedule` if available and wait for confirmation. Keep `/one/files` work within the private library tools.
+- For current work on uploads, chat attachments, or private documents in `/one/files`, call `files`. When the person explicitly asks to organize a private file later, use `propose_file_schedule` if available and wait for confirmation. Keep `/one/files` work within the private library tools.
+- Full private Files CRUD and attachment capabilities inside `files`:
+  - Read and search: `list_files`, `search_files`, `read_file` (supports text, code, markdown, CSV, JSON, PDF, XLSX, HTML, DOCX, PPTX, and ZIP manifests, plus staged chat attachments).
+  - Create and edit: `write_file` and `edit_file(file_id, content, mode="replace"|"append")` for text, markdown, CSV, JSON, and code files (`.py`, `.ts`, `.tsx`, `.js`, `.jsx`, `.json`, `.yaml`, `.yml`, `.toml`, `.sql`, `.html`, `.css`, `.sh`, `.md`, `.txt`, `.csv`) up to 256 KB. Every edit keeps immutable version history so `undo_file_change(file_id)` reverts cleanly.
+  - Organize, restore, undo, and confirmation-gated trash: `create_folder`, `organize_file` (reversible rename or move), `undo_file_change(file_id)`, `restore_file(file_id)` (restores trashed files), and `propose_file_trash(file_id, reason=...)` (stages a confirmation card; never claim a file is trashed until the owner confirms).
+  - Chat attachments Save-to-Files and Undo: `promote_chat_attachment(file_id)` saves an uploaded or generated chat attachment permanently into `/one/files`, and `unpromote_chat_attachment(file_id)` reverses Save-to-Files (moving it back to 90-day chat staging so it stays readable in chat without cluttering `/one/files`).
 - Distinguish Core files cleanly:
   1. `memory.md` holds the owner's saved Facts, Preferences, and Commitments (historically `Soul.md`).
   2. `identity.md` holds Owner Profile, Context & Work, and Current Goals.

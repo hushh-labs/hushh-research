@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { AttentionItem, BriefReminder } from "@/lib/mail/mail-brief-client";
+import type { AttentionItem, BriefReminder, UpdateItem } from "@/lib/mail/mail-brief-client";
 import {
   dismissalsByPerson,
   dueReminderTime,
@@ -14,7 +14,9 @@ import {
   snoozeEnds,
   snoozedCards,
   suggestedReminderTime,
+  updateStamp,
   visibleAttention,
+  visibleUpdates,
   type MailReminder,
 } from "@/lib/mail/mail-reminder-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
@@ -152,6 +154,86 @@ describe("what the Overview shows of the cards", () => {
   it("does not treat a cancelled snooze as hiding anything", () => {
     const tasks = [task({ subject: "attention", item: "a", state: "snoozed", stamp: sid("a") }, { status: "deleted", ...remindAt(later) })];
     expect(visibleAttention([a], tasks, box, NOW)).toHaveLength(1);
+  });
+});
+
+/** A Follow-up the owner started from a card: the Task that holds it, tied to the message the draft answers. */
+function followup(source: string, over: Partial<TodoItem> = {}, mail: Record<string, unknown> = {}): TodoItem {
+  return {
+    id: `followup:${source}`,
+    title: "Reply",
+    type: "automatic",
+    date: null,
+    time: null,
+    status: "pending",
+    sourceAgent: "gmail",
+    sourceId: source,
+    link: null,
+    notes: null,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    updatedAt: "2026-12-01T00:00:00.000Z",
+    completedAt: null,
+    deletedAt: null,
+    mailFollowup: { account: box.account, connection: box.connection, source, ...mail } as never,
+    ...over,
+  };
+}
+
+describe("a card that moved to Follow-ups", () => {
+  const a = card("a");
+  const b = card("b");
+
+  it("is no longer listed under Needs your attention, in any column", () => {
+    expect(visibleAttention([a, b], [followup(sid("a"))], box, NOW).map((x) => x.id)).toEqual(["b"]);
+    const finished = followup(sid("a"), { status: "done", completedAt: "2026-12-04T00:00:00.000Z" });
+    expect(visibleAttention([a, b], [finished], box, NOW).map((x) => x.id)).toEqual(["b"]);
+  });
+
+  it("comes back when the Follow-up was removed, or when there is a newer message to answer", () => {
+    expect(visibleAttention([a, b], [followup(sid("a"), { status: "deleted" })], box, NOW).map((x) => x.id)).toEqual(["a", "b"]);
+    const newer = card("a", { action: { kind: "draft_reply", sourceId: sid("newer"), draft: null } });
+    expect(visibleAttention([newer, b], [followup(sid("a"))], box, NOW).map((x) => x.id)).toEqual(["a", "b"]);
+  });
+
+  it("never hides another mailbox's card", () => {
+    const other = followup(sid("a"), {}, { account: "other" });
+    expect(visibleAttention([a, b], [other], box, NOW).map((x) => x.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("what Recent updates shows", () => {
+  const news = (id: string, title: string, line: string): UpdateItem => ({
+    id,
+    kind: "confirmation",
+    title,
+    line,
+    person: "Google",
+    on: "2026-12-09",
+    action: { kind: "none", sourceId: null, draft: null },
+    evidence: [{ sourceId: sid(id), from: "Google", on: "2026-12-09", direction: "received", quote: `quote ${id}` }],
+  });
+  const g1 = news("g1", "Google Account access granted to Hushh", "Google reports that Hushh was allowed access to some of your Google Account data.");
+  const g2 = news("g2", "Google Account access granted", "Google reports that Muse and Hushh were allowed access to some of your Google Account data.");
+  const sbi = { ...news("s1", "SBI debit card cash withdrawal", "SBI reports an ATM cash withdrawal of INR 15000.00 on Dec 09, 2026."), person: "SBI" };
+
+  it("folds a notice that came several times into one row", () => {
+    const rows = visibleUpdates([g1, sbi, g2], [], box);
+    expect(rows.map((row) => row.id)).toEqual(["g1", "s1"]);
+    expect(rows[0]!.repeatCount).toBe(2);
+  });
+
+  it("hides a removed update, and shows it again when another copy of the notice arrives", () => {
+    const removed = [task({ subject: "update", item: "s1", state: "dismissed", stamp: updateStamp(sbi) }, { status: "deleted" })];
+    expect(visibleUpdates([g1, sbi], removed, box).map((row) => row.id)).toEqual(["g1"]);
+    const again = { ...sbi, evidence: [{ ...sbi.evidence[0]!, sourceId: sid("again") }] };
+    expect(visibleUpdates([g1, again], removed, box).map((row) => row.id)).toEqual(["g1", "s1"]);
+  });
+
+  it("keeping an update, or another mailbox's removal, hides nothing", () => {
+    const kept = [task({ subject: "update", item: "s1", state: "dismissed", stamp: updateStamp(sbi) }, { status: "pending" })];
+    expect(visibleUpdates([sbi], kept, box)).toHaveLength(1);
+    const other = [task({ account: "other", subject: "update", item: "s1", state: "dismissed", stamp: updateStamp(sbi) }, { status: "deleted" })];
+    expect(visibleUpdates([sbi], other, box)).toHaveLength(1);
   });
 });
 

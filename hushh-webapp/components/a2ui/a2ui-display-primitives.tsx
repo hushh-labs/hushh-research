@@ -43,11 +43,17 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import {
+  humanizeA2uiCellValue,
+  humanizeA2uiCopy,
+  humanizeA2uiKeyLabel,
+  humanizeA2uiStatusLabel,
+} from "@/lib/a2ui/humanize-a2ui";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
 import { SurfaceDataTableShell } from "@/components/app-ui/surfaces";
 import { RowDescription, RowLabel } from "@/components/app-ui/typography";
-import { CheckIcon, FileText, Globe } from "@/components/icons";
+import { CheckIcon, ExternalLink, FileText, Globe } from "@/components/icons";
 import {
   a2uiTableRows,
   readA2uiBinding,
@@ -98,6 +104,8 @@ export function A2uiInstitutionChip({ badge }: { badge: A2uiInstitutionBadge }) 
 }
 
 const A2UI_NUMERIC_CELL_RE = /^[+-]?(?:\$[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?%?|~?\$[\d,]+(?:\.\d+)?)$/;
+const SAFE_GMAIL_URL_RE = /^https:\/\/mail\.google\.com\/mail\/[^\s"'<>]+$/i;
+const SAFE_GMAIL_THREAD_ID_RE = /^[A-Za-z0-9_-]{6,64}$/;
 
 function isA2uiNumericValue(cell: A2uiTableCell): boolean {
   if (typeof cell === "number") return true;
@@ -105,16 +113,150 @@ function isA2uiNumericValue(cell: A2uiTableCell): boolean {
   return A2UI_NUMERIC_CELL_RE.test(cell.trim());
 }
 
+function resolveSafeMailUrl(
+  rawUrl: unknown,
+  threadId?: unknown,
+  accountEmail?: unknown,
+): string | null {
+  if (typeof rawUrl === "string") {
+    const trimmed = rawUrl.trim();
+    if (SAFE_GMAIL_URL_RE.test(trimmed)) return trimmed;
+    const embedded = trimmed.match(/https:\/\/mail\.google\.com\/mail\/[^\s"'<>)]+/i);
+    if (embedded?.[0] && SAFE_GMAIL_URL_RE.test(embedded[0])) return embedded[0];
+  }
+  if (typeof threadId === "string" && SAFE_GMAIL_THREAD_ID_RE.test(threadId.trim())) {
+    const cleanId = threadId.trim();
+    if (typeof accountEmail === "string" && accountEmail.includes("@")) {
+      return `https://mail.google.com/mail/?authuser=${encodeURIComponent(accountEmail.trim())}#all/${encodeURIComponent(cleanId)}`;
+    }
+    return `https://mail.google.com/mail/#all/${encodeURIComponent(cleanId)}`;
+  }
+  return null;
+}
+
+function isMailTableSurface(label: string, columns: string[], surface?: A2uiSurface): boolean {
+  const surfaceKind =
+    typeof surface?.dataModel?.surfaceKind === "string"
+      ? surface.dataModel.surfaceKind.trim().toLowerCase()
+      : "";
+  if (surfaceKind === "mail_brief" || surfaceKind === "matched_mail") return true;
+  if (/\bmail\b|\binbox\b|\bemail\b/i.test(label)) return true;
+  const lowerCols = columns.map((col) => col.trim().toLowerCase());
+  return (
+    lowerCols.includes("email") ||
+    lowerCols.includes("subject") ||
+    (lowerCols.includes("from") && (lowerCols.includes("summary") || lowerCols.includes("snippet")))
+  );
+}
+
+type MailRowPresentation = {
+  subject: string;
+  sender: string | null;
+  date: string | null;
+  snippet: string | null;
+  openUrl: string | null;
+};
+
+function buildMailRowPresentation(
+  columns: string[],
+  row: A2uiTableCell[],
+  rowIndex: number,
+  surface?: A2uiSurface,
+): MailRowPresentation {
+  const lowerCols = columns.map((col) => col.trim().toLowerCase());
+  const readCol = (matcher: (col: string) => boolean): string | null => {
+    const idx = lowerCols.findIndex(matcher);
+    if (idx < 0) return null;
+    const raw = row[idx];
+    if (raw === null || raw === undefined) return null;
+    const str = String(raw).trim();
+    return str || null;
+  };
+
+  const dataItems = Array.isArray(surface?.dataModel?.items)
+    ? surface.dataModel.items
+    : Array.isArray(surface?.dataModel?.mailItems)
+      ? surface.dataModel.mailItems
+      : null;
+  const metaRecord =
+    dataItems &&
+    dataItems[rowIndex] &&
+    typeof dataItems[rowIndex] === "object" &&
+    !Array.isArray(dataItems[rowIndex])
+      ? (dataItems[rowIndex] as Record<string, unknown>)
+      : null;
+
+  const rawLinkCell = readCol((c) => c === "link" || c === "url" || c === "open" || c === "gmail");
+  const anyCellUrl = row
+    .map((cell) => resolveSafeMailUrl(cell))
+    .find((url): url is string => Boolean(url)) ?? null;
+  const openUrl =
+    resolveSafeMailUrl(
+      metaRecord?.gmailUrl ?? metaRecord?.gmail_url ?? metaRecord?.openUrl ?? metaRecord?.open_url ?? metaRecord?.url ?? rawLinkCell,
+      metaRecord?.threadId ?? metaRecord?.thread_id ?? metaRecord?.messageId ?? metaRecord?.message_id,
+      metaRecord?.accountEmail ?? metaRecord?.account_email,
+    ) ?? anyCellUrl;
+
+  let subject =
+    (typeof metaRecord?.subject === "string" && metaRecord.subject.trim()) ||
+    readCol((c) => c === "subject" || c === "email" || c === "title" || c === "thread") ||
+    humanizeA2uiCellValue(row[0] ?? "Mail");
+  let sender =
+    (typeof metaRecord?.sender === "string" && metaRecord.sender.trim()) ||
+    (typeof metaRecord?.from === "string" && metaRecord.from.trim()) ||
+    readCol((c) => c === "from" || c === "sender" || c === "account");
+  let date =
+    (typeof metaRecord?.date === "string" && metaRecord.date.trim()) ||
+    (typeof metaRecord?.receivedAt === "string" && metaRecord.receivedAt.trim()) ||
+    (typeof metaRecord?.received_at === "string" && metaRecord.received_at.trim()) ||
+    readCol((c) => c === "date" || c === "received" || c === "when" || c === "time");
+  let snippet =
+    (typeof metaRecord?.snippet === "string" && metaRecord.snippet.trim()) ||
+    (typeof metaRecord?.summary === "string" && metaRecord.summary.trim()) ||
+    (typeof metaRecord?.detail === "string" && metaRecord.detail.trim()) ||
+    readCol((c) => c === "summary" || c === "snippet" || c === "detail" || c === "preview") ||
+    (columns.length >= 2 && row[1] !== null && row[1] !== undefined ? String(row[1]).trim() : null);
+
+  // Strip raw Gmail URLs out of display prose when surfaced as a dedicated link.
+  if (snippet && openUrl) {
+    snippet = snippet.replace(openUrl, "").replace(/\s{2,}/g, " ").trim() || null;
+  }
+  if (subject && openUrl) {
+    subject = subject.replace(openUrl, "").trim() || "Mail";
+  }
+
+  // If 2-column ("Email", "Summary") packs "From: X · Date" or "Sender | Subject" into summary/subject, unpack cleanly.
+  if (!sender && snippet) {
+    const fromPrefix = /^From:\s*([^|·\n]+?)(?:\s*[|·]\s*(.+))?$/i.exec(snippet);
+    if (fromPrefix?.[1]) {
+      sender = fromPrefix[1].trim();
+      snippet = fromPrefix[2]?.trim() || null;
+    }
+  }
+  if (date) {
+    date = humanizeA2uiCellValue(date);
+  }
+  return {
+    subject: humanizeA2uiCopy(subject) ?? subject,
+    sender: sender ? humanizeA2uiCopy(sender) ?? sender : null,
+    date,
+    snippet: snippet ? humanizeA2uiCopy(snippet) ?? snippet : null,
+    openUrl,
+  };
+}
+
 function SurfaceTable({
   label,
   columns,
   rows,
   previewRows,
+  surface,
 }: {
   label: string;
   columns: string[];
   rows: A2uiTableCell[][];
   previewRows?: number;
+  surface?: A2uiSurface;
 }) {
   const tableId = useId();
   const [expanded, setExpanded] = useState(false);
@@ -122,6 +264,80 @@ function SurfaceTable({
 
   const canExpand = previewRows !== undefined && previewRows < rows.length;
   const visible = canExpand && !expanded ? rows.slice(0, previewRows) : rows;
+
+  if (isMailTableSurface(label, columns, surface)) {
+    return (
+      <div className="min-w-0 space-y-2.5" data-slot="a2ui-mail-table">
+        <ul
+          id={tableId}
+          aria-label={label}
+          data-slot="a2ui-mail-list"
+          className="divide-y divide-[color:var(--app-separator)]/50 overflow-hidden rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-foreground/[0.015] dark:bg-white/[0.02]"
+        >
+          {visible.map((row, index) => {
+            const mail = buildMailRowPresentation(columns, row, index, surface);
+            return (
+              <li
+                key={index}
+                data-slot="a2ui-mail-row"
+                className="flex min-w-0 flex-col gap-1.5 px-3.5 py-3 transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.025]"
+              >
+                {mail.sender || mail.date ? (
+                  <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-[12px] leading-[1.35] text-muted-foreground">
+                    {mail.sender ? (
+                      <span className="min-w-0 break-words font-medium text-foreground/85 [overflow-wrap:anywhere]">
+                        {mail.sender}
+                      </span>
+                    ) : <span />}
+                    {mail.date ? (
+                      <span className="shrink-0 tabular-nums text-[11.5px] text-muted-foreground">
+                        {mail.date}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+                <p className="min-w-0 whitespace-normal break-words text-[14px] font-semibold leading-[1.38] text-foreground [overflow-wrap:anywhere]">
+                  {mail.subject}
+                </p>
+                {mail.snippet ? (
+                  <p className="min-w-0 whitespace-normal break-words text-[13px] leading-[1.45] text-muted-foreground [overflow-wrap:anywhere]">
+                    {mail.snippet}
+                  </p>
+                ) : null}
+                {mail.openUrl ? (
+                  <div className="pt-0.5">
+                    <a
+                      href={mail.openUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-slot="a2ui-mail-open-link"
+                      className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline dark:text-[color:var(--app-accent-bright)]"
+                    >
+                      Open mail
+                      <ExternalLink aria-hidden="true" className="size-3" />
+                    </a>
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+        {canExpand ? (
+          <Button
+            type="button"
+            size="compact"
+            variant="outline"
+            aria-controls={tableId}
+            aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}
+          >
+            {expanded ? "Show fewer rows" : `Show all ${rows.length} rows`}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
+
   const numericCols = columns.map((_, colIdx) => {
     const nonNull = visible
       .map((row) => row[colIdx] ?? null)
@@ -131,15 +347,15 @@ function SurfaceTable({
   return (
     <div className="min-w-0 space-y-2" data-slot="a2ui-data-table">
       <SurfaceDataTableShell className="rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none">
-        <Table id={tableId} aria-label={label}>
+        <Table id={tableId} aria-label={label} className="w-full min-w-0 table-auto">
           <TableHeader>
             <TableRow className="bg-foreground/[0.025] dark:bg-white/[0.03]">
               {columns.map((column, index) => (
                 <TableHead
                   key={index}
                   className={cn(
-                    "text-[12px] font-semibold text-muted-foreground",
-                    numericCols[index] && "text-right",
+                    "whitespace-normal break-words text-[12px] font-semibold text-muted-foreground",
+                    numericCols[index] && "whitespace-nowrap text-right",
                   )}
                 >
                   {column}
@@ -153,17 +369,32 @@ function SurfaceTable({
                 key={index}
                 className="transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.025]"
               >
-                {row.map((cell, columnIndex) => (
-                  <TableCell
-                    key={columnIndex}
-                    className={cn(
-                      "tabular-nums",
-                      numericCols[columnIndex] && "text-right font-semibold",
-                    )}
-                  >
-                    {cell ?? "Unavailable"}
-                  </TableCell>
-                ))}
+                {row.map((cell, columnIndex) => {
+                  const safeUrl = resolveSafeMailUrl(cell);
+                  return (
+                    <TableCell
+                      key={columnIndex}
+                      className={cn(
+                        "align-top tabular-nums whitespace-normal break-words [overflow-wrap:anywhere]",
+                        numericCols[columnIndex] && "whitespace-nowrap text-right font-semibold",
+                      )}
+                    >
+                      {safeUrl ? (
+                        <a
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-[color:var(--app-accent-deep)] underline-offset-2 hover:underline dark:text-[color:var(--app-accent-bright)]"
+                        >
+                          Open mail
+                          <ExternalLink aria-hidden="true" className="size-3" />
+                        </a>
+                      ) : (
+                        humanizeA2uiCellValue(cell)
+                      )}
+                    </TableCell>
+                  );
+                })}
               </TableRow>
             ))}
           </TableBody>
@@ -192,7 +423,8 @@ export function renderA2uiDisplayPrimitive(
 ): React.ReactNode | undefined {
   switch (node.component) {
     case "TextBlock": {
-      const text = readA2uiString(surface, node.text);
+      const rawText = readA2uiString(surface, node.text);
+      const text = node.emphasis === "code" ? rawText : humanizeA2uiCopy(rawText);
       if (text === null) return null;
       const roleClasses = node.semanticRole
         ? resolveSemanticRoleClasses(node.semanticRole).glyph
@@ -225,7 +457,7 @@ export function renderA2uiDisplayPrimitive(
       );
     }
     case "KeyValueList": {
-      const title = readA2uiString(surface, node.title);
+      const title = humanizeA2uiCopy(readA2uiString(surface, node.title));
       // Quiet Precision standard: flat single-layer <dl>, zero nested bordered box,
       // and zero forced single-line ellipsis truncation on money, dates, or questions.
       return (
@@ -237,14 +469,15 @@ export function renderA2uiDisplayPrimitive(
           ) : null}
           <dl className="min-w-0 divide-y divide-[color:var(--app-separator)]/55 border-y border-[color:var(--app-separator)]/45">
             {node.rows.map((row, index) => {
-              const val = readA2uiString(surface, row.value) ?? "";
-              const desc = readA2uiString(surface, row.description) ?? undefined;
+              const rowLabel = humanizeA2uiKeyLabel(row.label);
+              const val = humanizeA2uiCellValue(readA2uiString(surface, row.value) ?? "");
+              const desc = humanizeA2uiCopy(readA2uiString(surface, row.description)) ?? undefined;
               const roleClasses = row.semanticRole
                 ? resolveSemanticRoleClasses(row.semanticRole).glyph
                 : undefined;
               const isCompactInline =
                 val.length <= 18 &&
-                row.label.length <= 16 &&
+                rowLabel.length <= 16 &&
                 !val.includes("\n") &&
                 !desc;
               if (!isCompactInline) {
@@ -255,7 +488,7 @@ export function renderA2uiDisplayPrimitive(
                     className="min-w-0 space-y-1.5 py-3 first:pt-2.5 last:pb-2.5"
                   >
                     <dt className="text-[12px] font-normal leading-[1.35] text-muted-foreground">
-                      {row.label}
+                      {rowLabel}
                     </dt>
                     <dd
                       className={cn(
@@ -280,7 +513,7 @@ export function renderA2uiDisplayPrimitive(
                   className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5"
                 >
                   <dt className="shrink-0 text-[13px] font-normal leading-[1.35] text-muted-foreground">
-                    {row.label}
+                    {rowLabel}
                   </dt>
                   <dd
                     className={cn(
@@ -340,8 +573,9 @@ export function renderA2uiDisplayPrimitive(
       );
     }
     case "StatusBadge": {
-      const label = readA2uiString(surface, node.label);
-      if (label === null) return null;
+      const rawLabel = readA2uiString(surface, node.label);
+      if (rawLabel === null) return null;
+      const label = humanizeA2uiStatusLabel(rawLabel);
       const role = resolveSemanticRoleClasses(node.semanticRole);
       return (
         <Badge
@@ -550,8 +784,8 @@ export function renderA2uiDisplayPrimitive(
           className={cn("grid gap-3", gridColsClass)}
         >
           {node.items.map((item, idx) => {
-            const val = readA2uiString(surface, item.value) ?? "";
-            const delta = readA2uiString(surface, item.delta);
+            const val = humanizeA2uiCellValue(readA2uiString(surface, item.value) ?? "");
+            const delta = humanizeA2uiCopy(readA2uiString(surface, item.delta));
             const role = item.semanticRole ? resolveSemanticRoleClasses(item.semanticRole) : null;
             return (
               <div
@@ -559,7 +793,7 @@ export function renderA2uiDisplayPrimitive(
                 className="min-w-0 rounded-[12px] bg-foreground/[0.03] p-3.5 dark:bg-white/[0.04]"
               >
                 <p className="text-[12px] font-normal leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
-                  {item.label}
+                  {humanizeA2uiKeyLabel(item.label)}
                 </p>
                 <div className="mt-1.5 text-[20px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums [overflow-wrap:anywhere]">
                   {val}
@@ -588,6 +822,7 @@ export function renderA2uiDisplayPrimitive(
           columns={node.columns}
           rows={rows}
           previewRows={node.previewRows}
+          surface={surface}
         />
       ) : null;
     }
@@ -685,8 +920,12 @@ export function renderA2uiDisplayPrimitive(
       return bars ? <A2uiBars label={label} unit={node.unit} bars={bars} /> : null;
     }
     case "LivePreviewFrame": {
-      const title = readA2uiString(surface, node.title) ?? "Confidential Browser";
-      const statusText = readA2uiString(surface, node.statusText);
+      const title = humanizeA2uiCopy(readA2uiString(surface, node.title)) ?? "Private Browser";
+      const statusText = humanizeA2uiCopy(readA2uiString(surface, node.statusText));
+      const originLabel =
+        node.origin && !node.origin.includes("sandbox.local")
+          ? humanizeA2uiCopy(node.origin) ?? node.origin
+          : "Private session";
       const phaseRole = resolveSemanticRoleClasses(
         node.phase === "completed"
           ? "success"
@@ -716,7 +955,7 @@ export function renderA2uiDisplayPrimitive(
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[color:var(--app-card-border-standard)] bg-background/80 px-2.5 py-0.5 text-[11px] text-muted-foreground">
                   <Globe className="size-3 shrink-0" />
-                  <span className="truncate">{node.origin ?? "Isolated gVisor Sandbox"}</span>
+                  <span className="truncate">{originLabel}</span>
                 </span>
                 <Badge
                   variant="outline"

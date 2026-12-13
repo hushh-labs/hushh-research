@@ -44,8 +44,11 @@ MAX_OBJECT_BYTES = 24 * 1024 * 1024
 UPDATE_RETENTION_SECONDS = 14 * 86400
 # A conversation whose finding could not be verified is assessed again after a pause that grows with
 # each failed attempt, not on every check: a model that missed once usually gets it right on the next
-# read, so the first pause is short; a conversation that keeps failing waits longer each time.
-UNVERIFIED_RETRY_STEPS = (10 * 60, 60 * 60, 6 * 3600)
+# read, so the first two pauses are short (the card the owner is waiting for appears within a minute
+# or four of the mail, not after ten); a conversation that keeps failing waits six hours, and the
+# owner is told it could not be verified. This was (10 minutes, 1 hour, 6 hours): the mails whose
+# first reading was rejected (the ones with several people or several requests) took 12+ minutes.
+UNVERIFIED_RETRY_STEPS = (45, 3 * 60, 6 * 3600)
 UNVERIFIED_RETRY_SECONDS = UNVERIFIED_RETRY_STEPS[-1]
 # A conversation that the model could not settle without messages that could not be shown to it is not
 # going to read differently soon: it waits the longest pause at once.
@@ -252,7 +255,7 @@ class MailboxLedger:
         # never rewritten, so a conversation that changes later is still read on its own.
         return (
             [
-                _shown(mail_card_copy.finish_card(item))
+                _shown(mail_card_copy.finish_card(item, today=today))
                 for item in sorted(
                     mail_repeats.merge_repeats(attention),
                     key=lambda item: attention_key(item, today),
@@ -717,7 +720,7 @@ def _shown(item: dict) -> dict:
     return {
         key: value
         for key, value in item.items()
-        if key not in ("_sort", "_thread", "_since", "_at")
+        if key not in ("_sort", "_thread", "_since", "_at", *mail_repeats.PRIVATE_KEYS)
     }
 
 

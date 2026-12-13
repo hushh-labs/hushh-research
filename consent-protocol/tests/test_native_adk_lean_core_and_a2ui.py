@@ -45,7 +45,11 @@ from hushh_mcp.one_adk.morphy_a2ui_toolset import (
     send_a2ui_json_to_client,
 )
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
-from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
+from hushh_mcp.one_adk.pod_schedule_proposal import (
+    pod_schedule_control_from_result,
+    propose_pod_schedule,
+    review_pod_schedule_control,
+)
 from hushh_mcp.one_adk.skill_toolset import EXPECTED_ONE_SKILL_NAMES, load_one_domain_skills
 from hushh_mcp.one_adk.state_keys import STATE_USER_ID
 from hushh_mcp.one_adk.workspace_toolsets import GmailToolset
@@ -226,7 +230,70 @@ def test_send_a2ui_json_to_client_validates_and_sanitizes_history() -> None:
     assert any(d.get("activityType") == "one.a2ui_surface.v1" for d in descriptors)
 
 
-def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions() -> None:
+def test_saved_schedule_control_can_offer_review_only_in_dev_typed_chat(monkeypatch):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    context = SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"})
+    preview = review_pod_schedule_control("resume", refer_to_last=True, tool_context=context)
+    assert preview == {
+        "status": "review_requested",
+        "type": "pod.schedule_control",
+        "operation": "resume",
+        "query": "",
+        "refer_to_last": True,
+    }
+    assert pod_schedule_control_from_result({**preview, "schedule_id": "untrusted"}) == preview
+    assert pod_schedule_control_from_result({**preview, "query": "a different run"}) is None
+    context.state["temp:one_execution_surface"] = "scheduled_task"
+    assert review_pod_schedule_control("pause", "Pending work", tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+
+
+def test_dev_schedule_preview_delivers_reviewable_terms_without_a_standalone_card(monkeypatch):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    proposal = propose_pod_schedule(
+        "Next meeting prep",
+        "Prepare for the next meeting on Calendar.",
+        "weekly",
+        "2026-12-14T07:30:00-08:00",
+        "America/Los_Angeles",
+        "2026-12-28T07:30:00-08:00",
+    )
+    event = SimpleNamespace(
+        id="evt_1",
+        invocation_id="inv_1",
+        author="one",
+        partial=False,
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="propose_pod_schedule",
+                    response={**proposal, "request_id": "untrusted"},
+                )
+            ],
+        ),
+    )
+    raw = encode_native_chat_output(event)
+    decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
+    assert decoded["content"]["parts"] == [
+        {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
+    ]
+    assert proposal["ends_at"] == "2026-12-28T15:30:00+00:00"
+
+    # An inclusive final date must include that morning's run. The storage
+    # contract rejects every slot at or after the authorization cutoff.
+    recurring = ("Morning note", "Return one line", "daily", "2026-12-13T03:50:00+05:30")
+    inclusive = propose_pod_schedule(*recurring, "Asia/Kolkata", "2026-12-22")
+    assert inclusive["ends_at"] == "2026-12-22T18:30:00+00:00"
+    assert "ends_at" not in propose_pod_schedule(*recurring, "Asia/Kolkata", "2026-02-30")
+    assert "ends_at" not in propose_pod_schedule(*recurring, "Invalid/Zone", "2026-12-22")
+
+
+def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     cases = [
         (
             "manage_connector",
@@ -291,9 +358,10 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
 
 
 def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> None:
-    assert len(EXPECTED_ONE_SKILL_NAMES) == 13
+    assert len(EXPECTED_ONE_SKILL_NAMES) == 15
     skills = load_one_domain_skills()
-    assert len(skills) == 13
+    assert len(skills) == 15
+    assert tuple(skill.name for skill in skills) == EXPECTED_ONE_SKILL_NAMES
     for skill in skills:
         for text in (skill.frontmatter.description, skill.instructions):
             assert "\u2014" not in text, f"Em dash found in skill {skill.frontmatter.name}"
@@ -341,3 +409,110 @@ async def test_workspace_connector_toolset_fails_closed_outside_private_pod(monk
     )
     tools = await toolset.get_tools(readonly_context=non_pod_live_ctx)
     assert tools == []
+
+
+@pytest.mark.asyncio
+async def test_calendar_datetime_dict_formatting_everyday_persona_and_complementarity() -> None:
+    import json
+
+    from hushh_mcp.one_adk.chat_adk_app import _NativeVisualComplementarityPlugin
+    from hushh_mcp.one_adk.morphy_a2ui import (
+        build_browser_live_preview_surface,
+        build_calendar_schedule_surface,
+        build_connector_status_surface,
+        build_schedule_proposal_surface,
+    )
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    # 1. Real Google Calendar nested start/end dicts never leak `{'dateTime': ...}`
+    schedule = build_calendar_schedule_surface(
+        events=[
+            {
+                "summary": "Product Design Review",
+                "start": {
+                    "dateTime": "2026-12-12T10:00:00-08:00",
+                    "timeZone": "America/Los_Angeles",
+                },
+                "end": {"dateTime": "2026-12-12T10:30:00-08:00", "timeZone": "America/Los_Angeles"},
+                "status": "confirmed",
+            },
+            {
+                "summary": "Company Offsite",
+                "start": {"date": "2026-12-14"},
+                "end": {"date": "2026-12-15"},
+                "status": "tentative",
+            },
+        ]
+    )
+    schedule_json = json.dumps(schedule, ensure_ascii=False)
+    assert "dateTime" not in schedule_json
+    assert "{'" not in schedule_json
+    assert "Sat, Dec 12 · 10:00 AM - 10:30 AM" in schedule_json
+    assert "Mon, Dec 14 · All day" in schedule_json
+    assert '"Confirmed"' in schedule_json
+    assert '"Tentative"' in schedule_json
+
+    # 2. Calendar proposal enrichment reads nested plan/start dicts cleanly
+    proposal_surfaces = _enriched_tool_a2ui_surfaces(
+        "propose_calendar_event",
+        {
+            "status": "proposal_ready",
+            "plan": {
+                "title": "Founder Sync",
+                "start_at": "2026-12-12T14:00:00-08:00",
+                "end_at": "2026-12-12T14:45:00-08:00",
+                "duration_minutes": 45,
+            },
+        },
+    )
+    assert len(proposal_surfaces) == 1
+    prop_json = json.dumps(proposal_surfaces[0], ensure_ascii=False)
+    assert "dateTime" not in prop_json
+    assert "Sat, Dec 12" in prop_json
+    assert "2:00 PM - 2:45 PM" in prop_json
+    assert "45 min" in prop_json
+
+    # 3. Everyday user persona: zero "sandbox", "private pod", or "MCP" in A2UI surfaces
+    for surface in (
+        build_connector_status_surface(
+            provider="gmail",
+            status="connected",
+            accounts=[{"email": "owner@hussh.si", "status": "connected", "primary": True}],
+        ),
+        build_connector_status_surface(provider="custom", status="connect_required"),
+        build_browser_live_preview_surface(
+            task_id="task_12345678",
+            title="Amazon Search",
+            origin="https://www.amazon.com",
+        ),
+        build_schedule_proposal_surface(
+            title="Morning Brief",
+            cadence_label="Daily",
+            instruction_summary="Check urgent emails",
+        ),
+    ):
+        dumped = json.dumps(surface).lower()
+        assert "sandbox" not in dumped
+        assert "private pod" not in dumped
+        assert "mcp" not in dumped
+
+    # 4. Complementarity plugin stamps `_ui_surface` when deterministic card is projected
+    plugin = _NativeVisualComplementarityPlugin()
+    fake_tool = SimpleNamespace(name="calendar_events")
+    fake_ctx = SimpleNamespace(state={"temp:one_native_visual_chat": True})
+    updated = await plugin.after_tool_callback(
+        tool=fake_tool,
+        tool_args={},
+        tool_context=fake_ctx,
+        result={
+            "status": "ok",
+            "events": [
+                {
+                    "summary": "Standup",
+                    "start": {"dateTime": "2026-12-12T09:00:00-08:00"},
+                }
+            ],
+        },
+    )
+    assert isinstance(updated, dict)
+    assert updated["_ui_surface"]["rendered"] is True

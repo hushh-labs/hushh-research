@@ -7,6 +7,40 @@ const PORTFOLIO_ANSWER_REDACTED_TEXT = "A private portfolio answer was shown for
 const PORTFOLIO_ANSWER_UNFINISHED_TEXT = "The portfolio read ended before it finished. Ask again.";
 export const TURN_STOPPED_TEXT = "Stopped.";
 export const TURN_DETACHED_STOPPED_TEXT = "Stopped before replying. Try again.";
+/** Active unlocked session visibility window for private portfolio/receipt turns. */
+export const RECEIPT_PRIVATE_SESSION_TTL_MS = 30 * 60 * 1000;
+
+export function isReceiptPrivateVisible(
+  scope: {
+    ownerId?: string;
+    vaultEpoch?: number;
+    conversationId?: string | null;
+    expiresAt?: number;
+  },
+  context: {
+    ownerId?: string | null;
+    isVaultUnlocked: boolean;
+    hasVaultKey: boolean;
+    vaultEpoch: number;
+    conversationId: string | null;
+    activeConversationIdRef?: string | null;
+    nowMs?: number;
+  },
+): boolean {
+  if (!context.isVaultUnlocked || !context.hasVaultKey) return false;
+  if (!context.ownerId || scope.ownerId !== context.ownerId) return false;
+  if (typeof scope.vaultEpoch === "number" && scope.vaultEpoch !== context.vaultEpoch) return false;
+  const now = context.nowMs ?? Date.now();
+  if (typeof scope.expiresAt === "number" && scope.expiresAt <= now) return false;
+  const scopeConversationId = scope.conversationId || null;
+  const stateConversationId = context.conversationId || null;
+  const refConversationId = context.activeConversationIdRef || null;
+  if (!scopeConversationId) return true;
+  if (stateConversationId && scopeConversationId === stateConversationId) return true;
+  if (refConversationId && scopeConversationId === refConversationId) return true;
+  if (!stateConversationId && !refConversationId) return true;
+  return false;
+}
 const STOPPED_TEXTS = new Set([
   TURN_STOPPED_TEXT,
   TURN_DETACHED_STOPPED_TEXT,

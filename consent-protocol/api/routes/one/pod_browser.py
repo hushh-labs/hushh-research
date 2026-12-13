@@ -195,7 +195,9 @@ class CreateTask(StrictContract):
     allowed_origins: list[str] = Field(default_factory=list, max_length=20, repr=False)
     fields: list[InformationField] = Field(default_factory=list, max_length=16)
     start_paused: bool = False
+    spawn_new: bool = False
     linked_request_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{8,128}$")
+    conversation_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_.:-]{1,256}$")
 
     def task_request(self) -> BrowserTaskRequest:
         try:
@@ -205,7 +207,9 @@ class CreateTask(StrictContract):
                 allowed_origins=tuple(self.allowed_origins),
                 fields=tuple(self.fields),
                 start_paused=self.start_paused,
+                spawn_new=self.spawn_new,
                 linked_request_id=self.linked_request_id,
+                conversation_id=self.conversation_id,
             )
         except ValueError:
             raise HTTPException(422, detail={"code": "BROWSER_TASK_REQUEST_INVALID"}) from None

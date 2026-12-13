@@ -264,7 +264,7 @@ def worker(store, **fakes):
         packet_store=store,
         policy=lambda: "policy-1",
         wake=AsyncMock(),
-        placement_resolver=AsyncMock(return_value="shared"),
+        placement_resolver=AsyncMock(return_value="hussh_pods"),
         **fakes,
     )
 

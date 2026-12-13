@@ -89,6 +89,21 @@ def hushh_tool(scope: str, name: Optional[str] = None):
                     if isinstance(port, OwnerFeedConsentCenterPort):
                         await port.authorize_owner_tool(ctx.user_id, ctx.consent_token)
                         return
+                if exact_scope == "cap.pkm.marketplace.view":
+                    from hushh_mcp.services.pod_owner_read_ports import OwnerFeedMarketplacePort
+
+                    marketplace_port = ctx.service_ports.get("marketplace_information")
+                    if isinstance(marketplace_port, OwnerFeedMarketplacePort):
+                        if getattr(marketplace_port, "_owner", None) != ctx.user_id:
+                            raise PermissionError("Marketplace owner mismatch")
+                        authorize = getattr(marketplace_port, "authorize_owner_tool", None)
+                        if callable(authorize):
+                            await authorize(ctx.user_id, ctx.consent_token)
+                        elif not ctx.user_id or str(ctx.user_id).startswith("anonymous:"):
+                            raise PermissionError(
+                                "Marketplace read requires the owner's local session"
+                            )
+                        return
                 await require_owner_scope(
                     ctx.scope_tokens.get(exact_scope, ctx.consent_token),
                     expected_scope=exact_scope,

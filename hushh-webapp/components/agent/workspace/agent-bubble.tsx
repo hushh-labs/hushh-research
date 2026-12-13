@@ -38,6 +38,8 @@ import {
 import { copyTextToClipboard } from "@/components/agent/chat-markdown-link";
 import { chatStructuredExperienceItems } from "@/lib/agent/structured-experience-order";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
+import { compactRedundantA2uiProse, humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
+import type { A2uiSurface } from "@/lib/a2ui/surface-store";
 import type { ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { AgentResponseReportButton } from "@/components/agent/agent-response-report";
 import type { AgentResponseReportReason } from "@/lib/services/agent-chat-client";
@@ -60,6 +62,13 @@ import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
 import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
+import {
+  classifyMediaPreviewKind,
+  FilesMediaPreviewSheet,
+  type FilesMediaPreviewEntry,
+  type FilesMediaPreviewTarget,
+} from "@/components/files/files-media-preview-sheet";
+import { downloadChatAttachment, fetchChatAttachmentBytes } from "@/lib/agent/chat-attachments";
 import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
 import type { A2uiSurfaceFieldValues } from "@/lib/a2ui/agent-bridge";
 import {
@@ -280,6 +289,7 @@ type AgentBubbleProps = {
   allowNativeFinanceActions?: boolean;
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
+  onA2uiFollowUpPrompt?: (prompt: string) => void;
   onMailQuickAction?: (prompt: string) => void;
   onRefreshClient?: () => void;
   /** Controlled by Profile > Appearance "Reasoning & tools" toggle (default false in Chat workspace). */
@@ -376,7 +386,8 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onRetryMemorySave) === Boolean(next.onRetryMemorySave) &&
     Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
     Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
-    Boolean(prev.onMailQuickAction) === Boolean(next.onMailQuickAction) &&
+    Object.is(prev.onA2uiFollowUpPrompt ?? null, next.onA2uiFollowUpPrompt ?? null) &&
+    Object.is(prev.onMailQuickAction ?? null, next.onMailQuickAction ?? null) &&
     Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
     Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true) &&
     (prev.vaultKey ?? null) === (next.vaultKey ?? null) &&
@@ -425,6 +436,7 @@ export const AgentBubble = memo(function AgentBubble({
   allowNativeFinanceActions,
   allowFinancePreviewStart = false,
   onConfirmFinanceAnalysis,
+  onA2uiFollowUpPrompt,
   onMailQuickAction,
   onRefreshClient,
   showAgentTrace = true,
@@ -473,7 +485,28 @@ export const AgentBubble = memo(function AgentBubble({
     message.text,
     !isUser && isStreaming,
   );
-  const assistantText = isUser ? message.text : animated.displayedText;
+  const rawAssistantText = isUser ? message.text : animated.displayedText;
+  const combinedA2uiSurfaces = !isUser
+    ? (() => {
+        const merged = new Map<string, A2uiSurface>();
+        if (nativeSurfaces?.size) {
+          for (const [sid, surf] of nativeSurfaces.entries()) {
+            merged.set(sid, surf);
+          }
+        }
+        for (const item of structuredExperiences) {
+          if (item.experience.type === "one.a2ui_surface.v1") {
+            merged.set(item.experience.surfaceId, item.experience.surface);
+          }
+        }
+        return merged;
+      })()
+    : undefined;
+  const assistantText = isUser
+    ? rawAssistantText
+    : isStreaming
+      ? humanizeA2uiCopy(rawAssistantText) ?? rawAssistantText
+      : compactRedundantA2uiProse(rawAssistantText, combinedA2uiSurfaces);
   const backgroundOnly = Boolean(backgroundCard) && Boolean(message.ephemeral) &&
     !isUser && !isStreaming && !isError && !shouldRenderStreamPanel &&
     assistantText.trim().length === 0;
@@ -754,6 +787,8 @@ export const AgentBubble = memo(function AgentBubble({
 
   const [progressiveEditorReq, setProgressiveEditorReq] =
     useState<A2uiProgressiveEditorRequest | null>(null);
+  const [deliverablePreview, setDeliverablePreview] =
+    useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>(null);
   const [ephemeralCode, setEphemeralCode] = useState<RevealedEphemeralCode | null>(null);
   const [inlineA2uiNotice, setInlineA2uiNotice] = useState<{
     tone: "ok" | "err";
@@ -841,7 +876,7 @@ export const AgentBubble = memo(function AgentBubble({
       conversationId,
       messageId: message.id,
       vaultAccess,
-      onFollowUpPrompt: onMailQuickAction,
+      onFollowUpPrompt: onA2uiFollowUpPrompt ?? onMailQuickAction,
       onContinueConnector: connectorContinuation
         ? (provider) => {
             connectorContinuation.continueAfterConnectorSync(
@@ -853,6 +888,25 @@ export const AgentBubble = memo(function AgentBubble({
       onConfirmFinanceAnalysis,
       onOpenConnections,
       onOpenProgressiveEditor: setProgressiveEditorReq,
+      onPreviewDeliverable: async ({ fileId, fileName, mimeType }) => {
+        const loaded = await fetchChatAttachmentBytes({ fileId });
+        const resolvedMime =
+          loaded.mimeType !== "application/octet-stream" ? loaded.mimeType : mimeType;
+        const kind =
+          classifyMediaPreviewKind(fileName, resolvedMime, {
+            includeTextAndBinary: true,
+          }) ?? "binary";
+        setDeliverablePreview({
+          entry: {
+            id: fileId,
+            name: fileName,
+            mimeType: resolvedMime,
+            size: loaded.bytes.byteLength,
+          },
+          kind,
+          bytes: loaded.bytes,
+        });
+      },
       onRevealSecretCode: async (secretRef) => {
         if (!vaultOwnerToken) return false;
         const firebaseIdToken = await AuthService.getIdToken();
@@ -946,6 +1000,7 @@ export const AgentBubble = memo(function AgentBubble({
               allowFinancePreviewStart={allowFinancePreviewStart}
               onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
               onA2uiSurfaceAction={handleA2uiSurfaceAction}
+              onA2uiFollowUpPrompt={onA2uiFollowUpPrompt}
               onMailQuickAction={onMailQuickAction}
               streamEvents={streamEvents}
               sources={message.sources}
@@ -1176,6 +1231,21 @@ export const AgentBubble = memo(function AgentBubble({
           request={progressiveEditorReq}
           onClose={() => setProgressiveEditorReq(null)}
           onSubmit={handleProgressiveEditorSubmit}
+        />
+        <FilesMediaPreviewSheet
+          target={deliverablePreview}
+          onClose={() => setDeliverablePreview(null)}
+          onDownload={
+            deliverablePreview?.entry.id
+              ? (entry) => {
+                  void downloadChatAttachment({
+                    fileId: entry.id!,
+                    fileName: entry.name,
+                    download: true,
+                  });
+                }
+              : undefined
+          }
         />
       </div>
     </div>

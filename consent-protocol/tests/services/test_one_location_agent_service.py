@@ -2095,17 +2095,12 @@ class FourUserMemoryService(OneLocationAgentService):
         grant_params: dict,
     ) -> dict | None:
         """In-memory implementation of the production transaction seam."""
-        eligible, relationship_circle_id = self._resolve_location_peer_eligibility(
+        relationship_circle_id = self._lock_circle_share_eligibility(
+            None,
             owner_user_id=owner_user_id,
-            other_user_id=recipient_user_id,
-            source_circle_id=requested_circle_id,
+            recipient_user_id=recipient_user_id,
+            requested_circle_id=requested_circle_id,
         )
-        if not eligible:
-            raise OneLocationAgentError(
-                "LOCATION_RECIPIENT_NOT_CONNECTED",
-                "You can only share live location with a connection or active Circle member.",
-                status_code=403,
-            )
         params = {
             **grant_params,
             "source_circle_id": (
@@ -2229,8 +2224,29 @@ class FourUserMemoryService(OneLocationAgentService):
         *,
         owner_user_id: str,
         recipient_user_id: str,
+        lock_owner_settings: bool = False,
     ):
         yield
+
+    def _lock_circle_share_eligibility(
+        self,
+        conn,
+        *,
+        owner_user_id,
+        recipient_user_id,
+        requested_circle_id,
+        require_owned_person_circle=False,
+    ):
+        eligible, circle_id = self._resolve_location_peer_eligibility(
+            owner_user_id=owner_user_id,
+            other_user_id=recipient_user_id,
+            source_circle_id=requested_circle_id,
+        )
+        if not eligible:
+            raise OneLocationAgentError(
+                "LOCATION_RECIPIENT_NOT_CONNECTED", "No active relationship.", status_code=403
+            )
+        return requested_circle_id or circle_id
 
     @contextmanager
     def _event_bound_writer(self):
@@ -2922,6 +2938,8 @@ class FourUserMemoryService(OneLocationAgentService):
         params = params or {}
         if "pg_advisory_xact_lock" in sql:
             return {"locked": None}
+        if "FROM one_location_request_blocks" in sql:
+            return None
         if "FROM one_location_account_settings" in sql:
             # Owner-level sharing posture (migration 221). Tests that model an
             # explicit posture set ``self.account_settings[user_id]``; every
@@ -9671,8 +9689,8 @@ def test_geofence_saved_home_never_persists_server_coordinates(monkeypatch):
 
 
 def test_location_request_block_rejects_blocked_peer_and_allows_unblocked(monkeypatch):
-    service = OneLocationAgentService()
-    blocked_pairs = {("owner", "blocked_peer")}
+    service = FourUserMemoryService()
+    blocked_pairs = {("user_a", "user_b")}
     monkeypatch.setattr(
         service,
         "_is_location_peer_blocked",
@@ -9680,17 +9698,13 @@ def test_location_request_block_rejects_blocked_peer_and_allows_unblocked(monkey
             (owner_user_id, requester_user_id) in blocked_pairs
         ),
     )
-    monkeypatch.setattr(service, "_assert_location_accounts_active", lambda *_: None)
     with pytest.raises(OneLocationAgentError) as failure:
-        service.request_access(requester_user_id="blocked_peer", owner_user_id="owner")
+        service.request_access(requester_user_id="user_b", owner_user_id="user_a")
     assert failure.value.code == "LOCATION_REQUEST_BLOCKED"
     assert failure.value.status_code == 403
 
-    # Negative control: unblocked peer passes the block guard cleanly.
-    assert (
-        service._is_location_peer_blocked(owner_user_id="owner", requester_user_id="friend")
-        is False
-    )
+    allowed = service.request_access(requester_user_id="user_c", owner_user_id="user_a")
+    assert allowed["status"] == "pending"
 
 
 def test_precision_guard_enforces_city_and_allows_explicit_precise_override(monkeypatch):

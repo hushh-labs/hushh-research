@@ -105,6 +105,6 @@ async def test_admitted_root_model_preserves_full_tool_schemas_and_specialist_mo
 
     inventory_before = await inventory(baseline)
     assert len(inventory_before) >= 60 and await inventory(candidate) == inventory_before
-    for name in ("google_search", "finance", "wallet"):
+    for name in ("google_search", "finance"):
         tool = next(t for t in candidate.tools if getattr(t, "name", "") == name)
         assert tool.agent.model.model == model.model

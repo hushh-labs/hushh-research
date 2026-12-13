@@ -40,6 +40,13 @@ import { applyStatementHoldingsEdit } from "@/lib/kai/brokerage/statement-holdin
 import { getActiveStatementSnapshotId, getStatementPortfolio } from "@/lib/kai/brokerage/financial-sources";
 import { HoldingGainLoss } from "@/components/kai/holdings/holding-gain-loss";
 import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
+import { PortfolioValueCard } from "@/components/kai/cards/portfolio-value-card";
+import { PerformanceStrip } from "@/components/kai/performance/performance-strip";
+import { ConcentrationCard } from "@/components/kai/performance/performance-cards";
+import { PortfolioAllocationBreakdown } from "@/components/kai/charts/portfolio-allocation-breakdown";
+import { RiaPicksList } from "@/components/kai/cards/renaissance-market-list";
+import { marketNewsImageUrl } from "@/components/kai/cards/market-news-briefing";
+import { resolvePortfolioCurrency } from "@/lib/kai/market-value-format";
 
 describe("Finance revamp regressions", () => {
   it("maps committee decisions to distinct buy, hold, reduce, and sell labels", () => {
@@ -963,7 +970,7 @@ describe("Finance revamp regressions", () => {
     expect(screen.queryByTestId("analysis-public-only-upsell")).toBeNull();
   });
 
-  it("projects cash-flow totals, holdings snapshot, risk profile, and saved stock verdicts into Consented Financial Summary without leaking account numbers", async () => {
+  it("projects cash-flow totals, holdings snapshot, concentration, winners/losers, risk profile, and saved stock verdicts into Consented Financial Summary without leaking account numbers or device-local reviews", async () => {
     const { formatConsentedFinancialSummary } = await import("@/lib/agent/agent-pkm-memory");
     const summary = formatConsentedFinancialSummary({
       account_number: "9999-SECRET-ACCT",
@@ -973,12 +980,15 @@ describe("Finance revamp regressions", () => {
       },
       portfolio: {
         total_value: 410018.75,
+        cash_value: 18450,
         holdings: [
-          { symbol: "VOO", market_value: 72053 },
-          { symbol: "AAPL", market_value: 44113 },
+          { symbol: "VOO", market_value: 72053, cost_basis: 58318 },
+          { symbol: "AAPL", market_value: 44113, unrealized_gain_loss_pct: 18.4 },
+          { symbol: "JNJ", market_value: 18278, unrealized_gain_loss_pct: -7.4 },
         ],
       },
       profile: { risk_profile: "aggressive_growth" },
+      portfolio_review: { score: 82, takeaway: "Well diversified across 12 positions." },
       analysis_history: {
         AAPL: [{ ticker: "AAPL", decision: "hold", confidence: 0.72, timestamp: "2026-12-11T18:00:00Z" }],
         NVDA: [{ ticker: "NVDA", decision: "buy", confidence: 0.85, timestamp: "2026-12-12T06:00:00Z" }],
@@ -987,9 +997,100 @@ describe("Finance revamp regressions", () => {
     expect(summary).toContain("## Consented Financial Summary");
     expect(summary).toContain("Monthly Cash Flow: inflow $14,500, outflow $8,200, net +$6,300");
     expect(summary).toContain("Recurring Bills Count: 2");
-    expect(summary).toContain("Portfolio Snapshot: 2 holdings, total $410,019");
+    expect(summary).toContain("Recurring Bills: AWS, PG&E");
+    expect(summary).toContain("Portfolio Snapshot: 3 holdings, total $410,019");
+    expect(summary).toContain("Portfolio Posture: top 5 weight 32.8%, cash cushion 4.5% ($18,450)");
+    expect(summary).toContain("Portfolio Movers: 2 up, 1 down; top winner VOO (+23.6%); weakest JNJ (-7.4%)");
+    expect(summary).not.toContain("Portfolio Health Score");
     expect(summary).toContain("Investor Profile: Aggressive Growth");
     expect(summary).toContain("Saved Stock Analyses: NVDA BUY (85%, 2026-12-12); AAPL HOLD (72%, 2026-12-11)");
     expect(summary).not.toContain("9999-SECRET-ACCT");
+  });
+
+  it("never converts US holdings or US stock quotes to INR when Market mode is India, preserves INR portfolios, omits Cap unavailable, and filters ChartMill thumbnails", () => {
+    setMarketCurrencyRegion("owner", "IN");
+    setMarketCurrencyRate({ rate: 90, asOf: "2026-12-13", stale: false });
+    try {
+      const { container, unmount } = render(
+        <div>
+          <PortfolioValueCard
+            value={410018.75}
+            change={12500}
+            changePct={3.14}
+            invested={391569}
+            cash={18450}
+            currency="USD"
+            sourceLabel="Statement"
+            period="Dec 13, 2026"
+          />
+          <PerformanceStrip
+            value={410018.75}
+            sinceBought={{ gain: 87150, pct: 28.6, covered: 12, eligible: 12 }}
+            invested={391569}
+            cash={18450}
+            period="Current portfolio snapshot"
+            currency="USD"
+          />
+          <ConcentrationCard
+            data={[{ symbol: "VOO", name: "Vanguard S&P 500 ETF", marketValue: 72053, weightPct: 17.6 }]}
+            label="Diversified"
+            currency="USD"
+          />
+          <PortfolioAllocationBreakdown
+            data={[{ name: "Equities", value: 391569 }]}
+            totalValue={410018.75}
+            currency="USD"
+          />
+          <RiaPicksList
+            rows={[
+              {
+                symbol: "AAPL",
+                quote_symbol: "AAPL",
+                company_name: "Apple Inc.",
+                sector: "Technology",
+                tier: "ACE",
+                price: 339.27,
+                change_pct: 1.24,
+                market_cap: null,
+              } as KaiHomeRenaissanceItem,
+            ]}
+          />
+        </div>,
+      );
+
+      expect(container.textContent).toContain("$410,018.75");
+      expect(container.textContent).toContain("$72,053");
+      expect(container.textContent).toContain("$339.27");
+      expect(container.textContent).not.toContain("₹");
+      expect(container.textContent).not.toContain("Cap unavailable");
+      unmount();
+
+      // An Indian portfolio keeps its native INR currency cleanly
+      expect(
+        resolvePortfolioCurrency({
+          holdings: [{ currency: "INR" }],
+        }),
+      ).toBe("INR");
+      const inrView = render(
+        <PortfolioValueCard
+          value={125000}
+          invested={100000}
+          cash={25000}
+          currency="INR"
+          sourceLabel="Statement"
+          period="Dec 13, 2026"
+        />,
+      );
+      expect(inrView.container.textContent).toContain("₹1,25,000.00");
+      inrView.unmount();
+
+      // Hotlink-blocked ChartMill thumbnails are filtered cleanly
+      expect(marketNewsImageUrl("https://www.chartmill.com/news/nvda.webp")).toBeNull();
+      expect(marketNewsImageUrl("https://cdn.example.com/news/nvda.jpg")).toBe(
+        "https://cdn.example.com/news/nvda.jpg",
+      );
+    } finally {
+      resetMarketCurrency();
+    }
   });
 });

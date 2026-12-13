@@ -26,6 +26,8 @@ export interface LifecycleEmailDraft {
   timeZone: string | null;
 }
 
+const lifecyclePreferenceWarmCache = new Map<string, LifecycleEmailPreference>();
+
 export function useLifecycleEmailPreference(userId: string | null) {
   const generation = getAuthSessionGeneration();
   const scope = useMemo(
@@ -95,18 +97,35 @@ export function useLifecycleEmailPreference(userId: string | null) {
   };
 
   const empty = useCallback(
-    (): Snapshot => ({
-      scope,
-      value: null,
-      actionRemindersDraft: false,
-      nudgesAndGuidesDraft: false,
-      quietHoursDraft: false,
-      timeZoneDraft: null,
-      loading: !!userId,
-      busy: false,
-      error: null,
-      saved: false,
-    }),
+    (): Snapshot => {
+      const cached = userId ? lifecyclePreferenceWarmCache.get(userId) ?? null : null;
+      if (cached) {
+        return {
+          scope,
+          value: cached,
+          actionRemindersDraft: cached.actionRemindersEnabled,
+          nudgesAndGuidesDraft: cached.nudgesAndGuidesEnabled,
+          quietHoursDraft: cached.quietHoursEnabled,
+          timeZoneDraft: cached.timeZone,
+          loading: false,
+          busy: false,
+          error: null,
+          saved: false,
+        };
+      }
+      return {
+        scope,
+        value: null,
+        actionRemindersDraft: false,
+        nudgesAndGuidesDraft: false,
+        quietHoursDraft: false,
+        timeZoneDraft: null,
+        loading: !!userId,
+        busy: false,
+        error: null,
+        saved: false,
+      };
+    },
     [scope, userId],
   );
 
@@ -119,9 +138,12 @@ export function useLifecycleEmailPreference(userId: string | null) {
     const attempt = ++scope.sequence;
     scope.action++;
     const isCurrent = () => current() && scope.sequence === attempt;
-    setSnapshot(empty());
+    if (!userId || !lifecyclePreferenceWarmCache.has(userId)) {
+      setSnapshot(empty());
+    }
     try {
       const value = await LifecycleEmailPreferenceService.read(userId!, isCurrent);
+      if (userId) lifecyclePreferenceWarmCache.set(userId, value);
       if (isCurrent()) {
         setSnapshot({
           ...empty(),

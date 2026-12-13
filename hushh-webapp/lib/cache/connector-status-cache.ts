@@ -15,8 +15,8 @@
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
 import { privateGoogleStatus } from "@/lib/services/private-google-connections";
 
-const PRIVATE_GOOGLE_CONNECTOR_CHANGED_EVENT = "private-google-connector-changed";
-const PRIVATE_MAIL_GRANTS_CHANGED_EVENT = "private-mail-grants-changed";
+const PRIVATE_GOOGLE_CONNECTOR_CHANGED_EVENT = "one:private-google-connector-changed";
+const PRIVATE_MAIL_GRANTS_CHANGED_EVENT = "one:private-mail-grants-changed";
 import { GOOGLE_CONNECTORS, type GoogleConnector } from "@/lib/one/connector-credential-seal";
 import {
   isVaultSessionEpochCurrent,

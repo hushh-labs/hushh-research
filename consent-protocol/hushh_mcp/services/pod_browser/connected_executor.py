@@ -460,7 +460,7 @@ class ConnectedBrowserWorker:
             raise BrowserRefused("BROWSER_BINDING_REFUSED")
         # Pages load many assets together. Backpressure belongs before the
         # transport queue; a normal burst must not look like a lost dispatch.
-        if self._network_requests >= 512:
+        if self._network_requests >= 2048:
             raise BrowserRefused("BROWSER_NETWORK_REFUSED")
         self._network_requests += 1
         try:

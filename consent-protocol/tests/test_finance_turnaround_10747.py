@@ -302,9 +302,287 @@ def test_one_root_carries_direct_market_tools_and_typed_chat_finance_avoids_voic
     assert "ignore the 40-word spoken limit above" in typed_instr
 
     one_typed_instr = agent_tree._one_runtime_instruction(typed_ctx)
-    assert "LIVE MARKET & STOCK RESEARCH" in one_typed_instr
+    assert "FINANCE AND MARKETS" in one_typed_instr
     assert "get_cached_stock_verdict" in one_typed_instr
 
     voice_ctx = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "voice"})
     voice_instr = agent_tree._finance_runtime_instruction(voice_ctx)
     assert "ignore the 40-word spoken limit above" not in voice_instr
+
+
+def test_production_sentinel_allows_keyless_public_market_and_news_hosts_without_wildcard():
+    from hushh_mcp.services.agent_sandbox.sentinel_proxy_server import (
+        build_base_lease_rules_from_env,
+    )
+
+    prod_rules = build_base_lease_rules_from_env({"HUSHH_DEPLOY_ENV": "production"})
+    assert "*" not in prod_rules
+    assert prod_rules.get("query1.finance.yahoo.com") == "allow"
+    assert prod_rules.get("query2.finance.yahoo.com") == "allow"
+    assert prod_rules.get("news.google.com") == "allow"
+
+
+def test_private_pod_keyless_quote_prioritizes_yahoo_fast_and_rescues_yfinance_timeout(monkeypatch):
+    import hushh_mcp.runtime_settings as runtime_settings
+
+    monkeypatch.setattr(runtime_settings, "pod_mode", lambda: True)
+    monkeypatch.delenv("HUSSH_HUB_BASE_URL", raising=False)
+    pod_fast_plan = fetchers._quote_provider_plan("NVDA", False, False, False)
+    assert [name for name, _fn in pod_fast_plan] == ["yahoo_quote_fast"]
+
+    pod_full_plan = fetchers._quote_provider_plan("NVDA", False, False, True)
+    assert [name for name, _fn in pod_full_plan] == ["yahoo_quote_fast", "yfinance"]
+
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://uat.one.hussh.ai")
+    pod_hub_plan = fetchers._quote_provider_plan("NVDA", False, False, False)
+    assert [name for name, _fn in pod_hub_plan] == ["hub_public_quote", "yahoo_quote_fast"]
+
+    # Even outside pod mode, a yfinance timeout must NOT skip yahoo_quote_fast rescue.
+    monkeypatch.setattr(runtime_settings, "pod_mode", lambda: False)
+    hub_plan = fetchers._quote_provider_plan("NVDA", False, False, False)
+    assert [name for name, _fn in hub_plan] == ["yfinance", "yahoo_quote_fast"]
+    errors: list[str] = []
+    skip_yahoo = fetchers._quote_attempt_failed(
+        RuntimeError("yfinance_timeout"),
+        "yfinance",
+        "yfinance:global",
+        False,
+        "NVDA",
+        0.0,
+        errors,
+    )
+    assert skip_yahoo is False
+
+
+def test_xlsx_converter_and_csv_parser_reconciliation_multi_brokerage():
+    import io
+
+    from openpyxl import Workbook
+
+    from hushh_mcp.agents.portfolio_import.parsers.csv_parser import CSVParser
+    from hushh_mcp.agents.portfolio_import.parsers.xlsx_converter import (
+        InvalidXlsxStatementError,
+        convert_xlsx_to_csv_bytes,
+    )
+
+    wb = Workbook()
+    ws_summary = wb.active
+    ws_summary.title = "Summary"
+    ws_summary.append(["Account Summary", "Value"])
+    ws_summary.append(["Total", "$15,000.00"])
+
+    ws_holdings = wb.create_sheet("Holdings")
+    ws_holdings.append(["Zerodha / Multi-Brokerage Statement Export"])
+    ws_holdings.append(["Instrument", "Qty.", "Avg. cost", "LTP", "Cur. val", "P&L"])
+    ws_holdings.append(["NVDA", 10, "$120.00", "$140.00", "$1,400.00", "$200.00"])
+    ws_holdings.append(["AAPL", 5, "", "$200.00", "$1,000.00", ""])
+    ws_holdings.append(["CASH", 1, "$1.00", "$1.00", "$500.00", "$0.00"])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    xlsx_bytes = buf.getvalue()
+
+    csv_bytes = convert_xlsx_to_csv_bytes(xlsx_bytes)
+    parsed = CSVParser().parse(csv_bytes)
+    by_sym = {h.symbol: h for h in parsed.holdings}
+    assert set(by_sym.keys()) >= {"NVDA", "AAPL", "CASH"}
+    assert by_sym["NVDA"].cost_basis == pytest.approx(1200.0)
+    assert by_sym["NVDA"].unrealized_gain_loss == pytest.approx(200.0)
+    # Missing cost basis must not fabricate cost_basis == market_value
+    assert by_sym["AAPL"].cost_basis == 0.0
+    assert by_sym["AAPL"].unrealized_gain_loss == 0.0
+    # Cash row must be preserved as cash equivalent
+    assert by_sym["CASH"].asset_type == "cash"
+    assert by_sym["CASH"].market_value == pytest.approx(500.0)
+    assert parsed.ending_value == pytest.approx(2900.0)
+
+    with pytest.raises(InvalidXlsxStatementError):
+        convert_xlsx_to_csv_bytes(b"not-a-valid-xlsx-zip")
+
+
+def test_cross_agent_flywheel_feature_flag_and_prompt_kernel_gating(monkeypatch):
+    from hushh_mcp.one_adk.prompt_kernel import _build_finance_cue
+    from hushh_mcp.services.connector_feature_admission import FEATURES
+
+    assert "one_finance_cross_agent_flywheel" in FEATURES
+
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.delenv("ONE_FINANCE_CROSS_AGENT_FLYWHEEL", raising=False)
+    monkeypatch.setenv("CONNECTOR_INTERNAL_OWNER_COHORT", "owner-flywheel-1")
+    state = {STATE_EXECUTION_SURFACE: "typed_chat", "hussh:user_id": "owner-flywheel-1"}
+    cue_off = _build_finance_cue(state.get, typed_finance_chat=True)
+    assert "CROSS-AGENT MONEY FLYWHEEL" not in cue_off
+
+    monkeypatch.setenv("ONE_FINANCE_CROSS_AGENT_FLYWHEEL", "true")
+    cue_on = _build_finance_cue(state.get, typed_finance_chat=True)
+    assert "CROSS-AGENT MONEY FLYWHEEL" in cue_on
+
+    # Fail-closed for users outside the cohort and in production
+    other_state = {STATE_EXECUTION_SURFACE: "typed_chat", "hussh:user_id": "owner-outside-cohort"}
+    assert "CROSS-AGENT MONEY FLYWHEEL" not in _build_finance_cue(
+        other_state.get, typed_finance_chat=True
+    )
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    assert "CROSS-AGENT MONEY FLYWHEEL" not in _build_finance_cue(
+        state.get, typed_finance_chat=True
+    )
+
+
+@pytest.mark.asyncio
+async def test_private_pod_closed_market_replays_hub_public_quotes_and_seeds_l1(monkeypatch):
+    """PR-1A: Closed US market inside a cold Private Pod replays Hub L2 via public /api/market/quotes."""
+    from datetime import datetime, timezone
+    from unittest.mock import AsyncMock
+
+    import httpx
+
+    import hushh_mcp.runtime_settings as runtime_settings
+    from hushh_mcp.market_data.ports import MarketDataRequest
+    from hushh_mcp.services import market_provider_cache
+    from hushh_mcp.services.market_insights_cache import MarketInsightsCache
+    from hushh_mcp.services.market_refresh_policy import MarketPriceRefreshPaused
+
+    # Sunday 2026-12-13 15:00 UTC -> US market closed.
+    closed_ts = datetime(2026, 12, 13, 15, 0, 0, tzinfo=timezone.utc).timestamp()
+    monkeypatch.setattr(market_provider_cache.time, "time", lambda: closed_ts)
+    monkeypatch.setattr(market_provider_cache, "us_market_is_open", lambda _m=None: False)
+
+    class _NoDbPodStore:
+        async def get_entry(self, _key: str):
+            return None
+
+        async def find_latest_by_prefix(self, _prefix: str, *, limit: int = 6):
+            return []
+
+    local_cache = MarketInsightsCache()
+    monkeypatch.setattr(market_provider_cache, "market_insights_cache", local_cache)
+    monkeypatch.setattr(
+        market_provider_cache, "get_market_cache_store_service", lambda: _NoDbPodStore()
+    )
+
+    seen_requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "success": True,
+                "quotes": [
+                    {
+                        "symbol": "NVDA",
+                        "price": 127.95,
+                        "change_percent": 1.895,
+                        "change_pct": 1.895,
+                        "as_of": "2026-12-11T20:55:24+00:00",
+                        "is_stale": True,
+                        "market_state": "closed",
+                        "company_name": "NVIDIA Corporation",
+                        "source": "Yahoo Chart (Batch)",
+                    }
+                ],
+            },
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        fetchers.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+    req = MarketDataRequest("quote", ("NVDA",), allow_slow_fallbacks=False)
+
+    # Negative control: non-pod Hub mode must NOT call Hub public quotes on closed cold miss.
+    monkeypatch.setattr(runtime_settings, "pod_mode", lambda: False)
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://uat.one.hussh.ai")
+    with pytest.raises(MarketPriceRefreshPaused):
+        await market_provider_cache.cached_market_provider_read(
+            req,
+            provider_identity="legacy:fh0:fmp0",
+            fetcher=AsyncMock(side_effect=AssertionError("live external fetcher must not run")),
+        )
+    assert seen_requests == []
+
+    # Positive path: Private Pod reads Hub's public last-close cache with zero PII/auth headers.
+    monkeypatch.setattr(runtime_settings, "pod_mode", lambda: True)
+    quote = await market_provider_cache.cached_market_provider_read(
+        req,
+        provider_identity="legacy:fh0:fmp0",
+        fetcher=AsyncMock(side_effect=AssertionError("live external fetcher must not run")),
+    )
+    assert quote["ticker"] == "NVDA"
+    assert quote["price"] == pytest.approx(127.95)
+    assert quote["change_percent"] == pytest.approx(1.895)
+    assert quote["is_stale"] is True
+    assert quote["stale_reason"] == "market_closed"
+    assert quote["quoted_at"] == "2026-12-11T20:55:24+00:00"
+    assert len(seen_requests) == 1
+    assert str(seen_requests[0].url) == "https://uat.one.hussh.ai/api/market/quotes?symbols=NVDA"
+    req_header_keys = {k.lower() for k in seen_requests[0].headers.keys()}
+    assert "authorization" not in req_header_keys
+    assert "x-hushh-pod-id" not in req_header_keys
+    assert "x-hushh-pod-space" not in req_header_keys
+
+    # Repeat read inside the same pod hits seeded L1 memory with zero Hub HTTP hops.
+    second = await market_provider_cache.cached_market_provider_read(
+        req,
+        provider_identity="legacy:fh0:fmp0",
+        fetcher=AsyncMock(side_effect=AssertionError("live external fetcher must not run")),
+    )
+    assert second["price"] == pytest.approx(127.95)
+    assert len(seen_requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_yahoo_chart_403_falls_back_to_query2_and_quote_row_preserves_none_change(
+    monkeypatch,
+):
+    """PR-1A: 403 on query1 fails over to query2; unknown change_pct stays None (never 0.0)."""
+    import httpx
+
+    from hushh_mcp.one_adk import finance_market_tools
+
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "query1.finance.yahoo.com":
+            return httpx.Response(403, json={})
+        return httpx.Response(
+            200,
+            json={
+                "chart": {
+                    "result": [
+                        {
+                            "meta": {
+                                "symbol": "NVDA",
+                                "regularMarketPrice": 127.95,
+                                "longName": "NVIDIA Corporation",
+                                "currency": "USD",
+                                "regularMarketTime": 1797022524,
+                            }
+                        }
+                    ]
+                }
+            },
+        )
+
+    original_client = httpx.AsyncClient
+    monkeypatch.setattr(fetchers, "_provider_in_cooldown", lambda _k: False)
+    monkeypatch.setattr(
+        fetchers.httpx,
+        "AsyncClient",
+        lambda **kwargs: original_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+    rows = await fetchers._fetch_yahoo_quotes(["NVDA"])
+    assert hosts == ["query1.finance.yahoo.com", "query2.finance.yahoo.com"]
+    assert len(rows) == 1
+    assert rows[0]["price"] == pytest.approx(127.95)
+    assert rows[0]["change_percent"] is None
+
+    normalized = finance_market_tools._quote_row("NVDA", rows[0])
+    assert normalized is not None
+    assert normalized["change_percent_today"] is None
+    assert normalized["as_of"] == rows[0]["quoted_at"]

@@ -14,6 +14,7 @@ vi.mock("@/lib/services/api-service", () => ({
 import {
   DIRECT_MESSAGE_MAX_LENGTH,
   DirectMessagesService,
+  DirectMessagesServiceRequestError,
   normalizeDirectMessageContent,
 } from "@/lib/services/direct-messages-service";
 import { inspectVoiceMessage } from "@/lib/direct-messages/voice-message";
@@ -360,7 +361,74 @@ describe("DirectMessagesService", () => {
 describe("encrypted selection navigation", () => {
   it("puts only the server token in the browser href", async () => {
     apiFetch.mockResolvedValue(Response.json({ token: "dm1.opaque", kind: "conversation", ref: "internal-id" }));
-    expect(await DirectMessagesService.routeHref({ idToken: "auth", conversationId: "internal-id" })).toBe("/one/messages?token=dm1.opaque");
+    await expect(DirectMessagesService.routeHref({ idToken: "auth", conversationId: "internal-id" })).resolves.toBe("/one/messages?token=dm1.opaque");
     expect(apiFetch).toHaveBeenLastCalledWith("/api/one/messages/route-token", expect.objectContaining({ method: "POST", body: JSON.stringify({ conversationId: "internal-id" }), cache: "no-store" }));
+  });
+});
+
+describe("preflight sendMessage validation errors", () => {
+  it("throws preflight DirectMessagesServiceRequestError for client validation failures without calling apiFetch", async () => {
+    await expect(
+      DirectMessagesService.sendMessage({
+        idToken: "firebase-token",
+        recipientPersonRef: "   ",
+        content: "hello",
+      }),
+    ).rejects.toMatchObject({
+      name: "DirectMessagesServiceRequestError",
+      status: 400,
+      code: "DIRECT_MESSAGE_VALIDATION_FAILED",
+      preflight: true,
+    });
+
+    await expect(
+      DirectMessagesService.sendMessage({
+        idToken: "firebase-token",
+        recipientPersonRef: "person-public-ref",
+        content: "   ",
+      }),
+    ).rejects.toMatchObject({
+      name: "DirectMessagesServiceRequestError",
+      status: 422,
+      code: "DIRECT_MESSAGE_VALIDATION_FAILED",
+      preflight: true,
+    });
+
+    const badPngBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+    const badPng = new File([badPngBytes], "bad.png", { type: "image/png" });
+    Object.defineProperty(badPng, "arrayBuffer", { value: async () => badPngBytes.buffer });
+    const attachmentErr = await DirectMessagesService.sendMessage({
+      idToken: "firebase-token",
+      recipientPersonRef: "person-public-ref",
+      content: "",
+      attachment: badPng,
+    }).catch((error: unknown) => error);
+    expect(attachmentErr).toBeInstanceOf(DirectMessagesServiceRequestError);
+    expect(attachmentErr).toMatchObject({
+      status: 422,
+      code: "DIRECT_MESSAGE_VALIDATION_FAILED",
+      preflight: true,
+    });
+
+    const hugeFile = {
+      name: "huge.pdf",
+      type: "application/pdf",
+      size: 5 * 1024 * 1024 + 1,
+      arrayBuffer: async () => new ArrayBuffer(0),
+    } as unknown as File;
+    await expect(
+      DirectMessagesService.sendMessage({
+        idToken: "firebase-token",
+        recipientPersonRef: "person-public-ref",
+        content: "",
+        attachment: hugeFile,
+      }),
+    ).rejects.toMatchObject({
+      status: 422,
+      code: "DIRECT_MESSAGE_VALIDATION_FAILED",
+      preflight: true,
+    });
+
+    expect(apiFetch).not.toHaveBeenCalled();
   });
 });

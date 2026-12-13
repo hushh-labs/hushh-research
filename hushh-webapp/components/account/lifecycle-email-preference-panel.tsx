@@ -101,39 +101,41 @@ export function LifecycleEmailPreferencePanel({ model }: { model: LifecycleEmail
 
   if (!model.value) {
     return (
-      <SettingsRow
-        icon={Bell}
-        iconTone="capability"
-        title={ACTION_REMINDERS_TITLE}
-        description={
-          <>
-            <span>{ACTION_REMINDERS_DESCRIPTION}</span>
-            {model.loading ? (
-              <span role="status" className="block">
-                Loading reminder preferences...
-              </span>
-            ) : null}
-            {model.error ? (
-              <span role="alert" className="block">
-                {model.error}
-              </span>
-            ) : null}
-          </>
-        }
-        trailing={
-          !model.loading ? (
-            <Button
-              type="button"
-              variant="link"
-              className="min-h-11 px-2"
-              aria-label="Retry reminder preferences"
-              onClick={() => void model.refresh()}
-            >
-              Retry
-            </Button>
-          ) : null
-        }
-      />
+      <div className="min-h-[216px]">
+        <SettingsRow
+          icon={Bell}
+          iconTone="capability"
+          title={ACTION_REMINDERS_TITLE}
+          description={
+            <>
+              <span>{ACTION_REMINDERS_DESCRIPTION}</span>
+              {model.loading ? (
+                <span role="status" className="block">
+                  Loading reminder preferences...
+                </span>
+              ) : null}
+              {model.error ? (
+                <span role="alert" className="block">
+                  {model.error}
+                </span>
+              ) : null}
+            </>
+          }
+          trailing={
+            !model.loading ? (
+              <Button
+                type="button"
+                variant="link"
+                className="min-h-11 px-2"
+                aria-label="Retry reminder preferences"
+                onClick={() => void model.refresh()}
+              >
+                Retry
+              </Button>
+            ) : null
+          }
+        />
+      </div>
     );
   }
 

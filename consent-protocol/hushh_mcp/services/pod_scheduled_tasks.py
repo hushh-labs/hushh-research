@@ -80,6 +80,7 @@ class ScheduledTasks:
         *,
         grant: dict,
         caller_check: Callable[[], Awaitable[None]] | None = None,
+        require_background_access: bool = False,
     ) -> dict:
         self.delivery.require_ready()
         now = int(self.clock())
@@ -87,9 +88,8 @@ class ScheduledTasks:
         if capability is None:
             raise ScheduleRefused("SCHEDULE_CAPABILITY_UNAVAILABLE")
         if (
-            request.missed_run_policy is not None
-            and request.capability not in EDITABLE_RECURRING_CAPABILITIES
-        ):
+            request.missed_run_policy is not None or request.monthly_rule is not None
+        ) and request.capability not in EDITABLE_RECURRING_CAPABILITIES:
             raise ScheduleRefused("SCHEDULE_CAPABILITY_UNAVAILABLE")
         # Authored adapter scopes, never a caller assertion or a model result.
         grant = {**grant, "scopes": capability_scopes(capability)}
@@ -103,9 +103,11 @@ class ScheduledTasks:
         await authorize(
             {"grant": grant, "authorization_expires_at": request.authorization_expires_at}
         )
-        # Requests persisted before weekday selection keep their exact retry identity.
+        # Omitted recurrence options preserve the exact identity of earlier requests.
         fingerprint_exclude = {
-            key for key in ("weekdays", "missed_run_policy") if getattr(request, key) is None
+            key
+            for key in ("weekdays", "missed_run_policy", "monthly_rule")
+            if getattr(request, key) is None
         }
         fingerprint = hashlib.sha256(
             request.model_dump_json(exclude=fingerprint_exclude).encode()
@@ -152,6 +154,11 @@ class ScheduledTasks:
                 "repeat": request.repeat,
                 **({"weekdays": request.weekdays} if request.weekdays is not None else {}),
                 **(
+                    {"monthly_rule": request.monthly_rule}
+                    if request.monthly_rule is not None
+                    else {}
+                ),
+                **(
                     {"missed_run_policy": request.missed_run_policy}
                     if request.missed_run_policy is not None
                     else {}
@@ -169,7 +176,9 @@ class ScheduledTasks:
             }
 
         try:
-            row = await self._change(edit, authorize=authorize)
+            row = await self._change(
+                edit, authorize=authorize, background=require_background_access
+            )
         except ExistingSchedule as existing:
             row = existing.row
         if row["state"] == "pending_delivery":
@@ -225,6 +234,7 @@ class ScheduledTasks:
         original_run_at: int | None = None,
         caller_check: Callable[[], Awaitable[None]] | None = None,
         caller_grant: dict | None = None,
+        require_background_access: bool = False,
     ) -> dict:
         if operation not in {
             "pause",
@@ -402,7 +412,9 @@ class ScheduledTasks:
                         }
                     )
 
-        row = await self._change(edit, authorize=authorize)
+        row = await self._change(
+            edit, authorize=authorize, background=require_background_access and needs_delivery
+        )
         if needs_delivery and row["state"] == "pending_delivery":
             await self._offer(row, caller_check=caller_check)
         return await self.get(row["id"])
@@ -410,14 +422,14 @@ class ScheduledTasks:
     async def _snapshot(self):
         return await self.journal.snapshot()
 
-    async def _change(self, edit, *, authorize=None):
-        return await self.journal.change(edit, authorize=authorize)
+    async def _change(self, edit, *, authorize=None, background=False):
+        return await self.journal.change(edit, authorize=authorize, background=background)
 
     async def _check_horizon(self, row):
         await self.journal.check_horizon(row)
 
-    async def list(self) -> list[dict]:
-        return await self.journal.list()
+    async def list(self, *, goal_id: str | None = None) -> list[dict]:
+        return await self.journal.list(goal_id=goal_id)
 
     async def get(self, schedule_id: str) -> dict:
         return await self.journal.get(schedule_id)

@@ -250,6 +250,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         notifyPrivateGoogleConnectorChanged(connector, 'recheck');
       } else {
         const outcome = await connectGoogleConnector(connector, {
+          ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
           vaultOwnerCapability: vaultOwnerToken,
           isCurrent: current,
         });
@@ -272,6 +273,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     setBusy(connector); setMessage(''); setHandoff(null);
     try {
       const outcome = await connectGoogleConnector(connector, {
+        ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
         mailAccount: { mode: 'add' },
         vaultOwnerCapability: vaultOwnerToken,
         isCurrent: current,
@@ -294,6 +296,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     setMailAccountBusyId(account.accountId); setMessage(''); setHandoff(null);
     try {
       const outcome = await connectGoogleConnector(connector, {
+        ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
         mailAccount: { mode: 'reconnect', accountId: account.accountId, credentialId: account.credentialId },
         vaultOwnerCapability: vaultOwnerToken,
         isCurrent: current,

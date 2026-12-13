@@ -1,5 +1,5 @@
 import { resolveAppEnvironment } from "@/lib/app-env";
-import { ApiService } from "./api-service";
+import { ApiService, type ApiFetchOptions } from "./api-service";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { isScheduledTaskId } from "@/lib/navigation/scheduled-run-link";
@@ -27,18 +27,59 @@ export function areScheduledTasksAvailable(): boolean {
   return resolveAppEnvironment() !== "production";
 }
 
+/** Formats a Unix epoch-second schedule/reminder timestamp in the owner's local timezone with an explicit timezone label. */
+export function formatLocalScheduleDateTime(epochSeconds: number): string {
+  const date = new Date(epochSeconds * 1000);
+  if (!Number.isFinite(date.getTime())) return "";
+  try {
+    const localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return new Intl.DateTimeFormat(undefined, {
+      ...(localTimeZone ? { timeZone: localTimeZone } : {}),
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    }).format(date);
+  } catch {
+    return date.toLocaleString();
+  }
+}
+
+/** Returns the owner's current browser IANA timezone name for display fallbacks. */
+export function localScheduleTimeZoneName(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local time";
+  } catch {
+    return "Local time";
+  }
+}
+
+// The Dev Sandbox may still be committing a schedule or resuming an approved run
+// after the normal fetch deadline. Wait for its answer without replaying the write.
+function scheduleWriteTimeoutMs(): number | undefined {
+  return resolveAppEnvironment() === "development" ? 210_000 : undefined;
+}
+
 const SCHEDULE_REPEATS = ["once", "daily", "weekly", "monthly"] as const;
 export const SCHEDULE_WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"] as const;
 export type ScheduleRepeat = (typeof SCHEDULE_REPEATS)[number];
+export type MonthlyRule = "last_day";
 export type MissedRunPolicy = "skip" | "run_latest_once";
 export type ScheduleRecurrence = {
   repeat: Exclude<ScheduleRepeat, "once">;
   weekdays?: number[];
+  monthlyRule?: MonthlyRule;
   missedRunPolicy?: MissedRunPolicy;
   endsAt: number;
 };
 export type ScheduledRun = { id?: string; state: string; started_at: number; finished_at?: number };
-export type ScheduledRunResult = { outcome: "completed" | "blocked"; summary: string };
+export type ScheduledRunResult = {
+  outcome: "completed" | "blocked";
+  summary: string;
+  checkpoint_notes?: { id: string; label: string; note: string }[];
+};
 export type PodActionScheduledPreview = {
   kind: "pod_action_review";
   version: 1;
@@ -92,6 +133,7 @@ const SCHEDULED_POD_ACTION_TOOLS = new Set([
   "propose_drive_file_share",
   "propose_drive_file_trash",
   "propose_scheduled_checkpoint_note",
+  "propose_scheduled_gmail_send",
 ]);
 
 function parsePodActionScheduledPreview(value: unknown): PodActionScheduledPreview | null {
@@ -152,6 +194,11 @@ function parsePodActionScheduledPreview(value: unknown): PodActionScheduledPrevi
     typeof terms.callId !== "string" ||
     !terms.callId ||
     terms.proposalId !== raw.proposalId ||
+    (raw.toolName === "propose_scheduled_gmail_send" && (
+      resolveAppEnvironment() !== "development" || terms.environment !== "dev" ||
+      terms.connectorId !== "gmail" || terms.proposalKind !== "gmail_mailbox" ||
+      !raw.proposalId.startsWith("gmod_")
+    )) ||
     !["calendar", "gmail_mailbox", "drive", "sandbox_note"].includes(String(terms.proposalKind))
   ) {
     return null;
@@ -193,6 +240,7 @@ export type ScheduledTask = {
     | "needs_review";
   repeat: ScheduleRepeat;
   weekdays?: number[];
+  monthly_rule?: MonthlyRule;
   missed_run_policy?: MissedRunPolicy;
   timezone: string;
   next_run_at: number;
@@ -210,8 +258,10 @@ export type ScheduledTasksStatus = {
   run_now_available?: boolean;
   reschedule_next_available?: boolean;
   recurrence_controls_available?: boolean;
+  monthly_last_day_available?: boolean;
   occurrence_options_available?: boolean;
   files_via_schedule?: boolean;
+  goal_links_available?: boolean;
   tasks: ScheduledTask[];
   authorization_limit_at: number | null;
 };
@@ -257,6 +307,7 @@ function parseTask(value: unknown): ScheduledTask {
       "needs_review",
     ].includes(row.state) ||
     !SCHEDULE_REPEATS.includes(row.repeat) ||
+    (row.monthly_rule !== undefined && (row.repeat !== "monthly" || row.monthly_rule !== "last_day")) ||
     (row.missed_run_policy !== undefined && (
       row.repeat === "once" || !["skip", "run_latest_once"].includes(row.missed_run_policy)
     )) ||
@@ -297,6 +348,7 @@ function parseTask(value: unknown): ScheduledTask {
     state: row.state,
     repeat: row.repeat,
     ...(row.weekdays ? { weekdays: row.weekdays } : {}),
+    ...(row.monthly_rule ? { monthly_rule: row.monthly_rule } : {}),
     ...(row.missed_run_policy ? { missed_run_policy: row.missed_run_policy } : {}),
     timezone: row.timezone,
     next_run_at: row.next_run_at,
@@ -342,6 +394,31 @@ export class PodScheduleError extends Error {
   }
 }
 
+export function scheduledRunBlockMessage(code: string | null): string | null {
+  switch (code) {
+    case "SCHEDULE_GOAL_LINK_UNAVAILABLE":
+      return "This goal hasn’t reached your private agent. Open the saved goal and try again.";
+    case "SCHEDULE_LOCKDOWN_PAUSED":
+      return "Session-only lockdown is on. Background work can resume after lockdown is turned off in Hosting.";
+    case "SCHEDULE_TIME_REFUSED":
+      return "That time has passed or is outside the allowed period. Choose a new time.";
+    case "SCHEDULE_GRANT_REFUSED":
+    case "SCHEDULE_GRANT_REVOKED":
+    case "SCHEDULE_NEW_APPROVAL_REQUIRED":
+      return "This run needs current private-agent access. Check Hosting and review the schedule again.";
+    case "SCHEDULE_OWNER_POD_REQUIRED":
+    case "SCHEDULE_CALLER_CHANGED":
+      return "Connect and unlock your private agent, then try again.";
+    case "SCHEDULE_CLOUD_DELIVERY_UNQUALIFIED":
+    case "SCHEDULE_DELIVERY_NOT_CONFIGURED":
+      return "Background delivery is unavailable on this private agent. Check Hosting before scheduling.";
+    case "SCHEDULE_REVISION_CONFLICT":
+      return "This run changed since it was reviewed. Check its current state before confirming again.";
+    default:
+      return null;
+  }
+}
+
 /** Direct admitted pod only. No hub task contents, local timer, or Shared fallback. */
 export class PodScheduledTasksClient {
   private reviewedPodId: string | null = null;
@@ -350,7 +427,7 @@ export class PodScheduledTasksClient {
 
   private async request(
     path: "tasks" | "tasks/control" | "tasks/review" | "tasks/continue" | `tasks?${string}`,
-    init: RequestInit,
+    init: ApiFetchOptions,
     signal?: AbortSignal,
   ): Promise<unknown> {
     if (!areScheduledTasksAvailable()) throw new Error("SCHEDULE_UNAVAILABLE");
@@ -365,7 +442,7 @@ export class PodScheduledTasksClient {
     const abort = () => request.abort();
     signal?.addEventListener("abort", abort, { once: true });
     if (signal?.aborted) abort();
-    const timer = setTimeout(abort, 45_000);
+    const timer = setTimeout(abort, init.timeoutMs ?? 45_000);
     try {
       const admission = await untilAborted(
         ApiService.getComputerUseAdmission(request.signal),
@@ -376,7 +453,7 @@ export class PodScheduledTasksClient {
       if (this.reviewedPodId !== null && admission.podId !== this.reviewedPodId)
         throw new Error("SCHEDULE_OWNER_POD_CHANGED");
       this.reviewedPodId = admission.podId;
-      const response = await untilAborted(
+      const send = () => untilAborted(
         ApiService.ownerPodRequest(
           path,
           { ...init, signal: request.signal, cache: "no-store" },
@@ -387,6 +464,15 @@ export class PodScheduledTasksClient {
         ),
         request.signal,
       );
+      let response = await send();
+      // A transient object-store failure can interrupt reading a settled result.
+      // Reuse this owner's original deadline and pinned Pod. Never replay a write.
+      if (response.status === 500 && init.method === "GET" && path.startsWith("tasks?result_for=") &&
+          resolveAppEnvironment() === "development" && current()) {
+        await response.body?.cancel().catch(() => undefined);
+        if (!current()) throw new Error("SCHEDULE_OWNER_CHANGED");
+        response = await send();
+      }
       // A refusal carries the pod's own code in its body. It is read as a refusal, never as a
       // transport failure, so the caller sees why the pod said no.
       let body: { detail?: { code?: unknown; schedule_id?: unknown } } | undefined;
@@ -417,9 +503,11 @@ export class PodScheduledTasksClient {
   }
 
   async status(signal?: AbortSignal): Promise<ScheduledTasksStatus> {
+    // A cold Dev Sandbox can spend over a minute restoring the owner's journal.
+    // Bound the same read at both transport layers and preserve caller cancellation.
     const body = (await this.request(
       "tasks",
-      { method: "GET" },
+      { method: "GET", timeoutMs: resolveAppEnvironment() === "development" ? 120_000 : undefined },
       signal,
     )) as ScheduledTasksStatus;
     if (
@@ -440,8 +528,10 @@ export class PodScheduledTasksClient {
       (body.run_now_available !== undefined && typeof body.run_now_available !== "boolean") ||
       (body.reschedule_next_available !== undefined && typeof body.reschedule_next_available !== "boolean") ||
       (body.recurrence_controls_available !== undefined && typeof body.recurrence_controls_available !== "boolean") ||
+      (body.monthly_last_day_available !== undefined && typeof body.monthly_last_day_available !== "boolean") ||
       (body.occurrence_options_available !== undefined && typeof body.occurrence_options_available !== "boolean") ||
       (body.files_via_schedule !== undefined && typeof body.files_via_schedule !== "boolean") ||
+      (body.goal_links_available !== undefined && typeof body.goal_links_available !== "boolean") ||
       (body.repeat_modes !== undefined && (!Array.isArray(body.repeat_modes) ||
         body.repeat_modes.length > SCHEDULE_REPEATS.length ||
         body.repeat_modes.some(mode => !SCHEDULE_REPEATS.includes(mode)))) ||
@@ -458,12 +548,30 @@ export class PodScheduledTasksClient {
       ...(body.reschedule_next_available !== undefined ? { reschedule_next_available: body.reschedule_next_available } : {}),
       ...(body.recurrence_controls_available !== undefined
         ? { recurrence_controls_available: body.recurrence_controls_available } : {}),
+      ...(body.monthly_last_day_available !== undefined
+        ? { monthly_last_day_available: body.monthly_last_day_available } : {}),
       ...(body.occurrence_options_available !== undefined
         ? { occurrence_options_available: body.occurrence_options_available } : {}),
       ...(body.files_via_schedule !== undefined ? { files_via_schedule: body.files_via_schedule } : {}),
+      ...(body.goal_links_available !== undefined ? { goal_links_available: body.goal_links_available } : {}),
       tasks,
       authorization_limit_at: body.authorization_limit_at,
     };
+  }
+
+  async listForGoal(goalId: string, signal: AbortSignal): Promise<ScheduledTask[]> {
+    const query = new URLSearchParams({ goal_for: goalId });
+    const body = await this.request(`tasks?${query}`, { method: "GET" }, signal) as {
+      goal_id?: string; tasks?: unknown[];
+    } | null;
+    if (!body || body.goal_id !== goalId || !Array.isArray(body.tasks) || body.tasks.length > 50) {
+      throw new Error("SCHEDULE_GOAL_LINK_UNAVAILABLE");
+    }
+    const tasks = body.tasks.map(parseTask);
+    if (new Set(tasks.map(task => task.id)).size !== tasks.length) {
+      throw new Error("SCHEDULE_RESPONSE_REFUSED");
+    }
+    return tasks;
   }
 
   async control(
@@ -544,29 +652,32 @@ export class PodScheduledTasksClient {
 
   async scheduleOne(
     terms: {
-      title: string; goal: string; runAt: number; expiresAt: number; requestId: string; timezone: string;
+      title: string; goal: string; goalId?: string; runAt: number; expiresAt: number; requestId: string; timezone: string;
       recurrence?: Omit<ScheduleRecurrence, "endsAt">;
     },
     signal: AbortSignal,
   ): Promise<ScheduledTask> {
     const task = parseTask(await this.request("tasks", {
       method: "POST",
+      timeoutMs: scheduleWriteTimeoutMs(),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         request_id: terms.requestId,
         title: terms.title,
         capability: ONE_TASK_TEMPLATE,
-        parameters: { goal: terms.goal },
+        parameters: { goal: terms.goal, ...(terms.goalId ? { goal_id: terms.goalId } : {}) },
         first_run_at: terms.runAt,
         repeat: terms.recurrence?.repeat ?? "once",
         ...(terms.recurrence?.weekdays ? { weekdays: terms.recurrence.weekdays } : {}),
+        ...(terms.recurrence?.monthlyRule ? { monthly_rule: terms.recurrence.monthlyRule } : {}),
         ...(terms.recurrence?.missedRunPolicy ? { missed_run_policy: terms.recurrence.missedRunPolicy } : {}),
         timezone: terms.timezone,
         authorization_expires_at: terms.expiresAt,
         confirmed: true,
       }),
     }, signal));
-    if (task.capability !== ONE_TASK_TEMPLATE) throw new Error("SCHEDULE_RESPONSE_REFUSED");
+    if (task.capability !== ONE_TASK_TEMPLATE || task.monthly_rule !== terms.recurrence?.monthlyRule)
+      throw new Error("SCHEDULE_RESPONSE_REFUSED");
     return task;
   }
 
@@ -582,10 +693,17 @@ export class PodScheduledTasksClient {
     const body = await this.request(`tasks?${query}`, { method: "GET" }, signal) as { result?: ScheduledRunResult };
     const result = body?.result;
     if (!result || !["completed", "blocked"].includes(result.outcome) ||
-        typeof result.summary !== "string" || !result.summary.trim() || result.summary.length > 2000) {
+        typeof result.summary !== "string" || !result.summary.trim() || Array.from(result.summary).length > 2000) {
       throw new Error("SCHEDULE_RESPONSE_REFUSED");
     }
-    return { outcome: result.outcome, summary: result.summary };
+    const notes = result.checkpoint_notes;
+    if (notes !== undefined && (!Array.isArray(notes) || notes.some((item) =>
+      !item || typeof item.id !== "string" || !/^gsbx_[A-Za-z0-9_-]{32}$/.test(item.id) ||
+      typeof item.label !== "string" || !item.label.trim() || Array.from(item.label).length > 80 ||
+      typeof item.note !== "string" || !item.note.trim() || Array.from(item.note).length > 500))) {
+      throw new Error("SCHEDULE_RESPONSE_REFUSED");
+    }
+    return { outcome: result.outcome, summary: result.summary, ...(notes ? { checkpoint_notes: notes } : {}) };
   }
 
   async reviewParkedRun(task: ScheduledTask, signal: AbortSignal): Promise<ScheduledApprovalReview> {
@@ -596,8 +714,10 @@ export class PodScheduledTasksClient {
         !occurrenceId || !/^[a-f0-9]{32}$/.test(occurrenceId)) {
       throw new Error("SCHEDULE_REVIEW_UNAVAILABLE");
     }
+    // Reviewing rotates the approval receipt and persists a new revision.
     const body = await this.request("tasks/review", {
       method: "POST",
+      timeoutMs: scheduleWriteTimeoutMs(),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ schedule_id: task.id, revision: task.revision, occurrence_id: occurrenceId }),
     }, signal) as { review?: Record<string, unknown>; revision?: number; confirmation_id?: string } | null;
@@ -666,6 +786,7 @@ export class PodScheduledTasksClient {
     }
     const task = parseTask(await this.request("tasks/continue", {
       method: "POST",
+      timeoutMs: scheduleWriteTimeoutMs(),
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         schedule_id: review.scheduleId, revision: review.revision, occurrence_id: review.occurrenceId,
@@ -702,6 +823,7 @@ export class PodScheduledTasksClient {
             first_run_at: runAt,
             repeat: recurrence?.repeat ?? "once",
             ...(recurrence?.weekdays ? { weekdays: recurrence.weekdays } : {}),
+            ...(recurrence?.monthlyRule ? { monthly_rule: recurrence.monthlyRule } : {}),
             ...(recurrence?.missedRunPolicy ? { missed_run_policy: recurrence.missedRunPolicy } : {}),
             timezone,
             authorization_expires_at: recurrence?.endsAt ?? runAt + 86_400,
@@ -711,7 +833,7 @@ export class PodScheduledTasksClient {
         signal,
       ),
     );
-    if (task.capability !== FILE_ORGANIZATION_TEMPLATE)
+    if (task.capability !== FILE_ORGANIZATION_TEMPLATE || task.monthly_rule !== recurrence?.monthlyRule)
       throw new Error("SCHEDULE_RESPONSE_REFUSED");
     return task;
   }

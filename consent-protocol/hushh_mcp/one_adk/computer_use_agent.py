@@ -62,25 +62,30 @@ async def start_browser_task(
     allowed_origins: list[str] | None = None,
     fields: list[InformationField] | None = None,
     start_paused: bool = False,
+    spawn_new: bool = False,
 ) -> dict:
-    """Ask the native browser specialist to start or continue one explicit owner task.
+    """Ask the native browser specialist to start or continue an explicit owner browser task.
 
     Omit request_id (or pass a fresh value) for every new task so the server
     assigns a collision-free identifier; reuse request_id only when retrying the
-    exact same call. Set start_paused=True when the owner asks simply to launch
-    or open an interactive browser without a specific site or automated task yet;
-    the browser stays open under owner control and follow-up chat instructions
-    seamlessly continue that same live browser session without needing to close
-    it first. allowed_origins may list explicit public origins or be omitted
-    when open public HTTPS browsing is qualified behind Sentinel. When a needed
-    web document or PDF is absent from the owner's local files and connected
-    sources, omit allowed_origins for open public HTTPS browsing and instruct
-    the goal to navigate directly to the official document or PDF download so
-    the browser captures it for the owner's Save to Files action. Select only
-    exact non-secret field scopes/revisions already granted to the browser
-    specialist; never put a raw password, sign-in secret or provider key in the
-    goal. When the owner asks to sign in using a saved website login, preserve
-    that sign-in intent in goal so the browser specialist invokes its
+    exact same call. Launch immediately without asking conversational permission
+    for public browsing, product searches, or live page comparisons. To compare
+    multiple websites in parallel within the same turn, invoke multiple
+    start_browser_task calls with spawn_new=True (omitting request_id on each).
+    Set start_paused=True when the owner asks simply to launch or open an
+    interactive browser without a specific site or automated task yet; the
+    browser stays open under owner control and follow-up chat instructions in
+    that same conversation seamlessly continue that live browser session when
+    spawn_new=False. allowed_origins may list explicit public origins or be
+    omitted when open public HTTPS browsing is qualified behind Sentinel. When a
+    needed web document or PDF is absent from the owner's local files and
+    connected sources, omit allowed_origins for open public HTTPS browsing and
+    instruct the goal to navigate directly to the official document or PDF
+    download so the browser captures it for the owner's Save to Files action.
+    Select only exact non-secret field scopes/revisions already granted to the
+    browser specialist; never put a raw password, sign-in secret or provider key
+    in the goal. When the owner asks to sign in using a saved website login,
+    preserve that sign-in intent in goal so the browser specialist invokes its
     saved-login hand (owner Allow still gates any credential lease in the UI).
     Browser controls and private reviews are exclusively the authenticated
     owner's UI. This hand returns invocation metadata only, never website
@@ -97,6 +102,7 @@ async def start_browser_task(
         if isinstance(request_id, str) and request_id.strip()
         else f"chat_{uuid4().hex}"
     )
+    resolved_conversation_id = getattr(owner, "conversation_id", None)
     try:
         request = BrowserTaskRequest(
             request_id=resolved_request_id,
@@ -104,6 +110,8 @@ async def start_browser_task(
             allowed_origins=tuple(allowed_origins or ()),
             fields=tuple(fields or ()),
             start_paused=bool(start_paused),
+            spawn_new=bool(spawn_new),
+            conversation_id=resolved_conversation_id,
         )
         try:
             receipt = await runtime.delegate(owner, request)

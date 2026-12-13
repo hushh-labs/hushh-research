@@ -93,7 +93,7 @@ class _Registry:
         meta["endpoint"] = endpoint
         return endpoint
 
-    async def record_puppy_access(self, *, user_id, device_id, access):
+    async def record_puppy_access(self, *, user_id, device_id, access, readiness, previous):
         self.row.setdefault("backend_metadata", {}).setdefault("puppyAccess", {})[device_id] = (
             access
         )
@@ -736,3 +736,96 @@ def test_the_stale_allowlist_line_is_gone_from_the_env_reference():
 
     text = Path(__file__).resolve().parents[1].joinpath("docs/reference/env-vars.md").read_text()
     assert "HUSHH_TRUSTED_DEVICE_UAT_ALLOWLIST" not in text
+
+
+@pytest.mark.asyncio
+async def test_sandbox_puppy_requires_matching_placement_approval_and_runtime(monkeypatch, hub_key):
+    import hashlib
+    from dataclasses import replace
+
+    from hushh_mcp.services.pod_binding_contract import (
+        PodBindingV1,
+        PodSessionRefused,
+        verify_binding_capabilities,
+    )
+    from hushh_mcp.services.puppy_placement import puppy_sandbox_ready, puppy_sandbox_relay_enabled
+
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", "https://edge.example")
+    monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "1")
+    url = f"https://edge.example/u/{OWNER}"
+    row = _row(deployment_target="ace", backend="ace", a2a_route=url)
+    meta = row["backend_metadata"]
+    meta.update(
+        url=url,
+        tenancy="hussh-hosted",
+        pool="agent_sandbox_warm_pool",
+        service="sandbox-edge-gateway",
+        hostedAceAdmission={
+            "version": 1,
+            "ownerId": USER,
+            "hushhId": OWNER,
+            "url": url,
+            "ownerHash": "sha256:" + hashlib.sha256(USER.encode()).hexdigest(),
+            "environment": "dev",
+        },
+    )
+    meta["directReadiness"]["url"] = url
+    _, public = _p256_public_b64()
+    device = "tdv_mac_1"
+    service = pbs.PodBindingService(
+        registry=_Registry(row),
+        audit=_Audit(),
+        devices=_Devices({device: {"platform": "macos", "device_public_key": public}}),
+    )
+    for lane in ("", "uat", "production"):
+        assert not puppy_sandbox_relay_enabled(lane)
+    assert puppy_sandbox_ready(row)
+    for change in (
+        {"user_id": "other"},
+        {"hushh_id": "other"},
+        {"backend": "azure"},
+        {"user_cloud_project": "project"},
+        {"status": "pending"},
+    ):
+        assert not puppy_sandbox_ready({**row, **change})
+    for change in ({"erasure": {}}, {"directReadiness": {}}, {"serviceUid": "changed"}):
+        assert not puppy_sandbox_ready({**row, "backend_metadata": {**meta, **change}})
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", "https://foreign.example")
+    assert not puppy_sandbox_ready(row)
+    monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", "https://edge.example")
+    with pytest.raises(pbs.PodBindingError) as missing:
+        await service.issue(user_id=USER, device_id=device, puppy_inference=True)
+    assert missing.value.code == "PUPPY_OWNER_APPROVAL_REQUIRED"
+    await service.set_puppy_access(user_id=USER, device_id=device, enabled=True)
+    issued = await service.issue(user_id=USER, device_id=device, puppy_inference=True)
+    binding = PodBindingV1.from_mapping(issued["binding"])
+    assert binding.url == url and binding.deployment_target == "ace"
+    with pytest.raises(PodSessionRefused):
+        verify_binding_capabilities(binding, now_ms=binding.issued_at_ms)
+    for key, value in {
+        "HUSSH_POD_MODE": "1",
+        "HUSSH_SANDBOX_PROFILE": "virgin_pool_v1",
+        "HUSSH_LEASE_ID": "lease",
+        "HUSSH_ID": OWNER,
+        "POD_URL": url,
+    }.items():
+        monkeypatch.setenv(key, value)
+    verify_binding_capabilities(binding, now_ms=binding.issued_at_ms)
+    for change in (
+        {"url": url + "/other"},
+        {"hushh_id": "other"},
+        {"environment": "uat"},
+        {"deployment_target": "user_gcp"},
+        {"scopes": ("puppy.inference", "pod.act")},
+    ):
+        with pytest.raises(PodSessionRefused):
+            verify_binding_capabilities(replace(binding, **change), now_ms=binding.issued_at_ms)
+    monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "0")
+    choice = await service.get_puppy_access(user_id=USER, device_id=device)
+    assert choice == {"deviceId": device, "enabled": False, "withdrawalAvailable": True}
+    with pytest.raises(PodSessionRefused):
+        verify_binding_capabilities(binding, now_ms=binding.issued_at_ms)
+    assert await service.latest(user_id=USER, device_id=device) is None
+    await service.set_puppy_access(user_id=USER, device_id=device, enabled=False)
+    monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "1")
+    assert not service.puppy_access_approved(row, device)

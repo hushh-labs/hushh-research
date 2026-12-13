@@ -16,12 +16,14 @@ every write is a compare-and-set against the log head it read.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
+from weakref import WeakKeyDictionary
 
 from hushh_mcp.services.pod_connector_credential_seal import (
     GOOGLE_CONNECTORS,
@@ -378,6 +380,7 @@ _ACTIVE: dict[str, ConnectorCredential] = {}
 _ACTIVE_VERSION = 0
 _KNOWN_CONNECTORS: set[str] = set()
 _LOAD_FAILED = True
+_LOAD_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
 
 
 def _refresh_active(*, connector: str, credential: Optional[ConnectorCredential]) -> None:
@@ -478,10 +481,29 @@ def active_connector_credential(
     """The login a connector uses now, or None. Raises when the logins could not be read."""
     if _LOAD_FAILED:
         raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
-    local = _ACTIVE.get(credential_key(connector_id, account_id))
+    normalized_account = "" if account_id == "default" else account_id
+    local = _ACTIVE.get(credential_key(connector_id, normalized_account))
+    if normalized_account:
+        if local is None:
+            local = find_account(_ACTIVE, normalized_account, connector_id)
+        if local is not None:
+            return local
+        return _hub_bridged_credential(connector_id, account_id=normalized_account)
+    if local is not None and local.status == STATUS_CONNECTED:
+        return local
+    extras = [
+        item
+        for key, item in _ACTIVE.items()
+        if item.connector_id == connector_id and key != connector_id
+    ]
+    connected_extra = next((item for item in extras if item.status == STATUS_CONNECTED), None)
+    if connected_extra is not None:
+        return connected_extra
     if local is not None:
         return local
-    return _hub_bridged_credential(connector_id, account_id=account_id)
+    if extras:
+        return extras[0]
+    return _hub_bridged_credential(connector_id, account_id="")
 
 
 def connector_account_credentials(
@@ -624,6 +646,26 @@ async def load_connector_credentials(log: Any = None, *, records: Any = None) ->
     logger.info("pod_connector_credentials.loaded count=%d", len(current))
 
 
+async def ensure_loaded(log: Any = None, *, force: bool = False) -> bool:
+    """Self-heal cold or failed connector credential loads from the pod commit log.
+
+    Returns True when the in-memory projection is readable and False when the
+    pod still cannot read its connector store.
+    """
+    if not force and not _LOAD_FAILED:
+        return True
+    loop = asyncio.get_running_loop()
+    lock = _LOAD_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _LOAD_LOCKS[loop] = lock
+    async with lock:
+        if not force and not _LOAD_FAILED:
+            return True
+        await load_connector_credentials(log)
+        return not _LOAD_FAILED
+
+
 __all__ = [
     "CLEARED_KIND",
     "RECORD_KIND",
@@ -641,6 +683,7 @@ __all__ = [
     "connector_states",
     "connector_permissions",
     "credentials_from_records",
+    "ensure_loaded",
     "held_connector_ids",
     "known_connector_ids",
     "load_connector_credentials",

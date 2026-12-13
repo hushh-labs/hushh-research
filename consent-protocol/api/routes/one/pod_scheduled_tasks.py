@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import re
+import traceback
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Query, Response
@@ -24,11 +25,40 @@ from hushh_mcp.services.pod_scheduled_tasks import ScheduleRefused, ScheduleRequ
 from hushh_mcp.services.pod_session_authority import ROLE_APP
 
 logger = logging.getLogger(__name__)
+_READ_SOURCES = {
+    __name__: "tasks_route",
+    "api.routes.one.pod_session": "session_route",
+    "hushh_mcp.services.pod_session_authority": "session_authority",
+    "hushh_mcp.services.pod_scheduled_authority": "scheduled_grant",
+    "hushh_mcp.services.pod_scheduled_runtime": "scheduled_runtime",
+    "hushh_mcp.services.pod_scheduled_tasks": "scheduled_tasks",
+    "hushh_mcp.services.pod_scheduled_journal": "scheduled_journal",
+    "hushh_mcp.services.pod_commit_log": "commit_log",
+    "hushh_mcp.services.pod_log_replay": "log_replay",
+    "hushh_mcp.services.pod_s3_object_store": "object_store",
+    "hushh_mcp.services.pod_role": "pod_role",
+}
+_READ_ERROR_TYPES = frozenset(
+    {
+        "ImportError",
+        "ModuleNotFoundError",
+        "KeyError",
+        "TypeError",
+        "ValueError",
+        "TimeoutError",
+        "ValidationError",
+        "PodLogConflict",
+        "PodLogFenced",
+        "PodLogTampered",
+        "PodMultiCloudStorageError",
+    }
+)
 # Only these fixed diagnostics are safe to include in shared Dev worker logs.
 # Fixed labels contain no owner information. Full internal codes resemble owner
 # identifiers and are redacted by the Pod's shared logging filter.
 _WORKER_DIAGNOSTICS = {
     "SCHEDULE_AUTHORITY_CHANGED": "authority_changed",
+    "SCHEDULE_CONTINUATION_CHANGED": "continuation_changed",
     "SCHEDULE_CHECKPOINT_BINDING_REFUSED": "binding_refused",
     "SCHEDULE_CHECKPOINT_CONTROL_UNSUPPORTED": "unsupported_control",
     "SCHEDULE_CHECKPOINT_LEASE_EXPIRED": "lease_expired",
@@ -39,6 +69,9 @@ _WORKER_DIAGNOSTICS = {
     "SCHEDULE_NOTICE_PUBLISH_UNAVAILABLE": "notice_publish_unavailable",
     "SCHEDULE_RECOVERY_INVALID": "invalid_recovery",
     "SCHEDULE_REVISION_CONFLICT": "revision_conflict",
+    "SCHEDULE_REVIEW_EXPIRED": "review_expired",
+    "SCHEDULE_REVIEW_TERMS_CHANGED": "review_terms_changed",
+    "SCHEDULE_GOAL_LINK_UNAVAILABLE": "goal_unavailable",
     "SCHEDULE_SESSION_REVISION_CONFLICT": "session_conflict",
     "SCHEDULE_TASK_OUTPUT_REFUSED": "output_refused",
     "SCHEDULE_TASK_TERMINAL_MISSING": "missing_terminal",
@@ -125,11 +158,25 @@ async def list_tasks(
     result_for: Annotated[str | None, Query(pattern=r"^schedule_[a-f0-9]{32}$")] = None,
     occurrence_id: Annotated[str | None, Query(pattern=r"^[a-f0-9]{32}$")] = None,
     occurrences_for: Annotated[str | None, Query(pattern=r"^schedule_[a-f0-9]{32}$")] = None,
+    goal_for: Annotated[str | None, Query(pattern=r"^[A-Za-z0-9_.:-]{1,128}$")] = None,
 ):
     no_store(response)
+    stage = "owner"
     try:
         runtime, claims, caller_check = owner(authorization)
+        if goal_for is not None:
+            stage = "goal_schedules"
+            if any(value is not None for value in (occurrences_for, result_for, occurrence_id)):
+                raise HTTPException(422, detail={"code": "SCHEDULE_REQUEST_INVALID"})
+            authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
+            if authority.environment != "dev":
+                raise HTTPException(404, detail={"code": "SCHEDULE_GOAL_LINK_UNAVAILABLE"})
+            tasks = await runtime.list(goal_id=goal_for)
+            await caller_check()
+            verified_session(authorization, role=ROLE_APP, scope="pkm.read")
+            return {"goal_id": goal_for, "tasks": tasks}
         if occurrences_for is not None:
+            stage = "occurrence_options"
             if result_for is not None or occurrence_id is not None:
                 raise HTTPException(422, detail={"code": "SCHEDULE_REQUEST_INVALID"})
             if not recurrence_controls_available(runtime, authorization):
@@ -139,17 +186,24 @@ async def list_tasks(
             await caller_check()
             return {"occurrence_options": options}
         if result_for is not None or occurrence_id is not None:
+            stage = "result"
             if result_for is None or occurrence_id is None:
                 raise HTTPException(422, detail={"code": "SCHEDULE_RESULT_REQUEST_INVALID"})
             authority, _ = verified_session(authorization, role=ROLE_APP, scope="pkm.read")
             if not sandbox_scheduled_delivery_enabled(authority.environment):
                 raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"})
-            result = await scheduled_run_result(runtime, result_for, occurrence_id)
+            result = await scheduled_run_result(
+                runtime,
+                result_for,
+                occurrence_id,
+                allow_earlier_incarnation=authority.environment == "dev",
+            )
             await caller_check()
             verified_session(authorization, role=ROLE_APP, scope="pkm.read")
             return {"result": result}
         code = None
         authorization_limit_at = None
+        stage = "grant"
         try:
             runtime.delivery.require_ready()
             authorization_limit_at = await runtime.check_grant(
@@ -161,7 +215,9 @@ async def list_tasks(
             )
         except ScheduleRefused as exc:
             code = exc.code
+        stage = "list"
         tasks = await runtime.list()
+        stage = "session_recheck"
         await caller_check()
         recurrence_available = code is None and recurrence_controls_available(
             runtime, authorization
@@ -169,11 +225,17 @@ async def list_tasks(
         return {
             "available": code is None,
             "code": code,
+            **(
+                {"goal_links_available": True}
+                if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+                else {}
+            ),
             "templates": sorted(runtime.capabilities) if code is None else [],
             "repeat_modes": ["once", "daily", "weekly", "monthly"] if code is None else [],
             "run_now_available": code is None,
             "reschedule_next_available": code is None,
             "recurrence_controls_available": recurrence_available,
+            "monthly_last_day_available": recurrence_available,
             "occurrence_options_available": recurrence_available
             and "pkm.read" in claims.get("scopes", ()),
             "files_via_schedule": code is None
@@ -183,9 +245,29 @@ async def list_tasks(
         }
     except ScheduleRefused as exc:
         raise refused(exc) from None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        # A fixed source label and line locate the failing call. No messages, paths or locals.
+        site, line = "unknown", 0
+        for frame, lineno in traceback.walk_tb(exc.__traceback__):
+            source = _READ_SOURCES.get(frame.f_globals.get("__name__", ""))
+            if source is not None:
+                site, line = source, lineno
+        kind = type(exc).__name__
+        logger.error(
+            "pod.schedule_read_failed stage=%s kind=%s site=%s line=%d",
+            stage,
+            kind if kind in _READ_ERROR_TYPES else "unexpected",
+            site,
+            line,
+        )
+        raise
 
 
-async def scheduled_run_result(runtime, schedule_id: str, occurrence_id: str) -> dict[str, str]:
+async def scheduled_run_result(
+    runtime, schedule_id: str, occurrence_id: str, *, allow_earlier_incarnation: bool = False
+) -> dict:
     from google.adk.sessions import Session
 
     from hushh_mcp.one_adk.scheduled_one_result import native_task_outputs
@@ -195,20 +277,34 @@ async def scheduled_run_result(runtime, schedule_id: str, occurrence_id: str) ->
     )
 
     try:
-        occurrence = await runtime.journal.read_settled_occurrence(schedule_id, occurrence_id)
+        occurrence = await runtime.journal.read_settled_occurrence(
+            schedule_id, occurrence_id, allow_earlier_incarnation=allow_earlier_incarnation
+        )
         row = occurrence.checkpoint_row
         if row is None or row["capability"] != "agent_one.execute_task.v1":
             raise ValueError("Missing scheduled model result")
         checkpoint = ScheduledCheckpoint.model_validate(row["checkpoint"])
         validate_schedule_checkpoint(row, checkpoint)
-        outputs = native_task_outputs(Session.model_validate(checkpoint.session))
+        session = Session.model_validate(checkpoint.session)
+        outputs = native_task_outputs(session)
     except (ValueError, TypeError, ScheduleRefused):
         raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"}) from None
     output = next(iter(outputs.values()), {}).get("output")
     expected = "completed" if occurrence.state == "completed" else "blocked"
     if not output or output["outcome"] != expected:
         raise HTTPException(404, detail={"code": "SCHEDULE_RESULT_UNAVAILABLE"})
-    return {"outcome": expected, "summary": output["summary"]}
+    result = {"outcome": expected, "summary": output["summary"]}
+    if any(
+        call.name == "propose_scheduled_checkpoint_note"
+        for event in session.events
+        for call in event.get_function_calls()
+    ):
+        notes = await runtime.journal.proposals.saved_checkpoint_notes(
+            owner_id=row["owner_id"], occurrence_id=occurrence_id
+        )
+        if notes:
+            return {**result, "checkpoint_notes": notes}
+    return result
 
 
 @router.post("")
@@ -218,14 +314,19 @@ async def create_task(
     no_store(response)
     try:
         runtime, claims, caller_check = owner(authorization, write=True)
-        if body.missed_run_policy is not None and not recurrence_controls_available(
-            runtime, authorization, write=True
-        ):
+        if (
+            body.missed_run_policy is not None or body.monthly_rule is not None
+        ) and not recurrence_controls_available(runtime, authorization, write=True):
             raise ScheduleRefused("SCHEDULE_OCCURRENCE_UNAVAILABLE")
         result = await runtime.create(
             body,
             grant={"subject_id": claims["subject_id"], "version": claims["version"]},
             caller_check=caller_check,
+            **(
+                {"require_background_access": True}
+                if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+                else {}
+            ),
         )
         await caller_check()
         return result
@@ -268,6 +369,11 @@ async def control_task(
         result = await runtime.control(
             **body.model_dump(exclude_none=True),
             caller_check=caller_check,
+            **(
+                {"require_background_access": True}
+                if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+                else {}
+            ),
             caller_grant={"subject_id": claims["subject_id"], "version": claims["version"]},
         )
         await caller_check()
@@ -366,6 +472,53 @@ async def review_task(
         raise review_refused(exc) from None
 
 
+_EXECUTION_SOURCES = {
+    **_READ_SOURCES,
+    "hushh_mcp.services.pod_action_proposals": "proposals",
+    "hushh_mcp.services.pod_scheduled_runner": "runner",
+    "hushh_mcp.services.pod_scheduled_lease": "lease",
+    "hushh_mcp.services.pod_scheduled_continuation": "checkpoint",
+    "hushh_mcp.one_adk.scheduled_action_approval": "approval",
+    "hushh_mcp.one_adk.scheduled_session_service": "session",
+    "hushh_mcp.one_adk.scheduled_one_execution": "execution",
+    "hushh_mcp.services.pod_scheduled_notices": "notice",
+    "hushh_mcp.services.pod_sandbox_scheduled_delivery": "delivery",
+    "hushh_mcp.runtime_providers.lifecycle": "cleanup",
+}
+_EXECUTION_ERRORS = _READ_ERROR_TYPES | {
+    "RuntimeError",
+    "PermissionError",
+    "ClientError",
+    "ServerError",
+    "AttributeError",
+    "ActionDirectiveAuthorityError",
+    "ScheduleRefused",
+}
+
+
+def _log_execution_failure(exc: Exception, *, worker: bool = False) -> None:
+    # ADK can wrap tool failures. Never log provider text, arguments, IDs or frames.
+    site, line = "unknown", 0
+    cause: BaseException = exc
+    for _ in range(3):
+        for frame, lineno in traceback.walk_tb(cause.__traceback__):
+            source = _EXECUTION_SOURCES.get(frame.f_globals.get("__name__", ""))
+            if source is not None:
+                site, line = source, lineno
+        if cause.__cause__ is None:
+            break
+        cause = cause.__cause__
+    kind = type(cause).__name__
+    logger.error(
+        "pod.schedule_worker_failed kind=%s site=%s line=%d"
+        if worker
+        else "pod.schedule_resume_failed kind=%s site=%s line=%d",
+        kind if kind in _EXECUTION_ERRORS else "unexpected",
+        site,
+        line,
+    )
+
+
 @router.post("/continue")
 async def continue_task(
     body: Continue, response: Response, authorization: str | None = Header(default=None)
@@ -392,7 +545,20 @@ async def continue_task(
         await caller_check()
         return result
     except (ScheduleRefused, ActionDirectiveAuthorityError, ExternalMcpError) as exc:
+        if isinstance(exc, ScheduleRefused):
+            logger.warning(
+                "pod.schedule_continuation_refused reason=%s",
+                _WORKER_DIAGNOSTICS.get(exc.code, "other"),
+            )
+        elif isinstance(exc, ActionDirectiveAuthorityError):
+            logger.warning("pod.schedule_continuation_refused reason=action_authority_refused")
         raise review_refused(exc) from None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev":
+            _log_execution_failure(exc)
+        raise
 
 
 @router.post("/worker")
@@ -432,3 +598,9 @@ async def task_worker(
         reason = _WORKER_DIAGNOSTICS.get(exc.code, "other")
         logger.warning("pod.schedule_worker_refused reason=%s", reason)
         raise refused(exc) from None
+    except HTTPException:
+        raise
+    except Exception as exc:
+        if os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev":
+            _log_execution_failure(exc, worker=True)
+        raise

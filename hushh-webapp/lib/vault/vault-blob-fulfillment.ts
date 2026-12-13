@@ -569,6 +569,225 @@ const MAX_RECURSIVE_PRIVATE_FILES = 250;
  * Personal Wiki inspection so Check with One finds records across every folder
  * and wiki note without burning LLM tokens on arrival.
  */
+type RawVaultInventorySnapshot = {
+  pkmCandidates: Array<{
+    candidate: SavedVaultStatementCandidate;
+    linkedPrivateFileId: string | null;
+  }>;
+  privateScan: {
+    collected: Array<{ entry: FileEntry; folderPath: string }>;
+    scannedFolders: number;
+    trashedIds: Set<string>;
+    trashedHashes: Set<string>;
+    trashedNameSizes: Set<string>;
+    scanComplete: boolean;
+  } | null;
+};
+
+const VAULT_INVENTORY_INFLIGHT = new Map<string, Promise<RawVaultInventorySnapshot>>();
+
+async function loadRawVaultInventorySnapshot(params: {
+  userId: string;
+  vaultKey: string;
+  vaultOwnerToken: string;
+}): Promise<RawVaultInventorySnapshot> {
+  const { userId, vaultKey, vaultOwnerToken } = params;
+  const inflightKey = `${userId}::${vaultOwnerToken.slice(-16)}`;
+  const existing = VAULT_INVENTORY_INFLIGHT.get(inflightKey);
+  if (existing) {
+    return existing;
+  }
+
+  const task = (async (): Promise<RawVaultInventorySnapshot> => {
+    const pkmTask = (async () => {
+      const pkmCandidates: RawVaultInventorySnapshot["pkmCandidates"] = [];
+      const pkmPrivateIdBySha = new Map<string, string>();
+      try {
+        const financial = await PersonalKnowledgeModelService.loadDomainData({
+          userId,
+          vaultKey,
+          vaultOwnerToken,
+          domain: "financial",
+        });
+        const statementsBranch = asRecord(financial?.statements);
+        const statementItems = Array.isArray(statementsBranch?.items) ? statementsBranch.items : [];
+        for (const rawItem of statementItems) {
+          const rec = asRecord(rawItem);
+          if (
+            rec &&
+            typeof rec.sha256 === "string" &&
+            typeof rec.privateFileId === "string" &&
+            rec.privateFileId.trim()
+          ) {
+            pkmPrivateIdBySha.set(rec.sha256, rec.privateFileId.trim());
+          }
+        }
+        const privateBranch = asRecord(financial?._private);
+        const blobs = Array.isArray(privateBranch?.statement_blobs) ? privateBranch.statement_blobs : [];
+        for (const raw of blobs) {
+          const item = asRecord(raw);
+          const inlineBase64 =
+            typeof item?.blobBase64 === "string"
+              ? item.blobBase64
+              : typeof item?.pdfBase64 === "string"
+                ? item.pdfBase64
+                : null;
+          if (
+            !item ||
+            typeof item.sha256 !== "string" ||
+            typeof item.fileName !== "string" ||
+            !inlineBase64
+          ) {
+            continue;
+          }
+          const rawInst = typeof item.institution === "string" ? item.institution : "";
+          const mimeType = inferVaultBlobMimeType(
+            item.fileName,
+            typeof item.mimeType === "string" ? item.mimeType : null,
+          );
+          const linkedPrivateFileId =
+            typeof item.privateFileId === "string" && item.privateFileId.trim()
+              ? item.privateFileId.trim()
+              : (pkmPrivateIdBySha.get(item.sha256) ?? null);
+          pkmCandidates.push({
+            linkedPrivateFileId,
+            candidate: {
+              id: typeof item.fileId === "string" ? item.fileId : `vault_${item.sha256.slice(0, 24)}`,
+              fileName: item.fileName,
+              mimeType,
+              bytes: typeof item.bytes === "number" ? item.bytes : 0,
+              sha256: item.sha256,
+              institution: rawInst,
+              scopeLabel: typeof item.scopeLabel === "string" ? item.scopeLabel : "",
+              savedAt: typeof item.savedAt === "string" ? item.savedAt : null,
+              origin: "pkm_vault",
+              inlinePdfBase64: inlineBase64,
+            },
+          });
+        }
+      } catch {
+        // Non-fatal on empty financial domain.
+      }
+      return pkmCandidates;
+    })();
+
+    const privateScanTask = withPrivateFilesAccess(
+      { userId, vaultKey, vaultOwnerToken },
+      async () => {
+        const collected: Array<{ entry: FileEntry; folderPath: string }> = [];
+        const trashedIds = new Set<string>();
+        const trashedHashes = new Set<string>();
+        const trashedNameSizes = new Set<string>();
+        const queue: Array<{ parentId: string; path: string }> = [
+          { parentId: PRIVATE_FILES_ROOT_PARENT, path: "" },
+        ];
+        const visited = new Set<string>([PRIVATE_FILES_ROOT_PARENT]);
+        let scannedFolders = 0;
+        let hitScanLimit = false;
+        let listFailed = false;
+        const FOLDER_BATCH_CONCURRENCY = 4;
+
+        while (
+          queue.length > 0 &&
+          scannedFolders < MAX_RECURSIVE_PRIVATE_FOLDERS &&
+          collected.length < MAX_RECURSIVE_PRIVATE_FILES
+        ) {
+          const remainingFolderBudget = MAX_RECURSIVE_PRIVATE_FOLDERS - scannedFolders;
+          const batchSize = Math.min(FOLDER_BATCH_CONCURRENCY, remainingFolderBudget, queue.length);
+          const batch = queue.splice(0, batchSize);
+          scannedFolders += batch.length;
+
+          const pages = await Promise.all(
+            batch.map(async (current) => {
+              try {
+                const page = await FilesService.list(current.parentId);
+                return { current, page, failed: false };
+              } catch {
+                return { current, page: null, failed: true };
+              }
+            }),
+          );
+
+          for (const { current, page, failed } of pages) {
+            if (failed) {
+              listFailed = true;
+              continue;
+            }
+            if (!page?.entries) continue;
+            if (page.cursor) hitScanLimit = true;
+            for (const entry of page.entries) {
+              if (entry.state === "trashed") {
+                trashedIds.add(entry.id);
+                if (entry.receivedHash) trashedHashes.add(entry.receivedHash);
+                const tName = (entry.name || entry.originalName || "").trim().toLowerCase();
+                if (tName && entry.size > 0) trashedNameSizes.add(`${tName}::${entry.size}`);
+                continue;
+              }
+              if (entry.kind === "folder") {
+                if (entry.state !== "ready") continue;
+                if (!visited.has(entry.id) && scannedFolders + queue.length < MAX_RECURSIVE_PRIVATE_FOLDERS) {
+                  visited.add(entry.id);
+                  const folderLabel = entry.name?.trim() || "Folder";
+                  queue.push({
+                    parentId: entry.id,
+                    path: current.path ? `${current.path}/${folderLabel}` : folderLabel,
+                  });
+                } else if (!visited.has(entry.id)) {
+                  hitScanLimit = true;
+                }
+                continue;
+              }
+              if (collected.length < MAX_RECURSIVE_PRIVATE_FILES) {
+                collected.push({ entry, folderPath: current.path });
+              } else {
+                hitScanLimit = true;
+              }
+            }
+          }
+        }
+        if (queue.length > 0) hitScanLimit = true;
+
+        return {
+          collected,
+          scannedFolders,
+          trashedIds,
+          trashedHashes,
+          trashedNameSizes,
+          scanComplete: !hitScanLimit && !listFailed,
+        };
+      },
+    );
+
+    const [pkmCandidates, privateScan] = await Promise.all([pkmTask, privateScanTask]);
+
+    if (privateScan && pkmCandidates.length > 0) {
+      await withPrivateFilesAccess({ userId, vaultKey, vaultOwnerToken }, async () => {
+        try {
+          const trashPage = await FilesService.list(PRIVATE_FILES_ROOT_PARENT, "", true);
+          for (const entry of trashPage?.entries ?? []) {
+            if (entry.state !== "trashed") continue;
+            privateScan.trashedIds.add(entry.id);
+            if (entry.receivedHash) privateScan.trashedHashes.add(entry.receivedHash);
+            const tName = (entry.name || entry.originalName || "").trim().toLowerCase();
+            if (tName && entry.size > 0) privateScan.trashedNameSizes.add(`${tName}::${entry.size}`);
+          }
+        } catch {
+          // Non-fatal if trash listing is unavailable.
+        }
+      });
+    }
+
+    return { pkmCandidates, privateScan };
+  })();
+
+  VAULT_INVENTORY_INFLIGHT.set(inflightKey, task);
+  try {
+    return await task;
+  } finally {
+    VAULT_INVENTORY_INFLIGHT.delete(inflightKey);
+  }
+}
+
 export async function inspectLocalVaultStatements(params: {
   userId?: string | null;
   vaultKey?: string | null;
@@ -583,174 +802,31 @@ export async function inspectLocalVaultStatements(params: {
     return { status: "vault_locked", candidates: [], foldersScanned: 0, wikiPagesScanned: 0, suggestBrowser };
   }
 
+  const rawInventory = await loadRawVaultInventorySnapshot({
+    userId,
+    vaultKey,
+    vaultOwnerToken,
+  });
+
   const pkmCandidates: Array<{
     candidate: SavedVaultStatementCandidate;
     linkedPrivateFileId: string | null;
   }> = [];
-  const pkmPrivateIdBySha = new Map<string, string>();
+  for (const entry of rawInventory.pkmCandidates) {
+    const inst = normalizeInstitutionLabel(entry.candidate.institution || institution);
+    if (!institutionMatchesQuery(inst, entry.candidate.fileName, institution)) continue;
+    pkmCandidates.push({
+      linkedPrivateFileId: entry.linkedPrivateFileId,
+      candidate: {
+        ...entry.candidate,
+        institution: inst,
+        scopeLabel: entry.candidate.scopeLabel || buildStatementScopeLabel(inst),
+      },
+    });
+  }
+  const privateScan = rawInventory.privateScan;
   let foldersScanned = 0;
   let wikiPagesScanned = 0;
-
-  try {
-    const financial = await PersonalKnowledgeModelService.loadDomainData({
-      userId,
-      vaultKey,
-      vaultOwnerToken,
-      domain: "financial",
-    });
-    const statementsBranch = asRecord(financial?.statements);
-    const statementItems = Array.isArray(statementsBranch?.items) ? statementsBranch.items : [];
-    for (const rawItem of statementItems) {
-      const rec = asRecord(rawItem);
-      if (
-        rec &&
-        typeof rec.sha256 === "string" &&
-        typeof rec.privateFileId === "string" &&
-        rec.privateFileId.trim()
-      ) {
-        pkmPrivateIdBySha.set(rec.sha256, rec.privateFileId.trim());
-      }
-    }
-    const privateBranch = asRecord(financial?._private);
-    const blobs = Array.isArray(privateBranch?.statement_blobs) ? privateBranch.statement_blobs : [];
-    for (const raw of blobs) {
-      const item = asRecord(raw);
-      const inlineBase64 =
-        typeof item?.blobBase64 === "string"
-          ? item.blobBase64
-          : typeof item?.pdfBase64 === "string"
-            ? item.pdfBase64
-            : null;
-      if (
-        !item ||
-        typeof item.sha256 !== "string" ||
-        typeof item.fileName !== "string" ||
-        !inlineBase64
-      ) {
-        continue;
-      }
-      const inst = normalizeInstitutionLabel(
-        typeof item.institution === "string" ? item.institution : institution,
-      );
-      if (!institutionMatchesQuery(inst, item.fileName, institution)) continue;
-      const mimeType = inferVaultBlobMimeType(
-        item.fileName,
-        typeof item.mimeType === "string" ? item.mimeType : null,
-      );
-      const linkedPrivateFileId =
-        typeof item.privateFileId === "string" && item.privateFileId.trim()
-          ? item.privateFileId.trim()
-          : (pkmPrivateIdBySha.get(item.sha256) ?? null);
-      pkmCandidates.push({
-        linkedPrivateFileId,
-        candidate: {
-          id: typeof item.fileId === "string" ? item.fileId : `vault_${item.sha256.slice(0, 24)}`,
-          fileName: item.fileName,
-          mimeType,
-          bytes: typeof item.bytes === "number" ? item.bytes : 0,
-          sha256: item.sha256,
-          institution: inst,
-          scopeLabel:
-            typeof item.scopeLabel === "string"
-              ? item.scopeLabel
-              : buildStatementScopeLabel(inst),
-          savedAt: typeof item.savedAt === "string" ? item.savedAt : null,
-          origin: "pkm_vault",
-          inlinePdfBase64: inlineBase64,
-        },
-      });
-    }
-  } catch {
-    // Non-fatal on empty financial domain.
-  }
-
-  const privateScan = await withPrivateFilesAccess(
-    { userId, vaultKey, vaultOwnerToken },
-    async () => {
-      const collected: Array<{ entry: FileEntry; folderPath: string }> = [];
-      const trashedIds = new Set<string>();
-      const trashedHashes = new Set<string>();
-      const trashedNameSizes = new Set<string>();
-      const queue: Array<{ parentId: string; path: string }> = [
-        { parentId: PRIVATE_FILES_ROOT_PARENT, path: "" },
-      ];
-      const visited = new Set<string>([PRIVATE_FILES_ROOT_PARENT]);
-      let scannedFolders = 0;
-      let hitScanLimit = false;
-      let listFailed = false;
-
-      while (
-        queue.length > 0 &&
-        scannedFolders < MAX_RECURSIVE_PRIVATE_FOLDERS &&
-        collected.length < MAX_RECURSIVE_PRIVATE_FILES
-      ) {
-        const current = queue.shift()!;
-        scannedFolders += 1;
-        let page: Awaited<ReturnType<typeof FilesService.list>> | null = null;
-        try {
-          page = await FilesService.list(current.parentId);
-        } catch {
-          listFailed = true;
-          continue;
-        }
-        if (!page?.entries) continue;
-        if (page.cursor) hitScanLimit = true;
-        for (const entry of page.entries) {
-          if (entry.state === "trashed") {
-            trashedIds.add(entry.id);
-            if (entry.receivedHash) trashedHashes.add(entry.receivedHash);
-            const tName = (entry.name || entry.originalName || "").trim().toLowerCase();
-            if (tName && entry.size > 0) trashedNameSizes.add(`${tName}::${entry.size}`);
-            continue;
-          }
-          if (entry.kind === "folder") {
-            if (entry.state !== "ready") continue;
-            if (!visited.has(entry.id) && scannedFolders + queue.length < MAX_RECURSIVE_PRIVATE_FOLDERS) {
-              visited.add(entry.id);
-              const folderLabel = entry.name?.trim() || "Folder";
-              queue.push({
-                parentId: entry.id,
-                path: current.path ? `${current.path}/${folderLabel}` : folderLabel,
-              });
-            } else if (!visited.has(entry.id)) {
-              hitScanLimit = true;
-            }
-            continue;
-          }
-          if (collected.length < MAX_RECURSIVE_PRIVATE_FILES) {
-            collected.push({ entry, folderPath: current.path });
-          } else {
-            hitScanLimit = true;
-          }
-        }
-      }
-      if (queue.length > 0) hitScanLimit = true;
-
-      if (pkmCandidates.length > 0) {
-        try {
-          const trashPage = await FilesService.list(PRIVATE_FILES_ROOT_PARENT, "", true);
-          for (const entry of trashPage?.entries ?? []) {
-            if (entry.state !== "trashed") continue;
-            trashedIds.add(entry.id);
-            if (entry.receivedHash) trashedHashes.add(entry.receivedHash);
-            const tName = (entry.name || entry.originalName || "").trim().toLowerCase();
-            if (tName && entry.size > 0) trashedNameSizes.add(`${tName}::${entry.size}`);
-          }
-        } catch {
-          // Non-fatal if trash listing is unavailable.
-        }
-      }
-
-      return {
-        collected,
-        scannedFolders,
-        trashedIds,
-        trashedHashes,
-        trashedNameSizes,
-        scanComplete: !hitScanLimit && !listFailed,
-      };
-    },
-  );
 
   const activeFileIds = new Set<string>();
   const activeFileHashes = new Set<string>();

@@ -65,6 +65,7 @@ function ChoiceSelect<T extends string>({
 }) {
   return (
     <Select
+      preferMorphyPopover
       value={value ?? NO_PREFERENCE}
       disabled={disabled}
       onValueChange={(next) => onChange(next === NO_PREFERENCE ? undefined : (next as T))}
@@ -216,13 +217,17 @@ export function CommunicationPreferencesGroup({
           </p>
         </div>
       </SettingsGroup>
-      <div className="flex min-h-11 items-center justify-between gap-4 px-4" data-testid="style-settings-footer">
-        <p className="min-w-0 flex-1 text-sm text-muted-foreground" role="status" data-testid="style-settings-status">
-          {unavailable
-            ? "Couldn't load your writing style. Reopen to try again."
-            : suggested ? "Suggested in chat. Check it, then save." : dirty ? "Unsaved changes." : "Saved in your vault."}
-        </p>
-      </div>
+      {unavailable || suggested || dirty ? (
+        <div className="flex min-h-9 items-center justify-between gap-4 px-4" data-testid="style-settings-footer">
+          <p className="min-w-0 flex-1 text-sm text-muted-foreground" role="status" data-testid="style-settings-status">
+            {unavailable
+              ? "Couldn't load your writing style. Reopen to try again."
+              : suggested
+                ? "Suggested in chat. Check it, then save."
+                : "Unsaved changes."}
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }

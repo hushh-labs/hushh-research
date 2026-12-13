@@ -29,11 +29,14 @@ export type LiveMailSource = {
   sourceRef: string;
   sender: string;
   subject: string;
+  snippet?: string;
   receivedAt: string | null;
   unread: boolean;
   hasBody: boolean;
   attachments: string[];
   accountEmail?: string;
+  threadId?: string;
+  gmailUrl?: string;
 };
 
 export type ConnectorReadExperience = {
@@ -295,16 +298,38 @@ export function parseLiveMailSources(value: unknown): LiveMailSource[] | undefin
       typeof item.account_email === "string" && item.account_email.trim().length > 0
         ? item.account_email.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 120)
         : undefined;
+    const snippet =
+      typeof item.snippet === "string" && item.snippet.trim().length > 0
+        ? item.snippet.replace(/[\x00-\x1f\x7f]/g, " ").trim().slice(0, 220)
+        : undefined;
+    const threadId =
+      typeof item.thread_id === "string" && /^[A-Za-z0-9_-]{6,64}$/.test(item.thread_id.trim())
+        ? item.thread_id.trim()
+        : undefined;
+    const rawGmailUrl =
+      typeof item.gmail_url === "string" ? item.gmail_url.trim()
+        : typeof item.open_url === "string" ? item.open_url.trim() : "";
+    const gmailUrl =
+      /^https:\/\/mail\.google\.com\/mail\/[^\s"'<>]+$/i.test(rawGmailUrl)
+        ? rawGmailUrl
+        : threadId
+          ? accountEmail
+            ? `https://mail.google.com/mail/?authuser=${encodeURIComponent(accountEmail)}#all/${encodeURIComponent(threadId)}`
+            : `https://mail.google.com/mail/#all/${encodeURIComponent(threadId)}`
+          : undefined;
     parsed.push({
       ordinal,
       sourceRef,
       sender,
       subject,
+      ...(snippet ? { snippet } : {}),
       receivedAt,
       unread: item.unread === true,
       hasBody: item.has_body === true,
       attachments,
       ...(accountEmail ? { accountEmail } : {}),
+      ...(threadId ? { threadId } : {}),
+      ...(gmailUrl ? { gmailUrl } : {}),
     });
   }
   return parsed.length > 0 ? parsed : undefined;

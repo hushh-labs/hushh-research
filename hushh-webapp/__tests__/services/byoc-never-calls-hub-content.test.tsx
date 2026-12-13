@@ -177,7 +177,7 @@ describe("the specialist tabs ask the owner's agent with a closed focus", () => 
           vaultOwnerToken: "vault-owner-token",
         }),
       ).rejects.toThrow("Nothing was saved.");
-      expect(calls.hub).toEqual([]);
+      expect(calls.hub.filter((path) => HUB_CONTENT.test(path))).toEqual([]);
       expect(calls.direct).toEqual([]);
     },
   );
@@ -337,8 +337,9 @@ describe("the specialist tabs ask the owner's agent with a closed focus", () => 
     ).toContain("paused");
   });
 
-  it("still lets a Shared owner use the hub tab and Memory preparation", async () => {
-    calls.hosting = { hostingMode: "shared" };
+  it("routes a Confidential Sandbox (hussh_pods) owner's specialist tab and Memory preparation to their Private Pod, never the hub", async () => {
+    calls.hosting = { hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" } as never;
+    calls.directReply = () => ({ cards: [], domain_manifest_drafts: [] });
     const { EmailChatService } =
       await import("@/lib/services/email-chat-service");
     await EmailChatService.chat({
@@ -354,11 +355,9 @@ describe("the specialist tabs ask the owner's agent with a closed focus", () => 
       currentDomains: [],
       vaultOwnerToken: "vault-owner-token",
     });
-    expect(calls.hub).toEqual([
-      "/api/one/email/chat",
-      "/api/pkm/memory/proposals",
-    ]);
-    calls.hub.length = 0; // the afterEach guard is for private owners
+    expect(streamAgentChat).toHaveBeenCalledOnce();
+    expect(calls.direct.map((call) => call.route)).toEqual(["memory/proposals"]);
+    expect(calls.hub.filter((path) => HUB_CONTENT.test(path))).toEqual([]);
   });
 });
 

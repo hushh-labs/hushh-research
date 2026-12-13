@@ -78,10 +78,16 @@ async def test_scheduled_owner_control_refuses_device_and_read_only_app(
         assert created.status_code == 200 and created.json()["state"] == "scheduled"
         assert created.headers["cache-control"] == "no-store, private"
         assert "grant" not in created.json() and "terms" not in created.json()
-        listing = client.get(
-            "/api/one/pod/tasks", headers={"Authorization": "Bearer " + tokens[0][0]}
-        )
+        headers = {"Authorization": "Bearer " + tokens[0][0]}
+        monkeypatch.delenv("HUSSH_DEPLOY_ENV", raising=False)
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+        listing = client.get("/api/one/pod/tasks", headers=headers)
         assert [row["id"] for row in listing.json()["tasks"]] == [created.json()["id"]]
+        assert listing.json()["goal_links_available"] is True
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+        monkeypatch.setenv("HUSSH_DEPLOY_ENV", "dev")
+        other = client.get("/api/one/pod/tasks", headers=headers)
+        assert other.status_code == 200 and "goal_links_available" not in other.json()
         invalid = client.post(
             "/api/one/pod/tasks",
             headers={"Authorization": "Bearer " + tokens[1][0]},
@@ -500,3 +506,142 @@ async def test_pod_files_routes_map_storage_outage_to_503(
 
     assert exc_info.value.status_code == 503
     assert exc_info.value.detail == {"code": "FILES_STORAGE_UNAVAILABLE"}
+
+
+async def test_chat_staging_promote_and_unpromote_route_auth_and_idempotency(
+    tmp_path, hub_key, monkeypatch
+):
+    from hushh_mcp.services.pod_files.chat_staging import CHAT_STAGING_PARENT_ID
+
+    world = World(tmp_path / "pod")
+    authority = await world.boot()
+    monkeypatch.setattr("api.routes.one.pod_session.authority_or_503", lambda: authority)
+    store = FilesLocalStore(str(tmp_path / "files"))
+    store.verify_bucket = AsyncMock(return_value={"softDeleteSeconds": 0})
+    library = FilesLibrary(
+        owner=authority.hushh_id, key=b"U" * 32, store=store, check=runtime.require_files_access
+    )
+    monkeypatch.setattr(runtime, "active_library", lambda: library)
+    permit = SimpleNamespace(release=AsyncMock())
+    monkeypatch.setattr(
+        "hushh_mcp.services.pod_upgrade_admission.ADMISSION",
+        SimpleNamespace(acquire_turn=AsyncMock(return_value=permit)),
+    )
+    reader, writer, device = (
+        Subject("reader", "web"),
+        Subject("writer", "web"),
+        Subject("device", "macos"),
+    )
+    read_token, _ = await world.admit(reader, _binding(reader, scopes=["files.read"]))
+    write_token, _ = await world.admit(
+        writer, _binding(writer, scopes=["files.read", "files.manage"])
+    )
+    device_token, _ = await world.admit(device, _binding(device))
+    app = FastAPI()
+    app.include_router(pod_files.router)
+
+    payload = b"hello chat attachment"
+    with TestClient(app) as client:
+        write_headers = {"Authorization": "Bearer " + write_token}
+        read_headers = {"Authorization": "Bearer " + read_token}
+        device_headers = {"Authorization": "Bearer " + device_token}
+
+        created = client.post(
+            "/api/one/pod/files/chat-staging/create",
+            headers=write_headers,
+            json={
+                "name": "note.txt",
+                "mimeType": "text/plain",
+                "size": len(payload),
+                "requestId": "stage-unpromote-0001",
+                "threadId": "thread-1",
+                "source": "device",
+            },
+        )
+        assert created.status_code == 200
+        file_id = created.json()["id"]
+        assert (
+            client.put(
+                f"/api/one/pod/files/chat-staging/chunk?file_id={file_id}&index=0",
+                headers=write_headers,
+                content=payload,
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/api/one/pod/files/chat-staging/complete",
+                headers=write_headers,
+                json={"file_id": file_id},
+            ).status_code
+            == 200
+        )
+        promoted = client.post(
+            "/api/one/pod/files/chat-staging/promote",
+            headers=write_headers,
+            json={"fileId": file_id, "targetParent": "root", "threadId": "thread-1"},
+        )
+        assert promoted.status_code == 200
+        assert promoted.json()["promoted"] is True
+        assert [
+            e["id"]
+            for e in client.get("/api/one/pod/files/list", headers=read_headers).json()["entries"]
+        ] == [file_id]
+
+        # Auth & scope enforcement on /chat-staging/unpromote
+        assert (
+            client.post(
+                "/api/one/pod/files/chat-staging/unpromote",
+                headers=read_headers,
+                json={"fileId": file_id},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/one/pod/files/chat-staging/unpromote",
+                headers=device_headers,
+                json={"fileId": file_id},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/one/pod/files/chat-staging/unpromote",
+                headers=write_headers,
+                json={"fileId": "bad-id"},
+            ).status_code
+            == 422
+        )
+
+        # Undo Save to Files succeeds cleanly and preserves chat readability
+        unpromoted = client.post(
+            "/api/one/pod/files/chat-staging/unpromote",
+            headers=write_headers,
+            json={"fileId": file_id, "threadId": "thread-1"},
+        )
+        assert unpromoted.status_code == 200
+        body = unpromoted.json()
+        assert body["parent"] == CHAT_STAGING_PARENT_ID
+        assert body["state"] == "ready"
+        assert body["promoted"] is False
+        assert body["unpromoted"] is True
+        assert body["alreadyUnpromoted"] is False
+        assert isinstance(body["chatStaging"]["expiresAt"], int)
+        assert client.get("/api/one/pod/files/list", headers=read_headers).json()["entries"] == []
+
+        content_res = client.get(
+            f"/api/one/pod/files/chat-staging/content?file_id={file_id}",
+            headers=read_headers,
+        )
+        assert content_res.status_code == 200
+        assert content_res.content == payload
+
+        # Idempotent replay
+        replay = client.post(
+            "/api/one/pod/files/chat-staging/unpromote",
+            headers=write_headers,
+            json={"fileId": file_id},
+        )
+        assert replay.status_code == 200
+        assert replay.json()["alreadyUnpromoted"] is True

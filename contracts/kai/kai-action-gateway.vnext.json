@@ -1419,6 +1419,7 @@
           ],
           "screens": [
             "app",
+            "chat",
             "one_agents",
             "one_wallet"
           ],
@@ -32996,6 +32997,7 @@
         ],
         "screens": [
           "app",
+          "chat",
           "one_agents",
           "one_wallet"
         ],
@@ -33106,6 +33108,7 @@
         ],
         "screens": [
           "app",
+          "chat",
           "one_agents",
           "one_wallet"
         ],
@@ -33222,6 +33225,7 @@
         ],
         "screens": [
           "app",
+          "chat",
           "one_agents",
           "one_wallet"
         ],

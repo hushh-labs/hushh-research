@@ -8,10 +8,16 @@ from google.genai import types
 from hushh_mcp.hushh_adk.manifest import AgentManifestV2
 from hushh_mcp.one_adk.files_tools import (
     create_folder,
+    edit_file,
     list_files,
     organize_file,
+    promote_chat_attachment,
+    propose_file_trash,
     read_file,
+    restore_file,
     search_files,
+    undo_file_change,
+    unpromote_chat_attachment,
     write_file,
 )
 from hushh_mcp.runtime_providers.gemini_config import (
@@ -22,9 +28,11 @@ from hushh_mcp.runtime_providers.gemini_config import (
 
 _CHAT_MODE_INSTRUCTION_SUFFIX = (
     "\n\nYou are answering an interactive owner chat delegation about their private /one/files library. "
-    "Use search_files, list_files, read_file, write_file, create_folder, or organize_file directly. "
-    "Reply directly in plain text with the exact filenames, metadata, and grounded content found; "
-    "finish_task is not used in this mode."
+    "Use search_files, list_files, read_file, write_file, edit_file, create_folder, organize_file, "
+    "propose_file_trash, restore_file, undo_file_change, promote_chat_attachment, or "
+    "unpromote_chat_attachment directly. Never claim a file is trashed until the owner confirms the "
+    "staged proposal card. Reply directly in plain text with the exact filenames, metadata, and "
+    "grounded content found; finish_task is not used in this mode."
 )
 
 
@@ -51,7 +59,20 @@ def build_files_agent(
     tools: list[Any] = [create_folder, list_files, read_file, organize_file]
     if effective_mode == "chat":
         instruction = f"{instruction}{_CHAT_MODE_INSTRUCTION_SUFFIX}"
-        tools = [list_files, search_files, read_file, write_file, create_folder, organize_file]
+        tools = [
+            list_files,
+            search_files,
+            read_file,
+            write_file,
+            edit_file,
+            create_folder,
+            organize_file,
+            propose_file_trash,
+            restore_file,
+            undo_file_change,
+            promote_chat_attachment,
+            unpromote_chat_attachment,
+        ]
     return LlmAgent(
         name="files",
         mode=effective_mode,

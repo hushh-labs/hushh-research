@@ -85,7 +85,18 @@ async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool
     except Exception:  # noqa: BLE001 - fail closed when credential log is unreadable
         return False
     if states is None:
-        return False
+        try:
+            loaded = await credentials.ensure_loaded()
+        except Exception:  # noqa: BLE001
+            loaded = False
+        if not loaded:
+            return False
+        try:
+            states = credentials.connector_states()
+        except Exception:  # noqa: BLE001
+            return False
+        if states is None:
+            return False
     if states.get(provider) == credentials.STATUS_CONNECTED:
         return True
     try:
@@ -172,6 +183,21 @@ class GmailToolset(WorkspaceDomainToolset):
     def __init__(self, tools: Sequence[Any]) -> None:
         super().__init__("gmail", tools)
 
+    async def get_tools(self, readonly_context: ReadonlyContext | None = None) -> list[BaseTool]:
+        tools = await super().get_tools(readonly_context)
+        state = getattr(readonly_context, "state", None)
+        if state is None or state.get("temp:one_execution_surface") != "scheduled_task":
+            return tools
+        # These tools only open an editor on a connected Chat client. They
+        # cannot persist a background draft or park a scheduled send for review.
+        interactive = {
+            "open_gmail_email_draft",
+            "open_gmail_information_request_reply",
+            "open_gmail_reply_draft",
+            "open_gmail_forward_draft",
+        }
+        return [tool for tool in tools if tool.name not in interactive]
+
 
 class DriveToolset(WorkspaceDomainToolset):
     """Connection-gated Google Drive read, write, and reviewed share tools."""
@@ -188,11 +214,16 @@ class ContactsToolset(WorkspaceDomainToolset):
 
 
 def expand_declared_tool_names(tools: Iterable[Any]) -> set[str]:
-    """Return every declared tool name across flat tools and ``WorkspaceDomainToolset``s."""
+    """Return every declared tool name across flat tools and domain ``BaseToolset``s."""
     names: set[str] = set()
     for tool in tools:
-        if isinstance(tool, WorkspaceDomainToolset):
-            names.update(tool.declared_names)
+        declared = getattr(tool, "declared_names", None)
+        if isinstance(declared, (tuple, list, set, frozenset)):
+            names.update(str(item) for item in declared if item)
+            continue
+        exposed = getattr(tool, "exposed_tool_names", None)
+        if isinstance(exposed, (tuple, list, set, frozenset)):
+            names.update(str(item) for item in exposed if item)
             continue
         name = _tool_name(tool) or type(tool).__name__
         names.add(name)

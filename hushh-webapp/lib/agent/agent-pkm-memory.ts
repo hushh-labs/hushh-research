@@ -43,6 +43,7 @@ import {
   snapshotVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { peekLiveMirror } from "@/lib/pkm/memory-refresh";
+import { summarizePortfolioSnapshot } from "@/lib/kai/portfolio-snapshot-summary";
 import {
   appendLiveMirrorPacket,
   buildLiveMirrorFactsPacket,
@@ -959,37 +960,40 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
     }
     if (Array.isArray(derived.recurring_bills) && derived.recurring_bills.length > 0) {
       lines.push(`- Financial > Derived V1 > Recurring Bills Count: ${derived.recurring_bills.length}`);
+      const topBills = derived.recurring_bills
+        .slice(0, 4)
+        .map((entry) => {
+          const item = toRecord(entry);
+          const merchant = compactText(item.merchant ?? item.name ?? item.label, 36);
+          const rawAmount = typeof item.amount === "number" ? item.amount : typeof item.average_amount === "number" ? item.average_amount : null;
+          const amountLabel = rawAmount !== null && Number.isFinite(rawAmount) ? `$${Math.round(Math.abs(rawAmount)).toLocaleString("en-US")}` : null;
+          if (!merchant) return null;
+          return amountLabel ? `${merchant} (${amountLabel})` : merchant;
+        })
+        .filter((item): item is string => Boolean(item));
+      if (topBills.length > 0) {
+        lines.push(`- Financial > Derived V1 > Recurring Bills: ${topBills.join(", ")}`);
+      }
     }
   }
 
-  // 2. Compact active holdings & total value summary (zero account numbers or raw transaction rows)
-  const directHoldings = Array.isArray(fin.holdings) ? fin.holdings : null;
-  const nestedPortfolio =
-    fin.portfolio && typeof fin.portfolio === "object" && !Array.isArray(fin.portfolio)
-      ? (fin.portfolio as Record<string, unknown>)
-      : null;
-  const holdingsRaw =
-    directHoldings ??
-    (nestedPortfolio && Array.isArray(nestedPortfolio.holdings) ? nestedPortfolio.holdings : []);
-  const cleanHoldings = holdingsRaw
-    .filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object"))
+  // 2. Compact active holdings & total value summary via unified snapshot helper
+  //    (consistent holdings + cash + receivables total, statement staleness, and zero account numbers)
+  const snapshot = summarizePortfolioSnapshot(fin);
+  const cleanHoldings = snapshot.holdings
+    .filter((row) => /^[A-Z0-9.\-]{1,10}$/.test(row.symbol))
     .map((row) => ({
-      symbol: String(row.symbol ?? row.ticker ?? "").trim().toUpperCase(),
-      value: typeof row.market_value === "number" && Number.isFinite(row.market_value) ? row.market_value : 0,
-    }))
-    .filter((row) => /^[A-Z0-9.\-]{1,10}$/.test(row.symbol));
+      symbol: row.symbol,
+      value: row.market_value,
+      gainPct: row.unrealized_gain_pct,
+      isCash: row.is_cash,
+    }));
 
-  const totalValue =
-    typeof fin.total_value === "number" && Number.isFinite(fin.total_value)
-      ? fin.total_value
-      : typeof nestedPortfolio?.total_value === "number" && Number.isFinite(nestedPortfolio.total_value)
-        ? nestedPortfolio.total_value
-        : cleanHoldings.reduce((acc, row) => acc + Math.max(0, row.value), 0);
+  const totalValue = snapshot.total_value;
 
   if (cleanHoldings.length > 0 || totalValue > 0) {
-    const topTickers = cleanHoldings
-      .slice()
-      .sort((a, b) => b.value - a.value)
+    const sortedByVal = cleanHoldings.slice().sort((a, b) => b.value - a.value);
+    const topTickers = sortedByVal
       .slice(0, 6)
       .map((row) =>
         totalValue > 0 && row.value > 0
@@ -997,9 +1001,54 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
           : row.symbol,
       );
     const totalLabel = totalValue > 0 ? `$${Math.round(totalValue).toLocaleString("en-US")}` : "value unavailable";
+    const dateNote = snapshot.statement_date
+      ? `, statement date ${snapshot.statement_date.slice(0, 10)}${snapshot.is_stale && snapshot.stale_days !== null ? ` (stale: ${snapshot.stale_days}d old)` : ""}`
+      : "";
+    const syntheticNote = snapshot.is_synthetic_test ? " [sample/test data]" : "";
     lines.push(
-      `- Financial > Portfolio Snapshot: ${cleanHoldings.length} holdings, total ${totalLabel}${topTickers.length > 0 ? `, top holdings: ${topTickers.join(", ")}` : ""}`,
+      `- Financial > Portfolio Snapshot: ${cleanHoldings.length} holdings, total ${totalLabel}${dateNote}${syntheticNote}${topTickers.length > 0 ? `, top holdings: ${topTickers.join(", ")}` : ""}`,
     );
+
+    // Concentration, cash cushion & receivables posture (zero PII / zero account numbers)
+    if (totalValue > 0) {
+      const nonCash = sortedByVal.filter((row) => !row.isCash && row.value > 0);
+      const top5Val = nonCash.slice(0, 5).reduce((sum, row) => sum + row.value, 0);
+      const cashVal = snapshot.cash_value;
+      const receivablesVal = snapshot.receivables_value;
+      const postureParts: string[] = [];
+      if (nonCash.length > 0) {
+        postureParts.push(`top 5 weight ${((top5Val / totalValue) * 100).toFixed(1)}%`);
+      }
+      if (cashVal > 0) {
+        postureParts.push(
+          `cash cushion ${((cashVal / totalValue) * 100).toFixed(1)}% ($${Math.round(cashVal).toLocaleString("en-US")})`,
+        );
+      }
+      if (receivablesVal > 0) {
+        postureParts.push(`receivables $${Math.round(receivablesVal).toLocaleString("en-US")}`);
+      }
+      if (postureParts.length > 0) {
+        lines.push(`- Financial > Portfolio Posture: ${postureParts.join(", ")}`);
+      }
+    }
+
+    // Winners & losers summary from holdings with known cost-basis gain %
+    const withGain = cleanHoldings.filter(
+      (row): row is typeof row & { gainPct: number } =>
+        !row.isCash && typeof row.gainPct === "number" && Number.isFinite(row.gainPct),
+    );
+    if (withGain.length > 0) {
+      const upCount = withGain.filter((row) => row.gainPct > 0.05).length;
+      const downCount = withGain.filter((row) => row.gainPct < -0.05).length;
+      const best = withGain.reduce((a, b) => (b.gainPct > a.gainPct ? b : a));
+      const worst = withGain.reduce((a, b) => (b.gainPct < a.gainPct ? b : a));
+      const parts = [`${upCount} up, ${downCount} down`];
+      parts.push(`top winner ${best.symbol} (${best.gainPct >= 0 ? "+" : ""}${best.gainPct.toFixed(1)}%)`);
+      if (worst.symbol !== best.symbol) {
+        parts.push(`weakest ${worst.symbol} (${worst.gainPct >= 0 ? "+" : ""}${worst.gainPct.toFixed(1)}%)`);
+      }
+      lines.push(`- Financial > Portfolio Movers: ${parts.join("; ")}`);
+    }
   }
 
   // 3. Investor risk profile / persona (RAM-only summary, zero personal identifiers)
@@ -1043,7 +1092,7 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
   }
 
   if (lines.length === 0) return "";
-  return `## Consented Financial Summary\n${lines.join("\n").slice(0, 1200)}`;
+  return `## Consented Financial Summary\n${lines.join("\n").slice(0, 1500)}`;
 }
 
 function withConsentedFinancialSummary(userId: string, context: AgentPkmContext): AgentPkmContext {

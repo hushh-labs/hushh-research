@@ -32,9 +32,11 @@ ONE_SKILL_TOOL_NAMES: frozenset[str] = frozenset(
 
 EXPECTED_ONE_SKILL_NAMES: tuple[str, ...] = (
     "a2ui-surface-composition",
+    "app-control",
     "app-navigation-and-voice-gateway",
     "browser-and-blind-broker",
     "calendar-scheduling",
+    "chat-management",
     "consent-and-connections",
     "contacts-and-people",
     "custom-mcp-connectors",
@@ -48,9 +50,11 @@ EXPECTED_ONE_SKILL_NAMES: tuple[str, ...] = (
 
 SKILL_TRACE_PROVIDERS: dict[str, str] = {
     "a2ui-surface-composition": "one",
+    "app-control": "one",
     "app-navigation-and-voice-gateway": "one",
     "browser-and-blind-broker": "browser",
     "calendar-scheduling": "calendar",
+    "chat-management": "one",
     "consent-and-connections": "consent",
     "contacts-and-people": "consent",
     "custom-mcp-connectors": "custom",

@@ -13,7 +13,7 @@ describe("Memory top shell breadcrumb", () => {
       width: "profile",
       align: "center",
       suppressFallbackTitle: true,
-      items: [{ label: "One", href: "/one" }, { label: "Memory" }],
+      items: [{ label: "Dashboard", href: "/one" }, { label: "Memory" }],
     });
     expect(visibleTopShellBreadcrumbItems(root?.items ?? []).map(item => item.label)).toEqual(["Memory"]);
     expect(resolveTopShellBreadcrumb("/one/pkm/location")?.items?.at(-1)?.label).toBe("Location");

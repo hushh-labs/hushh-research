@@ -14,6 +14,8 @@ import { AgentPromptSuggestions, AgentWelcomePanel } from "./agent-welcome-panel
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
 
 import { Capacitor } from "@capacitor/core";
+import { useTheme } from "next-themes";
+import { readAccent, writeAccent, type AppAccent } from "@/lib/theme/accent";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import {
   Fragment,
@@ -25,6 +27,7 @@ import {
   useReducer,
   useRef,
   useState,
+  useSyncExternalStore,
   useTransition,
   type ClipboardEvent as ReactClipboardEvent,
   type ReactNode,
@@ -92,8 +95,25 @@ import {
   ComposerAttachmentChip,
   type NativeAttachRequest,
 } from "@/components/agent/agent-attachment-composer";
-import { type AgentMediaAttachment } from "@/lib/agent/chat-attachments";
+import {
+  downloadChatAttachment,
+  fetchChatAttachmentBytes,
+  humanizeAttachmentError,
+  type AgentMediaAttachment,
+  type PendingChatAttachment,
+} from "@/lib/agent/chat-attachments";
+import {
+  classifyMediaPreviewKind,
+  FilesMediaPreviewSheet,
+  type FilesMediaPreviewEntry,
+  type FilesMediaPreviewTarget,
+} from "@/components/files/files-media-preview-sheet";
 import { useChatAttachments } from "@/lib/agent/use-chat-attachments";
+import {
+  readChatStatementImport,
+  subscribeChatStatementImport,
+  tryStartAttachedPortfolioImport,
+} from "@/lib/kai/import/chat-statement-import";
 import {
   consumeRefreshComposerDraft,
   useWebReleaseUpdate,
@@ -305,6 +325,15 @@ import type { DriveBatchProgress, DriveCompilationUiState } from "@/lib/agent/dr
 import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/connector-read-receipt";
 import { useEntryWelcome } from "@/lib/agent/use-entry-welcome";
 import { useChatOnboarding } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
+import { parseOneRenameRequest } from "@/lib/agent/one-name-preference";
+import {
+  emitOneMilestone,
+  oneMilestoneKindForOutcome,
+  useAppOpening,
+  useCompletionHold,
+  useMilestoneMoment,
+} from "@/lib/agent/use-one-presence-moments";
+import { saveOneName } from "@/lib/agent/one-name-preference-writer";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import {
   ChatOnboardingDailyTip,
@@ -395,11 +424,16 @@ import { calendarInvitationInstruction, type CalendarInvitationHandoff } from "@
 import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calendar/calendar-account-status";
 import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
+import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
+import { resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { areGoalsAvailable } from "@/lib/goals/availability";
-import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
+import type { GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
+import { ChatAgentScheduleReview } from "@/components/scheduled-tasks/chat-agent-schedule-review";
+import { ChatScheduleControlReview } from "@/components/scheduled-tasks/chat-schedule-control-review";
+import type { PodScheduleReview } from "@/lib/agent/pod-schedule-proposal";
 import { calendarSlotInstruction, calendarSlotProposalError, calendarSlotStarts, type CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { isCalendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 import { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
@@ -515,12 +549,15 @@ import {
 } from "@/components/agent/open-ended-fulfillment-card";
 import { receiptSetupExperience } from "@/lib/agent/mail-chat-experiences";
 import {
+  RECEIPT_PRIVATE_SESSION_TTL_MS,
   TURN_DETACHED_STOPPED_TEXT,
   TURN_STOPPED_TEXT,
+  isReceiptPrivateVisible,
   redactReceiptAnswer,
   retireReceiptAnswer,
   withoutSyncingReceiptCard,
 } from "@/lib/agent/receipt-answer-redaction";
+import { humanizeConsentDescription } from "@/lib/consent/consent-display";
 import { cn } from "@/lib/utils";
 import {
   useConsentActions,
@@ -571,7 +608,6 @@ import {
   editQueuedAgentPrompt,
   removeQueuedAgentPrompt,
   SerialAgentOperationQueue,
-  takeJoinableRun,
   type QueuedAgentPrompt,
 } from "@/lib/agent/agent-chat-prompt-queue";
 import { LiveTurnQueue } from "@/lib/agent/agent-chat-live-turn-queue";
@@ -590,9 +626,8 @@ import {
 } from "@/lib/agent/large-text-attachment";
 import { AgentComposerTextAttachment } from "@/components/agent/agent-text-attachment-editor";
 import {
+  computeSendRevealScrollTop,
   countUnseenTranscriptMessages,
-  findLatestUserTurn,
-  findPendingAssistantTurn,
   formatTranscriptMessageCount,
   measureTranscriptReveal,
   prepareSeenTranscriptMessages,
@@ -625,6 +660,7 @@ import {
   type GmailInformationRequestSourcePreview,
 } from "@/lib/services/gmail-information-requests-service";
 
+import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 import {
   AGENT_PKM_CAPTURE_DEADLINE_MS,
   AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS,
@@ -743,6 +779,10 @@ export {
 
 const SOURCE_MAIL_REF_PATTERN = /^rs1\.[A-Za-z0-9_-]{32,2048}$/;
 const LocationChatActionPanel = dynamic(() => import("@/components/agent/location-chat-action-panel").then((module) => module.LocationChatActionPanel));
+const ComposerPortfolioUploadCard = dynamic(() =>
+  import("@/components/agent/finance-portfolio-upload-card").then((module) => module.FinancePortfolioUploadCard),
+);
+const COMPOSER_PORTFOLIO_IMPORT_OFFER_ID = "composer-direct-statement-import";
 
 export function getGmailReplyDraftPayload(
   event: AgentChatToolEvent | null,
@@ -1134,7 +1174,7 @@ export function isEmptySettledAssistantMessage(
     !message.sources?.length && !message.structuredExperience && !message.structuredExperiences?.length &&
     !message.specialistDirective && !message.consentAccessEnded && !message.locationChatProposal &&
     !message.calendarMeeting && !message.memoryCapture && !message.compactActivityReceipts?.length &&
-    !message.planningActivity?.outcomes.length &&
+    !message.planningActivity?.question && !message.planningActivity?.outcomes.length &&
     !(nativeVisual?.assistantMessageId === message.id && nativeVisual.surfaces.size > 0);
 }
 
@@ -1315,6 +1355,7 @@ export function AgentChatWorkspace({
   // and written back instantly (`scroll-smooth` on the same element would
   // otherwise animate a long crawl down from the top).
   const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const chatGestureSurfaceRef = useRef<HTMLDivElement | null>(null);
   const oneScrollTopRef = useRef(0);
   const [recoveryScrollTop, setRecoveryScrollTop] = useState<number | null>(null);
   const recoveryScrollTopRef = useRef<number | null>(null);
@@ -1331,6 +1372,7 @@ export function AgentChatWorkspace({
   // User-owned transcript scrolling: never auto-stick during streaming updates.
   const transcriptStuckToEndRef = useRef(false);
   const scrollToSubmittedTurnRef = useRef(false);
+  const submittedBaselineMessageIdRef = useRef<string | null | undefined>(undefined);
   const wasPuppySurfaceRef = useRef(false);
   const initialBottomPinPendingRef = useRef(false);
   const lastInitialPinnedConversationIdRef = useRef<string | null>(null);
@@ -1590,10 +1632,28 @@ export function AgentChatWorkspace({
   useEffect(() => {
     const privateMessages = messages.filter(message => message.receiptPrivate);
     if (!privateMessages.length) return;
-    if (privateMessages.some(message => {
-      const scope = message.receiptPrivate!;
-      return scope.ownerId !== applicationOwnerId || !isVaultUnlocked || !vaultKey || scope.vaultEpoch !== vaultSessionEpoch || scope.conversationId !== conversationId || scope.expiresAt <= Date.now();
-    })) { clearReceiptAnswers(); return; }
+    const now = Date.now();
+    const invalidIds = new Set<string>();
+    for (const message of privateMessages) {
+      if (
+        !isReceiptPrivateVisible(message.receiptPrivate!, {
+          ownerId: applicationOwnerId,
+          isVaultUnlocked,
+          hasVaultKey: Boolean(vaultKey),
+          vaultEpoch: vaultSessionEpoch,
+          conversationId,
+          activeConversationIdRef: conversationIdRef.current,
+          nowMs: now,
+        })
+      ) {
+        invalidIds.add(message.id);
+      }
+    }
+    if (invalidIds.size > 0) {
+      setMessages(current => current.map(message => invalidIds.has(message.id) && message.receiptPrivate
+        ? retireReceiptAnswer(message) : message));
+      return;
+    }
     const expiresAt = Math.min(...privateMessages.map(message => message.receiptPrivate!.expiresAt));
     const timer = window.setTimeout(clearReceiptAnswers, Math.max(1, expiresAt - Date.now()));
     return () => window.clearTimeout(timer);
@@ -1691,12 +1751,6 @@ export function AgentChatWorkspace({
       { returnsToOrigin: true, returnFocus: trigger },
     );
   }, []);
-  const openHistoryConnectors = useCallback(() => {
-    // The footer becomes hidden when History closes. Return to its persistent
-    // opener instead, just as the Get App sheet does.
-    openConnectorSurface(undefined,
-      historyDrawerTriggerRef.current ?? historyDrawerFallbackRef.current ?? undefined);
-  }, [openConnectorSurface]);
   const [recoveryCheckedForUid, setRecoveryCheckedForUid] = useState<string | null>(null);
   const pendingDriveRecoveryRef = useRef<{
     ownerUid: string;
@@ -1887,11 +1941,11 @@ export function AgentChatWorkspace({
       sourceAssistantMessageId: string;
       sourceAssistantServerMessageId?: string;
     }) | null>(null);
-  const [fileScheduleReview, setFileScheduleReview] = useState<{
-    proposal: FileScheduleProposal; assistantId: string; ownerId: string; epoch: number;
+  const [scheduleReview, setScheduleReview] = useState<{
+    proposal: FileScheduleProposal | PodScheduleReview; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalPlanReview, setGoalPlanReview] = useState<{
-    proposal: GoalPlanProposal; assistantId: string; ownerId: string; epoch: number;
+    proposal: GoalChatProposal; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalEditorOpen, setGoalEditorOpen] = useState(false);
   const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
@@ -1899,7 +1953,8 @@ export function AgentChatWorkspace({
   const planningCredentials = useMemo(() => applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
     ? { userId: applicationOwnerId, vaultKey, vaultOwnerToken } : null,
   [applicationOwnerId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
-  const [appSettings] = useSettings();
+  const [appSettings, updateAppSettings] = useSettings();
+  const { theme: activeTheme, setTheme } = useTheme();
   const showAgentTrace = appSettings?.showAgentTrace === true;
   const [pendingAppAction, setPendingAppAction] = useState<{
     anchorMessageId?: string;
@@ -2324,7 +2379,16 @@ export function AgentChatWorkspace({
   const isToolWorking = activeFrontendToolCount > 0;
   const isPkmMemoryWorking = activePkmToolCount > 0;
   const isVisiblePkmMemoryWorking = visiblePkmToolCount > 0;
+  const appOpening = useAppOpening();
+  const replyJustFinished = useCompletionHold(isStreaming, hasResponseOutput);
+  const milestoneMoment = useMilestoneMoment();
+  // Waiting on a helper (Google's sign-in) or on the person's confirmation.
+  const waitingOnHelper = directiveConnectWaiting || activeActionRun?.phase === "awaiting_confirmation";
   const onePresenceState = resolveOnePresenceState({
+    done: replyJustFinished,
+    milestone: milestoneMoment,
+    waiting: waitingOnHelper,
+    connecting: appOpening,
     drafting: isEmailDrafting,
     working: (isStreaming && hasResponseOutput) ||
       ((isChatLoading || isStreaming) && activeToolCalls.length > 0) ||
@@ -2786,9 +2850,78 @@ export function AgentChatWorkspace({
     removeAttachment: handleRemoveMediaAttachment,
     retryAttachment: handleRetryMediaAttachment,
     promoteAttachment: handlePromoteMediaAttachment,
+    unpromoteAttachment: handleUnpromoteMediaAttachment,
     clearAttachments: clearMediaAttachments,
     restoreReadyAttachments: restoreMediaAttachments,
   } = useChatAttachments(conversationId);
+  const [chatFilePreview, setChatFilePreview] =
+    useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>(null);
+  const handlePreviewDraftAttachment = useCallback(async (item: PendingChatAttachment) => {
+    try {
+      let bytes: Uint8Array;
+      let resolvedMime = item.mimeType;
+      if (item.file) {
+        bytes = new Uint8Array(await item.file.arrayBuffer());
+      } else if (item.fileId) {
+        const fetched = await fetchChatAttachmentBytes({ fileId: item.fileId });
+        bytes = fetched.bytes;
+        if (fetched.mimeType && fetched.mimeType !== "application/octet-stream") {
+          resolvedMime = fetched.mimeType;
+        }
+      } else {
+        return;
+      }
+      const kind =
+        classifyMediaPreviewKind(item.name, resolvedMime, {
+          includeTextAndBinary: true,
+        }) ?? "binary";
+      setChatFilePreview({
+        entry: {
+          id: item.fileId,
+          name: item.name,
+          mimeType: resolvedMime,
+          size: bytes.byteLength,
+        },
+        kind,
+        bytes,
+      });
+    } catch (error) {
+      toast.error(humanizeAttachmentError(error));
+    }
+  }, []);
+  const directStatementImport = useSyncExternalStore(
+    subscribeChatStatementImport,
+    readChatStatementImport,
+    () => null,
+  );
+  const [composerImportDismissed, setComposerImportDismissed] = useState(false);
+  const handleImportAttachedPortfolio = useCallback(
+    (localId: string, file: File) => {
+      if (!applicationOwnerId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
+        setVaultDialogOpen(true);
+        return;
+      }
+      setComposerImportDismissed(false);
+      const outcome = tryStartAttachedPortfolioImport({
+        offerId: COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
+        userId: applicationOwnerId,
+        file,
+        vaultKey,
+        vaultOwnerToken,
+        onStarted: () => handleRemoveMediaAttachment(localId),
+      });
+      if (outcome.busy) {
+        toast.info("Another portfolio import is already in progress. Finish or cancel it first.");
+      }
+    },
+    [applicationOwnerId, handleRemoveMediaAttachment, isVaultUnlocked, vaultKey, vaultOwnerToken],
+  );
+  const showComposerImportCard = Boolean(
+    !composerImportDismissed &&
+      applicationOwnerId &&
+      directStatementImport?.userId === applicationOwnerId &&
+      directStatementImport.offerId === COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
+  );
   const canSend =
     !recoveryInspectionPending &&
     !isVoiceConnecting &&
@@ -2881,6 +3014,7 @@ export function AgentChatWorkspace({
     if (voiceState === "error") return "Voice error";
     if (isVoiceConnecting) return "Voice connecting";
     if (isToolWorking) return "Working";
+    if (directiveConnectWaiting) return "Waiting";
     if (isVisiblePkmMemoryWorking) return "Saving to Memory";
     if (queuedPrompts.length > 0 && isQueueWarmingWait)
       return `${rotatingWakeStatus} · ${queuedPrompts.length} queued`;
@@ -2893,11 +3027,17 @@ export function AgentChatWorkspace({
     if (isChatLoading) return "Thinking";
     if (isStreaming) return "Streaming";
     if (chatWake.livePresence === "gone") return "Not responding";
+    if (milestoneMoment || replyJustFinished) return "Done";
+    if (appOpening) return "Connecting";
     return "Ready";
   }, [
     authLoading,
     activeActionRun,
     agentVoiceEnabled,
+    appOpening,
+    directiveConnectWaiting,
+    replyJustFinished,
+    milestoneMoment,
     chatWake.isWaking,
     chatWake.isWarmingUp,
     chatWake.livePresence,
@@ -2963,15 +3103,26 @@ export function AgentChatWorkspace({
     }
   }, [isCanonicalChatActive]);
 
-  // One-shot user-owned send glide (Antigravity behavior): runs strictly when
-  // the user submits a turn (or a consent continuation asks to reveal). While
-  // One streams tokens or cards update/resize, the reader keeps full ownership
-  // of the scroll viewport and is never pulled downward automatically.
+  // One-shot user-owned send glide: runs strictly when the user submits a turn
+  // (or a consent continuation asks to reveal). While One streams tokens or
+  // cards update/resize, the reader keeps full ownership of the scroll
+  // viewport and is never pulled downward automatically.
   useEffect(() => {
     if (!scrollToSubmittedTurnRef.current) return;
     const transcript = transcriptRef.current;
     const messagesEnd = messagesEndRef.current;
     if (!transcript || !messagesEnd || isPuppySurface) return;
+
+    const latestMessageId = messages[messages.length - 1]?.id ?? null;
+    if (
+      submittedBaselineMessageIdRef.current !== undefined &&
+      latestMessageId === submittedBaselineMessageIdRef.current
+    ) {
+      // Wait for the newly submitted turn to commit into DOM before consuming
+      // the reveal flag (prevents native keyboard/composer resize from
+      // swallowing the scroll trigger early).
+      return;
+    }
 
     const shouldReveal = transcriptFollowsLatest({
       userScrolled: transcriptUserScrollRef.current,
@@ -2986,30 +3137,49 @@ export function AgentChatWorkspace({
       endBelowBand: 0,
     });
     scrollToSubmittedTurnRef.current = false;
-    transcriptStuckToEndRef.current = false;
-    if (!shouldReveal) return;
+    submittedBaselineMessageIdRef.current = undefined;
+    if (!shouldReveal) {
+      transcriptStuckToEndRef.current = false;
+      return;
+    }
 
-    const target =
-      findLatestUserTurn(transcript) ??
-      findPendingAssistantTurn(transcript) ??
-      messagesEnd;
-    const computed = window.getComputedStyle(transcript);
-    const rawTopInset =
-      Number.parseFloat(computed.paddingTop) ||
-      Number.parseFloat(computed.scrollPaddingTop) ||
-      0;
-    const topInsetPx = Math.max(0, rawTopInset - 8);
-    const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
-    const top = transcriptRevealScrollTop(
-      measureTranscriptReveal(transcript, target, overlay, topInsetPx),
-    );
-    if (Math.abs(top - transcript.scrollTop) < 1) return;
-    beginTranscriptProgrammaticScroll(top);
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    transcript.scrollTo({
-      top,
-      behavior: prefersReducedMotion ? "auto" : "smooth",
+    const measureAndGlide = (behavior: ScrollBehavior) => {
+      if (transcriptUserScrollRef.current) return;
+      const computed = window.getComputedStyle(transcript);
+      const rawTopInset =
+        Number.parseFloat(computed.paddingTop) ||
+        Number.parseFloat(computed.scrollPaddingTop) ||
+        0;
+      const topInsetPx = Math.max(0, rawTopInset - 8);
+      const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
+      const top = computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx);
+      if (Math.abs(top - transcript.scrollTop) < 1) return;
+      beginTranscriptProgrammaticScroll(top);
+      transcript.scrollTo({
+        top,
+        behavior: prefersReducedMotion ? "auto" : behavior,
+      });
+    };
+
+    measureAndGlide("smooth");
+    let settleRaf = 0;
+    const settleRafId = window.requestAnimationFrame(() => {
+      settleRaf = window.requestAnimationFrame(() => {
+        measureAndGlide("smooth");
+      });
     });
+    const keyboardSettleTimer = window.setTimeout(() => {
+      if (!transcriptUserScrollRef.current) {
+        measureAndGlide("smooth");
+      }
+      transcriptStuckToEndRef.current = false;
+    }, 260);
+    return () => {
+      window.cancelAnimationFrame(settleRafId);
+      if (settleRaf) window.cancelAnimationFrame(settleRaf);
+      window.clearTimeout(keyboardSettleTimer);
+    };
   }, [
     beginTranscriptProgrammaticScroll,
     isPuppySurface,
@@ -3661,7 +3831,6 @@ export function AgentChatWorkspace({
     setComposerExpanded(false);
     setIsLoadingHistory(false);
     setWalletWidgets([]);
-    setBrowserTaskAnchors({});
     setPendingAppAction(null);
     setAppActionBusy(false);
     setPendingSpecialistDirective(null);
@@ -5132,36 +5301,44 @@ export function AgentChatWorkspace({
               typeof meta.actor_photo_url === "string" && meta.actor_photo_url.trim()
                 ? meta.actor_photo_url.trim()
                 : null;
-            const scopeLabel =
+            const rawScopeLabel =
               (typeof meta.scope_label === "string" && meta.scope_label.trim()) ||
               (typeof meta.scope_name === "string" && meta.scope_name.trim()) ||
               (typeof meta.bundle_label === "string" && meta.bundle_label.trim()) ||
               (typeof meta.scope_description === "string" && meta.scope_description.trim()) ||
               null;
+            const scopeLabel = humanizeConsentDescription(rawScopeLabel);
             const durationLabel =
               typeof meta.duration_label === "string" && meta.duration_label.trim()
                 ? meta.duration_label.trim()
                 : null;
             const feedTitle =
               typeof meta.title === "string" && meta.title.trim() ? meta.title.trim() : null;
-            const feedBody =
+            const rawFeedBody =
               typeof meta.summary === "string" && meta.summary.trim()
                 ? meta.summary.trim()
                 : typeof meta.body === "string" && meta.body.trim()
                   ? meta.body.trim()
                   : null;
-            const headline =
-              actor && scopeLabel
+            const feedBody = humanizeConsentDescription(rawFeedBody);
+            const isPersonalAgentStanding = Boolean(
+              rawScopeLabel && /personal agent standing read|nav-governed/i.test(rawScopeLabel),
+            );
+            const headline = isPersonalAgentStanding
+              ? "Information shared with One"
+              : actor && scopeLabel
                 ? `${actor} shared ${scopeLabel}`
                 : actor
                   ? `${actor} approved your request`
                   : feedTitle || "Information shared with you";
-            const detailParts = [
-              !headline.includes(scopeLabel ?? "\u0000") ? scopeLabel : null,
-              durationLabel,
-              feedBody && feedBody !== headline ? feedBody : null,
-              "Ready to inspect on this device",
-            ].filter(Boolean);
+            const detailParts = isPersonalAgentStanding
+              ? [scopeLabel || "One can read your private memory when you ask."]
+              : [
+                  !headline.includes(scopeLabel ?? "\u0000") ? scopeLabel : null,
+                  durationLabel,
+                  feedBody && feedBody !== headline ? feedBody : null,
+                  "Available to view on this device",
+                ].filter(Boolean);
             appendStreamItem(
               {
                 id: `feed:${item.id}`,
@@ -5816,7 +5993,6 @@ export function AgentChatWorkspace({
       setEmailDraftAnchorMessageId(null);
       setEmailDeliveryHistory([]);
       setWalletWidgets([]);
-      setBrowserTaskAnchors({});
       setPendingSpecialistDirective(null);
       setSpecialistBusy(false);
     },
@@ -6580,6 +6756,150 @@ export function AgentChatWorkspace({
     [getVaultOwnerToken, applicationOwnerId, vaultKey],
   );
 
+  const openInlineWalletAddWidget = useCallback((idPrefix = "inline-wallet") => {
+    const anchorMessageId = messagesRef.current.findLast(
+      (item) => item.id !== "agent-greeting",
+    )?.id;
+    setWalletWidgets((current) => [
+      ...current,
+      {
+        id: `${idPrefix}-card-add-${current.length}`,
+        anchorMessageId,
+        kind: "add",
+      },
+    ]);
+  }, []);
+
+  const runInlineWalletAction = useCallback(
+    async (
+      actionId: "wallet.list" | "wallet.add" | "wallet.reveal",
+      slots: Record<string, unknown>,
+      idPrefix: string,
+      overrideContext?: { userId?: string; vaultKey?: string | null; token?: string | null },
+    ): Promise<{
+      status: "succeeded" | "failed";
+      summary: string;
+      reason?: string;
+    }> => {
+      if (!WalletService.isEnabled()) {
+        return {
+          status: "failed",
+          summary: "Payment cards are not enabled in this environment.",
+          reason: "feature_disabled",
+        };
+      }
+      const ownerId = overrideContext?.userId ?? applicationOwnerId;
+      const resolvedVaultKey = overrideContext?.vaultKey !== undefined ? overrideContext.vaultKey : vaultKey;
+      const resolvedToken = overrideContext?.token !== undefined ? overrideContext.token : getVaultOwnerToken();
+      if (!ownerId || !resolvedVaultKey || !resolvedToken) {
+        return {
+          status: "failed",
+          summary: "Unlock your vault to work with your cards.",
+          reason: "vault_locked",
+        };
+      }
+      const cardsContext = {
+        userId: ownerId,
+        vaultKey: resolvedVaultKey,
+        vaultOwnerToken: resolvedToken,
+      };
+      if (actionId === "wallet.list") {
+        const summaries = await WalletService.listCardSummaries(cardsContext);
+        const described = WalletService.describeSummaries(summaries);
+        const anchorMessageId = messagesRef.current.findLast(
+          (item) => item.id !== "agent-greeting",
+        )?.id;
+        setWalletWidgets((current) => [
+          ...current,
+          {
+            id: `${idPrefix}-card-list-${current.length}`,
+            anchorMessageId,
+            kind: "list",
+            summaries,
+          },
+        ]);
+        return {
+          status: "succeeded",
+          summary: described,
+        };
+      }
+      if (actionId === "wallet.add") {
+        openInlineWalletAddWidget(idPrefix);
+        return {
+          status: "succeeded",
+          summary:
+            "A secure add-card form was opened on this device. Card details go into the form, never into chat.",
+        };
+      }
+      const cardRef =
+        typeof slots.card_ref === "string"
+          ? slots.card_ref.trim().toLowerCase()
+          : "";
+      const summaries = await WalletService.listCardSummaries(cardsContext);
+      const match = summaries.find(
+        (card) =>
+          card.cardId.toLowerCase() === cardRef ||
+          card.nickname.trim().toLowerCase() === cardRef ||
+          card.last4 === cardRef.replace(/\D/g, "").slice(-4),
+      );
+      if (!match) {
+        return {
+          status: "failed",
+          summary:
+            summaries.length === 0
+              ? "No cards are stored yet."
+              : "No stored card matches that reference. Ask for the card list first.",
+          reason: "card_not_found",
+        };
+      }
+      const full = await WalletService.getCard({
+        ...cardsContext,
+        cardId: match.cardId,
+      });
+      if (!full) {
+        return {
+          status: "failed",
+          summary: "That card could not be decrypted on this device.",
+          reason: "card_decrypt_failed",
+        };
+      }
+      const revealAnchorMessageId = messagesRef.current.findLast(
+        (item) => item.id !== "agent-greeting",
+      )?.id;
+      setWalletWidgets((current) => [
+        ...current,
+        {
+          id: `${idPrefix}-card-reveal-${current.length}`,
+          anchorMessageId: revealAnchorMessageId,
+          kind: "reveal",
+          summary: full.summary,
+          secrets: full.secrets,
+        },
+      ]);
+      return {
+        status: "succeeded",
+        summary: `Card "${full.summary.nickname || full.summary.brand}" ending ${full.summary.last4} was shown privately on this device.`,
+      };
+    },
+    [applicationOwnerId, getVaultOwnerToken, openInlineWalletAddWidget, vaultKey],
+  );
+
+  useLocalOnboardingActionHandler(
+    "wallet.list",
+    (slots) => runInlineWalletAction("wallet.list", slots, "local-wallet"),
+    { enabled: !isPuppySurface },
+  );
+  useLocalOnboardingActionHandler(
+    "wallet.add",
+    (slots) => runInlineWalletAction("wallet.add", slots, "local-wallet"),
+    { enabled: !isPuppySurface },
+  );
+  useLocalOnboardingActionHandler(
+    "wallet.reveal",
+    (slots) => runInlineWalletAction("wallet.reveal", slots, "local-wallet"),
+    { enabled: !isPuppySurface },
+  );
+
   /**
    * Record what the owner thought of one answer. Optimistic, because a rating
    * is a gesture and must feel instant; a failed write restores exactly what
@@ -7209,6 +7529,8 @@ export function AgentChatWorkspace({
     let accumulatedThinkingSummary = "";
     let latestServerMessageId: string | null = null;
     let nativeHasSurfaces = false;
+    let hasSavedGoalReview = false;
+    let hasPodScheduleReview = false;
     const patchTurnSessionState = (patch: {
       conversationId?: string | null;
       isChatLoading?: boolean;
@@ -7349,23 +7671,30 @@ export function AgentChatWorkspace({
       if (!isTurnSessionActive()) return;
       flushThinkingDelta(false);
       flushAssistantDelta();
-      updateMessage(assistantMessageId, (message) => ({
-        ...message,
-        text:
-          message.text ||
-          (message.structuredExperiences?.length
-            ? ""
-            : reason === "detached"
-              ? TURN_DETACHED_STOPPED_TEXT
-              : TURN_STOPPED_TEXT),
-        status: "done",
-        isThinkingStreaming: false,
-        structuredExperiences: withoutSyncingReceiptCard(message.structuredExperiences),
-        streamEvents: settleVisibleStreamEvents(
-          message.streamEvents,
-          "blocked",
-        ),
-      }));
+      updateMessage(assistantMessageId, (message) => {
+        const hasRenderedSurface = Boolean(
+          message.structuredExperiences?.length ||
+          message.nativeSurfaces?.size ||
+          nativeHasSurfaces,
+        );
+        return {
+          ...message,
+          text:
+            message.text ||
+            (hasRenderedSurface
+              ? ""
+              : reason === "detached"
+                ? TURN_DETACHED_STOPPED_TEXT
+                : TURN_STOPPED_TEXT),
+          status: "done",
+          isThinkingStreaming: false,
+          structuredExperiences: withoutSyncingReceiptCard(message.structuredExperiences),
+          streamEvents: settleVisibleStreamEvents(
+            message.streamEvents,
+            hasRenderedSurface ? "done" : "blocked",
+          ),
+        };
+      });
       patchTurnSessionState({
         isChatLoading: false,
         isStreaming: false,
@@ -7433,22 +7762,225 @@ export function AgentChatWorkspace({
         };
       }
 
-      // Wallet actions execute entirely on this device: the browser decrypts
-      // under the vault key and renders secure widgets. Only metadata (and
-      // never PAN/CVV/PIN) flows back to the model through resultSummary.
+      if (toolEvent.actionId === "preferences.set_theme") {
+        const nextTheme = String(toolEvent.slots?.theme ?? "").trim().toLowerCase();
+        if (nextTheme === "light" || nextTheme === "system" || nextTheme === "dark") {
+          const previousTheme =
+            activeTheme === "light" || activeTheme === "dark" || activeTheme === "system"
+              ? activeTheme
+              : "system";
+          setTheme(nextTheme);
+          toast.success(`Switched theme to ${nextTheme}.`, {
+            duration: 6000,
+            action: {
+              label: "Undo",
+              onClick: () => setTheme(previousTheme),
+            },
+          });
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Theme switched to ${nextTheme}.`,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "preferences.set_accent_color") {
+        const nextAccent = String(toolEvent.slots?.accent ?? "").trim().toLowerCase();
+        if (nextAccent === "blue" || nextAccent === "gold") {
+          const previousAccent: AppAccent = readAccent();
+          writeAccent(nextAccent);
+          const labelText = nextAccent === "gold" ? "Molten Gold" : "Blue";
+          toast.success(`Switched accent color to ${labelText}.`, {
+            duration: 6000,
+            action: {
+              label: "Undo",
+              onClick: () => {
+                writeAccent(previousAccent);
+              },
+            },
+          });
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Accent color switched to ${labelText}.`,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "preferences.set_agent_name") {
+        const nextName = String(toolEvent.slots?.name ?? "").trim();
+        if (nextName) {
+          const undoSlot = toolEvent.slots?.__undo as { previous_value?: string } | undefined;
+          const previousName =
+            typeof undoSlot?.previous_value === "string" && undoSlot.previous_value.trim()
+              ? undoSlot.previous_value.trim()
+              : "One";
+          await renamePrivateAgentFromChat(nextName);
+          toast.success(`Renamed your agent to ${nextName}.`, {
+            duration: 6000,
+            action: {
+              label: "Undo",
+              onClick: () => void renamePrivateAgentFromChat(previousName),
+            },
+          });
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Updated agent name to ${nextName}.`,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "preferences.set_reasoning_trace") {
+        const nextEnabled = Boolean(toolEvent.slots?.enabled);
+        const previousEnabled = showAgentTrace;
+        await updateAppSettings({ showAgentTrace: nextEnabled });
+        toast.success(
+          nextEnabled ? "Reasoning trace turned on." : "Reasoning trace turned off.",
+          {
+            duration: 6000,
+            action: {
+              label: "Undo",
+              onClick: () => void updateAppSettings({ showAgentTrace: previousEnabled }),
+            },
+          },
+        );
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: nextEnabled ? "Reasoning trace enabled." : "Reasoning trace disabled.",
+        };
+      }
+
+      if (toolEvent.actionId === "preferences.enable_notifications") {
+        if (Capacitor.isNativePlatform()) {
+          const { FirebaseMessaging } = await import("@capacitor-firebase/messaging");
+          const result = await FirebaseMessaging.requestPermissions();
+          const granted = result.receive === "granted";
+          if (granted) {
+            toast.success("Notifications enabled on this device.");
+          } else {
+            toast.info("Notifications are off. You can enable them anytime in device Settings.");
+          }
+          return {
+            status: granted ? "succeeded" : "noop",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: granted
+              ? "Notifications are now enabled."
+              : "Notifications permission was not granted.",
+          };
+        }
+        if (typeof Notification !== "undefined" && typeof Notification.requestPermission === "function") {
+          const result = await Notification.requestPermission();
+          const granted = result === "granted";
+          if (granted) {
+            toast.success("Notifications enabled.");
+          }
+          return {
+            status: granted ? "succeeded" : "noop",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: granted
+              ? "Notifications are now enabled."
+              : "Browser notification permission was not granted.",
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "chat.switch_conversation") {
+        const targetId = String(
+          toolEvent.slots?.conversationId ?? toolEvent.slots?.conversation_id ?? "",
+        ).trim();
+        const isMain = Boolean(toolEvent.slots?.isMainChat);
+        if (isMain) {
+          handleSidebarSelectOneStream();
+        } else if (targetId) {
+          void handleSelectConversation(targetId);
+        }
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: isMain ? "Switched to Main Chat." : "Switched conversation.",
+        };
+      }
+
+      if (toolEvent.actionId === "chat.start_new") {
+        handleSidebarCreateNewChat();
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: "Started a fresh chat.",
+        };
+      }
+
       if (
-        toolEvent.actionId === "wallet.list" ||
-        toolEvent.actionId === "wallet.add" ||
-        toolEvent.actionId === "wallet.reveal"
+        toolEvent.actionId === "chat.clear_main" ||
+        toolEvent.actionId === "chat.delete_conversation" ||
+        toolEvent.actionId === "chat.clear_conversation"
       ) {
-        if (!WalletService.isEnabled()) {
+        const isMain = toolEvent.actionId === "chat.clear_main";
+        const targetId = String(
+          toolEvent.slots?.conversationId ??
+            toolEvent.slots?.conversation_id ??
+            (isMain
+              ? (pinnedOneConversationIdRef.current ??
+                  pendingMainChatIdRef.current ??
+                  conversationIdRef.current ??
+                  "")
+              : (conversationIdRef.current ?? "")),
+        ).trim();
+        if (!targetId) {
+          return {
+            status: "noop",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "There is no active chat to clear right now.",
+          };
+        }
+        await handleDeleteConversation(targetId);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: isMain ? "Cleared Main Chat." : "Removed conversation.",
+        };
+      }
+
+      if (toolEvent.actionId === "core_files.apply_edit") {
+        const fileName = String(
+          toolEvent.slots?.fileName ?? toolEvent.slots?.file_name ?? "",
+        ).trim();
+        const contentOrPatch = String(
+          toolEvent.slots?.contentOrPatch ?? toolEvent.slots?.content_or_patch ?? "",
+        );
+        if (
+          (fileName !== "soul.md" && fileName !== "identity.md" && fileName !== "style.md") ||
+          !contentOrPatch.trim()
+        ) {
           return {
             status: "failed",
             actionId: toolEvent.actionId,
             label: toolEvent.label,
             routeBefore: pathname,
-            resultSummary: "Payment cards are not enabled in this environment.",
-            reason: "feature_disabled",
+            resultSummary: "Specify soul.md, identity.md, or style.md with valid text.",
           };
         }
         if (!vaultKey || !token) {
@@ -7457,126 +7989,461 @@ export function AgentChatWorkspace({
             actionId: toolEvent.actionId,
             label: toolEvent.label,
             routeBefore: pathname,
-            resultSummary: "Unlock your vault to work with your cards.",
+            resultSummary: "Unlock your vault to update Core Files.",
             reason: "vault_locked",
           };
         }
-        const cardsContext = {
+        const { loadCoreAgentMarkdownFile, saveCoreAgentMarkdownFile } = await import(
+          "@/lib/pkm/agent-core-markdown-files"
+        );
+        const existing = await loadCoreAgentMarkdownFile({
           userId,
           vaultKey,
           vaultOwnerToken: token,
-        };
-        if (toolEvent.actionId === "wallet.list") {
-          const summaries =
-            await WalletService.listCardSummaries(cardsContext);
-          const described = WalletService.describeSummaries(summaries);
-          // Metadata only (nickname, brand, last4, expiry, region): safe to
-          // show and to hand back to the model. This renders as a widget rather
-          // than a second assistant message: the model already speaks the answer
-          // from resultSummary, so appending the same text produced two blocks
-          // with two copy/thumbs rails for one question. The widget also carries
-          // a Reveal control per card, which plain text could not.
-          if (summaries.length > 0) {
-            const anchorMessageId = messagesRef.current.findLast(
-              (item) => item.id !== "agent-greeting",
-            )?.id;
-            setWalletWidgets((current) => [
-              ...current,
-              {
-                id: `${debugTurnId}-card-list-${current.length}`,
-                anchorMessageId,
-                kind: "list",
-                summaries,
-              },
-            ]);
-          }
-          return {
-            status: "succeeded",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: described,
-          };
-        }
-        if (toolEvent.actionId === "wallet.add") {
-          const anchorMessageId = messagesRef.current.findLast(
-            (item) => item.id !== "agent-greeting",
-          )?.id;
-          setWalletWidgets((current) => [
-            ...current,
-            {
-              id: `${debugTurnId}-card-add-${current.length}`,
-              anchorMessageId,
-              kind: "add",
-            },
-          ]);
-          return {
-            status: "succeeded",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary:
-              "A secure add-card form was opened on this device. Card details go into the form, never into chat.",
-          };
-        }
-        const cardRef =
-          typeof toolEvent.slots.card_ref === "string"
-            ? toolEvent.slots.card_ref.trim().toLowerCase()
-            : "";
-        const summaries =
-          await WalletService.listCardSummaries(cardsContext);
-        const match = summaries.find(
-          (card) =>
-            card.cardId.toLowerCase() === cardRef ||
-            card.nickname.trim().toLowerCase() === cardRef ||
-            card.last4 === cardRef.replace(/\D/g, "").slice(-4),
-        );
-        if (!match) {
-          return {
-            status: "failed",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary:
-              summaries.length === 0
-                ? "No cards are stored yet."
-                : "No stored card matches that reference. Ask for the card list first.",
-            reason: "card_not_found",
-          };
-        }
-        const full = await WalletService.getCard({
-          ...cardsContext,
-          cardId: match.cardId,
+          docId: fileName,
+          forceRefresh: true,
         });
-        if (!full) {
+        const previousMarkdown = existing.storedMarkdown;
+        const previousPersisted = existing.persisted;
+        const saved = await saveCoreAgentMarkdownFile({
+          userId,
+          vaultKey,
+          vaultOwnerToken: token,
+          docId: fileName,
+          markdown: contentOrPatch,
+          expectedStoredMarkdown: previousMarkdown,
+          expectedPersisted: previousPersisted,
+          beforeEffect: async () => undefined,
+        });
+        if (!saved.success) {
+          toast.error(saved.message ?? `Could not save ${fileName}.`);
           return {
             status: "failed",
             actionId: toolEvent.actionId,
             label: toolEvent.label,
             routeBefore: pathname,
-            resultSummary: "That card could not be decrypted on this device.",
-            reason: "card_decrypt_failed",
+            resultSummary: saved.message ?? `Could not save ${fileName}.`,
           };
         }
-        const revealAnchorMessageId = messagesRef.current.findLast(
-          (item) => item.id !== "agent-greeting",
-        )?.id;
-        setWalletWidgets((current) => [
-          ...current,
-          {
-            id: `${debugTurnId}-card-reveal-${current.length}`,
-            anchorMessageId: revealAnchorMessageId,
-            kind: "reveal",
-            summary: full.summary,
-            secrets: full.secrets,
+        toast.success(`Updated ${fileName}.`, {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void saveCoreAgentMarkdownFile({
+                userId,
+                vaultKey,
+                vaultOwnerToken: token,
+                docId: fileName,
+                markdown: previousMarkdown,
+                expectedStoredMarkdown: saved.document?.storedMarkdown ?? contentOrPatch,
+                expectedPersisted: true,
+                beforeEffect: async () => undefined,
+              }).then(() => {
+                toast.success(`Restored previous ${fileName}.`);
+              });
+            },
           },
-        ]);
+        });
         return {
           status: "succeeded",
           actionId: toolEvent.actionId,
           label: toolEvent.label,
           routeBefore: pathname,
-          resultSummary: `Card "${full.summary.nickname || full.summary.brand}" ending ${full.summary.last4} was shown privately on this device.`,
+          resultSummary: `Updated ${fileName} and refreshed your agent profile.`,
+        };
+      }
+
+      if (toolEvent.actionId === "feed.dismiss_item") {
+        const itemId = String(toolEvent.slots?.itemId ?? toolEvent.slots?.item_id ?? "").trim();
+        const idToken = await ApiService.getFirebaseIdToken();
+        if (!itemId || !idToken) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Could not dismiss that Feed item right now.",
+          };
+        }
+        const { FeedService } = await import("@/lib/services/feed-service");
+        const dismissal = await FeedService.dismiss({ idToken, userId, itemId });
+        if (!dismissal) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Could not dismiss that Feed item right now.",
+          };
+        }
+        toast.success("Feed item dismissed.", {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void FeedService.restore({
+                idToken,
+                userId,
+                itemId,
+                dismissalToken: dismissal.token,
+              }).then(() => {
+                toast.success("Feed item restored.");
+              });
+            },
+          },
+        });
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: "Dismissed that Feed item.",
+        };
+      }
+
+      if (
+        toolEvent.actionId === "tasks.create" ||
+        toolEvent.actionId === "tasks.complete" ||
+        toolEvent.actionId === "tasks.remove"
+      ) {
+        const title = String(toolEvent.slots?.title ?? "").trim();
+        const summary =
+          toolEvent.actionId === "tasks.create"
+            ? title
+              ? `Task saved: ${title}.`
+              : "Task saved."
+            : toolEvent.actionId === "tasks.complete"
+              ? title
+                ? `Marked complete: ${title}.`
+                : "Task updated."
+              : title
+                ? `Removed task: ${title}.`
+                : "Task removed.";
+        toast.success(summary);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: summary,
+        };
+      }
+
+      if (toolEvent.actionId === "messages.send_direct") {
+        const recipientPersonRef = String(
+          toolEvent.slots?.recipientPersonRef ?? toolEvent.slots?.recipient_person_ref ?? "",
+        ).trim();
+        const recipientName = String(
+          toolEvent.slots?.recipientName ?? toolEvent.slots?.recipient_name ?? "your connection",
+        ).trim();
+        const body = String(toolEvent.slots?.body ?? "").trim();
+        const idToken = await ApiService.getFirebaseIdToken();
+        if (!recipientPersonRef || !body || !idToken) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary:
+              "Choose one connected recipient and message text before sending.",
+          };
+        }
+        try {
+          const { DirectMessagesService } = await import(
+            "@/lib/services/direct-messages-service"
+          );
+          await DirectMessagesService.sendMessage({
+            idToken,
+            content: body,
+            recipientPersonRef,
+          });
+          toast.success(`Sent message to ${recipientName}.`);
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Sent your direct message to ${recipientName}.`,
+          };
+        } catch (error) {
+          const reason =
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not send that direct message right now.";
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: reason,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "circle_chat.send") {
+        const circleId = String(
+          toolEvent.slots?.circleId ?? toolEvent.slots?.circle_id ?? "",
+        ).trim();
+        const circleName = String(
+          toolEvent.slots?.circleName ?? toolEvent.slots?.circle_name ?? "your circle",
+        ).trim();
+        const body = String(toolEvent.slots?.body ?? "").trim();
+        if (!circleId || !body || !vaultKey || !vaultOwnerToken) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary:
+              "Unlock One and confirm the target circle before sending a Circle message.",
+          };
+        }
+        try {
+          const { CircleChatService } = await import(
+            "@/lib/services/circle-chat-service"
+          );
+          const session = { circleId, userId, vaultOwnerToken, vaultKey };
+          await CircleChatService.initialize(session);
+          const sealed = await CircleChatService.prepare(session, body, null);
+          await CircleChatService.send(session, sealed);
+          toast.success(`Posted to ${circleName}.`);
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Posted your encrypted message to ${circleName}.`,
+          };
+        } catch (error) {
+          const reason =
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not post to that circle right now.";
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: reason,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "advisor_reviews.create") {
+        const advisorCrd = String(
+          toolEvent.slots?.advisorCrd ?? toolEvent.slots?.advisor_crd ?? "",
+        ).trim();
+        const advisorName = String(
+          toolEvent.slots?.advisorName ?? toolEvent.slots?.advisor_name ?? "the verified advisor",
+        ).trim();
+        const advisorPersonRef = String(
+          toolEvent.slots?.advisorPersonRef ?? toolEvent.slots?.advisor_person_ref ?? "",
+        ).trim();
+        const messageText = String(toolEvent.slots?.message ?? "").trim();
+        const idToken = await ApiService.getFirebaseIdToken();
+        if (advisorPersonRef && messageText && idToken) {
+          try {
+            const { DirectMessagesService } = await import(
+              "@/lib/services/direct-messages-service"
+            );
+            await DirectMessagesService.sendMessage({
+              idToken,
+              content: messageText,
+              recipientPersonRef: advisorPersonRef,
+            });
+            toast.success(`Sent your advisor enquiry to ${advisorName}.`);
+            return {
+              status: "succeeded",
+              actionId: toolEvent.actionId,
+              label: toolEvent.label,
+              routeBefore: pathname,
+              resultSummary: `Sent your advisor enquiry to ${advisorName} (CRD ${advisorCrd || "verified"}).`,
+            };
+          } catch {
+            // Fall through to opening the verified advisor review card in-app if not yet connected.
+          }
+        }
+        const targetHref = advisorCrd
+          ? `/one/finance/advisors/${encodeURIComponent(advisorCrd)}`
+          : "/one/finance/advisors";
+        router.push(targetHref);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: `Opened ${advisorName} to complete secure advisor onboarding and booking.`,
+        };
+      }
+
+      if (toolEvent.actionId === "earnings.update_request_pricing") {
+        const scopeHandle = String(
+          toolEvent.slots?.scopeHandle ??
+            toolEvent.slots?.scope_handle ??
+            toolEvent.slots?.scopeKey ??
+            "",
+        ).trim();
+        const machineScope = String(
+          toolEvent.slots?.machineScope ??
+            toolEvent.slots?.machine_scope ??
+            scopeHandle,
+        ).trim();
+        const rawPriceCents = Number(
+          toolEvent.slots?.priceCents ?? toolEvent.slots?.price_cents ?? NaN,
+        );
+        const idToken = await ApiService.getFirebaseIdToken();
+        if (
+          !scopeHandle ||
+          !machineScope ||
+          !Number.isSafeInteger(rawPriceCents) ||
+          rawPriceCents < 0 ||
+          !idToken
+        ) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary:
+              "Could not verify the scope and price for that request pricing update.",
+          };
+        }
+        try {
+          const { ScopeCommerceService } = await import(
+            "@/lib/services/scope-commerce-service"
+          );
+          await ScopeCommerceService.saveTariff(
+            idToken,
+            {
+              scope_handle: scopeHandle,
+              machine_scope: machineScope,
+              price_cents: rawPriceCents,
+              base_duration_seconds: 168 * 3600,
+            },
+            `chat_tariff_${scopeHandle}_${rawPriceCents}_${Date.now()}`,
+            userId,
+          );
+          const formattedPrice =
+            rawPriceCents === 0 ? "Free" : `$${(rawPriceCents / 100).toFixed(2)} USD`;
+          toast.success(`Updated ${scopeHandle} request pricing to ${formattedPrice}.`);
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Updated request pricing for ${scopeHandle} to ${formattedPrice}.`,
+          };
+        } catch (error) {
+          const reason =
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not save that request pricing update right now.";
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: reason,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "goals.save_direct") {
+        const title = String(toolEvent.slots?.title ?? "").trim();
+        const outcome = String(toolEvent.slots?.outcome ?? "").trim();
+        const categoryRaw = String(toolEvent.slots?.category ?? "").trim();
+        const targetDateRaw = String(toolEvent.slots?.targetDate ?? "").trim();
+        const rawSteps = Array.isArray(toolEvent.slots?.steps)
+          ? toolEvent.slots.steps.map((s) => String(s ?? "").trim()).filter(Boolean)
+          : [];
+        if (!title || !vaultKey || !vaultOwnerToken) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Unlock One to save that private goal.",
+          };
+        }
+        try {
+          const { GoalsPkmService } = await import(
+            "@/lib/services/goals-pkm-service"
+          );
+          const created = await GoalsPkmService.create(
+            {
+              title,
+              outcome: outcome || title,
+              category: categoryRaw ? (categoryRaw as never) : undefined,
+              targetDate: targetDateRaw || undefined,
+              steps: rawSteps,
+            },
+            {
+              userId,
+              vaultKey,
+              vaultOwnerToken,
+              confirmedByUser: true,
+            },
+          );
+          toast.success(`Saved goal: ${title}`, {
+            action: {
+              label: "Undo",
+              onClick: () => {
+                void GoalsPkmService.setStatus({
+                  userId,
+                  vaultKey,
+                  vaultOwnerToken,
+                  confirmedByUser: true,
+                  goalId: created.goalId,
+                  expectedRevision: 1,
+                  status: "deleted",
+                }).then(() => {
+                  toast.success(`Undid saving "${title}".`);
+                });
+              },
+            },
+          });
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Saved private goal "${title}" with instant Undo available.`,
+          };
+        } catch (error) {
+          const reason =
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not save that goal right now.";
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: reason,
+          };
+        }
+      }
+
+      // Wallet actions execute entirely on this device: the browser decrypts
+      // under the vault key and renders secure widgets. Only metadata (and
+      // never PAN/CVV/PIN) flows back to the model through resultSummary.
+      if (
+        toolEvent.actionId === "wallet.list" ||
+        toolEvent.actionId === "wallet.add" ||
+        toolEvent.actionId === "wallet.reveal"
+      ) {
+        const outcome = await runInlineWalletAction(
+          toolEvent.actionId,
+          toolEvent.slots,
+          debugTurnId,
+          { userId, vaultKey, token },
+        );
+        return {
+          status: outcome.status,
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: outcome.summary,
+          ...(outcome.reason ? { reason: outcome.reason } : {}),
         };
       }
 
@@ -7866,10 +8733,14 @@ export function AgentChatWorkspace({
     let turnStopped = false;
     let settledTurnCacheAndNotice = false;
     let locationEnableIssued = false;
-    const receiveFileScheduleProposal = (proposal: FileScheduleProposal) => {
+    const receiveScheduleProposal = (proposal: FileScheduleProposal | PodScheduleReview) => {
       if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
         !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
-      setFileScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
+      if ("instruction" in proposal || "operation" in proposal) {
+        if (!areScheduledTasksAvailable() || resolveDiagnosticEnvironment() !== "development") return;
+        hasPodScheduleReview = true;
+      }
+      setScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
     };
     const receiveLocationProposal = (proposal: NonNullable<AgentMessage["locationChatProposal"]>) => {
       if (!locationChatReviewEnabled || turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive() ||
@@ -7901,6 +8772,15 @@ export function AgentChatWorkspace({
       }
       if (isWorkspaceMountedRef.current && isTurnSessionActive()) {
         updateConversationId(nextId, true);
+        setMessages((current) =>
+          current.some((message) => message.receiptPrivate && !message.receiptPrivate.conversationId)
+            ? current.map((message) =>
+                message.receiptPrivate && !message.receiptPrivate.conversationId
+                  ? { ...message, receiptPrivate: { ...message.receiptPrivate, conversationId: nextId } }
+                  : message,
+              )
+            : current,
+        );
       } else {
         rememberInAppChat(userId, nextId);
       }
@@ -8163,9 +9043,9 @@ export function AgentChatWorkspace({
         });
       }
 
-      // Stop: settle the bubble now, ask the running turn to end at its next
-      // step, and keep reading quietly until it does. Anything it held comes
-      // back to the queue and is sent next, as after any interrupt.
+      // Stop: settle the bubble now, ask the running turn to stop on the server
+      // within a bounded timeout, and always abort the client stream so the
+      // serial operation queue unlocks immediately for the next prompt.
       const stopThisTurn = async () => {
         if (turnStopped || streamAbortController.signal.aborted) return;
         turnStopped = true;
@@ -8173,11 +9053,15 @@ export function AgentChatWorkspace({
         if (isTurnSessionActive()) {
           if (isWorkspaceMountedRef.current) slowNotice.finish("stopped");
           setActiveToolCalls([]);
+          sendingImmediatelyRef.current = null;
+          setSendingImmediately(false);
           flushAssistantDelta();
           updateMessage(assistantMessageId, (message) => ({
             ...message,
-            text: message.text || "Stopped.",
-            status: "done", structuredExperiences: withoutSyncingReceiptCard(message.structuredExperiences),
+            text: message.text || TURN_STOPPED_TEXT,
+            status: "done",
+            isThinkingStreaming: false,
+            structuredExperiences: withoutSyncingReceiptCard(message.structuredExperiences),
             streamEvents: settleVisibleStreamEvents(message.streamEvents, "blocked"),
           }));
           patchTurnSessionState({
@@ -8188,11 +9072,31 @@ export function AgentChatWorkspace({
             abort: null,
           });
         }
-        const result = await turnQueue?.stop();
-        if (isWorkspaceMountedRef.current && isTurnSessionActive() && result?.waiting.length)
-          setQueuedPlacement(result.waiting, "waiting");
-        // No server process runs this turn for us to stop: stop reading it.
-        if (!result?.stopped) streamAbortController.abort();
+        const stopOutcome = turnQueue
+          ? await Promise.race([
+              turnQueue.stop(),
+              new Promise<{ stopped: false; waiting: string[] }>((resolve) =>
+                window.setTimeout(() => resolve({ stopped: false, waiting: [] }), 1500),
+              ),
+            ])
+          : null;
+        if (isWorkspaceMountedRef.current && isTurnSessionActive() && stopOutcome?.waiting.length) {
+          setQueuedPlacement(stopOutcome.waiting, "waiting");
+        }
+        // Abort immediately if the server did not acknowledge /stop; if /stop
+        // succeeded, allow a brief graceful drain for RUN_FINISHED before
+        // forcing client abort so a lingering socket can never wedge the queue.
+        if (!streamAbortController.signal.aborted) {
+          if (stopOutcome?.stopped) {
+            window.setTimeout(() => {
+              if (!streamAbortController.signal.aborted) {
+                streamAbortController.abort();
+              }
+            }, 1500);
+          } else {
+            streamAbortController.abort();
+          }
+        }
       };
 
       patchTurnSessionState({ stop: stopThisTurn });
@@ -8289,7 +9193,13 @@ export function AgentChatWorkspace({
             patchTurnSessionState({ nativeVisual: {
               assistantMessageId, surfaces: output.surfaces, complete: output.status === "complete",
             } });
-            updateMessage(assistantMessageId, (message) => ({ ...message, text: outputText }));
+            updateMessage(assistantMessageId, (message) => ({
+              ...message,
+              text: outputText,
+              ...(output.surfaces.size > 0
+                ? { nativeSurfaces: new Map(output.surfaces) }
+                : {}),
+            }));
           },
           onContextUsage: (usage) => {
             void chatMemory.recordUsage({ requestId: usage.modelCallId, inputTokens: usage.inputTokens }).catch(() => undefined);
@@ -8306,9 +9216,15 @@ export function AgentChatWorkspace({
               messageId: assistantMessageId,
               serverMessageId: latestServerMessageId,
             });
+            const canonicalReceiptConversationId =
+              turnConversationId ||
+              conversationIdRef.current ||
+              activeSessionBinding?.conversationId ||
+              conversationId ||
+              null;
             updateMessage(assistantMessageId, message => ({ ...message, thinkingSummary: undefined, isThinkingStreaming: false, receiptPrivate: {
-              ownerId: userId, kind: kind ?? message.receiptPrivate?.kind, vaultEpoch: snapshotVaultSessionEpoch(), conversationId: conversationIdRef.current,
-              expiresAt: Date.now() + 5 * 60 * 1000,
+              ownerId: userId, kind: kind ?? message.receiptPrivate?.kind, vaultEpoch: snapshotVaultSessionEpoch(), conversationId: canonicalReceiptConversationId,
+              expiresAt: Date.now() + RECEIPT_PRIVATE_SESSION_TTL_MS,
             } }));
           },
           onReceiptSetupNeeded: (state) => {
@@ -8479,11 +9395,23 @@ export function AgentChatWorkspace({
           onGoalPlanProposal: (proposal) => {
             if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
               !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
+            if ("workspace" in proposal) {
+              if (!areGoalsAvailable() || resolveDiagnosticEnvironment() !== "development") return;
+              hasSavedGoalReview = true;
+            }
             setGoalPlanReview(current => current?.assistantId === assistantMessageId ? current :
               { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
+            if (!("workspace" in proposal) && proposal.clarification && resolveDiagnosticEnvironment() === "development") {
+              const question = proposal.clarification.question;
+              updateMessage(assistantMessageId, message => ({
+                ...message,
+                planningActivity: { ownerId: applicationOwnerId, epoch: vaultSessionEpoch, outcomes: [], question },
+              }));
+            }
           },
           onLocationProposal: receiveLocationProposal,
-          onFileScheduleProposal: receiveFileScheduleProposal,
+          onFileScheduleProposal: receiveScheduleProposal,
+          onPodScheduleProposal: receiveScheduleProposal,
           onToolResult: (toolEvent) => {
             if (streamAbortController.signal.aborted) return;
             setActiveToolCalls(current => current.filter(item => item.id !== toolEvent.callId));
@@ -8571,7 +9499,7 @@ export function AgentChatWorkspace({
             }
             if (toolEvent.raw?.toolName === "propose_file_schedule") {
               const proposal = readFileScheduleProposal(toolEvent.raw.toolName, toolEvent.raw.result);
-              if (proposal) receiveFileScheduleProposal(proposal);
+              if (proposal) receiveScheduleProposal(proposal);
               return;
             }
             if (toolEvent.raw?.toolName === "propose_style_settings") {
@@ -8790,8 +9718,11 @@ export function AgentChatWorkspace({
         // written answer and the settled-turn effect reloads it.
         flushAssistantDelta();
         if (streamResult.conversationId) updateTurnConversationId(streamResult.conversationId);
-        // Left before the server's turn was running: nothing to reattach to.
-        if (!isAgentTurnWatched(userId, streamResult.conversationId)) finishCanceledTurn("detached");
+        // Left before the server's turn was running: nothing to reattach to,
+        // unless a structured card/surface already rendered cleanly for this turn.
+        if (!isAgentTurnWatched(userId, streamResult.conversationId)) {
+          finishCanceledTurn("detached");
+        }
         return;
       }
       if (!isTurnSessionActive()) return;
@@ -8820,7 +9751,10 @@ export function AgentChatWorkspace({
         return {
           ...message,
           text:
-            message.text || (nativeHasSurfaces || message.locationChatProposal ? "" : "I couldn't generate a response. Please try again."),
+            message.text || (hasSavedGoalReview
+              ? "Choose a saved item below."
+              : hasPodScheduleReview ? "Review this scheduled run."
+              : nativeHasSurfaces || message.locationChatProposal ? "" : "I couldn't generate a response. Please try again."),
           status: "done",
         };
       });
@@ -9750,6 +10684,13 @@ export function AgentChatWorkspace({
         const prompt = operation.prompt;
         if (!prompt) return;
         if (prompt.placement === "joining") continue;
+        // Keep distinct queued questions (and any prompt followed by another queued
+        // question) as independent turns in FIFO order rather than merging them
+        // into the running turn.
+        const queuedPromptsCount = operationQueueRef.current
+          .snapshot()
+          .filter((item) => Boolean(item.prompt)).length;
+        if (queuedPromptsCount > 1 || prompt.text.includes("?")) return;
         if (!canJoinAgentTurn(prompt) || queue.liveConversationId === null) return;
         if (queue.liveConversationId !== conversationIdRef.current) return;
         const placement = await queue.offer(prompt.id, prompt.text);
@@ -9808,23 +10749,9 @@ export function AgentChatWorkspace({
           // sealing. Never start another turn until its receipt is terminal.
           await queuedSettlementGateRef.current?.promise;
           if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
-          // This prompt and any plain messages queued right behind it go out
-          // together as one turn, in order.
-          const head = operationQueueRef.current.snapshot();
-          if (canJoinAgentTurn(current)) {
-            const { taken, rest } = takeJoinableRun(head);
-            operationQueueRef.current.replace(rest);
-            syncQueuedPrompts();
-            const together = [current, ...taken.flatMap((item) => (item.prompt ? [item.prompt] : []))];
-            await runAgentTurn(combineQueuedPromptText(together), {
-              source: "typed",
-              directLocationComposer: options.directLocationComposer && together.length === 1 && current.id === prompt.id && current.text === text,
-              locationShareSubmission: options.locationShareSubmission,
-              deferPkmContext: together.some((item) => item.deferPkmContext),
-              ...(together.length > 1 ? { queuedPrompts: together } : {}),
-            });
-            return;
-          }
+          // Keep each queued question distinct and process prompts cleanly in
+          // FIFO order rather than silently concatenating two separate questions
+          // into one ambiguous turn.
           await runAgentTurn(current.text, {
             source: "typed",
             directLocationComposer: options.directLocationComposer && current.id === prompt.id && current.text === text && !attachments.length,
@@ -10610,6 +11537,24 @@ export function AgentChatWorkspace({
     });
   };
 
+  /**
+   * "Call yourself Max": the same saved name the onboarding question writes.
+   * The header shows the result, so it is a toast rather than a transcript
+   * row, which a history load could replace.
+   */
+  const renamePrivateAgentFromChat = async (name: string) => {
+    const owner = applicationOwnerId;
+    if (!owner) return;
+    const epoch = vaultSessionEpoch;
+    const saved = await saveOneName({
+      userId: owner, vaultKey, vaultOwnerToken: getVaultOwnerToken(), name, surface: "chat",
+      isCurrent: () => workspaceOwnerIdRef.current === owner && isVaultSessionEpochCurrent(epoch),
+    }).catch(() => false);
+    if (workspaceOwnerIdRef.current !== owner) return;
+    if (saved) toast.success(`You can call me ${name}.`);
+    else toast.error("Could not save that name. Nothing changed.");
+  };
+
   const submitComposerText = async (
     nativeText?: string,
     submitOptions?: {
@@ -10635,11 +11580,34 @@ export function AgentChatWorkspace({
       submitOptions?.onSettled?.(false);
       return;
     }
+    // Plain typed text only: an attachment, photo or Drive selection is a request.
+    if (!attachment && mediaToSend.length === 0 && !pendingDriveSearchSelectionRef.current) {
+      // While the name question is open, the next typed name answers it exactly
+      // like a chip or the name field, and never reaches One as a message.
+      if (responseControls === "onboarding" && !onboardingRouteLaunching.current &&
+          connectorContinueBusyRef.current.size === 0 && !responseActionBusy) {
+        const taken = chatOnboarding.answerNameFromText(typedText);
+        if (taken !== "ignored") {
+          if (taken === "answered") setInput("");
+          submitOptions?.onSettled?.(taken === "answered");
+          return;
+        }
+      }
+      const renamed = parseOneRenameRequest(typedText);
+      if (renamed && isVaultUnlocked && applicationOwnerId && !isChatLoading && !isStreaming) {
+        setInput("");
+        void renamePrivateAgentFromChat(renamed);
+        submitOptions?.onSettled?.(true);
+        return;
+      }
+    }
     const locationShareSubmission = Symbol("location-composer");
     // Enter (form submit) and the Send button both land here, so both bring
     // One's pending turn into view. The button used to call this directly
     // and skip the marking, which lived only in the form's submit handler.
     transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = true;
+    submittedBaselineMessageIdRef.current = messages[messages.length - 1]?.id ?? null;
     scrollToSubmittedTurnRef.current = true;
     const selectedDriveFile = pendingDriveSearchSelectionRef.current;
     const driveSearchSelection = selectedDriveFile &&
@@ -10837,6 +11805,8 @@ export function AgentChatWorkspace({
     const accepted = await enqueueGuardedTurn({ typedText: message.text, attachments, fromPaste: true });
     if (!accepted) return false;
     transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = true;
+    submittedBaselineMessageIdRef.current = messages[messages.length - 1]?.id ?? null;
     scrollToSubmittedTurnRef.current = true;
     return true;
   };
@@ -10872,7 +11842,17 @@ export function AgentChatWorkspace({
     return true;
   };
   const handleComposerPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
-    if (captureComposerPaste(event.clipboardData.getData("text"), event.currentTarget.selectionStart, event.currentTarget.selectionEnd)) event.preventDefault();
+      const pastedFiles = Array.from(event.clipboardData?.files ?? []);
+      if (pastedFiles.length > 0) {
+        event.preventDefault();
+        if (!isVaultUnlocked) {
+          setVaultDialogOpen(true);
+          return;
+        }
+        handleSelectLocalFiles(pastedFiles, "device");
+        return;
+      }
+      if (captureComposerPaste(event.clipboardData.getData("text"), event.currentTarget.selectionStart, event.currentTarget.selectionEnd)) event.preventDefault();
   };
 
   const editLongPromptAttachment = (text: string) => {
@@ -11062,7 +12042,14 @@ export function AgentChatWorkspace({
     ownerId: applicationOwnerId, vaultEpoch: vaultSessionEpoch, conversationId, vaultUnlocked: isVaultUnlocked,
   });
   const visibleMessages = dedupeAdjacentAgentMessages(
-    messages.map(message => message.receiptPrivate && (message.receiptPrivate.ownerId !== applicationOwnerId || !isVaultUnlocked || !vaultKey || message.receiptPrivate.vaultEpoch !== vaultSessionEpoch || message.receiptPrivate.conversationId !== conversationId || message.receiptPrivate.expiresAt <= Date.now()) ? redactReceiptAnswer(message) : message).filter((message) => {
+    messages.map(message => message.receiptPrivate && !isReceiptPrivateVisible(message.receiptPrivate, {
+      ownerId: applicationOwnerId,
+      isVaultUnlocked,
+      hasVaultKey: Boolean(vaultKey),
+      vaultEpoch: vaultSessionEpoch,
+      conversationId,
+      activeConversationIdRef: conversationIdRef.current,
+    }) ? redactReceiptAnswer(message) : message).filter((message) => {
       if (message.id === "agent-greeting" || isHiddenContinuationMessage(message)) return false;
       if (isEmptySettledAssistantMessage(message, liveNativeVisual)) {
         return false;
@@ -11091,14 +12078,23 @@ export function AgentChatWorkspace({
     () => (latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : []),
     [latestVisibleMessage],
   );
+  const conversationalGoals = resolveDiagnosticEnvironment() === "development";
   const showGoalReview = areGoalsAvailable() && goalPlanReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
+    (conversationalGoals || (!("workspace" in goalPlanReview.proposal) && !goalPlanReview.proposal.clarification)) &&
     goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === goalPlanReview.assistantId &&
       !message.receiptRedacted && !message.consentAccessEnded);
-  const showScheduleReview = areScheduledTasksAvailable() && fileScheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
-    fileScheduleReview.ownerId === planningCredentials.userId && fileScheduleReview.epoch === vaultSessionEpoch &&
-    messages.some(message => message.role === "assistant" && message.id === fileScheduleReview.assistantId &&
-      !message.receiptRedacted && !message.consentAccessEnded);
+  const activeGoalDraft = showGoalReview && (!conversationalGoals ||
+    (latestVisibleMessage?.id === goalPlanReview.assistantId && latestVisibleMessage.status === "done" &&
+      !latestVisibleMessage.restoredFromHistory && !redactedAnswerIds.has(latestVisibleMessage.id)));
+  const showScheduleReview = areScheduledTasksAvailable() && scheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
+    scheduleReview.ownerId === planningCredentials.userId && scheduleReview.epoch === vaultSessionEpoch &&
+    messages.some(message => message.role === "assistant" && message.id === scheduleReview.assistantId &&
+      !message.receiptRedacted && !message.consentAccessEnded) &&
+    (!("instruction" in scheduleReview.proposal || "operation" in scheduleReview.proposal) ||
+      (conversationalGoals && latestVisibleMessage?.id === scheduleReview.assistantId &&
+        latestVisibleMessage.status === "done" && !latestVisibleMessage.restoredFromHistory &&
+        !redactedAnswerIds.has(latestVisibleMessage.id)));
   const activeLocationProposal = locationChatReviewEnabled
     ? visibleMessages.findLast(message => message.id === latestLocationProposalMessageId &&
         (!message.restoredFromHistory || locationSetupReturn?.outcome === "completed" &&
@@ -11109,14 +12105,14 @@ export function AgentChatWorkspace({
     activeLocationProposal.locationChatProposal.id !== settledLocationReview &&
     !(locationSetupReturn?.outcome === "cancelled" &&
       locationSetupReturn.proposal.id === activeLocationProposal.locationChatProposal.id));
-  const pendingReview = showGoalReview && goalEditorOpen ? "goal"
+  const pendingReview = activeGoalDraft && goalEditorOpen ? "goal"
     : showScheduleReview && scheduleEditorOpen ? "schedule"
     : pendingMcpReviews.length ? "mcp"
     : emailDraftOpen ? "email"
     : pendingSpecialistDirective ? "specialist"
     : pendingAppAction && !pendingAppActionDuplicatesAskCard ? "app"
     : locationNeedsReview ? "location"
-    : showGoalReview ? "goal"
+    : activeGoalDraft ? "goal"
     : showScheduleReview ? "schedule"
     : null;
   const hasSpecificReply = Boolean(
@@ -11708,6 +12704,8 @@ export function AgentChatWorkspace({
       !prompt.trim() || recoveryInspectionPending || isVoiceConnecting || voiceActive || responseActionBusy) return;
     submittingResponseScope.current = responseScope;
     transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = true;
+    submittedBaselineMessageIdRef.current = messages[messages.length - 1]?.id ?? null;
     scrollToSubmittedTurnRef.current = true;
     setInput("");
     pendingDriveSearchSelectionRef.current = null;
@@ -11728,6 +12726,11 @@ export function AgentChatWorkspace({
       if (submittingResponseScope.current === responseScope) submittingResponseScope.current = null;
     });
   };
+  const submitSuggestedPromptRef = useRef(submitSuggestedPrompt);
+  submitSuggestedPromptRef.current = submitSuggestedPrompt;
+  const dispatchSuggestedPrompt = useCallback((prompt: string) => {
+    submitSuggestedPromptRef.current(prompt);
+  }, []);
   const handleWelcomePromptSelect = submitSuggestedPrompt;
   const renderOpenEndedTimelineGroup = (
     items: ReadonlyArray<(typeof openEndedTimelineRequests)[number]>,
@@ -12211,12 +13214,12 @@ export function AgentChatWorkspace({
     }
     if (unseenNodes.length === 0) {
       const away =
-        rawDistanceFromBottom > 96 && end !== null
+        rawDistanceFromBottom > 180 && end !== null
           ? transcriptRevealScrollTop(
               measureTranscriptReveal(transcript, end, overlay),
             ) -
               transcript.scrollTop >
-            96
+            180
           : false;
       setIsAwayFromBottom((current) => (current === away ? current : away));
       setMessagesBelow((current) => (current === 0 ? current : 0));
@@ -12242,7 +13245,7 @@ export function AgentChatWorkspace({
         measureTranscriptReveal(transcript, end, overlay),
       );
       const endBelowBand = endTargetTop - transcript.scrollTop;
-      const away = endBelowBand > 96;
+      const away = endBelowBand > 180;
       setIsAwayFromBottom((current) => (current === away ? current : away));
       if (endTargetTop <= transcript.scrollTop + 4) {
         setMessagesBelow((current) => (current === 0 ? current : 0));
@@ -12458,6 +13461,7 @@ export function AgentChatWorkspace({
       actionPendingId={historyActionPendingId}
       className={sidebarClassName}
       collapsed={collapsed}
+      drawerOpen={isHistoryDrawerOpen}
       mode={mode}
       // The full-height drawer owns Close at the same leading header slot as
       // the underlying opener. It translates with the panel, never the Chat.
@@ -12469,7 +13473,6 @@ export function AgentChatWorkspace({
       surface={agentSurface}
       onClose={onClose}
       onToggleCollapsed={toggleHistoryDrawer}
-      onOpenConnectors={!isPuppySurface ? openHistoryConnectors : undefined}
       onGetApp={offerGetApp ? openGetApp : undefined}
       getAppOpen={getAppOpen}
       driveActivity={!isPuppySurface && !customNativePresentationEnabled()
@@ -12503,7 +13506,6 @@ export function AgentChatWorkspace({
     rename: isPuppySurface ? handleRenamePuppyConversation : handleRenameConversation,
     remove: isPuppySurface ? handleDeletePuppyConversation : handleDeleteConversation,
     setOpen: handleHistoryDrawerOpenChange,
-    openConnectors: openHistoryConnectors,
     openDriveReview: () => { setDriveActivityPage({ owner: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch, open: true }); },
     pinnedOne: isPuppySurface ? undefined : {
       id: pinnedOneConversationId, selected: isOneStreamActive, waiting: pendingOneActionCount, select: handleSidebarSelectOneStream,
@@ -12909,41 +13911,78 @@ export function AgentChatWorkspace({
         data-testid="agent-chat-wallet-list"
         className={`${walletPresentationStyles.walletSurface} rounded-[var(--app-card-radius-standard)] border border-border/60 bg-card/60 p-3`}
       >
-        <p className="px-1 pb-2 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
-          Your cards. Revealing one decrypts it on this device only.
-        </p>
-        <ul className="flex flex-col gap-1">
-          {widget.summaries.map((summary) => (
-            <li
-              key={summary.cardId}
-              className="flex items-center justify-between gap-3 rounded-xl px-2 py-2 hover:bg-foreground/[0.04]"
-            >
-              <span className="flex min-w-0 items-center gap-3">
-                <CardNetworkMark brand={summary.brand} />
-                <span className="min-w-0">
-                  <span className="block truncate text-sm leading-[21px] font-[550]">
-                    {summary.nickname || cardNetworkLabel(summary.brand)}
+        <div className="flex items-center justify-between gap-2 px-1 pb-2">
+          <p className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+            {widget.summaries.length > 0
+              ? "Your saved cards. Revealing one decrypts it on this device only."
+              : "No saved cards yet. Add a card privately below."}
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="compact"
+            className={`${walletPresentationStyles.quietAction} shrink-0`}
+            data-testid="agent-chat-wallet-add-inline"
+            onClick={() => openInlineWalletAddWidget(widget.id)}
+          >
+            Add a card
+          </Button>
+        </div>
+        {widget.summaries.length > 0 ? (
+          <ul className="flex flex-col gap-1">
+            {widget.summaries.map((summary, index) => {
+              const explicitDefault = (summary as WalletCardSummary & { isDefault?: boolean }).isDefault;
+              const hasExplicitDefault = widget.summaries.some(
+                (item) => (item as WalletCardSummary & { isDefault?: boolean }).isDefault === true,
+              );
+              const isDefaultCard = explicitDefault === true || (!hasExplicitDefault && index === 0);
+              return (
+                <li
+                  key={summary.cardId}
+                  data-wallet-default={isDefaultCard ? "true" : undefined}
+                  className={cn(
+                    "flex items-center justify-between gap-3 rounded-xl px-2 py-2 transition-colors hover:bg-foreground/[0.04]",
+                    isDefaultCard && "border border-[color:var(--app-accent)]/25 bg-[color:var(--app-accent-tint)]/35",
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    <CardNetworkMark brand={summary.brand} />
+                    <span className="min-w-0">
+                      <span className="flex items-center gap-1.5">
+                        <span className="block truncate text-sm leading-[21px] font-[550]">
+                          {summary.nickname || cardNetworkLabel(summary.brand)}
+                        </span>
+                        {isDefaultCard ? (
+                          <span
+                            data-testid="agent-chat-wallet-default-badge"
+                            className="inline-flex shrink-0 items-center rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 text-[10.5px] font-semibold text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]"
+                          >
+                            Default
+                          </span>
+                        ) : null}
+                      </span>
+                      <span className="block truncate text-xs leading-[18px] text-[color:var(--app-secondary-label)]">
+                        {cardNetworkLabel(summary.brand)} ····{summary.last4} ·{" "}
+                        {String(summary.expiryMonth).padStart(2, "0")}/{summary.expiryYear} ·{" "}
+                        {summary.issuingRegion}
+                      </span>
+                    </span>
                   </span>
-                  <span className="block truncate text-xs leading-[18px] text-[color:var(--app-secondary-label)]">
-                    {cardNetworkLabel(summary.brand)} ····{summary.last4} ·{" "}
-                    {String(summary.expiryMonth).padStart(2, "0")}/{summary.expiryYear} ·{" "}
-                    {summary.issuingRegion}
-                  </span>
-                </span>
-              </span>
-              <Button
-                type="button"
-                variant="secondary"
-                size="compact"
-                className={`${walletPresentationStyles.quietAction} shrink-0`}
-                data-testid={`agent-chat-wallet-reveal-${summary.last4}`}
-                onClick={() => void handleWalletWidgetReveal(widget.id, summary)}
-              >
-                Reveal
-              </Button>
-            </li>
-          ))}
-        </ul>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="compact"
+                    className={`${walletPresentationStyles.quietAction} shrink-0`}
+                    data-testid={`agent-chat-wallet-reveal-${summary.last4}`}
+                    onClick={() => void handleWalletWidgetReveal(widget.id, summary)}
+                  >
+                    Reveal
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </div>
     ) : widget.kind === "add" ? (
       <SecureCardAddForm
@@ -13048,12 +14087,19 @@ export function AgentChatWorkspace({
 
   function recordPlanningOutcome(review: { assistantId: string; ownerId: string; epoch: number }, outcome: ChatPlanningOutcome) {
     if (workspaceOwnerIdRef.current !== review.ownerId || !isVaultSessionEpochCurrent(review.epoch)) return;
+    // Something was built, or a run finished: the one place a milestone starts.
+    if (oneMilestoneKindForOutcome(outcome)) {
+      emitOneMilestone(`${review.assistantId}:${outcome.kind}:${"goalId" in outcome ? outcome.goalId : "taskId" in outcome ? outcome.taskId : ""}`);
+    }
     updateMessage(review.assistantId, message => {
       const previous = message.planningActivity;
       const outcomes = previous?.ownerId === review.ownerId && previous.epoch === review.epoch
         ? previous.outcomes.filter(item => item.kind !== outcome.kind)
         : [];
-      return { ...message, planningActivity: { ownerId: review.ownerId, epoch: review.epoch, outcomes: [...outcomes, outcome] } };
+      return { ...message, planningActivity: {
+        ownerId: review.ownerId, epoch: review.epoch, outcomes: [...outcomes, outcome],
+        question: previous?.ownerId === review.ownerId && previous.epoch === review.epoch ? previous.question : undefined,
+      } };
     });
   }
 
@@ -13067,10 +14113,29 @@ export function AgentChatWorkspace({
   );
   const renderGoalPlanCardItem = () =>
     canRenderGoalPlanReview && goalPlanReview && planningCredentials ? (
-      <ChatGoalPlanCard
+      "workspace" in goalPlanReview.proposal ? (
+        <ChatSavedGoalsCard
+          key={goalPlanReview.assistantId}
+          offer={goalPlanReview.proposal.workspace}
+          credentials={planningCredentials}
+          active={Boolean(activeGoalDraft && pendingReview === "goal")}
+          busy={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
+          onEditorOpenChange={setGoalEditorOpen}
+        />
+      ) : <ChatGoalPlanCard
         key={goalPlanReview.assistantId}
         proposal={goalPlanReview.proposal}
         hidden={pendingReview !== "goal"}
+        conversational={conversationalGoals}
+        actionsDisabled={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
+        onAnswer={activeGoalDraft && pendingReview === "goal" ? submitSuggestedPrompt : undefined}
+        onRefine={approach => {
+          if (approach) {
+            const choice = `Keep the “${approach}” approach. `;
+            setInput(current => current.startsWith(choice) ? current : choice + current);
+          }
+          composerTextareaRef.current?.focus();
+        }}
         onSettled={outcome => {
           recordPlanningOutcome(goalPlanReview, outcome);
           setGoalPlanReview(current => current === goalPlanReview ? null : current);
@@ -13080,23 +14145,64 @@ export function AgentChatWorkspace({
       />
     ) : null;
 
-  const canRenderFileScheduleReview = Boolean(
-    showScheduleReview && fileScheduleReview && planningCredentials,
+  const canRenderScheduleReview = Boolean(
+    showScheduleReview && scheduleReview && planningCredentials,
   );
-  const fileScheduleIsAnchored = Boolean(
-    canRenderFileScheduleReview &&
-      fileScheduleReview &&
-      visibleMessageIdSet.has(fileScheduleReview.assistantId),
+  const scheduleIsAnchored = Boolean(
+    canRenderScheduleReview &&
+      scheduleReview &&
+      visibleMessageIdSet.has(scheduleReview.assistantId),
   );
-  const renderFileScheduleCardItem = () =>
-    canRenderFileScheduleReview && fileScheduleReview && planningCredentials ? (
-      <ChatFileScheduleCard
-        key={fileScheduleReview.assistantId}
-        proposal={fileScheduleReview.proposal}
+  function isScheduleReference(item: ChatPlanningOutcome) {
+    return item.kind === "schedule" || item.kind === "schedule_control" || item.kind === "schedule_view";
+  }
+  const recentChatSchedule = showScheduleReview && "operation" in scheduleReview.proposal && scheduleReview.proposal.referToLast
+    ? visibleMessages.findLast(message => message.id !== scheduleReview.assistantId &&
+      !message.receiptRedacted && !message.consentAccessEnded &&
+      message.planningActivity?.ownerId === applicationOwnerId &&
+      message.planningActivity?.epoch === vaultSessionEpoch &&
+      message.planningActivity.outcomes.some(isScheduleReference))
+      ?.planningActivity?.outcomes.findLast(isScheduleReference)
+    : undefined;
+  const recentChatScheduleId = recentChatSchedule && "taskId" in recentChatSchedule ? recentChatSchedule.taskId : undefined;
+  const renderScheduleReview = () =>
+    canRenderScheduleReview && scheduleReview && planningCredentials ? (
+      "operation" in scheduleReview.proposal ? (
+        pendingReview === "schedule" ? <ChatScheduleControlReview
+          key={scheduleReview.assistantId}
+          offer={scheduleReview.proposal}
+          disabled={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
+          ownerId={planningCredentials.userId}
+          vaultOwnerToken={planningCredentials.vaultOwnerToken}
+          recentScheduleId={recentChatScheduleId}
+          onViewed={taskId => recordPlanningOutcome(scheduleReview, { kind: "schedule_view", taskId })}
+          onDismiss={() => setScheduleReview(current => current === scheduleReview ? null : current)}
+          onSettled={(task, state) => {
+            recordPlanningOutcome(scheduleReview, { kind: "schedule_control", state, taskId: task.id });
+            setScheduleReview(current => current === scheduleReview ? null : current);
+          }}
+        /> : null
+      ) : "instruction" in scheduleReview.proposal ? (
+        pendingReview === "schedule" ? <ChatAgentScheduleReview
+          key={scheduleReview.assistantId}
+          proposal={scheduleReview.proposal}
+          disabled={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
+          ownerId={planningCredentials.userId}
+          goalCredentials={planningCredentials}
+          onReply={submitSuggestedPrompt}
+          onDismiss={() => setScheduleReview(current => current === scheduleReview ? null : current)}
+          onScheduled={(state, taskId) => {
+            recordPlanningOutcome(scheduleReview, { kind: "schedule", state, taskId });
+            setScheduleReview(current => current === scheduleReview ? null : current);
+          }}
+        /> : null
+      ) : <ChatFileScheduleCard
+        key={scheduleReview.assistantId}
+        proposal={scheduleReview.proposal}
         hidden={pendingReview !== "schedule"}
         onSettled={outcome => {
-          recordPlanningOutcome(fileScheduleReview, outcome);
-          setFileScheduleReview(current => current === fileScheduleReview ? null : current);
+          recordPlanningOutcome(scheduleReview, outcome);
+          setScheduleReview(current => current === scheduleReview ? null : current);
         }}
         onEditorOpenChange={setScheduleEditorOpen}
         credentials={planningCredentials}
@@ -13201,6 +14307,7 @@ export function AgentChatWorkspace({
       <AgentTranscriptRevealContext.Provider value={revealInTranscript}>
       <WorkspaceSplitPaneProvider scopeKey={conversationId ?? "draft"}>
       <div
+        ref={chatGestureSurfaceRef}
         className={cn(
           "relative flex min-h-0 flex-1",
           // The route-level workspace owns one continuous surface. There is
@@ -13214,7 +14321,7 @@ export function AgentChatWorkspace({
             enabled: !isPuppySurface && nativeHistoryPort.ready,
             open: isHistoryDrawerOpen, token: getVaultOwnerToken, vaultKey }}
           presentationKey={`${pathname}:${renderedWorkspaceOwnerId}:${agentSurface}:${isVaultUnlocked}`}
-          gestureSurfaceRef={transcriptRef}
+          gestureSurfaceRef={chatGestureSurfaceRef}
           gestureEnabled={isCanonicalChatActive && hasChatAccess && !isPuppySurface}
           onGestureOpen={() => {
             historyPrefersNativeFocus.current = true;
@@ -13769,7 +14876,7 @@ export function AgentChatWorkspace({
               }}
               className={cn(
                 "h-full w-full touch-pan-y overscroll-y-contain overflow-y-auto px-4 pt-5 scroll-pt-[calc(148px+var(--agent-chat-header-safe-top,0px))] [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5",
-                "pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(5.5rem,var(--agent-chat-composer-stack-height,0px)+1.75rem)))] scroll-pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(5.5rem,var(--agent-chat-composer-stack-height,0px)+1.75rem)))] lg:px-6",
+                "pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(7.5rem,var(--agent-chat-composer-stack-height,0px)+3.5rem)))] scroll-pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(7.5rem,var(--agent-chat-composer-stack-height,0px)+3.5rem)))] lg:px-6",
               )}
               tabIndex={0}
               role="region"
@@ -13952,7 +15059,11 @@ export function AgentChatWorkspace({
                       conversationId={conversationId}
                       vaultKey={vaultKey}
                       vaultOwnerToken={vaultOwnerToken}
-                      nativeSurfaces={liveNativeVisual?.assistantMessageId === message.id ? liveNativeVisual.surfaces : undefined}
+                      nativeSurfaces={
+                        liveNativeVisual?.assistantMessageId === message.id
+                          ? liveNativeVisual.surfaces
+                          : message.nativeSurfaces
+                      }
                       allowNativeFinanceActions={liveNativeVisual?.assistantMessageId === message.id &&
                         liveNativeVisual.complete && message.id === latestTranscriptMessageId}
                       allowFinancePreviewStart={message.id === latestTranscriptMessageId}
@@ -14069,6 +15180,16 @@ export function AgentChatWorkspace({
                       onDownloadDriveNotes={hasChatAccess && compiledDriveMarkdownRef.current.has(message.id)
                         ? () => void downloadCompiledDriveNotes(message.id)
                         : undefined}
+                      onA2uiFollowUpPrompt={
+                        hasChatAccess &&
+                        message.id === latestVisibleMessage?.id &&
+                        !responseActionBusy &&
+                        !recoveryInspectionPending &&
+                        !isVoiceConnecting &&
+                        !voiceActive
+                          ? dispatchSuggestedPrompt
+                          : undefined
+                      }
                       onMailQuickAction={
                         responseControls === "mail" &&
                         message.id === latestVisibleMessage?.id &&
@@ -14076,7 +15197,7 @@ export function AgentChatWorkspace({
                         !recoveryInspectionPending &&
                         !isVoiceConnecting &&
                         !voiceActive
-                          ? submitSuggestedPrompt
+                          ? dispatchSuggestedPrompt
                           : undefined
                       }
                       gmailInformationRequestAttachment={
@@ -14438,7 +15559,14 @@ export function AgentChatWorkspace({
                   <BrowserTasksMessageSlot messageId={message.id} />
                   {planningCredentials && message.planningActivity?.ownerId === planningCredentials.userId &&
                     message.planningActivity.epoch === vaultSessionEpoch && !message.receiptRedacted && !message.consentAccessEnded
-                    ? message.planningActivity.outcomes.map(outcome => <ChatPlanningReceipt key={outcome.kind} outcome={outcome} />)
+                    ? <>
+                        {conversationalGoals && message.planningActivity.question &&
+                          (pendingReview !== "goal" || goalPlanReview?.assistantId !== message.id) &&
+                          message.status === "done" && !redactedAnswerIds.has(message.id) && (
+                            <p className="my-2 break-words text-sm">{message.planningActivity.question}</p>
+                          )}
+                        {message.planningActivity.outcomes.map(outcome => <ChatPlanningReceipt key={outcome.kind} outcome={outcome} />)}
+                      </>
                     : null}
                   {activeMcpReviewAnchored && activeMcpReview?.activityMessageId === message.id
                     ? renderMcpReviewCardItem(activeMcpReview)
@@ -14449,8 +15577,8 @@ export function AgentChatWorkspace({
                   {goalPlanIsAnchored && goalPlanReview?.assistantId === message.id
                     ? renderGoalPlanCardItem()
                     : null}
-                  {fileScheduleIsAnchored && fileScheduleReview?.assistantId === message.id
-                    ? renderFileScheduleCardItem()
+                  {scheduleIsAnchored && scheduleReview?.assistantId === message.id
+                    ? renderScheduleReview()
                     : null}
                 </ChatTranscriptRowErrorBoundary>
                 );
@@ -14518,8 +15646,8 @@ export function AgentChatWorkspace({
                 ? renderGoalPlanCardItem()
                 : null}
 
-              {canRenderFileScheduleReview && !fileScheduleIsAnchored
-                ? renderFileScheduleCardItem()
+              {canRenderScheduleReview && !scheduleIsAnchored
+                ? renderScheduleReview()
                 : null}
               {(pendingReview === "specialist" ||
                 (pendingReview === "email" &&
@@ -15476,7 +16604,7 @@ export function AgentChatWorkspace({
             )}
           >
             {!isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
-              <div className="one-card-swap-enter pointer-events-none mx-auto mb-2 flex w-full justify-center">
+              <div className="one-card-swap-enter pointer-events-none relative z-20 mx-auto mb-3.5 flex w-full justify-center">
                 <button
                   type="button"
                   data-testid="agent-chat-messages-below"
@@ -15516,7 +16644,7 @@ export function AgentChatWorkspace({
                 visible={!showVoiceBar}
               >
                 {isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
-                  <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full mx-auto mb-2 flex w-full justify-center">
+                  <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full z-20 mx-auto mb-3.5 flex w-full justify-center">
                     <button
                       type="button"
                       data-testid="agent-chat-messages-below"
@@ -15584,12 +16712,46 @@ export function AgentChatWorkspace({
                     />
                   </div>
                 ) : null}
+                {showComposerImportCard ? (
+                  <div className="mb-2 space-y-1">
+                    <ComposerPortfolioUploadCard
+                      offerId={COMPOSER_PORTFOLIO_IMPORT_OFFER_ID}
+                      allowUpload
+                      onFollowUpPrompt={
+                        hasChatAccess && !responseActionBusy && !isVoiceConnecting && !voiceActive
+                          ? (prompt) => {
+                              setComposerImportDismissed(true);
+                              dispatchSuggestedPrompt(prompt);
+                            }
+                          : undefined
+                      }
+                    />
+                    {directStatementImport?.phase === "saved" || directStatementImport?.phase === "failed" ? (
+                      <div className="flex justify-end px-1">
+                        <button
+                          type="button"
+                          onClick={() => setComposerImportDismissed(true)}
+                          className="text-xs text-muted-foreground hover:text-foreground"
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
                 {!nativeDockPorts?.owned ? (
                   <AgentAttachmentDraftTray
                     attachments={pendingMediaAttachments}
                     onRemove={handleRemoveMediaAttachment}
                     onRetry={handleRetryMediaAttachment}
                     onPromote={(localId) => void handlePromoteMediaAttachment(localId)}
+                    onUnpromote={(localId) => void handleUnpromoteMediaAttachment(localId)}
+                    onPreview={(item) => void handlePreviewDraftAttachment(item)}
+                    onImportPortfolioFile={
+                      applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
+                        ? handleImportAttachedPortfolio
+                        : undefined
+                    }
                   />
                 ) : null}
                 {longPromptAttachment ? (
@@ -15800,6 +16962,21 @@ export function AgentChatWorkspace({
           onSuccess={() => setVaultDialogOpen(false)}
         />
       ) : null}
+      <FilesMediaPreviewSheet
+        target={chatFilePreview}
+        onClose={() => setChatFilePreview(null)}
+        onDownload={
+          chatFilePreview?.entry.id
+            ? (entry) => {
+                void downloadChatAttachment({
+                  fileId: entry.id!,
+                  fileName: entry.name,
+                  download: true,
+                });
+              }
+            : undefined
+        }
+      />
       </AgentTranscriptRevealContext.Provider>
       </ConsentCardPhaseContext.Provider>
       </AgentConsentContinuationContext.Provider>

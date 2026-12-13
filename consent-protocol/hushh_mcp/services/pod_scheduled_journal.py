@@ -4,11 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
+import os
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfoNotFoundError
 
+from hushh_mcp.services.pod_action_proposals import (
+    RECORD_KIND,
+    SETTLED_KIND,
+    PodActionProposalStore,
+)
 from hushh_mcp.services.pod_background_prep import WAKE_BUDGET_RECORD_KIND
 from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND, config_from_records
 from hushh_mcp.services.pod_log_replay import PodLogConflict, PodLogCursor
@@ -23,6 +30,7 @@ MAX_SCHEDULES = 50
 MAX_RECENT_RUNS = 5
 MAX_LOG_RECORDS = 30_000
 MAX_LOG_BYTES = 64 * 1024 * 1024
+MAX_PROPOSAL_BYTES = 4 * 1024 * 1024
 LOCKDOWN_PAUSED = "SCHEDULE_LOCKDOWN_PAUSED"
 WAKE_BUDGET_PAUSED = "SCHEDULE_DAILY_WAKE_CAP_EXHAUSTED"
 
@@ -34,6 +42,7 @@ class SettledOccurrence:
     checkpoint_row: dict | None = field(default=None, repr=False)
     state: str | None = None
     receipt: dict | None = field(default=None, repr=False)
+    allow_earlier_incarnation: bool = False
 
 
 class ScheduledTaskJournal:
@@ -45,6 +54,17 @@ class ScheduledTaskJournal:
         self._replay_lock = asyncio.Lock()
         self._cursor: PodLogCursor | None = None
         self._sealed_history: bytes | None = None
+        # Proposal reads share the same verified tail without exposing the payloads
+        # to the schedule list. Only ciphertext is retained between calls.
+        dev = os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+        self._proposal_blobs: list[bytes] | None = [] if dev else None
+        self._proposal_bytes = 0
+        self.proposals = PodActionProposalStore(
+            log_resolver=lambda: self.log,
+            clock=clock,
+            hushh_id=access.pod_id,
+            verified_history=self._proposal_history if dev else None,
+        )
 
     async def check(self) -> None:
         await self.access.check()
@@ -102,34 +122,74 @@ class ScheduledTaskJournal:
         self._require_background_access(records)
         await self.check()
 
+    async def _proposal_history(self) -> tuple[list[dict], int]:
+        await self.check()
+        _, sequence = await self._read_history()
+        # No await between the verified head read and taking the corresponding
+        # proposal snapshot. An oversized projection falls back to a full read.
+        if self._proposal_blobs is None:
+            records = await self.log.replay()
+            return records, int(records[-1]["seq"]) if records else 0
+        return [self.log._unseal(blob) for blob in self._proposal_blobs], sequence
+
     async def _read_history(self) -> tuple[list[dict], int]:
         # Every read still verifies the live head and any new records. Retain
         # only the sealed projection for this journal, never owner plaintext.
         async with self._replay_lock:
-            records, cursor = await self.log.replay_since(
-                self._cursor, max_records=MAX_LOG_RECORDS, max_bytes=MAX_LOG_BYTES
-            )
-            sequence = cursor.seq if cursor else 0
-            if sequence > MAX_LOG_RECORDS:
-                raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
+            additions: list[dict] = []
+            retained_bytes = len(self._sealed_history or b"")
+            proposal_bytes = self._proposal_bytes
+            proposal_tail: list[bytes] = []
+
+            def collect(record: dict) -> None:
+                nonlocal retained_bytes, proposal_bytes
+                if record["seq"] > MAX_LOG_RECORDS:
+                    raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
+                if record["kind"] in {RECORD_KIND, SETTLED_KIND}:
+                    payload = record.get("payload")
+                    if (
+                        self._proposal_blobs is not None
+                        and proposal_bytes <= MAX_PROPOSAL_BYTES
+                        and isinstance(payload, dict)
+                        and payload.get("hushh_id") == self.access.pod_id
+                        and (
+                            record["kind"] == SETTLED_KIND
+                            or payload.get("ownerId") == self.access.owner_id
+                        )
+                    ):
+                        blob = self.log._seal(record)
+                        proposal_bytes += len(blob)
+                        if proposal_bytes <= MAX_PROPOSAL_BYTES:
+                            proposal_tail.append(blob)
+                    return
+                if record["kind"] not in {KIND, POD_CONFIG_RECORD_KIND, WAKE_BUDGET_RECORD_KIND}:
+                    return
+                retained_bytes += len(json.dumps(record, separators=(",", ":")).encode()) + 1
+                if retained_bytes > MAX_LOG_BYTES:
+                    raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
+                additions.append(record)
+
+            # fold_since verifies unrelated records without retaining them. Publish
+            # the chronological projection only after ancestry and erasure checks.
+            cursor = await self.log.fold_since(self._cursor, collect)
             history = (
                 self.log._unseal(self._sealed_history)["records"]
                 if self._sealed_history is not None
                 else []
             )
-            additions = [
-                row
-                for row in records
-                if row.get("kind") in {KIND, POD_CONFIG_RECORD_KIND, WAKE_BUDGET_RECORD_KIND}
-            ]
             if additions:
-                history.extend(additions)
+                history.extend(reversed(additions))
                 sealed = self.log._seal({"records": history})
                 if len(sealed) > MAX_LOG_BYTES:
                     raise ScheduleRefused("SCHEDULE_HISTORY_LIMIT")
                 self._sealed_history = sealed
+            if proposal_bytes > MAX_PROPOSAL_BYTES:
+                self._proposal_blobs = None
+            elif self._proposal_blobs is not None:
+                self._proposal_blobs.extend(reversed(proposal_tail))
+                self._proposal_bytes = proposal_bytes
             self._cursor = cursor
-            return history, sequence
+            return history, cursor.seq if cursor else 0
 
     async def snapshot(
         self,
@@ -181,7 +241,11 @@ class ScheduledTaskJournal:
                     and run["state"] in {"completed", "failed"}
                     and run.get("claim_id")
                     and before.get("claim_id") == run["claim_id"]
-                    and previous["incarnation"] == row["incarnation"] == self.access.incarnation
+                    and previous["incarnation"] == row["incarnation"]
+                    and (
+                        settled_occurrence.allow_earlier_incarnation
+                        or row["incarnation"] == self.access.incarnation
+                    )
                 ):
                     # Advancing a recurring delivery drops its old checkpoint.
                     # The preceding sealed revision still owns the exact settled claim.
@@ -203,15 +267,19 @@ class ScheduledTaskJournal:
         return copy.deepcopy(rows), sequence
 
     async def read_settled_occurrence(
-        self, schedule_id: str, occurrence_id: str
+        self, schedule_id: str, occurrence_id: str, *, allow_earlier_incarnation: bool = False
     ) -> SettledOccurrence:
-        target = SettledOccurrence(schedule_id, occurrence_id)
+        # Historic results are immutable owner evidence. An already-settled claim
+        # must still validate against its original incarnation and checkpoint.
+        target = SettledOccurrence(
+            schedule_id, occurrence_id, allow_earlier_incarnation=allow_earlier_incarnation
+        )
         recent_runs: dict[str, dict[str, dict]] = {}
         rows, _ = await self.snapshot(recent_runs=recent_runs, settled_occurrence=target)
         row = rows.get(schedule_id)
         if (
             not row
-            or row["incarnation"] != self.access.incarnation
+            or (not allow_earlier_incarnation and row["incarnation"] != self.access.incarnation)
             or occurrence_id not in recent_runs.get(schedule_id, {})
             or not (target.checkpoint_row or {}).get("checkpoint")
         ):
@@ -244,11 +312,16 @@ class ScheduledTaskJournal:
                     continue
             raise ScheduleRefused("SCHEDULE_REVISION_CONFLICT")
 
-    async def list(self) -> list[dict]:
+    async def list(self, *, goal_id: str | None = None) -> list[dict]:
         recent_runs: dict[str, dict[str, dict]] = {}
         rows, _ = await self.snapshot(recent_runs=recent_runs)
         result = []
         for row in rows.values():
+            if goal_id is not None and (
+                row["capability"] != "agent_one.execute_task.v1"
+                or row["terms"].get("goal_id") != goal_id
+            ):
+                continue
             view = await self._view(row)
             runs = recent_runs.get(row["id"], {})
             if runs:
@@ -284,6 +357,8 @@ class ScheduledTaskJournal:
         }
         if row.get("weekdays") is not None:
             result["weekdays"] = row["weekdays"]
+        if row.get("monthly_rule") is not None:
+            result["monthly_rule"] = row["monthly_rule"]
         if row.get("missed_run_policy") is not None:
             result["missed_run_policy"] = row["missed_run_policy"]
         result["run_now_pending"] = row.get("regular_run_at") is not None and row["state"] in {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -11,6 +12,7 @@ from google.adk.apps import App, ResumabilityConfig
 from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.runners import Runner
 from google.genai import types
+from google.genai.errors import ClientError
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 from hushh_mcp.hushh_adk.telemetry import private_telemetry
@@ -32,7 +34,7 @@ from hushh_mcp.one_adk.scheduled_action_approval import (
     admit_scheduled_action_receipt,
     bind_scheduled_action_port,
 )
-from hushh_mcp.one_adk.scheduled_one_agent import build_scheduled_one_agent
+from hushh_mcp.one_adk.scheduled_one_agent import build_scheduled_one_agent, scheduled_finish_tool
 from hushh_mcp.one_adk.scheduled_one_result import native_task_outputs
 from hushh_mcp.one_adk.scheduled_session_service import ScheduledSessionService
 from hushh_mcp.runtime_providers.lifecycle import finish_owned_cleanup
@@ -48,15 +50,129 @@ if TYPE_CHECKING:
 
 
 class _AccessPlugin(BasePlugin):
-    def __init__(self, check):
+    def __init__(self, check, *, gemini_model=None, allow_result_repair=False):
         super().__init__(name="scheduled_owner_access")
         self.check = check
+        self.gemini_model = gemini_model
+        self.recovered_forced_call = False
+        self.allow_result_repair = allow_result_repair
+
+    @staticmethod
+    def _allow_automatic_choice(request):
+        config = request.config
+        calling = (
+            config.tool_config.function_calling_config if config and config.tool_config else None
+        )
+        if not calling or calling.mode != "ANY" or calling.allowed_function_names:
+            return False
+        alternate = calling.model_copy(update={"mode": types.FunctionCallingConfigMode.AUTO})
+        tools = config.tool_config.model_copy(update={"function_calling_config": alternate})
+        request.config = config.model_copy(update={"tool_config": tools})
+        request.append_instructions(
+            [
+                "Use an available function for this scheduled step. Propose a requested change "
+                "for review before reporting it. Use finish_task to return the final result."
+            ]
+        )
+        return True
 
     async def before_model_callback(self, *, callback_context, llm_request):
         await self.check()
+        if (
+            callback_context.agent_name == "one"
+            and "propose_scheduled_gmail_send" in llm_request.tools_dict
+        ):
+            llm_request.append_instructions(
+                [
+                    "This scheduled run has no interactive mail editor. For a draft only, "
+                    "return the unsent text with finish_task. It is saved only in the run result. "
+                    "Never claim a Gmail draft, pending review or delivery from generated text. "
+                    "For an explicit send with known recipients call propose_scheduled_gmail_send "
+                    "and let the runtime request approval. Only report delivery from a successful "
+                    "send receipt. If intent, recipients or access are missing, finish blocked "
+                    "with a specific next step. Never repeat a send."
+                ]
+            )
+        if self.recovered_forced_call and callback_context.agent_name == "one":
+            self._allow_automatic_choice(llm_request)
 
     async def before_tool_callback(self, *, tool, tool_args, tool_context):
+        self.allow_result_repair = False
         await self.check()
+
+    async def _infer_once(self, context, request):
+        await self.check()
+        context._invocation_context.increment_llm_call_count()
+        async with aclosing(
+            self.gemini_model.generate_content_async(request, stream=False)
+        ) as responses:
+            async for response in responses:
+                if not response.partial:
+                    await self.check()
+                    return response
+        return None
+
+    async def on_model_error_callback(self, *, callback_context, llm_request, error):
+        """Retry only a rejected, non-streaming inference. ADK still owns every tool call."""
+        from hushh_mcp.one_adk.scheduled_one_agent import admitted_scheduled_surface
+
+        if (
+            self.gemini_model is None
+            or self.recovered_forced_call
+            or not isinstance(error, ClientError)
+            or error.code != 400
+            or error.status != "INVALID_ARGUMENT"
+            or callback_context.agent_name != "one"
+            or not admitted_scheduled_surface(callback_context)
+        ):
+            return None
+        # An unrestricted forced-call grammar includes every declaration. Preserve the
+        # admitted roster and all per-tool permissions when Gemini rejects that grammar.
+        # Narrower callback-imposed allowlists must never take this fallback.
+        retry = llm_request.model_copy()
+        if not self._allow_automatic_choice(retry):
+            return None
+        self.recovered_forced_call = True
+        logging.getLogger(__name__).info("scheduled_model.rejected_forced_call_retry")
+        response = await self._infer_once(callback_context, retry)
+        if response is None or response.get_function_calls():
+            return response
+        # AUTO can stop with prose. Only a fresh task with no tool invocation
+        # can ask for one correction. Never turn text into a completion or
+        # repeat a review, dispatch, or provider call from a resumed task.
+        if (
+            not self.allow_result_repair
+            or response.finish_reason != types.FinishReason.STOP
+            or response.interrupted
+            or response.error_code
+            or not response.content
+            or not any(
+                part.text and part.text.strip() and not part.thought
+                for part in response.content.parts or ()
+            )
+            or not scheduled_finish_tool(retry.tools_dict.get("finish_task"), callback_context)
+        ):
+            return None
+        logging.getLogger(__name__).info("scheduled_model.missing_terminal_correction")
+        retry.append_instructions(
+            [
+                "The previous response did not return a task result. Call finish_task once. "
+                "For a self-contained writing request, include the requested text in summary. "
+                "No tools or actions have run. If anything else is needed, return blocked "
+                "and explain the next step. Never report an unperformed action as completed."
+            ]
+        )
+        corrected = await self._infer_once(callback_context, retry)
+        if (
+            corrected
+            and not corrected.error_code
+            and not corrected.interrupted
+            and corrected.finish_reason in {None, types.FinishReason.STOP}
+        ):
+            calls = corrected.get_function_calls()
+            if len(calls) == 1 and calls[0].name == "finish_task":
+                return corrected
+        return None
 
 
 @dataclass(frozen=True)
@@ -150,7 +266,15 @@ class _Segment:
                     root_agent=head,
                     resumability_config=ResumabilityConfig(is_resumable=True),
                     plugins=[
-                        _AccessPlugin(self.check),
+                        _AccessPlugin(
+                            self.check,
+                            gemini_model=model if resolved.binding.provider == "gemini" else None,
+                            allow_result_repair=(
+                                self.owner.authority.environment == "dev"
+                                # A reclaimed approval always carries its sealed checkpoint.
+                                and self.lease.claimed.get("checkpoint") is None
+                            ),
+                        ),
                         SafeSchemaRetryToolPlugin(),
                         *product_activity_plugins("agent_one"),
                     ],
@@ -224,7 +348,10 @@ class _Segment:
             owner_user_id=self.owner.owner,
             background=True,
         )
-        goals_text = format_pod_goals_grounding(goals_plan)
+        goal_id = self.lease.claimed["terms"].get("goal_id")
+        goals_text = format_pod_goals_grounding(goals_plan, goal_id=goal_id)
+        if goal_id and not goals_text:
+            raise ScheduleRefused("SCHEDULE_GOAL_LINK_UNAVAILABLE")
         if goals_text:
             grounding_parts.append(goals_text)
 

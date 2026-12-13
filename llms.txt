@@ -35,7 +35,7 @@
 - [docs/architecture/modules/sharing.md](docs/architecture/modules/sharing.md): Unified Zero-Knowledge Information Exchange, Secrets sharing, and MCP surface
 - [docs/architecture/modules/hosting.md](docs/architecture/modules/hosting.md): Confidential Sandbox (GKE), BYOC, and Local Puppy placement lifecycle
 - [docs/architecture/modules/browser.md](docs/architecture/modules/browser.md): Owner-supervised Chromium browser runtime and saved logins
-- [docs/architecture/modules/puppy.md](docs/architecture/modules/puppy.md): Trusted local-computer model relay over Edge Gateway WebSocket
+- [docs/architecture/modules/puppy.md](docs/architecture/modules/puppy.md): Trusted Mac setup, Dev Confidential Sandbox relay, owner-cloud inference and qualification
 - [docs/architecture/modules/finance.md](docs/architecture/modules/finance.md): Kai finance specialist and accuracy contracts
 - [docs/architecture/modules/delivery.md](docs/architecture/modules/delivery.md): Exact-SHA validation, Merge Queue admission, and explicit release pipeline
 
