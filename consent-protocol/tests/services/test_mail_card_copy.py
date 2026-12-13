@@ -649,3 +649,15 @@ def test_signed_name_possessive_must_still_be_grounded(suffix):
     item["summary"] = item["summary"].replace("Jo" + suffix, "Dana" + suffix)
     [card] = _verify(rows, [item])["attention"]
     assert card["summary"] == item["reason"]
+
+
+def test_long_title_shares_only_the_same_participant_and_keeps_both_rows():
+    tasks = [
+        {"title": "Propose new walkthrough time with Nia", "reschedule_missed": True},
+        {"title": "Send the floor maps to Nia"},
+    ]
+    result = mail_card_copy.finish_card({"obligations": tasks})
+    assert result["title"] == "Propose new walkthrough time with Nia and send floor maps"
+    assert result["obligations"][1]["title"] == tasks[1]["title"]
+    tasks[1]["title"] = "Send the floor maps to Uma"
+    assert mail_card_copy.finish_card({"obligations": tasks})["title"].endswith("1 more")
