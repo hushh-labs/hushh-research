@@ -2639,6 +2639,7 @@
       "data_class": "personal_metadata",
       "lifecycle_status": "uat_synthetic",
       "exact_tables": [
+        "feed_attention_activations",
         "feed_attention_case_state",
         "feed_attention_preferences"
       ],

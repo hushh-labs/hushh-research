@@ -101,6 +101,12 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     return true;
   }, [caseId, onCaseClose]);
   useBackLayer("/one/feed", active && (detail || caseId) ? 2 : 0, closeDetail);
+  const selectLegacy = useCallback(() => {
+    pageGeneration.current++; detailGeneration.current++;
+    setPage(null); setDetail(null); setFailed(false); setDetailFailed(false);
+    onDisabled();
+    if (caseId) onCaseClose?.();
+  }, [onDisabled, caseId, onCaseClose]);
   const refresh = useCallback(async (cursor?: string | null) => {
     const generation = ++pageGeneration.current;
     const current = () => generation === pageGeneration.current && isCurrent();
@@ -111,10 +117,10 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       setFailed(false);
     } catch (error) {
       if (!current()) return;
-      if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") onDisabled();
+      if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
       else setFailed(true);
     } finally { if (current()) setLoading(false); }
-  }, [getToken, isCurrent, view, onDisabled]);
+  }, [getToken, isCurrent, view, selectLegacy]);
   useEffect(() => {
     if (!active) return;
     let retired = false;
@@ -134,8 +140,12 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       if (!current()) return;
       setDetail(value);
       await FeedAttentionService.feedback(scope, owner, value, "seen");
-    } catch { if (current()) setDetailFailed(true); }
-  }, [getToken, isCurrent, owner]);
+    } catch (error) {
+      if (!current()) return;
+      if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
+      else setDetailFailed(true);
+    }
+  }, [getToken, isCurrent, owner, selectLegacy]);
   useEffect(() => {
     if (!active || !caseId) return;
     if (/^[a-f0-9]{64}$/.test(caseId)) void open(caseId);
@@ -149,7 +159,11 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     try {
       await FeedAttentionService.feedback({ idToken: await getToken(), isCurrent }, owner, item, operation);
       if (isCurrent()) await refresh();
-    } catch { if (isCurrent()) setFailed(true); }
+    } catch (error) {
+      if (!isCurrent()) return;
+      if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
+      else setFailed(true);
+    }
     finally { if (isCurrent()) setBusy(false); }
   };
   const pending = useMemo(() => {

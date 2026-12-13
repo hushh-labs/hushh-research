@@ -213,7 +213,10 @@ function feedRequestError(payload: ErrorPayload, status: number): Error {
       : detail && typeof detail.message === "string"
         ? detail.message
         : payload.error;
-  return new Error(message || `Request failed: ${status}`);
+  return Object.assign(new Error(message || `Request failed: ${status}`), {
+    code: typeof detail === "object" && typeof detail?.code === "string" ? detail.code : undefined,
+    status,
+  });
 }
 
 async function authHeader(idToken: string): Promise<Record<string, string>> {

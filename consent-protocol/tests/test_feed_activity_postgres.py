@@ -39,7 +39,18 @@ def attention_db(feed_db, monkeypatch):
     apply_fixture_migrations(feed_db, ["488_feed_attention.sql"])
     apply_fixture_migrations(feed_db, ["488_feed_attention.sql"])
     with feed_db.begin() as connection:
+        assert (
+            connection.execute(text("SELECT enabled FROM feed_attention_runtime")).scalar_one()
+            is False
+        )
+        assert (
+            connection.execute(text("SELECT count(*) FROM feed_attention_activations")).scalar_one()
+            == 0
+        )
         connection.execute(text("UPDATE feed_attention_runtime SET enabled=TRUE"))
+        connection.execute(
+            text("INSERT INTO feed_attention_activations(user_id) VALUES(:owner)"), {"owner": OWNER}
+        )
     return feed_db
 
 
@@ -97,7 +108,8 @@ def test_opt_in_attention_groups_real_sources_retains_proof_and_preserves_legacy
     assert sorted(case["child_count"] for case in page["items"]) == [3, 10, 20]
     location = next(case for case in page["items"] if case["agent"] == "location")
     assert len({child["source_id"] for child in location["children"]}) == 10
-    assert attention.page(OTHER)["items"] == []
+    with pytest.raises(AttentionUnavailable):
+        attention.page(OTHER)
     attention.feedback(OWNER, location["id"], location["material_version"], "dismiss")
     assert location["id"] not in {case["id"] for case in attention.page(OWNER)["items"]}
     assert attention.detail(OWNER, location["id"])["child_count"] == 10
@@ -120,7 +132,7 @@ def test_opt_in_attention_groups_real_sources_retains_proof_and_preserves_legacy
     assert location["id"] in {case["id"] for case in attention.page(OWNER)["items"]}
     assert legacy.list_feed(OWNER, limit=100)["items"] == baseline["items"]
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
-    assert attention.capabilities()["enabled"] is False
+    assert attention.capabilities(OWNER)["enabled"] is False
     with pytest.raises(AttentionUnavailable):
         attention.page(OWNER)
 
@@ -130,14 +142,258 @@ def test_attention_flag_missing_or_conflicting_lane_fails_closed(attention_db, m
 
     attention = FeedAttentionService(session(attention_db))
     monkeypatch.delenv("HUSHH_DEPLOY_ENV")
-    assert attention.capabilities()["enabled"] is False
+    assert attention.capabilities(OWNER)["enabled"] is False
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     monkeypatch.setenv("DEPLOY_ENV", "dev")
-    assert attention.capabilities()["enabled"] is False
+    assert attention.capabilities(OWNER)["enabled"] is False
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "feed_attention_runtime",
+        "feed_attention_activations",
+        "feed_attention_case_state",
+        "feed_attention_preferences",
+    ],
+)
+def test_attention_missing_or_partial_schema_selects_legacy(attention_db, missing, caplog):
+    from unittest.mock import patch
+
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+    from tests.routes.test_feed_route import _client
+
+    reader = session(attention_db)
+    attention = FeedAttentionService(reader)
+    assert attention.capabilities(OWNER)["enabled"] is True  # negative control
+    baseline = reader.list_feed(OWNER)
+    with attention_db.begin() as connection:
+        connection.execute(text(f'DROP TABLE "{missing}"'))
+    # The other tables remain: partial installation must never enable preview.
+    assert attention.capabilities(OWNER)["enabled"] is False
+    with patch("api.routes.one.feed_attention.service", return_value=attention):
+        client = _client(OWNER)
+        assert client.get("/api/one/feed/attention/capabilities").json()["enabled"] is False
+        response = client.get("/api/one/feed/attention")
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "FEED_ATTENTION_DISABLED"
+    legacy = reader.list_feed(OWNER)
+    assert legacy["items"] == baseline["items"]
+    assert legacy["unread_count"] == baseline["unread_count"]
+    assert legacy["read_snapshot"]["fingerprint"] == baseline["read_snapshot"]["fingerprint"]
+    assert "required table or column is missing" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "table,column",
+    [
+        ("feed_attention_runtime", "revision"),
+        ("feed_attention_activations", "created_at"),
+        ("feed_attention_case_state", "dismissed_version"),
+        ("feed_attention_preferences", "scope_key"),
+    ],
+)
+def test_attention_missing_required_column_selects_legacy(attention_db, table, column):
+    from hushh_mcp.services.feed_attention_service import AttentionUnavailable, FeedAttentionService
+
+    attention = FeedAttentionService(session(attention_db))
+    assert attention.capabilities(OWNER)["enabled"] is True
+    with attention_db.begin() as connection:
+        connection.execute(text(f'ALTER TABLE "{table}" DROP COLUMN "{column}" CASCADE'))
+    assert attention.capabilities(OWNER)["enabled"] is False
+    with pytest.raises(AttentionUnavailable):
+        attention.page(OWNER)
+
+
+def test_attention_only_runtime_present_selects_legacy(attention_db):
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+
+    with attention_db.begin() as connection:
+        connection.execute(
+            text(
+                "DROP TABLE feed_attention_activations,feed_attention_case_state,feed_attention_preferences"
+            )
+        )
+    assert FeedAttentionService(session(attention_db)).capabilities(OWNER)["enabled"] is False
+
+
+def test_attention_account_activation_and_global_rollback_apply_on_next_request(attention_db):
+    from unittest.mock import patch
+
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+    from tests.routes.test_feed_route import _client
+
+    attention = FeedAttentionService(session(attention_db))
+    path = "/api/one/feed/attention"
+    with patch("api.routes.one.feed_attention.service", return_value=attention):
+        listed, other = _client(OWNER), _client(OTHER)
+        assert listed.get(path + "/capabilities").json()["enabled"] is True
+        assert listed.get(path).status_code == 200
+        assert other.get(path + "/capabilities").json()["enabled"] is False
+        assert other.get(path).status_code == 404
+        assert other.get(path + "/" + "a" * 64).status_code == 404
+        assert (
+            other.post(
+                path + "/" + "a" * 64 + "/feedback",
+                json={"operation": "dismiss", "material_version": "b" * 64},
+            ).status_code
+            == 404
+        )
+        with patch(
+            "hushh_mcp.services.feed_attention_service.FeedAttentionService", return_value=attention
+        ):
+            assert (
+                other.post("/api/one/feed/search", json={"attention_proof": True}).status_code
+                == 404
+            )
+        with attention_db.begin() as connection:
+            connection.execute(text("UPDATE feed_attention_runtime SET enabled=FALSE"))
+        assert listed.get(path + "/capabilities").json()["enabled"] is False
+        assert listed.get(path).status_code == other.get(path).status_code == 404
+        with attention_db.begin() as connection:
+            connection.execute(text("UPDATE feed_attention_runtime SET enabled=TRUE"))
+            connection.execute(
+                text("DELETE FROM feed_attention_activations WHERE user_id=:owner"),
+                {"owner": OWNER},
+            )
+        assert listed.get(path + "/capabilities").json()["enabled"] is False
+        assert listed.get(path).status_code == 404
+        # Global ON with a default-empty activation list admits nobody.
+        assert other.get(path).status_code == 404
+    with attention_db.connect() as connection:
+        assert (
+            connection.execute(text("SELECT count(*) FROM feed_attention_activations")).scalar_one()
+            == 0
+        )
+
+
+@pytest.mark.parametrize("operation", ["page", "detail", "feedback", "proof"])
+def test_attention_schema_removed_after_admission_is_disabled_not_503(
+    attention_db, monkeypatch, operation
+):
+    from unittest.mock import patch
+
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+    from tests.routes.test_feed_route import _client
+
+    attention = FeedAttentionService(session(attention_db))
+    check = attention._require_enabled
+
+    def checked(owner):
+        check(owner)
+        with attention_db.begin() as connection:
+            connection.execute(text("DROP TABLE IF EXISTS feed_attention_case_state"))
+
+    monkeypatch.setattr(attention, "_require_enabled", checked)
+    path = "/api/one/feed/attention"
+    with (
+        patch("api.routes.one.feed_attention.service", return_value=attention),
+        patch(
+            "hushh_mcp.services.feed_attention_service.FeedAttentionService", return_value=attention
+        ),
+    ):
+        client = _client(OWNER)
+        if operation == "page":
+            response = client.get(path)
+        elif operation == "detail":
+            response = client.get(path + "/" + "a" * 64)
+        elif operation == "feedback":
+            response = client.post(
+                path + "/" + "a" * 64 + "/feedback",
+                json={"operation": "dismiss", "material_version": "b" * 64},
+            )
+        else:
+            response = client.post("/api/one/feed/search", json={"attention_proof": True})
+    assert response.status_code == 404, response.json()
+    assert response.json()["detail"]["code"] == "FEED_ATTENTION_DISABLED"
+
+
+@pytest.mark.parametrize("revoke", ["global", "account"])
+def test_attention_revocation_guards_actual_feedback_write_and_keeps_proof(attention_db, revoke):
+    from hushh_mcp.services.feed_attention_service import AttentionUnavailable, FeedAttentionService
+
+    attention = FeedAttentionService(session(attention_db))
+    attention.store.set_case(OWNER, "a" * 64, "b" * 64, operation="seen")
+    attention.store.set_preference(OWNER, "mute_category", "location")
+    with attention_db.begin() as connection:
+        if revoke == "global":
+            connection.execute(text("UPDATE feed_attention_runtime SET enabled=FALSE"))
+        else:
+            connection.execute(
+                text("DELETE FROM feed_attention_activations WHERE user_id=:owner"),
+                {"owner": OWNER},
+            )
+    with pytest.raises(AttentionUnavailable):
+        attention.store.set_case(OWNER, "a" * 64, "c" * 64, operation="dismiss")
+    with pytest.raises(AttentionUnavailable):
+        attention.store.set_preference(OWNER, "not_interested", "connect")
+    with attention_db.connect() as connection:
+        row = connection.execute(
+            text("SELECT seen_version,dismissed_version FROM feed_attention_case_state")
+        ).one()
+        assert row == ("b" * 64, None)
+        assert (
+            connection.execute(text("SELECT count(*) FROM feed_attention_preferences")).scalar_one()
+            == 1
+        )
+    assert attention.reader.list_feed(OWNER)["items"] == []
+
+
+def test_attention_rechecks_activation_after_hydration(attention_db, monkeypatch):
+    import hushh_mcp.services.feed_attention_service as module
+
+    attention = module.FeedAttentionService(session(attention_db))
+    read = module.read_source_rows
+
+    def revoke(reader, owner):
+        rows = read(reader, owner)
+        with attention_db.begin() as connection:
+            connection.execute(
+                text("DELETE FROM feed_attention_activations WHERE user_id=:owner"),
+                {"owner": owner},
+            )
+        return rows
+
+    monkeypatch.setattr(module, "read_source_rows", revoke)
+    with pytest.raises(module.AttentionUnavailable):
+        attention.page(OWNER)
+
+
+def test_attention_activation_replay_and_account_erasure_preserve_rollout_boundary(attention_db):
+    from pathlib import Path
+
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+    from tests.feed_fixture_support import apply_fixture_migrations
+
+    apply_fixture_migrations(attention_db, ["488_feed_attention.sql"])
+    attention = FeedAttentionService(session(attention_db))
+    assert attention.capabilities(OWNER)["enabled"] is True
+    with attention_db.begin() as connection:
+        connection.execute(text("UPDATE feed_attention_runtime SET enabled=FALSE"))
+    rollback = (
+        Path(__file__).resolve().parents[1]
+        / "db/migrations/rollback/488_feed_attention.rollback.sql"
+    )
+    # Schema down is not the application rollback. It refuses to erase a list
+    # even while the global switch is off; source/proof tables are untouched.
+    with pytest.raises(Exception, match="feed_attention_contains_state"):
+        account_fixture.apply(attention_db, rollback)
+    with attention_db.begin() as connection:
+        assert (
+            connection.execute(text("SELECT count(*) FROM feed_attention_activations")).scalar_one()
+            == 1
+        )
+        connection.execute(
+            text("DELETE FROM actor_profiles WHERE user_id=:owner"), {"owner": OWNER}
+        )
+        assert (
+            connection.execute(text("SELECT count(*) FROM feed_attention_activations")).scalar_one()
+            == 0
+        )
 
 
 def test_attention_pending_connections_exclude_deleted_self_and_foreign_people(attention_db):
-    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+    from hushh_mcp.services.feed_attention_service import AttentionUnavailable, FeedAttentionService
 
     with attention_db.begin() as connection:
         connection.execute(
@@ -160,7 +416,8 @@ def test_attention_pending_connections_exclude_deleted_self_and_foreign_people(a
     page = attention.page(OWNER, view="needs_you")
     assert len(page["items"]) == page["needs_you_count"] == 1
     assert page["items"][0]["child_count"] == 1
-    assert attention.page("unrelated-owner")["items"] == []
+    with pytest.raises(AttentionUnavailable):
+        attention.page("unrelated-owner")
 
 
 def test_cross_agent_groups_search_owner_sources_without_changing_unread(cross_agent_activity):

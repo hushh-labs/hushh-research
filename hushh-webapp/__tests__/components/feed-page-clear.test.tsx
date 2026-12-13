@@ -12,6 +12,7 @@ import { FEED_SEARCH_OPEN_EVENT } from "@/lib/feed/feed-search-events";
 import { bumpFeedPresentationRevision } from "@/lib/cache/feed-invalidation-epoch";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { FeedAttentionView } from "@/components/feed/feed-attention-view";
 import { FeedPage } from "@/components/feed/feed-page";
 const mocks = feedPageTestMocks();
 import { CacheService } from "@/lib/services/cache-service";
@@ -40,6 +41,23 @@ it("never acknowledges a hidden legacy page while attention admission is pending
   expect(await screen.findByText("All clear")).toBeInTheDocument();
   expect(screen.queryByText("row-5")).not.toBeInTheDocument();
   expect(mocks.markRead).not.toHaveBeenCalled();
+});
+
+
+it.each(["page", "detail", "feedback"])("selects legacy without an error page when preview %s becomes disabled", async operation => {
+  const disabled = vi.fn();
+  const rejection = Object.assign(new Error("disabled"), { code: "FEED_ATTENTION_DISABLED" });
+  mocks.attentionPage.mockResolvedValue({ items: [], live: [], covered_operation_keys: [], view: "for_you", config: { snooze_days: 30 } });
+  mocks.attentionDetail.mockResolvedValue({ id: "a".repeat(64), children: [], agent: "location", why: "Requested", child_count: 0 });
+  mocks.attentionFeedback.mockResolvedValue(undefined);
+  if (operation === "page") mocks.attentionPage.mockRejectedValue(rejection);
+  if (operation === "detail") mocks.attentionDetail.mockRejectedValue(rejection);
+  if (operation === "feedback") mocks.attentionFeedback.mockRejectedValue(rejection);
+  const view = render(<FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"} isCurrent={() => true}
+    actions={[]} onOpen={vi.fn()} onDisabled={disabled} caseId={operation === "page" ? null : "a".repeat(64)} />);
+  await waitFor(() => expect(disabled).toHaveBeenCalledOnce());
+  expect(screen.queryByText("Feed could not refresh")).not.toBeInTheDocument();
+  view.unmount();
 });
 
 it("publishes a received request outcome while reading older Feed history", async () => {
