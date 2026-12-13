@@ -39,12 +39,18 @@ from hushh_mcp.services.pod_connector_tokens import (
     PROVIDER_UNREACHABLE,
     SCOPE_NOT_GRANTED,
     ConnectorTokenError,
+    brokered_access_token,
     google_token_source,
 )
 
 #: Typed grant failures may offer owner reauthorization. HTTP status alone must
 #: never turn an owner mismatch or provider outage into a connection directive.
-_STATUS = {NOT_CONNECTED: 401, NEEDS_REAUTH: 401, CREDENTIALS_UNAVAILABLE: 503}
+_STATUS = {
+    NOT_CONNECTED: 401,
+    NEEDS_REAUTH: 401,
+    CREDENTIALS_UNAVAILABLE: 503,
+    PROVIDER_UNREACHABLE: 502,
+}
 _REASONS = {
     NOT_CONNECTED: "google_not_connected",
     NEEDS_REAUTH: "google_reauthorization_required",
@@ -252,7 +258,9 @@ class PodGoogleConnections:
                 account_id=self._account_id,
             )
         except PodHubUnavailable:
-            return None
+            raise GoogleConnectionError(
+                "Google connection lookup unavailable", status_code=503
+            ) from None
         status = str(body.get("status") or credentials.STATUS_ABSENT)
         if status not in {credentials.STATUS_CONNECTED, credentials.STATUS_NEEDS_REAUTH}:
             return None
@@ -418,62 +426,32 @@ class PodGoogleConnections:
         await credentials.ensure_loaded()
         target_account = (account_id or self._account_id or "default").strip() or "default"
         local_target = self._local_sealed_credential(service, target_account)
-        if target_account != "default" and local_target is None:
-            if not self._hosted_ace_brokered():
-                raise GoogleConnectionError(
-                    "Additional Calendar accounts are unavailable in this runtime.",
-                    status_code=422,
-                    reason_code="calendar_account_unavailable",
-                )
-            import asyncio  # noqa: PLC0415
-
-            from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
-                PodHubClient,
-                PodHubUnavailable,
+        brokered = target_account != "default" and local_target is None
+        if brokered and not self._hosted_ace_brokered():
+            raise GoogleConnectionError(
+                "Additional Calendar accounts are unavailable in this runtime.",
+                status_code=422,
+                reason_code="calendar_account_unavailable",
             )
-
-            self.require_current(service)
-            try:
-                bridged = await asyncio.to_thread(
-                    PodHubClient().broker_google_connector_token,
-                    service=service,
-                    action="access_token",
-                    level=access_level,
-                    account_id=target_account,
-                )
-            except PodHubUnavailable as exc:
-                msg = str(exc)
-                reason = (
-                    "google_permission_required"
-                    if "SCOPE_NOT_GRANTED" in msg or "google_permission_required" in msg
-                    else "google_reauthorization_required"
-                    if "reauth" in msg or "status=401" in msg
-                    else None
-                )
-                raise GoogleConnectionError(
-                    "Google connection is not ready on your agent",
-                    status_code=403 if reason == "google_permission_required" else 401,
-                    reason_code=reason,
-                ) from None
-            token = str(bridged.get("accessToken") or "").strip()
-            if not token:
-                raise GoogleConnectionError(
-                    "Connect Google first", status_code=401, reason_code="google_not_connected"
-                )
-            self.require_current(service)
-            return token
-        source = self._source if self._source is not None else google_token_source()
-        self.require_current(service)
+        if brokered and target_account != self._account_id:
+            return await self.for_calendar_account(target_account).access_token(
+                user_id=user_id, service=service, access_level=access_level
+            )
+        held = self.require_current(service)
         slot_account_id = local_target.account_id if local_target is not None else ""
         try:
-            if slot_account_id:
-                token = str(
-                    await source.access_token(service, access_level, account_id=slot_account_id)
-                )
+            if brokered:
+                token, _ = await brokered_access_token(held, access_level)
             else:
-                token = str(await source.access_token(service, access_level))
+                source = self._source if self._source is not None else google_token_source()
+                if slot_account_id:
+                    token = str(
+                        await source.access_token(service, access_level, account_id=slot_account_id)
+                    )
+                else:
+                    token = str(await source.access_token(service, access_level))
         except ConnectorTokenError as exc:
-            status = _STATUS.get(exc.code, 502 if exc.code == PROVIDER_UNREACHABLE else 403)
+            status = _STATUS.get(exc.code, 403)
             raise GoogleConnectionError(
                 "Google connection is not ready on your agent",
                 status_code=status,

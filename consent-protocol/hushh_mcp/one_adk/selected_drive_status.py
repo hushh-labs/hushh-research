@@ -94,7 +94,10 @@ async def inspect_selected_drive_files(
             },
             "owner_not_admitted",
         )
-    from hushh_mcp.one_adk.pod_connector_tools import owner_cloud_agent
+    from hushh_mcp.one_adk.pod_connector_tools import (
+        owner_cloud_agent,
+        workspace_unavailable_message,
+    )
     from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime, private_pod_runtime
 
     if private_pod_runtime() and not (owner_cloud_agent() or hosted_ace_runtime()):
@@ -102,10 +105,7 @@ async def inspect_selected_drive_files(
             {
                 "status": "unavailable",
                 "reason": "hosted_pod_unavailable",
-                "message": (
-                    "Google Drive status isn't available inside a hussh-hosted pod. "
-                    "Switch to Shared or an owner-cloud pod to check or connect Google Drive."
-                ),
+                "message": workspace_unavailable_message("Google Drive"),
             },
             "hosted_pod_unavailable",
         )

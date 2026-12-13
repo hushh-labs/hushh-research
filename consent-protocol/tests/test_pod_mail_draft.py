@@ -1342,3 +1342,19 @@ async def test_an_unwatched_draft_is_written_exactly_as_before_and_a_broken_watc
     finally:
         drafting.release_progress(token)
     assert watched == plain
+
+
+def test_copied_phrasing_is_bounded_by_message_and_direction():
+    line = "The updated warehouse layout for the eastern wing"
+    assert drafting._echoes_request(
+        "Here is THE updated warehouse layout, for the eastern wing.",
+        [{"direction": "received", "text": line}],
+    )
+    assert not drafting._echoes_request(line, [{"direction": "sent_by_owner", "text": line}])
+    assert not drafting._echoes_request(
+        line,
+        [
+            {"direction": "received", "text": "The updated warehouse layout for the"},
+            {"direction": "received", "text": "eastern wing"},
+        ],
+    )

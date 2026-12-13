@@ -408,3 +408,17 @@ def test_a_short_body_is_tied_to_one_person_and_a_long_one_is_not():
     long_a = _card("att_c", person="Priya Nair", _body="l1", _body_long=True, _proofs=["m3"])
     long_b = _card("att_d", person="Ravi Rao", _body="l1", _body_long=True, _proofs=["m4"])
     assert len(merge_repeats([long_a, long_b])) == 1
+
+
+def test_proof_union_never_invents_a_second_delivery_and_counts_the_whole_window():
+    def card(key, proofs):
+        return _card(key, _body="same", _sender_key="sender", person=key, _proofs=proofs)
+
+    a = card("a", ["one"])
+    b = card("b", ["one"])
+    assert "repeat_count" not in merge_repeats([a, b])[0]
+    first = card("first", ["one", "two", "three"])
+    second = card("second", ["four", "five", "six"])
+    for rows in ([a, b, first, second], [second, first, b, a]):
+        [merged] = merge_repeats(rows)
+        assert merged["repeat_count"] == 6
