@@ -15,7 +15,7 @@ from hushh_mcp.services.feed_attention_policy import AttentionFeedback
 
 logger = logging.getLogger(__name__)
 
-# All fields read/written by migration488. Do not cache schema or membership:
+# All fields read/written by migration 489. Do not cache schema or membership:
 # rollout removal and rollback must affect the next request.
 REQUIRED_SCHEMA = {
     "feed_attention_runtime": {"feature", "enabled", "revision", "updated_at"},

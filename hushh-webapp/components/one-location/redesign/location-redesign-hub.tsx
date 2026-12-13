@@ -207,6 +207,7 @@ import {
 } from "@/components/one-location/redesign/live-share-status-card";
 import { SosPanel, type SosDispatchStatus } from "@/components/one-location/redesign/sos-panel";
 import { SmsContactsFlow } from "@/components/one-location/redesign/sms-contacts-flow";
+import { PlacesVisitedFlow } from "@/components/one-location/redesign/places-visited-flow";
 import { CheckInFlow } from "@/components/one-location/redesign/check-in-flow";
 import { SavedLocationsSection } from "@/components/one-location/saved-locations-section";
 import { SavedPlacesBanner, type SavedPlacesBannerProps } from "@/components/one-location/saved-places-banner";
@@ -502,6 +503,7 @@ export type LocationHubViewModel = {
   shareMessage: string;
   /** Last failed share attempt, rendered in-flow instead of over the header. */
   shareError: string | null;
+  shareCircleNotice?: string | null;
   durationHours: string;
   requestMessage: string;
   shareReviewOpen: boolean;
@@ -548,7 +550,17 @@ export type LocationHubViewModel = {
   onAutoApproveRequestsChange: (input: {
     enabled: boolean;
     scope?: AutoApproveScope | null;
+    durationHours?: number | null;
   }) => void;
+  locationPrecision?: "precise" | "approximate";
+  locationPausedUntil?: string | null;
+  accountSettingsBusy?: boolean;
+  onLoadAccountSettings?: () => void;
+  onLocationPrecisionChange?: (precision: "precise" | "approximate") => void;
+  onPauseLocationUpdates?: (hours: number) => void;
+  onResumeLocationUpdates?: () => void;
+  backgroundShareEnabled?: boolean;
+  onBackgroundShareChange?: (enabled: boolean) => void;
   onRequestPermission: () => void;
   onOpenLocationSettings: () => void;
   onSyncContacts: () => void;
@@ -834,6 +846,7 @@ type FlowKind =
   | "sos"
   | "sms-contacts"
   | "settings"
+  | "places-visited"
   | "active-shares"
   | "shared-with-me"
   | "needs-review";
@@ -894,6 +907,7 @@ const FLOW_TO_ACTION: Record<Exclude<FlowKind, "none">, string> = {
   sos: "sos",
   "sms-contacts": "sms-contacts",
   settings: "settings",
+  "places-visited": "places-visited",
   "active-shares": "active-shares",
   "shared-with-me": "shared-with-me",
   "needs-review": "needs-review",
@@ -1655,7 +1669,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
     return renderLocationSurface(
       <div
         ref={flowContainerRef}
-        className="space-y-6 pb-6"
+        className="space-y-6 pt-2 pb-6 scroll-mt-[var(--top-shell-reserved-height)]"
         data-ambient-chrome-ignore
         data-testid="one-location-action-flow"
         data-location-type-scale="connect"
@@ -1666,6 +1680,10 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
             step={shareStep}
             setStep={setShareStep}
             onClose={closeShareFlow}
+            onSendTemporaryLink={() => {
+              resetShareDraft();
+              closeFlow("links");
+            }}
           />
         ) : flow === "ask" ? (
           <AskFlow
@@ -1833,7 +1851,10 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
                 openFlow("sms-contacts", "settings");
               }
             }}
+            onOpenPlaceRatings={() => openFlow("places-visited", "settings")}
           />
+        ) : flow === "places-visited" ? (
+          <PlacesVisitedFlow />
         ) : // Every FlowKind above is matched, and `none` never reaches here.
         // This used to fall through to the temporary-link screen, so any
         // flow slug nobody had wired up quietly rendered "Share outside your
@@ -3231,20 +3252,36 @@ function scopeMemberCountLabel(count: number): string {
   return `${count} ${count === 1 ? "person" : "people"}`;
 }
 
+const AUTO_APPROVE_DURATION_OPTIONS: ReadonlyArray<{
+  value: number | null;
+  label: string;
+}> = [
+  { value: null, label: "No limit" },
+  { value: 1, label: "1 hour" },
+  { value: 4, label: "4 hours" },
+  { value: 24, label: "24 hours" },
+];
+
 function LocationSettingsFlow({
   vm,
   smsContactCount,
   onManageSmsContacts,
+  onOpenPlaceRatings,
 }: {
   vm: LocationHubViewModel;
   smsContactCount: number;
   onManageSmsContacts: () => void;
+  onOpenPlaceRatings: () => void;
 }) {
   const native = useNativeLocationEnabled();
   const [savedPlacesReview, setSavedPlacesReview] = useState(false);
   useBackLayer(ROUTES.ONE_LOCATION, savedPlacesReview ? 2 : 0, () => { setSavedPlacesReview(false); return true; }, { action: "settings" });
   const [scopeSheetOpen, setScopeSheetOpen] = useState(false);
   const [draftScope, setDraftScope] = useState<AutoApproveScope | null>(null);
+  const [draftDurationHours, setDraftDurationHours] = useState<number | null>(null);
+  useEffect(() => {
+    vm.onLoadAccountSettings?.();
+  }, [vm]);
   const ownedCircles = useMemo(
     () => ownedUserCircleScopeOptions(vm.circles),
     [vm.circles],
@@ -3307,6 +3344,7 @@ function LocationSettingsFlow({
 
   const openScopeSheet = useCallback(() => {
     setDraftScope(vm.autoApproveRequestsEnabled ? activeScope : null);
+    setDraftDurationHours(null);
     setScopeSheetOpen(true);
   }, [activeScope, vm.autoApproveRequestsEnabled]);
 
@@ -3319,6 +3357,7 @@ function LocationSettingsFlow({
       // Turning this on grants standing permission. Keep it off until the
       // person explicitly chooses who that permission covers.
       setDraftScope(activeScope);
+      setDraftDurationHours(null);
       setScopeSheetOpen(true);
     },
     [activeScope, vm],
@@ -3326,9 +3365,13 @@ function LocationSettingsFlow({
 
   const commitAutoApproveScope = useCallback(() => {
     if (!draftScope) return;
-    vm.onAutoApproveRequestsChange({ enabled: true, scope: draftScope });
+    vm.onAutoApproveRequestsChange({
+      enabled: true,
+      scope: draftScope,
+      ...(draftDurationHours !== null ? { durationHours: draftDurationHours } : {}),
+    });
     setScopeSheetOpen(false);
-  }, [draftScope, vm]);
+  }, [draftDurationHours, draftScope, vm]);
 
   useBackLayer(ROUTES.ONE_LOCATION, native && scopeSheetOpen ? 3 : 0, () => { setScopeSheetOpen(false); return true; }, { action: "settings" });
   const scopeSections: NativeWorkspaceSurfaceSection[] = [
@@ -3387,6 +3430,115 @@ function LocationSettingsFlow({
         </SettingsGroup>
       </LocationSettingSection>
 
+      <LocationSettingSection title="Sharing & privacy">
+        <SettingsGroup
+          embedded
+          separatorInset
+          shellClassName="[--settings-group-radius:16px] shadow-none"
+          className="[--settings-row-description-gap:2px] [--type-row-description-line:18px]"
+        >
+          <SettingsRow
+            title="Location precision"
+            description={
+              (vm.locationPrecision ?? "precise") === "approximate"
+                ? "Approximate area (~1 km). Save My Soul is always precise."
+                : "Exact position. Save My Soul is always precise."
+            }
+            trailing={
+              <div
+                role="group"
+                aria-label="Location precision"
+                className="inline-flex rounded-full bg-[color:var(--app-secondary-surface)] p-0.5"
+              >
+                {(["precise", "approximate"] as const).map((option) => {
+                  const active = (vm.locationPrecision ?? "precise") === option;
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      disabled={vm.accountSettingsBusy}
+                      aria-pressed={active}
+                      onClick={() => vm.onLocationPrecisionChange?.(option)}
+                      className={cn(
+                        "min-h-11 rounded-full px-3.5 text-[13px] font-semibold transition-colors",
+                        active
+                          ? "bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-label)] shadow-xs"
+                          : "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+                      )}
+                    >
+                      {option === "precise" ? "Precise" : "Approximate"}
+                    </button>
+                  );
+                })}
+              </div>
+            }
+            trailingInteractive
+            stackTrailingOnMobile
+            density="compact"
+            className="[--settings-row-px:16px] [--settings-row-py:10px]"
+            testId="one-location-precision-row"
+          />
+          <SettingsRow
+            title="Timed pause"
+            description={
+              vm.locationPausedUntil
+                ? `Updates paused until ${new Date(vm.locationPausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Save My Soul stays ready.`
+                : "Temporarily pause outgoing updates without revoking shares."
+            }
+            trailing={
+              vm.locationPausedUntil ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={vm.accountSettingsBusy}
+                  onClick={() => vm.onResumeLocationUpdates?.()}
+                  data-testid="one-location-resume-pause-btn"
+                >
+                  Resume
+                </Button>
+              ) : (
+                <div className="inline-flex items-center gap-1.5">
+                  {([1, 4] as const).map((hours) => (
+                    <Button
+                      key={hours}
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      disabled={vm.accountSettingsBusy}
+                      onClick={() => vm.onPauseLocationUpdates?.(hours)}
+                      data-testid={`one-location-pause-${hours}h-btn`}
+                    >
+                      {hours}h
+                    </Button>
+                  ))}
+                </div>
+              )
+            }
+            trailingInteractive
+            stackTrailingOnMobile
+            density="compact"
+            className="[--settings-row-px:16px] [--settings-row-py:10px]"
+            testId="one-location-timed-pause-row"
+          />
+          <SettingsRow
+            title="Background sharing"
+            description="Keep publishing active shares while the app is in the background."
+            trailing={
+              <LocationToggle
+                checked={Boolean(vm.backgroundShareEnabled)}
+                onChange={(next) => vm.onBackgroundShareChange?.(next)}
+                label="Keep sharing in the background"
+              />
+            }
+            trailingInteractive
+            density="compact"
+            className="[--settings-row-px:16px] [--settings-row-py:10px]"
+            testId="one-location-background-share-row"
+          />
+        </SettingsGroup>
+      </LocationSettingSection>
+
       <LocationSettingSection title="Safety">
         <SettingsGroup
           embedded
@@ -3403,6 +3555,15 @@ function LocationSettingsFlow({
             density="compact"
             className="[--settings-row-px:16px] [--settings-row-py:10px]"
             testId="one-location-sms-contacts-entry"
+          />
+          <SettingsRow
+            title="Place ratings"
+            description="Places you rated after checking out."
+            onClick={onOpenPlaceRatings}
+            chevron
+            density="compact"
+            className="[--settings-row-px:16px] [--settings-row-py:10px]"
+            testId="one-location-place-ratings-entry"
           />
         </SettingsGroup>
       </LocationSettingSection>
@@ -3466,6 +3627,37 @@ function LocationSettingsFlow({
                 </div>
               </div>
             ) : null}
+          </div>
+
+          <div className="space-y-2">
+            <SectionLabel as="p" compact className="px-1">
+              Duration window
+            </SectionLabel>
+            <div
+              role="group"
+              aria-label="Auto-approve duration"
+              className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+            >
+              {AUTO_APPROVE_DURATION_OPTIONS.map((option) => {
+                const selected = draftDurationHours === option.value;
+                return (
+                  <button
+                    key={option.label}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => setDraftDurationHours(option.value)}
+                    className={cn(
+                      "min-h-10 rounded-[12px] border px-2.5 text-[13px] font-semibold transition-colors",
+                      selected
+                        ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]"
+                        : "border-[color:var(--app-separator)] bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
+                    )}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {draftScope ? (
@@ -5160,11 +5352,13 @@ function ShareFlow({
   step,
   setStep,
   onClose,
+  onSendTemporaryLink,
 }: {
   vm: LocationHubViewModel;
   step: "person" | "details";
   setStep: (s: "person" | "details") => void;
   onClose: () => void;
+  onSendTemporaryLink?: () => void;
 }) {
   // Ticks the "access ends" line so a screen left open for a while does not
   // quote a time that has already slipped past.
@@ -5273,10 +5467,11 @@ function ShareFlow({
     const label = vm.recipientLabel(r);
     return (
       <SettingsRow leadingInteractive
+        trailingInteractive={!ready && !alreadyHasLocationShare && Boolean(onSendTemporaryLink)}
         key={r.userId}
         density="compact"
         textOverflow="truncate"
-        disabled={!ready || alreadyHasLocationShare}
+        disabled={alreadyHasLocationShare || (!ready && !onSendTemporaryLink)}
         onClick={
           ready && !alreadyHasLocationShare
             ? () => vm.toggleShareRecipient(r.userId, "share_flow")
@@ -5346,6 +5541,19 @@ function ShareFlow({
               ) : (
                 <SelectionDot selected={false} />
               )
+            ) : !ready && !alreadyHasLocationShare && onSendTemporaryLink ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={onSendTemporaryLink}
+                data-testid="one-location-share-send-link-fallback"
+                aria-label={`Send a temporary link to ${label}`}
+                className="min-h-11 rounded-full px-3 text-[13px] font-semibold"
+              >
+                <Link2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                Send link
+              </Button>
             ) : null}
           </span>
         }
@@ -5733,7 +5941,13 @@ function ShareFlow({
                   </span>
                 }
                 title={circle.name}
-                description={pending ? "Adding…" : circleSelectionDescription}
+                description={
+                  pending
+                    ? "Adding…"
+                    : circle.memberCount <= 1
+                      ? "Only you · Add members to share"
+                      : circleSelectionDescription
+                }
                 trailing={<SelectionDot selected={selected} />}
               />
             );
@@ -5811,6 +6025,15 @@ function ShareFlow({
           description="Invite someone first."
         />
       )}
+      {vm.shareCircleNotice && !selectedReady.length ? (
+        <p
+          role="status"
+          data-testid="one-location-share-circle-notice"
+          className="rounded-[14px] bg-[color:var(--app-secondary-surface)] px-3.5 py-2.5 text-[13px] leading-snug text-[color:var(--app-secondary-label)]"
+        >
+          {vm.shareCircleNotice}
+        </p>
+      ) : null}
       {/* A plain step change. Advancing must not depend on device permission:
           the confirm step stays reachable when sharing is blocked so the reason
           is visible on a disabled "Start sharing" rather than a button that
@@ -6102,29 +6325,29 @@ function RequestRecipientListRow({
           {!rowSelectable && onEdit ? (
             <ShellActionSurface
               variant="icon"
-              className="h-8 w-8 shrink-0"
+              className="h-11 w-11 shrink-0"
               aria-label={`${editActive ? "Cancel editing" : "Edit"} access for ${name}`}
               aria-pressed={editActive}
               onClick={onEdit}
             >
-              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              <Pencil className="h-4 w-4" aria-hidden="true" />
             </ShellActionSurface>
           ) : null}
           {!rowSelectable && onRemove ? (
             <ShellActionSurface
               variant="icon"
-              className="h-8 w-8 shrink-0 text-destructive"
+              className="h-11 w-11 shrink-0 text-destructive"
               aria-label={removeAriaLabel ?? `Remove ${name}'s access`}
               onClick={onRemove}
               disabled={removeBusy}
             >
               {removeBusy ? (
                 <Loader2
-                  className="h-3.5 w-3.5 animate-spin"
+                  className="h-4 w-4 animate-spin"
                   aria-hidden="true"
                 />
               ) : (
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <X className="h-4 w-4" aria-hidden="true" />
               )}
             </ShellActionSurface>
           ) : null}

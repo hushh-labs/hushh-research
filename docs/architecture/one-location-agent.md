@@ -127,12 +127,12 @@ omitted key field. A transient read failure cannot authorize generating a
 replacement key and invalidating existing shares. Receiving private keys remain
 recoverable only by their owner's vault; no sender or server fabricates peer keys.
 
-The authored SOS action meanings fit the existing model-catalog budget while
+The authored Save My Soul (SMS) action meanings fit the existing model-catalog budget while
 retaining exact audience confirmation, encrypted publication and verified delivery
 before a sent claim. The capability evolution ledger rejects paused command runs
 for the four revised actions pinned to graph `65ab266e1b246630`; those commands
 need fresh preparation under the current graph. This does not revoke an already
-active SOS share or prevent a fresh Stop SOS request.
+active Save My Soul (SMS) share or prevent a fresh Stop Save My Soul request.
 Removing the intermediate draft's manual Refresh action also retires that
 unreleased draft workflow graph `ba18c0e75894966d`; main's existing setup cursor
 compatibility remains intact. This is an exact graph declaration, not a broader
@@ -674,7 +674,9 @@ endpoint and are also deleted with their Circle or either account.
 
 ## Native Contract
 
-v1 is foreground-only.
+Native iOS and Android support foreground one-shot capture as well as opt-in
+encrypted background publishing for active shares, alongside up to 100 members per
+named Circle.
 
 - Named Circle create, code join, targeted member invitation/acceptance,
   preview, management, and share flows stay on the native-required static
@@ -682,20 +684,21 @@ v1 is foreground-only.
 - iOS and Android use the existing Capacitor Share plugin for code-only share
   text. Web uses Web Share with the shared clipboard fallback. This contract
   intentionally does not claim Universal Links or Android App Links.
-- iOS uses `NSLocationWhenInUseUsageDescription` and the `HushhLocation`
-  Capacitor plugin.
-- Android uses fine/coarse location permissions and the `HushhLocation`
-  Capacitor plugin.
-- No iOS background location mode is added.
-- No Android background location permission is added.
-- Nearby Check-In reuses the same one-shot foreground capture on web, iOS, and
-  Android. It adds no native method, geofence, or background permission.
+- iOS uses CoreLocation (`HushhLocation` Capacitor plugin) with foreground
+  one-shot capture and `BackgroundLocationPublisher` for encrypted background
+  updates while a live share is active.
+- Android uses fine/coarse location permissions (`HushhLocation` Capacitor
+  plugin) with foreground capture, fine-vs-coarse fix arbitration, and
+  `BackgroundLocationService` for encrypted background updates while a live
+  share is active.
+- Nearby Check-In reuses the foreground one-shot capture on web, iOS, and
+  Android. It adds no geofence.
 - Android uses only the network provider when the user grants approximate
   access; Nearby Check-In then asks for precise access before publication.
 - iOS one-shot capture enforces the caller's bounded timeout so a missing
   CoreLocation callback cannot strand the confirmation screen.
 
-Denied, unavailable, approximate, and foreground-only states must be visible in
+Denied, unavailable, approximate, paused, and foreground-only states must be visible in
 the web control surface.
 
 ## Migration From KAI Prototype

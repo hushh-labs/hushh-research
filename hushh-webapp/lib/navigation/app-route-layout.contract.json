@@ -758,6 +758,30 @@
           }
         },
         {
+          "href": "/one/location?action=places-visited&view=now",
+          "expected": {
+            "href": "/one/location?view=now",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
+          "href": "/one/location?action=places-visited&view=people",
+          "expected": {
+            "href": "/one/location?view=people",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
+          "href": "/one/location?action=places-visited&view=links",
+          "expected": {
+            "href": "/one/location?view=links",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
           "href": "/one/location?action=needs-review&view=now",
           "expected": {
             "href": "/one/location?view=now",

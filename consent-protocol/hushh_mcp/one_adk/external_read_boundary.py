@@ -14,6 +14,7 @@ from typing import Any
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
+from hushh_mcp.one_adk.pod_connector_tools import workspace_unavailable_message
 from hushh_mcp.pod_connectors.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 
@@ -59,10 +60,7 @@ _DRIVE_CONNECTION_ANSWERS = {
         "and links in this chat have not been verified again. Connect Google Drive in "
         "Connectors and approve access, then ask me again."
     ),
-    "hosted_pod_unavailable": (
-        "Google Drive isn’t connected inside a Hussh-hosted pod. "
-        "Switch to Shared or an owner-cloud pod to connect Google Drive."
-    ),
+    "hosted_pod_unavailable": workspace_unavailable_message("Google Drive"),
 }
 _MAIL_CONNECTION_ANSWERS = {
     "connect_required": (
@@ -84,10 +82,7 @@ _MAIL_CONNECTION_ANSWERS = {
     "connection_required": (
         "Allow Gmail changes in Connectors before I can organize your mailbox, then ask me again."
     ),
-    "hosted_pod_unavailable": (
-        "Gmail isn’t connected inside a Hussh-hosted pod. "
-        "Switch to Shared or an owner-cloud pod to connect Gmail."
-    ),
+    "hosted_pod_unavailable": workspace_unavailable_message("Gmail"),
 }
 _CALENDAR_CONNECTION_ANSWERS = {
     "connect_required": (
@@ -105,10 +100,7 @@ _CALENDAR_CONNECTION_ANSWERS = {
     "calendar_list_permission_required": (
         "Allow One to see your subscribed calendars before I can include them, then ask me again."
     ),
-    "hosted_pod_unavailable": (
-        "Google Calendar isn’t connected inside a Hussh-hosted pod. "
-        "Switch to Shared or an owner-cloud pod to connect Google Calendar."
-    ),
+    "hosted_pod_unavailable": workspace_unavailable_message("Google Calendar"),
 }
 _CALENDAR_READ_TOOLS = frozenset(
     {

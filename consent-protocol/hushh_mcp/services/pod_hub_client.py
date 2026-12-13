@@ -97,6 +97,10 @@ class VerifiedOwnerPod:
 class PodHubUnavailable(RuntimeError):
     """The hub could not be reached or refused the pod. Never fabricate a fallback."""
 
+    def __init__(self, message: str = "", *, reason_code: str = "") -> None:
+        super().__init__(message)
+        self.reason_code = reason_code
+
 
 def hub_base_url() -> Optional[str]:
     """Base URL of the hub this pod reads through, or None when unconfigured."""
@@ -541,11 +545,13 @@ class PodHubClient:
         if status != 200:
             try:
                 err_body = response.json()
-                code = str(((err_body or {}).get("detail") or {}).get("code") or "")
-            except Exception:  # noqa: BLE001
-                code = ""
+            except ValueError:
+                err_body = None
+            detail = err_body.get("detail") if isinstance(err_body, dict) else None
+            code = detail.get("code") if isinstance(detail, dict) else None
             raise PodHubUnavailable(
-                f"hub refused google connector token service={service} status={status} code={code}"
+                f"hub refused google connector token service={service} status={status}",
+                reason_code=code if isinstance(code, str) else "",
             )
         try:
             body = response.json()
@@ -553,4 +559,25 @@ class PodHubClient:
             raise PodHubUnavailable("hub returned non-JSON google connector body") from exc
         if not isinstance(body, dict) or not isinstance(body.get("status"), str):
             raise PodHubUnavailable("hub returned malformed google connector body")
+        if action in {"grant", "access_token"}:
+            state = body["status"]
+            if state not in {"connected", "absent", "needs_reauth"}:
+                raise PodHubUnavailable("hub returned an unknown Google grant state")
+            if state == "connected":
+                scopes = body.get("grantedScopes")
+                if (
+                    body.get("connected") is not True
+                    or not all(
+                        isinstance(body.get(k), str) and body[k].strip()
+                        for k in ("credentialId", "accountSubject")
+                    )
+                    or type(body.get("generation")) is not int
+                    or body["generation"] < 1
+                    or not isinstance(scopes, list)
+                    or not scopes
+                    or not all(isinstance(scope, str) and scope.strip() for scope in scopes)
+                ):
+                    raise PodHubUnavailable("hub returned an invalid Google grant")
+            elif body.get("connected") is True or body.get("accessToken"):
+                raise PodHubUnavailable("hub returned conflicting Google grant state")
         return body

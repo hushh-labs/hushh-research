@@ -841,7 +841,7 @@ Unknown, foreign and non-send proposals are unavailable.
 
 `GET /api/one/feed/attention/capabilities` is authenticated and owner-specific,
 with `Cache-Control: private, no-store`. Preview requires an unambiguous UAT
-runtime identity, all required columns of the four migration488 tables, the
+runtime identity, all required columns of the four migration 489 tables, the
 operator's global `attention_v1.enabled=true`, and the authenticated Firebase UID
 in `feed_attention_activations`. The global switch defaults false and the
 activation list defaults empty. There is no public activation endpoint.

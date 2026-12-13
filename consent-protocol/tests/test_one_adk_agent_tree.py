@@ -4150,6 +4150,31 @@ class TestBackendDirectLocationReadTools:
         assert list_mock.call_args.kwargs == {"user_id": "user_1"}
 
     @pytest.mark.asyncio
+    async def test_list_my_location_circles_filters_by_script_aware_query(self):
+        state = self._authorized_state()
+        circles = [
+            {"id": "c1", "name": "Family", "memberCount": 4, "role": "owner"},
+            {"id": "c2", "name": "परिवार", "memberCount": 3, "role": "owner"},
+            {"id": "c3", "name": "Office", "memberCount": 6, "role": "member"},
+        ]
+        with (
+            self._auth_patch(),
+            patch.object(
+                OneLocationCircleService,
+                "list_circles",
+                autospec=True,
+                return_value=circles,
+            ),
+        ):
+            hindi_result = await list_my_location_circles(_tool_context(state), query="परिवार")
+            latin_result = await list_my_location_circles(_tool_context(state), query="FAMILY")
+        assert hindi_result["status"] == "ok"
+        assert [c["id"] for c in hindi_result["circles"]] == ["c2"]
+        assert hindi_result["totalCount"] == 3
+        assert [c["id"] for c in latin_result["circles"]] == ["c1"]
+        assert latin_result["totalCount"] == 3
+
+    @pytest.mark.asyncio
     async def test_list_my_location_circles_parks_a_circles_list_trace(self):
         state = self._authorized_state()
         with (

@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MIGRATION_NAME = "174_hushh_tech_uat_client_foundation.sql"
 DRIVE_RETIREMENT_MIGRATION_NAME = "360_uat_drive_collection_retirement.sql"
 MATRIX_REFERRAL_READER_MIGRATION_NAME = "483_one_matrix_referral_period_reader.sql"
-FEED_ATTENTION_MIGRATION_NAME = "488_feed_attention.sql"
+FEED_ATTENTION_MIGRATION_NAME = "489_feed_attention.sql"
 FEED_ATTENTION_TABLES = {
     "feed_attention_activations",
     "feed_attention_case_state",
@@ -181,6 +181,13 @@ def test_contract_heads_follow_the_base_and_numeric_uat_merge() -> None:
     assert set(uat["required_tables"]) - set(prod["required_tables"]) == (
         set(EXPECTED_TABLES) | FEED_ATTENTION_TABLES
     )
+
+
+def test_feed_migration_has_unique_directory_version_and_rollback():
+    versions = [_migration_version(path.name) for path in MIGRATION.parent.glob("*.sql")]
+    assert len(versions) == len(set(versions))
+    assert versions.count(489) == 1
+    assert (MIGRATION.parent / "rollback/489_feed_attention.rollback.sql").is_file()
 
 
 def test_release_runner_selects_the_safe_base_or_explicit_uat_overlay(

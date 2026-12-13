@@ -16,8 +16,7 @@ session, seed = account_fixture.session, account_fixture.seed
 OWNER, OTHER = account_fixture.OWNER, account_fixture.OTHER
 
 
-@pytest.fixture
-def attention_db(feed_db, monkeypatch):
+def _prepare_attention_sources(feed_db, monkeypatch):
     """The opt-in contract uses this suite's attested disposable PostgreSQL."""
     for key in ("DEPLOY_ENV", "_DEPLOY_ENV", "APP_ENV"):
         monkeypatch.delenv(key, raising=False)
@@ -34,10 +33,15 @@ def attention_db(feed_db, monkeypatch):
             addressee_user_id TEXT,status TEXT,created_at TIMESTAMPTZ DEFAULT now());
         """)
         )
+
+
+@pytest.fixture
+def attention_db(feed_db, monkeypatch):
+    _prepare_attention_sources(feed_db, monkeypatch)
     from tests.feed_fixture_support import apply_fixture_migrations
 
-    apply_fixture_migrations(feed_db, ["488_feed_attention.sql"])
-    apply_fixture_migrations(feed_db, ["488_feed_attention.sql"])
+    apply_fixture_migrations(feed_db, ["489_feed_attention.sql"])
+    apply_fixture_migrations(feed_db, ["489_feed_attention.sql"])
     with feed_db.begin() as connection:
         assert (
             connection.execute(text("SELECT enabled FROM feed_attention_runtime")).scalar_one()
@@ -52,6 +56,56 @@ def attention_db(feed_db, monkeypatch):
             text("INSERT INTO feed_attention_activations(user_id) VALUES(:owner)"), {"owner": OWNER}
         )
     return feed_db
+
+
+def test_dev_location_488_keeps_legacy_before_uat_feed_489(feed_db, monkeypatch):
+    from db import migrate
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+    from tests.feed_fixture_support import apply_fixture_migrations
+
+    _prepare_attention_sources(feed_db, monkeypatch)
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    location, feed = migrate.release_migration_files("uat")[-2:]
+    assert location == "488_one_location_circle_trip_duration_720h.sql"
+    assert feed == "489_feed_attention.sql"
+    with feed_db.begin() as connection:
+        connection.execute(
+            text(
+                "ALTER TABLE one_location_share_grants ADD COLUMN IF NOT EXISTS source_circle_id UUID"
+            )
+        )
+    seed(feed_db, OWNER, [("result", "kai", "kai_analysis_completed", {})])
+    reader = session(feed_db)
+    baseline = reader.list_feed(OWNER)
+    assert baseline["items"]
+    apply_fixture_migrations(feed_db, [location])
+    attention = FeedAttentionService(reader)
+    assert attention.capabilities(OWNER)["enabled"] is False
+    assert reader.list_feed(OWNER)["items"] == baseline["items"]
+    with feed_db.connect() as connection:
+        assert connection.scalar(text("SELECT to_regclass('feed_attention_runtime')")) is None
+        assert connection.scalar(
+            text("""
+            SELECT pg_get_constraintdef(oid) LIKE '%720%'
+            FROM pg_constraint WHERE conrelid = 'one_location_share_grants'::regclass
+              AND conname = 'one_location_share_grants_duration_contract'
+        """)
+        )
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    apply_fixture_migrations(feed_db, [feed])
+    with feed_db.begin() as connection:
+        assert connection.scalar(text("SELECT enabled FROM feed_attention_runtime")) is False
+        connection.execute(text("UPDATE feed_attention_runtime SET enabled = TRUE"))
+        connection.execute(
+            text("INSERT INTO feed_attention_activations(user_id) VALUES(:id)"), {"id": OWNER}
+        )
+    assert attention.capabilities(OWNER)["enabled"] is True
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    assert attention.capabilities(OWNER)["enabled"] is False
+    assert reader.list_feed(OWNER)["items"] == baseline["items"]
 
 
 def test_opt_in_attention_groups_real_sources_retains_proof_and_preserves_legacy(
@@ -386,7 +440,7 @@ def test_attention_activation_replay_and_account_erasure_preserve_rollout_bounda
     from hushh_mcp.services.feed_attention_service import FeedAttentionService
     from tests.feed_fixture_support import apply_fixture_migrations
 
-    apply_fixture_migrations(attention_db, ["488_feed_attention.sql"])
+    apply_fixture_migrations(attention_db, ["489_feed_attention.sql"])
     attention = FeedAttentionService(session(attention_db))
     assert attention.capabilities(OWNER)["enabled"] is True
     attention.store.set_case(OWNER, "a" * 64, "b" * 64, operation="seen")
@@ -395,7 +449,7 @@ def test_attention_activation_replay_and_account_erasure_preserve_rollout_bounda
         connection.execute(text("UPDATE feed_attention_runtime SET enabled=FALSE"))
     rollback = (
         Path(__file__).resolve().parents[1]
-        / "db/migrations/rollback/488_feed_attention.rollback.sql"
+        / "db/migrations/rollback/489_feed_attention.rollback.sql"
     )
     # Schema down is not the application rollback. It refuses to erase a list
     # even while the global switch is off; source/proof tables are untouched.

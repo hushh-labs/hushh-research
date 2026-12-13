@@ -20,7 +20,6 @@ security and authority guards; never a semantic intent router):
 from __future__ import annotations
 
 import base64
-import fcntl
 import hashlib
 import hmac
 import json
@@ -41,6 +40,11 @@ from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from hushh_mcp.runtime_settings import get_core_security_settings
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows local dev/test fallback
+    fcntl = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -252,6 +256,9 @@ def _shared_ram_store_path(key: bytes) -> Path:
     return Path(tempfile.gettempdir()) / f"hushh-one-ephemeral-otp-{namespace}.ram"
 
 
+_TMPFS_FALLBACK_LOCK = threading.Lock()
+
+
 def _tmpfs_store_put(
     key: bytes, *, storage_key: str, sealed: str, expires_at: float, now: float
 ) -> None:
@@ -260,7 +267,10 @@ def _tmpfs_store_put(
     try:
         fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
         with os.fdopen(fd, "r+") as lock_file:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            if fcntl is not None:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            else:
+                _TMPFS_FALLBACK_LOCK.acquire()
             try:
                 data: dict[str, dict[str, Any]] = {}
                 if path.exists():
@@ -284,7 +294,10 @@ def _tmpfs_store_put(
                     json.dump(data, handle, separators=(",", ":"))
                 os.replace(tmp_path, path)
             finally:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                else:
+                    _TMPFS_FALLBACK_LOCK.release()
     except Exception:  # noqa: BLE001 - process-local RAM store still holds the entry
         logger.debug("one_gmail.ephemeral_otp.shared_ram_write_skipped")
 
@@ -299,7 +312,10 @@ def _tmpfs_store_consume(
     try:
         fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
         with os.fdopen(fd, "r+") as lock_file:
-            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            if fcntl is not None:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            else:
+                _TMPFS_FALLBACK_LOCK.acquire()
             try:
                 if not path.exists():
                     return None
@@ -332,7 +348,10 @@ def _tmpfs_store_consume(
                 _write_tmpfs_data(path, data)
                 return entry
             finally:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                else:
+                    _TMPFS_FALLBACK_LOCK.release()
     except Exception:  # noqa: BLE001
         return None
 

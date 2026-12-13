@@ -22,7 +22,7 @@ export function LocationMemoryView({ presentation, loading, error, onRetry, onOp
   const normalizedQuery = query.trim().toLocaleLowerCase();
   const sections = presentation.sections.filter((section) => !normalizedQuery || `${section.title} ${section.fields.map((field) => `${field.label} ${field.value}`).join(" ")}`.toLocaleLowerCase().includes(normalizedQuery));
   return (
-    <div className="space-y-5" data-pkm-location-view="true" data-pkm-detail-panel="true">
+    <div className="space-y-5 pb-28" data-pkm-location-view="true" data-pkm-detail-panel="true">
       <div className="relative">
         <Input type="search" aria-label="Search Location memory" placeholder="Search Location memory" value={query} onChange={(event) => setQuery(event.target.value)} className="h-11 pr-11" autoComplete="off" />
         <SearchClearButton visible={query.length > 0} label="Clear Location memory search" onClear={() => setQuery("")} />

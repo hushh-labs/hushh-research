@@ -28,6 +28,35 @@ describe("normalizeSpokenName", () => {
 
   it("keeps combining marks so non-Latin scripts remain self-matching", () => {
     expect(normalizeSpokenName("परिवार")).toBe("परिवार");
+    expect(normalizeSpokenName("राहुल")).toBe("राहुल");
+    expect(normalizeSpokenName("राहुल")).not.toBe(normalizeSpokenName("राहल"));
+  });
+});
+
+describe("Hindi conjunction splitting and Devanagari resolution", () => {
+  it("splits on Hindi 'और' and Romanized 'aur' without splitting names like Gaurav", () => {
+    expect(splitSpokenNames("राहुल और प्रिया")).toEqual(["राहुल", "प्रिया"]);
+    expect(splitSpokenNames("Rahul aur Priya")).toEqual(["Rahul", "Priya"]);
+    expect(splitSpokenNames("Gaurav Sharma")).toEqual(["Gaurav Sharma"]);
+  });
+
+  it("resolves Devanagari multi-person utterances while keeping partial overlaps ambiguous", () => {
+    const hindiPeople = [
+      { id: "1", name: "राहुल शर्मा" },
+      { id: "2", name: "प्रिया वर्मा" },
+    ];
+    const hindiRes = resolveSpokenNames(hindiPeople, "राहुल और प्रिया", (p) => p.name);
+    expect(hindiRes.resolved.map((p) => p.id)).toEqual(["1", "2"]);
+    expect(hindiRes.unresolved).toEqual([]);
+
+    const overlapSet = [
+      { id: "1", name: "Sam Lee" },
+      { id: "2", name: "Samantha Ray" },
+    ];
+    const overlapRes = resolveSpokenNames(overlapSet, "Sam", (p) => p.name);
+    expect(overlapRes.resolved).toEqual([]);
+    expect(overlapRes.unresolved).toHaveLength(1);
+    expect(overlapRes.unresolved[0]?.kind).toBe("ambiguous");
   });
 });
 

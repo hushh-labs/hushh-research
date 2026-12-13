@@ -585,6 +585,14 @@ describe("what matters most", () => {
   describe("Recent updates wear the same one badge as an attention card", () => {
     const important = { level: "important", why: "The meeting time changed." } as const;
 
+    it("hides even urgent and starred badges on a view-only notice", () => {
+      const notice = update({ id: "notice", kind: "received", priority: { level: "urgent", why: "Payment declined." }, signals: { starred: true }, action: { kind: "none", sourceId: null, draft: null } });
+      render(<MailBriefSections {...props({ brief: part(briefOf([], [notice])) })} />);
+      expect(screen.getByTestId("update-row")).toBeVisible();
+      expect(screen.queryByTestId("update-badge")).toBeNull();
+      expect(screen.queryByRole("button", { name: /draft/i })).toBeNull();
+    });
+
     it("shows one pill on an important update and none on a routine one", () => {
       const marked = update({ id: "upd_i", priority: important });
       const routine = update({ id: "upd_r", title: "Order shipped" });
