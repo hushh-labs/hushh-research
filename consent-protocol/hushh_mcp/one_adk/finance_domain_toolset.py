@@ -807,7 +807,22 @@ class FinanceDomainToolset(BaseToolset):
                 surface = getter(_STATE_EXECUTION_SURFACE)
                 if surface is not None and surface not in {"typed_chat", "voice"}:
                     return []
-        return list(self._tools)
+        resolved = list(self._tools)
+        from hushh_mcp.runtime_settings import one_finance_cross_agent_flywheel_enabled
+
+        owner_id = ""
+        if readonly_context is not None:
+            state = getattr(readonly_context, "state", None)
+            getter = getattr(state, "get", None)
+            if callable(getter):
+                owner_id = str(getter(_STATE_USER_ID) or "").strip()
+        if not owner_id:
+            owner_id = (os.getenv("HUSSH_ID") or "").strip()
+        if one_finance_cross_agent_flywheel_enabled(owner_id):
+            from hushh_mcp.one_adk.finance_flywheel import get_weekly_money_flywheel
+
+            resolved.append(FunctionTool(get_weekly_money_flywheel))
+        return resolved
 
 
 __all__ = [
