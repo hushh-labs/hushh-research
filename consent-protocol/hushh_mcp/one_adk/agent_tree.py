@@ -315,7 +315,6 @@ def _load_product_agent_manifest(agent_id: str) -> AgentManifestV2:
 
 _ONE_MANIFEST = _load_product_agent_manifest("agent_one")
 _KAI_MANIFEST = _load_product_agent_manifest("agent_kai")
-_WALLET_MANIFEST = _load_product_agent_manifest("agent_wallet")
 
 # Session-state keys the relay seeds before the first turn. Tools read them
 # via tool_context.state; the model neither sees nor supplies them.
@@ -2312,21 +2311,11 @@ async def list_intro_navigation_actions() -> dict[str, Any]:
     return {"status": "ok", "results": results[:32]}
 
 
-# Empty-tool hollow AgentTool stubs retained through Wave 1 so browser
-# SERVER_TOOL_PRESENTATION and history_projection._ACTIVITY_TOOLS stay aligned.
-# Wave 2 retires these together with hushh-webapp/lib/services/agent-chat-client.ts.
+# Empty-tool hollow AgentTool stubs (_build_ria_agent, _build_wallet_agent)
+# have been retired in #10829 PR-2B; Finance advisor workflows execute through
+# FinanceDomainToolset / AdvisorToolset and Wallet executes via client-side
+# Action Gateway directives (wallet.list, wallet.add, wallet.reveal).
 WAVE2_RETIREABLE_HOLLOW_STUB_TOOLS: frozenset[str] = frozenset()
-
-
-def _build_ria_agent(*, model: Any | None = None) -> LlmAgent:
-    """RIA subagent of Finance: empty-tool advisor stub queued for Wave 2 retirement."""
-    manifest = next(child for child in _KAI_MANIFEST.subagents if child.id == "agent_ria")
-    return managed_text_agent(
-        name="ria",
-        model=model or build_managed_regional_gemini_adk_model(_SPECIALIST_MODEL),
-        description=manifest.description,
-        instruction=manifest.system_instruction,
-    )
 
 
 def _resolve_text_model(model: Any | None, *, vertex_project: str | None = None) -> Any:
@@ -2544,25 +2533,6 @@ def _build_finance_agent(*, model: Any | None = None) -> LlmAgent:
             get_ticker_news,
             get_cached_stock_verdict,
         ],
-    )
-
-
-def _build_wallet_agent(*, model: Any | None = None) -> LlmAgent:
-    """Cards head: empty-tool stub queued for Wave 2 retirement alongside SERVER_TOOL_PRESENTATION.
-
-    Unlike Finance, no PKM context is ever injected - the manifest's
-    context_allowlist is empty by design. Every real operation (list, add,
-    reveal) executes client-side through the Action Gateway, where the browser
-    decrypts under the vault key; card secrets never reach this agent, the
-    model, or the server in plaintext.
-    """
-    specialist_model = model or build_managed_regional_gemini_adk_model(_SPECIALIST_MODEL)
-    return managed_text_agent(
-        name="wallet",
-        model=specialist_model,
-        description=_WALLET_MANIFEST.description,
-        instruction=str(_WALLET_MANIFEST.system_instruction),
-        tools=[],
     )
 
 
@@ -2834,6 +2804,7 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.advisor_tools import AdvisorToolset
     from hushh_mcp.one_adk.core_files_tools import CoreFilesToolset
     from hushh_mcp.one_adk.earnings_tools import EarningsToolset
+    from hushh_mcp.one_adk.finance_domain_toolset import FinanceDomainToolset
     from hushh_mcp.one_adk.messages_circle_tools import MessagesAndCircleToolset
     from hushh_mcp.one_adk.preferences_tools import PreferencesToolset
     from hushh_mcp.one_adk.skill_toolset import (
@@ -2846,6 +2817,7 @@ def _one_roster_tools(
             CoreFilesToolset(),
             PreferencesToolset(),
             MessagesAndCircleToolset(),
+            FinanceDomainToolset(),
             AdvisorToolset(),
             EarningsToolset(),
             OneSkillToolset(),

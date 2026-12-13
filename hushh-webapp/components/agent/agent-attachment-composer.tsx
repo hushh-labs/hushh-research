@@ -1215,8 +1215,10 @@ function isStatementImportCandidate(item: PendingChatAttachment): boolean {
   return (
     name.endsWith(".pdf") ||
     name.endsWith(".csv") ||
+    name.endsWith(".xlsx") ||
     mime === "application/pdf" ||
-    mime === "text/csv"
+    mime === "text/csv" ||
+    mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
   );
 }
 

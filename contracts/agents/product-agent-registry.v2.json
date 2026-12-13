@@ -6872,7 +6872,7 @@
       },
       "runtime": {
         "adk_mode": "task",
-        "factory": "hushh_mcp.one_adk.agent_tree._build_wallet_agent",
+        "factory": null,
         "kind": "adk",
         "transport": [
           "in_process",

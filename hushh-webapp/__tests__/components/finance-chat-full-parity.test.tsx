@@ -542,4 +542,46 @@ describe("Full in-chat Finance parity", () => {
     expect(onRemove).not.toHaveBeenCalled();
     expect(screen.getByText("fidelity_statement.pdf")).toBeVisible();
   });
+
+  it("accepts XLSX brokerage statements in upload validation, label display, and 1-tap composer import", async () => {
+    const { statementFileError } = await import("@/lib/kai/import/statement-upload");
+    const { portfolioImportLabel } = await import("@/components/kai/views/portfolio-display-facts");
+
+    const xlsxFile = new File(["xlsx-bytes"], "brokerage_holdings.xlsx", {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const txtFile = new File(["plain"], "notes.txt", { type: "text/plain" });
+    expect(statementFileError(xlsxFile)).toBeNull();
+    expect(statementFileError(txtFile)).toMatch(/PDF, CSV, or XLSX/i);
+    expect(
+      portfolioImportLabel(
+        "statement",
+        [{ id: "s1", label: "Brokerage", fileName: "brokerage_holdings.xlsx" } as never],
+        "s1",
+      ),
+    ).toBe("XLSX");
+
+    const attachments: PendingChatAttachment[] = [
+      {
+        localId: "att-xlsx",
+        fileId: "file-xlsx",
+        name: "brokerage_holdings.xlsx",
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        byteSize: 4096,
+        lane: "workspace",
+        source: "files",
+        status: "ready",
+        progress: 100,
+        file: xlsxFile,
+      },
+    ];
+    render(
+      <AgentAttachmentDraftTray
+        attachments={attachments}
+        onRemove={vi.fn()}
+        onImportPortfolioFile={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByTestId("agent-draft-attachment-import-portfolio")).toHaveLength(1);
+  });
 });

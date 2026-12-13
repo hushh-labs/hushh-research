@@ -38,8 +38,7 @@ import { EditHoldingModal } from "@/components/kai/modals/edit-holding-modal";
 import { useKaiSession } from "@/lib/stores/kai-session-store";
 import { ROUTES } from "@/lib/navigation/routes";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
 // =============================================================================
 // TYPES
 // =============================================================================
@@ -128,7 +127,6 @@ const SpinningLoader = (props: any) => (
 // =============================================================================
 
 export function ManagePortfolioView() {
-  useMarketCurrency();
   const router = useRouter();
   const { userId } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();

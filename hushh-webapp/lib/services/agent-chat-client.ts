@@ -881,6 +881,56 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking stock thesis and valuation.",
     activity: "Checking stock verdict",
   },
+  get_stock_verdict: {
+    label: "Stock verdict",
+    message: "Checking stock quality tier and live quote.",
+    activity: "Checking stock verdict",
+  },
+  read_portfolio_snapshot: {
+    label: "Portfolio snapshot",
+    message: "Reading your encrypted portfolio mirror.",
+    activity: "Reading portfolio snapshot",
+  },
+  read_plaid_financial_posture: {
+    label: "Linked accounts",
+    message: "Reading your linked banking and investment balances.",
+    activity: "Reading linked balances",
+  },
+  run_portfolio_optimizer: {
+    label: "Portfolio optimizer",
+    message: "Evaluating portfolio diversification and optimization actions.",
+    activity: "Optimizing portfolio",
+  },
+  run_stock_debate: {
+    label: "Stock committee",
+    message: "Running the multi-specialist stock committee review.",
+    activity: "Running stock committee",
+  },
+  read_advisor_brochure_fees: {
+    label: "Advisor fees",
+    message: "Reading Form ADV Part 2A brochure fee schedules.",
+    activity: "Reading advisor fees",
+  },
+  import_portfolio_artifact: {
+    label: "Statement import",
+    message: "Preparing your brokerage statement import for confirmation.",
+    activity: "Importing brokerage statement",
+  },
+  propose_wallet_card_action: {
+    label: "Wallet card",
+    message: "Preparing a secure on-device wallet card action.",
+    activity: "Preparing wallet action",
+  },
+  get_earnings_summary: {
+    label: "Earnings",
+    message: "Checking your consent marketplace earnings summary.",
+    activity: "Checking earnings summary",
+  },
+  get_weekly_money_flywheel: {
+    label: "Weekly money brief",
+    message: "Preparing your cross-agent weekly money brief.",
+    activity: "Preparing weekly money brief",
+  },
   ask_memory_agent: {
     label: "Your memory",
     message: "Checking what One remembers.",

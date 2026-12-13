@@ -1,4 +1,4 @@
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 import { formatImportNumber } from "./extraction-progress";
 
 export function statementCurrencyCode(value: unknown): string | undefined {
@@ -6,9 +6,9 @@ export function statementCurrencyCode(value: unknown): string | undefined {
   return code && /^[A-Z]{3}$/.test(code) ? code : undefined;
 }
 
-/** Preserve unlabelled source amounts and apply the market preference only to known units. */
+/** Preserve unlabelled source amounts and format known currencies in their recorded unit. */
 export function formatReviewMoney(value?: number | null, currency?: string | null): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
   const code = statementCurrencyCode(currency);
-  return code ? formatCurrency(value, code) : formatImportNumber(value) ?? "—";
+  return code ? formatSavedPortfolioMoney(value, code) : formatImportNumber(value) ?? "—";
 }
