@@ -354,8 +354,8 @@ function UpdateRow({
   onRemove?: (item: UpdateItem) => Promise<void>;
 }) {
   const Icon = UPDATE_ICON[item.kind];
-  // The same single badge an attention card wears (Urgent, Important, Starred, Marked important, a reaction).
-  const badge = cardBadge(item.priority, item.signals);
+  // Informational notices have no reply action, even if Gmail marked them important.
+  const badge = item.action.kind === "thank" ? cardBadge(item.priority, item.signals) : null;
   const thank = item.action.kind === "thank" ? item.action : null;
   // The message the update is about, shown as the owner's own mail. The line above already says why.
   const source = item.evidence[0];
