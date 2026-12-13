@@ -382,9 +382,8 @@ Neither is reachable from a control the owner can see.
 
 What a phone could read today without new plumbing is exactly the heartbeat
 record: model, sessions, busy, version, machine specs and power, and the seal
-state. Puppy inference now has a pod-local relay contract and a focused-tested
-direct client in the local Hermes checkout. The serving dev backend still lacks
-its binding route, so direct inference is not a live end-to-end integration.
+state. Dev supports the signed sandbox binding and direct inference through
+the private pod. A successful device heartbeat alone does not verify that path.
 Other device state (gate, doctor, ledger, job audit, and
 `hussh_one.*` toggles) still needs heartbeat fields or a separate device control
 channel.

@@ -7,6 +7,7 @@ dispatches nothing, and a stalled or abandoned request tells the device to stop.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 
 import pytest
 
@@ -54,6 +55,33 @@ def _request(request_id="r1", device=KEY[1]) -> dict:
 
 async def _collect(broker: pb.PuppyBroker, frame: dict, **kw) -> list[dict]:
     return [f async for f in broker.dispatch(KEY, frame, **kw)]
+
+
+async def test_context_window_is_validated_and_expires_with_the_link():
+    broker = pb.PuppyBroker()
+    link = await _link(broker, _Socket())
+    version = hashlib.sha256(b'{"defaultModel":"m","models":["m"]}').hexdigest()
+    frame = {
+        "type": "model.catalog",
+        "status": "available",
+        "models": [{"id": "m"}],
+        "defaultModel": "m",
+        "catalogVersion": version,
+        "observedAt": 1000,
+    }
+    for invalid in ([], {"m": True}, {"m": 0}, {"m": 1048577}, {"other": 1024}):
+        with pytest.raises(ValueError, match="context window"):
+            await broker.deliver(KEY, {**frame, "loadedContextTokens": invalid})
+    assert await broker.context_tokens(KEY, "local", "") is None
+    reported = {**frame, "loadedContextTokens": {"m": 65536}}
+    await broker.deliver(KEY, reported)
+    assert await broker.context_tokens(KEY, "local", "") == 65536
+    await broker.deliver(KEY, frame)
+    assert await broker.context_tokens(KEY, "m", version) is None
+    await broker.deliver(KEY, reported)
+    await _link(broker, _Socket())
+    await broker.deliver(KEY, reported, expected_link=link)
+    assert await broker.context_tokens(KEY, "m", version) is None
 
 
 async def test_a_new_socket_replaces_the_old_one_which_is_closed_and_never_written_to():

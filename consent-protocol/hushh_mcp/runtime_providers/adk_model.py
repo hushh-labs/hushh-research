@@ -78,6 +78,7 @@ class ProviderAdkModel(BaseLlm):
     credential: str = Field(repr=False, exclude=True)
     device_id: str | None = None
     puppy_catalog_version: str | None = None
+    loaded_context_tokens: int | None = Field(default=None, gt=0, le=1_048_576, strict=True)
     # Managed pod runtimes use workload ADC; BYOK and Puppy relay runtimes
     # continue through the explicit credential transport.
     runtime_mode: str | None = None

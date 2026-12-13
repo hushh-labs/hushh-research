@@ -1381,7 +1381,14 @@ async def test_selected_puppy_model_requires_the_live_catalog_before_model_work(
         yield _Event("token", "ready")
 
     monkeypatch.setattr(pod_turn, "_puppy_link_available", _linked)
+
+    async def _window(key, model, version):
+        assert key == ("ha1_turn_owner", "tdv_mac_model")
+        assert model == "qwen3-8b-mlx" and version == "b" * 64
+        return 128217
+
     monkeypatch.setattr(BROKER, "require_model", _catalog)
+    monkeypatch.setattr(BROKER, "context_tokens", _window)
     with pytest.raises(HTTPException) as refused:
         await pod_turn.run_pod_turn(payload=payload, stream_fn=_run, **kwargs)
     assert refused.value.detail["code"] == "PUPPY_CATALOG_STALE"
@@ -1394,6 +1401,7 @@ async def test_selected_puppy_model_requires_the_live_catalog_before_model_work(
     )
     assert result["model"] == "qwen3-8b-mlx"
     assert seen["puppy_catalog_version"] == "b" * 64
+    assert seen["puppy_context_tokens"] == 128217
 
 
 async def test_hub_path_tests_are_unchanged_by_the_local_door(enabled, monkeypatch):
