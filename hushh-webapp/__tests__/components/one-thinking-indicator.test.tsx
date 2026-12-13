@@ -13,6 +13,8 @@ describe("OneThinkingIndicator in the transcript", () => {
 
     const { rerender, container } = render(<OneThinkingIndicator phase="waking" />);
     const indicator = screen.getByTestId("one-thinking-indicator");
+    expect(screen.getByRole("status", { name: "Starting up…" })).toBe(indicator);
+    expect(indicator).toHaveAttribute("aria-live", "polite");
     expect(indicator).toHaveAttribute("data-turn-phase", "waking");
     expect(container.querySelectorAll(".one-typing-rhythm-dot")).toHaveLength(3);
     // The words are announced, never drawn: the top of the chat names the job.
@@ -20,10 +22,14 @@ describe("OneThinkingIndicator in the transcript", () => {
     expect(announced).toHaveClass("sr-only");
     expect(screen.queryByText(/Distilling context|Consulting your wiki/i)).toBeNull();
 
+    rerender(<OneThinkingIndicator phase="unlocking" />);
+    expect(screen.getByRole("status", { name: "Unlocking memory…" })).toBe(indicator);
+
     rerender(<OneThinkingIndicator phase="thinking" />);
     expect(screen.getByText("Thinking…")).toHaveClass("sr-only");
 
-    rerender(<OneThinkingIndicator phase="working" label="Checking calendar availability…" hideLabel={false} />);
+    rerender(<OneThinkingIndicator phase="working" label="Checking calendar availability…" />);
+    expect(screen.getByRole("status", { name: "Checking calendar availability…" })).toBe(indicator);
     expect(screen.getByText("Checking calendar availability…")).toHaveClass("sr-only");
     expect(container.querySelectorAll(".one-typing-rhythm-dot")).toHaveLength(3);
   });

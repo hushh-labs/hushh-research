@@ -614,6 +614,7 @@ import { LiveTurnQueue } from "@/lib/agent/agent-chat-live-turn-queue";
 import { attachMessageReaction } from "@/lib/agent/agent-message-reaction";
 import { AgentQueuedStack } from "@/components/agent/agent-queued-stack";
 import { useAgentChatSlowNotice } from "@/components/agent/agent-chat-slow-notice";
+import { ONE_TURN_PHASE_LABELS, type OneTurnPendingPhase } from "@/components/agent/one-thinking-indicator";
 import {
   combineAttachmentAndComposerText,
   composeTurnSourceText,
@@ -2968,6 +2969,10 @@ export function AgentChatWorkspace({
       chatWake.livePresence === "waking");
   const rotatingWakeStatus = useRotatingWakeMessage(isAgentWaking);
 
+  const isWritingResponse = isStreaming && hasResponseOutput;
+  const isTurnReconnecting = isStreaming && slowNoticeState === "connecting";
+  const headerToolCalls = isWritingResponse || isTurnReconnecting ? [] : activeToolCalls;
+  const headerTool = headerToolCalls.at(-1);
   const statusText = useMemo(() => {
     // Every line below narrates One's turn, so in Puppy One a bare "Thinking"
     // or "Streaming" would report on an agent the reader is not looking at:
@@ -3013,19 +3018,17 @@ export function AgentChatWorkspace({
     if (voiceState === "speaking") return "Speaking";
     if (voiceState === "error") return "Voice error";
     if (isVoiceConnecting) return "Voice connecting";
+    if (isTurnReconnecting) return ONE_TURN_PHASE_LABELS.reconnecting;
+    if (isWritingResponse) return "Writing…";
     if (isToolWorking) return "Working";
     if (directiveConnectWaiting) return "Waiting";
     if (isVisiblePkmMemoryWorking) return "Saving to Memory";
     if (queuedPrompts.length > 0 && isQueueWarmingWait)
       return `${rotatingWakeStatus} · ${queuedPrompts.length} queued`;
     if (queuedPrompts.length > 0) return `${queuedPrompts.length} queued`;
-    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking")
+    if (isQueueWarmingWait || isTurnWaking || slowNoticeState === "waking" || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking")
       return rotatingWakeStatus;
-    // The label and the artwork describe the same moment: once the answer is
-    // being written, "Thinking" would contradict the typing pose beside it.
-    if (isStreaming && hasResponseOutput) return "Writing";
-    if (isChatLoading) return "Thinking";
-    if (isStreaming) return "Streaming";
+    if (isChatLoading || isStreaming) return ONE_TURN_PHASE_LABELS.thinking;
     if (chatWake.livePresence === "gone") return "Not responding";
     if (milestoneMoment || replyJustFinished) return "Done";
     if (appOpening) return "Connecting";
@@ -3041,10 +3044,11 @@ export function AgentChatWorkspace({
     chatWake.isWaking,
     chatWake.isWarmingUp,
     chatWake.livePresence,
-    hasResponseOutput,
     isChatLoading,
     isQueueWarmingWait,
+    isTurnReconnecting,
     isTurnWaking,
+    isWritingResponse,
     isVisiblePkmMemoryWorking,
     emailDraftOpen,
     isPuppySurface,
@@ -3054,12 +3058,26 @@ export function AgentChatWorkspace({
     isVaultUnlocked,
     queuedPrompts.length,
     rotatingWakeStatus,
+    slowNoticeState,
     tokenIsFresh,
     applicationOwnerId,
     vaultOwnerToken,
     voiceState,
     voiceActive,
   ]);
+
+  const pendingReplyPhase: OneTurnPendingPhase = isTurnReconnecting
+    ? "reconnecting"
+    : isTurnWaking || chatWake.isWaking || slowNoticeState === "waking"
+      ? "waking"
+      : headerTool || isToolWorking || isVisiblePkmMemoryWorking
+        ? "working"
+        : "thinking";
+  const pendingToolLabel = headerTool ? chatHeaderSubtitle({
+    isPuppySurface,
+    activeToolCalls: headerToolCalls,
+    statusText: null,
+  }) : null;
 
   const headerPresenceDot = useMemo(() => {
     if (isPuppySurface || authLoading || !applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken || !tokenIsFresh) {
@@ -14427,10 +14445,10 @@ export function AgentChatWorkspace({
                 </div>
                 <ChatAgentSubtitle text={chatHeaderSubtitle({
                   isPuppySurface,
-                  activeToolCalls,
+                  activeToolCalls: headerToolCalls,
                   statusText,
-                })} working={activeToolCalls.length > 0 || isVisiblePkmMemoryWorking || (isChatLoading && !isTurnWaking && !chatWake.isWaking)} brand={activeToolCalls.at(-1)?.brand}
-                  icon={activeToolCalls.at(-1)?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
+                })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
+                  icon={headerTool?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
                   presenceDot={headerPresenceDot} />
               </div>
             </div>
@@ -15047,15 +15065,8 @@ export function AgentChatWorkspace({
                       }
                       animateEntrance={!initialMessageIds.has(message.id)}
                       showAgentTrace={showAgentTrace}
-                      pendingPhase={
-                        message.status === "streaming" && message.id === latestVisibleMessage?.id
-                          ? isTurnWaking || chatWake.isWaking || slowNoticeState === "waking"
-                            ? "waking"
-                            : slowNoticeState === "connecting"
-                              ? "reconnecting"
-                              : "thinking"
-                          : "thinking"
-                      }
+                      pendingPhase={message.id === latestVisibleMessage?.id ? pendingReplyPhase : undefined}
+                      pendingLabel={message.id === latestVisibleMessage?.id ? pendingToolLabel : undefined}
                       conversationId={conversationId}
                       vaultKey={vaultKey}
                       vaultOwnerToken={vaultOwnerToken}

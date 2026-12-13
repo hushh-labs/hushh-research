@@ -76,7 +76,9 @@ const WIDTHS = [320, 360, 390, 430, 768, 1024, 1280] as const;
 
 /** A person with a choice of cloud models, so One's picker exists at all. */
 const MODEL_PREFERENCE = {
+  effective_provider: "gemini",
   effective_model: "gemini-3.5-flash",
+  display_label: "Gemini · 3.5 Flash",
   choices: [
     { model_id: "gemini-3.5-flash", label: "Gemini 3.5 Flash" },
     { model_id: "gemini-3.5-pro", label: "Gemini 3.5 Pro" },
@@ -160,8 +162,12 @@ function decide(mode: Mode, variant: Variant, width = 1024) {
       evaluateShippedExpression(SRC.header.subtitleExpression, scope),
     ),
     showPicker,
-    oneHidden: String(
-      evaluateShippedExpression(SRC.visibility.oneHiddenExpression, scope) ||
+    oneComposerHidden: String(
+      evaluateShippedExpression(SRC.visibility.oneComposerHiddenExpression, scope) ||
+        "",
+    ),
+    oneTranscriptHidden: String(
+      evaluateShippedExpression(SRC.visibility.oneTranscriptHiddenExpression, scope) ||
         "",
     ),
     puppyHidden: String(
@@ -187,8 +193,8 @@ function cloudChipLabel(): string {
 
 function cloudChipTitle(): string {
   return SRC.cloudPicker.titleTemplate.replace(
-    "${modelPreference.effective_model}",
-    MODEL_PREFERENCE.effective_model,
+    "${formatOwnerModelDisplayLabel(modelPreference.effective_provider, modelPreference.effective_model)}",
+    MODEL_PREFERENCE.display_label,
   );
 }
 
@@ -215,7 +221,7 @@ function renderScreen(mode: Mode, variant: Variant, width: number): string {
     : "";
 
   const toggleGroup = `<div role="radiogroup" data-testid="agent-toggle" aria-label="${escapeHtml(SRC.toggle.ariaLabel)}"
-             class="${SRC.toggle.containerClass} w-auto shrink-0" style="min-width:${SRC.toggle.minimumWidth}px">${segments}</div>`;
+             class="${SRC.toggle.containerClass}">${segments}</div>`;
   const framedToggle = `<div class="${SRC.toggle.frameClass}">${toggleGroup}</div>`;
   const toggle = variant.centeredHeader
     ? `<div class="${SRC.header.centered.surfaceClass}"><div>${framedToggle}</div></div>`
@@ -287,7 +293,7 @@ function renderScreen(mode: Mode, variant: Variant, width: number): string {
    * turn in flight survives a glance at Puppy. The spec asserts both halves.
    */
   const oneTranscript = variant.welcomeName !== undefined ? `
-    <div class="${SRC.welcome.viewportClass} ${plan.oneHidden}">
+    <div class="${SRC.welcome.viewportClass} ${plan.oneTranscriptHidden}">
       <div data-testid="one-transcript" class="${SRC.welcome.scrollClass}">
         <div class="${SRC.welcome.transcriptColumnClass}">
           <section data-testid="welcome" class="${SRC.welcome.sectionClass}">
@@ -300,14 +306,14 @@ function renderScreen(mode: Mode, variant: Variant, width: number): string {
       </div>
     </div>` : `
     <div data-testid="one-transcript"
-         class="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-6 sm:px-6 ${plan.oneHidden}">
+         class="min-h-0 flex-1 overflow-y-auto px-4 pt-5 pb-6 sm:px-6 ${plan.oneTranscriptHidden}">
       <div class="mx-auto flex min-h-full w-full max-w-4xl flex-col gap-6">
         <p>Here is what I found in your calendar.</p>
       </div>
     </div>`;
 
   const oneComposer = `
-    <form data-testid="one-composer" class="shrink-0 px-3 pt-3 pb-3 sm:px-5 ${plan.oneHidden}">
+    <form data-testid="one-composer" class="shrink-0 px-3 pt-3 pb-3 sm:px-5 ${plan.oneComposerHidden}">
       <div class="mx-auto w-full max-w-4xl">
         <textarea rows="1" data-testid="${SRC.oneComposer.testId}"
           aria-label="${escapeHtml(SRC.oneComposer.ariaLabel)}"
@@ -673,8 +679,8 @@ test.describe("Agent Chat: which agent is answering", () => {
       const profilePhoto = await box(page, "profile-photo");
       expect(profileTarget.width).toBeGreaterThanOrEqual(44);
       expect(profileTarget.height).toBeGreaterThanOrEqual(44);
-      expect(profilePhoto.width).toBe(32);
-      expect(profilePhoto.height).toBe(32);
+      expect(profilePhoto.width).toBe(36);
+      expect(profilePhoto.height).toBe(36);
 
       const before = {
         toggle: await box(page, "agent-toggle"),
