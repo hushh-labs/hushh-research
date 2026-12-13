@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import NextImage from "next/image";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import {
@@ -50,10 +50,10 @@ export function resolveOnePresenceState({
   return connecting ? "connecting" : "connected";
 }
 
-// Reduced motion shows the first frame of the pose's own clip as a still, so
-// there is one artwork everywhere and never an older picture of the mascot.
-// `connecting` and `waiting` share the resting pose, and `milestone` the
-// answering one, because their first frames are not a pose worth holding.
+// Reduced motion and poster fallbacks use the first frame of the pose's own clip
+// as a still, so there is one artwork everywhere and never an older picture of
+// the mascot. `connecting` and `waiting` share the resting pose, and `milestone`
+// the answering one, because their first frames are not a pose worth holding.
 const stillPose = (state: OnePresenceState): OnePresenceState =>
   state === "connecting" || state === "waiting" ? "connected" : state === "milestone" ? "answering" : state;
 
@@ -62,25 +62,50 @@ const stillPose = (state: OnePresenceState): OnePresenceState =>
 const { fadeMs, connectingFadeInMs, posterWaitMs, minDwellMs, easing } = ONE_PRESENCE_MOTION;
 // Every video is mounted at once, but its file is requested one at a time in
 // idle time after the visible pose has loaded, so opening the app never waits
-// on six downloads.
+// on seven downloads.
 const warmOrder: readonly OnePresenceState[] = [
   "thinking", "working", "answering", "waiting", "connecting", "connected", "milestone",
 ];
 
-// The clips are rendered on white, and H.264 has no alpha channel. This filter
-// turns that white into transparency on the finished frame, so the mascot floats
-// on any surface and in either theme with no tile behind it. Only the flat
-// background is removed: alpha falls from opaque to clear as the darkest channel
-// of a pixel rises from 0.965 to 0.992 (the background decodes to 0.996), so the
-// glossy highlights on the body, which stay below that, are kept exactly as
-// rendered and the colour is never touched. The few pixels brighter than that
-// on the silhouette's own rim are indistinguishable from background by colour
-// and clear with it. It runs once per frame on a surface a few dozen pixels wide.
-const WHITE_KEY_ID = "one-presence-white-key";
-function WhiteKeyFilter() {
+// The clips are rendered on white, and H.264 has no alpha channel. Keying maps
+// the flat white background (darkest channel 0.965 -> 0.992, background 0.996)
+// directly to alpha 0 while keeping glossy highlights and body colour untouched.
+const WHITE_KEY_PREFIX = "one-presence-white-key";
+const WHITE_KEY_ALPHA_LUT = (() => {
+  const lut = new Uint8Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    const alpha = Math.max(0, Math.min(1, 36.74 - 37.04 * (i / 255)));
+    lut[i] = Math.round(alpha * 255);
+  }
+  return lut;
+})();
+
+/**
+ * Keys near-white pixels to transparent alpha in-place on an RGBA buffer.
+ * Returns the count of visible non-background pixels so blank/evicted video
+ * frames can be rejected before overwriting the visible canvas.
+ */
+export function keyWhitePixelsToAlpha(data: Uint8ClampedArray): number {
+  let visiblePixels = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3]!;
+    if (a === 0) continue;
+    const r = data[i]!;
+    const g = data[i + 1]!;
+    const b = data[i + 2]!;
+    const darkest = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const keyed = WHITE_KEY_ALPHA_LUT[darkest]!;
+    const nextAlpha = a === 255 ? keyed : (a * keyed + 127) >> 8;
+    data[i + 3] = nextAlpha;
+    if (nextAlpha > 32) visiblePixels += 1;
+  }
+  return visiblePixels;
+}
+
+function WhiteKeyFilter({ id }: { id: string }) {
   return (
     <svg aria-hidden="true" focusable="false" width="0" height="0" className="pointer-events-none absolute size-0">
-      <filter id={WHITE_KEY_ID} colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
+      <filter id={id} colorInterpolationFilters="sRGB" x="0" y="0" width="100%" height="100%">
         <feColorMatrix in="SourceGraphic" type="matrix" values="1 0 0 0 0  1 0 0 0 0  1 0 0 0 0  0 0 0 0 1" result="red" />
         <feColorMatrix in="SourceGraphic" type="matrix" values="0 1 0 0 0  0 1 0 0 0  0 1 0 0 0  0 0 0 0 1" result="green" />
         <feColorMatrix in="SourceGraphic" type="matrix" values="0 0 1 0 0  0 0 1 0 0  0 0 1 0 0  0 0 0 0 1" result="blue" />
@@ -90,6 +115,269 @@ function WhiteKeyFilter() {
         <feComposite in="SourceGraphic" in2="alpha" operator="in" />
       </filter>
     </svg>
+  );
+}
+
+type KeyedSource = HTMLVideoElement | HTMLImageElement;
+type KeyedCanvasRenderer = {
+  draw: (source: KeyedSource) => boolean;
+  dispose: () => void;
+};
+
+const VERTEX_SHADER_SRC = `
+attribute vec2 a_pos;
+varying vec2 v_uv;
+void main() {
+  v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}
+`;
+
+const FRAGMENT_SHADER_SRC = `
+precision mediump float;
+uniform sampler2D u_tex;
+varying vec2 v_uv;
+void main() {
+  vec4 c = texture2D(u_tex, v_uv);
+  float darkest = min(c.r, min(c.g, c.b));
+  float a = c.a * clamp(36.74 - 37.04 * darkest, 0.0, 1.0);
+  gl_FragColor = vec4(c.rgb * a, a);
+}
+`;
+
+function isUnmockedJsdomCanvas(canvas: HTMLCanvasElement): boolean {
+  if (typeof navigator === "undefined" || !/\bjsdom\b/i.test(navigator.userAgent)) {
+    return false;
+  }
+  const fn = canvas.getContext as unknown as { mock?: unknown; _isMockFunction?: boolean };
+  return !fn?.mock && !fn?._isMockFunction;
+}
+
+function createWebGlWhiteKeyRenderer(
+  canvas: HTMLCanvasElement,
+  onContextLost: () => void,
+): KeyedCanvasRenderer | null {
+  if (isUnmockedJsdomCanvas(canvas)) return null;
+  let gl: WebGLRenderingContext | null = null;
+  try {
+    gl = canvas.getContext("webgl", {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: true,
+    });
+  } catch {
+    return null;
+  }
+  if (!gl) return null;
+
+  const compile = (type: number, source: string) => {
+    const shader = gl!.createShader(type);
+    if (!shader) return null;
+    gl!.shaderSource(shader, source);
+    gl!.compileShader(shader);
+    if (!gl!.getShaderParameter(shader, gl!.COMPILE_STATUS)) {
+      gl!.deleteShader(shader);
+      return null;
+    }
+    return shader;
+  };
+
+  const vs = compile(gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
+  const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return null;
+  }
+
+  const program = gl.createProgram();
+  if (!program) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return null;
+  }
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return null;
+  }
+
+  const buffer = gl.createBuffer();
+  const texture = gl.createTexture();
+  if (!buffer || !texture) {
+    if (buffer) gl.deleteBuffer(buffer);
+    if (texture) gl.deleteTexture(texture);
+    gl.deleteProgram(program);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return null;
+  }
+
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const posLoc = gl.getAttribLocation(program, "a_pos");
+  gl.enableVertexAttribArray(posLoc);
+  gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+  gl.bindTexture(gl.TEXTURE_2D, texture);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  const handleContextLost = (event: Event) => {
+    event.preventDefault();
+    onContextLost();
+  };
+  canvas.addEventListener("webglcontextlost", handleContextLost);
+
+  return {
+    draw: (source) => {
+      if (!gl || gl.isContextLost()) return false;
+      try {
+        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.bindTexture(gl.TEXTURE_2D, texture);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    dispose: () => {
+      canvas.removeEventListener("webglcontextlost", handleContextLost);
+      if (gl && !gl.isContextLost()) {
+        gl.deleteTexture(texture);
+        gl.deleteBuffer(buffer);
+        gl.deleteProgram(program);
+        gl.deleteShader(vs);
+        gl.deleteShader(fs);
+      }
+    },
+  };
+}
+
+function create2dWhiteKeyRenderer(canvas: HTMLCanvasElement): KeyedCanvasRenderer | null {
+  if (isUnmockedJsdomCanvas(canvas)) return null;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    ctx = canvas.getContext("2d", { willReadFrequently: true });
+  } catch {
+    return null;
+  }
+  if (!ctx) return null;
+
+  const scratch = document.createElement("canvas");
+  scratch.width = canvas.width;
+  scratch.height = canvas.height;
+  let scratchCtx: CanvasRenderingContext2D | null = null;
+  try {
+    scratchCtx = scratch.getContext("2d", { willReadFrequently: true });
+  } catch {
+    return null;
+  }
+  if (!scratchCtx) return null;
+
+  return {
+    draw: (source) => {
+      try {
+        const w = canvas.width;
+        const h = canvas.height;
+        if (scratch.width !== w || scratch.height !== h) {
+          scratch.width = w;
+          scratch.height = h;
+        }
+        scratchCtx!.clearRect(0, 0, w, h);
+        scratchCtx!.drawImage(source, 0, 0, w, h);
+        const frame = scratchCtx!.getImageData(0, 0, w, h);
+        const visible = keyWhitePixelsToAlpha(frame.data);
+        if (visible === 0) return false;
+        ctx!.putImageData(frame, 0, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    dispose: () => {
+      scratch.width = 0;
+      scratch.height = 0;
+    },
+  };
+}
+
+let sharedProbeCanvas: HTMLCanvasElement | null = null;
+let sharedProbeCtx: CanvasRenderingContext2D | null = null;
+
+/**
+ * Verifies on a 16x16 offscreen probe that a video frame actually contains
+ * non-white mascot pixels (not an evicted iOS decoder surface or blank white
+ * lead-in). Called only on pose entry or playback resume, never per frame.
+ */
+function hasVisibleMascotPixels(video: HTMLVideoElement): boolean {
+  if (video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+    return false;
+  }
+  if (typeof document === "undefined") return false;
+  try {
+    if (!sharedProbeCanvas) {
+      sharedProbeCanvas = document.createElement("canvas");
+      sharedProbeCanvas.width = 16;
+      sharedProbeCanvas.height = 16;
+      sharedProbeCtx = isUnmockedJsdomCanvas(sharedProbeCanvas)
+        ? null
+        : sharedProbeCanvas.getContext("2d", { willReadFrequently: true });
+    }
+    if (!sharedProbeCtx) return true;
+    sharedProbeCtx.clearRect(0, 0, 16, 16);
+    sharedProbeCtx.drawImage(video, 0, 0, 16, 16);
+    const frame = sharedProbeCtx.getImageData(0, 0, 16, 16);
+    return keyWhitePixelsToAlpha(frame.data) >= 4;
+  } catch {
+    return false;
+  }
+}
+
+const posterCache = new Map<string, HTMLImageElement>();
+
+function loadPosterImage(src: string, onReady: (image: HTMLImageElement) => void): () => void {
+  const existing = posterCache.get(src);
+  if (existing && existing.complete && existing.naturalWidth > 0) {
+    onReady(existing);
+    return () => {};
+  }
+  let cancelled = false;
+  const image = existing ?? new window.Image();
+  if (!existing) {
+    image.decoding = "async";
+    image.src = src;
+    posterCache.set(src, image);
+  }
+  const handleLoad = () => {
+    if (!cancelled && image.naturalWidth > 0) onReady(image);
+  };
+  image.addEventListener("load", handleLoad);
+  if (image.complete && image.naturalWidth > 0) handleLoad();
+  return () => {
+    cancelled = true;
+    image.removeEventListener("load", handleLoad);
+  };
+}
+
+function isIosRuntime(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
   );
 }
 
@@ -185,6 +473,16 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   presentation?: Presentation;
 }) {
   const surfaceRef = useRef<HTMLSpanElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const videoElementsRef = useRef<Partial<Record<OnePresenceState, HTMLVideoElement | null>>>({});
+  const rendererRef = useRef<KeyedCanvasRenderer | null>(null);
+  const [rendererMode, setRendererMode] = useState<"webgl" | "2d">("webgl");
+  const [composited, setComposited] = useState(false);
+
+  const rawInstanceId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const whiteKeyId = `${WHITE_KEY_PREFIX}-${rawInstanceId || "0"}`;
+  const canvasResolution = presentation === "compact" ? 128 : 256;
+
   const { reduced, active, known } = usePresenceMode(surfaceRef);
   // `connecting` and `milestone` play once; when the clip ends the resting pose
   // takes over even while the caller still reports that state.
@@ -211,6 +509,7 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   const { shown, trail, loaded } = scene;
   const awaiting = shown !== target;
   const targetReady = scene.ready.includes(target);
+  const visiblePose = reduced ? stillPose(target) : shown;
 
   const markWarm = useCallback((pose: OnePresenceState) => {
     setScene(scene => scene.warm.includes(pose) ? scene : { ...scene, warm: [...scene.warm, pose] });
@@ -224,6 +523,165 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   const markUnavailable = useCallback((pose: OnePresenceState) => {
     setUnavailable(list => list.includes(pose) ? list : [...list, pose]);
   }, []);
+  const registerVideo = useCallback((pose: OnePresenceState, element: HTMLVideoElement | null) => {
+    videoElementsRef.current[pose] = element;
+  }, []);
+
+  // Initialize GPU WebGL white-key renderer (or 2D LUT fallback if WebGL is
+  // unavailable or evicted by iOS backgrounding). This guarantees true alpha
+  // transparency on iOS WKWebView where SVG filters do not run on hardware
+  // composited `<video>` layers.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    let renderer: KeyedCanvasRenderer | null = null;
+    if (rendererMode === "webgl") {
+      renderer = createWebGlWhiteKeyRenderer(canvas, () => {
+        setRendererMode("2d");
+      });
+    }
+    if (!renderer) {
+      renderer = create2dWhiteKeyRenderer(canvas);
+    }
+    rendererRef.current = renderer;
+    if (!renderer) {
+      setComposited(false);
+    }
+    return () => {
+      renderer?.dispose();
+      if (rendererRef.current === renderer) rendererRef.current = null;
+    };
+  }, [canvasResolution, reduced, rendererMode]);
+
+  // Paint the keyed transparent poster immediately as a floor and pump live
+  // video frames on top whenever the active pose has real non-blank pixels.
+  useEffect(() => {
+    const renderer = rendererRef.current;
+    if (!renderer) return;
+    let disposed = false;
+    let frameVerified = false;
+    let cancelPump: (() => void) | undefined;
+
+    const paintPoster = () =>
+      loadPosterImage(onePresencePosterSrc(stillPose(visiblePose), presentation), (image) => {
+        if (disposed) return;
+        if (renderer.draw(image)) setComposited(true);
+      });
+
+    const cancelPoster = paintPoster();
+    if (reduced) {
+      return () => {
+        disposed = true;
+        cancelPoster();
+      };
+    }
+
+    const video = videoElementsRef.current[visiblePose];
+    if (!video) {
+      return () => {
+        disposed = true;
+        cancelPoster();
+      };
+    }
+
+    const paintVideoFrame = (requireProbe: boolean): boolean => {
+      if (disposed || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+        return false;
+      }
+      if (requireProbe || !frameVerified) {
+        if (!hasVisibleMascotPixels(video)) {
+          frameVerified = false;
+          return false;
+        }
+        frameVerified = true;
+      }
+      if (renderer.draw(video)) {
+        setComposited(true);
+        return true;
+      }
+      return false;
+    };
+
+    const scheduleNextFrame = () => {
+      cancelPump?.();
+      cancelPump = undefined;
+      if (disposed || !active || video.paused || video.ended) return;
+      if (typeof video.requestVideoFrameCallback === "function") {
+        const id = video.requestVideoFrameCallback(() => {
+          if (disposed) return;
+          paintVideoFrame(false);
+          scheduleNextFrame();
+        });
+        cancelPump = () => video.cancelVideoFrameCallback?.(id);
+      } else {
+        const id = window.requestAnimationFrame(() => {
+          if (disposed) return;
+          paintVideoFrame(false);
+          scheduleNextFrame();
+        });
+        cancelPump = () => window.cancelAnimationFrame(id);
+      }
+    };
+
+    const syncStaticOrPlaying = () => {
+      if (disposed) return;
+      const painted = paintVideoFrame(true);
+      if (!painted) {
+        // Keep the transparent poster visible whenever the decoder surface is
+        // cold, suspended, or evicted by iOS.
+        paintPoster();
+      }
+      if (active && !video.paused && !video.ended) {
+        scheduleNextFrame();
+      } else {
+        cancelPump?.();
+        cancelPump = undefined;
+      }
+    };
+
+    const onPlay = () => {
+      frameVerified = false;
+      syncStaticOrPlaying();
+    };
+    const onPauseOrEnded = () => {
+      cancelPump?.();
+      cancelPump = undefined;
+      if (!paintVideoFrame(true)) {
+        paintPoster();
+      }
+    };
+    const onVisibility = () => {
+      if (!document.hidden) {
+        frameVerified = false;
+        syncStaticOrPlaying();
+      }
+    };
+
+    video.addEventListener("loadeddata", syncStaticOrPlaying);
+    video.addEventListener("seeked", syncStaticOrPlaying);
+    video.addEventListener("timeupdate", syncStaticOrPlaying);
+    video.addEventListener("play", onPlay);
+    video.addEventListener("playing", syncStaticOrPlaying);
+    video.addEventListener("pause", onPauseOrEnded);
+    video.addEventListener("ended", onPauseOrEnded);
+    document.addEventListener("visibilitychange", onVisibility);
+
+    syncStaticOrPlaying();
+
+    return () => {
+      disposed = true;
+      cancelPoster();
+      cancelPump?.();
+      video.removeEventListener("loadeddata", syncStaticOrPlaying);
+      video.removeEventListener("seeked", syncStaticOrPlaying);
+      video.removeEventListener("timeupdate", syncStaticOrPlaying);
+      video.removeEventListener("play", onPlay);
+      video.removeEventListener("playing", syncStaticOrPlaying);
+      video.removeEventListener("pause", onPauseOrEnded);
+      video.removeEventListener("ended", onPauseOrEnded);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [active, presentation, reduced, rendererMode, visiblePose]);
 
   // Show the newest pose as soon as it is really moving. Every layer keeps
   // playing through the crossfade, so no pose ever freezes while another one
@@ -264,63 +722,144 @@ export function OnePresenceAvatar({ state, className, presentation = "compact" }
   }, [retireMs, trail]);
 
   // Warm the other poses after the visible one has data, one file at a time.
+  // On iOS, pre-warm lightweight transparent-keyed posters instead of opening
+  // seven concurrent hardware H.264 video decoders (which triggers AVFoundation
+  // surface eviction and blanks the idle clip).
   useEffect(() => {
     if (reduced || !active) return;
+    if (isIosRuntime()) {
+      const cancels: Array<() => void> = [];
+      const cancelIdle = whenIdle(() => {
+        for (const pose of warmOrder) {
+          cancels.push(loadPosterImage(onePresencePosterSrc(stillPose(pose), presentation), () => undefined));
+        }
+      });
+      return () => {
+        cancelIdle();
+        cancels.forEach(cancel => cancel());
+      };
+    }
     if (!loaded.every(pose => scene.warm.includes(pose))) return;
     const next = warmOrder.find(pose => !loaded.includes(pose));
     if (!next) return;
     return whenIdle(() => setScene(scene => scene.loaded.includes(next) ? scene : { ...scene, loaded: [...scene.loaded, next] }));
-  }, [active, loaded, reduced, scene.warm]);
+  }, [active, loaded, presentation, reduced, scene.warm]);
 
   const rootClass = `block relative isolate overflow-hidden ${className ?? "size-11 shrink-0 md:size-18"}`;
-  const keyed = { filter: `url(#${WHITE_KEY_ID})` };
+  const fallbackKeyedStyle: React.CSSProperties | undefined = composited
+    ? { opacity: 0.001 }
+    : { filter: `url(#${whiteKeyId})` };
+  const iosRuntime = isIosRuntime();
 
   if (reduced) {
     // Reduced motion shows the static reference image, never the video.
     return (
-      <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass} style={keyed}>
-        <WhiteKeyFilter />
-        <span data-one-presence-artwork={target} data-one-presence-layer="current" className="absolute inset-0 size-full">
-          <NextImage src={onePresencePosterSrc(stillPose(target), presentation)} alt="" width={presentation === "compact" ? 256 : 720}
-            height={presentation === "compact" ? 256 : 720} unoptimized
-            loading="eager" decoding="async" className="absolute inset-0 size-full object-contain" />
+      <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass}>
+        <WhiteKeyFilter id={whiteKeyId} />
+        <span
+          data-one-presence-artwork={target}
+          data-one-presence-layer="current"
+          className="absolute inset-0 size-full"
+          style={fallbackKeyedStyle}
+        >
+          <NextImage
+            src={onePresencePosterSrc(stillPose(target), presentation)}
+            alt=""
+            width={presentation === "compact" ? 256 : 720}
+            height={presentation === "compact" ? 256 : 720}
+            unoptimized
+            loading="eager"
+            decoding="async"
+            className="absolute inset-0 size-full object-contain"
+          />
         </span>
+        <canvas
+          key={rendererMode}
+          ref={canvasRef}
+          width={canvasResolution}
+          height={canvasResolution}
+          aria-hidden="true"
+          data-one-presence-canvas="true"
+          className="pointer-events-none absolute inset-0 z-10 size-full"
+          style={{ opacity: composited ? 1 : 0 }}
+        />
       </span>
     );
   }
 
   return (
-    <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass} style={keyed}>
-      <WhiteKeyFilter />
-      {ONE_PRESENCE_STATES.map(pose => {
-        const isShown = pose === shown;
-        const underneath = !isShown && trail.includes(pose);
-        const running = active && (isShown || pose === target || underneath);
-        return (
-          <PresenceVideoLayer key={pose} pose={pose} src={known && loaded.includes(pose) ? onePresenceVideoSrc(pose) : undefined}
-            poster={isShown || pose === target ? onePresencePosterSrc(pose, presentation) : undefined} play={running}
-            layer={isShown ? "current" : pose === target ? "incoming" : "parked"}
-            style={{
-              opacity: isShown || underneath ? 1 : 0,
-              zIndex: isShown ? 2 : underneath ? 1 : 0,
-              // Only the layer arriving on top fades; the ones under it stay
-              // opaque until it covers them.
-              transition: isShown ? `opacity ${pose === "connecting" ? connectingFadeInMs : fadeMs}ms ${easing}` : "none",
-            }}
-            onWarm={markWarm} onPresented={markPresented} onEnded={markEnded} onUnavailable={markUnavailable} />
-        );
-      })}
+    <span ref={surfaceRef} aria-hidden="true" data-one-presence-state={state} className={rootClass}>
+      <WhiteKeyFilter id={whiteKeyId} />
+      <span
+        data-one-presence-video-layers="true"
+        className="pointer-events-none absolute inset-0 size-full"
+        style={fallbackKeyedStyle}
+      >
+        {ONE_PRESENCE_STATES.map(pose => {
+          const isShown = pose === shown;
+          const underneath = !isShown && trail.includes(pose);
+          const running = active && (isShown || pose === target || underneath);
+          const shouldAttachSrc = known && loaded.includes(pose) && (
+            !iosRuntime || isShown || pose === target || underneath || pose === "connected"
+          );
+          return (
+            <PresenceVideoLayer
+              key={pose}
+              pose={pose}
+              src={shouldAttachSrc ? onePresenceVideoSrc(pose) : undefined}
+              poster={isShown || pose === target ? onePresencePosterSrc(pose, presentation) : undefined}
+              play={running}
+              layer={isShown ? "current" : pose === target ? "incoming" : "parked"}
+              style={{
+                opacity: isShown || underneath ? 1 : 0,
+                zIndex: isShown ? 2 : underneath ? 1 : 0,
+                // Only the layer arriving on top fades; the ones under it stay
+                // opaque until it covers them.
+                transition: isShown ? `opacity ${pose === "connecting" ? connectingFadeInMs : fadeMs}ms ${easing}` : "none",
+              }}
+              onRegister={registerVideo}
+              onWarm={markWarm}
+              onPresented={markPresented}
+              onEnded={markEnded}
+              onUnavailable={markUnavailable}
+            />
+          );
+        })}
+      </span>
+      <canvas
+        key={rendererMode}
+        ref={canvasRef}
+        width={canvasResolution}
+        height={canvasResolution}
+        aria-hidden="true"
+        data-one-presence-canvas="true"
+        className="pointer-events-none absolute inset-0 z-10 size-full"
+        style={{ opacity: composited ? 1 : 0 }}
+      />
     </span>
   );
 }
 
-function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onPresented, onEnded, onUnavailable }: {
+function PresenceVideoLayer({
+  pose,
+  src,
+  poster,
+  play,
+  layer,
+  style,
+  onRegister,
+  onWarm,
+  onPresented,
+  onEnded,
+  onUnavailable,
+}: {
   pose: OnePresenceState;
   src: string | undefined;
   poster: string | undefined;
   play: boolean;
   layer: "current" | "incoming" | "parked";
   style: React.CSSProperties;
+  onRegister: (pose: OnePresenceState, element: HTMLVideoElement | null) => void;
   onWarm: (pose: OnePresenceState) => void;
   onPresented: (pose: OnePresenceState) => void;
   onEnded: (pose: OnePresenceState) => void;
@@ -331,6 +870,11 @@ function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onP
   const { loop, startSec, restSec, rate } = ONE_PRESENCE_VIDEO[pose];
   const latest = useRef({ onPresented });
   useLayoutEffect(() => { latest.current = { onPresented }; }, [onPresented]);
+
+  useEffect(() => {
+    onRegister(pose, videoRef.current);
+    return () => onRegister(pose, null);
+  }, [onRegister, pose]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -393,13 +937,26 @@ function PresenceVideoLayer({ pose, src, poster, play, layer, style, onWarm, onP
   }, [play, pose, rate, restSec, startSec]);
 
   return (
-    <video ref={videoRef} src={src} poster={poster} muted loop={loop} playsInline preload="auto"
-      disablePictureInPicture disableRemotePlayback tabIndex={-1} aria-hidden="true"
-      data-one-presence-artwork={pose} data-one-presence-layer={layer}
-      className="absolute inset-0 size-full bg-white object-contain" style={style}
+    <video
+      ref={videoRef}
+      src={src}
+      poster={poster}
+      muted
+      loop={loop}
+      playsInline
+      preload="auto"
+      disablePictureInPicture
+      disableRemotePlayback
+      tabIndex={-1}
+      aria-hidden="true"
+      data-one-presence-artwork={pose}
+      data-one-presence-layer={layer}
+      className="absolute inset-0 size-full bg-transparent object-contain"
+      style={style}
       onLoadedMetadata={(event) => { if (!playing.current) rewind(event.currentTarget, startSec); }}
       onCanPlay={() => onWarm(pose)}
       onError={() => { onUnavailable(pose); onWarm(pose); }}
-      onEnded={() => onEnded(pose)} />
+      onEnded={() => onEnded(pose)}
+    />
   );
 }

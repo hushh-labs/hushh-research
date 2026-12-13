@@ -891,7 +891,8 @@ def location_chat_proposal_from_result(result: Any) -> dict[str, Any] | None:
         result = result["result"]
     if result.get("status") != PROPOSAL_READY or result.get("type") != PROPOSAL_TYPE:
         return None
+    cleaned = {k: v for k, v in result.items() if k != "_ui_surface"}
     try:
-        return LocationChatProposal.model_validate(result).payload()
+        return LocationChatProposal.model_validate(cleaned).payload()
     except ValidationError:
         return None

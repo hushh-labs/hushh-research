@@ -484,6 +484,146 @@ describe("AgentHistorySidebar", () => {
     fireEvent.click(pinnedOne);
     expect(onSelectOneStream).toHaveBeenCalledOnce();
   });
+
+  it.each(["mobile", "desktop"] as const)(
+    "encloses Main chat actions inside the same full-width rounded row pill on %s",
+    (mode) => {
+      render(
+        <AgentHistorySidebar
+          conversations={[
+            {
+              id: "conv_one",
+              title: "One",
+              status: "active",
+              message_count: 4,
+              created_at: new Date().toISOString(),
+              updated_at: new Date().toISOString(),
+              last_message_at: new Date().toISOString(),
+            },
+            ...conversations,
+          ]}
+          activeConversationId="conv_one"
+          pinnedOneConversationId="conv_one"
+          oneStreamActive
+          onSelectOneStream={vi.fn()}
+          mode={mode}
+          onCreateNew={vi.fn()}
+          onSelectConversation={vi.fn()}
+          onRenameConversation={vi.fn()}
+          onDeleteConversation={vi.fn()}
+        />,
+      );
+
+      const pinnedOne = screen.getByTestId("agent-history-pinned-one");
+      const mainActions = screen.getByRole("button", { name: "Open actions for Main chat" });
+      const pinnedRow = pinnedOne.closest("[data-agent-history-pinned-row]");
+      expect(pinnedRow).not.toBeNull();
+      expect(pinnedRow).toHaveAttribute("data-state", "active");
+      expect(pinnedRow).toHaveClass("overflow-hidden", "rounded-[12px]");
+      // The three-dot trigger lives inside the exact same pill wrapper as the Main chat button.
+      expect(pinnedRow?.contains(mainActions)).toBe(true);
+      if (mode === "mobile") {
+        expect(mainActions.parentElement).toHaveClass("w-11", "shrink-0");
+        expect(mainActions).toHaveClass("h-11", "w-11", "items-center", "justify-center");
+      } else {
+        expect(mainActions.parentElement).toHaveClass("w-8", "shrink-0");
+        expect(mainActions).toHaveClass("h-8", "w-8");
+      }
+    },
+  );
+
+  it("keeps mobile regular row actions symmetrically contained inside the row pill with zero right overhang", () => {
+    renderSidebar();
+    const row = document.querySelector<HTMLElement>("[data-agent-history-row]")!;
+    expect(row).toHaveClass("overflow-hidden", "rounded-[12px]");
+    const actions = screen.getByRole("button", { name: "Open actions for What needs a reply today?" });
+    // Wrapper width matches the 44px button width (w-11) so the inner 32px pill never overhangs right.
+    expect(actions.parentElement).toHaveClass("w-11", "shrink-0");
+    expect(actions).toHaveClass("h-11", "w-11", "items-center", "justify-center");
+    expect(actions.className).not.toContain("justify-end");
+  });
+
+  it("synchronizes the Chats count badge live, deduplicates IDs, and signals when the 20-item page cap is reached", () => {
+    const makeConv = (index: number): AgentChatConversation => ({
+      id: `conv_${index}`,
+      title: `Chat ${index}`,
+      status: "active",
+      message_count: 2,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      last_message_at: new Date().toISOString(),
+    });
+    const oneStream: AgentChatConversation = {
+      id: "conv_one",
+      title: "One",
+      status: "active",
+      message_count: 4,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      last_message_at: new Date().toISOString(),
+    };
+
+    const view = renderSidebar({
+      conversations: [oneStream, makeConv(1), makeConv(1), makeConv(2)],
+      pinnedOneConversationId: "conv_one",
+      onSelectOneStream: vi.fn(),
+    });
+    const badge = () => document.querySelector<HTMLElement>("[data-agent-history-count]");
+    expect(badge()).toHaveTextContent("2");
+
+    // Adding a third conversation updates the badge immediately.
+    view.rerender(
+      <AgentHistorySidebar
+        conversations={[oneStream, makeConv(1), makeConv(2), makeConv(3)]}
+        activeConversationId="conv_3"
+        pinnedOneConversationId="conv_one"
+        onSelectOneStream={vi.fn()}
+        mode="mobile"
+        onClose={vi.fn()}
+        onCreateNew={vi.fn()}
+        onSelectConversation={vi.fn()}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    expect(badge()).toHaveTextContent("3");
+
+    // At the 20-session backend page ceiling (1 pinned One + 19 chats), render 19+ instead of a misleading fixed 19.
+    const cappedList = [oneStream, ...Array.from({ length: 19 }, (_, idx) => makeConv(idx + 1))];
+    view.rerender(
+      <AgentHistorySidebar
+        conversations={cappedList}
+        activeConversationId="conv_1"
+        pinnedOneConversationId="conv_one"
+        onSelectOneStream={vi.fn()}
+        mode="mobile"
+        onClose={vi.fn()}
+        onCreateNew={vi.fn()}
+        onSelectConversation={vi.fn()}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    expect(badge()).toHaveTextContent("19+");
+
+    // When an authoritative server total is supplied, show that exact total.
+    view.rerender(
+      <AgentHistorySidebar
+        conversations={cappedList}
+        totalConversationCount={29}
+        activeConversationId="conv_1"
+        pinnedOneConversationId="conv_one"
+        onSelectOneStream={vi.fn()}
+        mode="mobile"
+        onClose={vi.fn()}
+        onCreateNew={vi.fn()}
+        onSelectConversation={vi.fn()}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    expect(badge()).toHaveTextContent("29");
+  });
 });
 
 

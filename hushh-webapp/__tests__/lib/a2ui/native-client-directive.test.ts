@@ -109,5 +109,62 @@ describe("Native Pod Chat client_directive stream projection", () => {
     );
     expect(feedDismissEvent?.actionId).toBe("feed.dismiss_item");
     expect(feedDismissEvent?.requiresConfirmation).toBe(true);
+
+    const directMsgEvent = parseNativeClientDirectiveToToolEvent(
+      {
+        id: "dir-5",
+        kind: "action",
+        payload: {
+          actionId: "messages.send_direct",
+          type: "messages.send_confirm",
+          proposalId: "dm_send_abc123",
+          recipientName: "Ankit",
+          recipientPersonRef: "person:ankit",
+          body: "Hello Ankit!",
+          needsConfirmation: true,
+          confirmLabel: "Send message",
+        },
+      },
+      "conv-123",
+    );
+    expect(directMsgEvent?.actionId).toBe("messages.send_direct");
+    expect(directMsgEvent?.label).toBe("Send message");
+    expect(directMsgEvent?.requiresConfirmation).toBe(true);
+
+    const directMsgConfirmAlias = parseNativeClientDirectiveToToolEvent(
+      {
+        id: "dir-6",
+        kind: "action",
+        payload: {
+          type: "messages.send_confirm",
+          proposalId: "dm_send_def456",
+          recipientName: "Ankit",
+          recipientPersonRef: "person:ankit",
+          body: "Hello Ankit!",
+        },
+      },
+      "conv-123",
+    );
+    expect(directMsgConfirmAlias?.actionId).toBe("messages.send_confirm");
+    expect(directMsgConfirmAlias?.label).toBe("Send direct message");
+    expect(directMsgConfirmAlias?.requiresConfirmation).toBe(true);
+
+    const circleConfirmAlias = parseNativeClientDirectiveToToolEvent(
+      {
+        id: "dir-7",
+        kind: "action",
+        payload: {
+          type: "circle_chat.send_confirm",
+          circleId: "circle-1",
+          circleName: "Founders",
+          body: "Ready for launch.",
+          confirmLabel: "Send to Founders",
+        },
+      },
+      "conv-123",
+    );
+    expect(circleConfirmAlias?.actionId).toBe("circle_chat.send_confirm");
+    expect(circleConfirmAlias?.label).toBe("Send to Founders");
+    expect(circleConfirmAlias?.requiresConfirmation).toBe(true);
   });
 });

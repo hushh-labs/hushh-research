@@ -1755,7 +1755,11 @@ async function readPresence(surface: Locator) {
     const layers = [...root.querySelectorAll<HTMLElement>("[data-one-presence-artwork]")];
     const videos = layers.filter((layer): layer is HTMLVideoElement => layer instanceof HTMLVideoElement);
     const current = root.querySelector<HTMLElement>('[data-one-presence-layer="current"]');
+    const videoLayersHost = root.querySelector<HTMLElement>('[data-one-presence-video-layers="true"]');
+    const canvas = root.querySelector<HTMLCanvasElement>('[data-one-presence-canvas="true"]');
     const style = getComputedStyle(root);
+    const videoLayersFilter = videoLayersHost ? getComputedStyle(videoLayersHost).filter : "none";
+    const canvasOpacity = canvas ? getComputedStyle(canvas).opacity : "0";
     const box = root.getBoundingClientRect();
     return {
       state: root.getAttribute("data-one-presence-state"),
@@ -1763,7 +1767,9 @@ async function readPresence(surface: Locator) {
       currentCount: root.querySelectorAll('[data-one-presence-layer="current"]').length,
       videoCount: videos.length,
       poses: videos.map(video => video.dataset.onePresenceArtwork),
-      background: style.backgroundColor, radius: style.borderTopLeftRadius, filter: style.filter,
+      background: style.backgroundColor, radius: style.borderTopLeftRadius,
+      filter: style.filter !== "none" ? style.filter : videoLayersFilter,
+      canvasComposited: canvas !== null && canvasOpacity === "1",
       width: box.width, height: box.height,
       layers: videos.map(video => ({
         pose: video.dataset.onePresenceArtwork, src: video.getAttribute("src"),
@@ -1832,12 +1838,15 @@ test.describe("One profile artwork and animated presence", () => {
             // of the clips is keyed out of the finished frame.
             expect(read.background, "no tile behind the mascot").toBe("rgba(0, 0, 0, 0)");
             expect(read.radius).toBe("0px");
-            expect(read.filter, "white is keyed to transparent").toContain("one-presence-white-key");
+            expect(
+              read.canvasComposited || read.filter.includes("one-presence-white-key"),
+              "white is keyed to transparent via canvas compositor or scoped SVG filter",
+            ).toBe(true);
             const shown = read.layers.find(layer => layer.pose === pose)!;
             // The shown pose is a real file, silent, inline and without controls.
             expect(shown).toMatchObject({
               muted: true, playsInline: true, preload: "auto", controls: false, autoplay: false,
-              loop: !["connecting", "connected", "milestone"].includes(pose), opacity: "1", background: "rgb(255, 255, 255)",
+              loop: !["connecting", "connected", "milestone"].includes(pose), opacity: "1", background: "rgba(0, 0, 0, 0)",
             });
             expect(shown.src).toBe(`/one-presence/video/${PRESENCE_FILE[pose]}.mp4`);
           }
@@ -1946,7 +1955,7 @@ test.describe("One profile artwork and animated presence", () => {
           expect({ width: after.width, height: after.height }).toEqual({ width: before.width, height: before.height });
           expect(after.currentCount).toBe(1);
           expect(after.background).toBe("rgba(0, 0, 0, 0)");
-          expect(after.filter).toContain("one-presence-white-key");
+          expect(after.canvasComposited || after.filter.includes("one-presence-white-key")).toBe(true);
           for (const layer of after.layers) expect(layer.display).not.toBe("none");
           await stillMounted();
         }

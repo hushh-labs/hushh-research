@@ -1,5 +1,5 @@
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { isDarkStagingRuntime, resolveAppEnvironment } from "@/lib/app-env";
 
 export function areGoalsAvailable(): boolean {
-  return resolveAppEnvironment() !== "production";
+  return resolveAppEnvironment() !== "production" || isDarkStagingRuntime();
 }

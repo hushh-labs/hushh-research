@@ -523,7 +523,9 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "tasks.remove": "Remove task",
   "feed.dismiss_item": "Dismiss Feed item",
   "messages.send_direct": "Send direct message",
+  "messages.send_confirm": "Send direct message",
   "circle_chat.send": "Send circle message",
+  "circle_chat.send_confirm": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",
   "goals.save_direct": "Save goal",
@@ -537,7 +539,9 @@ const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
   "tasks.remove",
   "feed.dismiss_item",
   "messages.send_direct",
+  "messages.send_confirm",
   "circle_chat.send",
+  "circle_chat.send_confirm",
   "advisor_reviews.create",
   "earnings.update_request_pricing",
 ]);
@@ -557,7 +561,11 @@ export function parseNativeClientDirectiveToToolEvent(
   if (payload.undo && typeof payload.undo === "object") {
     slots.__undo = payload.undo;
   }
-  const label = action?.label ?? localActionLabel ?? "Run action";
+  const explicitConfirmLabel =
+    typeof payload.confirmLabel === "string" && payload.confirmLabel.trim()
+      ? payload.confirmLabel.trim()
+      : "";
+  const label = explicitConfirmLabel || action?.label || localActionLabel || "Run action";
   const needsConfirmation =
     directive.kind === "confirm_action" ||
     directive.kind === "navigate" ||
@@ -603,7 +611,7 @@ function parseStateActionDirective(
   const record = asRecord(value);
   if (!record || record.kind !== "action") return null;
   const payload = asRecord(record.payload);
-  const actionId = String(payload?.actionId || "").trim();
+  const actionId = String(payload?.actionId || payload?.type || "").trim();
   const explicitSlots = asRecord(payload?.slots);
   const action = getKaiActionById(actionId);
   const localActionLabel = LOCAL_CHAT_CLIENT_ACTION_LABELS[actionId];
@@ -618,7 +626,11 @@ function parseStateActionDirective(
     slots.__undo = payload.undo;
   }
 
-  const label = action?.label ?? localActionLabel ?? "Run action";
+  const explicitConfirmLabel =
+    typeof payload?.confirmLabel === "string" && payload.confirmLabel.trim()
+      ? payload.confirmLabel.trim()
+      : "";
+  const label = explicitConfirmLabel || action?.label || localActionLabel || "Run action";
 
   const needsConfirmation =
     payload?.needsConfirmation === true ||
@@ -2349,7 +2361,14 @@ async function streamAgentChatAttempt(input: {
       const nativeFinancialPromise =
         !nativeResume && input.vaultKey && input.vaultOwnerToken &&
         (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance")
-          ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent).catch(() => ({ nwsReport: null, plaidPosture: "" }))
+          ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent)
+              .then((projection) => {
+                if (projection.nwsReport && typeof window !== "undefined") {
+                  window.dispatchEvent(new CustomEvent("hushh:nws-report-hydrated", { detail: { ownerId: input.userId } }));
+                }
+                return projection;
+              })
+              .catch(() => ({ nwsReport: null, plaidPosture: "" }))
           : Promise.resolve({ nwsReport: null, plaidPosture: "" });
       const [connectors, turnLocation, nativeFin] = await Promise.all([
         connectorProjection(),
@@ -2471,7 +2490,12 @@ async function streamAgentChatAttempt(input: {
   const financialProjection = input.vaultKey && input.vaultOwnerToken &&
     (input.pkmContext || !input.specialistFocus || input.specialistFocus === "finance") &&
     !input.consentContinuation && !input.financeShare && !input.feedAttention && !recovered
-    ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent)
+    ? loadAgentTurnFinancialProjection(input, mcpSessionCurrent).then((projection) => {
+        if (projection.nwsReport && typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent("hushh:nws-report-hydrated", { detail: { ownerId: input.userId } }));
+        }
+        return projection;
+      })
     : Promise.resolve({ nwsReport: null, plaidPosture: "" });
   void initialConnectorProjection.catch(() => undefined);
   const availableActionIds = (() => {

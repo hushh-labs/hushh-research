@@ -33,6 +33,7 @@ import { resolveProfilePaneHeaderIcon } from "@/components/profile/profile-pane-
 import { Skeleton } from "@/components/ui/skeleton";
 import { useVault } from "@/lib/vault/vault-context";
 import { prewarmPrivateGoogleConnectorStatuses } from "@/lib/cache/connector-status-cache";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import {
   PROFILE_PANE_PREWARM_EVENT,
@@ -276,10 +277,20 @@ export const ProfilePane = memo(function ProfilePane(props: ProfilePaneProps) {
   return nativeEligible && nativeScore ? <NativeProfilePane {...props} /> : <WebProfilePane {...props} />;
 });
 
-function NativeProfilePane({ open, onOpenChange }: ProfilePaneProps) {
-  const { isVaultUnlocked } = useVault();
+function NativeProfilePane({ open, owner, onOpenChange }: ProfilePaneProps) {
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const panePresentation = useProfilePanePresentation();
   const presented = open && panePresentation?.open === true;
+  useEffect(() => {
+    if (!isVaultUnlocked || !owner || !vaultKey || !vaultOwnerToken) return;
+    void PkmDomainResourceService.getStaleFirst({
+      userId: owner,
+      domain: "financial",
+      vaultKey,
+      vaultOwnerToken,
+      backgroundRefresh: false,
+    }).catch(() => undefined);
+  }, [isVaultUnlocked, owner, presented, vaultKey, vaultOwnerToken]);
   // The controller is prepared while closed. Only the native root or its
   // same-owner React detail is presented; the Chat route tree never moves.
   if (!isVaultUnlocked || !panePresentation) return null;
@@ -298,7 +309,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
   const backRef = useRef<HTMLButtonElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const descriptionId = useId();
-  const { isVaultUnlocked } = useVault();
+  const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const ownerScopeKey = owner ?? "__default__";
   const [admittedOwnerKey, setAdmittedOwnerKey] = useState<string | null>(null);
   if (!isVaultUnlocked && admittedOwnerKey !== null) {
@@ -319,13 +330,32 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
       }
       if (owner) {
         void prewarmPrivateGoogleConnectorStatuses(owner, snapshotVaultSessionEpoch());
+        if (vaultKey && vaultOwnerToken) {
+          void PkmDomainResourceService.getStaleFirst({
+            userId: owner,
+            domain: "financial",
+            vaultKey,
+            vaultOwnerToken,
+            backgroundRefresh: false,
+          }).catch(() => undefined);
+        }
       }
     };
     window.addEventListener(PROFILE_PANE_PREWARM_EVENT, onPrewarm);
     return () => {
       window.removeEventListener(PROFILE_PANE_PREWARM_EVENT, onPrewarm);
     };
-  }, [isRetainedDomWarm, isVaultUnlocked, markPaneAdmitted, owner]);
+  }, [isRetainedDomWarm, isVaultUnlocked, markPaneAdmitted, owner, vaultKey, vaultOwnerToken]);
+  useEffect(() => {
+    if (!open || !isVaultUnlocked || !owner || !vaultKey || !vaultOwnerToken) return;
+    void PkmDomainResourceService.getStaleFirst({
+      userId: owner,
+      domain: "financial",
+      vaultKey,
+      vaultOwnerToken,
+      backgroundRefresh: false,
+    }).catch(() => undefined);
+  }, [open, isVaultUnlocked, owner, vaultKey, vaultOwnerToken]);
   useEffect(() => {
     if (!isVaultUnlocked || isRetainedDomWarm || previewing || typeof window === "undefined") {
       return;

@@ -1611,14 +1611,18 @@ function OwnerVaultFlow({
     </div>
   ) : null;
   // The 44px escape targets already leave 24px below their 20px labels.
-  // Keep the last-resort copy in the same secondary group without extra gaps.
+  // Keep the last-resort copy in the same secondary group without extra gaps,
+  // with explicit WCAG-AA light and dark contrast tokens.
   const lostVaultDeleteEscape = onSignOut ? (
-    <div className="mx-auto flex max-w-[21rem] flex-col items-center gap-[var(--app-form-related-gap)] text-center type-footnote">
-      <p className="text-muted-foreground">Lost every way in?</p>
+    <div
+      data-testid="vault-lost-delete-escape"
+      className="mx-auto flex max-w-[21rem] flex-col items-center gap-[var(--app-form-related-gap)] text-center type-footnote"
+    >
+      <p className="text-muted-foreground dark:text-foreground/75">Lost every way in?</p>
       <button
         type="button"
         data-testid="vault-delete-and-start-fresh"
-        className="min-h-11 inline-flex items-start justify-center font-semibold leading-5 text-[color:var(--app-destructive)] underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]"
+        className="min-h-11 inline-flex items-start justify-center font-semibold leading-5 text-[color:var(--app-destructive-deep)] dark:text-[color:var(--app-destructive-bright)] underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]"
         onClick={() => setShowLostVaultDeletion(true)}
         disabled={isSigningOut}
       >
@@ -2095,11 +2099,12 @@ function OwnerVaultFlow({
       <div
         data-vault-flow-content
         data-vault-flow-step={step}
+        data-infinity-scroll-ignore=""
         className={cn(
           "space-y-4 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
           setupPresentation
             ? "w-full overflow-visible px-0 py-0"
-            : "max-h-[var(--vault-available-height,min(640px,calc(90svh-3rem-var(--kb-height,0px))))] overflow-y-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] pt-1 sm:px-7",
+            : "max-h-[var(--vault-available-height,min(640px,calc(90svh-3rem-var(--kb-height,0px))))] overflow-y-auto px-5 pb-[max(1.75rem,env(safe-area-inset-bottom,0px))] pt-1 sm:px-7",
         )}
       >
           {step === "setup_required" && (

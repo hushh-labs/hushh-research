@@ -18,6 +18,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -162,6 +163,17 @@ _BATCH_TIMEOUT_SECONDS = 40.0
 _QUARANTINE_CONCURRENCY = 2
 _QUARANTINE_TIMEOUT_SECONDS = 14.0
 _QUARANTINE_MAX_PER_PAGE = 8
+_QUARANTINE_AFTER_TIMEOUT_MAX = 4
+_FAILURE_BACKOFF_THRESHOLD = 2
+_FAILURE_BACKOFF_BASE_SECONDS = 90.0
+_FAILURE_BACKOFF_MAX_SECONDS = 600.0
+_FAILURE_BACKOFF_CODES = frozenset(
+    {
+        "GMAIL_RECEIPT_EXTRACTION_TIMEOUT",
+        "GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE",
+        "GMAIL_RECEIPT_SCAN_TIMEOUT",
+    }
+)
 _GMAIL_403_TRANSIENT_REASONS = frozenset(
     {"rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded", "backendError"}
 )
@@ -807,15 +819,53 @@ def _validated_projection(
             code="GMAIL_RECEIPT_EXTRACTION_INVALID",
         )
     valid_receipt_ids = {item["id"] for item in evidence["receipt_signals"]}
-    chosen_receipt_ids = model.get("receipt_evidence_ids")
-    if (
-        not isinstance(chosen_receipt_ids, list)
-        or any(
-            not isinstance(value, str) or value not in valid_receipt_ids
-            for value in chosen_receipt_ids
-        )
-        or (is_receipt and not chosen_receipt_ids)
-    ):
+    valid_receipt_by_lower = {rid.lower(): rid for rid in valid_receipt_ids}
+    same_message_other_ids: set[str] = set()
+    for key in ("event_candidates", "order_candidates", "total_candidates"):
+        for item in evidence.get(key) or ():
+            if isinstance(item, dict) and isinstance(item.get("id"), str):
+                same_message_other_ids.add(item["id"].lower())
+    verified_merchant_ev = evidence.get("verified_merchant")
+    if isinstance(verified_merchant_ev, dict) and isinstance(verified_merchant_ev.get("id"), str):
+        same_message_other_ids.add(verified_merchant_ev["id"].lower())
+    same_message_other_ids.update({"merchant:jsonld", "merchant:document", "merchant:sender_name"})
+
+    raw_chosen = model.get("receipt_evidence_ids")
+    if raw_chosen is None and not is_receipt:
+        raw_chosen = []
+    elif isinstance(raw_chosen, str):
+        raw_chosen = [raw_chosen] if raw_chosen.strip() else []
+
+    chosen_receipt_ids: list[str] = []
+    has_unverified_id = not isinstance(raw_chosen, list)
+    if isinstance(raw_chosen, list):
+        for value in raw_chosen:
+            if not isinstance(value, str):
+                has_unverified_id = True
+                break
+            token = value.strip()
+            if not token:
+                continue
+            lowered = token.lower()
+            stripped_ref = re.sub(r"^m\d+:", "", lowered)
+            matched = valid_receipt_by_lower.get(lowered) or valid_receipt_by_lower.get(
+                stripped_ref
+            )
+            if matched is not None:
+                if matched not in chosen_receipt_ids:
+                    chosen_receipt_ids.append(matched)
+                continue
+            # If the model cited another verified evidence ID from this same message
+            # alongside a real receipt signal, drop the non-receipt ID rather than
+            # failing the entire candidate into quarantine.
+            if is_receipt and (
+                lowered in same_message_other_ids or stripped_ref in same_message_other_ids
+            ):
+                continue
+            has_unverified_id = True
+            break
+
+    if has_unverified_id or (is_receipt and not chosen_receipt_ids):
         raise GmailApiError(
             "Receipt extraction could not be verified against the message.",
             status_code=502,
@@ -1216,6 +1266,54 @@ class GmailLiveReceiptsService:
         self._active_scans: dict[str, _ScanLease] = {}
         self._active_owners_guard = asyncio.Lock()
         self._scan_connections = asyncio.Semaphore(_SCAN_CONNECTIONS_PER_WORKER)
+        self._scan_failures: dict[tuple[str, str], tuple[int, float]] = {}
+
+    def _check_scan_backoff(self, *, user_id: str, account_id: str) -> None:
+        """Fail fast without calling Gmail or Vertex while consecutive-failure backoff is active."""
+        key = (user_id, account_id or "default")
+        state = self._scan_failures.get(key)
+        if state is None:
+            return
+        failures, retry_after = state
+        now = time.monotonic()
+        if now < retry_after:
+            remaining = max(1, int(round(retry_after - now)))
+            _logger.info(
+                "live_receipt_scan_backoff_active failures=%d retry_after_s=%d",
+                failures,
+                remaining,
+            )
+            raise GmailApiError(
+                "Receipt extraction is temporarily unavailable.",
+                status_code=503,
+                code="GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE",
+            )
+
+    def _record_scan_success(self, *, user_id: str, account_id: str) -> None:
+        self._scan_failures.pop((user_id, account_id or "default"), None)
+
+    def _record_scan_failure(self, *, user_id: str, account_id: str, code: str) -> None:
+        if code not in _FAILURE_BACKOFF_CODES:
+            return
+        key = (user_id, account_id or "default")
+        prev_count = self._scan_failures.get(key, (0, 0.0))[0]
+        count = prev_count + 1
+        retry_after = 0.0
+        if count >= _FAILURE_BACKOFF_THRESHOLD:
+            delay = min(
+                _FAILURE_BACKOFF_MAX_SECONDS,
+                _FAILURE_BACKOFF_BASE_SECONDS * (2 ** (count - _FAILURE_BACKOFF_THRESHOLD)),
+            )
+            retry_after = time.monotonic() + delay
+            _logger.info(
+                "live_receipt_scan_backoff_armed failures=%d backoff_s=%d code=%s",
+                count,
+                int(round(delay)),
+                code,
+            )
+        if len(self._scan_failures) >= 256 and key not in self._scan_failures:
+            self._scan_failures.clear()
+        self._scan_failures[key] = (count, retry_after)
 
     def _secret(self) -> bytes:
         if self._source_secret is not None:
@@ -2391,6 +2489,18 @@ class GmailLiveReceiptsService:
                     status_code=502,
                     code=_INVALID,
                 )
+        if timeouts > 0 and len(dict.fromkeys(quarantine_refs)) > _QUARANTINE_AFTER_TIMEOUT_MAX:
+            _logger.warning(
+                "live_receipt_batch_timeout_quarantine_aborted timeouts=%d refs=%d cap=%d",
+                timeouts,
+                len(dict.fromkeys(quarantine_refs)),
+                _QUARANTINE_AFTER_TIMEOUT_MAX,
+            )
+            raise GmailApiError(
+                "Receipt extraction is temporarily unavailable.",
+                status_code=503,
+                code="GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE",
+            )
         await self._run_batch_quarantine(
             quarantine_refs=quarantine_refs,
             by_ref=by_ref,
@@ -2415,6 +2525,7 @@ class GmailLiveReceiptsService:
         owner_category_vocabulary: Sequence[str] = (),
         owner_merchant_overrides: Sequence[dict[str, str]] = (),
     ) -> dict[str, Any]:
+        self._check_scan_backoff(user_id=user_id, account_id=account_id)
         # A process-local lease cannot fence another Cloud Run instance. A
         # nonblocking session lock shares the owner lane across instances;
         # closing its dedicated connection releases it even on cancellation.
@@ -2451,6 +2562,11 @@ class GmailLiveReceiptsService:
                 code="GMAIL_RECEIPT_SCAN_BUSY",
             ) from None
         except TimeoutError:
+            self._record_scan_failure(
+                user_id=user_id,
+                account_id=account_id,
+                code="GMAIL_RECEIPT_SCAN_TIMEOUT",
+            )
             raise GmailApiError(
                 "The Gmail receipt scan timed out. Please try again.",
                 status_code=504,
@@ -2475,6 +2591,7 @@ class GmailLiveReceiptsService:
         owner_category_vocabulary: Sequence[str] = (),
         owner_merchant_overrides: Sequence[dict[str, str]] = (),
     ) -> dict[str, Any]:
+        self._check_scan_backoff(user_id=user_id, account_id=account_id)
         page = max(1, min(_MAX_PAGE, int(page)))
         per_page = max(1, min(_MAX_PER_PAGE, int(per_page)))
         clean_vocab = validate_owner_category_vocabulary(list(owner_category_vocabulary))
@@ -2491,7 +2608,7 @@ class GmailLiveReceiptsService:
                         code="GMAIL_RECEIPT_ACCOUNT_CHANGED",
                     )
                 if should_scan_delta(cursor, checkpoint):
-                    return await self._scan_delta_page(
+                    delta_result = await self._scan_delta_page(
                         authority=authority,
                         require_access=require_access,
                         consent_token=consent_token,
@@ -2502,6 +2619,8 @@ class GmailLiveReceiptsService:
                         owner_category_vocabulary=clean_vocab,
                         owner_merchant_overrides=clean_overrides,
                     )
+                    self._record_scan_success(user_id=user_id, account_id=account_id)
+                    return delta_result
                 continuation = (
                     self._read_scan_cursor(authority, cursor, page, per_page) if cursor else None
                 )
@@ -2676,6 +2795,7 @@ class GmailLiveReceiptsService:
                         bool(evidence["total_candidates"]) for _item, evidence, _reason in projected
                     ),
                 }
+                self._record_scan_success(user_id=user_id, account_id=account_id)
                 return {
                     **bootstrap_checkpoint(
                         self._secret(),
@@ -2721,7 +2841,19 @@ class GmailLiveReceiptsService:
                         "evidence_counts": evidence_counts,
                     },
                 }
+        except GmailApiError as exc:
+            self._record_scan_failure(
+                user_id=user_id,
+                account_id=account_id,
+                code=exc.code,
+            )
+            raise
         except TimeoutError:
+            self._record_scan_failure(
+                user_id=user_id,
+                account_id=account_id,
+                code="GMAIL_RECEIPT_SCAN_TIMEOUT",
+            )
             raise GmailApiError(
                 "The Gmail receipt scan timed out. Please try again.",
                 status_code=504,

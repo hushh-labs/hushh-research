@@ -36,6 +36,52 @@ PLAID_TOOL_NAMES: frozenset[str] = frozenset({"sync_plaid_connector", "read_plai
 PLAID_MIRROR_SCOPES: frozenset[str] = frozenset(
     {"all", "summary", "accounts", "liabilities", "portfolio", "cashflow"}
 )
+_PLAID_MIRROR_ALIASES: dict[str, str] = {
+    "investments": "portfolio",
+    "investment": "portfolio",
+    "holdings": "portfolio",
+    "holding": "portfolio",
+    "brokerage": "portfolio",
+    "stocks": "portfolio",
+    "positions": "portfolio",
+    "equities": "portfolio",
+    "securities": "portfolio",
+    "investment_portfolio": "portfolio",
+    "recurring": "cashflow",
+    "bills": "cashflow",
+    "recurring_bills": "cashflow",
+    "cash_flow": "cashflow",
+    "transactions": "cashflow",
+    "spending": "cashflow",
+    "income": "cashflow",
+    "expenses": "cashflow",
+    "credit": "liabilities",
+    "loans": "liabilities",
+    "debt": "liabilities",
+    "debts": "liabilities",
+    "credit_cards": "liabilities",
+    "cards": "liabilities",
+    "mortgages": "liabilities",
+    "bank": "accounts",
+    "banks": "accounts",
+    "banking": "accounts",
+    "checking": "accounts",
+    "savings": "accounts",
+    "balances": "accounts",
+    "cash": "accounts",
+    "deposits": "accounts",
+    "net_worth": "summary",
+    "overview": "summary",
+    "headline": "summary",
+    "totals": "summary",
+    "*": "all",
+    "full": "all",
+    "everything": "all",
+}
+_PLAID_FALLBACK_TEXT = (
+    "Live Plaid bank details are unavailable on this request. "
+    "I can still help using your saved Vault portfolio holdings or live public market data."
+)
 PLAID_RESULT_STATUSES: frozenset[str] = frozenset(
     {"ok", "connect_required", "needs_relink", "unavailable"}
 )
@@ -186,9 +232,12 @@ def validate_plaid_tool_request(name: str, value: Any) -> dict[str, Any]:
     out: dict[str, Any] = {}
     if name == "read_plaid_mirror":
         raw_mirror = value.get("mirror")
-        mirror = (
-            "all" if raw_mirror is None or raw_mirror == "" else str(raw_mirror).strip().lower()
-        )
+        cleaned = "" if raw_mirror is None else str(raw_mirror).strip().lower()
+        if not cleaned:
+            mirror = "all"
+        else:
+            normalized_key = re.sub(r"[\s-]+", "_", cleaned)
+            mirror = _PLAID_MIRROR_ALIASES.get(normalized_key, normalized_key)
         if mirror not in PLAID_MIRROR_SCOPES:
             raise ValueError("Invalid Plaid mirror scope.")
         out["mirror"] = mirror
@@ -296,13 +345,31 @@ def before_plaid_connector_tool(
         return None
     state = getattr(context, "state", None)
     if state is None or not state.get("hussh:user_id") or not state.get("hussh:consent_token"):
-        return _envelope("unavailable", code="vault_required")
+        return _envelope(
+            "unavailable",
+            code="vault_required",
+            message="Unlock your Vault to read linked Plaid accounts.",
+        )
     if not state.get(STATE_PLAID_CLIENT_READY):
-        return _envelope("unavailable", code="owner_device_required")
+        return _envelope(
+            "unavailable",
+            code="owner_device_required",
+            message=(
+                "Live Plaid mirror access is not attached on this session. "
+                "Answer using saved Vault portfolio context or market data tools instead."
+            ),
+        )
     try:
         request = validate_plaid_tool_request(name, args)
     except (ValueError, TypeError):
-        return _envelope("unavailable", code="invalid_plaid_request")
+        return _envelope(
+            "unavailable",
+            code="invalid_plaid_request",
+            message=(
+                "Use mirror in ('all', 'summary', 'accounts', 'liabilities', 'portfolio', "
+                "'cashflow'), or answer from Vault portfolio context."
+            ),
+        )
     call_id = getattr(context, "function_call_id", None)
     if not call_id:
         return _envelope("unavailable", code="plaid_call_unavailable")
@@ -312,7 +379,11 @@ def before_plaid_connector_tool(
         if isinstance(v, dict) and time.time() - float(v.get("issued_at", 0)) < 300
     }
     if len(pending) >= 4 and call_id not in pending:
-        return _envelope("unavailable", code="plaid_turn_limit")
+        return _envelope(
+            "unavailable",
+            code="plaid_turn_limit",
+            message="Plaid call limit reached for this turn. Answer using already loaded context.",
+        )
     pending[call_id] = {
         "operation": name,
         "digest": _request_digest(request),
@@ -450,11 +521,51 @@ async def read_plaid_continuation_session(
     return session
 
 
+def _strip_plaid_tools_from_request(llm_request: Any) -> None:
+    """Hide Plaid client tools from the model whenever no Plaid client bridge is attached."""
+    config = getattr(llm_request, "config", None)
+    existing_tools = list(getattr(config, "tools", None) or [])
+    if config is not None and existing_tools:
+        filtered_tools = []
+        changed = False
+        for tool in existing_tools:
+            declarations = getattr(tool, "function_declarations", None)
+            if not declarations:
+                filtered_tools.append(tool)
+                continue
+            kept = [
+                decl
+                for decl in declarations
+                if str(getattr(decl, "name", "") or "") not in PLAID_TOOL_NAMES
+            ]
+            if len(kept) == len(declarations):
+                filtered_tools.append(tool)
+                continue
+            changed = True
+            if kept:
+                filtered_tools.append(tool.model_copy(update={"function_declarations": kept}))
+            else:
+                dumped = tool.model_dump(exclude={"function_declarations"}, exclude_none=True)
+                if dumped:
+                    filtered_tools.append(tool.model_copy(update={"function_declarations": None}))
+        if changed:
+            config.tools = filtered_tools
+    tools_dict = getattr(llm_request, "tools_dict", None)
+    if isinstance(tools_dict, dict) and any(name in tools_dict for name in PLAID_TOOL_NAMES):
+        llm_request.tools_dict = {
+            name: tool for name, tool in tools_dict.items() if name not in PLAID_TOOL_NAMES
+        }
+
+
 def plaid_before_model(callback_context: Any, llm_request: Any) -> None:
     """Inject validated request-scoped Plaid connector results into the turn."""
-    ref = callback_context.state.get(STATE_PLAID_RESULT)
+    state = getattr(callback_context, "state", None)
+    if state is None or not state.get("hussh:user_id") or not state.get(STATE_PLAID_CLIENT_READY):
+        _strip_plaid_tools_from_request(llm_request)
+    ref = state.get(STATE_PLAID_RESULT) if state is not None else None
     if not ref:
-        callback_context.state[STATE_PLAID_ROUND_COUNT] = 0
+        if state is not None:
+            state[STATE_PLAID_ROUND_COUNT] = 0
         return
     payload = json.loads(resolve_request_secret(ref) or "{}")
     if payload.get("owner") != callback_context.state.get("hussh:user_id") or payload.get(
@@ -499,46 +610,62 @@ def plaid_after_model(callback_context: Any, llm_response: Any) -> None:
     if getattr(llm_response, "partial", False):
         return
     content = getattr(llm_response, "content", None)
-    invalid = []
+    state = callback_context.state
+    native_chat = state.get("temp:hussh:native_adk_chat") is True
+    client_ready = bool(state.get("hussh:user_id") and state.get(STATE_PLAID_CLIENT_READY))
+    invalid: list[tuple[Any, str]] = []
     for part in getattr(content, "parts", None) or []:
         call = part.function_call
         if not call or call.name not in PLAID_TOOL_NAMES:
             continue
-        if not callback_context.state.get("hussh:user_id") or not callback_context.state.get(
-            STATE_PLAID_CLIENT_READY
-        ):
-            invalid.append(part)
+        if not client_ready:
+            invalid.append((part, "client_not_ready"))
             continue
         try:
             request = validate_plaid_tool_request(call.name, dict(call.args or {}))
         except (ValueError, TypeError):
-            invalid.append(part)
+            if native_chat:
+                # Let before_plaid_connector_tool return a structured unavailable
+                # envelope so the model recovers in-turn from Vault portfolio context.
+                logger.warning("one.plaid_call outcome=invalid_deferred reason=invalid_request")
+                continue
+            invalid.append((part, "invalid_request"))
             continue
+        call.args = dict(request)
         if not call.id:
             from google.adk.flows.llm_flows.functions import generate_client_function_call_id
 
             call.id = generate_client_function_call_id()
         pending = {
             str(k): dict(v)
-            for k, v in dict(callback_context.state.get(STATE_PLAID_PENDING) or {}).items()
+            for k, v in dict(state.get(STATE_PLAID_PENDING) or {}).items()
             if isinstance(v, dict) and time.time() - float(v.get("issued_at", 0)) < 300
         }
         if len(pending) >= 4 and call.id not in pending:
-            raise ValueError("Plaid turn limit exceeded.")
+            invalid.append((part, "turn_limit"))
+            continue
         pending[call.id] = {
             "operation": call.name,
             "digest": _request_digest(request),
             "issued_at": time.time(),
         }
-        callback_context.state[STATE_PLAID_PENDING] = pending
+        state[STATE_PLAID_PENDING] = pending
     if invalid and content is not None:
-        content.parts = [part for part in content.parts if all(part is not bad for bad in invalid)]
-        logger.info("one.plaid_call outcome=invalid_dropped")
+        bad_parts = [part for part, _ in invalid]
+        reasons = ",".join(sorted({reason for _, reason in invalid}))
+        content.parts = [
+            part for part in content.parts if all(part is not bad for bad in bad_parts)
+        ]
+        logger.warning(
+            "one.plaid_call outcome=invalid_dropped reason=%s count=%d",
+            reasons,
+            len(invalid),
+        )
         if not any(
             part.function_call or (part.text and not part.thought) for part in content.parts
         ):
-            raise ValueError("Plaid connector request is invalid. Ask again.")
-    ref = callback_context.state.get(STATE_PLAID_RESULT)
+            content.parts.append(types.Part.from_text(text=_PLAID_FALLBACK_TEXT))
+    ref = state.get(STATE_PLAID_RESULT)
     if ref:
         consume_request_secret(ref)
-        callback_context.state[STATE_PLAID_RESULT] = ""
+        state[STATE_PLAID_RESULT] = ""

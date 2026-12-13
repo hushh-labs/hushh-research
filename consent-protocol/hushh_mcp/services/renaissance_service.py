@@ -77,12 +77,38 @@ class RenaissanceService:
     def __init__(self):
         self._db = None
         self._cache_lock = threading.RLock()
+        self._logged_hub_db_unavailable = False
         self._universe_cache: (
             tuple[int, float, list[dict[str, Any]], dict[str, dict[str, Any]]] | None
         ) = None
         self._ticker_cache: dict[tuple[int, str], tuple[float, dict[str, Any] | None]] = {}
         self._avoid_cache: tuple[int, float, dict[str, dict[str, Any]]] | None = None
         self._criteria_cache: tuple[int, float, list[dict[str, Any]], str] | None = None
+
+    def _hub_db_configured(self) -> bool:
+        """Return True when a hub DB client is injected or hub credentials are configured."""
+        if self._db is not None:
+            return True
+        if os.getenv("DB_OFFLINE", "").strip().lower() in {"1", "true", "yes", "on"}:
+            return True
+        has_user = bool(os.getenv("DB_USER", "").strip())
+        has_password = bool(os.getenv("DB_PASSWORD", "").strip())
+        has_target = bool((os.getenv("DB_UNIX_SOCKET", "") or os.getenv("DB_HOST", "")).strip())
+        return has_user and has_password and has_target
+
+    @staticmethod
+    def _is_missing_db_credentials_error(exc: BaseException) -> bool:
+        return isinstance(exc, OSError) and "database credentials not set" in str(exc).lower()
+
+    def _log_hub_db_unavailable(self, operation: str) -> None:
+        with self._cache_lock:
+            if self._logged_hub_db_unavailable:
+                return
+            self._logged_hub_db_unavailable = True
+        logger.info(
+            "renaissance_hub_db_unavailable operation=%s mode=graceful_unavailable",
+            operation,
+        )
 
     def invalidate_cache(self) -> None:
         """Clear all in-memory reference table caches."""
@@ -108,6 +134,9 @@ class RenaissanceService:
         self,
     ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]] | None:
         """Load and cache the full Renaissance universe table for the current DB."""
+        if not self._hub_db_configured():
+            self._log_hub_db_unavailable("universe_snapshot")
+            return None
         db = self.db
         db_id = id(db)
         now = time.monotonic()
@@ -130,6 +159,9 @@ class RenaissanceService:
                 if isinstance(row, dict) and row.get("ticker")
             ]
         except Exception as exc:
+            if self._is_missing_db_credentials_error(exc):
+                self._log_hub_db_unavailable("universe_snapshot")
+                return None
             logger.error("Error getting all investable stocks: %s", exc, exc_info=True)
             return None
 
@@ -243,6 +275,9 @@ class RenaissanceService:
             ]
 
         if normalized == "renaissance_avoid":
+            if not self._hub_db_configured():
+                self._log_hub_db_unavailable("list_members_avoid")
+                return []
             try:
                 avoid_map = await self._load_avoid_map()
                 rows = sorted(avoid_map.values(), key=lambda r: str(r.get("ticker") or ""))
@@ -293,6 +328,9 @@ class RenaissanceService:
         normalized = str(ticker or "").strip().upper()
         if not normalized:
             return False, None
+        if not self._hub_db_configured():
+            self._log_hub_db_unavailable("is_investable")
+            return False, None
         db = self.db
         db_id = id(db)
         now = time.monotonic()
@@ -340,6 +378,9 @@ class RenaissanceService:
             return False, None
 
         except Exception as e:
+            if self._is_missing_db_credentials_error(e):
+                self._log_hub_db_unavailable("is_investable")
+                return False, None
             logger.error("Error checking Renaissance universe: %s", e, exc_info=True)
             return False, None
 
@@ -402,6 +443,18 @@ class RenaissanceService:
         - source: str | None
         """
         normalized = str(ticker or "").strip().upper()
+        if not self._hub_db_configured():
+            self._log_hub_db_unavailable("avoid_context")
+            return {
+                "is_avoid": False,
+                "screening_available": False,
+                "ticker": normalized,
+                "category": None,
+                "company_name": None,
+                "sector": None,
+                "why_avoid": None,
+                "source": None,
+            }
         avoid_map = await self._load_avoid_map()
         row = avoid_map.get(normalized)
         if row:
@@ -427,6 +480,9 @@ class RenaissanceService:
 
     async def get_screening_criteria(self) -> list[dict]:
         """Return all screening criteria rows (for UI and LLM prompting)."""
+        if not self._hub_db_configured():
+            self._log_hub_db_unavailable("screening_criteria")
+            return []
         db = self.db
         db_id = id(db)
         now = time.monotonic()
@@ -464,9 +520,12 @@ class RenaissanceService:
         """
         Build a compact Renaissance rubric string for prompts.
 
-        This is intentionally short: it’s meant to ground the LLM in the
+        This is intentionally short: it's meant to ground the LLM in the
         criteria-first approach, not to duplicate the entire rubric verbatim.
         """
+        if not self._hub_db_configured():
+            self._log_hub_db_unavailable("screening_context")
+            return ""
         db = self.db
         db_id = id(db)
         now = time.monotonic()
@@ -496,6 +555,25 @@ class RenaissanceService:
         - sector_peers: list of tickers in same sector/tier
         """
         normalized = str(ticker or "").strip().upper()
+        if not self._hub_db_configured():
+            self._log_hub_db_unavailable("analysis_context")
+            return {
+                "is_investable": False,
+                "screening_available": False,
+                "curation_conflict": False,
+                "tier": None,
+                "tier_description": "Renaissance screening is unavailable in this private runtime",
+                "conviction_weight": 0.0,
+                "investment_thesis": "",
+                "fcf_billions": None,
+                "sector_peers": [],
+                "recommendation_bias": "NEUTRAL",
+                "is_avoid": False,
+                "avoid_category": None,
+                "avoid_reason": None,
+                "avoid_source": None,
+                "screening_criteria": "",
+            }
         # Load universe snapshot, avoid context, and screening rubric concurrently.
         # Warming the full universe snapshot once eliminates repeated per-ticker
         # and peer queries across portfolio analysis and multi-agent stock debates.

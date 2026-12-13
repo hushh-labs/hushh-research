@@ -75,6 +75,13 @@ async def draft_envelope(user_id: str, fields: dict[str, str], state: Any) -> di
     if legacy and envelope.get("status") == "ok" and envelope.get("recipients"):
         logger.info("one.email_draft.recipients outcome=legacy_names")
         return dict(_ADDRESS_REQUIRED)
+    if envelope.get("status") == "ok":
+        subject = str(fields.get("subject") or "").strip()[:512]
+        body = str(fields.get("body") or "").strip()[:1200]
+        if subject:
+            envelope["subject"] = subject
+        if body:
+            envelope["body_preview"] = body
     return envelope
 
 
@@ -84,15 +91,16 @@ async def draft_opened_result(
     """The draft-opened result: resolved envelope, matched names and send readiness.
 
     One reads this result for the current turn, and the live card takes its
-    recipients and send readiness from it. Durable history keeps neither this
-    call's draft fields nor its result: ``external_read_projection`` empties
-    the call's arguments and replaces its result with a redaction marker before
-    a session is stored. The request text and any Drive file ID remain in the
-    pending directive (``hussh:pending_directive:gmail_email_draft``), which is
-    stored with the session.
+    recipients, display subject/preview, and send readiness from it. Durable
+    history keeps neither this call's draft fields nor its result:
+    ``external_read_projection`` empties the call's arguments and replaces its
+    result with a redaction marker before a session is stored. The request text
+    and any Drive file ID remain in the pending directive
+    (``hussh:pending_directive:gmail_email_draft``), which is stored with the
+    session.
     """
     gmail_send = await gmail_send_readiness(user_id)
-    return {
+    result: dict[str, Any] = {
         "status": "draft_opened",
         "prefilled": prefilled,
         "envelope": {key: envelope[key] for key in ("to", "cc", "bcc")},
@@ -100,6 +108,13 @@ async def draft_opened_result(
         "gmail_send": gmail_send,
         "message": draft_opened_message(gmail_send),
     }
+    subject = str(envelope.get("subject") or "").strip()[:512]
+    if subject:
+        result["subject"] = subject
+    body_preview = str(envelope.get("body_preview") or "").strip()[:1200]
+    if body_preview:
+        result["body_preview"] = body_preview
+    return result
 
 
 __all__ = ["draft_envelope", "draft_field_refusal", "draft_opened_result"]

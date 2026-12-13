@@ -30,6 +30,7 @@ import {
   useSyncExternalStore,
   useTransition,
   type ClipboardEvent as ReactClipboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -80,7 +81,13 @@ import {
   BrowserTasksMessageSlot,
   BrowserTasksTimelineProvider,
 } from "@/components/computer-use/computer-use-active-tasks";
-import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import {
+  applyA2uiMessage,
+  ONE_A2UI_CATALOG,
+  settleA2uiProposalSurface,
+  type A2uiSurface,
+} from "@/lib/a2ui/surface-store";
+import type { A2uiSemanticRole } from "@/lib/a2ui/theme";
 import { applyCompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
 import type { ComputerUseSnapshot } from "@/lib/computer-use/contracts";
 import {
@@ -425,7 +432,6 @@ import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calenda
 import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
-import { resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { areGoalsAvailable } from "@/lib/goals/availability";
 import type { GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
@@ -8149,7 +8155,10 @@ export function AgentChatWorkspace({
         };
       }
 
-      if (toolEvent.actionId === "messages.send_direct") {
+      if (
+        toolEvent.actionId === "messages.send_direct" ||
+        toolEvent.actionId === "messages.send_confirm"
+      ) {
         const recipientPersonRef = String(
           toolEvent.slots?.recipientPersonRef ?? toolEvent.slots?.recipient_person_ref ?? "",
         ).trim();
@@ -8200,7 +8209,10 @@ export function AgentChatWorkspace({
         }
       }
 
-      if (toolEvent.actionId === "circle_chat.send") {
+      if (
+        toolEvent.actionId === "circle_chat.send" ||
+        toolEvent.actionId === "circle_chat.send_confirm"
+      ) {
         const circleId = String(
           toolEvent.slots?.circleId ?? toolEvent.slots?.circle_id ?? "",
         ).trim();
@@ -8758,7 +8770,7 @@ export function AgentChatWorkspace({
       if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
         !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
       if ("instruction" in proposal || "operation" in proposal) {
-        if (!areScheduledTasksAvailable() || resolveDiagnosticEnvironment() !== "development") return;
+        if (!areScheduledTasksAvailable()) return;
         hasPodScheduleReview = true;
       }
       setScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
@@ -9416,12 +9428,12 @@ export function AgentChatWorkspace({
           onGoalPlanProposal: (proposal) => {
             if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
               !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
-            const conversational = areGoalsAvailable() && resolveDiagnosticEnvironment() === "development";
+            const conversational = areGoalsAvailable();
             if ("workspace" in proposal && !conversational) return;
             if (conversational) admittedGoal ??= proposal;
             setGoalPlanReview(current => current?.assistantId === assistantMessageId ? current :
               { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
-            if (!("workspace" in proposal) && proposal.clarification && resolveDiagnosticEnvironment() === "development") {
+            if (!("workspace" in proposal) && proposal.clarification && conversational) {
               const question = proposal.clarification.question;
               updateMessage(assistantMessageId, message => ({
                 ...message,
@@ -12094,7 +12106,7 @@ export function AgentChatWorkspace({
     () => (latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : []),
     [latestVisibleMessage],
   );
-  const conversationalGoals = resolveDiagnosticEnvironment() === "development";
+  const conversationalGoals = areGoalsAvailable();
   const showGoalReview = areGoalsAvailable() && goalPlanReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     (conversationalGoals || (!("workspace" in goalPlanReview.proposal) && !goalPlanReview.proposal.clarification)) &&
     goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
@@ -12103,7 +12115,23 @@ export function AgentChatWorkspace({
   const activeGoalDraft = showGoalReview && (!conversationalGoals ||
     (latestVisibleMessage?.id === goalPlanReview.assistantId && latestVisibleMessage.status === "done" &&
       !latestVisibleMessage.restoredFromHistory && !redactedAnswerIds.has(latestVisibleMessage.id)));
-  const showScheduleReview = areScheduledTasksAvailable() && scheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
+  const scheduleMessageHasA2uiProposal = Boolean(
+    scheduleReview &&
+      "instruction" in scheduleReview.proposal &&
+      messages.some((message) => {
+        if (message.id !== scheduleReview.assistantId) return false;
+        const surfaces =
+          liveNativeVisual?.assistantMessageId === message.id
+            ? liveNativeVisual.surfaces
+            : message.nativeSurfaces;
+        if (!surfaces?.size) return false;
+        for (const surface of surfaces.values()) {
+          if (surface.dataModel?.surfaceKind === "schedule_proposal") return true;
+        }
+        return false;
+      }),
+  );
+  const showScheduleReview = areScheduledTasksAvailable() && scheduleReview && !scheduleMessageHasA2uiProposal && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     scheduleReview.ownerId === planningCredentials.userId && scheduleReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === scheduleReview.assistantId &&
       !message.receiptRedacted && !message.consentAccessEnded) &&
@@ -12747,6 +12775,472 @@ export function AgentChatWorkspace({
   const dispatchSuggestedPrompt = useCallback((prompt: string) => {
     submitSuggestedPromptRef.current(prompt);
   }, []);
+  const recordPlanningOutcome = useCallback(
+    (review: { assistantId: string; ownerId: string; epoch: number }, outcome: ChatPlanningOutcome) => {
+      if (workspaceOwnerIdRef.current !== review.ownerId || !isVaultSessionEpochCurrent(review.epoch)) return;
+      // Something was built, or a run finished: the one place a milestone starts.
+      if (oneMilestoneKindForOutcome(outcome)) {
+        emitOneMilestone(`${review.assistantId}:${outcome.kind}:${"goalId" in outcome ? outcome.goalId : "taskId" in outcome ? outcome.taskId : ""}`);
+      }
+      updateMessage(review.assistantId, message => {
+        const previous = message.planningActivity;
+        const outcomes = previous?.ownerId === review.ownerId && previous.epoch === review.epoch
+          ? previous.outcomes.filter(item => item.kind !== outcome.kind)
+          : [];
+        return { ...message, planningActivity: {
+          ownerId: review.ownerId, epoch: review.epoch, outcomes: [...outcomes, outcome],
+          question: previous?.ownerId === review.ownerId && previous.epoch === review.epoch ? previous.question : undefined,
+        } };
+      });
+    },
+    [updateMessage],
+  );
+  const a2uiInflightIntentsRef = useRef<Set<string>>(new Set());
+  const settleMessageA2uiSurface = useCallback(
+    (
+      messageId: string,
+      surfaceId: string | null,
+      statusLabel: string,
+      semanticRole: A2uiSemanticRole = "neutral",
+      matchKind?: string,
+    ) => {
+      const shouldSettleSurface = (sid: string, surface: A2uiSurface): boolean => {
+        if (surfaceId) return sid === surfaceId;
+        if (matchKind) return surface.dataModel?.surfaceKind === matchKind;
+        return true;
+      };
+      const mapSurfaces = (surfaces: ReadonlyMap<string, A2uiSurface> | undefined) => {
+        if (!surfaces?.size) return surfaces;
+        let changed = false;
+        const next = new Map<string, A2uiSurface>();
+        for (const [sid, surf] of surfaces.entries()) {
+          if (shouldSettleSurface(sid, surf)) {
+            next.set(sid, settleA2uiProposalSurface(surf, statusLabel, semanticRole));
+            changed = true;
+          } else {
+            next.set(sid, surf);
+          }
+        }
+        return changed ? next : surfaces;
+      };
+      setMessages((current) =>
+        current.map((msg) => {
+          if (msg.id !== messageId) return msg;
+          const nextNative = mapSurfaces(msg.nativeSurfaces);
+          let expChanged = false;
+          const nextStructured = msg.structuredExperiences?.map((entry) => {
+            if (
+              entry.experience.type === "one.a2ui_surface.v1" &&
+              shouldSettleSurface(entry.experience.surfaceId, entry.experience.surface)
+            ) {
+              expChanged = true;
+              return {
+                ...entry,
+                experience: {
+                  ...entry.experience,
+                  surface: settleA2uiProposalSurface(entry.experience.surface, statusLabel, semanticRole),
+                },
+              };
+            }
+            return entry;
+          });
+          if (nextNative === msg.nativeSurfaces && !expChanged) return msg;
+          return {
+            ...msg,
+            ...(nextNative ? { nativeSurfaces: nextNative } : {}),
+            ...(expChanged && nextStructured ? { structuredExperiences: nextStructured } : {}),
+          };
+        }),
+      );
+      setVisualTurn((current) => {
+        if (!current?.nativeVisual || current.nativeVisual.assistantMessageId !== messageId) {
+          return current;
+        }
+        const nextSurfaces = mapSurfaces(current.nativeVisual.surfaces);
+        if (!nextSurfaces || nextSurfaces === current.nativeVisual.surfaces) return current;
+        const nextVisual = { ...current.nativeVisual, surfaces: nextSurfaces };
+        if (applicationOwnerId) {
+          patchActiveAgentTurnSession(applicationOwnerId, current.turnToken, {
+            nativeVisual: nextVisual,
+          });
+        }
+        return { ...current, nativeVisual: nextVisual };
+      });
+    },
+    [applicationOwnerId],
+  );
+  const findMessageA2uiSurface = useCallback(
+    (messageId: string, surfaceId: string | null): A2uiSurface | null => {
+      if (
+        liveNativeVisual?.assistantMessageId === messageId &&
+        liveNativeVisual.surfaces.size > 0
+      ) {
+        if (surfaceId && liveNativeVisual.surfaces.has(surfaceId)) {
+          return liveNativeVisual.surfaces.get(surfaceId) ?? null;
+        }
+      }
+      const msg = messagesRef.current.find((item) => item.id === messageId);
+      if (!msg) return null;
+      if (surfaceId && msg.nativeSurfaces?.has(surfaceId)) {
+        return msg.nativeSurfaces.get(surfaceId) ?? null;
+      }
+      if (surfaceId && msg.structuredExperiences?.length) {
+        const found = msg.structuredExperiences.find(
+          (entry) =>
+            entry.experience.type === "one.a2ui_surface.v1" &&
+            entry.experience.surfaceId === surfaceId,
+        );
+        if (found?.experience.type === "one.a2ui_surface.v1") {
+          return found.experience.surface;
+        }
+      }
+      return null;
+    },
+    [liveNativeVisual],
+  );
+  const handleA2uiInlineProposalIntent = useCallback(
+    async (messageId: string, surfaceId: string | null, rawIntent: string): Promise<boolean> => {
+      const trimmedIntent = rawIntent.trim();
+      const colonIdx = trimmedIntent.indexOf(":");
+      const head = colonIdx >= 0 ? trimmedIntent.slice(0, colonIdx) : trimmedIntent;
+      const target = colonIdx >= 0 ? trimmedIntent.slice(colonIdx + 1).trim() : "";
+      const surface = findMessageA2uiSurface(messageId, surfaceId);
+      const dataField = (key: string): string => {
+        const value = surface?.dataModel?.[key];
+        return typeof value === "string" ? value.trim() : "";
+      };
+
+      if (head === "schedules.dismiss_proposal" || head === "schedule.cancel" || head === "schedules.cancel") {
+        settleMessageA2uiSurface(messageId, surfaceId, "Cancelled", "neutral", "schedule_proposal");
+        setScheduleReview((current) => (current?.assistantId === messageId ? null : current));
+        toast.info("Schedule cancelled.");
+        return true;
+      }
+
+      if (head === "schedules.confirm_proposal" || head === "schedule.activate" || head === "schedules.activate") {
+        const inflightKey = `${messageId}:${surfaceId ?? "schedule"}:confirm`;
+        if (a2uiInflightIntentsRef.current.has(inflightKey)) return true;
+        a2uiInflightIntentsRef.current.add(inflightKey);
+        try {
+          const activeSchedule =
+            scheduleReview &&
+            scheduleReview.assistantId === messageId &&
+            "instruction" in scheduleReview.proposal
+              ? scheduleReview
+              : null;
+          if (activeSchedule && "instruction" in activeSchedule.proposal && applicationOwnerId) {
+            const proposal = activeSchedule.proposal;
+            const repeat = proposal.repeat === "weekdays" ? "weekly" : proposal.repeat;
+            const repeating = repeat !== "once";
+            const firstRun = proposal.runAt;
+            const expiry = repeating ? proposal.endsAt : firstRun === null ? null : firstRun + 1800;
+            if (firstRun !== null && expiry !== null && expiry > firstRun) {
+              const { ONE_TASK_TEMPLATE, PodScheduledTasksClient, PodScheduleError, scheduledRunBlockMessage } =
+                await import("@/lib/services/pod-scheduled-tasks");
+              const client = new PodScheduledTasksClient(applicationOwnerId);
+              const scheduleController = new AbortController();
+              try {
+                const status = await client.status(scheduleController.signal);
+                if (!status.available || !status.templates.includes(ONE_TASK_TEMPLATE)) {
+                  toast.error(
+                    scheduledRunBlockMessage(status.code) ??
+                      "Scheduled runs are unavailable on your private agent.",
+                  );
+                  return true;
+                }
+                const task = await client.scheduleOne(
+                  {
+                    title: proposal.title,
+                    goal: proposal.instruction,
+                    runAt: firstRun,
+                    expiresAt: expiry,
+                    timezone: proposal.timezone,
+                    requestId: crypto.randomUUID(),
+                    ...(repeating
+                      ? {
+                          recurrence: {
+                            repeat,
+                            ...(proposal.repeat === "weekdays" ? { weekdays: [0, 1, 2, 3, 4] } : {}),
+                          },
+                        }
+                      : {}),
+                  },
+                  scheduleController.signal,
+                );
+                if (task.state === "scheduled" || task.state === "running" || task.state === "completed") {
+                  recordPlanningOutcome(activeSchedule, { kind: "schedule", state: task.state, taskId: task.id });
+                  setScheduleReview((current) => (current === activeSchedule ? null : current));
+                  settleMessageA2uiSurface(messageId, surfaceId, "Scheduled", "success", "schedule_proposal");
+                  toast.success("Schedule activated.");
+                  return true;
+                }
+              } catch (error) {
+                const refusal = error instanceof PodScheduleError ? scheduledRunBlockMessage(error.code) : null;
+                toast.error(refusal ?? "Could not activate this schedule. Try again.");
+                return true;
+              }
+            }
+          }
+          settleMessageA2uiSurface(messageId, surfaceId, "Activation requested", "action", "schedule_proposal");
+          dispatchSuggestedPrompt("Confirm and activate this recurring schedule.");
+          return true;
+        } finally {
+          a2uiInflightIntentsRef.current.delete(inflightKey);
+        }
+      }
+
+      if (head === "calendar.dismiss_proposal") {
+        const proposalId = target || dataField("proposalId");
+        settleMessageA2uiSurface(messageId, surfaceId, "Dismissed", "neutral", "calendar_proposal");
+        setPendingSpecialistDirective((current) => {
+          if (!current || current.delegateAgentId !== "agent_calendar") return current;
+          const pendingId = String(
+            (current.directive.payload as Record<string, unknown> | undefined)?.proposalId ?? "",
+          ).trim();
+          if (!proposalId || !pendingId || pendingId === proposalId) return null;
+          return current;
+        });
+        toast.info("Calendar proposal dismissed.");
+        return true;
+      }
+
+      if (head === "calendar.confirm_proposal") {
+        const proposalId = target || dataField("proposalId");
+        const inflightKey = `${messageId}:${surfaceId ?? proposalId}:cal_confirm`;
+        if (a2uiInflightIntentsRef.current.has(inflightKey)) return true;
+        a2uiInflightIntentsRef.current.add(inflightKey);
+        try {
+          if (isVaultUnlocked && vaultOwnerToken && /^gcal_[A-Za-z0-9_-]{16,120}$/.test(proposalId)) {
+            const { confirmPrivateGoogleAction } = await import(
+              "@/lib/services/private-google-connections"
+            );
+            await confirmPrivateGoogleAction(proposalId, "calendar", 1);
+            const calAction = dataField("calendarAction");
+            const settledLabel =
+              calAction === "cancel"
+                ? "Event cancelled"
+                : calAction === "reschedule"
+                  ? "Event rescheduled"
+                  : "Added to Calendar";
+            settleMessageA2uiSurface(messageId, surfaceId, settledLabel, "success", "calendar_proposal");
+            setPendingSpecialistDirective((current) => {
+              if (!current || current.delegateAgentId !== "agent_calendar") return current;
+              const pendingId = String(
+                (current.directive.payload as Record<string, unknown> | undefined)?.proposalId ?? "",
+              ).trim();
+              return !pendingId || pendingId === proposalId ? null : current;
+            });
+            toast.success(`${settledLabel}.`);
+            return true;
+          }
+          settleMessageA2uiSurface(messageId, surfaceId, "Confirmation sent", "action", "calendar_proposal");
+          dispatchSuggestedPrompt(
+            proposalId
+              ? `Confirm and apply calendar proposal ${proposalId}.`
+              : "Confirm and apply this calendar proposal.",
+          );
+          return true;
+        } catch (error) {
+          toast.error(
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not confirm this Calendar event.",
+          );
+          return true;
+        } finally {
+          a2uiInflightIntentsRef.current.delete(inflightKey);
+        }
+      }
+
+      if (head === "messages.cancel_send" || head === "circle_chat.cancel_send") {
+        const proposalId = target || dataField("proposalId");
+        settleMessageA2uiSurface(messageId, surfaceId, "Cancelled", "neutral");
+        setPendingAppAction((current) => {
+          if (!current) return current;
+          const actionId = current.event.actionId;
+          const isMsgAction =
+            actionId === "messages.send_direct" ||
+            actionId === "messages.send_confirm" ||
+            actionId === "circle_chat.send" ||
+            actionId === "circle_chat.send_confirm";
+          if (!isMsgAction) return current;
+          const pendingProposalId = String(current.event.slots?.proposalId ?? "").trim();
+          return !proposalId || !pendingProposalId || pendingProposalId === proposalId ? null : current;
+        });
+        toast.info("Message cancelled.");
+        return true;
+      }
+
+      if (head === "messages.send_confirm" || head === "circle_chat.send_confirm") {
+        const proposalId = target || dataField("proposalId");
+        const inflightKey = `${messageId}:${surfaceId ?? proposalId}:msg_confirm`;
+        if (a2uiInflightIntentsRef.current.has(inflightKey)) return true;
+        a2uiInflightIntentsRef.current.add(inflightKey);
+        try {
+          const matchingSlots =
+            pendingAppAction &&
+            (pendingAppAction.event.actionId === "messages.send_direct" ||
+              pendingAppAction.event.actionId === "messages.send_confirm" ||
+              pendingAppAction.event.actionId === "circle_chat.send" ||
+              pendingAppAction.event.actionId === "circle_chat.send_confirm") &&
+            (!proposalId ||
+              !pendingAppAction.event.slots?.proposalId ||
+              String(pendingAppAction.event.slots.proposalId).trim() === proposalId)
+              ? pendingAppAction.event.slots
+              : undefined;
+
+          if (head === "messages.send_confirm") {
+            const recipientPersonRef =
+              dataField("recipientPersonRef") ||
+              String(matchingSlots?.recipientPersonRef ?? matchingSlots?.recipient_person_ref ?? "").trim();
+            const recipientName =
+              dataField("recipientName") ||
+              String(matchingSlots?.recipientName ?? matchingSlots?.recipient_name ?? "your connection").trim();
+            const body =
+              dataField("body") || String(matchingSlots?.body ?? "").trim();
+            const idToken = await ApiService.getFirebaseIdToken();
+            if (recipientPersonRef && body && idToken) {
+              const { DirectMessagesService } = await import(
+                "@/lib/services/direct-messages-service"
+              );
+              await DirectMessagesService.sendMessage({
+                idToken,
+                content: body,
+                recipientPersonRef,
+              });
+              setPendingAppAction((current) =>
+                current?.event.slots === matchingSlots ? null : current,
+              );
+              settleMessageA2uiSurface(messageId, surfaceId, "Sent", "success");
+              toast.success(`Sent message to ${recipientName}.`);
+              return true;
+            }
+          } else {
+            const circleId =
+              dataField("circleId") ||
+              String(matchingSlots?.circleId ?? matchingSlots?.circle_id ?? "").trim();
+            const circleName =
+              dataField("circleName") ||
+              String(matchingSlots?.circleName ?? matchingSlots?.circle_name ?? "your circle").trim();
+            const body =
+              dataField("body") || String(matchingSlots?.body ?? "").trim();
+            if (circleId && body && applicationOwnerId && vaultKey && vaultOwnerToken) {
+              const { CircleChatService } = await import(
+                "@/lib/services/circle-chat-service"
+              );
+              const session = {
+                circleId,
+                userId: applicationOwnerId,
+                vaultOwnerToken,
+                vaultKey,
+              };
+              await CircleChatService.initialize(session);
+              const sealed = await CircleChatService.prepare(session, body, null);
+              await CircleChatService.send(session, sealed);
+              setPendingAppAction((current) =>
+                current?.event.slots === matchingSlots ? null : current,
+              );
+              settleMessageA2uiSurface(messageId, surfaceId, "Posted", "success");
+              toast.success(`Posted to ${circleName}.`);
+              return true;
+            }
+          }
+          settleMessageA2uiSurface(messageId, surfaceId, "Confirmation sent", "action");
+          dispatchSuggestedPrompt(
+            proposalId
+              ? `Confirm and send message proposal ${proposalId}.`
+              : "Confirm and send this drafted message.",
+          );
+          return true;
+        } catch (error) {
+          toast.error(
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not send that message right now.",
+          );
+          return true;
+        } finally {
+          a2uiInflightIntentsRef.current.delete(inflightKey);
+        }
+      }
+
+      return false;
+    },
+    [
+      applicationOwnerId,
+      dispatchSuggestedPrompt,
+      findMessageA2uiSurface,
+      isVaultUnlocked,
+      pendingAppAction,
+      recordPlanningOutcome,
+      scheduleReview,
+      settleMessageA2uiSurface,
+      vaultKey,
+      vaultOwnerToken,
+    ],
+  );
+  const handleTranscriptA2uiClickCapture = useCallback(
+    (event: ReactMouseEvent<HTMLDivElement>) => {
+      const targetEl = event.target as HTMLElement | null;
+      const button = targetEl?.closest<HTMLButtonElement>("button[data-a2ui-intent]");
+      if (!button || button.disabled) return;
+      const intent = button.dataset.a2uiIntent?.trim();
+      if (!intent) return;
+      const colonIdx = intent.indexOf(":");
+      const head = colonIdx >= 0 ? intent.slice(0, colonIdx) : intent;
+      const handledHeads = new Set([
+        "calendar.confirm_proposal",
+        "calendar.dismiss_proposal",
+        "schedules.dismiss_proposal",
+        "schedules.confirm_proposal",
+        "schedule.cancel",
+        "schedules.cancel",
+        "schedule.activate",
+        "schedules.activate",
+        "messages.send_confirm",
+        "messages.cancel_send",
+        "circle_chat.send_confirm",
+        "circle_chat.cancel_send",
+      ]);
+      if (!handledHeads.has(head)) return;
+      const messageId = button.closest<HTMLElement>("[data-message-id]")?.dataset.messageId ?? null;
+      if (!messageId) return;
+      const surfaceId = button.closest<HTMLElement>("[data-a2ui-surface]")?.dataset.a2uiSurface ?? null;
+      event.preventDefault();
+      event.stopPropagation();
+      void handleA2uiInlineProposalIntent(messageId, surfaceId, intent);
+    },
+    [handleA2uiInlineProposalIntent],
+  );
+  const handleA2uiFollowUpPromptForMessage = useCallback(
+    (messageId: string, prompt: string) => {
+      const trimmed = prompt.trim();
+      if (trimmed === "Cancel this recurring schedule proposal.") {
+        void handleA2uiInlineProposalIntent(messageId, null, "schedules.dismiss_proposal");
+        return;
+      }
+      if (trimmed === "Confirm and activate this recurring schedule.") {
+        void handleA2uiInlineProposalIntent(messageId, null, "schedules.confirm_proposal");
+        return;
+      }
+      const calDismiss = trimmed.match(/^Dismiss calendar proposal (gcal_[A-Za-z0-9_-]{16,120})\.$/);
+      if (calDismiss || trimmed === "Dismiss this calendar proposal.") {
+        void handleA2uiInlineProposalIntent(
+          messageId,
+          null,
+          calDismiss ? `calendar.dismiss_proposal:${calDismiss[1]}` : "calendar.dismiss_proposal",
+        );
+        return;
+      }
+      const calConfirm = trimmed.match(/^Confirm and apply calendar proposal (gcal_[A-Za-z0-9_-]{16,120})\.$/);
+      if (calConfirm) {
+        void handleA2uiInlineProposalIntent(messageId, null, `calendar.confirm_proposal:${calConfirm[1]}`);
+        return;
+      }
+      dispatchSuggestedPrompt(prompt);
+    },
+    [dispatchSuggestedPrompt, handleA2uiInlineProposalIntent],
+  );
   const handleWelcomePromptSelect = submitSuggestedPrompt;
   const renderOpenEndedTimelineGroup = (
     items: ReadonlyArray<(typeof openEndedTimelineRequests)[number]>,
@@ -13267,6 +13761,10 @@ export function AgentChatWorkspace({
         setMessagesBelow((current) => (current === 0 ? current : 0));
         return;
       }
+      if (endBelowBand <= 120) {
+        setMessagesBelow((current) => (current === 0 ? current : 0));
+        return;
+      }
     } else {
       setIsAwayFromBottom((current) => (current ? false : current));
     }
@@ -13335,7 +13833,7 @@ export function AgentChatWorkspace({
       const height = `${Math.ceil(isCanonicalChatRoute && nativeDockPorts?.layout ? nativeDockPorts.layout.frame.height : stack.getBoundingClientRect().height)}px`;
       const nativeLayout = isCanonicalChatRoute && nativeDockPorts?.owned ? nativeDockPorts.layout : null;
       const occlusion = nativeLayout && nativeLayout.viewport.width === window.innerWidth && nativeLayout.viewport.height === window.innerHeight
-        ? `${Math.max(0, Math.ceil(transcript.getBoundingClientRect().bottom - nativeLayout.frame.y + 16))}px`
+        ? `${Math.max(0, Math.ceil(transcript.getBoundingClientRect().bottom - nativeLayout.frame.y + 64))}px`
         : "";
       // Read geometry before changing padding, and leave identical observer
       // deliveries alone.
@@ -13962,7 +14460,12 @@ export function AgentChatWorkspace({
                   )}
                 >
                   <span className="flex min-w-0 items-center gap-3">
-                    <CardNetworkMark brand={summary.brand} />
+                    <span
+                      data-testid="agent-chat-wallet-network-badge"
+                      className="inline-flex shrink-0 items-center justify-center rounded-lg bg-white/95 px-1.5 py-1 ring-1 ring-black/10 dark:bg-white/[0.94] dark:ring-white/20"
+                    >
+                      <CardNetworkMark brand={summary.brand} />
+                    </span>
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
                         <span className="block truncate text-sm leading-[21px] font-[550]">
@@ -14100,24 +14603,6 @@ export function AgentChatWorkspace({
     node: ReactNode,
   ): ReactNode =>
     node === null ? null : anchored ? (host ? createPortal(node, host) : null) : node;
-
-  function recordPlanningOutcome(review: { assistantId: string; ownerId: string; epoch: number }, outcome: ChatPlanningOutcome) {
-    if (workspaceOwnerIdRef.current !== review.ownerId || !isVaultSessionEpochCurrent(review.epoch)) return;
-    // Something was built, or a run finished: the one place a milestone starts.
-    if (oneMilestoneKindForOutcome(outcome)) {
-      emitOneMilestone(`${review.assistantId}:${outcome.kind}:${"goalId" in outcome ? outcome.goalId : "taskId" in outcome ? outcome.taskId : ""}`);
-    }
-    updateMessage(review.assistantId, message => {
-      const previous = message.planningActivity;
-      const outcomes = previous?.ownerId === review.ownerId && previous.epoch === review.epoch
-        ? previous.outcomes.filter(item => item.kind !== outcome.kind)
-        : [];
-      return { ...message, planningActivity: {
-        ownerId: review.ownerId, epoch: review.epoch, outcomes: [...outcomes, outcome],
-        question: previous?.ownerId === review.ownerId && previous.epoch === review.epoch ? previous.question : undefined,
-      } };
-    });
-  }
 
   const canRenderGoalPlanReview = Boolean(
     showGoalReview && goalPlanReview && planningCredentials,
@@ -14898,13 +15383,16 @@ export function AgentChatWorkspace({
               }}
               className={cn(
                 "h-full w-full touch-pan-y overscroll-y-contain overflow-y-auto px-4 pt-5 scroll-pt-[calc(148px+var(--agent-chat-header-safe-top,0px))] [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5",
-                "pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(7.5rem,var(--agent-chat-composer-stack-height,0px)+3.5rem)))] scroll-pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(7.5rem,var(--agent-chat-composer-stack-height,0px)+3.5rem)))] lg:px-6",
+                "pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(9rem,var(--agent-chat-composer-stack-height,0px)+5rem)))] scroll-pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(9rem,var(--agent-chat-composer-stack-height,0px)+5rem)))] lg:px-6",
               )}
               tabIndex={0}
               role="region"
               aria-label="Agent conversation history"
             >
-            <div className="mx-auto flex min-h-full w-full max-w-[var(--app-bottom-shell-max-width)] flex-col gap-3.5">
+            <div
+              onClickCapture={handleTranscriptA2uiClickCapture}
+              className="mx-auto flex min-h-full w-full max-w-[var(--app-bottom-shell-max-width)] flex-col gap-3.5"
+            >
               {accessMessage ? (
                 <div className="flex flex-col gap-3 rounded-[20px] bg-foreground/[0.045] px-4 py-4 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
                   <span>{accessMessage}</span>
@@ -15204,12 +15692,11 @@ export function AgentChatWorkspace({
                         : undefined}
                       onA2uiFollowUpPrompt={
                         hasChatAccess &&
-                        message.id === latestVisibleMessage?.id &&
                         !responseActionBusy &&
                         !recoveryInspectionPending &&
                         !isVoiceConnecting &&
                         !voiceActive
-                          ? dispatchSuggestedPrompt
+                          ? (prompt) => handleA2uiFollowUpPromptForMessage(message.id, prompt)
                           : undefined
                       }
                       onMailQuickAction={
@@ -15637,6 +16124,27 @@ export function AgentChatWorkspace({
                       pendingAppAction.event.message ||
                       `One is ready to ${pendingAppAction.event.label || "continue"}. Nothing runs until you confirm.`
                     }
+                    details={(() => {
+                      const actionId = pendingAppAction.event.actionId;
+                      const slots = pendingAppAction.event.slots ?? {};
+                      if (actionId === "messages.send_direct" || actionId === "messages.send_confirm") {
+                        const recipient = String(slots.recipientName ?? slots.recipient_name ?? "").trim();
+                        const body = String(slots.body ?? "").trim();
+                        const rows: { label: string; value: string }[] = [];
+                        if (recipient) rows.push({ label: "To", value: recipient });
+                        if (body) rows.push({ label: "Message", value: body });
+                        return rows.length > 0 ? rows : undefined;
+                      }
+                      if (actionId === "circle_chat.send" || actionId === "circle_chat.send_confirm") {
+                        const circle = String(slots.circleName ?? slots.circle_name ?? "").trim();
+                        const body = String(slots.body ?? "").trim();
+                        const rows: { label: string; value: string }[] = [];
+                        if (circle) rows.push({ label: "Circle", value: circle });
+                        if (body) rows.push({ label: "Message", value: body });
+                        return rows.length > 0 ? rows : undefined;
+                      }
+                      return undefined;
+                    })()}
                     confirmLabel={pendingAppAction.event.label || "Run"}
                     busy={appActionBusy}
                     reviewPulse={reviewPulseState.active}
@@ -16626,7 +17134,7 @@ export function AgentChatWorkspace({
             )}
           >
             {!isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
-              <div className="one-card-swap-enter pointer-events-none relative z-20 mx-auto mb-3.5 flex w-full justify-center">
+              <div className="one-card-swap-enter pointer-events-none relative z-20 mx-auto mb-2 flex w-full justify-center">
                 <button
                   type="button"
                   data-testid="agent-chat-messages-below"
@@ -16636,7 +17144,7 @@ export function AgentChatWorkspace({
                       ? `Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`
                       : "Jump to latest"
                   }
-                  className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-4 pr-3 text-[14px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-[transform,opacity] duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:bg-[color:var(--app-accent-hover)] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-reduce:transition-none"
+                  className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-3.5 pr-2.5 text-[13px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-[transform,opacity] duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:bg-[color:var(--app-accent-hover)] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-reduce:transition-none"
                 >
                   {messagesBelow > 0
                     ? `${formatTranscriptMessageCount(messagesBelow)} ${messagesBelow === 1 ? "message" : "messages"}`
@@ -16666,7 +17174,7 @@ export function AgentChatWorkspace({
                 visible={!showVoiceBar}
               >
                 {isCanonicalChatRoute && (messagesBelow > 0 || isAwayFromBottom) ? (
-                  <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full z-20 mx-auto mb-3.5 flex w-full justify-center">
+                  <div className="one-card-swap-enter pointer-events-none absolute inset-x-0 bottom-full z-20 mx-auto mb-2 flex w-full justify-center">
                     <button
                       type="button"
                       data-testid="agent-chat-messages-below"
@@ -16676,7 +17184,7 @@ export function AgentChatWorkspace({
                           ? `Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`
                           : "Jump to latest"
                       }
-                      className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-4 pr-3 text-[14px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-[transform,opacity] duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:bg-[color:var(--app-accent-hover)] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-reduce:transition-none"
+                      className="pointer-events-auto inline-flex h-8 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-3.5 pr-2.5 text-[13px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-[transform,opacity] duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:bg-[color:var(--app-accent-hover)] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-reduce:transition-none"
                     >
                       {messagesBelow > 0
                         ? `${formatTranscriptMessageCount(messagesBelow)} ${messagesBelow === 1 ? "message" : "messages"}`

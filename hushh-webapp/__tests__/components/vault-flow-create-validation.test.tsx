@@ -1166,4 +1166,25 @@ describe("VaultFlow create validation", () => {
     expect(screen.queryByRole("button", { name: "Unlock with Passkey" })).toBeNull();
     expect(screen.queryByTestId("vault-use-passkey-escape")).toBeNull();
   });
+
+  it("excludes Unlock One from bottom scroll-fade masking and keeps bottom recovery copy high-contrast in dark mode", async () => {
+    const contrastUser = {
+      uid: "user-unlock-dark-contrast",
+    } as Parameters<typeof VaultFlow>[0]["user"];
+    checkVaultMock.mockResolvedValue(true);
+    getVaultStateMock.mockResolvedValue(vaultState("passphrase", [passphraseWrapper]));
+
+    render(<VaultFlow user={contrastUser} onSuccess={vi.fn()} onSignOut={vi.fn()} />);
+
+    const deleteButton = await screen.findByTestId("vault-delete-and-start-fresh");
+    const content = document.querySelector<HTMLElement>("[data-vault-flow-content]");
+    expect(content).not.toBeNull();
+    expect(content).toHaveAttribute("data-infinity-scroll-ignore");
+    const promptText = screen.getByText("Lost every way in?");
+    expect(promptText).toHaveClass("text-muted-foreground", "dark:text-foreground/75");
+    expect(deleteButton).toHaveClass(
+      "text-[color:var(--app-destructive-deep)]",
+      "dark:text-[color:var(--app-destructive-bright)]",
+    );
+  });
 });

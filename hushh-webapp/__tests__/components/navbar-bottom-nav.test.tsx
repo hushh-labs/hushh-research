@@ -63,6 +63,17 @@ describe("Navbar bottom utilities", () => {
     notificationMock.pendingConsents = 0;
   });
 
+  it("uses ChatCircle for the One bottom-nav tab and never a Sparkle glyph", () => {
+    expect(definitions.chat).toEqual({
+      glyph: "ChatCircle",
+      weight: "regular",
+      selectedWeight: "fill",
+    });
+    for (const definition of Object.values(definitions)) {
+      expect(definition.glyph).not.toMatch(/sparkle/i);
+    }
+  });
+
   it("projects the actual web glyphs and selected weights into native artwork without cropping", () => {
     function geometry(element: Element): unknown {
       return {

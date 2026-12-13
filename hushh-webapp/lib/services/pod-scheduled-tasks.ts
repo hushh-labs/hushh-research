@@ -1,4 +1,4 @@
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { isDarkStagingRuntime, resolveAppEnvironment } from "@/lib/app-env";
 import { ApiService, type ApiFetchOptions } from "./api-service";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -24,7 +24,7 @@ export { isScheduledTaskId, scheduledTaskHref } from "@/lib/navigation/scheduled
 
 /** Product availability only; the pod still enforces execution authority. */
 export function areScheduledTasksAvailable(): boolean {
-  return resolveAppEnvironment() !== "production";
+  return resolveAppEnvironment() !== "production" || isDarkStagingRuntime();
 }
 
 /** Formats a Unix epoch-second schedule/reminder timestamp in the owner's local timezone with an explicit timezone label. */

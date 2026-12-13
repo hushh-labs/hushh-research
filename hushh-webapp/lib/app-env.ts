@@ -19,6 +19,38 @@ export function isSharedDevIosSimulator(): boolean {
     (window as Window & { __HUSHH_SHARED_DEV_SIMULATOR__?: boolean }).__HUSHH_SHARED_DEV_SIMULATOR__ === true;
 }
 
+/** True when the client is targeting the pre-production Dark Staging lane. */
+export function isDarkStagingRuntime(): boolean {
+  const hostCandidates: string[] = [];
+  if (typeof window !== "undefined" && window.location?.hostname) {
+    hostCandidates.push(window.location.hostname);
+  }
+  for (const rawUrl of [
+    process.env.NEXT_PUBLIC_BACKEND_URL,
+    process.env.NEXT_PUBLIC_API_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+  ]) {
+    if (!rawUrl) continue;
+    try {
+      hostCandidates.push(new URL(rawUrl).hostname);
+    } catch {
+      hostCandidates.push(rawUrl);
+    }
+  }
+  return hostCandidates.some((host) => {
+    const normalized = host.trim().toLowerCase();
+    return (
+      normalized === "stage.one.hussh.ai" ||
+      normalized === "stage.one.hussh.si" ||
+      normalized === "stage.api.hussh.ai" ||
+      normalized === "stage.api.hussh.si" ||
+      normalized === "stage-api.hushh.ai" ||
+      normalized === "stage-api.hussh.si" ||
+      normalized.startsWith("stage---")
+    );
+  });
+}
+
 export function resolveAppEnvironment(): AppEnvironment {
   const explicit = normalizeEnvironment(process.env.NEXT_PUBLIC_APP_ENV);
   if (explicit) return explicit;
