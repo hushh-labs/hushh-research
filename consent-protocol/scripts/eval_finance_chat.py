@@ -134,7 +134,6 @@ async def run_eval_suite(
     if mode == "offline":
         os.environ.setdefault("TESTING", "1")
         os.environ.setdefault("APP_SIGNING_KEY", "0" * 32)
-        os.environ.setdefault("SECRET_KEY", "1" * 32)
         os.environ.setdefault("VAULT_DATA_KEY", "2" * 64)
 
     from google.adk.events.event import Event
