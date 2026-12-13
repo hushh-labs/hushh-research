@@ -1586,9 +1586,12 @@ export function AgentChatWorkspace({
     epoch: number;
     initialSnapshot?: AgentChatHistorySnapshot;
   } | null>(null);
+  const [puppyPickerHost, setPuppyPickerHost] = useState<HTMLDivElement | null>(null);
   const puppyHistory = usePuppyConversations(
-    applicationOwnerId ?? null,
-    isPuppySurface && puppyLiveOnBuild,
+    isVaultUnlocked ? applicationOwnerId ?? null : null,
+    isPuppySurface && puppyLiveOnBuild && isVaultUnlocked,
+    isVaultUnlocked && puppyLiveOnBuild ? vaultKey : null,
+    vaultSessionEpoch,
   );
   const { conversations: puppyConversations, activeId: puppyConversationId } = puppyHistory;
   const [messages, setMessages] = useState<AgentMessage[]>(() => {
@@ -14439,8 +14442,8 @@ export function AgentChatWorkspace({
               {/*
                 Order is picker, toggle, profile, and it is load-bearing. The
                 toggle is anchored to the profile button at the right edge, so
-                the picker appearing (its async load on every One mount) or
-                disappearing (it is One-only) cannot slide the toggle out from
+                the current model picker appearing or disappearing during
+                a surface change cannot slide the toggle out from
                 under the thumb that just pressed it. That used to be held by a
                 fixed-width slot reserved for the picker, which cost ~70px of
                 dead space beside the toggle at every width and, on a phone,
@@ -14452,6 +14455,8 @@ export function AgentChatWorkspace({
                   rewrite the other agent's model with no visible consequence
                   on the screen being looked at. Gated, not merely hidden: the
                   write must not stay reachable from the on-device surface. */}
+              {isPuppySurface && puppyLiveOnBuild && hasInlineModelPicker ?
+                <div ref={setPuppyPickerHost} className="min-w-0 max-w-56" /> : null}
               {modelPreference?.source === "owner_pod" && !isPuppySurface && hasInlineModelPicker
                 ? <OneModelConnection connection={modelPreference} /> : null}
               {canPickOneModel && modelPreference && !isPuppySurface && hasInlineModelPicker ? (
@@ -14649,7 +14654,9 @@ export function AgentChatWorkspace({
                 />
               </div>
             ) : null}
-            modelControl={modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
+            modelControl={isPuppySurface && puppyLiveOnBuild && !hasInlineModelPicker
+              ? <div ref={setPuppyPickerHost} className="w-full min-w-0" />
+              : modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
               ? <OneModelConnection connection={modelPreference} fullWidth />
               : canPickOneModel && modelPreference && !isPuppySurface && !hasInlineModelPicker ? (
               <Select value={modelPreference.effective_model} disabled={modelPreferenceSaving} onValueChange={handleOneModelChange}>
@@ -14686,8 +14693,10 @@ export function AgentChatWorkspace({
               >
                 {puppyLiveOnBuild ? (
                   <PuppyOneSurface
-                    key={applicationOwnerId ?? "signed-out"}
-                    active={isPuppySurface}
+                    key={`${applicationOwnerId}:${vaultSessionEpoch}`}
+                    pickerHost={puppyPickerHost}
+                    history={puppyHistory}
+                    active={isPuppySurface && isVaultUnlocked}
                     sharedDock={isCanonicalChatRoute}
                     composerDisabled={isHistoryDrawerOpen || !isPuppySurface}
                     conversations={puppyConversations}

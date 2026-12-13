@@ -63,3 +63,28 @@ describe("Puppy workspace conversation ownership", () => {
     expect(result.current.conversations).toEqual([]);
   });
 });
+
+it("restores the saved sidebar, keeps titles private and fences late reads on lock", async () => {
+  const { waitFor } = await import("@testing-library/react");
+  const service = await import("@/lib/services/puppy-history");
+  const { snapshotVaultSessionEpoch } = await import("@/lib/vault/session-epoch");
+  const epoch = snapshotVaultSessionEpoch();
+  const row = { id: crypto.randomUUID(), revision: 2, message_count: 4, title: "Saved thread", status: "active" };
+  const read = vi.spyOn(service, "puppyHistoryRequest").mockResolvedValue({ conversations: [row] });
+  try {
+    const { result, rerender } = renderHook(
+      ({ owner }: { owner: string | null }) => usePuppyConversations(owner, true, owner ? "a".repeat(64) : null, epoch),
+      { initialProps: { owner: "owner" as string | null } },
+    );
+    await waitFor(() => expect(result.current.activeId).toBe(row.id));
+    expect(result.current.conversations).toEqual([row]);
+    const old = result.current;
+    read.mockResolvedValueOnce({ ...row, title: "Edited" });
+    act(() => result.current.rename(row.id, "Edited"));
+    await waitFor(() => expect(result.current.conversations[0]?.title).toBe("Edited"));
+    expect(read.mock.calls[1][2]).toMatchObject({ method: "PATCH" });
+    rerender({owner:null});
+    act(() => old.saved(row));
+    expect(result.current.conversations).toEqual([]);
+  } finally { read.mockRestore(); }
+});

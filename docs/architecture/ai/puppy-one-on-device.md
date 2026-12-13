@@ -262,13 +262,12 @@ turn must never look like it happened on the owner's machine:
   speaking, so the effect sets the surface back to One before it enqueues a
   prompt, appends a confirmation turn, or opens the vault dialog.
 
-One's own header controls do not cross the switch. The model picker names the
-CLOUD model and writes One's preference, so it is gated on the surface (and
-its slot keeps its width, so the chip the reader just pressed does not slide
-sideways). One's status word is suppressed too, with one exception: work of
-One's that is still running or still waiting on the person is named
-("One is still working", "One needs you"), because it would otherwise happen
-entirely unseen behind `display:none`.
+The header model slot follows the selected agent. Puppy reads the trusted
+machine's catalog and changes the selection for this conversation or the
+machine default. Cloud retains its own preference. The compact layout
+places the same control in the character sheet. See the
+[private conversation contract](../modules/puppy.md#conversation-context)
+for saved history and model readiness.
 
 The mode is not persisted, but the scope is narrower than "every open": it
 resets to One every time the workspace MOUNTS, and the popover keeps the

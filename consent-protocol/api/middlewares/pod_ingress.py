@@ -115,6 +115,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/turn",
         "/api/one/pod/turn/stream",
         "/api/one/pod/turn/cancel",
+        "/api/one/pod/puppy/conversations",
         "/api/one/pod/puppy/models",
         "/api/one/pod/puppy/probe",
         "/api/one/pod/plaid/vault/link-token",
@@ -238,6 +239,7 @@ _UUID = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
 APP_SURFACE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
     re.compile(pattern)
     for pattern in (
+        r"/api/one/pod/puppy/conversations/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}",
         rf"/api/one/pod/agent-chat/(?:history|conversations)/{_CONVERSATION}",
         rf"/api/one/pod/agent-chat/history/{_CONVERSATION}/information-requests",
         rf"/api/one/pod/agent-chat/information-requests/{_UUID}/conversation",

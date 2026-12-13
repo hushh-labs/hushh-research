@@ -36,3 +36,21 @@ describe("Puppy activation after owner grant restoration", () => {
     expect(status).toHaveBeenCalledTimes(1);
   });
 });
+
+it("shares one device wake while allowing a catalog request to leave independently", async () => {
+  const { joinPuppyActivation } = await import("@/lib/services/pod-activation");
+  let finish!: () => void;
+  const start = vi.fn((signal: AbortSignal) => new Promise<void>(resolve => {
+    finish = resolve;
+    signal.addEventListener("abort", resolve as () => void);
+  }));
+  const catalog = new AbortController();
+  const first = joinPuppyActivation("owner:device", catalog.signal, start);
+  const second = joinPuppyActivation("owner:device", undefined, start);
+  catalog.abort();
+  await expect(first).rejects.toMatchObject({ name: "AbortError" });
+  expect(start).toHaveBeenCalledOnce();
+  expect(start.mock.calls[0][0].aborted).toBe(false);
+  finish();
+  await second;
+});

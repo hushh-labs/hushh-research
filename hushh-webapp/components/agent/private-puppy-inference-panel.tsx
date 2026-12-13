@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Laptop } from "@/components/icons";
 import { PuppyComposer, PuppyControlRibbon } from "@/components/agent/puppy-chat-controls";
 
@@ -12,7 +13,7 @@ import { PodMemoryConsentRow } from "@/components/agent/pod-memory-consent-row";
 import { PuppyChatMessage } from "@/components/agent/puppy-chat-message";
 import { PuppyRemoteModelPicker, type PuppyMachineState } from "@/components/agent/puppy-remote-model-picker";
 import { puppyMachineNoun } from "@/lib/agent/puppy-turn-copy";
-import { usePuppyTurn, type PuppyChatModel, type PuppyChatTurn } from "@/lib/agent/use-puppy-turn";
+import { usePuppyTurn, type PuppyChatModel, type PuppyChatTurn, type SavedPuppyTurn } from "@/lib/agent/use-puppy-turn";
 import { podMemoryConsentPhrase, usePodMemoryConsentWord } from "@/lib/agent/use-pod-memory-consent-word";
 import { pendingRevocations, type PendingRevocation } from "@/lib/services/owner-pod-endpoint";
 import { cn } from "@/lib/utils";
@@ -115,7 +116,7 @@ function PuppyGreeting({ machine, onPick }: { machine: string; onPick: (prompt: 
  * the conversation, not its settings, fills the screen.
  */
 export function PrivatePuppyInferencePanel({
-  className,
+  className, pickerHost, saved, initialModel, loadOlder, olderFailed, onBusy,
   conversationId = "puppy-private-relay",
   accessory,
   composerDisabled = false,
@@ -124,6 +125,12 @@ export function PrivatePuppyInferencePanel({
 }: {
   className?: string;
   conversationId?: string;
+  pickerHost?: HTMLDivElement | null;
+  saved?: SavedPuppyTurn;
+  initialModel?: PuppyChatModel;
+  olderFailed?: boolean;
+  loadOlder?: (prepend: (older: PuppyChatTurn[]) => void) => Promise<void>;
+  onBusy?: (id: string, busy: boolean) => void;
   /** A control that shares the header row, such as the machine readings sheet. */
   accessory?: ReactNode;
   composerDisabled?: boolean;
@@ -133,9 +140,10 @@ export function PrivatePuppyInferencePanel({
   const { userId } = useAuth();
   const { vaultOwnerToken } = useVault();
   const link = usePuppyLink();
-  const [chatModel, setChatModel] = useState<PuppyChatModel>(null);
+  const [chatModel, setChatModel] = useState<PuppyChatModel>(initialModel ?? null);
   const machine = puppyMachineNoun(link?.device?.name);
-  const { turns, busy, stage, elapsedSeconds, send, stop } = usePuppyTurn({ conversationId, chatModel, machine });
+  const { turns, busy, stage, elapsedSeconds, send, stop, prepend } = usePuppyTurn({ conversationId, chatModel, machine, saved });
+  useEffect(() => { onBusy?.(conversationId, busy); }, [onBusy, conversationId, busy]);
   const hushhId = useActiveAgentId(userId);
   const pending = usePendingRevocations(userId, `${link?.state ?? ""}:${link?.device?.id ?? ""}`);
   const pendingForDevice = pending.filter((item) => !link?.device?.id || item.subjectId === link.device.id);
@@ -146,11 +154,7 @@ export function PrivatePuppyInferencePanel({
   const [menuCloses, setMenuCloses] = useState(0);
   const memoryWord = usePodMemoryConsentWord(hushhId, menuCloses);
 
-  return (
-    // One's chat tokens (bubble greys) apply here too, also on /one/puppy,
-    // which sits outside the workspace that normally scopes them.
-    <div data-one-chat-surface className={cn("flex min-h-0 flex-1 flex-col", className)}>
-      <PuppyControlRibbon accessory={accessory}>
+  const picker = (
         <PuppyRemoteModelPicker
           hushhId={hushhId}
           deviceId={link?.device?.id ?? null}
@@ -175,8 +179,17 @@ export function PrivatePuppyInferencePanel({
           memoryPhrase={hushhId ? podMemoryConsentPhrase(memoryWord) : undefined}
           onOpenChange={(open) => { if (!open) setMenuCloses((count) => count + 1); }}
         />
+  );
+  return (
+    // One's chat tokens (bubble greys) apply here too, also on /one/puppy,
+    // which sits outside the workspace that normally scopes them.
+    <div data-one-chat-surface className={cn("flex min-h-0 flex-1 flex-col", className)}>
+      <PuppyControlRibbon accessory={accessory}>
+        {pickerHost === undefined ? picker : active && pickerHost ? createPortal(picker, pickerHost) : null}
       </PuppyControlRibbon>
       <div ref={scroller} onScroll={onScroll} data-testid="puppy-transcript" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1 py-4">
+        {loadOlder ? <button type="button" className="self-center py-2 text-sm" disabled={busy}
+          onClick={() => void loadOlder(prepend)}>{olderFailed ? "Couldn’t load earlier messages. Try again" : "Load earlier messages"}</button> : null}
         {turns.length === 0 ? <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerDisabled) void send(prompt); }} /> : null}
         <div className="flex flex-col gap-4">
           {turns.map((turn, index) => (
