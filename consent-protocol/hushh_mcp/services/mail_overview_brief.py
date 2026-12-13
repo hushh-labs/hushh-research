@@ -820,7 +820,10 @@ def _reason_is_supported(
                     if _DATE_WORDS[low] not in quoted_dates:
                         return False
                 continue
-            if low in _NOT_NAMES or low in allowed:
+            # A possessive suffix is grammar, not part of the name. Keep
+            # requiring the entire base name, including internal apostrophes.
+            base = low[:-2] if low.endswith(("'s", "’s")) else low
+            if low in _NOT_NAMES or low in allowed or base in allowed:
                 continue
             if not (word[:1].isupper() and word[1:].islower() and len(word) > 1):
                 continue
@@ -1013,6 +1016,18 @@ def _verify_obligation(
         term=term,
         no_amount=several_amounts,
     )
+    if (
+        delegated
+        and not summary_is_models
+        and author
+        and author.casefold() in reason.casefold().split()
+    ):
+        # Use the already grounded explanation before reducing a handover
+        # to its action. A reason still has to satisfy every summary check.
+        if mail_card_copy.summary_is_finished(
+            reason, person=display, amounts=amounts, due=due_day, no_amount=several_amounts
+        ):
+            summary = reason
     # "Today", "overdue" and "in 3 days" are true only on the day they were written; the brief is read
     # later. A reason that says one, or that states one of several sums, is replaced by one that states
     # its dates only.

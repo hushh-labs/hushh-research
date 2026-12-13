@@ -325,7 +325,8 @@ def compose_summary(
     if task and ("@" in who or (not amounts and not due_label and not term)):
         label = who if "@" not in who else "The sender"
         verb = "promised to" if kind == "follow_up" else "asks you to"
-        lead = f"{label} {verb} {_lower_first(task.rstrip('.'))}"
+        first, _, rest = task.rstrip(".").partition(" ")
+        lead = f"{label} {verb} {_lower_first(first)} {rest}".rstrip()
     if amounts:
         lead += " for " + " and ".join(amounts)
     when: list[str] = []
