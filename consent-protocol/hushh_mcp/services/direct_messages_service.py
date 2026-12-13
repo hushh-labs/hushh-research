@@ -1469,7 +1469,21 @@ class DirectMessagesService:
                         """SELECT id, conversation_id, sender_user_id, content_ciphertext,
                                   content_iv, content_algorithm, created_at, read_at, delivered_at, reply_to_message_id,
                                   edited_at, deleted_for_sender_at, deleted_for_recipient_at,
-                                  deleted_for_everyone_at
+                                  deleted_for_everyone_at,
+                                  COALESCE((
+                                    SELECT jsonb_agg(jsonb_build_object(
+                                      'emoji', reaction_summary.emoji,
+                                      'count', reaction_summary.count,
+                                      'reactedByViewer', reaction_summary.reacted_by_viewer
+                                    ) ORDER BY reaction_summary.emoji)
+                                    FROM (
+                                      SELECT reaction.emoji, COUNT(*)::INTEGER AS count,
+                                        BOOL_OR(reaction.user_id = :sender_user_id) AS reacted_by_viewer
+                                      FROM direct_message_reactions reaction
+                                      WHERE reaction.message_id = messages.id
+                                      GROUP BY reaction.emoji
+                                    ) AS reaction_summary
+                                  ), '[]'::JSONB) AS reactions
                            FROM messages WHERE id=CAST(:message_id AS UUID)
                              AND conversation_id=CAST(:conversation_id AS UUID)
                              AND sender_user_id=:sender_user_id""",

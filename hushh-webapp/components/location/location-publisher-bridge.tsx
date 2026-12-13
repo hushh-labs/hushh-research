@@ -722,12 +722,17 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
   }, [appSharing, publishing]);
 
   // ---------------------------------------------------------------------
-  // 1c. Native background share follows the current grants
+  // 1c. Native background share follows the current grants & vault lock
   // ---------------------------------------------------------------------
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     const token = tokenRef.current;
-    if (!token) return;
+    if (!token) {
+      // Vault locked or session cleared: tear down native GPS & HTTP publishing
+      // immediately instead of leaving stale credentials running in the OS.
+      void OneLocationService.stopBackgroundShare().catch(() => undefined);
+      return;
+    }
     const session = buildBackgroundShareSession({
       activeGrants: grantsRef.current,
       recipients: Array.from(recipientsRef.current.values()),
@@ -735,11 +740,13 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
       backendBaseUrl: getApiBaseUrl(),
       minMoveMeters: LIVE_LOCATION_MIN_MOVE_METERS,
       minIntervalMs: LIVE_LOCATION_MIN_PUBLISH_INTERVAL_MS,
+      precision,
+      publicationContext: "foreground_map_visible",
     });
     void syncBackgroundShare({ enabled: publishing, session }).catch(
       () => undefined,
     );
-  }, [publishing, grantsSignature, vaultOwnerToken, pathname]);
+  }, [publishing, grantsSignature, precision, vaultOwnerToken, pathname]);
 
   useEffect(
     () => () => {

@@ -112,4 +112,18 @@ describe("canonical Location key bootstrap", () => {
     expect(ports.state).toHaveBeenLastCalledWith("new-token");
     expect(ports.register).toHaveBeenCalledTimes(3);
   });
+
+  it("skips the redundant registerRecipientKey POST when the server already holds the vault-synced key", async () => {
+    ports.recover.mockResolvedValueOnce({ ...recovered, needsRegister: false });
+    const result = await bootstrap(session);
+    expect(ports.state).toHaveBeenCalledTimes(1);
+    expect(ports.register).not.toHaveBeenCalled();
+    expect(result).toMatchObject({
+      userId: "owner",
+      keyId: "account-key",
+      publicKeyJwk: remote.publicKeyJwk,
+      keyAlgorithm: "ECDH-P256-AES256-GCM",
+      canReceiveLocation: true,
+    });
+  });
 });

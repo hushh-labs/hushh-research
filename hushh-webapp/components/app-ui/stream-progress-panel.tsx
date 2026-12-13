@@ -479,7 +479,7 @@ export type AppStreamPanelProps = {
   statusMessage?: ReactNode;
   progressItems?: AppStreamProgressItem[];
   activityAppearance?: AppStreamSectionProps["appearance"];
-  /** Controlled by Profile > Appearance "Reasoning & tools" toggle. When false, shows only a quiet inline shimmer while working and retains attention/error rows when settled. */
+  /** Controlled by Profile > Appearance "Reasoning & tools". Settled attention details remain available. */
   showActivityTrace?: boolean;
   thinkingItems?: AppStreamProgressItem[];
   thinkingContent?: ReactNode;
@@ -497,7 +497,7 @@ export type AppStreamPanelProps = {
   structuredContentPlacement?: "before" | "after";
   response?: ReactNode;
   responseText?: string;
-  /** App-owned state shown while the model has not emitted response text yet. */
+  /** Pending status before response text. A custom element provides its own live region. */
   responsePendingLabel?: ReactNode;
   isStreaming?: boolean;
   isError?: boolean;
@@ -578,6 +578,8 @@ export function AppStreamPanel({
       item.status === "error" ||
       item.attentionOnDone === true,
   );
+  const showActivity = progressItems.length > 0 &&
+    (showActivityTrace || (!isStreaming && activityNeedsAttention));
   const activityOpen =
     (isStreaming && (!collapseSingleLiveStep || progressItems.length >= 2)) ||
     activityNeedsAttention;
@@ -638,7 +640,7 @@ export function AppStreamPanel({
       <div className="space-y-1.5">
         {opportunities ? <div>{opportunities}</div> : null}
 
-        {showProgressMeter || statusMessage || progressItems.length > 0 ? (
+        {showProgressMeter || showActivity ? (
           <div className="space-y-1">
             {showProgressMeter ? (
               typeof progressValue === "number" && Number.isFinite(progressValue) ? (
@@ -649,11 +651,7 @@ export function AppStreamPanel({
                 </div>
               )
             ) : null}
-            {statusMessage ? (
-              <HelperText className="text-[11.5px] leading-4 tabular-nums">{statusMessage}</HelperText>
-            ) : null}
-            {progressItems.length > 0 ? (
-              showActivityTrace || activityNeedsAttention ? (
+            {showActivity ? (
                 <AppStreamSection
                   title="Activity"
                   summaryTitle={finishedSummaryTitle ?? liveFocusSummary}
@@ -665,20 +663,6 @@ export function AppStreamPanel({
                   settledClosed={!isStreaming && !resolvedActivityOpen}
                   onOpenChange={(next) => setActivityToggle({ basis: activityBasis, open: next })}
                 />
-              ) : isStreaming && liveFocusSummary ? (
-                <span
-                  role="status"
-                  aria-live="polite"
-                  data-testid="quiet-inline-tool-status"
-                  className="inline-flex max-w-full items-center gap-2 py-0.5 text-[12.5px] font-medium leading-5 tracking-[-0.01em] text-muted-foreground"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 shrink-0 rounded-full bg-foreground/45 motion-safe:animate-pulse"
-                  />
-                  <span className="one-thinking-shimmer-text truncate">{liveFocusSummary}</span>
-                </span>
-              ) : null
             ) : null}
           </div>
         ) : null}
@@ -717,21 +701,17 @@ export function AppStreamPanel({
 
         {structuredContent && structuredContentPlacement === "before" ? <div>{structuredContent}</div> : null}
 
-        {showResponsePending ? (
+        {showResponsePending && typeof responsePendingLabel === "string" ? (
           <div
             role="status"
             aria-live="polite"
             className="flex items-center gap-2 py-0.5 text-sm leading-6 text-muted-foreground"
           >
-            {typeof responsePendingLabel === "string" ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-strong motion-reduce:animate-none" aria-hidden="true" />
-                <span>{responsePendingLabel}</span>
-              </>
-            ) : (
-              responsePendingLabel
-            )}
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-strong motion-reduce:animate-none" aria-hidden="true" />
+            <span>{responsePendingLabel}</span>
           </div>
+        ) : showResponsePending ? (
+          <div className="flex items-center py-0.5">{responsePendingLabel}</div>
         ) : null}
 
         {hasResponse ? (
@@ -757,6 +737,10 @@ export function AppStreamPanel({
               </p>
             )}
           </div>
+        ) : null}
+
+        {statusMessage ? (
+          <HelperText className="text-[11.5px] leading-4 tabular-nums">{statusMessage}</HelperText>
         ) : null}
 
         {structuredContent && structuredContentPlacement === "after" ? <div>{structuredContent}</div> : null}

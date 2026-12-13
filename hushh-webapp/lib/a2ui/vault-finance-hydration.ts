@@ -32,6 +32,8 @@ export const HYDRATED_FINANCE_SURFACE_KINDS = new Set([
   "stock_preview",
   "portfolio_picker",
   "finance_share",
+  "portfolio_optimizer",
+  "stock_decision",
 ]);
 
 export function isHydratedFinanceSurface(surface: A2uiSurface): boolean {

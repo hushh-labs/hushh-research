@@ -42,10 +42,12 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_market_movers_surface,
     build_market_quotes_surface,
     build_plaid_cashflow_surface,
+    build_portfolio_optimizer_surface,
     build_portfolio_picker_surface,
     build_portfolio_upload_surface,
     build_schedule_proposal_surface,
     build_sensitive_code_surface,
+    build_stock_decision_surface,
     build_stock_preview_surface,
     build_vault_blob_release_surface,
     validate_surface_message,
@@ -1033,9 +1035,7 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
 
 
 _FINANCE_PORTFOLIO_TOOLS = frozenset({"read_portfolio_context", "read_portfolio_snapshot"})
-_FINANCE_VERDICT_TOOLS = frozenset(
-    {"get_cached_stock_verdict", "get_stock_verdict", "run_stock_debate"}
-)
+_FINANCE_VERDICT_TOOLS = frozenset({"get_cached_stock_verdict", "get_stock_verdict"})
 _FINANCE_UPLOAD_TOOLS = frozenset(
     {"import_portfolio_artifact", "stage_portfolio_import", "request_portfolio_upload"}
 )
@@ -1120,6 +1120,41 @@ def _finance_tool_a2ui_surfaces(
         raw_view = str(payload.get("view") or "movers").strip().lower()
         view: Any = raw_view if raw_view in _VALID_MARKET_VIEWS else "movers"
         surfaces.append(build_market_movers_surface(view=view))
+
+    elif tool_name == "run_portfolio_optimizer" and status == "ok":
+        surfaces.append(
+            build_portfolio_optimizer_surface(
+                overall_score=int(payload.get("overall_score") or 0),
+                risk_profile=str(payload.get("risk_profile") or "balanced"),
+                currency=str(payload.get("currency") or "USD"),
+                observation_date=str(payload.get("observation_date") or "") or None,
+                health_radar=payload.get("health_radar") or (),
+                losers=payload.get("losers") or (),
+                plans=payload.get("plans") or (),
+                advisor_brief=payload.get("advisor_brief")
+                if isinstance(payload.get("advisor_brief"), dict)
+                else None,
+            )
+        )
+
+    elif tool_name == "run_stock_debate" and status == "ok":
+        ticker = str(payload.get("ticker") or "").strip().upper()
+        if ticker:
+            as_of = str(payload.get("as_of") or "").strip()[:19]
+            surfaces.append(
+                build_stock_decision_surface(
+                    ticker=ticker,
+                    decision=str(payload.get("decision") or "HOLD"),
+                    conviction=float(payload.get("conviction") or 0.65),
+                    company_name=str(payload.get("company_name") or ticker),
+                    price_label=_format_spot_price(payload.get("price")),
+                    change_label=_format_change_pct(payload.get("change_percent_today")),
+                    as_of_label=f"As of {as_of}" if as_of else None,
+                    summary=str(payload.get("summary") or ""),
+                    pillars=payload.get("pillars") or (),
+                    artifact_id=str(payload.get("artifact_id") or "") or None,
+                )
+            )
 
     elif tool_name in _FINANCE_VERDICT_TOOLS and status == "ok":
         ticker = str(payload.get("ticker") or "").strip().upper()
