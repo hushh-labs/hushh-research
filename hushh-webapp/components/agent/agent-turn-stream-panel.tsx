@@ -609,20 +609,15 @@ export function AgentTurnStreamPanel({
     () => (specialistItems.length === 0 ? progressItems : [...progressItems, ...specialistItems]),
     [progressItems, specialistItems],
   );
-  const hasRunningToolStep = isStreaming && combinedProgressItems.some((item) =>
-    item.status === "running" || item.status === "waiting");
   const currentBatchProgress = [...streamEvents].reverse().find((event) =>
     event.status === "running" && event.batchProgress,
   )?.batchProgress;
   // The owner starts a compilation from a completed chat turn. Keep its meter
   // active while the separate authenticated Drive stream is running.
-  const batchIsStreaming = isStreaming || driveCompilation?.status === "running";
-  // Only a visible (slow) preparation row replaces the generic pending line.
-  const preparingPrivateMemory = visibleEvents.some(
-    (event) =>
-      event.id === PRIVATE_MEMORY_PREPARATION_EVENT_ID &&
-      event.status === "running",
-  );
+  const hasResponseText = responseText.trim().length > 0;
+  const showBatchProgress = isStreaming
+    ? showAgentTrace || hasResponseText
+    : driveCompilation?.status === "running";
   const experienceItems = useMemo(
     () =>
       onePerPersonSharedCard(chatStructuredExperienceItems({ structuredExperiences, structuredExperience })),
@@ -682,7 +677,8 @@ export function AgentTurnStreamPanel({
   const showElapsedLabel =
     isStreaming &&
     combinedProgressItems.length === 0 &&
-    responseText.trim().length > 0;
+    hasResponseText;
+  const pendingIndicator = <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
 
   return (
     <AppStreamPanel
@@ -690,11 +686,11 @@ export function AgentTurnStreamPanel({
       showActivityTrace={showAgentTrace}
       structuredContentPlacement={leadsIntoConsentCard ? "after" : "before"}
       progressItems={combinedProgressItems}
-      progressValue={batchIsStreaming && currentBatchProgress
+      progressValue={showBatchProgress && currentBatchProgress
         ? driveBatchProgressPercent(currentBatchProgress)
         : null}
       progressIndeterminate={Boolean(
-        batchIsStreaming && currentBatchProgress &&
+        showBatchProgress && currentBatchProgress &&
         (currentBatchProgress.phase === "searching" ||
           (currentBatchProgress.phase === "fetching" && currentBatchProgress.total === 0) ||
           currentBatchProgress.phase === "summarizing" ||
@@ -751,34 +747,12 @@ export function AgentTurnStreamPanel({
           </div>
         ) : null
       }
-      responsePendingLabel={
-        hasRunningToolStep || preparingPrivateMemory || currentBatchProgress
-          ? pendingTrailingAction
-            ? (
-                <div className="flex w-full items-center justify-end">
-                  {pendingTrailingAction}
-                </div>
-              )
-            : undefined
-          : pendingTrailingAction
-            ? (
-                <div className="flex w-full items-center justify-between gap-2">
-                  <OneThinkingIndicator
-                    phase={pendingPhase}
-                    label={pendingLabel}
-                    hideLabel={pendingPhase === "waking" && !pendingLabel}
-                  />
-                  {pendingTrailingAction}
-                </div>
-              )
-            : (
-                <OneThinkingIndicator
-                  phase={pendingPhase}
-                  label={pendingLabel}
-                  hideLabel={pendingPhase === "waking" && !pendingLabel}
-                />
-              )
-      }
+      responsePendingLabel={pendingTrailingAction ? (
+        <div className="flex w-full items-center justify-between gap-2">
+          {pendingIndicator}
+          {pendingTrailingAction}
+        </div>
+      ) : pendingIndicator}
       isStreaming={isStreaming}
       isError={isError}
       collapseSingleLiveStep
