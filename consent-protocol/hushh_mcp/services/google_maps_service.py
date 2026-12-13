@@ -22,6 +22,10 @@ from cachetools import TTLCache
 from redis import asyncio as redis_asyncio
 
 from hushh_mcp.config import GOOGLE_MAPS_API_KEY
+from hushh_mcp.runtime_providers.capability_health import (
+    record_capability_failure,
+    record_capability_success,
+)
 from hushh_mcp.services import place_taxonomy as _taxonomy
 from hushh_mcp.services.nearby_place_discovery import (
     DiscoveryLimits,
@@ -690,13 +694,23 @@ class GoogleMapsService:
                     },
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError("Nearby place lookup failed.", status_code=502) from exc
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning(
                 "maps.reverse_geocode nearby upstream %s",
                 response.status_code,
             )
             raise GoogleMapsError("Nearby place lookup failed.", status_code=502)
+        record_capability_success("maps")
 
         places = response.json().get("places") or []
         if not places:
@@ -754,12 +768,22 @@ class GoogleMapsService:
                     json=body,
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError(
                     f"Places autocomplete failed: {exc}", status_code=502
                 ) from exc
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.autocomplete upstream %s", response.status_code)
             raise GoogleMapsError("Places autocomplete failed.", status_code=502)
+        record_capability_success("maps")
         data = _provider_object(response, "Places autocomplete")
         provider_suggestions = data.get("suggestions") or []
         if not isinstance(provider_suggestions, list):
@@ -847,13 +871,21 @@ class GoogleMapsService:
                 json=body,
             )
         except httpx.HTTPError as exc:
+            record_capability_failure("maps", "provider_unavailable", exc, provider="google_maps")
             raise GoogleMapsError(
                 f"Nearby places lookup failed: {exc}",
                 status_code=502,
             ) from exc
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.nearby_places upstream %s", response.status_code)
             raise GoogleMapsError("Nearby places lookup failed.", status_code=502)
+        record_capability_success("maps")
         payload = _provider_object(response, "Nearby places lookup")
         provider_places = payload.get("places") or []
         if not isinstance(provider_places, list):
@@ -1058,15 +1090,25 @@ class GoogleMapsService:
                     json=body,
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError(
                     f"Directory lookup failed: {exc}",
                     status_code=502,
                 ) from exc
 
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             # Never log the category with coordinates alongside it.
             logger.warning("maps.directory upstream %s", response.status_code)
             raise GoogleMapsError("Directory lookup failed.", status_code=502)
+        record_capability_success("maps")
 
         payload = _provider_object(response, "Directory lookup")
         provider_places = payload.get("places") or []
@@ -1174,11 +1216,21 @@ class GoogleMapsService:
                     },
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError(f"Place details failed: {exc}", status_code=502) from exc
 
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.directory_details upstream %s", response.status_code)
             raise GoogleMapsError("Place details failed.", status_code=502)
+        record_capability_success("maps")
 
         data = _provider_object(response, "Place details lookup")
 
@@ -1242,10 +1294,20 @@ class GoogleMapsService:
                     },
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError(f"Place details failed: {exc}", status_code=502) from exc
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.place_details upstream %s", response.status_code)
             raise GoogleMapsError("Place details failed.", status_code=502)
+        record_capability_success("maps")
         data = _provider_object(response, "Place details lookup")
         location = data.get("location") or {}
         if not isinstance(location, dict):
@@ -1305,12 +1367,22 @@ class GoogleMapsService:
                     params={"latlng": f"{lat},{lng}", "key": key},
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError("Reverse geocode failed.", status_code=502) from exc
         if response.status_code == 403:
             return await self._nearest_place_address(key=key, lat=lat, lng=lng)
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.reverse_geocode upstream %s", response.status_code)
             raise GoogleMapsError("Reverse geocode failed.", status_code=502)
+        record_capability_success("maps")
         data = _provider_object(response, "Reverse geocode")
         results = data.get("results") or []
         if not results:
@@ -1374,10 +1446,20 @@ class GoogleMapsService:
                     json=body,
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError(f"Route ETA failed: {exc}", status_code=502) from exc
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.route_eta upstream %s", response.status_code)
             raise GoogleMapsError("Route ETA failed.", status_code=502)
+        record_capability_success("maps")
         routes = response.json().get("routes") or []
         if not routes:
             raise GoogleMapsError("No route found.", status_code=502)

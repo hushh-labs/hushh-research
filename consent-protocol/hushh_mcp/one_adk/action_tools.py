@@ -1903,11 +1903,15 @@ def _fresh_public_links_summary(raw_links: list[dict[str, Any]]) -> dict[str, An
     return {"activeCount": len(links), "links": links}
 
 
-async def list_my_location_circles(tool_context: ToolContext) -> dict[str, Any]:
+async def list_my_location_circles(
+    tool_context: ToolContext,
+    query: str | None = None,
+) -> dict[str, Any]:
     """List the person's own Location circles: name, kind, and role in each.
 
     Reads live from the backend, not from whatever the current screen has
-    published -- safe to call from anywhere, any time.
+    published -- safe to call from anywhere, any time. Pass an optional
+    ``query`` to filter circles by script-normalized name.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -1933,6 +1937,28 @@ async def list_my_location_circles(tool_context: ToolContext) -> dict[str, Any]:
             lambda: OneLocationCircleService().list_circles(user_id=user_id),
         )
     if result.get("status") == "ok":
+        query_text = str(query or "").strip()
+        if query_text:
+            from hushh_mcp.services.spoken_name_resolver import normalize_spoken_name
+
+            all_circles = list(result.get("circles") or [])
+            normalized_query = normalize_spoken_name(query_text)
+            if normalized_query:
+                filtered = [
+                    row
+                    for row in all_circles
+                    if normalized_query in normalize_spoken_name(str(row.get("name") or ""))
+                    or normalized_query in normalize_spoken_name(str(row.get("systemKind") or ""))
+                ]
+            else:
+                filtered = all_circles
+            result = {
+                **result,
+                "circles": filtered,
+                "count": len(filtered),
+                "totalCount": len(all_circles),
+                "query": query_text,
+            }
 
         def _circle_detail(row: dict[str, Any]) -> str:
             count = int(row.get("memberCount") or 0)

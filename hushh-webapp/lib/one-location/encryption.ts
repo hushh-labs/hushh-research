@@ -622,7 +622,7 @@ export async function ensureVaultSyncedRecipientKey(params: {
   // 2. This device already has a key → keep it and backfill the server blob.
   const local = await readStoredKey(userId).catch(() => null);
   if (params.strictRecovery && remote?.keyId && local?.keyId !== remote.keyId) {
-    throw new Error("Open the device you used previously to sync your secure chat key.");
+    throw new Error("Open the device you used previously to sync your secure location key.");
   }
   if (local?.privateKeyJwk) {
     const encryptedPrivateKeyJwk = await encryptPrivateKeyForVault(

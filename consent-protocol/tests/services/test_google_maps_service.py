@@ -1284,3 +1284,30 @@ async def test_async_client_reuses_loop_pooled_client_without_closing():
     assert not second.is_closed
     await first.aclose()
     gms.clear_places_cache()
+
+
+@pytest.mark.asyncio
+async def test_maps_capability_health_records_failures_and_recovers_on_success(monkeypatch):
+    """Real upstream Google Maps failures degrade /health/capabilities('maps') and recover on 200."""
+    from hushh_mcp.runtime_providers import capability_health as ch
+
+    ch.reset_for_tests()
+    monkeypatch.setattr(gms, "GOOGLE_MAPS_API_KEY", "k")
+
+    try:
+        monkeypatch.setattr(
+            gms, "_async_client", lambda: _client_with(lambda _r: httpx.Response(503, json={}))
+        )
+        with pytest.raises(gms.GoogleMapsError):
+            await gms.GoogleMapsService().autocomplete("coffee")
+        assert ch.is_available("maps") is False
+
+        monkeypatch.setattr(
+            gms,
+            "_async_client",
+            lambda: _client_with(lambda _r: httpx.Response(200, json={"suggestions": []})),
+        )
+        assert await gms.GoogleMapsService().autocomplete("coffee") == []
+        assert ch.is_available("maps") is True
+    finally:
+        ch.reset_for_tests()

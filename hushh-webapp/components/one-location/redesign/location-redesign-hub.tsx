@@ -1680,6 +1680,10 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
             step={shareStep}
             setStep={setShareStep}
             onClose={closeShareFlow}
+            onSendTemporaryLink={() => {
+              resetShareDraft();
+              closeFlow("links");
+            }}
           />
         ) : flow === "ask" ? (
           <AskFlow
@@ -3456,7 +3460,7 @@ function LocationSettingsFlow({
                       aria-pressed={active}
                       onClick={() => vm.onLocationPrecisionChange?.(option)}
                       className={cn(
-                        "min-h-8 rounded-full px-3 text-[13px] font-semibold transition-colors",
+                        "min-h-11 rounded-full px-3.5 text-[13px] font-semibold transition-colors",
                         active
                           ? "bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-label)] shadow-xs"
                           : "text-[color:var(--app-secondary-label)] hover:text-[color:var(--app-label)]",
@@ -5348,11 +5352,13 @@ function ShareFlow({
   step,
   setStep,
   onClose,
+  onSendTemporaryLink,
 }: {
   vm: LocationHubViewModel;
   step: "person" | "details";
   setStep: (s: "person" | "details") => void;
   onClose: () => void;
+  onSendTemporaryLink?: () => void;
 }) {
   // Ticks the "access ends" line so a screen left open for a while does not
   // quote a time that has already slipped past.
@@ -5461,10 +5467,11 @@ function ShareFlow({
     const label = vm.recipientLabel(r);
     return (
       <SettingsRow leadingInteractive
+        trailingInteractive={!ready && !alreadyHasLocationShare && Boolean(onSendTemporaryLink)}
         key={r.userId}
         density="compact"
         textOverflow="truncate"
-        disabled={!ready || alreadyHasLocationShare}
+        disabled={alreadyHasLocationShare || (!ready && !onSendTemporaryLink)}
         onClick={
           ready && !alreadyHasLocationShare
             ? () => vm.toggleShareRecipient(r.userId, "share_flow")
@@ -5534,6 +5541,19 @@ function ShareFlow({
               ) : (
                 <SelectionDot selected={false} />
               )
+            ) : !ready && !alreadyHasLocationShare && onSendTemporaryLink ? (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={onSendTemporaryLink}
+                data-testid="one-location-share-send-link-fallback"
+                aria-label={`Send a temporary link to ${label}`}
+                className="min-h-11 rounded-full px-3 text-[13px] font-semibold"
+              >
+                <Link2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                Send link
+              </Button>
             ) : null}
           </span>
         }
@@ -6305,29 +6325,29 @@ function RequestRecipientListRow({
           {!rowSelectable && onEdit ? (
             <ShellActionSurface
               variant="icon"
-              className="h-8 w-8 shrink-0"
+              className="h-11 w-11 shrink-0"
               aria-label={`${editActive ? "Cancel editing" : "Edit"} access for ${name}`}
               aria-pressed={editActive}
               onClick={onEdit}
             >
-              <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+              <Pencil className="h-4 w-4" aria-hidden="true" />
             </ShellActionSurface>
           ) : null}
           {!rowSelectable && onRemove ? (
             <ShellActionSurface
               variant="icon"
-              className="h-8 w-8 shrink-0 text-destructive"
+              className="h-11 w-11 shrink-0 text-destructive"
               aria-label={removeAriaLabel ?? `Remove ${name}'s access`}
               onClick={onRemove}
               disabled={removeBusy}
             >
               {removeBusy ? (
                 <Loader2
-                  className="h-3.5 w-3.5 animate-spin"
+                  className="h-4 w-4 animate-spin"
                   aria-hidden="true"
                 />
               ) : (
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
+                <X className="h-4 w-4" aria-hidden="true" />
               )}
             </ShellActionSurface>
           ) : null}

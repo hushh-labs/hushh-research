@@ -29,26 +29,49 @@ from typing import Callable, Generic, TypeVar
 
 T = TypeVar("T")
 
-# Matches ",", "&", ";", or the standalone word "and" (case-insensitive,
-# word-bounded so it never fires inside a name like "Anderson"). Applied to
-# the RAW utterance, before normalize_spoken_name would erase all of these.
-_NAME_DELIMITER_PATTERN = re.compile(r"\s*(?:,|&|;|\band\b)\s*", re.IGNORECASE)
+# Matches ",", "&", ";", or the standalone conjunctions "and", "aur", or Hindi
+# "और" (case-insensitive, word-bounded so it never fires inside a name like
+# "Anderson" or "Gaurav"). Applied to the RAW utterance before normalization.
+_NAME_DELIMITER_PATTERN = re.compile(
+    r"\s*(?:,|&|;|\band\b|\baur\b|(?<!\S)और(?!\S))\s*",
+    re.IGNORECASE,
+)
 
 # \p{L}/\p{N}/\p{M} in the TS source (Unicode letter/number/mark) -- Python's
-# `re` has no \p{} classes, so this is built from unicodedata categories at
-# import time instead of hand-picking a script-limited range, so a circle
-# named in Hindi or Arabic stays matchable the same way it does client-side.
+# `re` has no \p{} classes, so punctuation is stripped after preserving Indic
+# combining marks (matras/virama) and re-normalizing to NFC.
 _PUNCTUATION_RE = re.compile(r"[^\w\s]", re.UNICODE)
 
 
+def _is_latin_diacritic(ch: str) -> bool:
+    """True only for Latin/generic combining diacritics, never Indic/Arabic marks.
+
+    Stripping every ``Mn`` mark mangles Devanagari vowel signs (e.g. ``राहुल``
+    -> ``राहल``). Restricting stripping to combining diacritical blocks mirrors
+    JavaScript's ``\\p{Diacritic}`` and keeps Hindi/Arabic names self-matching.
+    """
+    code = ord(ch)
+    return (
+        0x0300 <= code <= 0x036F
+        or 0x1AB0 <= code <= 0x1AFF
+        or 0x1DC0 <= code <= 0x1DFF
+        or 0x20D0 <= code <= 0x20FF
+        or 0xFE20 <= code <= 0xFE2F
+    )
+
+
 def normalize_spoken_name(value: str) -> str:
-    """No case, no accents, no punctuation. Mirrors normalizeSpokenName()."""
+    """No case, no Latin accents, no punctuation, NFC-composed. Mirrors normalizeSpokenName()."""
     decomposed = unicodedata.normalize("NFD", value or "")
-    without_marks = "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
-    lowered = without_marks.lower()
-    # \w already covers \p{L}/\p{N}/\p{M} plus "_", so strip "_" separately to
-    # match the TS punctuation-stripping behavior exactly.
-    no_punctuation = _PUNCTUATION_RE.sub(" ", lowered).replace("_", " ")
+    without_diacritics = "".join(ch for ch in decomposed if not _is_latin_diacritic(ch))
+    recomposed = unicodedata.normalize("NFC", without_diacritics).lower()
+    # Keep letters, digits, whitespace, and non-Latin combining marks (e.g.
+    # Devanagari matras) intact while turning punctuation and "_" into spaces.
+    cleaned_chars = [
+        ch if ch.isspace() or unicodedata.category(ch).startswith(("L", "N", "M")) else " "
+        for ch in recomposed
+    ]
+    no_punctuation = "".join(cleaned_chars)
     return re.sub(r"\s+", " ", no_punctuation).strip()
 
 
@@ -125,15 +148,20 @@ def resolve_spoken_names(
         target = normalize_spoken_name(spoken_text)
         if not target:
             continue
-        matches = [
-            item for item in candidates if target in normalize_spoken_name(str(search(item) or ""))
-        ]
+        indexed = [(item, normalize_spoken_name(str(search(item) or ""))) for item in candidates]
+        matches = [item for item, normalized in indexed if target in normalized]
+        if len(matches) > 1:
+            exact = [item for item, normalized in indexed if normalized == target]
+            if len(exact) == 1:
+                matches = exact
+            else:
+                word_hits = [
+                    item for item, normalized in indexed if target in normalized.split(" ")
+                ]
+                if 1 <= len(word_hits) < len(matches):
+                    matches = word_hits
         if not matches:
-            matches = [
-                item
-                for item in candidates
-                if _matches_fuzzy(target, normalize_spoken_name(str(search(item) or "")))
-            ]
+            matches = [item for item, normalized in indexed if _matches_fuzzy(target, normalized)]
         if not matches:
             unresolved.append(UnresolvedPersonName(spoken_text=spoken_text, kind="not_found"))
         elif len(matches) == 1:

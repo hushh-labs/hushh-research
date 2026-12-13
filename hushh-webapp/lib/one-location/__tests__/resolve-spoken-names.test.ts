@@ -28,6 +28,35 @@ describe("normalizeSpokenName", () => {
 
   it("keeps combining marks so non-Latin scripts remain self-matching", () => {
     expect(normalizeSpokenName("परिवार")).toBe("परिवार");
+    expect(normalizeSpokenName("राहुल")).toBe("राहुल");
+    expect(normalizeSpokenName("राहुल")).not.toBe(normalizeSpokenName("राहल"));
+  });
+});
+
+describe("Hindi conjunction splitting and exact/word-boundary priority", () => {
+  it("splits on Hindi 'और' and Romanized 'aur' without splitting names like Gaurav", () => {
+    expect(splitSpokenNames("राहुल और प्रिया")).toEqual(["राहुल", "प्रिया"]);
+    expect(splitSpokenNames("Rahul aur Priya")).toEqual(["Rahul", "Priya"]);
+    expect(splitSpokenNames("Gaurav Sharma")).toEqual(["Gaurav Sharma"]);
+  });
+
+  it("prioritizes exact and whole-word hits over partial substrings", () => {
+    const exactSet = [
+      { id: "1", name: "Raj" },
+      { id: "2", name: "Rajesh" },
+      { id: "3", name: "Raju" },
+    ];
+    const exactRes = resolveSpokenNames(exactSet, "Raj", (p) => p.name);
+    expect(exactRes.resolved.map((p) => p.id)).toEqual(["1"]);
+    expect(exactRes.unresolved).toEqual([]);
+
+    const wordSet = [
+      { id: "1", name: "Raj Sharma" },
+      { id: "2", name: "Rajesh Verma" },
+    ];
+    const wordRes = resolveSpokenNames(wordSet, "Raj", (p) => p.name);
+    expect(wordRes.resolved.map((p) => p.id)).toEqual(["1"]);
+    expect(wordRes.unresolved).toEqual([]);
   });
 });
 
