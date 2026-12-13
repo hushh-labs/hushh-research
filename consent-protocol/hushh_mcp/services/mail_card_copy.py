@@ -470,7 +470,11 @@ def finish_card(card: dict[str, Any], *, today: date | None = None) -> dict[str,
         ]
         if len(opened) >= 2:
             kind = "follow_up" if card.get("kind") == "follow_up" else "reply"
-            title = join_titles([str(item["title"]) for item in opened])
+            # A missed meeting's original time is context, not a new deadline.
+            # Preserve its checked sentence alongside dated deliverables.
+            meetings = [item for item in opened if item.get("reschedule_missed")]
+            others = [item for item in opened if not item.get("reschedule_missed")]
+            title = join_titles([str(item["title"]) for item in meetings + others])
             summary = multi_summary(
                 person=card.get("_requester") or ("The sender" if "@" in person else person),
                 kind=kind,
@@ -485,6 +489,21 @@ def finish_card(card: dict[str, Any], *, today: date | None = None) -> dict[str,
                 ],
                 today=today,
             )
+            if len(meetings) == 1 and others:
+                meeting = meetings[0]
+                detail = str(meeting.get("summary") or "")
+                rest = multi_summary(
+                    person=card.get("_requester") or ("The sender" if "@" in person else person),
+                    kind=kind,
+                    tasks=[
+                        (str(item["title"]), _day((item.get("due") or {}).get("date")))
+                        for item in others
+                    ],
+                    today=today,
+                )
+                combined = f"{detail} {rest}"
+                if detail and not has_amount(detail) and len(combined) <= SUMMARY_MAX:
+                    summary = combined
             if title:
                 out["title"] = title
             if summary:
