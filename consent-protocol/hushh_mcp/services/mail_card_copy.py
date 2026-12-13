@@ -312,6 +312,7 @@ def compose_summary(
     due_label: str | None,
     amounts: list[str],
     term: str | None = None,
+    task: str = "",
 ) -> str:
     """The line when the model's own is missing or unfinished: only facts the mail proved.
 
@@ -321,6 +322,11 @@ def compose_summary(
     """
     who = " ".join(without_honorific(person).split())[:40] or "Someone"
     lead = f"{'Promised' if kind == 'follow_up' else 'Asked'} by {who}"
+    if task and ("@" in who or (not amounts and not due_label and not term)):
+        label = who if "@" not in who else "The sender"
+        verb = "promised to" if kind == "follow_up" else "asks you to"
+        first, _, rest = task.rstrip(".").partition(" ")
+        lead = f"{label} {verb} {_lower_first(first)} {rest}".rstrip()
     if amounts:
         lead += " for " + " and ".join(amounts)
     when: list[str] = []
@@ -329,7 +335,7 @@ def compose_summary(
     if due_label:
         label = " ".join(due_label.split())
         when.append(label[:1].lower() + label[1:])
-    if not amounts and not when:
+    if not task and not amounts and not when:
         return clip_at_boundary(f"{lead}, with no amount or date stated.", SUMMARY_MAX)
     return clip_at_boundary(", ".join([lead, *when]) + ".", SUMMARY_MAX)
 
@@ -390,13 +396,14 @@ def finished_summary(
     amounts: list[str],
     term: str | None,
     no_amount: bool = False,
+    task: str = "",
 ) -> tuple[str, bool]:
     """The summary to show and whether it is the model's own (True) or written here (False)."""
     text = " ".join(str(proposed or "").split())
     if summary_is_finished(text, person=person, amounts=amounts, due=due, no_amount=no_amount):
         return text, True
     return compose_summary(
-        person=person, kind=kind, due_label=due_label, amounts=amounts, term=term
+        person=person, kind=kind, due_label=due_label, amounts=amounts, term=term, task=task
     ), False
 
 
@@ -464,9 +471,28 @@ def finish_card(card: dict[str, Any], *, today: date | None = None) -> dict[str,
         ]
         if len(opened) >= 2:
             kind = "follow_up" if card.get("kind") == "follow_up" else "reply"
-            title = join_titles([str(item["title"]) for item in opened])
+            # A missed meeting's original time is context, not a new deadline.
+            # Preserve its checked sentence alongside dated deliverables.
+            meetings = [item for item in opened if item.get("reschedule_missed")]
+            others = [item for item in opened if not item.get("reschedule_missed")]
+            titles = [str(item["title"]) for item in meetings + others]
+            title = join_titles(titles)
+            # The same participant can occur in both task labels. Keep the
+            # full rows, but try sharing the name before hiding a task.
+            if len(meetings) == 1 and title.endswith(" more"):
+                first, *rest = titles
+                stem, _, participant = first.rpartition(" ")
+                if (
+                    stem.endswith((" with", " to"))
+                    and participant.isalpha()
+                    and participant[:1].isupper()
+                ):
+                    compact = [item.removesuffix(f" to {participant}") for item in rest]
+                    candidate = join_titles([first, *compact])
+                    if not candidate.endswith(" more"):
+                        title = candidate
             summary = multi_summary(
-                person=person,
+                person=card.get("_requester") or ("The sender" if "@" in person else person),
                 kind=kind,
                 tasks=[
                     (
@@ -479,6 +505,27 @@ def finish_card(card: dict[str, Any], *, today: date | None = None) -> dict[str,
                 ],
                 today=today,
             )
+            if len(meetings) == 1 and others:
+                meeting = meetings[0]
+                detail = str(meeting.get("summary") or "")
+                rest = multi_summary(
+                    person=card.get("_requester") or ("The sender" if "@" in person else person),
+                    kind=kind,
+                    tasks=[
+                        (str(item["title"]), _day((item.get("due") or {}).get("date")))
+                        for item in others
+                    ],
+                    today=today,
+                )
+                combined = f"{detail} {rest}"
+                if len(combined) > SUMMARY_MAX and kind == "reply":
+                    # Drop the repeated attribution before dropping the event.
+                    who = card.get("_requester") or ("The sender" if "@" in person else person)
+                    prefix = f"{without_honorific(who)} asks you to "
+                    if rest.startswith(prefix):
+                        combined = f"{detail} Also {_lower_first(rest[len(prefix) :])}"
+                if detail and not has_amount(detail) and len(combined) <= SUMMARY_MAX:
+                    summary = combined
             if title:
                 out["title"] = title
             if summary:

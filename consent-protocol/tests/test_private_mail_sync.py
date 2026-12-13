@@ -2144,3 +2144,19 @@ async def test_what_a_closing_email_said_is_kept_sealed_and_never_shown(monkeypa
     sealed = json.dumps(log._store.data, default=str)
     assert "I have sent the signed vendor agreement ORCH-4412" in sealed
     assert "as promised" not in sealed and BODY_MARKER not in sealed
+
+
+def test_transient_attention_rejection_does_not_publish_half_the_tasks():
+    ledger = state.MailboxLedger("box", "subject", "rules")
+    fragment = {
+        "id": "a",
+        "title": "Arrange demo",
+        "kind": "reply",
+        "person": "Lee",
+        "evidence": [],
+    }
+    ledger.put("t", "sig", 10, [fragment], [], unverified=("attention",), why=("copy",))
+    assert ledger.view(11)[0] == []
+    ledger.put("t", "sig", 60, [{**fragment, "title": "Arrange demo and share notes"}], [])
+    [complete] = ledger.view(61)[0]
+    assert complete["id"] == "a" and complete["title"] == "Arrange demo and share notes"
