@@ -17,7 +17,9 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_mail_brief_surface,
     build_open_ended_ask_surface,
     build_owner_arrival_surface,
+    build_portfolio_optimizer_surface,
     build_revoke_answer_confirmation_surface,
+    build_stock_decision_surface,
     build_vault_blob_release_surface,
     catalog_component_names,
     load_morphy_one_a2ui_catalog,
@@ -43,7 +45,7 @@ def test_morphy_one_catalog_synced_across_monorepo() -> None:
 
     catalog = load_morphy_one_a2ui_catalog()
     assert catalog["catalogId"] == ONE_A2UI_CATALOG_ID
-    assert len(catalog_component_names()) == 64
+    assert len(catalog_component_names()) == 66
 
 
 def test_all_morphy_one_builders_emit_valid_v1_surfaces() -> None:
@@ -97,6 +99,25 @@ def test_all_morphy_one_builders_emit_valid_v1_surfaces() -> None:
             question="Official 2025 shareholder letter PDF",
             proposed_amount_cents=1200,
             current_amount_cents=500,
+        ),
+        build_portfolio_optimizer_surface(
+            overall_score=78,
+            risk_profile="balanced",
+            currency="USD",
+            observation_date="2026-12-11",
+            health_radar=[{"dimension": "Diversification", "score": 82, "detail": "12 holdings"}],
+            losers=[{"symbol": "JNJ", "unrealized_gain_loss_pct": -7.4}],
+        ),
+        build_stock_decision_surface(
+            ticker="NVDA",
+            decision="BUY",
+            conviction=0.78,
+            company_name="NVIDIA Corporation",
+            price_label="$127.95",
+            change_label="+1.90%",
+            summary="High-conviction AI compute leader with strong FCF margin.",
+            pillars=[{"specialist": "Fundamental", "stance": "BUY", "summary": "Tier 1 FCF"}],
+            artifact_id="kai_decision_nvda_test",
         ),
         build_revoke_answer_confirmation_surface(
             request_id="req_1234567890abcdef",

@@ -1056,3 +1056,192 @@ async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_reti
     # Negative control: if ALL events belong to revoked bundles, return None (no compaction written).
     only_revoked = await summarizer.maybe_summarize_events(events=events[:2])
     assert only_revoked is None
+
+
+@pytest.mark.asyncio
+async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(monkeypatch):
+    """PR-3A: 1-hop FinanceDomainToolset, owner-mismatch fail-closed, Optimizer, Form ADV, Wallet, A2UI."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.native_chat_output import _finance_tool_a2ui_surfaces
+    from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
+
+    toolset = fdt.FinanceDomainToolset()
+    # Flag OFF -> returns empty tool list (UAT/Prod untouched).
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
+    assert await toolset.get_tools() == []
+
+    # Flag ON -> returns full 1-hop Finance toolset.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    tools = await toolset.get_tools()
+    tool_names = {t.name for t in tools}
+    assert {
+        "get_market_quotes",
+        "get_stock_verdict",
+        "read_portfolio_snapshot",
+        "read_plaid_financial_posture",
+        "run_portfolio_optimizer",
+        "run_stock_debate",
+        "search_verified_advisors",
+        "read_advisor_brochure_fees",
+        "import_portfolio_artifact",
+        "propose_wallet_card_action",
+        "get_earnings_summary",
+    } <= tool_names
+
+    # Owner mismatch negative control fails closed on every owner-scoped tool.
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_ID", "owner-real")
+    bad_ctx = SimpleNamespace(user_id="attacker-uid", state={"hussh:user_id": "attacker-uid"})
+    assert (await fdt.run_portfolio_optimizer(bad_ctx))["status"] == "owner_mismatch"
+    assert (await fdt.propose_wallet_card_action(bad_ctx, "list"))["status"] == "owner_mismatch"
+    assert (await fdt.import_portfolio_artifact(bad_ctx, "art-1"))["status"] == "owner_mismatch"
+
+    # Positive path: Portfolio Optimizer computes radar + losers + 1-tap advisor brief + A2UI card.
+    owner_state = {
+        "hussh:user_id": "owner-real",
+        STATE_IN_POD_PORTFOLIO_MIRROR: {
+            "currency": "USD",
+            "observation_date": "2026-12-11",
+            "is_stale_gt_30d": False,
+            "total_value": 100_000.0,
+            "cash_value": 5_000.0,
+            "holding_count": 3,
+            "holdings": [
+                {
+                    "symbol": "NVDA",
+                    "name": "NVIDIA",
+                    "market_value": 50_000.0,
+                    "unrealized_gain_loss": 12_000.0,
+                    "unrealized_gain_loss_pct": 31.5,
+                },
+                {
+                    "symbol": "VOO",
+                    "name": "Vanguard S&P 500",
+                    "market_value": 30_000.0,
+                    "unrealized_gain_loss": 4_000.0,
+                    "unrealized_gain_loss_pct": 15.3,
+                },
+                {
+                    "symbol": "JNJ",
+                    "name": "Johnson & Johnson",
+                    "market_value": 15_000.0,
+                    "unrealized_gain_loss": -1_450.0,
+                    "unrealized_gain_loss_pct": -8.8,
+                },
+            ],
+        },
+        "temp:finance_staged_imports": {
+            "art_stmt_01": {
+                "added": [{"symbol": "MSFT", "shares": 10}],
+                "changed": [{"symbol": "NVDA", "shares": 25}],
+                "removed": [],
+                "observation_date": "2026-12-12",
+                "currency": "USD",
+            }
+        },
+    }
+    confirmations: list[dict[str, object]] = []
+    owner_ctx = SimpleNamespace(
+        user_id="owner-real",
+        state=owner_state,
+        tool_confirmation=None,
+        request_confirmation=lambda *, hint, payload: confirmations.append(
+            {"hint": hint, "payload": payload}
+        ),
+    )
+
+    opt = await fdt.run_portfolio_optimizer(owner_ctx, risk_profile="balanced")
+    assert opt["status"] == "ok"
+    assert opt["currency"] == "USD"
+    assert opt["observation_date"] == "2026-12-11"
+    assert opt["losers"][0]["symbol"] == "JNJ"
+    assert "JNJ" in opt["advisor_brief"]["prompt"]
+    opt_surfaces = _finance_tool_a2ui_surfaces("run_portfolio_optimizer", opt, "ok")
+    assert len(opt_surfaces) == 1
+    assert (
+        opt_surfaces[0]["createSurface"]["components"][0]["component"]
+        == "PortfolioOptimizerSurface"
+    )
+
+    # Stock debate returns DecisionCard + artifact_id and auto-projects FinanceStockDecision.
+    monkeypatch.setattr(
+        fdt,
+        "get_cached_stock_verdict",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "ticker": "NVDA",
+                "quote": {
+                    "name": "NVIDIA Corporation",
+                    "price": 127.95,
+                    "change_percent_today": 1.9,
+                    "as_of": "2026-12-11T20:55:24Z",
+                },
+                "screening": {
+                    "is_investable": True,
+                    "is_avoid": False,
+                    "tier": "KING",
+                    "recommendation_bias": "BUY",
+                    "investment_thesis": "Leading AI silicon moat.",
+                },
+            }
+        ),
+    )
+    debate = await fdt.run_stock_debate(owner_ctx, ticker="NVDA", depth="standard")
+    assert debate["status"] == "ok"
+    assert debate["decision"] == "BUY"
+    assert debate["artifact_id"].startswith("kai_decision_nvda_")
+    debate_surfaces = _finance_tool_a2ui_surfaces("run_stock_debate", debate, "ok")
+    assert len(debate_surfaces) == 1
+    assert (
+        debate_surfaces[0]["createSurface"]["components"][0]["component"] == "FinanceStockDecision"
+    )
+
+    # Form ADV Part 2A brochure reader marks untrusted_data=True and keeps absent min as None (never 0).
+    monkeypatch.setattr(
+        fdt,
+        "_search_verified_advisors",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "advisors": [
+                    {
+                        "id": "adv-1",
+                        "crdNumber": "123456",
+                        "displayName": "Elena Vance, CFA",
+                        "servicesOffered": ["Portfolio Management", "Tax Planning"],
+                        "feeStructure": ["AUM percentage"],
+                        "minEngagementAmount": 0,
+                        "secIapdUrl": "https://adviserinfo.sec.gov/firm/summary/123456",
+                    }
+                ],
+            }
+        ),
+    )
+    adv = await fdt.read_advisor_brochure_fees(owner_ctx, advisor_id="123456")
+    assert adv["status"] == "ok"
+    assert adv["untrusted_data"] is True
+    assert adv["min_engagement_amount"] is None
+
+    # Statement artifact commit requires native ADK ToolConfirmation (fail-closed until confirmed).
+    staged = await fdt.import_portfolio_artifact(owner_ctx, "art_stmt_01", commit=False)
+    assert staged["status"] == "staged" and staged["committed"] is False
+    unconfirmed = await fdt.import_portfolio_artifact(owner_ctx, "art_stmt_01", commit=True)
+    assert unconfirmed["status"] == "confirmation_required" and unconfirmed["committed"] is False
+    assert len(confirmations) == 1
+
+    # Wallet directive rejects PAN pasted in card_ref and requires ToolConfirmation on reveal.
+    rejected_pan = await fdt.propose_wallet_card_action(
+        owner_ctx, "reveal", card_ref="4111-2222-3333-4444"
+    )
+    assert rejected_pan["status"] == "rejected_sensitive_input"
+    wallet_reveal = await fdt.propose_wallet_card_action(owner_ctx, "reveal", card_ref="visa-chase")
+    assert wallet_reveal["status"] == "confirmation_required"
+    assert wallet_reveal["directive"]["zero_llm_secrets"] is True
+    wallet_list = await fdt.propose_wallet_card_action(owner_ctx, "list")
+    assert wallet_list["status"] == "directive_ready"
+    assert wallet_list["action_id"] == "wallet.list"

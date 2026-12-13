@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date as _dt_date
 from datetime import datetime as _dt_datetime
 from functools import lru_cache
@@ -2985,3 +2985,102 @@ def build_compact_activity_receipt_surface(
         ],
         data_model={"surfaceKind": "compact_receipt"},
     )
+
+
+def build_portfolio_optimizer_surface(
+    *,
+    overall_score: int,
+    risk_profile: str = "balanced",
+    currency: str = "USD",
+    observation_date: str | None = None,
+    health_radar: Sequence[Mapping[str, Any]] = (),
+    losers: Sequence[Mapping[str, Any]] = (),
+    plans: Sequence[Mapping[str, Any]] = (),
+    advisor_brief: Mapping[str, Any] | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a zero-hop PortfolioOptimizerSurface Morphy-One A2UI v1.0 message."""
+    sid = surface_id or f"finance_optimizer_{uuid4().hex[:10]}"
+    safe_profile = (
+        risk_profile if risk_profile in {"conservative", "balanced", "growth"} else "balanced"
+    )
+    clean_currency = str(currency or "USD").strip().upper()[:8] or "USD"
+    message = {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": sid,
+            "catalogId": ONE_A2UI_CATALOG_ID,
+            "components": [
+                {
+                    "id": "root",
+                    "component": "PortfolioOptimizerSurface",
+                    "riskProfile": safe_profile,
+                }
+            ],
+            "dataModel": {
+                "surfaceKind": "portfolio_optimizer",
+                "overallScore": max(0, min(100, int(overall_score))),
+                "riskProfile": safe_profile,
+                "currency": clean_currency,
+                "observationDate": str(observation_date or "").strip()[:32] or None,
+                "healthRadar": [dict(row) for row in list(health_radar)[:6]],
+                "losers": [dict(row) for row in list(losers)[:6]],
+                "plans": [dict(row) for row in list(plans)[:4]],
+                "advisorBrief": dict(advisor_brief) if isinstance(advisor_brief, Mapping) else None,
+            },
+        },
+    }
+    return validate_surface_message(message)
+
+
+def build_stock_decision_surface(
+    *,
+    ticker: str,
+    decision: str,
+    conviction: float = 0.65,
+    company_name: str | None = None,
+    price_label: str | None = None,
+    change_label: str | None = None,
+    as_of_label: str | None = None,
+    summary: str = "",
+    pillars: Sequence[Mapping[str, Any]] = (),
+    artifact_id: str | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a zero-hop FinanceStockDecision Morphy-One A2UI v1.0 message."""
+    clean_ticker = str(ticker or "").strip().upper()[:16]
+    if not clean_ticker or not re.fullmatch(r"^[A-Z0-9][A-Z0-9.-]{0,15}$", clean_ticker):
+        raise ValueError(f"Invalid ticker for FinanceStockDecision: {ticker!r}")
+    safe_decision = str(decision or "HOLD").strip().upper()
+    if safe_decision not in {"BUY", "HOLD", "REDUCE"}:
+        safe_decision = "HOLD"
+    sid = surface_id or f"finance_decision_{clean_ticker.lower()}_{uuid4().hex[:8]}"
+    message = {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": sid,
+            "catalogId": ONE_A2UI_CATALOG_ID,
+            "components": [
+                {
+                    "id": "root",
+                    "component": "FinanceStockDecision",
+                    "ticker": clean_ticker,
+                    "decision": safe_decision,
+                }
+            ],
+            "dataModel": {
+                "surfaceKind": "stock_decision",
+                "ticker": clean_ticker,
+                "decision": safe_decision,
+                "conviction": max(0.0, min(1.0, float(conviction))),
+                "companyName": str(company_name or clean_ticker).strip()[:100],
+                "priceLabel": str(price_label or "").strip()[:32] or None,
+                "changeLabel": str(change_label or "").strip()[:32] or None,
+                "asOfLabel": str(as_of_label or "").strip()[:48] or None,
+                "summary": str(summary or "").strip()[:320],
+                "pillars": [dict(row) for row in list(pillars)[:4]],
+                "artifactId": str(artifact_id or "").strip()[:120] or None,
+            },
+        },
+    }
+    return validate_surface_message(message)

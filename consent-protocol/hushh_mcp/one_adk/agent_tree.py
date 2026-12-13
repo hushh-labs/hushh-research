@@ -2453,6 +2453,7 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.advisor_tools import AdvisorToolset
     from hushh_mcp.one_adk.core_files_tools import CoreFilesToolset
     from hushh_mcp.one_adk.earnings_tools import EarningsToolset
+    from hushh_mcp.one_adk.finance_domain_toolset import FinanceDomainToolset
     from hushh_mcp.one_adk.messages_circle_tools import MessagesAndCircleToolset
     from hushh_mcp.one_adk.preferences_tools import PreferencesToolset
     from hushh_mcp.one_adk.skill_toolset import (
@@ -2465,6 +2466,7 @@ def _one_roster_tools(
             CoreFilesToolset(),
             PreferencesToolset(),
             MessagesAndCircleToolset(),
+            FinanceDomainToolset(),
             AdvisorToolset(),
             EarningsToolset(),
             OneSkillToolset(),
