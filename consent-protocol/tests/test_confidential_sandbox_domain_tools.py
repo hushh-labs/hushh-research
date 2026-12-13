@@ -974,6 +974,27 @@ def test_pod_schedule_cancel_across_all_envs_and_local_timezone_rendering(
     assert pod_schedule_proposal.pod_schedule_proposal_from_result(proposal) == proposal
 
 
+def test_schedule_defaults_to_owner_zone_and_preserves_explicit_zone():
+    ctx = _typed_ctx()
+    ctx.state["hussh:timezone"] = "America/Los_Angeles"
+    args = dict(
+        title="Review",
+        instruction="Review my feed.",
+        repeat="once",
+        run_at="2026-12-15T17:00:00Z",
+        tool_context=ctx,
+    )
+    proposal = pod_schedule_proposal.propose_pod_schedule(**args)
+    assert proposal["timezone"] == "America/Los_Angeles"
+    assert "9:00 AM PST" in proposal["display_time"]
+    assert pod_schedule_proposal.pod_schedule_proposal_from_result(proposal) == proposal
+    explicit = pod_schedule_proposal.propose_pod_schedule(**args, timezone_name="UTC")
+    assert "5:00 PM UTC" in explicit["display_time"]
+    assert proposal["run_at"] == explicit["run_at"]
+    ctx.state["hussh:timezone"] = "../invalid"
+    assert pod_schedule_proposal.propose_pod_schedule(**args)["status"] == "invalid_argument"
+
+
 def test_goal_direct_reversible_save_with_undo_receipt_across_all_envs(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -226,11 +226,13 @@ async def dispatch_authenticated_pod_tick(
         if isinstance(resp_body, dict) and isinstance(resp_body.get("backgroundPrep"), dict)
         else None
     )
+    accepted = status_code in {200, 202}
+    status = (bg_status or "ok") if accepted else "failed"
     return {
-        "dispatched": status_code in {200, 202, 503},
+        "dispatched": accepted,
         "podStatus": status_code,
         "hostingTarget": target,
-        "backgroundStatus": bg_status or ("waking" if status_code == 503 else "ok"),
+        "backgroundStatus": "waking" if status_code == 503 else status,
     }
 
 
@@ -335,6 +337,8 @@ class ZeroContentWakeCoalescer:
             "signals": [{"surface": s} for s in popped.surfaces],
         }
         delivery = await self._dispatcher(clean_owner, wake_body)
+        if delivery.get("podStatus") == 503:
+            await self._defer_waking(popped)
         if delivery.get("backgroundStatus") == "locked_down":
             return {
                 "outcome": "locked_down",
@@ -349,6 +353,24 @@ class ZeroContentWakeCoalescer:
             "hostingTarget": delivery.get("hostingTarget"),
             "backgroundStatus": delivery.get("backgroundStatus"),
         }
+
+    async def _defer_waking(self, wake: _PendingOwnerWake) -> None:
+        # A cold start is not an acknowledgement. Preserve newer arrivals while
+        # waiting for the next normal drain. The attempt still costs daily budget.
+        async with self._lock:
+            due = float(self._clock()) + self._debounce_s
+            pending = self._pending.get(wake.owner_user_id)
+            if pending is None:
+                wake.due_at = due
+                self._pending[wake.owner_user_id] = wake
+                return
+            overlap = pending.seen_signal_ids & wake.seen_signal_ids
+            pending.coalesced_count += wake.coalesced_count - len(overlap)
+            pending.seen_signal_ids.update(wake.seen_signal_ids)
+            pending.triggers = list(dict.fromkeys(wake.triggers + pending.triggers))
+            pending.surfaces = list(dict.fromkeys(wake.surfaces + pending.surfaces))
+            pending.quiet_deferred |= wake.quiet_deferred
+            pending.due_at = max(pending.due_at, due)
 
     async def drain_due(
         self, *, quiet_hours_lifted: bool = True, limit: int = 50
@@ -369,11 +391,11 @@ class ZeroContentWakeCoalescer:
                     continue
                 if entry.due_at > now_s:
                     continue
-                self._pending.pop(owner_id, None)
                 used = self._daily_counts.get((owner_id, day_key), 0)
                 if used >= self._daily_cap:
                     throttled += 1
                     continue
+                self._pending.pop(owner_id)
                 self._daily_counts[(owner_id, day_key)] = used + 1
                 to_dispatch.append((owner_id, entry))
 
@@ -388,6 +410,8 @@ class ZeroContentWakeCoalescer:
                 "signals": [{"surface": s} for s in entry.surfaces],
             }
             result = await self._dispatcher(owner_id, wake_body)
+            if result.get("podStatus") == 503:
+                await self._defer_waking(entry)
             if result.get("backgroundStatus") == "locked_down":
                 locked_down += 1
             elif result.get("dispatched"):

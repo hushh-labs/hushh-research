@@ -238,7 +238,7 @@ async def test_pod_background_prep_enforces_lockdown_toggles_and_daily_cap(
     assert res1["blockedOwnerOverrides"] == 1
     assert res1["usedToday"] == 1
 
-    # 3. Second wake succeeds; third wake hits daily cap = 2:
+    # A signal without a candidate is idle. The daily budget counts actual wakes.
     res2 = await run_pod_background_prep(
         config=cfg,
         log=log,
@@ -246,7 +246,8 @@ async def test_pod_background_prep_enforces_lockdown_toggles_and_daily_cap(
         clock=lambda: 1_795_200_060.0,
         wake_payload={"signals": [{"surface": "calendar"}]},
     )
-    assert res2["status"] == "completed"
+    assert res2["status"] == "idle"
+    assert res2["draftsPrepared"] == res2["memoryFactsCurated"] == 0
     assert res2["usedToday"] == 2
 
     res3 = await run_pod_background_prep(
@@ -258,6 +259,89 @@ async def test_pod_background_prep_enforces_lockdown_toggles_and_daily_cap(
     )
     assert res3["status"] == "budget_exhausted"
     assert res3["dailyCap"] == 2
+
+
+@pytest.mark.asyncio
+async def test_waking_pod_is_not_an_ack_and_retries_the_coalesced_signal():
+    now = [1000000.0]
+    bodies = []
+
+    class Registry:
+        async def get(self, _uid):
+            return {
+                "deployment_target": "user_gcp",
+                "backend_metadata": {"url": "https://one-pod-gcp.a.run.app"},
+            }
+
+    def respond(url, *, json, **kwargs):
+        bodies.append(json)
+        if len(bodies) < 3:
+            return SimpleNamespace(status_code=503, json=lambda: {})
+        return SimpleNamespace(
+            status_code=200, json=lambda: {"backgroundPrep": {"status": "completed"}}
+        )
+
+    async def dispatch(owner, body):
+        return await dispatch_authenticated_pod_tick(
+            owner,
+            body,
+            registry=Registry(),
+            http_post=respond,
+            token_mint=lambda _: "test-token",
+        )
+
+    queue = ZeroContentWakeCoalescer(
+        dispatcher=dispatch, clock=lambda: now[0], batch_debounce_seconds=900, daily_wake_cap=3
+    )
+    signal = {"trigger_kind": "circle_request", "signal_id": "cir_1"}
+    first = await queue.ingest_signal(owner_user_id=OWNER_UID, signal=signal)
+    assert first["outcome"] == "dispatch_deferred"
+    assert first["backgroundStatus"] == "waking"
+    assert queue.pending_owner_count() == 1
+    assert (await queue.ingest_signal(owner_user_id=OWNER_UID, signal=signal))[
+        "outcome"
+    ] == "deduplicated"
+    assert (await queue.drain_due())["dispatched"] == 0
+    now[0] += 901
+    assert (await queue.drain_due())["failed"] == 1
+    assert queue.pending_owner_count() == 1
+    now[0] += 901
+    assert (await queue.drain_due())["dispatched"] == 1
+    assert queue.pending_owner_count() == 0
+    assert queue.daily_dispatches(OWNER_UID) == 3
+    assert [b["coalescedCount"] for b in bodies] == [1, 1, 1]
+
+
+@pytest.mark.asyncio
+async def test_signal_arriving_during_cold_start_survives_retry():
+    now = [1000000.0]
+    received = []
+
+    async def dispatch(owner, body):
+        received.append(body)
+        if len(received) == 1:
+            await queue.ingest_signal(
+                owner_user_id=owner, signal={"trigger_kind": "gmail", "signal_id": "gm2"}
+            )
+            return {"dispatched": False, "podStatus": 503}
+        return {"dispatched": True, "podStatus": 200}
+
+    queue = ZeroContentWakeCoalescer(
+        dispatcher=dispatch, clock=lambda: now[0], batch_debounce_seconds=900, daily_wake_cap=2
+    )
+    await queue.ingest_signal(
+        owner_user_id=OWNER_UID, signal={"trigger_kind": "calendar", "signal_id": "cal"}
+    )
+    now[0] += 901
+    assert (await queue.drain_due())["failed"] == 1
+    await queue.ingest_signal(
+        owner_user_id=OWNER_UID, signal={"trigger_kind": "drive", "signal_id": "d1"}
+    )
+    now[0] += 901
+    assert (await queue.drain_due())["dispatched"] == 1
+    assert received[-1]["triggers"] == ["calendar", "gmail", "drive"]
+    assert received[-1]["coalescedCount"] == 3
+    assert queue.pending_owner_count() == 0
 
 
 @pytest.mark.asyncio
