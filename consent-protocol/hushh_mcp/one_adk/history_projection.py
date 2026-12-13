@@ -255,6 +255,7 @@ _ACTIVITY_TOOLS = frozenset(
         "import_portfolio_artifact",
         "propose_wallet_card_action",
         "get_earnings_summary",
+        "get_weekly_money_flywheel",
         "ask_memory_agent",
         "read_my_pkm_domain_summary",
         "add_to_pkm",
