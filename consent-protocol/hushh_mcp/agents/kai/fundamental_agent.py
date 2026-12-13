@@ -18,7 +18,6 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from hushh_mcp.agents.base_agent import HushhAgent
 from hushh_mcp.constants import GEMINI_MODEL
 
 logger = logging.getLogger(__name__)
@@ -42,31 +41,25 @@ class FundamentalInsight:
     analysis_degraded: bool = False
 
 
-class FundamentalAgent(HushhAgent):
+class FundamentalAgent:
     """
     Fundamental Agent - Analyzes company fundamentals.
 
-    ADK-compliant implementation that uses tools with proper consent validation.
-
+    Lightweight orchestrator backing Kai's native ADK 2.15 stock committee.
     All consent validation happens in the operons via tools.
-    Agent simply orchestrates and formats results.
     """
 
     def __init__(self, processing_mode: str = "hybrid"):
         self.agent_id = "fundamental"
         self.processing_mode = processing_mode
         self.color = "#3b82f6"  # Blue
-
-        # Initialize with proper ADK parameters
-        super().__init__(
-            name="Fundamental Agent",
-            model=GEMINI_MODEL,  # Standardized model
-            system_prompt="""
-            You are a Fundamental Analyst focused on SEC filings, business moat, and cash flow.
-            Your job is to analyze company financials, business models, and long-term viability.
-            """,
-            required_scopes=["agent.kai.fundamental"],
+        self.name = "Fundamental Agent"
+        self.model = GEMINI_MODEL
+        self.system_prompt = (
+            "You are a Fundamental Analyst focused on SEC filings, business moat, and cash flow. "
+            "Your job is to analyze company financials, business models, and long-term viability."
         )
+        self.required_scopes = ["agent.kai.fundamental"]
 
     async def analyze(
         self,
