@@ -170,7 +170,7 @@ class CalendarRsvpReview(BaseModel):
     account_id: str = Field(default="default", min_length=1, max_length=128)
     event_id: str = Field(min_length=1, max_length=2048)
     calendar_id: str = Field(default="primary", min_length=1, max_length=1024)
-    response_status: Literal["accepted", "declined"]
+    response_status: Literal["accepted", "declined", "tentative"]
     time_zone: str = Field(default="UTC", min_length=1, max_length=128)
     expected_account_email: str | None = Field(default=None, max_length=512)
 

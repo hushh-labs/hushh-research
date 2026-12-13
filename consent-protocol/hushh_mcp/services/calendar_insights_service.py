@@ -6,6 +6,9 @@ import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hushh_mcp.services.calendar_invitations import occurrence_key
 from hushh_mcp.services.calendar_schedule_service import (
@@ -14,6 +17,28 @@ from hushh_mcp.services.calendar_schedule_service import (
     local_day_window,
 )
 from hushh_mcp.services.google_connection_service import GoogleConnectionError
+
+
+class WorkingHoursConfig(BaseModel):
+    """Local weekly schedule using Python weekdays (Monday is zero)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    days: frozenset[int] = frozenset(range(5))
+    start_time: str = Field(default="09:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    end_time: str = Field(default="17:00", pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")
+    minimum_focus_minutes: int = Field(default=60, ge=1, le=1440, strict=True)
+    time_zone: str | None = None
+
+    @model_validator(mode="after")
+    def validate_schedule(self):
+        if not self.days.issubset(range(7)) or self.start_time >= self.end_time:
+            raise ValueError("Choose valid weekdays and a same-day working window")
+        if self.time_zone is not None:
+            try:
+                ZoneInfo(self.time_zone)
+            except ZoneInfoNotFoundError as exc:
+                raise ValueError("Unknown working time zone") from exc
+        return self
 
 
 def _occurrence_id(event):
@@ -110,7 +135,12 @@ class CalendarInsightsService:
                 unique[key] = event
         return list(unique.values()), complete
 
-    async def overview(self, *, user_id, date, time_zone):
+    async def overview(
+        self, *, user_id, date, time_zone, working_hours: WorkingHoursConfig | None = None
+    ):
+        hours = working_hours or WorkingHoursConfig()
+        time_zone = hours.time_zone or time_zone
+        minimum = timedelta(minutes=hours.minimum_focus_minutes)
         first = datetime.fromisoformat(date).date()
         first -= timedelta(days=first.weekday())
         start, _ = day_window(first.isoformat(), time_zone)
@@ -165,13 +195,15 @@ class CalendarInsightsService:
         back_to_back = sum(a[1] == b[0] for i, a in enumerate(busy) for b in busy[i + 1 :])
         focus = []
         if focus_safe:
-            for day in days[:5]:
-                left, right = day_window(day["date"], time_zone, "09:00", "17:00")
+            for index, day in enumerate(days):
+                if index not in hours.days:
+                    continue
+                left, right = day_window(day["date"], time_zone, hours.start_time, hours.end_time)
                 cursor = left
                 for begin, finish, _ in busy:
                     if finish <= left or begin >= right:
                         continue
-                    if begin - cursor >= timedelta(hours=1):
+                    if begin - cursor >= minimum:
                         focus.append(
                             {
                                 "start_at": cursor.isoformat(),
@@ -179,7 +211,7 @@ class CalendarInsightsService:
                             }
                         )
                     cursor = max(cursor, min(finish, right))
-                if right - cursor >= timedelta(hours=1):
+                if right - cursor >= minimum:
                     focus.append({"start_at": cursor.isoformat(), "end_at": right.isoformat()})
         return {
             "complete": complete,

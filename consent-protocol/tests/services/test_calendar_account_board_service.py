@@ -130,7 +130,7 @@ async def test_three_account_shared_time_is_exact_intersection(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("count", [1, 3, 4, 5])
+@pytest.mark.parametrize("count", [1, 2, 3])
 async def test_availability_covers_every_connected_account_up_to_the_limit(monkeypatch, count):
     schedules = {name: _Schedule(name) for name in _NAMES}
     monkeypatch.setattr(
@@ -151,19 +151,31 @@ async def test_availability_covers_every_connected_account_up_to_the_limit(monke
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "count,limit",
-    [(0, None), (6, None), (6, 5), (3, 2), (2, 1)],
-    ids=["none", "sixth", "six-of-five", "private-2", "private-1"],
+    [(0, None), (4, None), (6, 5), (3, 2), (2, 1)],
+    ids=["none", "fourth", "six-of-five", "private-2", "private-1"],
 )
 async def test_availability_refuses_accounts_beyond_the_runtime_limit(monkeypatch, count, limit):
     schedules = {name: _Schedule(name) for name in _NAMES}
     monkeypatch.setattr(
         board_module, "account_schedule", lambda account_id, connections: schedules[account_id]
     )
-    with pytest.raises(GoogleConnectionError) as refused:
-        await CalendarAccountBoardService(_Connections(count, limit)).availability(
-            user_id="owner", date="2026-10-21", time_zone="UTC"
-        )
-    assert refused.value.status_code == (403 if count == 0 else 409)
+    service = CalendarAccountBoardService(_Connections(count, limit))
+    params = dict(user_id="owner", date="2026-10-21", time_zone="UTC")
+    if not count:
+        with pytest.raises(GoogleConnectionError):
+            await service.availability(**params)
+    else:
+        for result in (
+            await service.availability(**params),
+            await service.day(**params, duration_minutes=30),
+            await service.events_between(
+                user_id="owner", start_date=params["date"], end_date=params["date"], time_zone="UTC"
+            ),
+        ):
+            assert result["over_limit"] and not result["complete"]
+            assert len(result["accounts"]) == count
+            assert not result.get("shared_free_windows")
+            assert not any(item.get("free_windows") for item in result["accounts"])
     assert all(schedule.reads == 0 for schedule in schedules.values())
 
 
@@ -365,11 +377,11 @@ _INVITE = {
 
 
 class _CoverageConnections(_Connections):
-    """Four accounts; the last needs reauthorization until a test reconnects it."""
+    """Three accounts; the last needs reauthorization until a test reconnects it."""
 
     def __init__(self):
-        super().__init__(4)
-        self.accounts[3]["connected"] = False
+        super().__init__(3)
+        self.accounts[2]["connected"] = False
 
 
 @pytest.mark.asyncio
@@ -413,26 +425,32 @@ async def test_invitation_coverage_names_other_account_conflicts_and_never_calls
 
     async def snapshot(schedule, **kwargs):
         assert kwargs["include_window_events"] is True
-        if schedule == "fourth":
+        if schedule == "third" and unavailable:
             raise GoogleConnectionError("Provider unavailable", status_code=503)
         return reads[schedule]
 
     monkeypatch.setattr(board_module, "account_schedule", lambda account_id, _owner: account_id)
     monkeypatch.setattr(board_module, "invitation_snapshot", snapshot)
+    unavailable = False
     connections = _CoverageConnections()
-    connections.accounts[3]["connected"] = True
+    connections.accounts[2]["connected"] = True
     result = await CalendarAccountBoardService(connections).invitation_coverage(
         user_id="owner", focus=_INVITE, invited_account_id="default", time_zone="UTC"
     )
     by_id = {item["account_id"]: item for item in result["accounts"]}
-    assert set(by_id) == {"second", "third", "fourth"}  # the invited account is checked elsewhere
+    assert set(by_id) == {"second", "third"}  # the invited account is checked elsewhere
     assert [
         (c["id"], c["account_id"], c["account_email"]) for c in by_id["second"]["conflicts"]
     ] == [("clash", "second", "second@example.com")]
     assert by_id["second"]["status"] == "checked"
     assert by_id["third"]["status"] == "incomplete"
     assert [c["id"] for c in by_id["third"]["unchecked_calendars"]] == ["work"]
-    assert by_id["fourth"]["status"] == "unavailable" and by_id["fourth"]["conflicts"] == []
+    unavailable = True
+    retry = await CalendarAccountBoardService(connections).invitation_coverage(
+        user_id="owner", focus=_INVITE, invited_account_id="default", time_zone="UTC"
+    )
+    failed = next(item for item in retry["accounts"] if item["account_id"] == "third")
+    assert failed["status"] == "unavailable" and failed["conflicts"] == []
 
 
 @pytest.mark.asyncio

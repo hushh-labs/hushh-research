@@ -304,7 +304,7 @@
           "required_scope": "cap.one.invoke"
         },
         {
-          "description": "Open a previously listed invitation by ordinal for view, accepted, declined or offer_times review inside this conversation. Client-only; never executes an RSVP or sends Mail.",
+          "description": "Open a previously listed invitation by ordinal for view, accepted, tentative (Maybe), declined or offer_times review inside this conversation. Client-only; never executes an RSVP or sends Mail.",
           "name": "open_calendar_invitation",
           "py_func": "hushh_mcp.agents.calendar.tools.open_calendar_invitation",
           "required_scope": "cap.one.invoke"

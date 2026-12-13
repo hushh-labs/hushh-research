@@ -26,6 +26,7 @@ STATE_EXTERNAL_READ_CONTINUATION = "temp:one_external_read_model_continuation"
 STATE_OWNER_AVAILABILITY_ONLY = "temp:one_owner_availability_only_invocation"
 STATE_PROBE_UNTRUSTED = "temp:one_probe_untrusted_invocation"
 STATE_CHAINED_READ_COUNT = "temp:one_chained_read_count"
+STATE_CALENDAR_REVIEW_EPOCH = "temp:one_calendar_review_epoch"
 STATE_DRIVE_READ_OUTCOME = "temp:one_drive_read_outcome"
 STATE_MAIL_READ_OUTCOME = "temp:one_mail_read_outcome"
 STATE_CALENDAR_READ_OUTCOME = "temp:one_calendar_read_outcome"
@@ -262,6 +263,50 @@ def untrusted_external_read_active(context: Any) -> bool:
     )
 
 
+def _calendar_review_epoch(context: Any) -> int:
+    record = context.state.get(STATE_CALENDAR_REVIEW_EPOCH)
+    if isinstance(record, Mapping) and record.get("invocation") == getattr(
+        context, "invocation_id", None
+    ):
+        return int(record["epoch"])
+    return 0
+
+
+def calendar_untrusted_read(context: Any) -> bool:
+    # A subsequent empty lookup can reset the general read barrier. It cannot
+    # withdraw third-party content already returned during this invocation.
+    return bool(_calendar_review_epoch(context)) or untrusted_external_read_active(context)
+
+
+def calendar_review_admitted(context: Any) -> bool:
+    """After a read only the authenticated typed continuation may stage a review."""
+    invocation = getattr(context, "invocation_id", None)
+    if not external_read_active(context):
+        return not calendar_untrusted_read(context)
+    return (
+        context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        and context.state.get(STATE_EXTERNAL_READ_CONTINUATION) == invocation
+        and context.state.get(STATE_PROBE_UNTRUSTED) != invocation
+    )
+
+
+def calendar_read_lineage(context: Any) -> tuple:
+    """Invocation-local boundary snapshot. No provider content enters a proof."""
+    invocation = getattr(context, "invocation_id", None)
+    tracker = context.state.get(STATE_CHAINED_READ_COUNT)
+    return (
+        external_read_active(context),
+        _calendar_review_epoch(context),
+        untrusted_external_read_active(context),
+        context.state.get(STATE_PROBE_UNTRUSTED) == invocation,
+        context.state.get(STATE_EXTERNAL_READ_CONTINUATION) == invocation,
+        tracker.get("count")
+        if isinstance(tracker, Mapping) and tracker.get("invocation") == invocation
+        else 0,
+        context.state.get(STATE_EXECUTION_SURFACE),
+    )
+
+
 def _reviewed_mcp_tool(tool: Any) -> bool:
     # Identity comes from application-owned objects, never a remote tool name
     # or its read-only annotation. Only the Chat-owned governed toolset, with
@@ -305,7 +350,9 @@ def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
     }:
         from hushh_mcp.agents.calendar import tools as calendar_tools
 
-        return tool.func is getattr(calendar_tools, name)
+        return context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat" and tool.func is getattr(
+            calendar_tools, name
+        )
     if name in {"open_gmail_reply_draft", "open_gmail_forward_draft"}:
         from hushh_mcp.agents.email import chat_tools as email_chat_tools
 
@@ -887,6 +934,11 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         or tool_response.get("reason") in {"connector_read_complete", "missing_argument"}
     ):
         return
+    if name in READ_TOOLS and name not in _OWNER_AVAILABILITY_READ_TOOLS:
+        tool_context.state[STATE_CALENDAR_REVIEW_EPOCH] = {
+            "invocation": invocation,
+            "epoch": _calendar_review_epoch(tool_context) + 1,
+        }
     provider = safe_args.get("provider") if name == "read_workspace_tool" else None
     is_drive = (
         name in {"ask_documents_agent", "read_selected_drive_search_result", "read_google_drive"}
