@@ -176,6 +176,32 @@ _SPECIALIST_TOOL_PREFIX = "ask_"
 _RUN_LABEL_LENGTH = 8
 _DETAILED_TIMING_ENV = "HUSHH_ONE_CHAT_TIMING_DETAIL"
 _MODEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+FINANCE_PREROUTE_ROUTES: frozenset[str] = frozenset(
+    {
+        "none",
+        "finance.market_quote",
+        "finance.stock_verdict_debate",
+        "finance.portfolio_inspection",
+        "finance.portfolio_optimize",
+        "finance.plaid_cashflow_nws",
+        "finance.statement_import",
+        "finance.advisor_ria",
+        "finance.wallet_cards",
+        "finance.earnings",
+        "finance.cross_domain_money",
+    }
+)
+_ALLOWED_THINKING_LEVELS: frozenset[str] = frozenset(
+    {"MINIMAL", "LOW", "MEDIUM", "HIGH", "DEFAULT", "PROVIDER_DEFAULT", "UNAVAILABLE"}
+)
+_FINANCE_STAGE_FIELDS: dict[str, str] = {
+    "preroute": "preroute_ms",
+    "prefetch_wait": "prefetch_wait_ms",
+    "skill_load": "skill_load_ms",
+    "portfolio_bounce": "portfolio_bounce_ms",
+    "quote_fetch": "quote_fetch_ms",
+    "a2ui_emit": "a2ui_emit_ms",
+}
 _CURRENT_TURN: contextvars.ContextVar[TurnTiming | None] = contextvars.ContextVar(
     "one_chat_turn_timing", default=None
 )
@@ -306,6 +332,16 @@ class TurnTiming:
     thoughts_tokens: int = 0
     total_tokens: int = 0
     usage_calls: int = 0
+    preroute_ms: float = 0.0
+    preroute_route: str = "none"
+    preroute_score: float = 0.0
+    prefetch_wait_ms: float = 0.0
+    prefetch_hit: bool = False
+    skill_load_ms: float = 0.0
+    portfolio_bounce_ms: float = 0.0
+    quote_fetch_ms: float = 0.0
+    a2ui_emit_ms: float = 0.0
+    cost_usd_est: float = 0.0
     terminal_observed: bool = False
     context_usage_events: list[dict[str, Any]] = field(default_factory=list)
 
@@ -459,6 +495,98 @@ class TurnTiming:
         )
         return max(0, session_ms - measured)
 
+    def set_finance_preroute(self, *, route: str, score: float, elapsed_ms: float) -> None:
+        """Record bounded, content-free local semantic pre-router telemetry."""
+        normalized_route = str(route or "").strip()
+        self.preroute_route = (
+            normalized_route if normalized_route in FINANCE_PREROUTE_ROUTES else "none"
+        )
+        try:
+            bounded_score = float(score)
+        except (TypeError, ValueError):
+            bounded_score = 0.0
+        self.preroute_score = min(1.0, max(0.0, bounded_score))
+        try:
+            bounded_ms = float(elapsed_ms)
+        except (TypeError, ValueError):
+            bounded_ms = 0.0
+        self.preroute_ms = max(0.0, bounded_ms)
+
+    def set_thinking_level(self, level: str) -> None:
+        """Record a bounded enum thinking level without logging free-form text."""
+        normalized = str(level or "").strip().upper()
+        if normalized in _ALLOWED_THINKING_LEVELS:
+            self.thinking_level = normalized
+
+    def record_finance_stage(self, stage: str, elapsed_ms: float) -> None:
+        """Accumulate a content-free Finance stage duration in milliseconds."""
+        attr = _FINANCE_STAGE_FIELDS.get(str(stage or "").strip())
+        if attr is None:
+            return
+        try:
+            delta = max(0.0, float(elapsed_ms))
+        except (TypeError, ValueError):
+            return
+        setattr(self, attr, getattr(self, attr) + delta)
+
+    def record_prefetch_outcome(self, *, wait_ms: float = 0.0, hit: bool = False) -> None:
+        """Accumulate speculative read-only prefetch wait duration and hit flag."""
+        try:
+            self.prefetch_wait_ms += max(0.0, float(wait_ms))
+        except (TypeError, ValueError):
+            pass
+        if hit:
+            self.prefetch_hit = True
+
+    def computed_cost_usd_est(self) -> float:
+        """Return explicit or token-estimated turn cost in USD (strictly numeric)."""
+        if isinstance(self.cost_usd_est, (int, float)) and self.cost_usd_est > 0.0:
+            return round(max(0.0, float(self.cost_usd_est)), 6)
+        if self.usage_calls <= 0:
+            return 0.0
+        return _estimate_turn_cost_usd(
+            model_id=self.model_id,
+            prompt_tokens=self.prompt_tokens,
+            cached_tokens=self.cached_tokens,
+            output_tokens=self.output_tokens,
+            thoughts_tokens=self.thoughts_tokens,
+        )
+
+    def finance_telemetry_snapshot(self) -> dict[str, Any]:
+        """Return strictly numeric/enum-bounded Finance telemetry counters."""
+        safe_route = (
+            self.preroute_route if self.preroute_route in FINANCE_PREROUTE_ROUTES else "none"
+        )
+        safe_thinking = (
+            self.thinking_level
+            if self.thinking_level in _ALLOWED_THINKING_LEVELS
+            else "UNAVAILABLE"
+        )
+        cache_hit_pct = (
+            round((self.cached_tokens / self.prompt_tokens) * 100.0, 1)
+            if self.usage_calls > 0 and self.prompt_tokens > 0
+            else None
+        )
+        return {
+            "preroute_ms": round(max(0.0, self.preroute_ms), 2),
+            "preroute_route": safe_route,
+            "preroute_score": round(min(1.0, max(0.0, self.preroute_score)), 4),
+            "prefetch_wait_ms": round(max(0.0, self.prefetch_wait_ms), 2),
+            "prefetch_hit": bool(self.prefetch_hit),
+            "skill_load_ms": round(max(0.0, self.skill_load_ms), 2),
+            "portfolio_bounce_ms": round(max(0.0, self.portfolio_bounce_ms), 2),
+            "quote_fetch_ms": round(max(0.0, self.quote_fetch_ms), 2),
+            "a2ui_emit_ms": round(max(0.0, self.a2ui_emit_ms), 2),
+            "thinking_level": safe_thinking,
+            "cost_usd_est": self.computed_cost_usd_est(),
+            "model_calls": self.model_calls,
+            "prompt_tokens": self.prompt_tokens if self.usage_calls > 0 else 0,
+            "cached_tokens": self.cached_tokens if self.usage_calls > 0 else 0,
+            "cache_hit_pct": cache_hit_pct,
+            "output_tokens": self.output_tokens if self.usage_calls > 0 else 0,
+            "thoughts_tokens": self.thoughts_tokens if self.usage_calls > 0 else 0,
+        }
+
     def log(self) -> None:
         completed_at = time.perf_counter()
         pending_model_calls = self.pending_model_call_starts or []
@@ -476,6 +604,9 @@ class TurnTiming:
             if self.usage_calls > 0 and self.prompt_tokens > 0
             else None
         )
+        finance_snapshot = self.finance_telemetry_snapshot()
+        self.cost_usd_est = finance_snapshot["cost_usd_est"]
+        _attach_finance_span_attributes(finance_snapshot)
         from api.middlewares.observability import get_request_id
 
         logger.info(
@@ -492,7 +623,10 @@ class TurnTiming:
             "events=%s tool_calls=%s specialist_calls=%s outcome=%s error_class=%s "
             "error_code=%s tools_peak=%s tools_schema_hash=%s "
             "prompt_tokens=%s cached_tokens=%s uncached_prompt_tokens=%s cache_hit_pct=%s "
-            "output_tokens=%s thoughts_tokens=%s total_tokens=%s request_id=%s",
+            "output_tokens=%s thoughts_tokens=%s total_tokens=%s "
+            "preroute_ms=%s preroute_route=%s preroute_score=%s prefetch_wait_ms=%s "
+            "prefetch_hit=%s skill_load_ms=%s portfolio_bounce_ms=%s quote_fetch_ms=%s "
+            "a2ui_emit_ms=%s cost_usd_est=%s request_id=%s",
             self.head,
             self.run,
             _ms_since(self.started_at, self.first_visible_at),
@@ -540,6 +674,16 @@ class TurnTiming:
             self.output_tokens if self.usage_calls > 0 else None,
             self.thoughts_tokens if self.usage_calls > 0 else None,
             self.total_tokens if self.usage_calls > 0 else None,
+            round(finance_snapshot["preroute_ms"]),
+            finance_snapshot["preroute_route"],
+            f"{finance_snapshot['preroute_score']:.3f}",
+            round(finance_snapshot["prefetch_wait_ms"]),
+            str(finance_snapshot["prefetch_hit"]).lower(),
+            round(finance_snapshot["skill_load_ms"]),
+            round(finance_snapshot["portfolio_bounce_ms"]),
+            round(finance_snapshot["quote_fetch_ms"]),
+            round(finance_snapshot["a2ui_emit_ms"]),
+            f"{finance_snapshot['cost_usd_est']:.6f}",
             get_request_id() or "-",
         )
 
@@ -987,6 +1131,93 @@ def record_chat_context_usage(value: dict[str, Any]) -> None:
     timing = _CURRENT_TURN.get()
     if timing is not None:
         timing.context_usage_events.append(dict(value))
+
+
+def current_turn_timing() -> TurnTiming | None:
+    """Return the active TurnTiming for the current async context, if any."""
+    return _CURRENT_TURN.get()
+
+
+def record_finance_preroute(*, route: str, score: float, elapsed_ms: float) -> None:
+    """Record local ONNX semantic pre-router telemetry on the current turn."""
+    timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.set_finance_preroute(route=route, score=score, elapsed_ms=elapsed_ms)
+
+
+def record_finance_prefetch(*, wait_ms: float = 0.0, hit: bool = False) -> None:
+    """Record speculative read-only prefetch wait/hit counters on the current turn."""
+    timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.record_prefetch_outcome(wait_ms=wait_ms, hit=hit)
+
+
+def record_finance_stage(stage: str, elapsed_ms: float) -> None:
+    """Add a content-free Finance stage duration (ms) to the current turn."""
+    timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.record_finance_stage(stage, elapsed_ms)
+
+
+def record_finance_thinking_level(level: str) -> None:
+    """Record the bounded thinking level selected for the current turn."""
+    timing = _CURRENT_TURN.get()
+    if timing is not None:
+        timing.set_thinking_level(level)
+
+
+def _estimate_turn_cost_usd(
+    *,
+    model_id: str,
+    prompt_tokens: int,
+    cached_tokens: int,
+    output_tokens: int,
+    thoughts_tokens: int,
+) -> float:
+    """Estimate per-turn USD token cost from numeric usage counters only.
+
+    Uses conservative published Gemini Flash/Pro tier rates per 1M tokens so
+    regression budgets compare relative spend consistently across PRs.
+    """
+    normalized = str(model_id or "").strip().lower()
+    if "pro" in normalized:
+        input_per_m = 1.25
+        cached_per_m = 0.125
+        output_per_m = 10.00
+    elif "lite" in normalized:
+        input_per_m = 0.10
+        cached_per_m = 0.01
+        output_per_m = 0.40
+    else:
+        input_per_m = 0.30
+        cached_per_m = 0.03
+        output_per_m = 2.50
+    clamped_prompt = max(0, int(prompt_tokens))
+    clamped_cached = min(clamped_prompt, max(0, int(cached_tokens)))
+    uncached_prompt = max(0, clamped_prompt - clamped_cached)
+    billed_output = max(0, int(output_tokens)) + max(0, int(thoughts_tokens))
+    cost = (
+        (uncached_prompt * input_per_m)
+        + (clamped_cached * cached_per_m)
+        + (billed_output * output_per_m)
+    ) / 1_000_000.0
+    return round(max(0.0, cost), 6)
+
+
+def _attach_finance_span_attributes(snapshot: dict[str, Any]) -> None:
+    """Attach strictly numeric/enum Finance stage metrics to the active OTel span."""
+    try:
+        from opentelemetry import trace
+
+        span = trace.get_current_span()
+        if span is None or not span.is_recording():
+            return
+        for key, value in snapshot.items():
+            if value is None:
+                continue
+            span.set_attribute(f"hushh.finance.{key}", value)
+    except Exception:  # noqa: BLE001 - best-effort telemetry must never fail a turn
+        return
 
 
 def _prune_turn_conditional_tools(callback_context: Any, llm_request: Any) -> None:
