@@ -630,3 +630,22 @@ def test_keep_missed_time_when_combined_sentences_exceed_limit():
     }
     result = mail_card_copy.finish_card(card, today=NOW.date())["summary"]
     assert "8 Dec at 14:00" in result and "16 December" in result and len(result) <= 140
+
+
+@pytest.mark.parametrize("suffix", ["'s", "’s"])
+def test_signed_name_possessive_must_still_be_grounded(suffix):
+    text = "Ina missed my intake call. Please ask Sam for times. Thanks, Jo"
+    item = _item(
+        "Ask Sam for new times",
+        "Jo asks you to ask Sam for times.",
+        text,
+        requester="Jo",
+        delegated_event="intake call",
+        summary=f"Jo asks Sam for times after Ina missed Jo{suffix} intake call.",
+    )
+    rows = [_row("intake", text=text)]
+    [card] = _verify(rows, [item])["attention"]
+    assert card["summary"] == item["summary"]
+    item["summary"] = item["summary"].replace("Jo" + suffix, "Dana" + suffix)
+    [card] = _verify(rows, [item])["attention"]
+    assert card["summary"] == item["reason"]
