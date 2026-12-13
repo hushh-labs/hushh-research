@@ -900,6 +900,20 @@ def _verify_obligation(
     ):
         author = ""
     display = author or primary.person
+    # A delegate supplies the times. Never use this label as an address or
+    # present the owner's availability to someone scheduling on another's behalf.
+    event = plain(raw.get("delegated_event"), 32)
+    delegated = bool(
+        kind == "reply"
+        and event
+        and norm(event) in norm(primary.text)
+        and all(word.isalpha() for word in event.split())
+        and not mail_card_copy.has_relative_day(event)
+    )
+    if delegated and event and "missed" not in title.casefold().split():
+        suffix = f" (missed {event})"
+        if len(title + suffix) <= _TITLE_MAX:
+            title += suffix
     if not _reason_is_supported(reason, evidence, requester=author):
         raise Reject("reason_not_in_quote")
 
@@ -1014,7 +1028,9 @@ def _verify_obligation(
         "title": title,
         "reason": reason,
         "summary": summary,
-        "reschedule_missed": raw.get("reschedule_missed") is True and kind == "reply",
+        "reschedule_missed": raw.get("reschedule_missed") is True
+        and kind == "reply"
+        and not delegated,
         "_requester": author,
         "_summary_written": not summary_is_models,
         "_reason_repaired": reason_repaired,

@@ -1564,10 +1564,14 @@ subagents:
       obligation as the actual writer's first name exactly as signed in the body,
       otherwise an empty string. Use this name in the summary instead of a relay
       address. Include the meeting time and both dates for a corrected meeting.
-      Set reschedule_missed true only for an open request to arrange another
-      time for a missed or past meeting. Keep separate deliverables as their own
+      For a missed meeting another person must rearrange, delegated_event
+      is its exact short noun phrase copied from the message (for example
+      "introductory call"). Keep the title under 60 characters including
+      the missed event, requester and person to ask. Use null for all other
+      tasks. Set reschedule_missed true only when the owner personally
+      needs to propose another time for a past meeting, never for a handover. Keep separate deliverables as their own
       obligations. Name the other participant in the scheduling title and include
-      the original missed date in its summary. Include the amount when the
+      the original missed date and time in its summary. Include the amount when the
       message states exactly one amount and the date when it states one, for
       example "Acme Corp asks you to pay Rs. 8,400 by 15 December." When the
       message names two or more different amounts (a quote and a final figure,
