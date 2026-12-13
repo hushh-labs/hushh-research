@@ -575,12 +575,16 @@ describe("a turn whose stream was lost", () => {
     unmount();
   });
 
-  it("preserves a goal question without displaying a failed reply above the answers", () => {
+  it("keeps a goal question in the live transcript without duplicating it or persisting the draft", async () => {
     const question = "Which approach would you like to try?";
-    const message = { id: "question", role: "assistant" as const, text: "", timestamp: "3:20 AM", status: "done" as const,
-      planningActivity: { ownerId: "owner-1", epoch: 7, outcomes: [], question } };
     const draft = { title: "Practice Spanish", outcome: "Hold a conversation", steps: [], taskIds: [],
       clarification: { question, answers: ["Tutor", "Conversation partner"] } };
+    const message = { id: "question", role: "assistant" as const, text: "", timestamp: "3:20 AM", status: "done" as const,
+      planningActivity: { ownerId: "owner-1", epoch: 7, outcomes: [], goalDraft: draft } };
+    const { agentMessagesToStoredMessages } = await import("@/components/agent/workspace/agent-message-transforms");
+    const stored = agentMessagesToStoredMessages([{ ...message, text: "Both options fit." }], "thread");
+    expect(stored).toHaveLength(1);
+    expect(JSON.stringify(stored)).not.toContain(draft.title);
     const text = settledChatText(message, draft, false, false);
     expect(text).toBe("");
     expect(isEmptySettledAssistantMessage({ ...message, text })).toBe(false);

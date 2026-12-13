@@ -423,7 +423,7 @@ import { GoogleCalendarError, GoogleCalendarService } from "@/lib/services/googl
 import { calendarInvitationInstruction, type CalendarInvitationHandoff } from "@/lib/calendar/calendar-invitation-handoff";
 import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calendar/calendar-account-status";
 import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
-import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
+import { ChatGoalDraft, ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
 import { resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
@@ -1175,7 +1175,7 @@ export function settledChatText(
   if (text) {
     // The picker displays this question and keeps it in the transcript after a tap.
     const question = goal && !("workspace" in goal) && goal.clarification?.question;
-    if (question && message.planningActivity?.question === question &&
+    if (question && message.planningActivity?.goalDraft?.clarification?.question === question &&
         (text === question || text.endsWith(`\n${question}`))) {
       return text.slice(0, -question.length).trimEnd();
     }
@@ -1184,7 +1184,7 @@ export function settledChatText(
   if (goal) {
     if ("workspace" in goal) return "Choose a saved item below.";
     // The question already anchors the picker and remains in the transcript after the answer.
-    if (goal.clarification && message.planningActivity?.question) return "";
+    if (goal.clarification && message.planningActivity?.goalDraft?.clarification) return "";
     return goal.approaches ? "Choose an approach." : "Review your goal before saving.";
   }
   if (hasSchedule) return "Review this scheduled run.";
@@ -1201,7 +1201,7 @@ export function isEmptySettledAssistantMessage(
     !message.sources?.length && !message.structuredExperience && !message.structuredExperiences?.length &&
     !message.specialistDirective && !message.consentAccessEnded && !message.locationChatProposal &&
     !message.calendarMeeting && !message.memoryCapture && !message.compactActivityReceipts?.length &&
-    !message.planningActivity?.question && !message.planningActivity?.outcomes.length &&
+    !message.planningActivity?.goalDraft && !message.planningActivity?.outcomes.length &&
     !(nativeVisual?.assistantMessageId === message.id && nativeVisual.surfaces.size > 0);
 }
 
@@ -9427,14 +9427,14 @@ export function AgentChatWorkspace({
               !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
             const conversational = areGoalsAvailable() && resolveDiagnosticEnvironment() === "development";
             if ("workspace" in proposal && !conversational) return;
-            if (conversational) admittedGoal ??= proposal;
+            if (admittedGoal) return;
+            if (conversational) admittedGoal = proposal;
             setGoalPlanReview(current => current?.assistantId === assistantMessageId ? current :
               { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
-            if (!("workspace" in proposal) && proposal.clarification && resolveDiagnosticEnvironment() === "development") {
-              const question = proposal.clarification.question;
+            if (conversational && !("workspace" in proposal)) {
               updateMessage(assistantMessageId, message => ({
                 ...message,
-                planningActivity: { ownerId: applicationOwnerId, epoch: vaultSessionEpoch, outcomes: [], question },
+                planningActivity: { ownerId: applicationOwnerId, epoch: vaultSessionEpoch, outcomes: [], goalDraft: proposal },
               }));
             }
           },
@@ -12086,7 +12086,7 @@ export function AgentChatWorkspace({
         message.role === "assistant" &&
         !(typeof message.text === "string" ? message.text : "").trim() &&
         // An ended answer arrives with empty text and renders "Access ended".
-        !message.consentAccessEnded && !message.locationChatProposal
+        !message.consentAccessEnded && !message.locationChatProposal && !message.planningActivity?.goalDraft
       ) {
         return false;
       }
@@ -12104,14 +12104,16 @@ export function AgentChatWorkspace({
     [latestVisibleMessage],
   );
   const conversationalGoals = resolveDiagnosticEnvironment() === "development";
-  const showGoalReview = areGoalsAvailable() && goalPlanReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
+  const goalsInChat = areGoalsAvailable() && isCanonicalChatRoute && !isPuppySurface;
+  const visibleGoalTurn = (message: AgentMessage) => message.role === "assistant" &&
+    !message.receiptRedacted && !message.consentAccessEnded &&
+    (!conversationalGoals || (message.status === "done" && !message.restoredFromHistory && !redactedAnswerIds.has(message.id)));
+  const showGoalReview = goalsInChat && goalPlanReview && planningCredentials &&
     (conversationalGoals || (!("workspace" in goalPlanReview.proposal) && !goalPlanReview.proposal.clarification)) &&
     goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
-    messages.some(message => message.role === "assistant" && message.id === goalPlanReview.assistantId &&
-      !message.receiptRedacted && !message.consentAccessEnded);
-  const activeGoalDraft = showGoalReview && (!conversationalGoals ||
-    (latestVisibleMessage?.id === goalPlanReview.assistantId && latestVisibleMessage.status === "done" &&
-      !latestVisibleMessage.restoredFromHistory && !redactedAnswerIds.has(latestVisibleMessage.id)));
+    (conversationalGoals ? visibleMessages : messages).some(message =>
+      message.id === goalPlanReview.assistantId && visibleGoalTurn(message));
+  const activeGoalDraft = showGoalReview && (!conversationalGoals || latestVisibleMessage?.id === goalPlanReview.assistantId);
   const showScheduleReview = areScheduledTasksAvailable() && scheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     scheduleReview.ownerId === planningCredentials.userId && scheduleReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === scheduleReview.assistantId &&
@@ -14123,7 +14125,8 @@ export function AgentChatWorkspace({
         : [];
       return { ...message, planningActivity: {
         ownerId: review.ownerId, epoch: review.epoch, outcomes: [...outcomes, outcome],
-        question: previous?.ownerId === review.ownerId && previous.epoch === review.epoch ? previous.question : undefined,
+        goalDraft: outcome.kind !== "goal" && previous?.ownerId === review.ownerId && previous.epoch === review.epoch
+          ? previous.goalDraft : undefined,
       } };
     });
   }
@@ -14151,16 +14154,10 @@ export function AgentChatWorkspace({
         key={goalPlanReview.assistantId}
         proposal={goalPlanReview.proposal}
         hidden={pendingReview !== "goal"}
+        earlierTurn={conversationalGoals && !activeGoalDraft}
         conversational={conversationalGoals}
         actionsDisabled={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
         onAnswer={activeGoalDraft && pendingReview === "goal" ? submitSuggestedPrompt : undefined}
-        onRefine={approach => {
-          if (approach) {
-            const choice = `Keep the “${approach}” approach. `;
-            setInput(current => current.startsWith(choice) ? current : choice + current);
-          }
-          composerTextareaRef.current?.focus();
-        }}
         onSettled={outcome => {
           recordPlanningOutcome(goalPlanReview, outcome);
           setGoalPlanReview(current => current === goalPlanReview ? null : current);
@@ -15591,10 +15588,9 @@ export function AgentChatWorkspace({
                   {planningCredentials && message.planningActivity?.ownerId === planningCredentials.userId &&
                     message.planningActivity.epoch === vaultSessionEpoch && !message.receiptRedacted && !message.consentAccessEnded
                     ? <>
-                        {conversationalGoals && message.planningActivity.question &&
-                          (pendingReview !== "goal" || goalPlanReview?.assistantId !== message.id) &&
-                          message.status === "done" && !redactedAnswerIds.has(message.id) && (
-                            <p className="my-2 break-words text-sm">{message.planningActivity.question}</p>
+                        {conversationalGoals && goalsInChat && message.planningActivity.goalDraft &&
+                          goalPlanReview?.assistantId !== message.id && visibleGoalTurn(message) && (
+                            <ChatGoalDraft plan={message.planningActivity.goalDraft} />
                           )}
                         {message.planningActivity.outcomes.map(outcome => <ChatPlanningReceipt key={outcome.kind} outcome={outcome} />)}
                       </>
