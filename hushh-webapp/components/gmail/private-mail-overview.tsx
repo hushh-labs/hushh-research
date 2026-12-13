@@ -544,13 +544,18 @@ export function PrivateMailOverview({
         onOpenIntent={openAhead}
         onDraftIntent={(request: DraftRequest) => {
           const from = originOf(request.sourceId);
-          if (from.account !== box.account || from.connection !== box.connection || !box.address) return;
+          if (!from.address || !persistence) return;
+          // A card from All Mail can belong to another connected mailbox. Use only
+          // its own verified source mapping, and never start a board check here.
+          if (from !== box && !lanes.some(lane => lane.box === from &&
+              (lane.brief?.attention.some(card => card.action.sourceId === request.sourceId) ||
+               lane.brief?.updates.some(item => item.action.sourceId === request.sourceId)))) return;
           const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
           MailFollowupsService.draftAhead(
-            box,
+            from,
             request.sourceId,
             info?.expectation ?? "Reply to this message.",
-            { obligations: info?.obligations ?? [], signer: ownerSignatureName(user, box.address) },
+            { obligations: info?.obligations ?? [], signer: ownerSignatureName(user, from.address) },
           );
         }}
         onDraft={(request: DraftRequest) => {
