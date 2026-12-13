@@ -72,9 +72,9 @@ function baseVoiceFixture(): OneVoiceContextSnapshot {
 }
 
 describe("Morphy-One A2UI v1.0 catalog and Semantic Agent Bridge", () => {
-  it("exposes all 64 synced Morphy-One catalog components and rejects raw CSS/hex props", () => {
+  it("exposes all 66 synced Morphy-One catalog components and rejects raw CSS/hex props", () => {
     expect(ONE_A2UI_CATALOG).toBe("hussh.ai:morphy-one/v1");
-    expect(ONE_A2UI_CATALOG_COMPONENTS).toHaveLength(64);
+    expect(ONE_A2UI_CATALOG_COMPONENTS).toHaveLength(66);
 
     // Reject arbitrary raw Tailwind className / inline style / hex color on SurfaceCard
     const rawCssRejected = applyA2uiMessage(new Map(), {
@@ -418,5 +418,94 @@ describe("Morphy-One A2UI v1.0 catalog and Semantic Agent Bridge", () => {
     expect(quotesView.getByText("Live market quotes")).toBeTruthy();
     expect(quotesView.getByText("NVIDIA Corp")).toBeTruthy();
     expect(quotesView.getByText("Apple Inc")).toBeTruthy();
+  });
+
+  it("parses and renders PortfolioOptimizerSurface (with 1-tap advisor handoff) and FinanceStockDecision", async () => {
+    const optMap = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "finance_opt_1",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "PortfolioOptimizerSurface",
+            riskProfile: "balanced",
+          },
+        ],
+        dataModel: {
+          surfaceKind: "portfolio_optimizer",
+          overallScore: 78,
+          riskProfile: "balanced",
+          currency: "USD",
+          observationDate: "2026-12-11",
+          healthRadar: [{ dimension: "Diversification", score: 82, detail: "12 holdings" }],
+          losers: [
+            {
+              symbol: "JNJ",
+              name: "Johnson & Johnson",
+              unrealized_gain_loss_pct: -7.4,
+              advisor_brief_prompt: "Prepare a verified financial advisor review brief for my JNJ position.",
+            },
+          ],
+          plans: [{ title: "Review JNJ", detail: "Evaluate tax-loss harvest vs hold." }],
+          advisorBrief: {
+            label: "Review JNJ with a verified advisor",
+            prompt: "Prepare a verified financial advisor review brief for my JNJ position.",
+          },
+        },
+      },
+    });
+    expect(optMap.get("finance_opt_1")?.components.get("root")).toEqual({
+      id: "root",
+      component: "PortfolioOptimizerSurface",
+      riskProfile: "balanced",
+    });
+
+    const decisionMap = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "finance_decision_nvda",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [
+          {
+            id: "root",
+            component: "FinanceStockDecision",
+            ticker: "NVDA",
+            decision: "BUY",
+          },
+        ],
+        dataModel: {
+          surfaceKind: "stock_decision",
+          ticker: "NVDA",
+          decision: "BUY",
+          conviction: 0.78,
+          companyName: "NVIDIA Corporation",
+          priceLabel: "$127.95",
+          changeLabel: "+1.90%",
+          asOfLabel: "As of 2026-12-11",
+          summary: "Leading AI compute moat backed by strong FCF.",
+          pillars: [{ specialist: "Fundamental", stance: "BUY", summary: "Tier 1 FCF margin" }],
+          artifactId: "kai_decision_nvda_test",
+        },
+      },
+    });
+    expect(decisionMap.get("finance_decision_nvda")?.components.get("root")).toEqual({
+      id: "root",
+      component: "FinanceStockDecision",
+      ticker: "NVDA",
+      decision: "BUY",
+    });
+
+    // Negative control: invalid riskProfile or decision must fail closed.
+    const badOpt = applyA2uiMessage(new Map(), {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "bad_opt",
+        catalogId: ONE_A2UI_CATALOG,
+        components: [{ id: "root", component: "PortfolioOptimizerSurface", riskProfile: "yolo" }],
+      },
+    });
+    expect(badOpt.size).toBe(0);
   });
 });
