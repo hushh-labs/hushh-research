@@ -484,7 +484,7 @@ export function OneVoiceControl({
                 // Pointer starts on press, never again on the following click.
                 if (event.detail === 0) start("agent_bar");
               }}
-              className="agent-bar-voice-launcher group relative flex h-11 min-w-0 flex-1 touch-manipulation select-none items-center gap-2.5 rounded-l-full pl-0 pr-1 text-left text-[15.5px] font-normal tracking-[-0.01em] text-[color:var(--app-secondary-label)] transition-colors duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-60"
+              className="agent-bar-voice-launcher group relative flex h-11 min-w-0 flex-1 touch-manipulation select-none items-center gap-2 rounded-l-full pl-0 pr-1 text-left text-[15px] font-normal tracking-[-0.01em] text-[color:var(--app-secondary-label)] transition-colors duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-60"
             >
               <span
                 aria-hidden="true"

@@ -492,6 +492,67 @@ def project_nav_state(raw: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _project_feed_timestamp(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return cleaned[:64] if cleaned else None
+    raise ValueError("feed timestamp invalid")
+
+
+def project_feed_state(raw: dict[str, Any]) -> dict[str, Any]:
+    """Project bounded Feed display metadata for pod egress (fail-closed)."""
+    if not isinstance(raw, dict):
+        raise ValueError("feed projection unavailable")
+    raw_items = raw.get("items")
+    if not isinstance(raw_items, list):
+        raise ValueError("feed projection unavailable")
+    raw_unread = raw.get("unread_count", 0)
+    if type(raw_unread) is not int or raw_unread < 0:
+        raise ValueError("feed unread_count unavailable")
+
+    items: list[dict[str, Any]] = []
+    for item in raw_items[:25]:
+        if not isinstance(item, dict):
+            raise ValueError("feed item unavailable")
+        projected: dict[str, Any] = {}
+        if "id" in item:
+            raw_id = item["id"]
+            if type(raw_id) is int:
+                projected["id"] = raw_id
+            elif isinstance(raw_id, str) and 0 < len(raw_id.strip()) <= 64:
+                projected["id"] = raw_id.strip()
+            else:
+                raise ValueError("feed item id invalid")
+        for key, limit in (
+            ("source_domain", 64),
+            ("event_type", 128),
+            ("actor_label", 160),
+        ):
+            if key in item:
+                val = item[key]
+                if val is None:
+                    projected[key] = None
+                elif isinstance(val, str):
+                    projected[key] = val.strip()[:limit]
+                else:
+                    raise ValueError(f"feed item {key} invalid")
+        if "read" in item:
+            if type(item["read"]) is not bool:
+                raise ValueError("feed item read invalid")
+            projected["read"] = item["read"]
+        if "read_at" in item:
+            projected["read_at"] = _project_feed_timestamp(item["read_at"])
+        if "created_at" in item:
+            projected["created_at"] = _project_feed_timestamp(item["created_at"])
+        items.append(projected)
+
+    return {"items": items, "unread_count": raw_unread}
+
+
 #: The registry. Keyed on the specialist NAME, not a scope: location reads and
 #: writes share one scope (``cap.location.live.view``), so a scope predicate
 #: could not tell a read from a write. The name maps to fixed read-only code, so
@@ -503,6 +564,7 @@ POD_DATA_DOOR_READS: dict[str, PodDataDoorRead] = {
         project=lambda raw: project_marketplace_read(raw["items"], MarketplaceReadOptions()),
     ),
     "nav": PodDataDoorRead(name="nav", project=project_nav_state),
+    "feed": PodDataDoorRead(name="feed", project=project_feed_state),
     "location": PodDataDoorRead(name="location", project=project_location_state),
     "email": PodDataDoorRead(name="email", project=project_email_state),
     "calendar": PodDataDoorRead(name="calendar", project=project_calendar_state),
@@ -637,9 +699,22 @@ async def _read_marketplace(owner_id: str) -> dict[str, Any]:
     return await read_marketplace_metadata(owner_id, MarketplaceReadOptions())
 
 
+async def _read_feed(owner_id: str) -> dict[str, Any]:
+    from hushh_mcp.services.feed_service import FeedService
+
+    page = await asyncio.to_thread(lambda: FeedService().list_feed(owner_id, limit=25))
+    if not isinstance(page, dict):
+        return {"items": [], "unread_count": 0}
+    return {
+        "items": list(page.get("items") or ()),
+        "unread_count": int(page.get("unread_count") or 0),
+    }
+
+
 _READERS: dict[str, Callable[[str], Awaitable[dict[str, Any]]]] = {
     "marketplace": _read_marketplace,
     "nav": _read_nav,
+    "feed": _read_feed,
     "location": _read_location,
     "email": _read_email,
     "calendar": _read_calendar,
@@ -686,6 +761,7 @@ async def run_pod_data_door_read(
 __all__ = [
     "PodDataDoorRead",
     "POD_DATA_DOOR_READS",
+    "project_feed_state",
     "project_location_state",
     "project_email_state",
     "run_pod_data_door_read",

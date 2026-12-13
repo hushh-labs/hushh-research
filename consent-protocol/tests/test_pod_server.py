@@ -486,6 +486,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/files/chat-staging/complete",
         "/api/one/pod/files/chat-staging/content",
         "/api/one/pod/files/chat-staging/promote",
+        "/api/one/pod/files/chat-staging/unpromote",
         "/api/one/pod/files/wiki/overview",
         "/api/one/pod/files/wiki/page",
         "/api/one/pod/files/wiki/opt-in",

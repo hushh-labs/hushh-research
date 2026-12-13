@@ -15,17 +15,22 @@ import { NativeChoiceTriggerContext } from "@/lib/capacitor/use-native-owned-cho
 import { NativeChoiceController, type NativeChoiceControl } from "@/lib/capacitor/native-choice-controller"
 
 function Select({
+  preferMorphyPopover = false,
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Root>) {
+}: React.ComponentProps<typeof SelectPrimitive.Root> & {
+  /** Force the inline anchored Morphy popover menu on both mobile and desktop. */
+  preferMorphyPopover?: boolean;
+}) {
   const interfaceRevision = useInterfaceRevision();
   const { value: authoredValue, onValueChange, open, onOpenChange } = props
   // The trigger/form stays React. Resolve capability for the active interface;
   // authorize each popup on its user intent, after auth/vault restoration.
   const [supportsNativeChoices] = React.useState(() =>
+    !preferMorphyPopover &&
     (props.value !== undefined || props.defaultValue !== undefined) &&
     props.open === undefined && props.onOpenChange === undefined && props.defaultOpen !== true && props.dir === undefined &&
     immediateChoices(props.children) !== null)
-  const native = interfaceRevision >= 0 && nativeOwnedChoicesEnabled() && supportsNativeChoices
+  const native = !preferMorphyPopover && interfaceRevision >= 0 && nativeOwnedChoicesEnabled() && supportsNativeChoices
   const [localValue, setLocalValue] = React.useState(props.defaultValue ?? "")
   const initialValue = React.useRef(props.defaultValue ?? "")
   const [fallback, setFallback] = React.useState(false)

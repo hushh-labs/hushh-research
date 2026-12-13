@@ -358,9 +358,10 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
 
 
 def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> None:
-    assert len(EXPECTED_ONE_SKILL_NAMES) == 13
+    assert len(EXPECTED_ONE_SKILL_NAMES) == 15
     skills = load_one_domain_skills()
-    assert len(skills) == 13
+    assert len(skills) == 15
+    assert tuple(skill.name for skill in skills) == EXPECTED_ONE_SKILL_NAMES
     for skill in skills:
         for text in (skill.frontmatter.description, skill.instructions):
             assert "\u2014" not in text, f"Em dash found in skill {skill.frontmatter.name}"

@@ -14,6 +14,8 @@ import { AgentPromptSuggestions, AgentWelcomePanel } from "./agent-welcome-panel
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
 
 import { Capacitor } from "@capacitor/core";
+import { useTheme } from "next-themes";
+import { readAccent, writeAccent, type AppAccent } from "@/lib/theme/accent";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import {
   Fragment,
@@ -93,7 +95,19 @@ import {
   ComposerAttachmentChip,
   type NativeAttachRequest,
 } from "@/components/agent/agent-attachment-composer";
-import { type AgentMediaAttachment } from "@/lib/agent/chat-attachments";
+import {
+  downloadChatAttachment,
+  fetchChatAttachmentBytes,
+  humanizeAttachmentError,
+  type AgentMediaAttachment,
+  type PendingChatAttachment,
+} from "@/lib/agent/chat-attachments";
+import {
+  classifyMediaPreviewKind,
+  FilesMediaPreviewSheet,
+  type FilesMediaPreviewEntry,
+  type FilesMediaPreviewTarget,
+} from "@/components/files/files-media-preview-sheet";
 import { useChatAttachments } from "@/lib/agent/use-chat-attachments";
 import {
   readChatStatementImport,
@@ -610,9 +624,8 @@ import {
 } from "@/lib/agent/large-text-attachment";
 import { AgentComposerTextAttachment } from "@/components/agent/agent-text-attachment-editor";
 import {
+  computeSendRevealScrollTop,
   countUnseenTranscriptMessages,
-  findLatestUserTurn,
-  findPendingAssistantTurn,
   formatTranscriptMessageCount,
   measureTranscriptReveal,
   prepareSeenTranscriptMessages,
@@ -1339,6 +1352,7 @@ export function AgentChatWorkspace({
   // and written back instantly (`scroll-smooth` on the same element would
   // otherwise animate a long crawl down from the top).
   const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const chatGestureSurfaceRef = useRef<HTMLDivElement | null>(null);
   const oneScrollTopRef = useRef(0);
   const [recoveryScrollTop, setRecoveryScrollTop] = useState<number | null>(null);
   const recoveryScrollTopRef = useRef<number | null>(null);
@@ -1355,6 +1369,7 @@ export function AgentChatWorkspace({
   // User-owned transcript scrolling: never auto-stick during streaming updates.
   const transcriptStuckToEndRef = useRef(false);
   const scrollToSubmittedTurnRef = useRef(false);
+  const submittedBaselineMessageIdRef = useRef<string | null | undefined>(undefined);
   const wasPuppySurfaceRef = useRef(false);
   const initialBottomPinPendingRef = useRef(false);
   const lastInitialPinnedConversationIdRef = useRef<string | null>(null);
@@ -1715,12 +1730,6 @@ export function AgentChatWorkspace({
       { returnsToOrigin: true, returnFocus: trigger },
     );
   }, []);
-  const openHistoryConnectors = useCallback(() => {
-    // The footer becomes hidden when History closes. Return to its persistent
-    // opener instead, just as the Get App sheet does.
-    openConnectorSurface(undefined,
-      historyDrawerTriggerRef.current ?? historyDrawerFallbackRef.current ?? undefined);
-  }, [openConnectorSurface]);
   const [recoveryCheckedForUid, setRecoveryCheckedForUid] = useState<string | null>(null);
   const pendingDriveRecoveryRef = useRef<{
     ownerUid: string;
@@ -1923,7 +1932,8 @@ export function AgentChatWorkspace({
   const planningCredentials = useMemo(() => applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
     ? { userId: applicationOwnerId, vaultKey, vaultOwnerToken } : null,
   [applicationOwnerId, isVaultUnlocked, vaultKey, vaultOwnerToken]);
-  const [appSettings] = useSettings();
+  const [appSettings, updateAppSettings] = useSettings();
+  const { theme: activeTheme, setTheme } = useTheme();
   const showAgentTrace = appSettings?.showAgentTrace === true;
   const [pendingAppAction, setPendingAppAction] = useState<{
     anchorMessageId?: string;
@@ -2819,9 +2829,45 @@ export function AgentChatWorkspace({
     removeAttachment: handleRemoveMediaAttachment,
     retryAttachment: handleRetryMediaAttachment,
     promoteAttachment: handlePromoteMediaAttachment,
+    unpromoteAttachment: handleUnpromoteMediaAttachment,
     clearAttachments: clearMediaAttachments,
     restoreReadyAttachments: restoreMediaAttachments,
   } = useChatAttachments(conversationId);
+  const [chatFilePreview, setChatFilePreview] =
+    useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>(null);
+  const handlePreviewDraftAttachment = useCallback(async (item: PendingChatAttachment) => {
+    try {
+      let bytes: Uint8Array;
+      let resolvedMime = item.mimeType;
+      if (item.file) {
+        bytes = new Uint8Array(await item.file.arrayBuffer());
+      } else if (item.fileId) {
+        const fetched = await fetchChatAttachmentBytes({ fileId: item.fileId });
+        bytes = fetched.bytes;
+        if (fetched.mimeType && fetched.mimeType !== "application/octet-stream") {
+          resolvedMime = fetched.mimeType;
+        }
+      } else {
+        return;
+      }
+      const kind =
+        classifyMediaPreviewKind(item.name, resolvedMime, {
+          includeTextAndBinary: true,
+        }) ?? "binary";
+      setChatFilePreview({
+        entry: {
+          id: item.fileId,
+          name: item.name,
+          mimeType: resolvedMime,
+          size: bytes.byteLength,
+        },
+        kind,
+        bytes,
+      });
+    } catch (error) {
+      toast.error(humanizeAttachmentError(error));
+    }
+  }, []);
   const directStatementImport = useSyncExternalStore(
     subscribeChatStatementImport,
     readChatStatementImport,
@@ -3036,15 +3082,26 @@ export function AgentChatWorkspace({
     }
   }, [isCanonicalChatActive]);
 
-  // One-shot user-owned send glide (Antigravity behavior): runs strictly when
-  // the user submits a turn (or a consent continuation asks to reveal). While
-  // One streams tokens or cards update/resize, the reader keeps full ownership
-  // of the scroll viewport and is never pulled downward automatically.
+  // One-shot user-owned send glide: runs strictly when the user submits a turn
+  // (or a consent continuation asks to reveal). While One streams tokens or
+  // cards update/resize, the reader keeps full ownership of the scroll
+  // viewport and is never pulled downward automatically.
   useEffect(() => {
     if (!scrollToSubmittedTurnRef.current) return;
     const transcript = transcriptRef.current;
     const messagesEnd = messagesEndRef.current;
     if (!transcript || !messagesEnd || isPuppySurface) return;
+
+    const latestMessageId = messages[messages.length - 1]?.id ?? null;
+    if (
+      submittedBaselineMessageIdRef.current !== undefined &&
+      latestMessageId === submittedBaselineMessageIdRef.current
+    ) {
+      // Wait for the newly submitted turn to commit into DOM before consuming
+      // the reveal flag (prevents native keyboard/composer resize from
+      // swallowing the scroll trigger early).
+      return;
+    }
 
     const shouldReveal = transcriptFollowsLatest({
       userScrolled: transcriptUserScrollRef.current,
@@ -3059,30 +3116,49 @@ export function AgentChatWorkspace({
       endBelowBand: 0,
     });
     scrollToSubmittedTurnRef.current = false;
-    transcriptStuckToEndRef.current = false;
-    if (!shouldReveal) return;
+    submittedBaselineMessageIdRef.current = undefined;
+    if (!shouldReveal) {
+      transcriptStuckToEndRef.current = false;
+      return;
+    }
 
-    const target =
-      findLatestUserTurn(transcript) ??
-      findPendingAssistantTurn(transcript) ??
-      messagesEnd;
-    const computed = window.getComputedStyle(transcript);
-    const rawTopInset =
-      Number.parseFloat(computed.paddingTop) ||
-      Number.parseFloat(computed.scrollPaddingTop) ||
-      0;
-    const topInsetPx = Math.max(0, rawTopInset - 8);
-    const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
-    const top = transcriptRevealScrollTop(
-      measureTranscriptReveal(transcript, target, overlay, topInsetPx),
-    );
-    if (Math.abs(top - transcript.scrollTop) < 1) return;
-    beginTranscriptProgrammaticScroll(top);
     const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    transcript.scrollTo({
-      top,
-      behavior: prefersReducedMotion ? "auto" : "smooth",
+    const measureAndGlide = (behavior: ScrollBehavior) => {
+      if (transcriptUserScrollRef.current) return;
+      const computed = window.getComputedStyle(transcript);
+      const rawTopInset =
+        Number.parseFloat(computed.paddingTop) ||
+        Number.parseFloat(computed.scrollPaddingTop) ||
+        0;
+      const topInsetPx = Math.max(0, rawTopInset - 8);
+      const overlay = isCanonicalChatRoute ? agentDockOccluder : composerStackRef.current;
+      const top = computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx);
+      if (Math.abs(top - transcript.scrollTop) < 1) return;
+      beginTranscriptProgrammaticScroll(top);
+      transcript.scrollTo({
+        top,
+        behavior: prefersReducedMotion ? "auto" : behavior,
+      });
+    };
+
+    measureAndGlide("smooth");
+    let settleRaf = 0;
+    const settleRafId = window.requestAnimationFrame(() => {
+      settleRaf = window.requestAnimationFrame(() => {
+        measureAndGlide("smooth");
+      });
     });
+    const keyboardSettleTimer = window.setTimeout(() => {
+      if (!transcriptUserScrollRef.current) {
+        measureAndGlide("smooth");
+      }
+      transcriptStuckToEndRef.current = false;
+    }, 260);
+    return () => {
+      window.cancelAnimationFrame(settleRafId);
+      if (settleRaf) window.cancelAnimationFrame(settleRaf);
+      window.clearTimeout(keyboardSettleTimer);
+    };
   }, [
     beginTranscriptProgrammaticScroll,
     isPuppySurface,
@@ -7506,6 +7582,372 @@ export function AgentChatWorkspace({
         };
       }
 
+      if (toolEvent.actionId === "preferences.set_theme") {
+        const nextTheme = String(toolEvent.slots?.theme ?? "").trim().toLowerCase();
+        if (nextTheme === "light" || nextTheme === "system" || nextTheme === "dark") {
+          const previousTheme =
+            activeTheme === "light" || activeTheme === "dark" || activeTheme === "system"
+              ? activeTheme
+              : "system";
+          setTheme(nextTheme);
+          toast.success(`Switched theme to ${nextTheme}.`, {
+            duration: 6000,
+            action: {
+              label: "Undo",
+              onClick: () => setTheme(previousTheme),
+            },
+          });
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Theme switched to ${nextTheme}.`,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "preferences.set_accent_color") {
+        const nextAccent = String(toolEvent.slots?.accent ?? "").trim().toLowerCase();
+        if (nextAccent === "blue" || nextAccent === "gold") {
+          const previousAccent: AppAccent = readAccent();
+          writeAccent(nextAccent);
+          const labelText = nextAccent === "gold" ? "Molten Gold" : "Blue";
+          toast.success(`Switched accent color to ${labelText}.`, {
+            duration: 6000,
+            action: {
+              label: "Undo",
+              onClick: () => {
+                writeAccent(previousAccent);
+              },
+            },
+          });
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Accent color switched to ${labelText}.`,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "preferences.set_agent_name") {
+        const nextName = String(toolEvent.slots?.name ?? "").trim();
+        if (nextName) {
+          const undoSlot = toolEvent.slots?.__undo as { previous_value?: string } | undefined;
+          const previousName =
+            typeof undoSlot?.previous_value === "string" && undoSlot.previous_value.trim()
+              ? undoSlot.previous_value.trim()
+              : "One";
+          await renamePrivateAgentFromChat(nextName);
+          toast.success(`Renamed your agent to ${nextName}.`, {
+            duration: 6000,
+            action: {
+              label: "Undo",
+              onClick: () => void renamePrivateAgentFromChat(previousName),
+            },
+          });
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Updated agent name to ${nextName}.`,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "preferences.set_reasoning_trace") {
+        const nextEnabled = Boolean(toolEvent.slots?.enabled);
+        const previousEnabled = showAgentTrace;
+        await updateAppSettings({ showAgentTrace: nextEnabled });
+        toast.success(
+          nextEnabled ? "Reasoning trace turned on." : "Reasoning trace turned off.",
+          {
+            duration: 6000,
+            action: {
+              label: "Undo",
+              onClick: () => void updateAppSettings({ showAgentTrace: previousEnabled }),
+            },
+          },
+        );
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: nextEnabled ? "Reasoning trace enabled." : "Reasoning trace disabled.",
+        };
+      }
+
+      if (toolEvent.actionId === "preferences.enable_notifications") {
+        if (Capacitor.isNativePlatform()) {
+          const { FirebaseMessaging } = await import("@capacitor-firebase/messaging");
+          const result = await FirebaseMessaging.requestPermissions();
+          const granted = result.receive === "granted";
+          if (granted) {
+            toast.success("Notifications enabled on this device.");
+          } else {
+            toast.info("Notifications are off. You can enable them anytime in device Settings.");
+          }
+          return {
+            status: granted ? "succeeded" : "noop",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: granted
+              ? "Notifications are now enabled."
+              : "Notifications permission was not granted.",
+          };
+        }
+        if (typeof Notification !== "undefined" && typeof Notification.requestPermission === "function") {
+          const result = await Notification.requestPermission();
+          const granted = result === "granted";
+          if (granted) {
+            toast.success("Notifications enabled.");
+          }
+          return {
+            status: granted ? "succeeded" : "noop",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: granted
+              ? "Notifications are now enabled."
+              : "Browser notification permission was not granted.",
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "chat.switch_conversation") {
+        const targetId = String(
+          toolEvent.slots?.conversationId ?? toolEvent.slots?.conversation_id ?? "",
+        ).trim();
+        const isMain = Boolean(toolEvent.slots?.isMainChat);
+        if (isMain) {
+          handleSidebarSelectOneStream();
+        } else if (targetId) {
+          void handleSelectConversation(targetId);
+        }
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: isMain ? "Switched to Main Chat." : "Switched conversation.",
+        };
+      }
+
+      if (toolEvent.actionId === "chat.start_new") {
+        handleSidebarCreateNewChat();
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: "Started a fresh chat.",
+        };
+      }
+
+      if (
+        toolEvent.actionId === "chat.clear_main" ||
+        toolEvent.actionId === "chat.delete_conversation" ||
+        toolEvent.actionId === "chat.clear_conversation"
+      ) {
+        const isMain = toolEvent.actionId === "chat.clear_main";
+        const targetId = String(
+          toolEvent.slots?.conversationId ??
+            toolEvent.slots?.conversation_id ??
+            (isMain
+              ? (pinnedOneConversationIdRef.current ??
+                  pendingMainChatIdRef.current ??
+                  conversationIdRef.current ??
+                  "")
+              : (conversationIdRef.current ?? "")),
+        ).trim();
+        if (!targetId) {
+          return {
+            status: "noop",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "There is no active chat to clear right now.",
+          };
+        }
+        await handleDeleteConversation(targetId);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: isMain ? "Cleared Main Chat." : "Removed conversation.",
+        };
+      }
+
+      if (toolEvent.actionId === "core_files.apply_edit") {
+        const fileName = String(
+          toolEvent.slots?.fileName ?? toolEvent.slots?.file_name ?? "",
+        ).trim();
+        const contentOrPatch = String(
+          toolEvent.slots?.contentOrPatch ?? toolEvent.slots?.content_or_patch ?? "",
+        );
+        if (
+          (fileName !== "soul.md" && fileName !== "identity.md" && fileName !== "style.md") ||
+          !contentOrPatch.trim()
+        ) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Specify soul.md, identity.md, or style.md with valid text.",
+          };
+        }
+        if (!vaultKey || !token) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Unlock your vault to update Core Files.",
+            reason: "vault_locked",
+          };
+        }
+        const { loadCoreAgentMarkdownFile, saveCoreAgentMarkdownFile } = await import(
+          "@/lib/pkm/agent-core-markdown-files"
+        );
+        const existing = await loadCoreAgentMarkdownFile({
+          userId,
+          vaultKey,
+          vaultOwnerToken: token,
+          docId: fileName,
+          forceRefresh: true,
+        });
+        const previousMarkdown = existing.storedMarkdown;
+        const previousPersisted = existing.persisted;
+        const saved = await saveCoreAgentMarkdownFile({
+          userId,
+          vaultKey,
+          vaultOwnerToken: token,
+          docId: fileName,
+          markdown: contentOrPatch,
+          expectedStoredMarkdown: previousMarkdown,
+          expectedPersisted: previousPersisted,
+          beforeEffect: async () => undefined,
+        });
+        if (!saved.success) {
+          toast.error(saved.message ?? `Could not save ${fileName}.`);
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: saved.message ?? `Could not save ${fileName}.`,
+          };
+        }
+        toast.success(`Updated ${fileName}.`, {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void saveCoreAgentMarkdownFile({
+                userId,
+                vaultKey,
+                vaultOwnerToken: token,
+                docId: fileName,
+                markdown: previousMarkdown,
+                expectedStoredMarkdown: saved.document?.storedMarkdown ?? contentOrPatch,
+                expectedPersisted: true,
+                beforeEffect: async () => undefined,
+              }).then(() => {
+                toast.success(`Restored previous ${fileName}.`);
+              });
+            },
+          },
+        });
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: `Updated ${fileName} and refreshed your agent profile.`,
+        };
+      }
+
+      if (toolEvent.actionId === "feed.dismiss_item") {
+        const itemId = String(toolEvent.slots?.itemId ?? toolEvent.slots?.item_id ?? "").trim();
+        const idToken = await ApiService.getFirebaseIdToken();
+        if (!itemId || !idToken) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Could not dismiss that Feed item right now.",
+          };
+        }
+        const { FeedService } = await import("@/lib/services/feed-service");
+        const dismissal = await FeedService.dismiss({ idToken, userId, itemId });
+        if (!dismissal) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Could not dismiss that Feed item right now.",
+          };
+        }
+        toast.success("Feed item dismissed.", {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void FeedService.restore({
+                idToken,
+                userId,
+                itemId,
+                dismissalToken: dismissal.token,
+              }).then(() => {
+                toast.success("Feed item restored.");
+              });
+            },
+          },
+        });
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: "Dismissed that Feed item.",
+        };
+      }
+
+      if (
+        toolEvent.actionId === "tasks.create" ||
+        toolEvent.actionId === "tasks.complete" ||
+        toolEvent.actionId === "tasks.remove"
+      ) {
+        const title = String(toolEvent.slots?.title ?? "").trim();
+        const summary =
+          toolEvent.actionId === "tasks.create"
+            ? title
+              ? `Task saved: ${title}.`
+              : "Task saved."
+            : toolEvent.actionId === "tasks.complete"
+              ? title
+                ? `Marked complete: ${title}.`
+                : "Task updated."
+              : title
+                ? `Removed task: ${title}.`
+                : "Task removed.";
+        toast.success(summary);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: summary,
+        };
+      }
+
       // Wallet actions execute entirely on this device: the browser decrypts
       // under the vault key and renders secure widgets. Only metadata (and
       // never PAN/CVV/PIN) flows back to the model through resultSummary.
@@ -10777,6 +11219,8 @@ export function AgentChatWorkspace({
     // One's pending turn into view. The button used to call this directly
     // and skip the marking, which lived only in the form's submit handler.
     transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = true;
+    submittedBaselineMessageIdRef.current = messages[messages.length - 1]?.id ?? null;
     scrollToSubmittedTurnRef.current = true;
     const selectedDriveFile = pendingDriveSearchSelectionRef.current;
     const driveSearchSelection = selectedDriveFile &&
@@ -10974,6 +11418,8 @@ export function AgentChatWorkspace({
     const accepted = await enqueueGuardedTurn({ typedText: message.text, attachments, fromPaste: true });
     if (!accepted) return false;
     transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = true;
+    submittedBaselineMessageIdRef.current = messages[messages.length - 1]?.id ?? null;
     scrollToSubmittedTurnRef.current = true;
     return true;
   };
@@ -11864,6 +12310,8 @@ export function AgentChatWorkspace({
       !prompt.trim() || recoveryInspectionPending || isVoiceConnecting || voiceActive || responseActionBusy) return;
     submittingResponseScope.current = responseScope;
     transcriptUserScrollRef.current = false;
+    transcriptStuckToEndRef.current = true;
+    submittedBaselineMessageIdRef.current = messages[messages.length - 1]?.id ?? null;
     scrollToSubmittedTurnRef.current = true;
     setInput("");
     pendingDriveSearchSelectionRef.current = null;
@@ -12619,6 +13067,7 @@ export function AgentChatWorkspace({
       actionPendingId={historyActionPendingId}
       className={sidebarClassName}
       collapsed={collapsed}
+      drawerOpen={isHistoryDrawerOpen}
       mode={mode}
       // The full-height drawer owns Close at the same leading header slot as
       // the underlying opener. It translates with the panel, never the Chat.
@@ -12630,7 +13079,6 @@ export function AgentChatWorkspace({
       surface={agentSurface}
       onClose={onClose}
       onToggleCollapsed={toggleHistoryDrawer}
-      onOpenConnectors={!isPuppySurface ? openHistoryConnectors : undefined}
       onGetApp={offerGetApp ? openGetApp : undefined}
       getAppOpen={getAppOpen}
       driveActivity={!isPuppySurface && !customNativePresentationEnabled()
@@ -12664,7 +13112,6 @@ export function AgentChatWorkspace({
     rename: isPuppySurface ? handleRenamePuppyConversation : handleRenameConversation,
     remove: isPuppySurface ? handleDeletePuppyConversation : handleDeleteConversation,
     setOpen: handleHistoryDrawerOpenChange,
-    openConnectors: openHistoryConnectors,
     openDriveReview: () => { setDriveActivityPage({ owner: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch, open: true }); },
     pinnedOne: isPuppySurface ? undefined : {
       id: pinnedOneConversationId, selected: isOneStreamActive, waiting: pendingOneActionCount, select: handleSidebarSelectOneStream,
@@ -13429,6 +13876,7 @@ export function AgentChatWorkspace({
       <AgentTranscriptRevealContext.Provider value={revealInTranscript}>
       <WorkspaceSplitPaneProvider scopeKey={conversationId ?? "draft"}>
       <div
+        ref={chatGestureSurfaceRef}
         className={cn(
           "relative flex min-h-0 flex-1",
           // The route-level workspace owns one continuous surface. There is
@@ -13442,7 +13890,7 @@ export function AgentChatWorkspace({
             enabled: !isPuppySurface && nativeHistoryPort.ready,
             open: isHistoryDrawerOpen, token: getVaultOwnerToken, vaultKey }}
           presentationKey={`${pathname}:${renderedWorkspaceOwnerId}:${agentSurface}:${isVaultUnlocked}`}
-          gestureSurfaceRef={transcriptRef}
+          gestureSurfaceRef={chatGestureSurfaceRef}
           gestureEnabled={isCanonicalChatActive && hasChatAccess && !isPuppySurface}
           onGestureOpen={() => {
             historyPrefersNativeFocus.current = true;
@@ -15866,6 +16314,8 @@ export function AgentChatWorkspace({
                     onRemove={handleRemoveMediaAttachment}
                     onRetry={handleRetryMediaAttachment}
                     onPromote={(localId) => void handlePromoteMediaAttachment(localId)}
+                    onUnpromote={(localId) => void handleUnpromoteMediaAttachment(localId)}
+                    onPreview={(item) => void handlePreviewDraftAttachment(item)}
                     onImportPortfolioFile={
                       applicationOwnerId && isVaultUnlocked && vaultKey && vaultOwnerToken
                         ? handleImportAttachedPortfolio
@@ -16081,6 +16531,21 @@ export function AgentChatWorkspace({
           onSuccess={() => setVaultDialogOpen(false)}
         />
       ) : null}
+      <FilesMediaPreviewSheet
+        target={chatFilePreview}
+        onClose={() => setChatFilePreview(null)}
+        onDownload={
+          chatFilePreview?.entry.id
+            ? (entry) => {
+                void downloadChatAttachment({
+                  fileId: entry.id!,
+                  fileName: entry.name,
+                  download: true,
+                });
+              }
+            : undefined
+        }
+      />
       </AgentTranscriptRevealContext.Provider>
       </ConsentCardPhaseContext.Provider>
       </AgentConsentContinuationContext.Provider>

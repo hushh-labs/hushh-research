@@ -27,7 +27,7 @@ export function ProfileKaiPreferencesPanel({
   const current = model ?? owned;
   const { profile, loading, wizard } = current;
   const contentRef = useRef<HTMLDivElement | null>(null);
-  useFadeInOnReady(contentRef, !loading && !!profile, { fromY: 10 });
+  useFadeInOnReady(contentRef, !loading && !!profile, { fromY: 0 });
 
   if (!canEdit) {
     return (

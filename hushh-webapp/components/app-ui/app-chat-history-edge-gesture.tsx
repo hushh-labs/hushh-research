@@ -20,11 +20,11 @@ type Gesture = {
   width: number; distance: number; moved: boolean; panel: HTMLElement; semantic: HTMLElement; scrim: HTMLElement;
 };
 
-function excludedTarget(target: EventTarget | null, surface: HTMLElement, closing = false) {
+function excludedTarget(target: EventTarget | null, surface: HTMLElement) {
   const element = target instanceof Element ? target : null;
   if (!element || !surface.contains(element) || element.closest(
     'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [inert], [hidden], [data-no-route-swipe], [data-no-profile-swipe], [data-stationary-panel-chrome], [data-swipe-views-horizontal-scroll], [data-slot="carousel"], [data-slot="carousel-content"], [data-slot="carousel-item"], [data-slot="slider"], [role="slider"]',
-  ) || (!closing && element.closest('button, a'))) return true;
+  )) return true;
   // Tables, code blocks and charts retain their own horizontal pan.
   for (let node: Element | null = element; node; node = node.parentElement) {
     const style = getComputedStyle(node);
@@ -89,8 +89,11 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
 
     const clear = (current: Gesture) => {
       delete current.panel.dataset.agentHistoryPreview;
-      for (const property of ["transition", "transform", "translate", "visibility", "will-change"]) current.panel.style.removeProperty(property);
-      for (const property of ["transition", "opacity", "visibility", "will-change"]) current.scrim.style.removeProperty(property);
+      delete current.panel.dataset.agentHistorySettle;
+      delete current.scrim.dataset.agentHistoryPreview;
+      delete current.scrim.dataset.agentHistorySettle;
+      for (const property of ["transition", "transition-duration", "transition-timing-function", "transform", "translate", "visibility", "will-change"]) current.panel.style.removeProperty(property);
+      for (const property of ["transition", "transition-duration", "transition-timing-function", "opacity", "visibility", "will-change"]) current.scrim.style.removeProperty(property);
       if (current.semantic !== current.panel) {
         for (const property of ["transition", "opacity", "visibility"]) current.semantic.style.removeProperty(property);
       }
@@ -106,24 +109,34 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       lastDistance = clamped;
       const offset = clamped - current.width;
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const durationMs = 190;
+      const durationMs = 200;
       const normSlope = delta > 2
         ? Math.min(1.04, Math.max(0.55, 0.18 * ((Math.abs(releaseVelocityPxPerSec) * (durationMs / 1000)) / delta)))
         : 1;
       const curve = phase === "open"
         ? `cubic-bezier(0.18, ${normSlope.toFixed(3)}, 0.3, 1)`
         : `cubic-bezier(0.22, ${Math.min(1, normSlope).toFixed(3)}, 0.36, 1)`;
-      current.panel.style.transition = phase === "drag" || reduced ? "none"
-        : `transform ${durationMs}ms ${curve}`;
-      // Tailwind v4's resting translate is independent of transform. Disable
-      // it for the pull, otherwise both offsets add and the panel stays hidden.
+      if (phase === "drag" || reduced) {
+        current.panel.dataset.agentHistoryPreview = "true";
+        current.scrim.dataset.agentHistoryPreview = "true";
+        delete current.panel.dataset.agentHistorySettle;
+        delete current.scrim.dataset.agentHistorySettle;
+        current.panel.style.transition = "none";
+        current.scrim.style.transition = "none";
+      } else {
+        delete current.panel.dataset.agentHistoryPreview;
+        delete current.scrim.dataset.agentHistoryPreview;
+        current.panel.dataset.agentHistorySettle = "true";
+        current.scrim.dataset.agentHistorySettle = "true";
+        current.panel.style.transition = `transform ${durationMs}ms ${curve}`;
+        current.scrim.style.transition = `opacity ${durationMs}ms ${curve}`;
+        current.panel.style.setProperty("transition-duration", `${durationMs}ms`, "important");
+        current.panel.style.setProperty("transition-timing-function", curve, "important");
+        current.scrim.style.setProperty("transition-duration", `${durationMs}ms`, "important");
+        current.scrim.style.setProperty("transition-timing-function", curve, "important");
+      }
       current.panel.style.translate = "none";
-      // The real closed drawer is invisible. Moving it does not override that
-      // visibility; reveal this owned preview without admitting its actions.
-      current.panel.dataset.agentHistoryPreview = "true";
       current.panel.style.visibility = "visible";
-      current.scrim.style.transition = phase === "drag" || reduced ? "none"
-        : `opacity ${durationMs}ms ${curve}`;
       current.panel.style.transform = `translate3d(${offset}px, 0, 0)`;
       current.scrim.style.opacity = String(1 - Math.abs(offset) / current.width);
       current.scrim.style.visibility = "visible";
@@ -172,7 +185,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       const origin = event.currentTarget as HTMLElement;
       if ((initialOpen ? origin === surface : origin !== surface) ||
           semantic.getAttribute("aria-hidden") !== String(!initialOpen) || touch.clientX <= EDGE_BACK_LANE ||
-          (!initialOpen && nativeShellOverlayBlocked(settling ? "history-drag" : undefined)) || domBlocked() || excludedTarget(event.target, origin, initialOpen)) return;
+          (!initialOpen && nativeShellOverlayBlocked(settling ? "history-drag" : undefined)) || domBlocked() || excludedTarget(event.target, origin)) return;
       // Include the authored closed shadow clearance, not just panel width.
       const width = initialOpen ? panel.offsetWidth + shadowClearance + panel.offsetLeft : Math.max(panel.offsetWidth, panel.offsetLeft - panel.getBoundingClientRect().left);
       if (width <= 0) return;
@@ -226,11 +239,13 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       suppressClickUntil = performance.now() + 500;
       const directed = gesture.initialOpen ? -dx : dx;
       const instantVx = velocityTracker.velocityPxPerSec(event.timeStamp);
+      const directedVx = gesture.initialOpen ? -instantVx : instantVx;
       const avgVelocity = directed / Math.max(1, event.timeStamp - gesture.time);
-      const directedVelocity = Math.max(avgVelocity, (gesture.initialOpen ? -instantVx : instantVx) / 1000);
+      const directedVelocity = Math.max(avgVelocity, directedVx / 1000);
+      const projectedTravel = directed + ((Math.max(0, directedVx) / 1000) * 0.992) / (1 - 0.992);
       const committed = !domBlocked() && semantic.getAttribute("aria-hidden") === String(!gesture.initialOpen) &&
         directed > Math.abs(dy) * DIRECTION_RATIO &&
-        (directed >= COMMIT_DISTANCE || (directed >= AXIS_LOCK * 2 && directedVelocity >= COMMIT_VELOCITY));
+        (directed >= COMMIT_DISTANCE || projectedTravel >= gesture.width * 0.45 || (directed >= AXIS_LOCK * 2 && directedVelocity >= COMMIT_VELOCITY));
       settle(gesture, committed ? !gesture.initialOpen : gesture.initialOpen, true, instantVx);
     };
     const click = (event: MouseEvent) => {

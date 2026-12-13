@@ -65,13 +65,13 @@ const BOTTOM_NAV_OPTION_META: Record<
 > = {
   dashboard: {
     value: "dashboard",
-    label: "One",
+    label: "Dashboard",
     ...BOTTOM_NAVIGATION_ICONS.dashboard,
     dataTourId: "nav-one-dashboard",
   },
   chat: {
     value: "chat",
-    label: "Chat",
+    label: "One",
     ...BOTTOM_NAVIGATION_ICONS.chat,
     dataTourId: "nav-chat",
   },

@@ -504,6 +504,87 @@ function parkedDirectiveDedupeKey(actionId: string, slots: Record<string, unknow
   return `${actionId}:${stableSerializeDirectiveValue(slots)}`;
 }
 
+const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
+  "pkm.add": "Add to Memory",
+  "preferences.set_theme": "Switch theme",
+  "preferences.set_accent_color": "Switch accent color",
+  "preferences.set_agent_name": "Rename agent",
+  "preferences.set_reasoning_trace": "Toggle reasoning trace",
+  "preferences.enable_notifications": "Enable notifications",
+  "chat.switch_conversation": "Switch chat",
+  "chat.start_new": "Start new chat",
+  "chat.clear_main": "Clear Main Chat",
+  "chat.delete_conversation": "Delete chat",
+  "chat.clear_conversation": "Clear chat",
+  "core_files.apply_edit": "Update Core File",
+  "tasks.create": "Create task",
+  "tasks.complete": "Complete task",
+  "tasks.remove": "Remove task",
+  "feed.dismiss_item": "Dismiss Feed item",
+};
+
+const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
+  "chat.clear_main",
+  "chat.delete_conversation",
+  "chat.clear_conversation",
+  "core_files.apply_edit",
+  "tasks.remove",
+  "feed.dismiss_item",
+]);
+
+export function parseNativeClientDirectiveToToolEvent(
+  directive: { id: string; kind: "action" | "confirm_action" | "navigate"; payload: Record<string, unknown> },
+  threadId: string,
+): AgentChatToolEvent | null {
+  const payload = asRecord(directive.payload);
+  if (!payload) return null;
+  const actionId = String(payload.actionId || payload.type || "").trim();
+  const action = getKaiActionById(actionId);
+  const localActionLabel = LOCAL_CHAT_CLIENT_ACTION_LABELS[actionId];
+  if (!actionId || (!action && !localActionLabel)) return null;
+  const explicitSlots = asRecord(payload.slots);
+  const slots: Record<string, unknown> = explicitSlots ? { ...explicitSlots } : { ...payload };
+  if (payload.undo && typeof payload.undo === "object") {
+    slots.__undo = payload.undo;
+  }
+  const label = action?.label ?? localActionLabel ?? "Run action";
+  const needsConfirmation =
+    directive.kind === "confirm_action" ||
+    directive.kind === "navigate" ||
+    payload.needsConfirmation === true ||
+    CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId) ||
+    action?.execution_policy === "confirm_required";
+  const trustedActivationRequired =
+    payload.trustedActivationRequired === true ||
+    action?.activation_policy === "trusted_activation_required";
+  const directiveId = directive.id;
+  const callId = `${threadId}:native-directive:${directiveId}`;
+  return {
+    callId,
+    directiveId,
+    conversationId: threadId,
+    contextRevision: null,
+    expiresAt: null,
+    actionId,
+    label,
+    execution: "frontend",
+    slots,
+    message: describeDirectiveForOwner(actionId, label, slots, {
+      requiresConfirmation: needsConfirmation || trustedActivationRequired,
+    }),
+    requiresConfirmation: needsConfirmation,
+    trustedActivationRequired,
+    raw: {
+      protocol: "native-adk-v1",
+      toolName: "pending_directive",
+      args: {},
+      parked: true,
+      statePath: `/hussh:pending_directive:${directiveId}`,
+      resume: async () => undefined,
+    },
+  };
+}
+
 function parseStateActionDirective(
   path: string,
   value: unknown,
@@ -513,18 +594,26 @@ function parseStateActionDirective(
   if (!record || record.kind !== "action") return null;
   const payload = asRecord(record.payload);
   const actionId = String(payload?.actionId || "").trim();
-  const slots = asRecord(payload?.slots);
+  const explicitSlots = asRecord(payload?.slots);
   const action = getKaiActionById(actionId);
-  // `pkm.add` is a private-memory tool owned by the chat workspace, not a
-  // navigable Kai action. It intentionally is not generated into the route
-  // gateway, but its parked directive must still reach the local executor.
-  const localMemoryAction = actionId === "pkm.add";
-  if (!actionId || !slots || (!action && !localMemoryAction)) return null;
+  const localActionLabel = LOCAL_CHAT_CLIENT_ACTION_LABELS[actionId];
+  if (!actionId || (!action && !localActionLabel)) return null;
+  const slots: Record<string, unknown> = explicitSlots
+    ? { ...explicitSlots }
+    : payload
+      ? { ...payload }
+      : {};
+  if (!explicitSlots && !localActionLabel) return null;
+  if (payload?.undo && typeof payload.undo === "object") {
+    slots.__undo = payload.undo;
+  }
 
-  const label = action?.label ?? "Add to Memory";
+  const label = action?.label ?? localActionLabel ?? "Run action";
 
   const needsConfirmation =
-    payload?.needsConfirmation === true || action?.execution_policy === "confirm_required";
+    payload?.needsConfirmation === true ||
+    CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId) ||
+    action?.execution_policy === "confirm_required";
   const trustedActivationRequired =
     payload?.trustedActivationRequired === true ||
     action?.activation_policy === "trusted_activation_required";
@@ -1273,6 +1362,131 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Capabilities",
     message: "Loaded domain capabilities.",
     activity: "Loading capabilities",
+  },
+  edit_file: {
+    label: "Private Files",
+    message: "Updating a private file.",
+    activity: "Editing a private file",
+  },
+  propose_file_trash: {
+    label: "Private Files",
+    message: "Preparing a file deletion for your confirmation.",
+    activity: "Preparing file deletion",
+  },
+  restore_file: {
+    label: "Private Files",
+    message: "Restoring a private file from trash.",
+    activity: "Restoring a private file",
+  },
+  undo_file_change: {
+    label: "Private Files",
+    message: "Undoing the latest file change.",
+    activity: "Undoing file change",
+  },
+  promote_chat_attachment: {
+    label: "Private Files",
+    message: "Saving the chat attachment to your private files.",
+    activity: "Saving attachment to files",
+  },
+  unpromote_chat_attachment: {
+    label: "Private Files",
+    message: "Removing the saved attachment copy from your files.",
+    activity: "Undoing saved attachment",
+  },
+  read_core_file: {
+    label: "Core Files",
+    message: "Reading one of your core agent files.",
+    activity: "Reading a core file",
+  },
+  propose_core_file_edit: {
+    label: "Core Files",
+    message: "Preparing a core file update for your confirmation.",
+    activity: "Preparing core file update",
+  },
+  set_theme: {
+    label: "Appearance",
+    message: "Updating your app theme.",
+    activity: "Updating app theme",
+  },
+  set_accent_color: {
+    label: "Appearance",
+    message: "Updating your accent color.",
+    activity: "Updating accent color",
+  },
+  set_agent_name: {
+    label: "Preferences",
+    message: "Updating your agent display name.",
+    activity: "Updating agent name",
+  },
+  set_reasoning_trace: {
+    label: "Preferences",
+    message: "Updating your reasoning display preference.",
+    activity: "Updating reasoning display",
+  },
+  check_or_enable_notifications: {
+    label: "Notifications",
+    message: "Checking your notification preference.",
+    activity: "Checking notifications",
+  },
+  list_chats: {
+    label: "Chats",
+    message: "Listing your recent conversations.",
+    activity: "Checking your chats",
+  },
+  search_chats: {
+    label: "Chats",
+    message: "Searching your past conversations.",
+    activity: "Searching your chats",
+  },
+  rename_chat: {
+    label: "Chats",
+    message: "Renaming the conversation.",
+    activity: "Renaming conversation",
+  },
+  switch_chat: {
+    label: "Chats",
+    message: "Opening the requested conversation.",
+    activity: "Switching conversation",
+  },
+  start_new_chat: {
+    label: "Chats",
+    message: "Starting a fresh conversation.",
+    activity: "Starting a new chat",
+  },
+  propose_clear_or_delete_chat: {
+    label: "Chats",
+    message: "Preparing a chat clear or delete confirmation.",
+    activity: "Preparing chat removal",
+  },
+  list_tasks: {
+    label: "Tasks",
+    message: "Checking your saved tasks.",
+    activity: "Checking your tasks",
+  },
+  create_task: {
+    label: "Tasks",
+    message: "Saving a new task.",
+    activity: "Creating a task",
+  },
+  complete_task: {
+    label: "Tasks",
+    message: "Marking the task complete.",
+    activity: "Completing a task",
+  },
+  propose_remove_task: {
+    label: "Tasks",
+    message: "Preparing a task removal for your confirmation.",
+    activity: "Preparing task removal",
+  },
+  list_feed_activity: {
+    label: "Feed",
+    message: "Checking your recent Feed updates.",
+    activity: "Checking your Feed",
+  },
+  dismiss_feed_item: {
+    label: "Feed",
+    message: "Preparing to dismiss the Feed update.",
+    activity: "Dismissing Feed update",
   },
 };
 

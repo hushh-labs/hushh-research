@@ -95,7 +95,7 @@ export default function TrustedDevicesPage({
           {loading ? (
             <div
               className={cn(
-                "flex items-center gap-2 text-sm text-muted-foreground",
+                "flex min-h-[168px] items-start gap-2 pt-2 text-sm text-muted-foreground",
                 panePresentation && typographyStyles.status,
               )}
             >

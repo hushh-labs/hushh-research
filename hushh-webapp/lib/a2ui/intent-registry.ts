@@ -8,7 +8,9 @@ import {
   downloadChatAttachment,
   parseDeliverableA2uiIntent,
   promoteChatAttachmentToFiles,
+  unpromoteChatAttachmentFromFiles,
 } from "@/lib/agent/chat-attachments";
+import { morphyToast } from "@/lib/morphy-ux/morphy";
 import {
   openProfilePane,
   profileConnectorsLocation,
@@ -46,6 +48,11 @@ export type A2uiIntentDispatchContext = {
     trigger: HTMLButtonElement,
   ) => void;
   onOpenProgressiveEditor?: (request: A2uiProgressiveEditorRequest) => void;
+  onPreviewDeliverable?: (input: {
+    fileId: string;
+    fileName: string;
+    mimeType?: string;
+  }) => Promise<void> | void;
   onRevealSecretCode?: (secretRef: string) => Promise<boolean>;
   navigate?: (href: string) => void;
   notifySuccess?: (message: string) => void;
@@ -174,7 +181,9 @@ export async function dispatchA2uiSurfaceIntent(
   const deliverable = parseDeliverableA2uiIntent(rawIntent);
   if (deliverable) {
     const rawName = ctx.surface?.dataModel?.fileName;
+    const rawMime = ctx.surface?.dataModel?.mimeType;
     const fileName = typeof rawName === "string" && rawName ? rawName : "deliverable";
+    const mimeType = typeof rawMime === "string" && rawMime ? rawMime : undefined;
     if (deliverable.action === "save_to_files") {
       try {
         await promoteChatAttachmentToFiles({
@@ -183,6 +192,21 @@ export async function dispatchA2uiSurfaceIntent(
           messageId: ctx.messageId ?? "",
         });
         ctx.notifySuccess?.(`Saved "${fileName}" to One Files.`);
+        morphyToast.success(`Saved "${fileName}" to One Files.`, {
+          duration: 6000,
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void unpromoteChatAttachmentFromFiles({ fileId: deliverable.fileId })
+                .then(() => {
+                  morphyToast.info(`Removed "${fileName}" from One Files.`);
+                })
+                .catch(() => {
+                  morphyToast.error("Could not undo saving deliverable.");
+                });
+            },
+          },
+        });
       } catch {
         ctx.notifyError?.("Could not save deliverable to One Files.");
       }
@@ -190,6 +214,23 @@ export async function dispatchA2uiSurfaceIntent(
         handled: true,
         domain: "deliverable",
         action: "save_to_files",
+        target: deliverable.fileId,
+      };
+    }
+    if (deliverable.action === "preview" && ctx.onPreviewDeliverable) {
+      try {
+        await ctx.onPreviewDeliverable({
+          fileId: deliverable.fileId,
+          fileName,
+          mimeType,
+        });
+      } catch {
+        ctx.notifyError?.("Could not preview this encrypted deliverable.");
+      }
+      return {
+        handled: true,
+        domain: "deliverable",
+        action: "preview",
         target: deliverable.fileId,
       };
     }

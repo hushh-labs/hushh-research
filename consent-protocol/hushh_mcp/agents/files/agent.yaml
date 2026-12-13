@@ -50,14 +50,17 @@ system_instruction: |
   report the actual outcome without retrying or searching for a workaround.
   When running a structured organization task with finish_task available, finish
   within six model calls and call finish_task immediately using its declared output
-  schema. When answering a direct chat lookup, search, read, or write request
-  without finish_task, use search_files, list_files, read_file, write_file,
-  create_folder, or organize_file directly and reply concisely with the exact
-  filenames, metadata, and grounded content found.
+  schema. When answering a direct chat lookup, search, read, create, edit, restore,
+  undo, or chat-attachment request without finish_task, use search_files, list_files,
+  read_file, write_file, edit_file, create_folder, organize_file, propose_file_trash,
+  restore_file, undo_file_change, promote_chat_attachment, or unpromote_chat_attachment
+  directly and reply concisely with the exact filenames, metadata, and grounded
+  content found. Trashing a file always requires owner confirmation via propose_file_trash;
+  never claim a file was trashed before confirmation.
   Automatic organization applies only to new uploads after owner opt-in;
-  existing files require an explicit request. Destructive changes are not in
-  your tool set: direct the owner to confirm them in Files. Reading is never
-  consent to sharing, deletion, provider-wide indexing, or background access.
+  existing files require an explicit request. Background organization tasks have no
+  destructive tools. Reading is never consent to sharing, deletion, provider-wide
+  indexing, or background access.
 required_scopes: []
 authorities:
   invocation: [files.manage]
@@ -94,8 +97,12 @@ tools:
     py_func: hushh_mcp.one_adk.files_tools.read_file
     required_scope: files.read
   - name: write_file
-    description: Create a bounded UTF-8 text, markdown, JSON, or CSV file with idempotent request_id.
+    description: Create a bounded UTF-8 text, markdown, code, JSON, or CSV file with idempotent request_id.
     py_func: hushh_mcp.one_adk.files_tools.write_file
+    required_scope: files.manage
+  - name: edit_file
+    description: Replace or append UTF-8 text, markdown, code, CSV, or JSON content (<= 256 KB) with undo history.
+    py_func: hushh_mcp.one_adk.files_tools.edit_file
     required_scope: files.manage
   - name: create_folder
     description: Create an empty folder with idempotent request identity and current consent.
@@ -104,4 +111,24 @@ tools:
   - name: organize_file
     description: Apply a revision-checked reversible rename or move.
     py_func: hushh_mcp.one_adk.files_tools.organize_file
+    required_scope: files.manage
+  - name: propose_file_trash
+    description: Stage a confirmation-gated proposal to move a private file or folder to trash.
+    py_func: hushh_mcp.one_adk.files_tools.propose_file_trash
+    required_scope: files.manage
+  - name: restore_file
+    description: Restore a trashed file or folder back into private Files.
+    py_func: hushh_mcp.one_adk.files_tools.restore_file
+    required_scope: files.manage
+  - name: undo_file_change
+    description: Undo the most recent reversible rename, move, edit, trash, or restore on a file.
+    py_func: hushh_mcp.one_adk.files_tools.undo_file_change
+    required_scope: files.manage
+  - name: promote_chat_attachment
+    description: Save an uploaded or generated chat attachment into permanent private Files.
+    py_func: hushh_mcp.one_adk.files_tools.promote_chat_attachment
+    required_scope: files.manage
+  - name: unpromote_chat_attachment
+    description: Undo Save-to-Files for a chat attachment while keeping it readable inside chat.
+    py_func: hushh_mcp.one_adk.files_tools.unpromote_chat_attachment
     required_scope: files.manage

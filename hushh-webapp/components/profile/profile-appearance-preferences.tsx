@@ -1,13 +1,20 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { Activity, Brain, ChevronDown } from "@/components/icons";
+import { Activity, Brain } from "@/components/icons";
 import {
   ProfilePreferenceAccentIcon,
   ProfilePreferenceAppearanceIcon,
   ProfilePreferenceVoiceIcon,
 } from "./profile-pane-icons";
 import { ThemeToggleLean } from "@/components/theme-toggle";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useSettings } from "@/lib/services/settings-service";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
@@ -93,7 +100,7 @@ export function ProfileAppearancePreferences({
   return (
     <section
       className={styles.root}
-      aria-label="Appearance and preferences"
+      aria-label="Preferences"
       data-profile-appearance-preferences
     >
       <div className={styles.card}>
@@ -119,26 +126,48 @@ export function ProfileAppearancePreferences({
           </span>
           <RowCopy title="Accent" description="Highlights, tabs, and actions." />
           <span className={styles.trailing}>
-            <span className={styles.selectWrap} data-accent-picker="true">
-              <span
-                aria-hidden="true"
-                className={styles.accentDot}
-                data-accent-choice={accent}
-              />
-              <span aria-hidden="true" className={styles.selectLabel}>
-                {ACCENT_LABELS[accent] ?? "Blue"}
-              </span>
-              <ChevronDown aria-hidden="true" className={styles.selectChevron} />
-              <select
-                className={styles.select}
-                value={accent}
-                onChange={(event) => onAccentChange(event.target.value as AppAccent)}
+            <Select
+              preferMorphyPopover
+              value={accent}
+              onValueChange={(next) => onAccentChange(next as AppAccent)}
+            >
+              <SelectTrigger
+                className={styles.selectWrap}
+                data-accent-picker="true"
                 aria-label="App accent color"
               >
-                <option value="blue">Blue</option>
-                <option value="gold">Molten Gold</option>
-              </select>
-            </span>
+                <span className="inline-flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={styles.accentDot}
+                    data-accent-choice={accent}
+                  />
+                  <SelectValue>{ACCENT_LABELS[accent] ?? "Blue"}</SelectValue>
+                </span>
+              </SelectTrigger>
+              <SelectContent align="end" position="popper">
+                <SelectItem value="blue">
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={styles.accentDot}
+                      style={{ background: "var(--accent-preview-blue)" }}
+                    />
+                    <span>Blue</span>
+                  </span>
+                </SelectItem>
+                <SelectItem value="gold">
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={styles.accentDot}
+                      style={{ background: "var(--accent-preview-gold)" }}
+                    />
+                    <span>Molten Gold</span>
+                  </span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </span>
         </div>
 

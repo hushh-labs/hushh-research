@@ -106,10 +106,6 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
     }) });
   }
   const footer: NativeDrawerSection["rows"][number][] = [];
-  if (port.surface === "one" && port.openConnectors) {
-    callbacks.set("connectors", port.openConnectors);
-    footer.push({ id: "connectors", label: "Connectors", symbol: "puzzlepiece.extension", enabled });
-  }
   if (port.surface === "one" && port.openDriveReview) {
     callbacks.set("drive-review", port.openDriveReview);
     footer.push({ id: "drive-review", label: "Drive sharing", symbol: "folder", enabled });

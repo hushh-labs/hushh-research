@@ -9,6 +9,7 @@ import { boundedAgentEvents } from "./agent-event-boundary";
 import { createAgentStreamLiveness } from "./agent-chat-liveness";
 import {
   buildNativeAdkToolEvent,
+  parseNativeClientDirectiveToToolEvent,
   parseSafeAdkTrace,
   type AgentChatStreamHandlers,
 } from "./agent-chat-client";
@@ -69,6 +70,7 @@ export async function streamNativeCloudChat(input: {
   let started = false;
   let lastMessageId: string | undefined;
   const browserReceipts = new Set<string>();
+  const deliveredDirectives = new Set<string>();
   let lastLocationProposalId: string | undefined;
   let fileScheduleDelivered = false;
   let podScheduleDelivered = false;
@@ -269,7 +271,20 @@ export async function streamNativeCloudChat(input: {
       if (browserReceipts.has(key) || !active()) return;
       browserReceipts.add(key);
       handlers.onBrowserTaskCreated?.(progress.taskId);
-    }, input.locationChatReview);
+    }, input.locationChatReview, (directive, sessionId) => {
+      if (!active()) return;
+      if (sessionId && sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
+      if (!started) {
+        started = true;
+        handlers.onStart?.({ conversationId });
+      }
+      if (deliveredDirectives.has(directive.id)) return;
+      deliveredDirectives.add(directive.id);
+      const toolEvent = parseNativeClientDirectiveToToolEvent(directive, conversationId);
+      if (toolEvent) {
+        handlers.onToolWaiting?.(toolEvent);
+      }
+    });
     await activityObserver?.catch(() => undefined);
     if (!active()) throw new DOMException("Agent turn cancelled", "AbortError");
     return result;

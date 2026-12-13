@@ -41,10 +41,10 @@ import { useRedeemReferralAttribution } from "@/lib/referral/use-redeem-referral
 export type PrimaryRetainedTabSlot = "chat" | "dashboard" | "connect" | "feed";
 
 const PREWARM_ORDER: readonly PrimaryRetainedTabSlot[] = [
+  "chat",
   "dashboard",
   "connect",
   "feed",
-  "chat",
 ];
 
 const INITIAL_PREWARM_QUIET_MS = 450;
@@ -104,8 +104,8 @@ const CHAT_SLOT_CONTAIN_STYLE: CSSProperties = {
 } as CSSProperties;
 
 const SLOT_SURFACE_LABELS: Record<PrimaryRetainedTabSlot, string> = {
-  chat: "Agent One",
-  dashboard: "One",
+  chat: "One",
+  dashboard: "Dashboard",
   connect: "Connect",
   feed: "Feed",
 };

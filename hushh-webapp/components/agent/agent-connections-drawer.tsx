@@ -200,7 +200,7 @@ export function AgentConnectionsDrawer({
       void Promise.allSettled(entry.map(animation => animation.finished)).then(() => {
         if (!current || body !== drawer.current || modalActive.current || drawer.current?.closest("[inert]") ||
             document.activeElement !== initialFocus) return;
-        drawer.current?.querySelector<HTMLElement>('[aria-label="Open Connectors"]')
+        drawer.current?.querySelector<HTMLElement>('[data-chat-new-button], input[type="search"], [data-testid="agent-history-pinned-one"]')
           ?.focus({ preventScroll: true });
       });
     });
@@ -269,7 +269,7 @@ export function AgentConnectionsDrawer({
         // A bottom sheet's grabber may retain focus through exit. Complete the
         // handoff after Radix releases its trap, preserving newer History input.
         if (active === document.body || active instanceof HTMLElement && active.closest('[data-connector-host], [data-slot="sheet-content"], [data-slot="dialog-content"]')) {
-          drawer.current?.querySelector<HTMLElement>('[aria-label="Open Connectors"]')?.focus({ preventScroll: true });
+          drawer.current?.querySelector<HTMLElement>('[data-chat-new-button], input[type="search"], [data-testid="agent-history-pinned-one"]')?.focus({ preventScroll: true });
         }
         return;
       }

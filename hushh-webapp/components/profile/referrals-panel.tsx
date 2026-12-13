@@ -347,7 +347,7 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
     return (
       <div
         className={cn(
-          "profile-inner-referrals space-y-4 sm:space-y-5",
+          "profile-inner-referrals min-h-[280px] space-y-4 sm:space-y-5",
           panePresentation && typographyStyles.paneReferrals,
         )}
         aria-busy="true"
