@@ -45,7 +45,12 @@ from hushh_mcp.services.pod_connector_tokens import (
 
 #: Typed grant failures may offer owner reauthorization. HTTP status alone must
 #: never turn an owner mismatch or provider outage into a connection directive.
-_STATUS = {NOT_CONNECTED: 401, NEEDS_REAUTH: 401, CREDENTIALS_UNAVAILABLE: 503}
+_STATUS = {
+    NOT_CONNECTED: 401,
+    NEEDS_REAUTH: 401,
+    CREDENTIALS_UNAVAILABLE: 503,
+    PROVIDER_UNREACHABLE: 502,
+}
 _REASONS = {
     NOT_CONNECTED: "google_not_connected",
     NEEDS_REAUTH: "google_reauthorization_required",
@@ -428,11 +433,15 @@ class PodGoogleConnections:
                 status_code=422,
                 reason_code="calendar_account_unavailable",
             )
-        self.require_current(service)
+        if brokered and target_account != self._account_id:
+            return await self.for_calendar_account(target_account).access_token(
+                user_id=user_id, service=service, access_level=access_level
+            )
+        held = self.require_current(service)
         slot_account_id = local_target.account_id if local_target is not None else ""
         try:
             if brokered:
-                token, _ = await brokered_access_token(service, access_level, target_account)
+                token, _ = await brokered_access_token(held, access_level)
             else:
                 source = self._source if self._source is not None else google_token_source()
                 if slot_account_id:
@@ -442,7 +451,7 @@ class PodGoogleConnections:
                 else:
                     token = str(await source.access_token(service, access_level))
         except ConnectorTokenError as exc:
-            status = _STATUS.get(exc.code, 502 if exc.code == PROVIDER_UNREACHABLE else 403)
+            status = _STATUS.get(exc.code, 403)
             raise GoogleConnectionError(
                 "Google connection is not ready on your agent",
                 status_code=status,

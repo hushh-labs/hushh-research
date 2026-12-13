@@ -287,7 +287,12 @@ class PodGmailConnection(GmailReceiptsService):
         elif self._account_id and self._account_id != "default" and _hosted_ace_brokered_gmail():
             try:
                 async with asyncio.timeout(_BROKER_TIMEOUT_S):
-                    token, _ = await brokered_access_token(GMAIL, level, self._account_id)
+                    held = await asyncio.to_thread(self._credential)
+                    if held is None:
+                        raise GmailMetadataError("connect_required")
+                    if held.status == store.STATUS_NEEDS_REAUTH:
+                        raise GmailMetadataError("reconnect_required")
+                    token, _ = await brokered_access_token(held, level)
                     return token
             except TimeoutError:
                 raise GmailMetadataError("retryable") from None

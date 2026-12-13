@@ -55,17 +55,19 @@ class ConnectorTokenError(RuntimeError):
         self.code = code
 
 
-async def brokered_access_token(service: str, level: str, account_id: str) -> tuple[str, int]:
+async def brokered_access_token(
+    credential: store.ConnectorCredential, level: str
+) -> tuple[str, int]:
     """A rejected pod request says nothing about the owner's Google grant."""
     from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable
 
     try:
         result = await asyncio.to_thread(
             PodHubClient().broker_google_connector_token,
-            service=service,
+            service=credential.connector_id,
             action="access_token",
             level=level,
-            account_id=account_id,
+            account_id=credential.account_id or "default",
         )
     except PodHubUnavailable as exc:
         if exc.reason_code in {
@@ -92,7 +94,9 @@ async def brokered_access_token(service: str, level: str, account_id: str) -> tu
     ttl = result.get("expiresInS", 900)
     if (
         status != store.STATUS_CONNECTED
-        or result.get("connected") is False
+        or result.get("credentialId") != credential.credential_id
+        or result.get("generation") != credential.generation
+        or result.get("accountSubject") != credential.account_subject
         or not isinstance(token, str)
         or not token.strip()
         or type(ttl) is not int
@@ -238,9 +242,7 @@ class PodGoogleTokenSource:
     ) -> str:
         if credential.client_profile == store.HUB_BRIDGED_PROFILE:
             try:
-                token_val, ttl = await brokered_access_token(
-                    service, level, credential.account_id or "default"
-                )
+                token_val, ttl = await brokered_access_token(credential, level)
             except ConnectorTokenError as exc:
                 if exc.code in {NEEDS_REAUTH, NOT_CONNECTED}:
                     self.forget(service, account_id=credential.account_id)

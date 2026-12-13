@@ -559,6 +559,25 @@ class PodHubClient:
             raise PodHubUnavailable("hub returned non-JSON google connector body") from exc
         if not isinstance(body, dict) or not isinstance(body.get("status"), str):
             raise PodHubUnavailable("hub returned malformed google connector body")
-        if action == "grant" and body["status"] not in {"connected", "absent", "needs_reauth"}:
-            raise PodHubUnavailable("hub returned an unknown Google grant state")
+        if action in {"grant", "access_token"}:
+            state = body["status"]
+            if state not in {"connected", "absent", "needs_reauth"}:
+                raise PodHubUnavailable("hub returned an unknown Google grant state")
+            if state == "connected":
+                scopes = body.get("grantedScopes")
+                if (
+                    body.get("connected") is not True
+                    or not all(
+                        isinstance(body.get(k), str) and body[k].strip()
+                        for k in ("credentialId", "accountSubject")
+                    )
+                    or type(body.get("generation")) is not int
+                    or body["generation"] < 1
+                    or not isinstance(scopes, list)
+                    or not scopes
+                    or not all(isinstance(scope, str) and scope.strip() for scope in scopes)
+                ):
+                    raise PodHubUnavailable("hub returned an invalid Google grant")
+            elif body.get("connected") is True or body.get("accessToken"):
+                raise PodHubUnavailable("hub returned conflicting Google grant state")
         return body

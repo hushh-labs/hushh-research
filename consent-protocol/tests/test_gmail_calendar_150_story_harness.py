@@ -204,7 +204,10 @@ def test_q33_q35_standalone_six_digit_reference_not_falsely_masked_as_otp() -> N
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("replies", ["complete", "failed", "partial", "changed"])
+@pytest.mark.parametrize(
+    "replies",
+    ["complete", "failed", "partial", "changed", "revoked", "sent_failed", "sent_revoked"],
+)
 async def test_q36_q39_unreplied_sent_excludes_threads_with_inbound_reply(
     monkeypatch, replies
 ) -> None:
@@ -220,6 +223,8 @@ async def test_q36_q39_unreplied_sent_excludes_threads_with_inbound_reply(
         account = "work"
 
         async def require_current(self):
+            if replies == "revoked":
+                raise PermissionError("Owner admission expired")
             if replies == "changed":
                 raise chat_tools.GmailMetadataError("connection_changed")
 
@@ -229,8 +234,11 @@ async def test_q36_q39_unreplied_sent_excludes_threads_with_inbound_reply(
             self._offered_thread_ids: tuple[str, ...] = ()
 
         async def scan_messages_multipage(self, *, query: str, **_: object) -> dict:
+            if replies == "sent_revoked":
+                raise PermissionError("Owner admission expired")
             if query.startswith("in:sent"):
                 return {
+                    "failed_count": int(replies == "sent_failed"),
                     "messages": [
                         {
                             "recipient": "replied@example.com",

@@ -2030,11 +2030,15 @@ async def gmail_mailbox_insights(
                     max_body_hydrations=0,
                 )
                 break
+            except PermissionError:
+                return _error_payload("unavailable", tool_context)
             except GmailMetadataError as exc:
                 last_error = exc.code
-                continue
         else:
             return _error_payload(last_error or "connect_required", tool_context)
+
+        if scanned.get("failed_count"):
+            return _error_payload("unavailable", tool_context)
 
         # Check full-thread inbound replies in the same window so replied sent threads
         # are not falsely reported as unreplied.
@@ -2072,6 +2076,8 @@ async def gmail_mailbox_insights(
                 prev = latest_inbound_by_thread.get(in_tid)
                 if prev is None or in_ts > prev:
                     latest_inbound_by_thread[in_tid] = in_ts
+        except PermissionError:
+            return _error_payload("unavailable", tool_context)
         except GmailMetadataError as exc:
             return _error_payload(exc.code, tool_context)
 

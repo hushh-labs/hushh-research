@@ -330,13 +330,27 @@ async def test_personal_sandbox_multi_account_calendar_and_inline_mail_directive
     assert ctx.state["hussh:pending_directive:gmail_mailbox"]["payload"]["purpose"] == "read"
 
 
+def _connected_grant():
+    return {
+        "status": "connected",
+        "connected": True,
+        "credentialId": "grant-1",
+        "generation": 1,
+        "accountSubject": "subject-1",
+        "grantedScopes": [
+            "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+            "https://www.googleapis.com/auth/gmail.readonly",
+        ],
+    }
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("status", "body", "mail", "calendar"),
     [
         (401, {"detail": {"code": "POD_IDENTITY_REQUIRED"}}, "retryable", None),
         (503, {"detail": {"code": "unknown_reauth_state"}}, "retryable", None),
-        (200, {"status": "connected"}, "retryable", None),
+        (200, _connected_grant(), "retryable", None),
         (200, {"status": "needs_reauth"}, "reconnect_required", "google_reauthorization_required"),
         (200, {"status": "absent"}, "connect_required", "google_not_connected"),
         (
@@ -372,7 +386,7 @@ async def test_broker_read_recovery_requires_a_grant_outcome(
         assert path == "/api/one/google/pod-access-token"
         assert json["accountId"] == "work"
         if json["action"] == "grant":
-            return SimpleNamespace(status_code=200, json=lambda: {"status": "connected"})
+            return SimpleNamespace(status_code=200, json=_connected_grant)
         assert json["action"] == "access_token"
         return SimpleNamespace(status_code=status, json=lambda: body)
 
@@ -390,8 +404,17 @@ async def test_broker_read_recovery_requires_a_grant_outcome(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("account", ["default", "work"])
-@pytest.mark.parametrize("status", [401, 503, 200])
-async def test_failed_grant_observation_is_not_a_disconnection(monkeypatch, account, status):
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (401, {}),
+        (503, {}),
+        (200, {"status": "unknown"}),
+        (200, {"status": "connected"}),
+        (200, {**_connected_grant(), "connected": False}),
+    ],
+)
+async def test_failed_grant_observation_is_not_a_disconnection(monkeypatch, account, status, body):
     from hushh_mcp.services import pod_connector_credentials as creds
     from hushh_mcp.services.google_connection_service import GoogleConnectionError
     from hushh_mcp.services.pod_gmail_local import PodGmailConnection
@@ -407,7 +430,7 @@ async def test_failed_grant_observation_is_not_a_disconnection(monkeypatch, acco
     def refuse(self, path, *, json):
         assert json["action"] == "grant"
         assert json["accountId"] == account
-        return SimpleNamespace(status_code=status, json=lambda: {"status": "unknown"})
+        return SimpleNamespace(status_code=status, json=lambda: body)
 
     monkeypatch.setattr(PodHubClient, "post", refuse)
     connection = PodGmailConnection(OWNER_UID, account_id=account)
@@ -419,3 +442,48 @@ async def test_failed_grant_observation_is_not_a_disconnection(monkeypatch, acco
     assert error.value.status_code == 503
     assert not error.value.reason_code
     assert not creds._HUB_GRANT_CACHE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"credentialId": "grant-2"},
+        {"generation": 2},
+        {"accountSubject": "subject-2"},
+        None,
+    ],
+)
+async def test_broker_token_is_bound_to_the_observed_grant(monkeypatch, change):
+    from hushh_mcp.services import pod_connector_credentials as creds
+    from hushh_mcp.services.google_connection_service import GoogleConnectionError
+    from hushh_mcp.services.pod_connector_tokens import PodGoogleTokenSource
+    from hushh_mcp.services.pod_google_connections import PodGoogleConnections
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+
+    _activate_personal_sandbox(monkeypatch)
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example.test")
+    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock())
+    monkeypatch.setattr(creds, "_ACTIVE", {})
+    monkeypatch.setattr(creds, "_HUB_GRANT_CACHE", {})
+    calls = []
+
+    def respond(self, path, *, json):
+        if json["action"] == "grant":
+            return SimpleNamespace(status_code=200, json=_connected_grant)
+        calls.append(json["accountId"])
+        if len(calls) == 1 and change is None:
+            return SimpleNamespace(status_code=401, json=lambda: {})
+        result = {**_connected_grant(), "accessToken": "owner" if len(calls) > 1 else "unexpected"}
+        if len(calls) == 1:
+            result.update(change)
+        return SimpleNamespace(status_code=200, json=lambda: result)
+
+    monkeypatch.setattr(PodHubClient, "post", respond)
+    connection = PodGoogleConnections(owner_user_id=OWNER_UID, token_source=PodGoogleTokenSource())
+    with pytest.raises(GoogleConnectionError) as error:
+        await connection.calendar_list_access_token(user_id=OWNER_UID)
+    assert error.value.status_code == 502
+    assert not error.value.reason_code
+    assert await connection.calendar_list_access_token(user_id=OWNER_UID) == "owner"
+    assert calls == ["default", "default"]
