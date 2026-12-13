@@ -96,7 +96,7 @@ class PodTurnRequest(BaseModel):
     # not let a caller select arbitrary hosted providers or bypass the authored
     # fleet manifest.
     runtime_provider: Optional[str] = Field(default=None, alias="runtimeProvider", max_length=32)
-    puppy_thread_revision: int | None = Field(None, alias="puppyThreadRevision", ge=0)
+    puppy_thread_revision: int | None = Field(default=None, alias="puppyThreadRevision", ge=0)
     puppy_device_id: Optional[str] = Field(default=None, alias="puppyDeviceId", max_length=128)
     puppy_model: Optional[str] = Field(default=None, alias="puppyModel", max_length=128)
     puppy_catalog_version: Optional[str] = Field(

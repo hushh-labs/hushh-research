@@ -29,7 +29,9 @@ async def owner_context(request: Request) -> PodChatContext:
 
 
 def _text(event: Event) -> str:
-    return event.content.parts[0].text if event.content and event.content.parts else ""
+    if not event.content or not event.content.parts or event.content.parts[0].text is None:
+        raise ValueError("A saved Puppy exchange must contain text.")
+    return event.content.parts[0].text
 
 
 def _summary(session: Session) -> dict:

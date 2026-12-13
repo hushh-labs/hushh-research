@@ -809,7 +809,7 @@ async def _stream_one_text_turn_once(
         else time.time(),
     }
     source = runner.run_async(
-        **({"state_delta": invocation_state} if runtime_provider == "puppy" else {}),
+        state_delta=invocation_state if runtime_provider == "puppy" else None,
         user_id=session_key,
         session_id=session.id,
         new_message=new_message,

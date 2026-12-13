@@ -561,7 +561,10 @@ class EncryptedAdkSessionService(BaseSessionService):
             result = await self._repository.create(**values)
         else:
             result = await self._repository.replace(
-                **values, revision=self._revision(session), chat_marker=CHAT_CIPHERTEXT_LIKE
+                **values,
+                revision=self._revision(session),
+                chat_marker=CHAT_CIPHERTEXT_LIKE,
+                generated=False,
             )
         if not result.data:
             return False
