@@ -566,3 +566,27 @@ def test_a_card_saved_with_a_title_before_a_name_is_shown_without_it():
     assert saved["title"].startswith(
         "Confirm meeting with Dr."
     )  # what was saved is never rewritten
+
+
+def test_signed_requester_survives_a_short_quote_and_multi_task_finishing():
+    text = "Please file the minutes and send the agenda. Regards, Noor"
+    rows = [_row("n", name="relay@example.com", text=text)]
+    items = [
+        _item(
+            title,
+            "Please handle this.",
+            "Please file the minutes and send the agenda",
+            requester="Noor",
+            summary="Noor asks you to file the minutes and send the agenda.",
+        )
+        for title in ("File the minutes", "Send the agenda")
+    ]
+    [card] = _verify(rows, items)["attention"]
+    assert card["summary"].startswith("Noor asks")
+    assert card["person"] == "relay@example.com"
+    complete = mail_card_copy.finish_card(card, today=NOW.date())
+    assert complete["summary"] == "Noor asks you to file the minutes and send the agenda."
+    for item in items:
+        item.update(requester="Invented", summary="Invented asks you to send the agenda.")
+    [card] = _verify(rows, items)["attention"]
+    assert "Invented" not in mail_card_copy.finish_card(card, today=NOW.date())["summary"]
