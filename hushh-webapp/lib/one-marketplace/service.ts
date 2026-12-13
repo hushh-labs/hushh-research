@@ -1,4 +1,5 @@
 import { apiJson } from "@/lib/services/api-client";
+import { observeSpecialistChatTurn } from "@/lib/observability/product-activity-client";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 import { ownerContentIsPrivate, privateAgentSpecialistTurn } from "@/lib/services/private-agent-specialist-chat";
 import { type PkmSectionPreviewPresentation } from "@/lib/profile/pkm-section-preview";
@@ -176,17 +177,19 @@ export class OneMarketplaceService {
     if (await ownerContentIsPrivate()) {
       return privateAgentSpecialistTurn({ focus: "information", ...params });
     }
-    return apiJson<InformationChatResponse>("/api/one/information/chat", {
-      method: "POST",
-      headers: {
-        ...jsonAuthHeaders(params.vaultOwnerToken),
-        ...(await oneChatKeyHeaders(params.vaultKey)),
-      },
-      body: JSON.stringify({
-        message: params.message,
-        conversationId: params.conversationId ?? null,
+    return observeSpecialistChatTurn("chat:agent_personal_information", async () =>
+      apiJson<InformationChatResponse>("/api/one/information/chat", {
+        method: "POST",
+        headers: {
+          ...jsonAuthHeaders(params.vaultOwnerToken),
+          ...(await oneChatKeyHeaders(params.vaultKey)),
+        },
+        body: JSON.stringify({
+          message: params.message,
+          conversationId: params.conversationId ?? null,
+        }),
       }),
-    });
+    );
   }
 
   static async listRequests(params: {

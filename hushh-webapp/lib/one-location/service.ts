@@ -15,6 +15,7 @@ import type { AutoApproveScope } from "@/lib/one-location/location-control-state
 import { resolveRuntimeFrontendUrl } from "@/lib/runtime/settings";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { ApiError, apiErrorCode, apiJson } from "@/lib/services/api-client";
+import { observeSpecialistChatTurn } from "@/lib/observability/product-activity-client";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 import { ownerContentIsPrivate, privateAgentSpecialistTurn } from "@/lib/services/private-agent-specialist-chat";
 import { trackNearbyCheckOutCompleted } from "@/lib/observability/location-events";
@@ -1365,16 +1366,18 @@ export class OneLocationService {
   }): Promise<LocationChatResponse> {
     // A private agent answers its own owner; the question never reaches the hub.
     if (await ownerContentIsPrivate()) return privateAgentSpecialistTurn({ focus: "location", ...params });
-    return apiJson<LocationChatResponse>("/api/one/location/chat", {
-      method: "POST",
-      headers: { ...jsonAuthHeaders(params.vaultOwnerToken), ...(await oneChatKeyHeaders(params.vaultKey)) },
-      body: JSON.stringify({
-        message: params.message ?? null,
-        conversationId: params.conversationId ?? null,
-        actionResult: params.actionResult ?? null,
-        selectionResult: params.selectionResult ?? null,
+    return observeSpecialistChatTurn("chat:agent_location", async () =>
+      apiJson<LocationChatResponse>("/api/one/location/chat", {
+        method: "POST",
+        headers: { ...jsonAuthHeaders(params.vaultOwnerToken), ...(await oneChatKeyHeaders(params.vaultKey)) },
+        body: JSON.stringify({
+          message: params.message ?? null,
+          conversationId: params.conversationId ?? null,
+          actionResult: params.actionResult ?? null,
+          selectionResult: params.selectionResult ?? null,
+        }),
       }),
-    });
+    );
   }
 
   static async getActivity(params: {

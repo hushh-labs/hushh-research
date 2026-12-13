@@ -12,6 +12,7 @@ from api.middleware import require_vault_owner_token as require_vault_owner_toke
 from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
 from hushh_mcp.services.location_chat_service import LocationChatService
 from hushh_mcp.services.owner_placement_guard import hub_content_owner
+from hushh_mcp.services.product_activity import observe_execution_span
 
 logger = logging.getLogger(__name__)
 
@@ -63,22 +64,27 @@ async def location_chat(
             status_code=422, detail="message, actionResult, or selectionResult is required"
         )
     try:
-        result: dict[str, Any] = await _service().handle_turn(
-            user_id=token_data["user_id"],
-            message=request.message,
-            consent_token=token_data.get("token", ""),
-            conversation_id=request.conversation_id,
-            action_result=(
-                request.action_result.model_dump(by_alias=True, exclude_none=True)
-                if request.action_result is not None
-                else None
-            ),
-            selection_result=(
-                request.selection_result.model_dump(by_alias=True, exclude_none=True)
-                if request.selection_result is not None
-                else None
-            ),
-        )
+        async with observe_execution_span(
+            token_data["user_id"],
+            "agent:agent_location",
+            blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
+        ):
+            result: dict[str, Any] = await _service().handle_turn(
+                user_id=token_data["user_id"],
+                message=request.message,
+                consent_token=token_data.get("token", ""),
+                conversation_id=request.conversation_id,
+                action_result=(
+                    request.action_result.model_dump(by_alias=True, exclude_none=True)
+                    if request.action_result is not None
+                    else None
+                ),
+                selection_result=(
+                    request.selection_result.model_dump(by_alias=True, exclude_none=True)
+                    if request.selection_result is not None
+                    else None
+                ),
+            )
         return result
     except CHAT_KEY_ERRORS:
         # Refuse with the recoverable chat-key message (app handler), not a 500.

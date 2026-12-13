@@ -462,4 +462,45 @@ describe("private product observation lifecycle", () => {
     expect(posts().map(call => JSON.parse(call[1].body).phase)).toEqual(["started"]);
     expect(JSON.stringify(posts())).not.toMatch(/PRIVATE_ABORT|PRIVATE_TIMEOUT/);
   });
+
+  it("records agent_pkm_save_confirmation_completed through the governed observation contract", async () => {
+    const f = await fixture();
+    f.observeProductEvent("agent_pkm_save_confirmation_completed", undefined, "success");
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(posts()[0][1].body)).toMatchObject({
+      actionId: "observation:agent_pkm_save_confirmation_completed",
+      phase: "returned",
+    });
+  });
+
+  it("pairs started and terminal observations for shared-custody specialist chat turns without leaking payloads", async () => {
+    const f = await fixture();
+    const reply = await f.observeSpecialistChatTurn("chat:agent_email", async () => ({
+      conversationId: "PRIVATE_CONVERSATION_ID",
+      response: "PRIVATE_EMAIL_ANSWER",
+      isComplete: true,
+      stateChanged: false,
+    }));
+    expect(reply.response).toBe("PRIVATE_EMAIL_ANSWER");
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    const bodies = posts().map(call => JSON.parse(call[1].body));
+    expect(bodies.map(b => [b.actionId, b.phase])).toEqual([
+      ["chat:agent_email", "started"],
+      ["chat:agent_email", "returned"],
+    ]);
+    expect(bodies[0].operationId).toBe(bodies[1].operationId);
+    expect(JSON.stringify(posts())).not.toMatch(/PRIVATE_CONVERSATION_ID|PRIVATE_EMAIL_ANSWER/);
+
+    const err = new Error("PRIVATE_SERVER_ERROR");
+    await expect(f.observeSpecialistChatTurn("chat:agent_location", async () => { throw err; })).rejects.toBe(err);
+    await vi.waitFor(() => expect(posts()).toHaveLength(4));
+    expect(posts().slice(2).map(call => JSON.parse(call[1].body).phase)).toEqual(["started", "failed"]);
+    expect(JSON.stringify(posts())).not.toContain("PRIVATE_SERVER_ERROR");
+
+    const abortErr = new DOMException("PRIVATE_ABORT", "AbortError");
+    await expect(f.observeSpecialistChatTurn("chat:agent_personal_information", async () => { throw abortErr; })).rejects.toBe(abortErr);
+    await vi.waitFor(() => expect(posts()).toHaveLength(5));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(posts().slice(4).map(call => JSON.parse(call[1].body).phase)).toEqual(["started"]);
+  });
 });

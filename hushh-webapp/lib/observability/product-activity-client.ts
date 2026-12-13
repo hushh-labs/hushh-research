@@ -121,6 +121,37 @@ export function captureProductAttempt(actionId: string, ownerId: string, operati
   };
 }
 
+/** Capture a bounded attempt for the currently validated session owner. */
+export function captureScopedProductAttempt(actionId: string, operationId?: string): ProductAttempt {
+  const scope = snapshotProductActivityScope();
+  if (typeof window === "undefined" || !scope) return { started() {}, settled() {} };
+  return captureProductAttempt(actionId, scope.owner.userId, operationId);
+}
+
+/** Wrap a direct shared-custody specialist chat turn with paired started/terminal observations. */
+export async function observeSpecialistChatTurn<T>(
+  actionId:
+    | "chat:agent_email"
+    | "chat:agent_location"
+    | "chat:agent_personal_information"
+    | "chat:agent_kai",
+  turn: () => Promise<T>,
+): Promise<T> {
+  const attempt = captureScopedProductAttempt(actionId);
+  attempt.started();
+  try {
+    const result = await turn();
+    attempt.settled("returned");
+    return result;
+  } catch (error: unknown) {
+    // Losing the transport or deadline is not an authoritative action outcome.
+    const uncertain = (error instanceof Error || error instanceof DOMException) &&
+      ["AbortError", "TimeoutError"].includes(error.name);
+    if (!uncertain) attempt.settled("failed");
+    throw error;
+  }
+}
+
 export function observeProductEvent(event: string, action: unknown, result: unknown, scope = snapshotProductActivityScope()): void {
   if (!Object.hasOwn(contract.events, event)) return;
   const values = (contract.events as Record<string, string[]>)[event];
