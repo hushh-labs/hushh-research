@@ -5938,6 +5938,15 @@ class OneLocationCircleService:
             with (
                 nullcontext(_connection) if _connection is not None else self._db.engine.begin()
             ) as conn:
+                # Acquire per-user fences in deterministic sorted order before
+                # locking circles so reciprocal Trusted Circle removals between
+                # two users never deadlock in AB-BA order.
+                if not _reciprocal_trusted:
+                    fence_users = sorted({u for u in (actor_user_id, target_user_id) if u})
+                    if fence_users:
+                        AccountDeletionLifecycleService.lock_user_writes_in_transaction(
+                            conn, user_ids=fence_users
+                        )
                 circle_row = _first(
                     conn.execute(
                         text(

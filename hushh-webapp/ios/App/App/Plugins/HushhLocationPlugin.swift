@@ -48,28 +48,46 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     private var authListener: AuthStateDidChangeListenerHandle?
     private var warmLocationObserver: NSObjectProtocol?
     private lazy var backgroundPublisher: BackgroundLocationPublisher = BackgroundLocationPublisher(onStop: { [weak self] in
-        self?.stopUpdatingIfIdle()
-        DispatchQueue.main.async {
-            guard let self, !self.backgroundPublisher.isActive else { return }
+        self?.onMain {
+            guard let self else { return }
+            self.stopUpdatingIfIdle()
+            guard !self.backgroundPublisher.isActive else { return }
             self.notifyListeners("backgroundShareStopped", data: [:])
         }
     })
 
-    public override func load() {
-        manager.delegate = self
-        manager.desiredAccuracy = kCLLocationAccuracyBest
-        manager.allowsBackgroundLocationUpdates = true
-        manager.pausesLocationUpdatesAutomatically = false
-        authListener = HushhFirebaseIdentity.auth.addStateDidChangeListener { [weak self] _, user in
-            guard let self, let owner = self.backgroundOwnerUid, user?.uid != owner else { return }
-            self.backgroundPublisher.stop()
+    /// Serialize all CLLocationManager and mutable dictionary/call-slot access
+    /// onto the main thread so concurrent Capacitor plugin calls cannot race.
+    private func onMain(_ block: @escaping () -> Void) {
+        if Thread.isMainThread {
+            block()
+        } else {
+            DispatchQueue.main.async(execute: block)
         }
-        warmLocationObserver = NotificationCenter.default.addObserver(
-            forName: .hushhWarmSosLocation,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.warmLocationIfAuthorized()
+    }
+
+    public override func load() {
+        onMain {
+            self.manager.delegate = self
+            self.manager.desiredAccuracy = kCLLocationAccuracyBest
+            // Keep background location updates off until background sharing is
+            // explicitly started so idle sessions never drain battery or hold
+            // an active blue background indicator.
+            self.manager.allowsBackgroundLocationUpdates = false
+            self.manager.pausesLocationUpdatesAutomatically = true
+            self.authListener = HushhFirebaseIdentity.auth.addStateDidChangeListener { [weak self] _, user in
+                self?.onMain {
+                    guard let self, let owner = self.backgroundOwnerUid, user?.uid != owner else { return }
+                    self.backgroundPublisher.stop()
+                }
+            }
+            self.warmLocationObserver = NotificationCenter.default.addObserver(
+                forName: .hushhWarmSosLocation,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.warmLocationIfAuthorized()
+            }
         }
     }
 
@@ -103,35 +121,39 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     }
 
     @objc func getPermissionState(_ call: CAPPluginCall) {
-        call.resolve(permissionPayload())
+        onMain {
+            call.resolve(self.permissionPayload())
+        }
     }
 
     @objc func requestLocationPermission(_ call: CAPPluginCall) {
-        switch manager.authorizationStatus {
-        case .authorizedAlways, .authorizedWhenInUse, .denied, .restricted:
-            call.resolve(permissionPayload())
-        case .notDetermined:
-            pendingPermissionCall = call
-            DispatchQueue.main.async {
+        onMain {
+            switch self.manager.authorizationStatus {
+            case .authorizedAlways, .authorizedWhenInUse, .denied, .restricted:
+                call.resolve(self.permissionPayload())
+            case .notDetermined:
+                self.pendingPermissionCall = call
                 self.manager.requestWhenInUseAuthorization()
+            @unknown default:
+                call.resolve(self.permissionPayload())
             }
-        @unknown default:
-            call.resolve(permissionPayload())
         }
     }
 
     @objc func requestAlwaysAuthorization(_ call: CAPPluginCall) {
-        switch manager.authorizationStatus {
-        case .authorizedAlways, .denied, .restricted:
-            call.resolve(permissionPayload())
-        case .authorizedWhenInUse, .notDetermined:
-            // iOS shows the "Always Allow" upgrade prompt only from a
-            // WhenInUse-or-notDetermined state. Resolve with the current payload
-            // once auth settles; JS re-reads state via getPermissionState.
-            pendingPermissionCall = call
-            DispatchQueue.main.async { self.manager.requestAlwaysAuthorization() }
-        @unknown default:
-            call.resolve(permissionPayload())
+        onMain {
+            switch self.manager.authorizationStatus {
+            case .authorizedAlways, .denied, .restricted:
+                call.resolve(self.permissionPayload())
+            case .authorizedWhenInUse, .notDetermined:
+                // iOS shows the "Always Allow" upgrade prompt only from a
+                // WhenInUse-or-notDetermined state. Resolve with the current payload
+                // once auth settles; JS re-reads state via getPermissionState.
+                self.pendingPermissionCall = call
+                self.manager.requestAlwaysAuthorization()
+            @unknown default:
+                call.resolve(self.permissionPayload())
+            }
         }
     }
 
@@ -199,33 +221,35 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     }
 
     @objc func getCurrentPosition(_ call: CAPPluginCall) {
-        guard CLLocationManager.locationServicesEnabled() else {
-            call.reject("Location services are unavailable on this device.")
-            return
-        }
-
-        manager.desiredAccuracy = (call.getBool("enableHighAccuracy") ?? true)
-            ? kCLLocationAccuracyBest
-            : kCLLocationAccuracyHundredMeters
-
-        switch manager.authorizationStatus {
-        case .authorizedAlways, .authorizedWhenInUse:
-            requestOneShotLocation(call)
-        case .notDetermined:
-            if
-                let existing = pendingLocationCall,
-                existing.callbackId != call.callbackId
-            {
-                clearPendingLocationCall()?.reject(
-                    "A newer location request replaced this request."
-                )
+        onMain {
+            guard CLLocationManager.locationServicesEnabled() else {
+                call.reject("Location services are unavailable on this device.")
+                return
             }
-            pendingLocationCall = call
-            manager.requestWhenInUseAuthorization()
-        case .denied, .restricted:
-            call.reject("Location permission was not granted.")
-        @unknown default:
-            call.reject("Location permission state is unavailable.")
+
+            self.manager.desiredAccuracy = (call.getBool("enableHighAccuracy") ?? true)
+                ? kCLLocationAccuracyBest
+                : kCLLocationAccuracyHundredMeters
+
+            switch self.manager.authorizationStatus {
+            case .authorizedAlways, .authorizedWhenInUse:
+                self.requestOneShotLocation(call)
+            case .notDetermined:
+                if
+                    let existing = self.pendingLocationCall,
+                    existing.callbackId != call.callbackId
+                {
+                    self.clearPendingLocationCall()?.reject(
+                        "A newer location request replaced this request."
+                    )
+                }
+                self.pendingLocationCall = call
+                self.manager.requestWhenInUseAuthorization()
+            case .denied, .restricted:
+                call.reject("Location permission was not granted.")
+            @unknown default:
+                call.reject("Location permission state is unavailable.")
+            }
         }
     }
 
@@ -312,42 +336,70 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     }
 
     @objc func watchPosition(_ call: CAPPluginCall) {
-        guard CLLocationManager.locationServicesEnabled() else {
-            call.reject("Location services are unavailable on this device.")
-            return
-        }
+        onMain {
+            guard CLLocationManager.locationServicesEnabled() else {
+                call.reject("Location services are unavailable on this device.")
+                return
+            }
 
-        manager.desiredAccuracy = (call.getBool("enableHighAccuracy") ?? true)
-            ? kCLLocationAccuracyBest
-            : kCLLocationAccuracyHundredMeters
+            self.manager.desiredAccuracy = (call.getBool("enableHighAccuracy") ?? true)
+                ? kCLLocationAccuracyBest
+                : kCLLocationAccuracyHundredMeters
 
-        switch manager.authorizationStatus {
-        case .authorizedAlways, .authorizedWhenInUse:
-            startWatch(call)
-        case .notDetermined:
-            pendingWatchStartCall = call
-            manager.requestWhenInUseAuthorization()
-        case .denied, .restricted:
-            call.reject("Location permission was not granted.")
-        @unknown default:
-            call.reject("Location permission state is unavailable.")
+            switch self.manager.authorizationStatus {
+            case .authorizedAlways, .authorizedWhenInUse:
+                self.startWatch(call)
+            case .notDetermined:
+                self.pendingWatchStartCall = call
+                self.manager.requestWhenInUseAuthorization()
+            case .denied, .restricted:
+                call.reject("Location permission was not granted.")
+            @unknown default:
+                call.reject("Location permission state is unavailable.")
+            }
         }
     }
 
     @objc func clearWatch(_ call: CAPPluginCall) {
-        guard let id = call.getString("id"), !id.isEmpty else {
-            call.reject("A watch id is required to clear a location watch.")
-            return
+        onMain {
+            guard let id = call.getString("id"), !id.isEmpty else {
+                call.reject("A watch id is required to clear a location watch.")
+                return
+            }
+            if let watchCall = self.watchCalls.removeValue(forKey: id) {
+                self.bridge?.releaseCall(watchCall)
+            }
+            self.stopUpdatingIfIdle()
+            call.resolve()
         }
-        if let watchCall = watchCalls.removeValue(forKey: id) {
-            bridge?.releaseCall(watchCall)
+    }
+
+    private static func validatedPrecision(_ raw: String?) -> String {
+        switch raw {
+        case "approximate":
+            return "approximate"
+        case "city":
+            return "city"
+        default:
+            return "precise"
         }
-        stopUpdatingIfIdle()
-        call.resolve()
+    }
+
+    private static func validatedPublicationContext(_ raw: String?) -> String {
+        switch raw {
+        case "private_background":
+            return "private_background"
+        case "private_foreground":
+            return "private_foreground"
+        case "foreground_map_visible":
+            return "foreground_map_visible"
+        default:
+            return "foreground_map_visible"
+        }
     }
 
     @objc func startBackgroundShare(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
+        onMain {
             self.backgroundPublisher.stop(notify: false)
             self.stopUpdatingIfIdle()
             guard self.manager.authorizationStatus == .authorizedAlways else {
@@ -369,6 +421,8 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
                 call.resolve(["started": false, "reason": "invalid-session"])
                 return
             }
+            let sessionPrecision = Self.validatedPrecision(call.getString("precision"))
+            let sessionContext = Self.validatedPublicationContext(call.getString("publicationContext"))
             let grants: [BackgroundShareGrantNative] = rawGrants.compactMap { g in
                 guard
                     let grantId = g["grantId"] as? String,
@@ -379,7 +433,16 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
                     guard let expiry = rawExpiry as? Double, expiry.isFinite,
                           expiry > Date().timeIntervalSince1970 * 1000 else { return nil }
                 }
-                return BackgroundShareGrantNative(grantId: grantId, recipientKeyId: keyId, recipientPublicKeyJwk: jwk, expiresAtMs: g["expiresAtMs"] as? Double)
+                let grantPrecision = (g["precision"] as? String).map { Self.validatedPrecision($0) }
+                let grantContext = (g["publicationContext"] as? String).map { Self.validatedPublicationContext($0) }
+                return BackgroundShareGrantNative(
+                    grantId: grantId,
+                    recipientKeyId: keyId,
+                    recipientPublicKeyJwk: jwk,
+                    expiresAtMs: g["expiresAtMs"] as? Double,
+                    precision: grantPrecision,
+                    publicationContext: grantContext
+                )
             }
             guard !grants.isEmpty else {
                 call.resolve(["started": false, "reason": "no-grants"])
@@ -390,19 +453,23 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
                 backendBaseUrl: base,
                 grants: grants,
                 minMoveMeters: call.getDouble("minMoveMeters") ?? 25,
-                minIntervalMs: call.getDouble("minIntervalMs") ?? 8000
+                minIntervalMs: call.getDouble("minIntervalMs") ?? 8000,
+                precision: sessionPrecision,
+                publicationContext: sessionContext
             )
             self.backgroundPublisher.start(session: session)
             self.backgroundOwnerUid = ownerUid
+            self.manager.allowsBackgroundLocationUpdates = true
+            self.manager.pausesLocationUpdatesAutomatically = false
             self.manager.startUpdatingLocation()
             call.resolve(["started": true])
         }
     }
 
     @objc func stopBackgroundShare(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
+        onMain {
             self.backgroundPublisher.stop(notify: false)
-            self.stopUpdatingIfIdle()
+            self.backgroundOwnerUid = nil
             self.stopUpdatingIfIdle()
             call.resolve()
         }
@@ -415,7 +482,7 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         call.keepAlive = true
         bridge?.saveCall(call)
         watchCalls[call.callbackId] = call
-        DispatchQueue.main.async { self.manager.startUpdatingLocation() }
+        manager.startUpdatingLocation()
     }
 
     private func notifyWatchesSuccess(_ point: [String: Any]) {
@@ -425,7 +492,11 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     }
 
     private func stopUpdatingIfIdle() {
-        DispatchQueue.main.async {
+        onMain {
+            if !self.backgroundPublisher.isActive {
+                self.manager.allowsBackgroundLocationUpdates = false
+                self.manager.pausesLocationUpdatesAutomatically = true
+            }
             if self.watchCalls.isEmpty && self.pendingLocationCall == nil && !self.backgroundPublisher.isActive {
                 self.manager.stopUpdatingLocation()
             }
@@ -489,109 +560,115 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     }
 
     public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        if manager.authorizationStatus != .authorizedAlways {
-            backgroundPublisher.stop()
-        }
-        if let permissionCall = pendingPermissionCall {
-            pendingPermissionCall = nil
-            permissionCall.resolve(permissionPayload())
-            return
-        }
-
-        if let watchStartCall = pendingWatchStartCall {
-            switch manager.authorizationStatus {
-            case .authorizedAlways, .authorizedWhenInUse:
-                pendingWatchStartCall = nil
-                startWatch(watchStartCall)
-                return
-            case .denied, .restricted:
-                pendingWatchStartCall = nil
-                watchStartCall.reject("Location permission was not granted.")
-                return
-            case .notDetermined:
-                return
-            @unknown default:
-                pendingWatchStartCall = nil
-                watchStartCall.reject("Location permission state is unavailable.")
+        onMain {
+            if manager.authorizationStatus != .authorizedAlways {
+                self.backgroundPublisher.stop()
+            }
+            if let permissionCall = self.pendingPermissionCall {
+                self.pendingPermissionCall = nil
+                permissionCall.resolve(self.permissionPayload())
                 return
             }
-        }
 
-        // A revocation that lands while a watch is already running answers none
-        // of the pending calls above, so it used to fall straight through the
-        // guard below and return. CoreLocation just stops delivering and JS is
-        // never told: the last known point stays on the map and the Location
-        // switch stays ON for someone the OS has already cut off. Every active
-        // watch has to hear about it, and it has to hear it in the same words
-        // the start path uses so isLocationPermissionDeniedError() matches on
-        // the JS side. failWatches is a no-op when nothing is watching.
-        switch manager.authorizationStatus {
-        case .denied, .restricted:
-            failWatches("Location permission was not granted.")
-        default:
-            break
-        }
+            if let watchStartCall = self.pendingWatchStartCall {
+                switch manager.authorizationStatus {
+                case .authorizedAlways, .authorizedWhenInUse:
+                    self.pendingWatchStartCall = nil
+                    self.startWatch(watchStartCall)
+                    return
+                case .denied, .restricted:
+                    self.pendingWatchStartCall = nil
+                    watchStartCall.reject("Location permission was not granted.")
+                    return
+                case .notDetermined:
+                    return
+                @unknown default:
+                    self.pendingWatchStartCall = nil
+                    watchStartCall.reject("Location permission state is unavailable.")
+                    return
+                }
+            }
 
-        guard let call = pendingLocationCall else { return }
+            // A revocation that lands while a watch is already running answers none
+            // of the pending calls above, so it used to fall straight through the
+            // guard below and return. CoreLocation just stops delivering and JS is
+            // never told: the last known point stays on the map and the Location
+            // switch stays ON for someone the OS has already cut off. Every active
+            // watch has to hear about it, and it has to hear it in the same words
+            // the start path uses so isLocationPermissionDeniedError() matches on
+            // the JS side. failWatches is a no-op when nothing is watching.
+            switch manager.authorizationStatus {
+            case .denied, .restricted:
+                self.failWatches("Location permission was not granted.")
+            default:
+                break
+            }
 
-        switch manager.authorizationStatus {
-        case .authorizedAlways, .authorizedWhenInUse:
-            requestOneShotLocation(call)
-        case .denied, .restricted:
-            clearPendingLocationCall()?.reject(
-                "Location permission was not granted."
-            )
-        case .notDetermined:
-            break
-        @unknown default:
-            clearPendingLocationCall()?.reject(
-                "Location permission state is unavailable."
-            )
+            guard let call = self.pendingLocationCall else { return }
+
+            switch manager.authorizationStatus {
+            case .authorizedAlways, .authorizedWhenInUse:
+                self.requestOneShotLocation(call)
+            case .denied, .restricted:
+                self.clearPendingLocationCall()?.reject(
+                    "Location permission was not granted."
+                )
+            case .notDetermined:
+                break
+            @unknown default:
+                self.clearPendingLocationCall()?.reject(
+                    "Location permission state is unavailable."
+                )
+            }
         }
     }
 
     public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let location = locations.last else {
-            if pendingLocationCall != nil {
-                clearPendingLocationCall()?.reject(
-                    "Precise location unavailable."
-                )
+        onMain {
+            guard let location = locations.last else {
+                if self.pendingLocationCall != nil {
+                    self.clearPendingLocationCall()?.reject(
+                        "Precise location unavailable."
+                    )
+                }
+                return
             }
-            return
-        }
 
-        let payload = locationPayload(location)
+            let payload = self.locationPayload(location)
 
-        // One-shot getCurrentPosition resolves and clears its single call.
-        if let call = clearPendingLocationCall() {
-            call.resolve(payload)
-        }
+            // One-shot getCurrentPosition resolves and clears its single call.
+            if let call = self.clearPendingLocationCall() {
+                call.resolve(payload)
+            }
 
-        // Continuous watches keep firing on every subsequent fix.
-        notifyWatchesSuccess(payload)
+            // Continuous watches keep firing on every subsequent fix.
+            self.notifyWatchesSuccess(payload)
 
-        // Background publisher (if active) encrypts + POSTs each fix natively.
-        if backgroundPublisher.isActive {
-            backgroundPublisher.handle(location: location)
+            // Background publisher (if active) encrypts + POSTs each fix natively.
+            if self.backgroundPublisher.isActive {
+                self.backgroundPublisher.handle(location: location)
+            }
         }
     }
 
     public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        let message = "Precise location unavailable: \(error.localizedDescription)"
-        // kCLErrorLocationUnknown is TRANSIENT. CoreLocation is saying "not
-        // right now", it keeps trying on its own, and Apple's guidance is to
-        // wait it out. Ending the watch on it meant failWatches() released every
-        // saved call and called stopUpdatingLocation(), so a single blip — a
-        // lift, a tunnel, a moment indoors — permanently stopped live sharing
-        // until the person toggled Location off and on again. Watches and the
-        // one-shot both stay alive until a fix or the bounded timeout.
-        if let locationError = error as? CLError,
-           locationError.code == .locationUnknown {
-            return
+        onMain {
+            let message = "Precise location unavailable: \(error.localizedDescription)"
+            // kCLErrorLocationUnknown is TRANSIENT. CoreLocation is saying "not
+            // right now", it keeps trying on its own, and Apple's guidance is to
+            // wait it out. Ending the watch on it meant failWatches() released every
+            // saved call and called stopUpdatingLocation(), so a single blip — a
+            // lift, a tunnel, a moment indoors — permanently stopped live sharing
+            // until the person toggled Location off and on again. Watches and the
+            // one-shot both stay alive until a fix or the bounded timeout.
+            if let locationError = error as? CLError,
+               locationError.code == .locationUnknown {
+                return
+            }
+            if let call = self.clearPendingLocationCall() {
+                call.reject(message)
+            }
+            self.failWatches(message)
         }
-        if let call = clearPendingLocationCall() {
-            call.reject(message)
-        }
-        failWatches(message)
     }
 }

@@ -466,8 +466,44 @@ async def test_place_details_parses_location(monkeypatch):
         "label": "Starbucks, Market St, SF",
         "latitude": 37.79,
         "longitude": -122.4,
+        "primaryType": None,
         "categories": ["cafes"],
     }
+
+
+@pytest.mark.asyncio
+async def test_place_details_propagates_primary_type_and_sensitive_fallback(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/places/hosp1"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "hosp1",
+                    "displayName": {"text": "General Hospital"},
+                    "primaryType": "hospital",
+                    "types": ["hospital", "health"],
+                    "formattedAddress": "1 Health Way",
+                    "location": {"latitude": 37.79, "longitude": -122.4},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "clinic2",
+                "displayName": {"text": "Neighborhood Clinic"},
+                "types": ["medical_clinic", "establishment"],
+                "formattedAddress": "2 Care Ln",
+                "location": {"latitude": 37.79, "longitude": -122.4},
+            },
+        )
+
+    monkeypatch.setattr(gms, "GOOGLE_MAPS_API_KEY", "k")
+    monkeypatch.setattr(gms, "_async_client", lambda: _client_with(handler))
+    svc = gms.GoogleMapsService()
+    hosp = await svc.place_details("hosp1")
+    clinic = await svc.place_details("clinic2")
+    assert hosp["primaryType"] == "hospital"
+    assert clinic["primaryType"] == "medical_clinic"
 
 
 @pytest.mark.asyncio

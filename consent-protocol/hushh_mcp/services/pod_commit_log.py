@@ -34,7 +34,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
-import fcntl
 import hashlib
 import hmac
 import json
@@ -73,6 +72,11 @@ from hushh_mcp.services.pod_object_version import (
 )
 from hushh_mcp.services.pod_storage_transport import run_pod_storage_io
 from hushh_mcp.services.pod_workload_identity import google_metadata_access_endpoint
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows local dev/test fallback
+    fcntl = None  # type: ignore[assignment]
 
 POD_LOG_KEY_ENV = "HUSSH_POD_LOG_KEY"
 
@@ -361,12 +365,14 @@ class LocalObjectStore:
     def _lock(self):
         lock_path = self._root / ".lock"
         with open(lock_path, "a", encoding="utf-8") as handle:  # noqa: PTH123
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            if fcntl is not None:
+                fcntl.flock(handle, fcntl.LOCK_EX)
             try:
                 self._recover_pending_write()
                 yield
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                if fcntl is not None:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
 
     async def get(self, key: str) -> Optional[bytes]:
         data, _ = await self.get_with_generation(key)

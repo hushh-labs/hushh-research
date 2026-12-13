@@ -15,6 +15,24 @@ struct BackgroundShareGrantNative {
     let recipientKeyId: String
     let recipientPublicKeyJwk: [String: Any]
     let expiresAtMs: Double?
+    let precision: String?
+    let publicationContext: String?
+
+    init(
+        grantId: String,
+        recipientKeyId: String,
+        recipientPublicKeyJwk: [String: Any],
+        expiresAtMs: Double? = nil,
+        precision: String? = nil,
+        publicationContext: String? = nil
+    ) {
+        self.grantId = grantId
+        self.recipientKeyId = recipientKeyId
+        self.recipientPublicKeyJwk = recipientPublicKeyJwk
+        self.expiresAtMs = expiresAtMs
+        self.precision = precision
+        self.publicationContext = publicationContext
+    }
 }
 
 struct BackgroundShareSessionNative {
@@ -23,6 +41,26 @@ struct BackgroundShareSessionNative {
     let grants: [BackgroundShareGrantNative]
     let minMoveMeters: Double
     let minIntervalMs: Double
+    let precision: String
+    let publicationContext: String
+
+    init(
+        vaultOwnerToken: String,
+        backendBaseUrl: String,
+        grants: [BackgroundShareGrantNative],
+        minMoveMeters: Double,
+        minIntervalMs: Double,
+        precision: String = "precise",
+        publicationContext: String = "foreground_map_visible"
+    ) {
+        self.vaultOwnerToken = vaultOwnerToken
+        self.backendBaseUrl = backendBaseUrl
+        self.grants = grants
+        self.minMoveMeters = minMoveMeters
+        self.minIntervalMs = minIntervalMs
+        self.precision = precision
+        self.publicationContext = publicationContext
+    }
 }
 
 /// Owns background publishing: on each CLLocation fix it throttles, encrypts an
@@ -48,8 +86,11 @@ final class BackgroundLocationPublisher {
     private let iso = ISO8601DateFormatter()
 
     private struct QueuedPost { let grantId: String; let envelope: [String: Any] }
-    private var pending: [QueuedPost] = []
-    private let maxPending = 50
+    // Latest-envelope-per-grant queue: overwrites stale ciphertext for the same
+    // grant in place so >50-member Circles never drop active grants' newest fix.
+    private var pendingOrder: [String] = []
+    private var pendingByGrant: [String: QueuedPost] = [:]
+    private let maxPendingGrants = 128
     private let maxInFlight = 4
     private var reauthRequired = false
     var needsReauth: Bool {
@@ -65,7 +106,8 @@ final class BackgroundLocationPublisher {
         self.lastPublishedAt = nil
         self.lastPoint = nil
         self.reauthRequired = false
-        self.pending.removeAll()
+        self.pendingOrder.removeAll()
+        self.pendingByGrant.removeAll()
     }
 
     func stop(notify: Bool = true) {
@@ -74,7 +116,8 @@ final class BackgroundLocationPublisher {
         for entry in tasks.values { entry.task.cancel() }
         tasks.removeAll()
         self.session = nil
-        self.pending.removeAll()
+        self.pendingOrder.removeAll()
+        self.pendingByGrant.removeAll()
         if notify { onStop() }
     }
 
@@ -86,6 +129,72 @@ final class BackgroundLocationPublisher {
     private func grantIsActive(_ id: String, in session: BackgroundShareSessionNative) -> Bool {
         guard !refusedGrants.contains(id), let grant = session.grants.first(where: { $0.grantId == id }) else { return false }
         return grant.expiresAtMs.map { $0.isFinite && $0 > Date().timeIntervalSince1970 * 1000 } ?? true
+    }
+
+    private static func normalizePrecision(_ raw: String?) -> String {
+        switch raw {
+        case "approximate":
+            return "approximate"
+        case "city":
+            return "city"
+        default:
+            return "precise"
+        }
+    }
+
+    private static func normalizePublicationContext(_ raw: String?) -> String {
+        switch raw {
+        case "private_background":
+            return "private_background"
+        case "private_foreground":
+            return "private_foreground"
+        case "foreground_map_visible":
+            return "foreground_map_visible"
+        default:
+            return "foreground_map_visible"
+        }
+    }
+
+    /// Matches JS `snapToGrid` (`lib/location/coarsen.ts`) bit-for-bit:
+    /// deterministic grid snap (no jitter) using round-half-up (`floor(x + 0.5)`).
+    static func snapToGrid(_ value: Double, gridDegrees: Double) -> Double {
+        guard value.isFinite, gridDegrees > 0 else { return value }
+        let snapped = floor(value / gridDegrees + 0.5) * gridDegrees
+        return floor(snapped * 1_000_000.0 + 0.5) / 1_000_000.0
+    }
+
+    private static func buildPointJSON(
+        location: CLLocation,
+        capturedAt: String,
+        precision: String
+    ) -> Data? {
+        var latitude = location.coordinate.latitude
+        var longitude = location.coordinate.longitude
+        let rawAccuracy: Double? = location.horizontalAccuracy >= 0 ? location.horizontalAccuracy : nil
+        var accuracy: Any
+        if let rawAccuracy {
+            accuracy = rawAccuracy
+        } else {
+            accuracy = NSNull()
+        }
+
+        if precision == "approximate" || precision == "city" {
+            let grid = precision == "city" ? 0.1 : 0.01
+            let minAccuracy = precision == "city" ? 10_000.0 : 1_000.0
+            latitude = snapToGrid(latitude, gridDegrees: grid)
+            longitude = snapToGrid(longitude, gridDegrees: grid)
+            accuracy = max(rawAccuracy ?? 0.0, minAccuracy)
+        }
+
+        let pointDict: [String: Any] = [
+            "latitude": latitude,
+            "longitude": longitude,
+            "accuracyM": accuracy,
+            "capturedAt": capturedAt,
+            "sourcePlatform": "ios",
+            "precision": precision
+        ]
+        return try? JSONSerialization.data(withJSONObject: pointDict)
     }
 
     func handle(location: CLLocation) {
@@ -100,7 +209,9 @@ final class BackgroundLocationPublisher {
         if let last = lastPoint {
             let moved = location.distance(from: last)
             let sinceMs = now.timeIntervalSince(lastPublishedAt ?? .distantPast) * 1000
-            if moved < session.minMoveMeters && sinceMs < session.minIntervalMs {
+            // Publish only when BOTH moved >= minMoveMeters AND elapsed >= minIntervalMs,
+            // matching LocationPublisherBridge.tsx and preventing stationary/1Hz storms.
+            if moved < session.minMoveMeters || sinceMs < session.minIntervalMs {
                 return
             }
         }
@@ -108,22 +219,34 @@ final class BackgroundLocationPublisher {
         lastPublishedAt = now
 
         let capturedAt = iso.string(from: location.timestamp)
-        let pointDict: [String: Any] = [
-            "latitude": location.coordinate.latitude,
-            "longitude": location.coordinate.longitude,
-            "accuracyM": location.horizontalAccuracy >= 0 ? location.horizontalAccuracy : NSNull(),
-            "capturedAt": capturedAt,
-            "sourcePlatform": "ios"
-        ]
-        guard let pointJSON = try? JSONSerialization.data(withJSONObject: pointDict) else { return }
+        var pointJsonByPrecision: [String: Data] = [:]
 
         for grant in session.grants where grantIsActive(grant.grantId, in: session) {
+            let effectivePrecision = Self.normalizePrecision(grant.precision ?? session.precision)
+            let effectiveContext = Self.normalizePublicationContext(
+                grant.publicationContext ?? session.publicationContext
+            )
+            let pointJSON: Data
+            if let cached = pointJsonByPrecision[effectivePrecision] {
+                pointJSON = cached
+            } else if let built = Self.buildPointJSON(
+                location: location,
+                capturedAt: capturedAt,
+                precision: effectivePrecision
+            ) {
+                pointJsonByPrecision[effectivePrecision] = built
+                pointJSON = built
+            } else {
+                continue
+            }
             guard let envelope = try? LocationEnvelopeCrypto.encrypt(
                 pointJSON: pointJSON,
                 recipientPublicKeyJwk: grant.recipientPublicKeyJwk,
                 recipientKeyId: grant.recipientKeyId,
                 capturedAt: capturedAt,
-                sourcePlatform: "ios"
+                sourcePlatform: "ios",
+                precision: effectivePrecision,
+                publicationContext: effectiveContext
             ) else { continue }
             post(envelope: envelope, grantId: grant.grantId, session: session)
         }
@@ -170,7 +293,8 @@ final class BackgroundLocationPublisher {
             }
             if status == 403 || status == 404 || status == 410 {
                 self.refusedGrants.insert(grantId)
-                self.pending.removeAll { $0.grantId == grantId }
+                self.pendingByGrant.removeValue(forKey: grantId)
+                self.pendingOrder.removeAll { $0 == grantId }
                 let refusedTasks = self.tasks.filter { $0.value.grantId == grantId }
                 for (id, entry) in refusedTasks {
                     entry.task.cancel()
@@ -188,18 +312,27 @@ final class BackgroundLocationPublisher {
     }
 
     private func enqueue(_ item: QueuedPost) {
-        pending.append(item)
-        if pending.count > maxPending {
-            let dropped = pending.count - maxPending
-            pending.removeFirst(dropped)
-            NSLog("[BackgroundLocationPublisher] dropped %d queued fixes (cap %d)", dropped, maxPending)
+        if pendingByGrant[item.grantId] == nil {
+            pendingOrder.append(item.grantId)
+        }
+        pendingByGrant[item.grantId] = item
+        while pendingOrder.count > maxPendingGrants {
+            let evicted = pendingOrder.removeFirst()
+            pendingByGrant.removeValue(forKey: evicted)
+            NSLog("[BackgroundLocationPublisher] evicted queued grant %@ (cap %d)", evicted, maxPendingGrants)
         }
     }
 
     private func drainPending(session: BackgroundShareSessionNative) {
-        guard !pending.isEmpty else { return }
-        let items = pending
-        pending.removeAll()
-        for item in items { post(envelope: item.envelope, grantId: item.grantId, session: session) }
+        guard !pendingOrder.isEmpty else { return }
+        let orderedGrantIds = pendingOrder
+        let itemsByGrant = pendingByGrant
+        pendingOrder.removeAll()
+        pendingByGrant.removeAll()
+        for grantId in orderedGrantIds {
+            if let item = itemsByGrant[grantId] {
+                post(envelope: item.envelope, grantId: item.grantId, session: session)
+            }
+        }
     }
 }

@@ -213,6 +213,8 @@ class HushhLocationPlugin : Plugin() {
                 require(token.isNotBlank())
                 val raw = requireNotNull(call.getArray("grants"))
                 require(raw.length() in 1..100)
+                val sessionPrecision = BackgroundLocationPublisher.normalizePrecision(call.getString("precision"))
+                val sessionContext = BackgroundLocationPublisher.normalizePublicationContext(call.getString("publicationContext"))
                 val grants = (0 until raw.length()).map { index ->
                     val grant = raw.getJSONObject(index)
                     val expiry = if (grant.has("expiresAtMs")) {
@@ -225,13 +227,35 @@ class HushhLocationPlugin : Plugin() {
                     val id = grant.getString("grantId")
                     val keyId = grant.getString("recipientKeyId")
                     require(id.isNotBlank() && keyId.isNotBlank())
-                    BackgroundGrant(id, keyId, LocationEnvelopeCrypto.publicKey(grant.getJSONObject("recipientPublicKeyJwk")), expiry)
+                    val grantPrecision = if (grant.has("precision") && !grant.isNull("precision")) {
+                        BackgroundLocationPublisher.normalizePrecision(grant.getString("precision"))
+                    } else null
+                    val grantContext = if (grant.has("publicationContext") && !grant.isNull("publicationContext")) {
+                        BackgroundLocationPublisher.normalizePublicationContext(grant.getString("publicationContext"))
+                    } else null
+                    BackgroundGrant(
+                        id,
+                        keyId,
+                        LocationEnvelopeCrypto.publicKey(grant.getJSONObject("recipientPublicKeyJwk")),
+                        expiry,
+                        grantPrecision,
+                        grantContext
+                    )
                 }
                 require(grants.map { it.id }.distinct().size == grants.size)
                 val move = call.getDouble("minMoveMeters", 10.0) ?: 10.0
                 val interval = call.getDouble("minIntervalMs", 15000.0) ?: 15000.0
                 require(move.isFinite() && interval.isFinite())
-                BackgroundSession(token, base, grants, move.coerceAtLeast(0.0), interval.coerceIn(1000.0, 3600000.0).toLong(), ownerUid)
+                BackgroundSession(
+                    token,
+                    base,
+                    grants,
+                    move.coerceAtLeast(0.0),
+                    interval.coerceIn(1000.0, 3600000.0).toLong(),
+                    ownerUid,
+                    sessionPrecision,
+                    sessionContext
+                )
             } catch (_: Exception) { unavailable("invalid_background_session"); return@runOnUiThread }
             BackgroundLocationService.pending = session
             BackgroundLocationService.acknowledge = { started ->

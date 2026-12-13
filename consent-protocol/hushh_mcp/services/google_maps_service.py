@@ -1234,12 +1234,22 @@ class GoogleMapsService:
         display = str(display_name.get("text") or "").strip()[:160]
         address = str(data.get("formattedAddress") or "").strip()[:300]
         label = ", ".join(part for part in (display, address) if part) or display or address
+        types = _place_types(data)
+        raw_primary_type = str(data.get("primaryType") or "").strip()[:80] or None
+        if raw_primary_type is None:
+            from hushh_mcp.operons.location.place_rating_policy import SENSITIVE_PLACE_TYPES
+
+            raw_primary_type = next(
+                (t for t in types if t.lower() in SENSITIVE_PLACE_TYPES),
+                None,
+            )
         return {
             "placeId": str(data.get("id") or place_id),
             "label": label,
             "latitude": latitude,
             "longitude": longitude,
-            "categories": _place_categories(_place_types(data)),
+            "primaryType": raw_primary_type,
+            "categories": _place_categories(types),
         }
 
     async def reverse_geocode(self, *, lat: float, lng: float) -> dict[str, Any]:

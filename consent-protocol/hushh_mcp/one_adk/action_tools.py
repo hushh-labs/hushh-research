@@ -4901,10 +4901,14 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
     else:
         circle_service = OneLocationCircleService()
         try:
-            resolved = _resolve_named_circle(circle_service, user_id, circle)
-            detail = circle_service.get_circle(
-                user_id=user_id, circle_id=str(resolved.get("id") or "")
-            )
+
+            def _load_circle_detail() -> dict[str, Any]:
+                resolved = _resolve_named_circle(circle_service, user_id, circle)
+                return circle_service.get_circle(
+                    user_id=user_id, circle_id=str(resolved.get("id") or "")
+                )
+
+            detail = await asyncio.to_thread(_load_circle_detail)
         except OneLocationCircleError as exc:
             return {"status": "not_found", "message": str(exc)}
         except Exception:  # noqa: BLE001 - the model must be told something failed, not why internally

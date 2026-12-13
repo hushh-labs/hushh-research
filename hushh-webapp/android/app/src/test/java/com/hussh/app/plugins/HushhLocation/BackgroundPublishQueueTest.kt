@@ -28,10 +28,15 @@ class BackgroundPublishQueueTest {
         assertNotEquals(oldGeneration, queue.generation)
         assertNull(queue.next())
     }
-    @Test fun offlineQueueRetainsOnlyNewestFiftyCiphertexts() {
+    @Test fun offlineQueueCoalescesLatestCiphertextPerGrantAndPreservesLargeCircles() {
         val queue = BackgroundPublishQueue { 1 }
         repeat(100) { queue.offer(BackgroundPublishQueue.Item("grant", null, "$it")) }
-        assertEquals(50, queue.size)
-        assertEquals("50", queue.next()?.body)
+        assertEquals(1, queue.size)
+        assertEquals("99", queue.next()?.body)
+        assertNull(queue.next())
+
+        repeat(100) { queue.offer(BackgroundPublishQueue.Item("grant-$it", null, "payload-$it")) }
+        assertEquals(100, queue.size)
+        assertEquals("payload-0", queue.next()?.body)
     }
 }
