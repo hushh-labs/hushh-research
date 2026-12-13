@@ -502,6 +502,12 @@ def finish_card(card: dict[str, Any], *, today: date | None = None) -> dict[str,
                     today=today,
                 )
                 combined = f"{detail} {rest}"
+                if len(combined) > SUMMARY_MAX and kind == "reply":
+                    # Drop the repeated attribution before dropping the event.
+                    who = card.get("_requester") or ("The sender" if "@" in person else person)
+                    prefix = f"{without_honorific(who)} asks you to "
+                    if rest.startswith(prefix):
+                        combined = f"{detail} Also {_lower_first(rest[len(prefix) :])}"
                 if detail and not has_amount(detail) and len(combined) <= SUMMARY_MAX:
                     summary = combined
             if title:
