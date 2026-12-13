@@ -27,8 +27,7 @@ import {
 } from "@/components/icons";
 import { Icon } from "@/lib/morphy-ux/ui";
 
-import { formatCurrencyShort } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoneyShort as formatCurrencyShort } from "@/lib/kai/market-value-format";
 export interface YtdData {
   net_deposits_ytd?: number;
   withdrawals_ytd?: number;
@@ -85,7 +84,6 @@ function MetricItem({ label, value, icon, showSign = false, invertColors = false
 }
 
 export function YtdSummaryCard({ data, className }: YtdSummaryCardProps) {
-  useMarketCurrency();
   // Check if we have any YTD data to display
   const hasData = useMemo(() => {
     return (

@@ -5,7 +5,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { XIcon } from "@/components/icons";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 import { cn } from "@/lib/utils";
 import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
@@ -13,9 +13,8 @@ import { StockHistoryPanel, type StockHistoryLoader } from "@/components/kai/cha
 import { HoldingEntryList } from "./holding-entry-list";
 import { HoldingGainLoss } from "./holding-gain-loss";
 
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 function money(value: number | null, currency?: string): string {
-  return value === null || !Number.isFinite(value) ? "—" : formatCurrency(value, currency);
+  return value === null || !Number.isFinite(value) ? "—" : formatSavedPortfolioMoney(value, currency);
 }
 
 function formatShares(value: number): string {
@@ -65,7 +64,6 @@ export function HoldingDetailsDrawer({
   onAddEntry,
   onManageEntries,
 }: HoldingDetailsDrawerProps) {
-  useMarketCurrency();
   const hasHistory = Boolean(holding && !holding.isCash && holding.identifierType !== "cusip"
     && /^[A-Z][A-Z0-9.-]{0,15}$/.test(holding.symbol));
 

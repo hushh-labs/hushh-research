@@ -264,6 +264,17 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
             parts.append(
                 ' To switch the active portfolio, call show_portfolio_card with section "switch".'
             )
+    if connector_feature_enabled(
+        "one_finance_cross_agent_flywheel", str(state_getter(STATE_USER_ID) or "")
+    ):
+        parts.append(
+            " CROSS-AGENT MONEY FLYWHEEL: When the person asks about weekly cash obligations, "
+            "upcoming bills vs cash cushion, or preparing for advisor or earnings meetings, "
+            "synthesize only the sources already admitted and consented on this turn (saved "
+            "holdings/Plaid cash flow, Gmail receipts/bills when Mail reads are active, Drive "
+            "brokerage statements when Drive reads are active, and Calendar meetings when "
+            "Calendar is active). Never claim data from any unconnected or unconsented source."
+        )
     return "".join(parts)
 
 

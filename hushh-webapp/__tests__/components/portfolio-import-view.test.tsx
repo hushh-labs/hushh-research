@@ -68,11 +68,11 @@ describe("PortfolioImportView", () => {
     const { rerender } = render(<PortfolioImportView {...props} isUploading />);
 
     expect(screen.getByRole("button", { name: /importing statement/i })).toBeDisabled();
-    expect(screen.getByLabelText("Choose a PDF or CSV brokerage statement")).toBeDisabled();
+    expect(screen.getByLabelText("Choose a PDF, CSV, or XLSX brokerage statement")).toBeDisabled();
 
     rerender(<PortfolioImportView {...props} />);
     expect(screen.getByRole("button", { name: /upload a statement/i })).toBeEnabled();
-    expect(screen.getByLabelText("Choose a PDF or CSV brokerage statement")).toBeEnabled();
+    expect(screen.getByLabelText("Choose a PDF, CSV, or XLSX brokerage statement")).toBeEnabled();
   });
 
   it("leaves setup routes with one route-owned deferral action", () => {
@@ -114,10 +114,21 @@ describe("PortfolioImportView", () => {
     rerender(<PortfolioImportView presentation="onboarding" onFileSelect={file}
       onSkip={skip} plaidConfigured={false} />);
     expect(screen.getByRole("button", { name: /Upload a statement/ })).toBeEnabled();
-    fireEvent.change(screen.getByLabelText("Choose a PDF or CSV brokerage statement"), {
+    fireEvent.change(screen.getByLabelText("Choose a PDF, CSV, or XLSX brokerage statement"), {
       target: { files: [new File(["bad"], "not-a-statement.txt", { type: "text/plain" })] },
     });
     expect(file).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert").textContent).toContain("Choose a PDF or CSV");
+    expect(screen.getByRole("alert").textContent).toContain("Choose a PDF, CSV, or XLSX");
+
+    fireEvent.change(screen.getByLabelText("Choose a PDF, CSV, or XLSX brokerage statement"), {
+      target: {
+        files: [
+          new File(["xlsx-bytes"], "brokerage.xlsx", {
+            type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          }),
+        ],
+      },
+    });
+    expect(file).toHaveBeenCalledOnce();
   });
 });

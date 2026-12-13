@@ -22,6 +22,7 @@ FEATURES = {
     "gmail_chat_reads": "GMAIL_CHAT_READS",
     "google_drive_chat_reads": "GOOGLE_DRIVE_CHAT_READS",
     "curated_mcp_connectors": "CURATED_MCP_CONNECTORS",
+    "one_finance_cross_agent_flywheel": "ONE_FINANCE_CROSS_AGENT_FLYWHEEL",
 }
 
 # These are ordinary owner-initiated capabilities, not UAT rollout effects.

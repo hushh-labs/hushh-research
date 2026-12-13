@@ -302,7 +302,7 @@ def test_one_root_carries_direct_market_tools_and_typed_chat_finance_avoids_voic
     assert "ignore the 40-word spoken limit above" in typed_instr
 
     one_typed_instr = agent_tree._one_runtime_instruction(typed_ctx)
-    assert "LIVE MARKET & STOCK RESEARCH" in one_typed_instr
+    assert "FINANCE AND MARKETS" in one_typed_instr
     assert "get_cached_stock_verdict" in one_typed_instr
 
     voice_ctx = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "voice"})
@@ -320,3 +320,104 @@ def test_production_sentinel_allows_keyless_public_market_and_news_hosts_without
     assert prod_rules.get("query1.finance.yahoo.com") == "allow"
     assert prod_rules.get("query2.finance.yahoo.com") == "allow"
     assert prod_rules.get("news.google.com") == "allow"
+
+
+def test_private_pod_keyless_quote_prioritizes_yahoo_fast_and_rescues_yfinance_timeout(monkeypatch):
+    import hushh_mcp.runtime_settings as runtime_settings
+
+    monkeypatch.setattr(runtime_settings, "pod_mode", lambda: True)
+    pod_fast_plan = fetchers._quote_provider_plan("NVDA", False, False, False)
+    assert [name for name, _fn in pod_fast_plan] == ["yahoo_quote_fast"]
+
+    pod_full_plan = fetchers._quote_provider_plan("NVDA", False, False, True)
+    assert [name for name, _fn in pod_full_plan] == ["yahoo_quote_fast", "yfinance"]
+
+    # Even outside pod mode, a yfinance timeout must NOT skip yahoo_quote_fast rescue.
+    monkeypatch.setattr(runtime_settings, "pod_mode", lambda: False)
+    hub_plan = fetchers._quote_provider_plan("NVDA", False, False, False)
+    assert [name for name, _fn in hub_plan] == ["yfinance", "yahoo_quote_fast"]
+    errors: list[str] = []
+    skip_yahoo = fetchers._quote_attempt_failed(
+        RuntimeError("yfinance_timeout"),
+        "yfinance",
+        "yfinance:global",
+        False,
+        "NVDA",
+        0.0,
+        errors,
+    )
+    assert skip_yahoo is False
+
+
+def test_xlsx_converter_and_csv_parser_reconciliation_multi_brokerage():
+    import io
+
+    from openpyxl import Workbook
+
+    from hushh_mcp.agents.portfolio_import.parsers.csv_parser import CSVParser
+    from hushh_mcp.agents.portfolio_import.parsers.xlsx_converter import (
+        InvalidXlsxStatementError,
+        convert_xlsx_to_csv_bytes,
+    )
+
+    wb = Workbook()
+    ws_summary = wb.active
+    ws_summary.title = "Summary"
+    ws_summary.append(["Account Summary", "Value"])
+    ws_summary.append(["Total", "$15,000.00"])
+
+    ws_holdings = wb.create_sheet("Holdings")
+    ws_holdings.append(["Zerodha / Multi-Brokerage Statement Export"])
+    ws_holdings.append(["Instrument", "Qty.", "Avg. cost", "LTP", "Cur. val", "P&L"])
+    ws_holdings.append(["NVDA", 10, "$120.00", "$140.00", "$1,400.00", "$200.00"])
+    ws_holdings.append(["AAPL", 5, "", "$200.00", "$1,000.00", ""])
+    ws_holdings.append(["CASH", 1, "$1.00", "$1.00", "$500.00", "$0.00"])
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    xlsx_bytes = buf.getvalue()
+
+    csv_bytes = convert_xlsx_to_csv_bytes(xlsx_bytes)
+    parsed = CSVParser().parse(csv_bytes)
+    by_sym = {h.symbol: h for h in parsed.holdings}
+    assert set(by_sym.keys()) >= {"NVDA", "AAPL", "CASH"}
+    assert by_sym["NVDA"].cost_basis == pytest.approx(1200.0)
+    assert by_sym["NVDA"].unrealized_gain_loss == pytest.approx(200.0)
+    # Missing cost basis must not fabricate cost_basis == market_value
+    assert by_sym["AAPL"].cost_basis == 0.0
+    assert by_sym["AAPL"].unrealized_gain_loss == 0.0
+    # Cash row must be preserved as cash equivalent
+    assert by_sym["CASH"].asset_type == "cash"
+    assert by_sym["CASH"].market_value == pytest.approx(500.0)
+    assert parsed.ending_value == pytest.approx(2900.0)
+
+    with pytest.raises(InvalidXlsxStatementError):
+        convert_xlsx_to_csv_bytes(b"not-a-valid-xlsx-zip")
+
+
+def test_cross_agent_flywheel_feature_flag_and_prompt_kernel_gating(monkeypatch):
+    from hushh_mcp.one_adk.prompt_kernel import _build_finance_cue
+    from hushh_mcp.services.connector_feature_admission import FEATURES
+
+    assert "one_finance_cross_agent_flywheel" in FEATURES
+
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.delenv("ONE_FINANCE_CROSS_AGENT_FLYWHEEL", raising=False)
+    monkeypatch.setenv("CONNECTOR_INTERNAL_OWNER_COHORT", "owner-flywheel-1")
+    state = {STATE_EXECUTION_SURFACE: "typed_chat", "hussh:user_id": "owner-flywheel-1"}
+    cue_off = _build_finance_cue(state.get, typed_finance_chat=True)
+    assert "CROSS-AGENT MONEY FLYWHEEL" not in cue_off
+
+    monkeypatch.setenv("ONE_FINANCE_CROSS_AGENT_FLYWHEEL", "true")
+    cue_on = _build_finance_cue(state.get, typed_finance_chat=True)
+    assert "CROSS-AGENT MONEY FLYWHEEL" in cue_on
+
+    # Fail-closed for users outside the cohort and in production
+    other_state = {STATE_EXECUTION_SURFACE: "typed_chat", "hussh:user_id": "owner-outside-cohort"}
+    assert "CROSS-AGENT MONEY FLYWHEEL" not in _build_finance_cue(
+        other_state.get, typed_finance_chat=True
+    )
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    assert "CROSS-AGENT MONEY FLYWHEEL" not in _build_finance_cue(
+        state.get, typed_finance_chat=True
+    )

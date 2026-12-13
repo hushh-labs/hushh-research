@@ -53,10 +53,131 @@ export function formatCurrency(value: number | null | undefined, currency = "USD
 }
 
 /** Keep saved portfolio observations in their recorded currency. */
-export function formatSavedPortfolioMoney(value: number, currency: string, compact = false): string {
-  return formatMoney(value, { region: "US", rate: null }, {
-    source: currency, notation: compact ? "compact" : "standard",
-  });
+export function formatSavedPortfolioMoney(
+  value: number | null | undefined,
+  currency: string | null | undefined = "USD",
+  compact = false,
+): string {
+  const normalized = normalizeCurrency(currency);
+  return formatMoney(
+    value,
+    { region: normalized === "INR" ? "IN" : "US", rate: null },
+    {
+      source: normalized,
+      notation: compact ? "compact" : "standard",
+    },
+  );
+}
+
+/** Whole-unit saved portfolio money in its recorded currency (never FX-converted by Market tab). */
+export function formatSavedPortfolioMoneyWhole(
+  value: number | null | undefined,
+  currency: string | null | undefined = "USD",
+): string {
+  const normalized = normalizeCurrency(currency);
+  return formatMoney(
+    value,
+    { region: normalized === "INR" ? "IN" : "US", rate: null },
+    {
+      source: normalized,
+      maximumFractionDigits: 0,
+    },
+  );
+}
+
+/** Adaptive saved portfolio money (compact >= 1M, whole below) in its recorded currency. */
+export function formatSavedPortfolioMoneyAdaptive(
+  value: number,
+  currency: string | null | undefined = "USD",
+): string {
+  const normalized = normalizeCurrency(currency);
+  const compact = Math.abs(value) >= 1_000_000;
+  return formatMoney(
+    value,
+    { region: normalized === "INR" ? "IN" : "US", rate: null },
+    {
+      source: normalized,
+      notation: compact ? "compact" : "standard",
+      maximumFractionDigits: compact ? 1 : 0,
+    },
+  );
+}
+
+/** Abbreviated saved portfolio money in its recorded currency ($410K / ₹3.8Cr). */
+export function formatSavedPortfolioMoneyShort(
+  value: number,
+  currency: string | null | undefined = "USD",
+  options: MoneyShortOptions = {},
+): string {
+  const normalized = normalizeCurrency(currency);
+  return formatMoneyShort(
+    value,
+    { region: normalized === "INR" ? "IN" : "US", rate: null },
+    normalized,
+    options,
+  );
+}
+
+/** Resolve the recorded statement currency from a dashboard view model's positions. */
+export function resolveModelCurrency(
+  model?: {
+    canonicalModel?: {
+      positions?: ReadonlyArray<{ currency?: string | null }> | null;
+    } | null;
+  } | null,
+): string {
+  const currencies = new Set<string>();
+  for (const pos of model?.canonicalModel?.positions ?? []) {
+    const raw = pos.currency?.trim();
+    if (raw && /^[a-z]{3}$/i.test(raw)) {
+      currencies.add(raw.toUpperCase());
+    }
+  }
+  if (currencies.size === 1) {
+    return currencies.values().next().value ?? "USD";
+  }
+  return "USD";
+}
+
+/**
+ * Resolve the recorded statement/account currency for a saved portfolio so US holdings
+ * stay in USD and Indian holdings stay in INR regardless of the Market explorer region.
+ */
+export function resolvePortfolioCurrency(
+  portfolio?: {
+    account_info?: { currency?: string | null } | null;
+    holdings?: ReadonlyArray<{ currency?: string | null; iso_currency_code?: string | null }> | null;
+  } | null,
+): string {
+  const accountCurr = portfolio?.account_info?.currency?.trim();
+  if (accountCurr && /^[a-z]{3}$/i.test(accountCurr)) {
+    return accountCurr.toUpperCase();
+  }
+  const holdingCurrencies = new Set<string>();
+  for (const h of portfolio?.holdings ?? []) {
+    const raw = (h.currency || h.iso_currency_code || "").trim();
+    if (/^[a-z]{3}$/i.test(raw)) {
+      holdingCurrencies.add(raw.toUpperCase());
+    }
+  }
+  if (holdingCurrencies.size === 1) {
+    return holdingCurrencies.values().next().value ?? "USD";
+  }
+  return "USD";
+}
+
+/** Infer a security's native listing currency from explicit currency or exchange suffix. */
+export function inferListingCurrency(
+  symbol: string | null | undefined,
+  explicitCurrency?: string | null,
+): string {
+  const raw = explicitCurrency?.trim();
+  if (raw && /^[a-z]{3}$/i.test(raw)) return raw.toUpperCase();
+  const sym = (symbol || "").trim().toUpperCase();
+  if (sym.endsWith(".NS") || sym.endsWith(".BO") || sym.startsWith("^NSE") || sym.startsWith("^BSESN")) {
+    return "INR";
+  }
+  return "USD";
 }
 
 /** Format a security's quote or analyst target in its own listing currency (never FX-converted). */
@@ -127,7 +248,7 @@ export function formatMoneyShort(
 ): string {
   if (!Number.isFinite(value)) return "Price unavailable";
   const { amount, currency } = resolveDisplayMoney(value, source, mode);
-  const symbol = currency === "INR" ? "₹" : "$";
+  const symbol = currency === "INR" ? "₹" : currency === "EUR" ? "€" : currency === "GBP" ? "£" : "$";
   const units: [number, ShortSuffix][] =
     currency === "INR" ? [[1e7, "Cr"], [1e5, "L"], [1e3, "K"]] : [[1e6, "M"], [1e3, "K"]];
   for (const [size, suffix] of units) {

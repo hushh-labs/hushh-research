@@ -7,8 +7,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { PortfolioValueCard } from "@/components/kai/cards/portfolio-value-card";
 import { allocationColor } from "@/lib/kai/allocation-colors";
 import { cn } from "@/lib/utils";
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney, resolvePortfolioCurrency } from "@/lib/kai/market-value-format";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import type { KaiPortfolioSection } from "@/lib/navigation/routes";
 import styles from "@/components/kai/shared/finance-workspace.module.css";
@@ -39,9 +38,9 @@ export function PortfolioOverview({ model, portfolio, source, importLabel, perio
   onImport?: () => void;
   onOpenSection: (section: KaiPortfolioSection) => void;
 }) {
-  useMarketCurrency();
   const desktop = useMediaQuery("(min-width: 900px)");
   const { invested, cash, change, changePct } = overviewFacts(model, portfolio);
+  const portfolioCurrency = resolvePortfolioCurrency(portfolio);
   return (
     <div className={styles.portfolioHome} data-testid="portfolio-overview">
       <section className={styles.portfolioLead} aria-label="Portfolio summary">
@@ -55,6 +54,7 @@ export function PortfolioOverview({ model, portfolio, source, importLabel, perio
           changePct={changePct}
           period={period}
           action={action}
+          currency={portfolioCurrency}
           onOpenPerformance={() => onOpenSection("performance")}
         />
         <div className={styles.portfolioLeadRight}>
@@ -74,7 +74,7 @@ export function PortfolioOverview({ model, portfolio, source, importLabel, perio
           className={styles.portfolioExploreMix}
           icon={PieChart}
           iconTone="blue"
-          description={<PortfolioMixPreview model={model} />}
+          description={<PortfolioMixPreview model={model} currency={portfolioCurrency} />}
           describeContent
           onClick={() => onOpenSection("allocation")}
           ariaLabel="View allocation"
@@ -87,7 +87,7 @@ export function PortfolioOverview({ model, portfolio, source, importLabel, perio
           className={styles.portfolioExploreHoldings}
           icon={Briefcase}
           iconTone="green"
-          description={<PortfolioHoldingsPreview model={model} />}
+          description={<PortfolioHoldingsPreview model={model} currency={portfolioCurrency} />}
           describeContent
           onClick={() => onOpenSection("holdings")}
           ariaLabel="View holdings"
@@ -111,7 +111,7 @@ export function PortfolioOverview({ model, portfolio, source, importLabel, perio
   );
 }
 
-function PortfolioMixPreview({ model }: { model: DashboardViewModel }) {
+function PortfolioMixPreview({ model, currency }: { model: DashboardViewModel; currency: string }) {
   const allocations = model.allocation
     .filter(({ value }) => Number.isFinite(value) && value > 0)
     .sort((a, b) => b.value - a.value);
@@ -136,7 +136,7 @@ function PortfolioMixPreview({ model }: { model: DashboardViewModel }) {
                   <span className={styles.allocationDot} style={{ backgroundColor: allocationColor(name) }} aria-hidden="true" />
                   {name}
                 </span>
-                <strong>{showWeights ? `${(value / total * 100).toFixed(1)}%` : formatCurrency(value)}</strong>
+                <strong>{showWeights ? `${(value / total * 100).toFixed(1)}%` : formatSavedPortfolioMoney(value, currency)}</strong>
               </span>
             ))}
           </span>
@@ -146,7 +146,7 @@ function PortfolioMixPreview({ model }: { model: DashboardViewModel }) {
   );
 }
 
-function PortfolioHoldingsPreview({ model }: { model: DashboardViewModel }) {
+function PortfolioHoldingsPreview({ model, currency }: { model: DashboardViewModel; currency: string }) {
   const { positions } = portfolioOverviewLayout(model);
   const count = model.canonicalModel.positions.length;
   return (
@@ -155,7 +155,7 @@ function PortfolioHoldingsPreview({ model }: { model: DashboardViewModel }) {
       {positions.slice(0, 2).map(({ id, tickerSymbol, name, marketValue }) => (
         <span key={id} className={cn(styles.portfolioExploreFact, styles.portfolioWideOnly)}>
           <span title={name}>{tickerSymbol || name}</span>
-          <strong>{formatCurrency(marketValue)}</strong>
+          <strong>{formatSavedPortfolioMoney(marketValue, currency)}</strong>
         </span>
       ))}
     </span>

@@ -5,7 +5,10 @@ import { ArrowRight, Pause, Play } from "@/components/icons";
 import { PortfolioDeclineChart } from "@/components/kai/charts/portfolio-decline-chart";
 import styles from "@/components/kai/shared/finance-workspace.module.css";
 import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import {
+  formatSavedPortfolioMoney,
+  resolveModelCurrency,
+} from "@/lib/kai/market-value-format";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import { portfolioDownsideFacts } from "./portfolio-analysis-facts";
 import type { DashboardViewModel } from "./dashboard-data-mapper";
@@ -25,7 +28,8 @@ export function PortfolioReviewCarousel({ takeaway, model, netDeposits, missing,
   missing?: string;
   onOpen: () => void;
 }) {
-  const { format: money } = useMarketCurrency();
+  const portfolioCurrency = resolveModelCurrency(model);
+  const money = (value: number) => formatSavedPortfolioMoney(value, portfolioCurrency);
   const active = useVoiceSurfaceActive();
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const mobile = useMediaQuery("(width < 900px)");

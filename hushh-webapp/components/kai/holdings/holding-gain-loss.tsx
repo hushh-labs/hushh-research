@@ -1,15 +1,13 @@
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 import { cn } from "@/lib/utils";
 import type { HoldingMobileCardViewModel } from "./holding-mobile-card";
 
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
-export function HoldingGainLoss({ holding, className, showPercentage = false, formatAmount = formatCurrency }: {
+export function HoldingGainLoss({ holding, className, showPercentage = false, formatAmount = formatSavedPortfolioMoney }: {
   holding: HoldingMobileCardViewModel;
   className?: string;
   showPercentage?: boolean;
-  formatAmount?: typeof formatCurrency;
+  formatAmount?: (value: number, currency?: string) => string;
 }) {
-  useMarketCurrency();
   const { gainLossValue, gainLossPct, costBasis, currency, isCash, pendingDelete } = holding;
   const gain = gainLossValue ?? gainLossPct;
   const tone = pendingDelete || gain === null || gain === 0 ? "text-muted-foreground"

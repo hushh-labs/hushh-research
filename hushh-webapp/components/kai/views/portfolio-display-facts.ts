@@ -3,7 +3,7 @@ import type { DashboardViewModel } from "./dashboard-data-mapper";
 import type { PortfolioData } from "@/components/kai/types/portfolio";
 import type { PortfolioSource, StatementSnapshotOption } from "@/lib/kai/brokerage/portfolio-sources";
 
-export type PortfolioImportLabel = "PDF" | "CSV" | "Plaid" | "Statement";
+export type PortfolioImportLabel = "PDF" | "CSV" | "XLSX" | "Plaid" | "Statement";
 
 export function portfolioImportLabel(
   source: PortfolioSource,
@@ -12,9 +12,10 @@ export function portfolioImportLabel(
 ): PortfolioImportLabel {
   if (source === "plaid") return "Plaid";
   const fileName = snapshots.find(snapshot => snapshot.id === activeSnapshotId)?.fileName;
-  const extension = fileName?.trim().match(/\.(pdf|csv)$/i)?.[1]?.toLowerCase();
+  const extension = fileName?.trim().match(/\.(pdf|csv|xlsx)$/i)?.[1]?.toLowerCase();
   if (extension === "pdf") return "PDF";
   if (extension === "csv") return "CSV";
+  if (extension === "xlsx") return "XLSX";
   return "Statement";
 }
 

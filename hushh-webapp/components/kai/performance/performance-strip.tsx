@@ -6,10 +6,14 @@ import financeStyles from "@/components/kai/shared/finance-workspace.module.css"
 import type { SinceBought } from "@/lib/kai/portfolio-performance";
 import styles from "./portfolio-performance.module.css";
 
-import { formatCurrency, formatCurrencyWhole } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
-export const money = (value: number) => formatCurrencyWhole(value);
-export const signedMoney = (value: number) => `${value < 0 ? "−" : "+"}${formatCurrencyWhole(Math.abs(value))}`;
+import {
+  formatSavedPortfolioMoney,
+  formatSavedPortfolioMoneyWhole,
+} from "@/lib/kai/market-value-format";
+export const money = (value: number, currency = "USD") =>
+  formatSavedPortfolioMoneyWhole(value, currency);
+export const signedMoney = (value: number, currency = "USD") =>
+  `${value < 0 ? "−" : "+"}${formatSavedPortfolioMoneyWhole(Math.abs(value), currency)}`;
 export const signedPercent = (value: number) => `${value < 0 ? "−" : "+"}${Math.abs(value).toFixed(1)}%`;
 export const tone = (value: number) => (value < 0 ? styles.negative : value > 0 ? styles.positive : undefined);
 
@@ -23,22 +27,22 @@ function Stat({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Value, change since purchase, invested and cash on one line. A stat with no value is left out. */
-export function PerformanceStrip({ value, sinceBought, invested, cash, formatValue }: {
+export function PerformanceStrip({ value, sinceBought, invested, cash, currency = "USD", formatValue }: {
   value: number | null;
   sinceBought: SinceBought | null;
   invested: number | null;
   cash: number | null;
   period: string;
+  currency?: string;
   formatValue?: (value: number) => string;
 }) {
-  useMarketCurrency();
   const stats = [
-    value !== null ? <Stat key="value" label="Portfolio value">{(formatValue ?? formatCurrency)(value)}</Stat> : null,
+    value !== null ? <Stat key="value" label="Portfolio value">{formatValue ? formatValue(value) : formatSavedPortfolioMoney(value, currency)}</Stat> : null,
     sinceBought ? (
       <Stat key="since" label="Since you bought">
         <span className={tone(sinceBought.gain)}>
           {formatValue ? `${sinceBought.gain < 0 ? "−" : "+"}${formatValue(Math.abs(sinceBought.gain))}`
-            : signedMoney(sinceBought.gain)}
+            : signedMoney(sinceBought.gain, currency)}
           {sinceBought.pct !== null ? ` · ${signedPercent(sinceBought.pct)}` : ""}
         </span>
         {sinceBought.eligible > 0 && sinceBought.covered < sinceBought.eligible ? (
@@ -48,8 +52,8 @@ export function PerformanceStrip({ value, sinceBought, invested, cash, formatVal
         ) : null}
       </Stat>
     ) : null,
-    invested !== null ? <Stat key="invested" label="Invested">{(formatValue ?? money)(invested)}</Stat> : null,
-    cash !== null ? <Stat key="cash" label="Cash">{(formatValue ?? money)(cash)}</Stat> : null,
+    invested !== null ? <Stat key="invested" label="Invested">{formatValue ? formatValue(invested) : money(invested, currency)}</Stat> : null,
+    cash !== null ? <Stat key="cash" label="Cash">{formatValue ? formatValue(cash) : money(cash, currency)}</Stat> : null,
   ].filter(Boolean);
   return (
     <SurfaceCard data-testid="performance-strip" className={financeStyles.detail}>

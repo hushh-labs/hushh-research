@@ -960,6 +960,20 @@ export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
     }
     if (Array.isArray(derived.recurring_bills) && derived.recurring_bills.length > 0) {
       lines.push(`- Financial > Derived V1 > Recurring Bills Count: ${derived.recurring_bills.length}`);
+      const topBills = derived.recurring_bills
+        .slice(0, 4)
+        .map((entry) => {
+          const item = toRecord(entry);
+          const merchant = compactText(item.merchant ?? item.name ?? item.label, 36);
+          const rawAmount = typeof item.amount === "number" ? item.amount : typeof item.average_amount === "number" ? item.average_amount : null;
+          const amountLabel = rawAmount !== null && Number.isFinite(rawAmount) ? `$${Math.round(Math.abs(rawAmount)).toLocaleString("en-US")}` : null;
+          if (!merchant) return null;
+          return amountLabel ? `${merchant} (${amountLabel})` : merchant;
+        })
+        .filter((item): item is string => Boolean(item));
+      if (topBills.length > 0) {
+        lines.push(`- Financial > Derived V1 > Recurring Bills: ${topBills.join(", ")}`);
+      }
     }
   }
 

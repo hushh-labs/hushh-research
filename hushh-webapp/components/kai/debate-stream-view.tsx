@@ -42,8 +42,10 @@ import {
   getRoundCollapseStateForRound,
 } from "./debate-stream-state";
 
-import { formatCurrency as formatHeaderPrice } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import {
+  formatNativeCurrency,
+  inferListingCurrency,
+} from "@/lib/kai/market-value-format";
 import { prepareStockDebate } from "@/lib/kai/prepare-stock-debate";
 // ============================================================================
 // Types
@@ -401,7 +403,6 @@ export function DebateStreamView({
   detailsExpanded,
   onDetailsExpandedChange,
 }: DebateStreamViewProps) {
-  useMarketCurrency();
   const setBusyOperation = useKaiSession((s) => s.setBusyOperation);
   const normalizedTicker = useMemo(
     () => String(ticker || "").trim().toUpperCase(),
@@ -1253,7 +1254,7 @@ export function DebateStreamView({
               <span className="text-sm font-medium tabular-nums text-muted-foreground">
                 {headerQuoteLoading && headerPrice === null
                   ? "Loading price..."
-                  : formatHeaderPrice(headerPrice)}
+                  : formatNativeCurrency(headerPrice, inferListingCurrency(normalizedTicker))}
               </span>
               {headerChangePct !== null ? (
                 <span

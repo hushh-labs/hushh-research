@@ -4,8 +4,7 @@ import { useId, useMemo, useState } from "react";
 import { TrendingDown, TrendingUp } from "@/components/icons";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
 import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 import { cn } from "@/lib/utils";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
@@ -99,7 +98,8 @@ function PortfolioScoreGauge({ score }: { score: number }) {
 }
 
 function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
-  useMarketCurrency();
+  const portfolioCurrency = model.canonicalModel.positions.find((p) => p.currency)?.currency || "USD";
+  const money = (amount: number) => formatSavedPortfolioMoney(amount, portfolioCurrency);
   const totalValue = model.hero.totalValue;
   const positions = model.canonicalModel.positions.filter((p) => p.marketValue > 0);
   const nonCashPositions = positions.filter((p) => !p.isCashEquivalent);
@@ -139,7 +139,7 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
         <SurfaceCardContent className="space-y-1 p-3.5">
           <p className="text-[11px] font-medium text-muted-foreground">Portfolio value</p>
           <p className="text-base font-semibold tabular-nums text-foreground">
-            {totalValue > 0 ? formatCurrency(totalValue) : "—"}
+            {totalValue > 0 ? money(totalValue) : "—"}
           </p>
           <p className="text-[11px] text-muted-foreground">
             {nonCashPositions.length} holding{nonCashPositions.length === 1 ? "" : "s"}
@@ -176,7 +176,7 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
             {cashShare !== null ? `${cashShare.toFixed(1)}%` : "—"}
           </p>
           <p className="text-[11px] tabular-nums text-muted-foreground">
-            {cashValue > 0 ? formatCurrency(cashValue) : "Fully invested"}
+            {cashValue > 0 ? money(cashValue) : "Fully invested"}
           </p>
         </SurfaceCardContent>
       </SurfaceCard>
@@ -185,7 +185,6 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
 }
 
 function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
-  useMarketCurrency();
   const totalValue = model.hero.totalValue;
   const topPositions = useMemo(() => {
     if (totalValue <= 0) return [];
