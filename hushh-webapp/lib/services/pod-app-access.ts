@@ -105,6 +105,7 @@ const OWNER_POD_ROUTES = new Set([
   "memory/proposals",
   "memory/rewrite",
   "answers/compose",
+  "information-exchange/prepare",
   "memory/status",
   "memory/provider-consent",
   "status",
@@ -400,6 +401,11 @@ export async function ownerPodRequest(
     headers.set("X-Consent-Token", liveConsentToken);
   }
   const method = (init.method ?? "GET").toUpperCase();
+  if (route === "information-exchange/prepare" &&
+      (path !== route || method !== "POST" || session.role !== "app" ||
+       !session.scopes.includes("pkm.read"))) {
+    throw new Error("POD_EXCHANGE_REQUEST_REFUSED");
+  }
   if (route.startsWith("plaid/vault/")) {
     if (
       method !== "POST" ||
