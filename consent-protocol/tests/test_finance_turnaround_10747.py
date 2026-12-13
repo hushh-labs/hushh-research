@@ -887,3 +887,172 @@ async def test_finance_semantic_prerouter_baking_principle9_and_prefetch_cancell
         assert STATE_FINANCE_LAYER3_PREWARM not in session_state
     finally:
         agui_turn_timing._CURRENT_TURN.reset(token)
+
+
+@pytest.mark.asyncio
+async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_retirement(
+    monkeypatch,
+):
+    """PR-2B: Sentinel cache opt-in, consent-safe compaction negative controls, 5-plugin order, retired stubs."""
+    from types import SimpleNamespace
+
+    from google.adk.agents import LlmAgent
+    from google.adk.events.event import Event
+    from google.adk.events.event_actions import EventActions
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk import agent_tree, chat_adk_app
+    from hushh_mcp.one_adk.consent_safe_summarizer import ConsentSafeEventSummarizer
+    from hushh_mcp.one_adk.finance_accelerator_plugin import (
+        FinanceLatencyBudgetPlugin,
+        FinanceSemanticAcceleratorPlugin,
+    )
+    from hushh_mcp.one_adk.multimodal_attachments import PodMultimodalAttachmentPlugin
+    from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
+
+    # 1. Empty hollow stubs (_build_ria_agent, _build_wallet_agent) are retired.
+    assert not hasattr(agent_tree, "_build_ria_agent")
+    assert not hasattr(agent_tree, "_build_wallet_agent")
+
+    # 2. Sentinel ContextCacheConfig stays OFF by default and activates on SENTINEL_CONTEXT_CACHE_ENABLED=1.
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_URL", "http://127.0.0.1:8082")
+    monkeypatch.setenv("HUSSH_MODEL_GATEWAY_TOKEN", "test-gateway-token")
+    monkeypatch.setenv("HUSHH_ADK_CONTEXT_CACHE_FORCE_TEST", "1")
+    monkeypatch.delenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", raising=False)
+    monkeypatch.delenv("SENTINEL_CONTEXT_CACHE_ENABLED", raising=False)
+
+    dummy_root = SimpleNamespace(model="gemini-2.5-flash")
+    assert chat_adk_app._adk_context_cache_config(dummy_root) is None
+
+    monkeypatch.setenv("SENTINEL_CONTEXT_CACHE_ENABLED", "1")
+    sentinel_cache = chat_adk_app._adk_context_cache_config(dummy_root)
+    assert sentinel_cache is not None
+    assert sentinel_cache.min_tokens == 2048
+    assert sentinel_cache.ttl_seconds == 900
+    assert sentinel_cache.cache_intervals == 10
+
+    dossier_cache = chat_adk_app._adk_context_cache_config(dummy_root, ttl_seconds=300)
+    assert dossier_cache is not None and dossier_cache.ttl_seconds == 300
+
+    # Kill switch still dominates.
+    monkeypatch.setenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", "1")
+    assert chat_adk_app._adk_context_cache_config(dummy_root) is None
+    monkeypatch.delenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", raising=False)
+
+    # 3. build_native_visual_chat_app wires canonical 5-plugin order & ConsentSafeEventSummarizer.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setenv("HUSHH_ADK_EVENTS_COMPACTION_FORCE_TEST", "1")
+    monkeypatch.delenv("HUSHH_ADK_EVENTS_COMPACTION_DISABLED", raising=False)
+    root = LlmAgent(name="one", model="gemini-2.5-flash", instruction="Test root")
+    app = chat_adk_app.build_native_visual_chat_app(root, app_name="one")
+
+    plugin_types = [type(p) for p in app.plugins]
+    assert plugin_types == [
+        SafeSchemaRetryToolPlugin,
+        PodMultimodalAttachmentPlugin,
+        FinanceSemanticAcceleratorPlugin,
+        chat_adk_app._NativeVisualComplementarityPlugin,
+        FinanceLatencyBudgetPlugin,
+    ]
+    assert app.events_compaction_config is not None
+    assert app.events_compaction_config.compaction_interval == 12
+    assert app.events_compaction_config.overlap_size == 2
+    assert app.events_compaction_config.token_threshold == 48000
+    assert app.events_compaction_config.event_retention_size == 8
+    assert isinstance(app.events_compaction_config.summarizer, ConsentSafeEventSummarizer)
+
+    # 4. Revoked tagged_bundles + PAN/CVV/Plaid redaction + A2UI receipt + date/currency preservation.
+    revoked_bundle = "bundle-revoked-01"
+    events = [
+        Event(
+            author="user",
+            invocation_id="inv-revoked",
+            timestamp=100.0,
+            content=genai_types.Content(
+                role="user",
+                parts=[genai_types.Part(text="What did Alice share with me?")],
+            ),
+            actions=EventActions(
+                state_delta={
+                    f"hussh:consent_invocations:{revoked_bundle}": ["inv-revoked"],
+                }
+            ),
+        ),
+        Event(
+            author="one",
+            invocation_id="inv-revoked",
+            timestamp=101.0,
+            content=genai_types.Content(
+                role="model",
+                parts=[genai_types.Part(text="Alice's private restaurant favorite is Nopa.")],
+            ),
+            actions=EventActions(
+                state_delta={
+                    f"hussh:consent_access_ended:{revoked_bundle}": "revoked",
+                }
+            ),
+        ),
+        Event(
+            author="user",
+            invocation_id="inv-finance-safe",
+            timestamp=102.0,
+            content=genai_types.Content(
+                role="user",
+                parts=[
+                    genai_types.Part(
+                        text=(
+                            "My USD portfolio as_of=2026-12-11 card 4111-2222-3333-4444 "
+                            "cvv: 987 token access-production-abc123456789 "
+                            "account_number=987654321012"
+                        )
+                    )
+                ],
+            ),
+        ),
+        Event(
+            author="one",
+            invocation_id="inv-finance-safe",
+            timestamp=103.0,
+            content=genai_types.Content(
+                role="model",
+                parts=[
+                    genai_types.Part(
+                        function_call=genai_types.FunctionCall(
+                            name="send_a2ui_json_to_client",
+                            args={
+                                "surfaceId": "kai-portfolio-1",
+                                "components": [{"id": "root", "component": {"SavedPortfolio": {}}}],
+                                "root": "root",
+                            },
+                        )
+                    ),
+                    genai_types.Part(
+                        text="Your USD portfolio observation_date=2026-12-11 is $410,018.75."
+                    ),
+                ],
+            ),
+        ),
+    ]
+
+    summarizer = ConsentSafeEventSummarizer(max_output_tokens=768)
+    compacted = await summarizer.maybe_summarize_events(events=events)
+    assert compacted is not None
+    assert compacted.actions.compaction is not None
+    summary_text = compacted.actions.compaction.compacted_content.parts[0].text
+    # Revoked consent content MUST NEVER survive compaction.
+    assert "Nopa" not in summary_text
+    assert "Alice" not in summary_text
+    # PAN, CVV, Plaid token, and 12-digit account number MUST NEVER survive compaction.
+    assert "4111" not in summary_text
+    assert "987" not in summary_text
+    assert "access-production-abc123456789" not in summary_text
+    assert "987654321012" not in summary_text
+    # A2UI JSON is compacted to a 1-line receipt, and observation_date + USD currency are preserved.
+    assert "[A2UI receipt:" in summary_text
+    assert "2026-12-11" in summary_text
+    assert "USD" in summary_text
+
+    # Negative control: if ALL events belong to revoked bundles, return None (no compaction written).
+    only_revoked = await summarizer.maybe_summarize_events(events=events[:2])
+    assert only_revoked is None
