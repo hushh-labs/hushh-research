@@ -1,0 +1,110 @@
+import { feedPageTestMocks } from "./fixtures/feed-page-setup";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
+import { beforeEach, expect, it, vi } from "vitest";
+
+import { FeedAttentionView } from "@/components/feed/feed-attention-view";
+import { FeedPage } from "@/components/feed/feed-page";
+const mocks = feedPageTestMocks();
+import { CacheService } from "@/lib/services/cache-service";
+
+beforeEach(() => {
+  CacheService.getInstance().clear();
+  mocks.resourceMissing = false;
+  mocks.historyLoading = false;
+  mocks.historyError = null;
+  mocks.actionablesLoading = false;
+  mocks.actionablesError = null;
+  mocks.progressLoading = false;
+  mocks.progressError = null;
+  mocks.attentionCapabilities.mockResolvedValue({ enabled: false, admitted: false, revision: "off", policy_revision: "test" });
+});
+
+it("never acknowledges a hidden legacy page while attention admission is pending or enabled", async () => {
+  let admit!: (value: { enabled: boolean; admitted: boolean; revision: string; policy_revision: string }) => void;
+  mocks.attentionCapabilities.mockReturnValueOnce(new Promise(resolve => { admit = resolve; }));
+  mocks.attentionPage.mockResolvedValue({ items: [], live: [], next_cursor: null, revision: "1", view: "for_you",
+    overflow_count: 0, needs_you_count: 0, unread_count: 0, covered_operation_keys: [], config: { snooze_days: 30 } });
+  mocks.markRead.mockClear();
+  render(<FeedPage />);
+  expect(mocks.markRead).not.toHaveBeenCalled();
+  await act(async () => { admit({ enabled: true, admitted: false, revision: "1", policy_revision: "test" }); });
+  expect(await screen.findByText("All clear")).toBeInTheDocument();
+  expect(screen.queryByText("row-5")).not.toBeInTheDocument();
+  expect(mocks.markRead).not.toHaveBeenCalled();
+});
+
+
+it.each(["page", "detail", "feedback"])("selects legacy without an error page when preview %s becomes disabled", async operation => {
+  const disabled = vi.fn();
+  const rejection = Object.assign(new Error("disabled"), { code: "FEED_ATTENTION_DISABLED" });
+  mocks.attentionPage.mockResolvedValue({ items: [], live: [], covered_operation_keys: [], view: "for_you", config: { snooze_days: 30 } });
+  mocks.attentionDetail.mockResolvedValue({ id: "a".repeat(64), children: [], agent: "location", why: "Requested", child_count: 0 });
+  mocks.attentionFeedback.mockResolvedValue(undefined);
+  if (operation === "page") mocks.attentionPage.mockRejectedValue(rejection);
+  if (operation === "detail") mocks.attentionDetail.mockRejectedValue(rejection);
+  if (operation === "feedback") mocks.attentionFeedback.mockRejectedValue(rejection);
+  const view = render(<FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"} isCurrent={() => true}
+    actions={[]} onOpen={vi.fn()} onDisabled={disabled} caseId={operation === "page" ? null : "a".repeat(64)} />);
+  await waitFor(() => expect(disabled).toHaveBeenCalledOnce());
+  expect(screen.queryByText("Feed could not refresh")).not.toBeInTheDocument();
+  view.unmount();
+});
+
+it("selects legacy when a manual dismiss loses preview admission", async () => {
+  const disabled = vi.fn();
+  const item = { id: "a".repeat(64), material_version: "b".repeat(64), intent: "review_connections",
+    children: [], agent: "connections", why: "Requested", child_count: 1, at: "2026-12-13T10:00:00Z", needs_you: true };
+  mocks.attentionPage.mockResolvedValue({ items: [item], live: [], covered_operation_keys: [], view: "for_you", config: { snooze_days: 30 } });
+  mocks.attentionFeedback.mockRejectedValue(Object.assign(new Error("disabled"), { code: "FEED_ATTENTION_DISABLED" }));
+  const view = render(<FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"} isCurrent={() => true}
+    actions={[]} onOpen={vi.fn()} onDisabled={disabled} />);
+  await screen.findByText("1 request needs you");
+  fireEvent.keyDown(screen.getByRole("button", { name: "Feed options" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Dismiss" }));
+  await waitFor(() => expect(disabled).toHaveBeenCalledOnce());
+  expect(mocks.attentionFeedback.mock.calls.at(-1)?.at(-1)).toBe("dismiss");
+  expect(screen.queryByText("Feed could not refresh")).not.toBeInTheDocument();
+  view.unmount();
+});
+
+it.each(["Allow", "Pay", "Send", "Share"])("opening a Feed case never runs %s", async label => {
+  const execute = vi.fn();
+  const onOpen = vi.fn();
+  const action: FeedActionable = {
+    id: "request", operationKey: "request:42", title: "Review request", description: "",
+    icon: () => null, iconTone: "capability", sortAt: 1, onSelect: execute,
+    actions: [{ key: label, label, tone: "primary", run: execute }],
+  };
+  const item = {
+    id: "a".repeat(64), material_version: "b".repeat(64), intent: "information_request",
+    agent: "connected_systems", state: "pending", why: "A decision is needed",
+    child_count: 1, needs_you: true, at: "2026-12-13T10:00:00Z",
+    children: [{ source_id: "42", operation_key: action.operationKey, state: "pending" }],
+  };
+  mocks.attentionPage.mockResolvedValue({
+    items: [item], live: [], covered_operation_keys: [action.operationKey], view: "for_you",
+    config: { snooze_days: 30 },
+  });
+  mocks.attentionDetail.mockResolvedValue(item);
+  mocks.attentionFeedback.mockClear().mockResolvedValue(undefined);
+  const view = render(
+    <FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+      isCurrent={() => true} actions={[action]} onOpen={onOpen} onDisabled={vi.fn()} />
+  );
+  fireEvent.click(await screen.findByText(action.title));
+  await waitFor(() => expect(mocks.attentionFeedback).toHaveBeenCalledExactlyOnceWith(
+    expect.anything(), "feed-user", item, "seen"
+  ));
+  expect(mocks.attentionDetail).toHaveBeenLastCalledWith(expect.anything(), item.id);
+  expect(screen.getByTestId("feed-actionable-request")).toBeInTheDocument();
+  expect(execute).not.toHaveBeenCalled();
+  expect(onOpen).not.toHaveBeenCalled();
+  view.unmount();
+});

@@ -1423,6 +1423,9 @@ tests/routes/test_feed_route.py
 # deletion leaves no Feed. PostgreSQL runs in the serial lane.
 tests/test_feed_account_session_postgres.py
 tests/test_feed_activity_postgres.py
+tests/test_feed_attention_postgres.py
+tests/test_feed_presentation_postgres.py
+tests/test_feed_migration.py
 tests/test_feed_search_postgres.py
 tests/test_feed_location_postgres.py
 tests/test_feed_attention_policy.py

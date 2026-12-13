@@ -533,94 +533,47 @@ def test_prod_contract_posture_detects_reverse_prod_only_drift(tmp_path: Path) -
     )
     uat_only = {table: ["id"] for table in sorted(posture.UAT_ONLY_TABLES)}
 
-    def write_contracts(
-        *,
-        prod_tables: dict,
-        integrated_tables: dict,
-        prod_fns: list[str],
-        integrated_fns: list[str],
-    ):
-        prod_path = tmp_path / "prod.json"
-        integrated_path = tmp_path / "integrated.json"
-        prod_path.write_text(
+    shared = {"vault_keys": ["user_id"]}
+    integrated = {**shared, **uat_only}
+
+    def contract(name, tables, functions):
+        path = tmp_path / name
+        path.write_text(
             json.dumps(
                 {
                     "expected_migration_version": 458,
                     "migration_version_policy": "exact",
-                    "required_tables": prod_tables,
-                    "required_functions": prod_fns,
+                    "required_tables": tables,
+                    "required_functions": functions,
                 }
             ),
             encoding="utf-8",
         )
-        integrated_path.write_text(
-            json.dumps(
-                {
-                    "expected_migration_version": 458,
-                    "migration_version_policy": "exact",
-                    "required_tables": integrated_tables,
-                    "required_functions": integrated_fns,
-                }
-            ),
-            encoding="utf-8",
+        return path
+
+    def compare(*, prod_tables=shared, integrated_tables=integrated, prod_fns=("fn_shared",)):
+        return posture.build_report(
+            contract("prod.json", prod_tables, prod_fns),
+            contract("integrated.json", integrated_tables, ["fn_shared"]),
+            manifest_path=manifest_path,
         )
-        return posture.build_report(prod_path, integrated_path, manifest_path=manifest_path)
 
-    clean = write_contracts(
-        prod_tables={"vault_keys": ["user_id"]},
-        integrated_tables={"vault_keys": ["user_id"], **uat_only},
-        prod_fns=["fn_shared"],
-        integrated_fns=["fn_shared"],
-    )
-    assert clean["status"] == "ok"
-
-    # New Feed presentation tables are UAT-only. Declaring those exact tables
-    # must not make the overlay accept an unrelated table or a missing one.
-    unrelated = write_contracts(
-        prod_tables={"vault_keys": ["user_id"]},
-        integrated_tables={"vault_keys": ["user_id"], **uat_only, "unapproved_uat_table": ["id"]},
-        prod_fns=["fn_shared"],
-        integrated_fns=["fn_shared"],
-    )
+    assert compare()["status"] == "ok"
+    unrelated = compare(integrated_tables={**integrated, "unapproved_uat_table": ["id"]})
     assert unrelated["status"] == "error"
     assert unrelated["parity_gaps"]["overlay_is_exact"] is False
-    missing_feed_table = write_contracts(
-        prod_tables={"vault_keys": ["user_id"]},
-        integrated_tables={
-            name: columns
-            for name, columns in {"vault_keys": ["user_id"], **uat_only}.items()
-            if name != "feed_attention_runtime"
-        },
-        prod_fns=["fn_shared"],
-        integrated_fns=["fn_shared"],
-    )
-    assert missing_feed_table["status"] == "error"
+    missing = dict(integrated)
+    del missing["feed_attention_runtime"]
+    assert compare(integrated_tables=missing)["status"] == "error"
 
-    extra_table = write_contracts(
-        prod_tables={"vault_keys": ["user_id"], "prod_ghost_table": ["id"]},
-        integrated_tables={"vault_keys": ["user_id"], **uat_only},
-        prod_fns=["fn_shared"],
-        integrated_fns=["fn_shared"],
-    )
+    extra_table = compare(prod_tables={**shared, "prod_ghost_table": ["id"]})
     assert extra_table["status"] == "error"
     assert extra_table["parity_gaps"]["tables_not_in_integrated_contract"] == ["prod_ghost_table"]
-
-    extra_col = write_contracts(
-        prod_tables={"vault_keys": ["user_id", "prod_only_col"]},
-        integrated_tables={"vault_keys": ["user_id"], **uat_only},
-        prod_fns=["fn_shared"],
-        integrated_fns=["fn_shared"],
-    )
+    extra_col = compare(prod_tables={"vault_keys": ["user_id", "prod_only_col"]})
     assert extra_col["status"] == "error"
     assert extra_col["parity_gaps"]["shared_table_prod_only_columns"] == {
         "vault_keys": ["prod_only_col"]
     }
-
-    extra_fn = write_contracts(
-        prod_tables={"vault_keys": ["user_id"]},
-        integrated_tables={"vault_keys": ["user_id"], **uat_only},
-        prod_fns=["fn_shared", "fn_prod_only"],
-        integrated_fns=["fn_shared"],
-    )
+    extra_fn = compare(prod_fns=["fn_shared", "fn_prod_only"])
     assert extra_fn["status"] == "error"
     assert extra_fn["parity_gaps"]["functions_not_in_integrated_contract"] == ["fn_prod_only"]

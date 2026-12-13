@@ -225,13 +225,11 @@ export function ShareLocationFlow({
       const failed: ShareOutcome["failed"] = [];
       let refusedOff = false;
       const sharePoint = coarsenPoint(point, precision);
-      const confirmedAt = new Date().toISOString();
-      const payload = durationPayload(duration);
-      // One explicit confirmation is one operation. The service derives each
-      // grant/envelope ID from owner + recipient + operation, retaining separate
-      // permissions and idempotent per-recipient retries.
-      const operationId = newOperationId();
-
+      const operation = {
+        confirmedAt: new Date().toISOString(),
+        ...durationPayload(duration),
+        clientOperationId: newOperationId(),
+      };
       for (const recipient of readyRecipients) {
         if (refusedOff) break;
         try {
@@ -247,9 +245,7 @@ export function ShareLocationFlow({
             vaultOwnerToken: token,
             recipientUserId: recipient.userId,
             recipientKeyId: recipient.keyId!,
-            ...payload,
-            clientOperationId: operationId,
-            confirmedAt,
+            ...operation,
             envelope,
             shareKind: "share",
           });
