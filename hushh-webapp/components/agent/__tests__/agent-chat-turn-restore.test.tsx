@@ -32,6 +32,7 @@ import {
   replaceAssistantResponse,
   restoredMessageTime,
   settleAssistantMessageError,
+  settledChatText,
   settleMcpReviewActivity,
   storedMessagesToAgentMessages,
 } from "@/components/agent/agent-chat-workspace";
@@ -572,6 +573,19 @@ describe("a turn whose stream was lost", () => {
     );
     expect(screen.getByTestId("one-thinking-indicator")).toBeInTheDocument();
     unmount();
+  });
+
+  it("preserves a goal question without displaying a failed reply above the answers", () => {
+    const question = "Which approach would you like to try?";
+    const message = { id: "question", role: "assistant" as const, text: "", timestamp: "3:20 AM", status: "done" as const,
+      planningActivity: { ownerId: "owner-1", epoch: 7, outcomes: [], question } };
+    const draft = { title: "Practice Spanish", outcome: "Hold a conversation", steps: [], taskIds: [],
+      clarification: { question, answers: ["Tutor", "Conversation partner"] } };
+    const text = settledChatText(message, draft, false, false);
+    expect(text).toBe("");
+    expect(isEmptySettledAssistantMessage({ ...message, text })).toBe(false);
+    expect(settledChatText({ ...message, text: "Both options fit." }, draft, false, false)).toBe("Both options fit.");
+    expect(settledChatText({ ...message, planningActivity: undefined }, undefined, false, false)).toContain("try again");
   });
 
   it("keeps an accepted native-only card after completion only in its bound owner presentation", () => {
