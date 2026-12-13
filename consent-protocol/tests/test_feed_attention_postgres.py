@@ -384,3 +384,57 @@ def test_attention_schema_removed_after_admission_is_disabled_not_503(
             response = client.post("/api/one/feed/search", json={"attention_proof": True})
     assert response.status_code == 404, response.json()
     assert response.json()["detail"]["code"] == "FEED_ATTENTION_DISABLED"
+
+
+def test_check_in_retains_each_authorized_grant_and_mixed_state(attention_db):
+    from hushh_mcp.services.feed_attention_service import FeedAttentionService
+
+    operation = str(uuid.uuid4())
+    grants = [str(uuid.uuid4()) for _ in range(11)]
+    for index, grant in enumerate(grants):
+        owner = OWNER if index < 10 else OTHER
+        with attention_db.begin() as conn:
+            conn.execute(
+                text("""
+                INSERT INTO one_location_share_grants
+                    (id,owner_user_id,recipient_user_id,recipient_key_id,duration_mode,metadata)
+                VALUES (:id,:owner,:peer,'key','until_stopped',CAST(:facts AS jsonb))
+            """),
+                {
+                    "id": grant,
+                    "owner": owner,
+                    "peer": f"peer-{index}",
+                    "facts": json.dumps(
+                        {"client_operation_id": operation, "share_kind": "check_in"}
+                    ),
+                },
+            )
+        account_fixture.policy_event(
+            attention_db, owner, "location_share_created", {"share_kind": "check_in"}, source=grant
+        )
+    reader = session(attention_db)
+    assert len(reader.list_feed(OWNER)["items"]) == 1
+    service = FeedAttentionService(reader)
+    page = service.page(OWNER)
+    assert page["unread_count"] == 1
+    (case,) = page["items"]
+    assert case["child_count"] == 10
+    assert case["intent"] == "location_check_in"
+    assert case["state"] == "active"
+    with attention_db.begin() as conn:
+        conn.execute(
+            text("UPDATE one_location_share_grants SET status='revoked' WHERE id=:id"),
+            {"id": grants[9]},
+        )
+    account_fixture.policy_event(
+        attention_db, OWNER, "location_share_revoked", {"share_kind": "check_in"}, source=grants[9]
+    )
+    detail = service.detail(OWNER, case["id"])
+    assert detail["child_count"] == 10
+    assert detail["state"] == "partially active"
+    assert {child["source_id"]: child["state"] for child in detail["children"]} == {
+        grant: "active" if index < 9 else "revoked" for index, grant in enumerate(grants[:10])
+    }
+    (updated,) = service.page(OWNER)["items"]
+    assert updated["id"] == case["id"]
+    assert updated["material_version"] != case["material_version"]

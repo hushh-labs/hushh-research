@@ -163,6 +163,13 @@ class FeedAttentionService:
                     "item": item,
                 }
             )
+        state, expires = latest.state, latest.expires_at
+        if latest.intent == "location_check_in" and len(children) > 1:
+            states_of_grants = {event.state for event in case.events}
+            if len(states_of_grants) > 1:
+                state = "partially active" if "active" in states_of_grants else "ended"
+            if len({event.expires_at for event in case.events}) > 1:
+                expires = None
         return {
             "id": case.id,
             "material_version": case.material_version,
@@ -174,11 +181,11 @@ class FeedAttentionService:
             "person_key": next(iter(people)) if len(people) == 1 else None,
             "tier": case.tier,
             "why": case.why,
-            "state": latest.state,
+            "state": state,
             "needs_you": case.needs_you,
             "protected": case.protected,
             "at": latest.occurred_at.isoformat(),
-            "expires_at": latest.expires_at.isoformat() if latest.expires_at else None,
+            "expires_at": expires.isoformat() if expires else None,
             "destination": latest.destination,
             "next_action": latest.next_action,
             "child_count": len(children),

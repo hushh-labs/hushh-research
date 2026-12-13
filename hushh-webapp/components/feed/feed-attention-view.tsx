@@ -30,7 +30,7 @@ export function attentionTitle(item: AttentionCase, actions: FeedActionable[]): 
   }
   if (["location_share", "location_check_in"].includes(item.intent) && item.child_count > 1) {
     const active = item.children.filter(child => child.state === "active").length;
-    if (item.intent === "location_check_in") return `Check-In shared with ${active} of ${item.child_count} people`;
+    if (item.intent === "location_check_in") return `Check-In active for ${active} of ${item.child_count}`;
     return active === item.child_count ? `Sharing with ${active} people` : `Sharing with ${active} of ${item.child_count} people`;
   }
   const action = actions.find(action => matches(item, action));
@@ -62,7 +62,7 @@ function AttentionRow({ item, actions, open, feedback, busy }: {
         <span className="block text-xs text-muted-foreground">{label}</span>
         <span className="block text-[15px] leading-snug">{attentionTitle(item, actions)}</span>
         <span className="mt-0.5 block text-xs text-muted-foreground">{item.why}</span>
-        <span className="mt-1 block text-xs text-muted-foreground">{item.state === "processing" ? "Processing" : item.protected && item.needs_you ? "Blocked" : item.needs_you ? "Needs you" : item.state === "active" ? "Active" : "Done"}</span>
+        <span className="mt-1 block text-xs text-muted-foreground">{item.state === "processing" ? "Processing" : item.protected && item.needs_you ? "Blocked" : item.needs_you ? "Needs you" : item.state === "active" ? "Active" : item.state === "partially active" ? "Partially active" : "Done"}</span>
       </span>
       <FeedRowTimestamp timestamp={item.at} />
     </button>
@@ -91,6 +91,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const [detail, setDetail] = useState<AttentionCase | null>(null);
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [seenFailed, setSeenFailed] = useState(false);
   const [detailFailed, setDetailFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const pageGeneration = useRef(0);
@@ -98,14 +99,14 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const retirePage = useCallback(() => { pageGeneration.current++; }, []);
   const retireDetail = useCallback(() => { detailGeneration.current++; }, []);
   const closeDetail = useCallback(() => {
-    detailGeneration.current++; setDetail(null); setDetailFailed(false);
+    detailGeneration.current++; setDetail(null); setDetailFailed(false); setSeenFailed(false);
     if (caseId) onCaseClose?.();
     return true;
   }, [caseId, onCaseClose]);
   useBackLayer("/one/feed", active && (detail || caseId) ? 2 : 0, closeDetail);
   const selectLegacy = useCallback(() => {
     pageGeneration.current++; detailGeneration.current++;
-    setPage(null); setDetail(null); setFailed(false); setDetailFailed(false);
+    setPage(null); setDetail(null); setFailed(false); setDetailFailed(false); setSeenFailed(false);
     onDisabled();
     if (caseId) onCaseClose?.();
   }, [onDisabled, caseId, onCaseClose]);
@@ -135,13 +136,20 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const open = useCallback(async (id: string, item?: AttentionCase) => {
     const generation = ++detailGeneration.current;
     const current = () => generation === detailGeneration.current && isCurrent();
-    setDetail(item ?? null); setDetailFailed(false);
+    setDetail(item ?? null); setDetailFailed(false); setSeenFailed(false);
     try {
       const scope = { idToken: await getToken(), isCurrent: current };
       const value = await FeedAttentionService.detail(scope, id);
       if (!current()) return;
       setDetail(value);
-      await FeedAttentionService.feedback(scope, owner, value, "seen");
+      // A stale acknowledgement cannot invalidate an authorized proof read.
+      try {
+        await FeedAttentionService.feedback(scope, owner, value, "seen");
+      } catch (error) {
+        if (!current()) return;
+        if ((error as { code?: string })?.code === "FEED_ATTENTION_DISABLED") selectLegacy();
+        else setSeenFailed(true);
+      }
     } catch (error) {
       if (!current()) return;
       if ((error as { code?: string }).code === "FEED_ATTENTION_DISABLED") selectLegacy();
@@ -192,6 +200,7 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
       <div className="space-y-4 px-4 pb-5">
         {detail ? <><p className="text-sm text-muted-foreground">{detail.why}</p>
         <p className="text-xs text-muted-foreground">{detail.state} · <time dateTime={detail.at}>{new Date(detail.at).toLocaleString()}</time></p></> : null}
+        {detail && seenFailed ? <p role="status" className="text-sm">Couldn’t mark this as read.</p> : null}
         {detailFailed ? <p role="status" className="text-sm">This case is unavailable. Return to Feed.</p> : !detail ? <p role="status">Loading…</p> : <SettingsGroup separatorInset>{detail.children.map(child => {
           const action = detail.needs_you ? actions.find(action => [action.operationKey, ...(action.operationKeys ?? [])].includes(child.operation_key)) : null;
           return action ? <FeedActionableRow key={child.source_id} item={action} /> : child.item ? <FeedRow key={child.source_id} item={child.item} openable onOpen={onOpen} /> : <p key={child.source_id} className="px-3 py-3 text-sm">{child.state}</p>;

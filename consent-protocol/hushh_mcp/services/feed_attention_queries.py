@@ -118,8 +118,22 @@ def read_source_rows(reader, owner: str) -> list[dict]:
     cte = reader._grouped_feed_sql(
         count=False, historical=True, include_dismissed=True
     ).removesuffix(_GROUPED_FEED_PAGE_SELECT)
-    # The canonical grouped owner projection is read before attention pagination.
-    # Routine progress is excluded in SQL; this is not filtering its first page.
+    # Legacy rows represent whole Check-Ins. Keep the same eligible threads,
+    # but select the highest ranked authorized event for each verified grant.
+    # The operation ID is supplied by the owner projection, never by the client.
+    cte += """
+    , attention_rows AS (
+      SELECT * FROM grouped WHERE thread_key NOT LIKE 'check-in:%'
+      UNION ALL
+      (SELECT DISTINCT ON (r.thread_key, r.metadata->>'grant_id')
+              r.*, g.displayed_unread_count
+       FROM ranked r JOIN grouped g ON g.thread_key = r.thread_key
+       WHERE r.thread_key LIKE 'check-in:%' AND r.source_domain = 'location'
+         AND r.user_id = :user_id AND r.metadata->>'grant_id' IS NOT NULL
+         AND r.dismissed_at IS NULL AND (r.last_dismissed_id IS NULL OR r.id > r.last_dismissed_id)
+       ORDER BY r.thread_key, r.metadata->>'grant_id', r.thread_rank)
+    )
+    """
     result = (
         reader._get_db()
         .execute_raw(
@@ -130,7 +144,7 @@ def read_source_rows(reader, owner: str) -> list[dict]:
             + location_select
             + ", ("
             + " || ".join(facts)
-            + ") AS attention_source FROM grouped f "
+            + ") AS attention_source FROM attention_rows f "
             + " ".join(joins),  # nosec B608 -- authored schema identifiers/joins only; owner is bound.
             {"user_id": owner},
         )

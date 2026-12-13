@@ -7678,7 +7678,7 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "bed1c88dbdc2e49229801dae16aca1e4790542682a4eef80378c4e3d39bec5f9",
+    "action_gateway": "077bcc6aed9a7a20be76596566f0802272e7030f4efa1b24affcbe47edfde10a",
     "agent_registry": "9e1cf5c1b2064f3e1918a82342dc932de423001376695195f621dc975944b407",
     "cache_manifest": "f222d77cab16ade2f154af3bae0ae0a681e40a67c0a8d3d2ccf4b71f151b387c",
     "data_plane": "cf381685259e695a21400f495a4642e079fd33f189c6619cb35d1e900c2dea9f",

@@ -108,3 +108,20 @@ it.each(["Allow", "Pay", "Send", "Share"])("opening a Feed case never runs %s", 
   expect(onOpen).not.toHaveBeenCalled();
   view.unmount();
 });
+
+it.each([409, 503])("keeps current proof visible when marking it read returns %s", async status => {
+  const id = "a".repeat(64);
+  mocks.attentionPage.mockResolvedValue({ items: [], live: [], covered_operation_keys: [], view: "for_you", config: { snooze_days: 30 } });
+  mocks.attentionDetail.mockResolvedValue({
+    id, intent: "information_request", agent: "connected_systems", state: "running",
+    why: "You requested this", at: "2026-12-13T10:00:00Z", child_count: 1,
+    children: [{ source_id: "proof-1", state: "Approved yesterday" }],
+  });
+  mocks.attentionFeedback.mockRejectedValue(Object.assign(new Error("Write failed"), { status }));
+  const view = render(<FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"}
+    isCurrent={() => true} actions={[]} onOpen={vi.fn()} onDisabled={vi.fn()} caseId={id} />);
+  expect(await screen.findByText("Couldn’t mark this as read.")).toBeInTheDocument();
+  expect(screen.getByText("Approved yesterday")).toBeInTheDocument();
+  expect(screen.queryByText(/This case is unavailable/)).not.toBeInTheDocument();
+  view.unmount();
+});
