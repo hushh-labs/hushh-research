@@ -1,6 +1,6 @@
 import { sessionUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { ApiService } from "@/lib/services/api-service";
-import { calendarError, scheduleRequest } from "@/lib/services/google-calendar-transport";
+import { GoogleCalendarError, calendarError, scheduleRequest } from "@/lib/services/google-calendar-transport";
 
 export type CalendarExecution = {
   action: "create" | "reschedule" | "cancel";
@@ -60,6 +60,8 @@ export type CalendarBoardBookingReview = {
  * shaped like the shared review, so one dialog confirms either: a live overlap is a board conflict.
  */
 async function reviewPrivateBooking(params: CalendarBoardBookingInput): Promise<CalendarBoardBookingReview> {
+  if (params.accountId !== "default" || params.checkedAccountIds.length !== 1 || params.checkedAccountIds[0] !== "default")
+    throw new GoogleCalendarError("Only the default Calendar account can be reviewed here.", "calendar_account_unavailable", 422);
   const response = await ApiService.ownerPodRequest("actions/calendar/proposals", {
     method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -71,7 +73,7 @@ async function reviewPrivateBooking(params: CalendarBoardBookingInput): Promise<
   if (!response.ok) throw await calendarError(response, "Your private agent could not prepare this booking.");
   const value = await response.json() as { proposal_id?: string; expires_at?: string; plan?: Record<string, unknown>; overlaps?: { start_at: string }[] };
   const plan = value.plan;
-  if (!/^gcal_[A-Za-z0-9_-]{16,64}$/.test(String(value.proposal_id)) || !plan || typeof value.expires_at !== "string" || !Array.isArray(value.overlaps))
+  if (!/^gcal_[A-Za-z0-9_-]{16,64}$/.test(String(value.proposal_id)) || !plan || plan.account_id !== params.accountId || typeof value.expires_at !== "string" || !Array.isArray(value.overlaps))
     throw new Error("Your private agent returned an incomplete booking review.");
   return {
     proposal_id: value.proposal_id!, expires_at: value.expires_at, confirmation_required: true,

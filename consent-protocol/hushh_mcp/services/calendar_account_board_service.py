@@ -19,7 +19,10 @@ from hushh_mcp.services.calendar_schedule_service import (
     local_day_window,
 )
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
-from hushh_mcp.services.google_calendar_account_status import calendar_account_capacity
+from hushh_mcp.services.google_calendar_account_status import (
+    account_coverage,
+    calendar_account_capacity,
+)
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
     GoogleConnectionError,
@@ -570,7 +573,22 @@ class CalendarAccountBoardService:
         except GoogleConnectionError:
             status = {}
         identities = [item for item in status.get("accounts", []) if isinstance(item, dict)]
-        if not identities or len(identities) > calendar_account_capacity(status):
+        if len(identities) > calendar_account_capacity(status):
+            return [
+                {
+                    "account_id": item["account_id"],
+                    "account_email": item.get("google_email"),
+                    "status": "unavailable",
+                    "reason_code": "account_cap_exceeded",
+                    "unchecked_calendars": [],
+                }
+                for item in identities
+            ], []
+        if (
+            not identities
+            or len(identities) != len(status.get("accounts", []))
+            or len({item.get("account_id") for item in identities}) != len(identities)
+        ):
             # Without the account inventory the other calendars are unknown, never free.
             return [
                 {
@@ -707,9 +725,29 @@ class CalendarAccountBoardService:
             raise GoogleConnectionError(
                 "Connect Calendar first", status_code=403, reason_code="calendar_not_connected"
             )
-        if not 1 <= len(identities) <= calendar_account_capacity(status) or len(
-            {x["account_id"] for x in identities}
-        ) != len(identities):
+        coverage = account_coverage(len(identities), calendar_account_capacity(status))
+        if coverage:
+            return {
+                **coverage,
+                "date": date,
+                "time_zone": time_zone,
+                "duration_minutes": duration_minutes,
+                "time_min": GoogleCalendarService._utc_iso(start),
+                "time_max": GoogleCalendarService._utc_iso(end),
+                "accounts": [
+                    {
+                        "account_id": item["account_id"],
+                        "account_email": item.get("google_email"),
+                        "status": "incomplete",
+                        "reason_code": "account_cap_exceeded",
+                        "free_windows": [],
+                    }
+                    for item in identities
+                ],
+                "shared_free_windows": [],
+                "board_accounts": [],
+            }
+        if len({x["account_id"] for x in identities}) != len(identities):
             raise GoogleConnectionError("Calendar accounts changed", status_code=409)
 
         async def load(identity: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -795,12 +833,24 @@ class CalendarAccountBoardService:
                 "Connect Calendar first", status_code=403, reason_code="calendar_not_connected"
             )
 
+        coverage = account_coverage(len(identities), calendar_account_capacity(status))
+
         async def load(identity: dict[str, Any]) -> dict[str, Any]:
             base = {
                 "account_id": identity["account_id"],
                 "google_email": identity["google_email"],
                 "connection_status": identity["status"],
             }
+            if coverage:
+                return {
+                    **base,
+                    "status": "incomplete",
+                    "events": [],
+                    "free_windows": [],
+                    "unreadable_calendars": [],
+                    "reason_code": "account_cap_exceeded",
+                    "error": "Disconnect extra accounts before checking Calendar.",
+                }
             if not identity["connected"]:
                 return {
                     **base,
@@ -857,6 +907,7 @@ class CalendarAccountBoardService:
                 "Calendar account list changed. Refresh the schedule.", status_code=409
             )
         return {
+            **coverage,
             "start_date": start_date,
             "end_date": end_date,
             "time_zone": zone,
@@ -888,12 +939,24 @@ class CalendarAccountBoardService:
                 "Calendar account selection changed. Refresh the board.", status_code=409
             )
 
+        coverage = account_coverage(len(identities), calendar_account_capacity(status))
+
         async def load(identity: dict[str, Any]) -> dict[str, Any]:
             base = {
                 "account_id": identity["account_id"],
                 "google_email": identity["google_email"],
                 "connection_status": identity["status"],
             }
+            if coverage:
+                return {
+                    **base,
+                    "status": "incomplete",
+                    "events": [],
+                    "free_windows": [],
+                    "unreadable_calendars": [],
+                    "reason_code": "account_cap_exceeded",
+                    "error": "Disconnect extra accounts before checking Calendar.",
+                }
             if not identity["connected"]:
                 return {
                     **base,
@@ -940,7 +1003,9 @@ class CalendarAccountBoardService:
                     "calendars": day["calendars"],
                     "calendar_options": availability["calendar_options"],
                     "unreadable_calendars": day["unreadable_calendars"],
-                    "free_windows": availability["windows"],
+                    "free_windows": availability["windows"]
+                    if not day["unreadable_calendars"]
+                    else [],
                     "checked_at": datetime.now(UTC).isoformat(),
                 }
             except GoogleConnectionError as exc:
@@ -966,7 +1031,10 @@ class CalendarAccountBoardService:
             )
         for account, identity in zip(accounts, latest["accounts"], strict=True):
             account["profile_photo_url"] = identity.get("profile_photo_url")
-        complete = all(account["status"] == "complete" for account in accounts)
+        complete = all(
+            account["status"] == "complete" and not account["unreadable_calendars"]
+            for account in accounts
+        )
         shared = _shared_free_windows(accounts, duration_minutes) if complete else []
         conflicts_complete = complete and not any(
             account["unreadable_calendars"] for account in accounts
@@ -977,6 +1045,7 @@ class CalendarAccountBoardService:
             "duration_minutes": duration_minutes,
             "accounts": accounts,
             "complete": complete,
+            **coverage,
             "conflicts_complete": conflicts_complete,
             "conflicts": _conflicts(accounts, time_zone),
             # The same HUSSH names and photos Invitations shows, so a person looks

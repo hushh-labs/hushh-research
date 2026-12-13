@@ -194,13 +194,15 @@ async def broker_pod_google_access_token(
     if payload.action == "accounts":
         svc = get_google_connection_service()
         if payload.service == "calendar":
+            from hushh_mcp.services.google_calendar_account_status import calendar_account_capacity
+
             cal_status = await svc.calendar_accounts_status(
                 user_id=owner_id, include_pictures=False
             )
             return {
                 "status": "ok",
                 "accounts": cal_status.get("accounts", []),
-                "accountLimit": int(cal_status.get("account_limit") or 5),
+                "accountLimit": calendar_account_capacity(cal_status),
             }
         if payload.service == "gmail":
             from hushh_mcp.services.gmail_receipts_service import (  # noqa: PLC0415

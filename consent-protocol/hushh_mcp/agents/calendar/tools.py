@@ -79,8 +79,26 @@ def _timezone(tool_context: ToolContext) -> str:
 
 
 class _AccountSelectionRequired(Exception):
-    def __init__(self, accounts: list[dict[str, Any]]) -> None:
+    def __init__(self, accounts: list[dict[str, Any]], *, over_limit: bool = False) -> None:
         self.accounts = accounts
+        self.over_limit = over_limit
+
+    def response(self) -> dict[str, Any]:
+        if self.over_limit:
+            return {
+                "status": "input_required",
+                "reason_code": "account_cap_exceeded",
+                "over_limit": True,
+                "complete": False,
+                "accounts": self.accounts,
+                "message": "Choose one Calendar account or disconnect extra accounts before checking availability.",
+            }
+        return {
+            "status": "input_required",
+            "reason_code": "calendar_account_required",
+            "accounts": self.accounts,
+            "message": "Which connected Calendar account should I use?",
+        }
 
 
 def _validate_account_reference(account_id: str) -> None:
@@ -109,7 +127,7 @@ def _pod_local_multi_account_enabled() -> bool:
     if not calendar_runs_locally() or not pod_owner_user_id():
         return False
     try:
-        return len(store.connector_account_credentials("calendar")) > 1
+        return any(item.account_id for item in store.connector_account_credentials("calendar"))
     except store.ConnectorCredentialsUnavailable:
         return False
 
@@ -157,8 +175,10 @@ async def _read_accounts(service: Any, user_id: str) -> list[dict[str, Any]]:
     inventory = getattr(getattr(service, "connections", None), "calendar_accounts_status", None)
     if not callable(inventory):
         return []
+    from hushh_mcp.services.google_calendar_account_status import calendar_account_capacity
+
     status = await inventory(user_id=user_id, include_pictures=False)
-    return [
+    accounts = [
         {
             "account_id": item["account_id"],
             "account_email": item.get("google_email"),
@@ -167,6 +187,9 @@ async def _read_accounts(service: Any, user_id: str) -> list[dict[str, Any]]:
         for item in status.get("accounts", [])
         if isinstance(item, dict) and item.get("account_id")
     ]
+    if len(status.get("accounts", [])) > calendar_account_capacity(status):
+        raise _AccountSelectionRequired(accounts, over_limit=True)
+    return accounts
 
 
 async def _resolve_read_account(user_id: str, reference: str) -> tuple[str, str | None]:
@@ -557,12 +580,7 @@ async def _run_calendar_read(
                 display_zone,
             )
     except _AccountSelectionRequired as exc:
-        return {
-            "status": "input_required",
-            "reason_code": "calendar_account_required",
-            "accounts": exc.accounts,
-            "message": "Which connected Calendar account should I use?",
-        }
+        return exc.response()
     except TimeoutError:
         return {"status": "timeout", "message": "Calendar took too long. Please try again."}
     except GoogleConnectionError as exc:
@@ -2178,6 +2196,8 @@ async def _propose(
                 )
             payload["calendar_id"] = offer.calendar_id
             source_binding = binding
+        if scope_receipt(tool_context) != proof:
+            return scope_refusal(action, tool_context)
         proposal = await service.propose(
             user_id=user_id,
             action=action,
@@ -2198,13 +2218,10 @@ async def _propose(
                 else {}
             ),
         )
+        if scope_receipt(tool_context) != proof:
+            return scope_refusal(action, tool_context)
     except _AccountSelectionRequired as exc:
-        return {
-            "status": "input_required",
-            "reason_code": "calendar_account_required",
-            "accounts": exc.accounts,
-            "message": "Which connected Calendar account should I use?",
-        }
+        return exc.response()
     except GoogleConnectionError as exc:
         if (
             proof is not None
@@ -3094,7 +3111,7 @@ async def calendar_invitations(
 async def open_calendar_invitation(
     tool_context: ToolContext,
     ordinal: int,
-    decision: Literal["view", "accepted", "declined", "offer_times"] = "view",
+    decision: Literal["view", "accepted", "declined", "tentative", "offer_times"] = "view",
     alternative_date: str = "",
     alternative_start_time: str = "",
     alternative_end_time: str = "",
@@ -3113,12 +3130,18 @@ async def open_calendar_invitation(
     """
 
     async def call(user_id, service, account_id):
-        if decision not in {"view", "accepted", "declined", "offer_times"}:
+        if decision not in {"view", "accepted", "declined", "tentative", "offer_times"}:
             return {
                 "status": "input_required",
-                "message": "Choose one of view, accepted, declined, or offer_times.",
+                "message": "Choose one of view, accepted, declined, tentative, or offer_times.",
             }
+        from hushh_mcp.agents.calendar.request_scope import scope_receipt, scope_refusal
+
         binding = await _read_binding(service, user_id)
+        if decision != "view" and "respond" not in (scope_receipt(tool_context) or {}).get(
+            "actions", []
+        ):
+            return scope_refusal("respond", tool_context)
         offer = current_calendar_read_offer(
             tool_context.state.get(STATE_INVITATION_OFFER),
             kind="invitations",

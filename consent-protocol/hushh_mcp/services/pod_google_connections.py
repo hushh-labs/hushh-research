@@ -23,6 +23,7 @@ from typing import Any, Literal, Optional
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.google_calendar_account_status import (
     CALENDAR_ACCOUNT_LIMIT,
+    account_coverage,
     calendar_account_capacity,
 )
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
@@ -116,7 +117,9 @@ class PodGoogleConnections:
         if not all_local:
             return None
         held: credentials.ConnectorCredential | None
-        if acct == "default":
+        if acct == "default" and service == "calendar":
+            held = next((item for item in all_local if not item.account_id), None)
+        elif acct == "default":
             held = (
                 next(
                     (
@@ -158,7 +161,6 @@ class PodGoogleConnections:
         self, *, user_id: str, include_pictures: bool = False
     ) -> dict[str, Any]:
         from hushh_mcp.services.pod_mail_accounts import (  # noqa: PLC0415
-            MAX_ACCOUNTS,
             public_account_id,
         )
 
@@ -172,7 +174,7 @@ class PodGoogleConnections:
                 "calendar", include_hub_bridge=False
             )
         except credentials.ConnectorCredentialsUnavailable:
-            local_creds = ()
+            raise GoogleConnectionError("Calendar inventory unavailable", status_code=503) from None
         if local_creds:
             accounts = [
                 {
@@ -183,7 +185,7 @@ class PodGoogleConnections:
                 }
                 for item in local_creds
             ]
-            primary = accounts[0]
+            primary = next((item for item in accounts if item["account_id"] == "default"), {})
             return {
                 "configured": True,
                 "connected": bool(primary.get("connected")),
@@ -192,7 +194,8 @@ class PodGoogleConnections:
                     {"google_email": primary["google_email"]} if primary.get("google_email") else {}
                 ),
                 "accounts": accounts,
-                "account_limit": MAX_ACCOUNTS,
+                "account_limit": CALENDAR_ACCOUNT_LIMIT,
+                **account_coverage(len(accounts)),
             }
         if not self._hosted_ace_brokered():
             st = await self.status(user_id=user_id, service="calendar")
@@ -208,7 +211,7 @@ class PodGoogleConnections:
                 if st.get("status") != "disconnected"
                 else []
             )
-            return {**st, "accounts": accounts, "account_limit": MAX_ACCOUNTS}
+            return {**st, "accounts": accounts, "account_limit": 1}
         import asyncio  # noqa: PLC0415
 
         from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
@@ -235,6 +238,10 @@ class PodGoogleConnections:
             "google_email": (default_acc or {}).get("google_email"),
             "accounts": accounts,
             "account_limit": calendar_account_capacity({"account_limit": body.get("accountLimit")}),
+            **account_coverage(
+                len(accounts),
+                calendar_account_capacity({"account_limit": body.get("accountLimit")}),
+            ),
         }
 
     def _brokered_additional_grant(self, service: str) -> credentials.ConnectorCredential | None:
@@ -719,19 +726,25 @@ class PodCalendarService(GoogleCalendarService):
         *,
         user_id: str,
         proposal_id: str,
-        account_id: str = "default",
+        account_id: str | None = None,
         client_review_contract: int | None = None,
         before_create: Callable[[], Awaitable[None]] | None = None,
     ) -> dict[str, Any]:
         """Execute a confirmed Calendar proposal with multi-account and cold-pod alignment."""
         await credentials.ensure_loaded()
         resolved_account = (account_id or "default").strip() or "default"
-        if resolved_account == "default" and isinstance(self.proposals, PodCalendarProposalStore):
+        if isinstance(self.proposals, PodCalendarProposalStore):
             pending = await self.proposals._proposals().peek(
                 proposal_id=proposal_id, owner_id=user_id, kind=PodCalendarProposalStore.KIND
             )
             if isinstance(pending, dict) and isinstance(pending.get("plan"), dict):
                 plan_account = str(pending["plan"].get("account_id") or "").strip()
+                if account_id is not None and account_id != (plan_account or "default"):
+                    raise GoogleConnectionError(
+                        "Calendar account changed. Review again.",
+                        status_code=409,
+                        reason_code="calendar_account_mismatch",
+                    )
                 if plan_account and plan_account != "default":
                     self.connections._account_id = plan_account
                     resolved_account = plan_account

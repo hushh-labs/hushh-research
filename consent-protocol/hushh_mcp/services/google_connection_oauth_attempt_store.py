@@ -104,7 +104,9 @@ def _include_guest_photos(
             >= CALENDAR_ACCOUNT_LIMIT
         ):
             raise GoogleConnectionError(
-                "Calendar supports up to five connected accounts.", status_code=409
+                f"Calendar supports up to {CALENDAR_ACCOUNT_LIMIT} connected accounts.",
+                status_code=409,
+                reason_code="account_cap_exceeded",
             )
     return service == "calendar" and (
         additional_photo_access

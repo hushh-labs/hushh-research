@@ -17,6 +17,12 @@ const answer = (overlaps: { start_at: string }[]) => ({ ok: true, json: async ()
 describe("Booking from Schedule for a private owner", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it("refuses a private selector the board cannot honor before proposing", async () => {
+    mocks.custody.mockResolvedValue(true);
+    await expect(reviewBoardBooking({ ...input, accountId: "work" })).rejects.toMatchObject({ reasonCode: "calendar_account_unavailable" });
+    expect(mocks.pod).not.toHaveBeenCalled();
+  });
+
   it("prepares the review on the owner's own agent, never the shared hub, and shows a live clash as a conflict", async () => {
     mocks.custody.mockResolvedValue(true);
     mocks.pod.mockResolvedValue(answer([{ start_at: "2026-11-25T06:30:00Z" }]));
