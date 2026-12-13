@@ -594,3 +594,39 @@ def test_signed_requester_survives_a_short_quote_and_multi_task_finishing():
         )
     [card] = _verify(rows, items)["attention"]
     assert "Invented" not in mail_card_copy.finish_card(card, today=NOW.date())["summary"]
+
+
+def test_grounded_delegated_meeting_does_not_offer_owner_availability():
+    text = "Please ask Sam for times for my missed intake call. Thanks, Jo"
+    item = _item(
+        "Ask Sam for times for Jo",
+        "Jo asks you to ask Sam for times.",
+        text,
+        requester="Jo",
+        delegated_event="intake call",
+        reschedule_missed=True,
+    )
+    rows = [_row("intake", text=text)]
+    [card] = _verify(rows, [item])["attention"]
+    assert card["title"] == "Ask Sam for times for Jo (missed intake call)"
+    assert not card["obligations"][0].get("reschedule_missed")
+    item.update(delegated_event="made up")
+    [card] = _verify(rows, [item])["attention"]
+    assert "made up" not in card["title"]
+    assert card["obligations"][0]["reschedule_missed"]
+
+
+def test_keep_missed_time_when_combined_sentences_exceed_limit():
+    card = {
+        "person": "Nia",
+        "obligations": [
+            {
+                "title": "Reschedule walkthrough",
+                "summary": "Nia missed the building walkthrough on 8 Dec at 14:00 and asks you to propose a new time.",
+                "reschedule_missed": True,
+            },
+            {"title": "Send the revised floor maps", "due": {"date": "2026-12-16"}},
+        ],
+    }
+    result = mail_card_copy.finish_card(card, today=NOW.date())["summary"]
+    assert "8 Dec at 14:00" in result and "16 December" in result and len(result) <= 140
