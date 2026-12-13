@@ -104,7 +104,8 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       // Only what the product justified is marked, and the reason sits with an update.
       await expect(page.getByTestId("attention-priority")).toHaveCount(1);
       await expect(page.getByTestId("attention-priority")).toHaveText("Important");
-      await expect(page.getByTestId("update-badge")).toHaveText("Important");
+      // The rent notice is view-only even when the model flagged it as important.
+      await expect(page.getByTestId("update-badge")).toHaveCount(0);
       // The tile on a reminder is the day the owner is reminded, apart from the date of the event on the line above.
       await expect(page.getByTestId("reminder-row").first().getByTestId("reminder-kicker")).toContainText("Delivery");
       await expect(page.getByTestId("reminder-row").first().getByTestId("reminder-suggested-time")).toContainText("Suggested reminder");
