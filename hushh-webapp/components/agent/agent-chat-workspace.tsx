@@ -1165,6 +1165,24 @@ export function currentNativeTurnVisual(
     ? turn.nativeVisual : undefined;
 }
 
+export function settledChatText(
+  message: AgentMessage,
+  goal: GoalChatProposal | undefined,
+  hasSchedule: boolean,
+  hasNativeSurface: boolean,
+): string {
+  if (message.text.trim()) return message.text;
+  if (goal) {
+    if ("workspace" in goal) return "Choose a saved item below.";
+    // The question already anchors the picker and remains in the transcript after the answer.
+    if (goal.clarification && message.planningActivity?.question) return "";
+    return goal.approaches ? "Choose an approach." : "Review your goal before saving.";
+  }
+  if (hasSchedule) return "Review this scheduled run.";
+  if (hasNativeSurface || message.locationChatProposal) return "";
+  return "I couldn't generate a response. Please try again.";
+}
+
 export function isEmptySettledAssistantMessage(
   message: AgentMessage, nativeVisual?: ActiveAgentTurnSession["nativeVisual"],
 ): boolean {
@@ -7532,7 +7550,7 @@ export function AgentChatWorkspace({
     let accumulatedThinkingSummary = "";
     let latestServerMessageId: string | null = null;
     let nativeHasSurfaces = false;
-    let hasSavedGoalReview = false;
+    let admittedGoal: GoalChatProposal | undefined;
     let hasPodScheduleReview = false;
     const patchTurnSessionState = (patch: {
       conversationId?: string | null;
@@ -9398,10 +9416,9 @@ export function AgentChatWorkspace({
           onGoalPlanProposal: (proposal) => {
             if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
               !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
-            if ("workspace" in proposal) {
-              if (!areGoalsAvailable() || resolveDiagnosticEnvironment() !== "development") return;
-              hasSavedGoalReview = true;
-            }
+            const conversational = areGoalsAvailable() && resolveDiagnosticEnvironment() === "development";
+            if ("workspace" in proposal && !conversational) return;
+            if (conversational) admittedGoal ??= proposal;
             setGoalPlanReview(current => current?.assistantId === assistantMessageId ? current :
               { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
             if (!("workspace" in proposal) && proposal.clarification && resolveDiagnosticEnvironment() === "development") {
@@ -9753,11 +9770,7 @@ export function AgentChatWorkspace({
         if (message.status === "error") return message;
         return {
           ...message,
-          text:
-            message.text || (hasSavedGoalReview
-              ? "Choose a saved item below."
-              : hasPodScheduleReview ? "Review this scheduled run."
-              : nativeHasSurfaces || message.locationChatProposal ? "" : "I couldn't generate a response. Please try again."),
+          text: settledChatText(message, admittedGoal, hasPodScheduleReview, nativeHasSurfaces),
           status: "done",
         };
       });
