@@ -4904,9 +4904,10 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
 
             def _load_circle_detail() -> dict[str, Any]:
                 resolved = _resolve_named_circle(circle_service, user_id, circle)
-                return circle_service.get_circle(
+                circle_detail = circle_service.get_circle(
                     user_id=user_id, circle_id=str(resolved.get("id") or "")
                 )
+                return dict(circle_detail)
 
             detail = await asyncio.to_thread(_load_circle_detail)
         except OneLocationCircleError as exc:

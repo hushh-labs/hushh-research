@@ -1811,13 +1811,22 @@ export class OneLocationService {
     status?: "published" | "awaiting_first_publish" | "not_modified" | string;
     etag?: string | null;
   }> {
+    const headers: Record<string, string> = {
+      ...jsonAuthHeaders(params.vaultOwnerToken),
+    };
+    const isConditional = Boolean(params.ifNoneMatch || params.lastEnvelopeId);
+    if (!isConditional) {
+      return apiJson(
+        `/api/one/location/grants/${encodeURIComponent(
+          params.grantId,
+        )}/envelope?allow_empty=1`,
+        { headers },
+      );
+    }
     const query = new URLSearchParams({ allow_empty: "1" });
     if (params.lastEnvelopeId) {
       query.set("last_envelope_id", params.lastEnvelopeId);
     }
-    const headers: Record<string, string> = {
-      ...jsonAuthHeaders(params.vaultOwnerToken),
-    };
     if (params.ifNoneMatch) {
       headers["If-None-Match"] = params.ifNoneMatch;
     }

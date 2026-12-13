@@ -7347,6 +7347,8 @@ export function OneLocationAgentPageContent({
       current = false;
     };
   }, [
+    accountSettingsRevision,
+    auth.userId,
     backgroundShareEnabled,
     continuousOwnerGrants,
     locationControl.paused,

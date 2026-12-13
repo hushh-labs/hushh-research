@@ -560,115 +560,127 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
     }
 
     public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
-        onMain {
-            if manager.authorizationStatus != .authorizedAlways {
-                self.backgroundPublisher.stop()
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.locationManagerDidChangeAuthorization(manager)
             }
-            if let permissionCall = self.pendingPermissionCall {
-                self.pendingPermissionCall = nil
-                permissionCall.resolve(self.permissionPayload())
-                return
-            }
+            return
+        }
+        if manager.authorizationStatus != .authorizedAlways {
+            backgroundPublisher.stop()
+        }
+        if let permissionCall = pendingPermissionCall {
+            pendingPermissionCall = nil
+            permissionCall.resolve(permissionPayload())
+            return
+        }
 
-            if let watchStartCall = self.pendingWatchStartCall {
-                switch manager.authorizationStatus {
-                case .authorizedAlways, .authorizedWhenInUse:
-                    self.pendingWatchStartCall = nil
-                    self.startWatch(watchStartCall)
-                    return
-                case .denied, .restricted:
-                    self.pendingWatchStartCall = nil
-                    watchStartCall.reject("Location permission was not granted.")
-                    return
-                case .notDetermined:
-                    return
-                @unknown default:
-                    self.pendingWatchStartCall = nil
-                    watchStartCall.reject("Location permission state is unavailable.")
-                    return
-                }
-            }
-
-            // A revocation that lands while a watch is already running answers none
-            // of the pending calls above, so it used to fall straight through the
-            // guard below and return. CoreLocation just stops delivering and JS is
-            // never told: the last known point stays on the map and the Location
-            // switch stays ON for someone the OS has already cut off. Every active
-            // watch has to hear about it, and it has to hear it in the same words
-            // the start path uses so isLocationPermissionDeniedError() matches on
-            // the JS side. failWatches is a no-op when nothing is watching.
-            switch manager.authorizationStatus {
-            case .denied, .restricted:
-                self.failWatches("Location permission was not granted.")
-            default:
-                break
-            }
-
-            guard let call = self.pendingLocationCall else { return }
-
+        if let watchStartCall = pendingWatchStartCall {
             switch manager.authorizationStatus {
             case .authorizedAlways, .authorizedWhenInUse:
-                self.requestOneShotLocation(call)
+                pendingWatchStartCall = nil
+                startWatch(watchStartCall)
+                return
             case .denied, .restricted:
-                self.clearPendingLocationCall()?.reject(
-                    "Location permission was not granted."
-                )
+                pendingWatchStartCall = nil
+                watchStartCall.reject("Location permission was not granted.")
+                return
             case .notDetermined:
-                break
+                return
             @unknown default:
-                self.clearPendingLocationCall()?.reject(
-                    "Location permission state is unavailable."
-                )
+                pendingWatchStartCall = nil
+                watchStartCall.reject("Location permission state is unavailable.")
+                return
             }
+        }
+
+        // A revocation that lands while a watch is already running answers none
+        // of the pending calls above, so it used to fall straight through the
+        // guard below and return. CoreLocation just stops delivering and JS is
+        // never told: the last known point stays on the map and the Location
+        // switch stays ON for someone the OS has already cut off. Every active
+        // watch has to hear about it, and it has to hear it in the same words
+        // the start path uses so isLocationPermissionDeniedError() matches on
+        // the JS side. failWatches is a no-op when nothing is watching.
+        switch manager.authorizationStatus {
+        case .denied, .restricted:
+            failWatches("Location permission was not granted.")
+        default:
+            break
+        }
+
+        guard let call = pendingLocationCall else { return }
+
+        switch manager.authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse:
+            requestOneShotLocation(call)
+        case .denied, .restricted:
+            clearPendingLocationCall()?.reject(
+                "Location permission was not granted."
+            )
+        case .notDetermined:
+            break
+        @unknown default:
+            clearPendingLocationCall()?.reject(
+                "Location permission state is unavailable."
+            )
         }
     }
 
     public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        onMain {
-            guard let location = locations.last else {
-                if self.pendingLocationCall != nil {
-                    self.clearPendingLocationCall()?.reject(
-                        "Precise location unavailable."
-                    )
-                }
-                return
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.locationManager(manager, didUpdateLocations: locations)
             }
-
-            let payload = self.locationPayload(location)
-
-            // One-shot getCurrentPosition resolves and clears its single call.
-            if let call = self.clearPendingLocationCall() {
-                call.resolve(payload)
+            return
+        }
+        guard let location = locations.last else {
+            if pendingLocationCall != nil {
+                clearPendingLocationCall()?.reject(
+                    "Precise location unavailable."
+                )
             }
+            return
+        }
 
-            // Continuous watches keep firing on every subsequent fix.
-            self.notifyWatchesSuccess(payload)
+        let payload = locationPayload(location)
 
-            // Background publisher (if active) encrypts + POSTs each fix natively.
-            if self.backgroundPublisher.isActive {
-                self.backgroundPublisher.handle(location: location)
-            }
+        // One-shot getCurrentPosition resolves and clears its single call.
+        if let call = clearPendingLocationCall() {
+            call.resolve(payload)
+        }
+
+        // Continuous watches keep firing on every subsequent fix.
+        notifyWatchesSuccess(payload)
+
+        // Background publisher (if active) encrypts + POSTs each fix natively.
+        if backgroundPublisher.isActive {
+            backgroundPublisher.handle(location: location)
         }
     }
 
     public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        onMain {
-            let message = "Precise location unavailable: \(error.localizedDescription)"
-            // kCLErrorLocationUnknown is TRANSIENT. CoreLocation is saying "not
-            // right now", it keeps trying on its own, and Apple's guidance is to
-            // wait it out. Ending the watch on it meant failWatches() released every
-            // saved call and called stopUpdatingLocation(), so a single blip — a
-            // lift, a tunnel, a moment indoors — permanently stopped live sharing
-            // until the person toggled Location off and on again. Watches and the
-            // one-shot both stay alive until a fix or the bounded timeout.
-            if let locationError = error as? CLError,
-               locationError.code == .locationUnknown {
-                return
+        if !Thread.isMainThread {
+            DispatchQueue.main.async { [weak self] in
+                self?.locationManager(manager, didFailWithError: error)
             }
-            if let call = self.clearPendingLocationCall() {
-                call.reject(message)
-            }
-            self.failWatches(message)
+            return
         }
+        let message = "Precise location unavailable: \(error.localizedDescription)"
+        // kCLErrorLocationUnknown is TRANSIENT. CoreLocation is saying "not
+        // right now", it keeps trying on its own, and Apple's guidance is to
+        // wait it out. Ending the watch on it meant failWatches() released every
+        // saved call and called stopUpdatingLocation(), so a single blip — a
+        // lift, a tunnel, a moment indoors — permanently stopped live sharing
+        // until the person toggled Location off and on again. Watches and the
+        // one-shot both stay alive until a fix or the bounded timeout.
+        if let locationError = error as? CLError,
+           locationError.code == .locationUnknown {
+            return
+        }
+        if let call = clearPendingLocationCall() {
+            call.reject(message)
+        }
+        failWatches(message)
     }
 }

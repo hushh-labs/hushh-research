@@ -5,8 +5,6 @@
 -- (30 days) on one_location_share_grants while keeping non-Circle timed
 -- shares strictly bounded to 24 hours.
 
-BEGIN;
-
 ALTER TABLE one_location_share_grants
   DROP CONSTRAINT IF EXISTS one_location_share_grants_duration_contract;
 
@@ -33,5 +31,3 @@ ALTER TABLE one_location_share_grants
 COMMENT ON CONSTRAINT one_location_share_grants_duration_contract
   ON one_location_share_grants IS
   'timed non-Circle shares stay <= 24h; Circle-backed trip shares allow up to 720h; until_stopped clears duration/expiry.';
-
-COMMIT;

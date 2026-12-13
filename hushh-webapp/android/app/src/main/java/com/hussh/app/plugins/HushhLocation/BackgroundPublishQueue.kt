@@ -8,8 +8,8 @@ package com.hussh.app.plugins.HushhLocation
  * across distinct grants. Caller serializes access with the publisher lock.
  */
 internal class BackgroundPublishQueue(
-    private val now: () -> Long = System::currentTimeMillis,
-    private val maxGrants: Int = 128
+    private val maxGrants: Int = 128,
+    private val now: () -> Long = System::currentTimeMillis
 ) {
     data class Item(val grantId: String, val expiresAtMs: Long?, val body: String)
     private val pendingByGrant = LinkedHashMap<String, Item>()
