@@ -4791,6 +4791,18 @@ def load_capability_graph() -> dict[str, Any]:
     """
     artifact_path = generated_contract_path("kai", "one-capability-graph.v1.json")
     try:
+        artifact_stat = artifact_path.stat()
+    except OSError as exc:
+        raise CapabilityGraphArtifactError("Capability graph artifact is unavailable.") from exc
+    artifact_key = (str(artifact_path), artifact_stat.st_mtime_ns, artifact_stat.st_size)
+    cached = _ARTIFACT_CACHE.get("graph")
+    if (
+        isinstance(cached, dict)
+        and _ARTIFACT_CACHE.get("artifact_key") == artifact_key
+        and _ARTIFACT_CACHE.get("revision") == str(cached.get("revision") or "").strip()
+    ):
+        return cached
+    try:
         payload = json.loads(artifact_path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         raise CapabilityGraphArtifactError("Capability graph artifact is unavailable.") from exc
@@ -4827,9 +4839,7 @@ def load_capability_graph() -> dict[str, Any]:
     )
     _validate_workflow_revision_compatibility(payload, revision=revision)
     _validate_location_brain_model_projections(payload, revision=revision)
-    cached = _ARTIFACT_CACHE.get("graph")
-    if _ARTIFACT_CACHE.get("revision") == revision and isinstance(cached, dict):
-        return cached
+    _ARTIFACT_CACHE["artifact_key"] = artifact_key
     _ARTIFACT_CACHE["revision"] = revision
     _ARTIFACT_CACHE["graph"] = payload
     return payload

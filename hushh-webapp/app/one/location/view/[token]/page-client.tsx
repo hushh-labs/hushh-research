@@ -369,16 +369,41 @@ function PublicLocationMap({
  */
 function TrustFooter() {
   return (
-    <footer className="mt-4 flex items-start gap-3 border-t border-border/60 pt-4">
-      <ShieldCheck
-        className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
-        aria-hidden="true"
-      />
-      <div className="min-w-0 space-y-1">
-        <Footnote data-location-type-role="helper" className="font-semibold">Shared securely through Hussh</Footnote>
-        <LegalText data-location-type-role="row-description" as="p">
-          This link shows a location, who shared it, and when it expires.
-        </LegalText>
+    <footer className="mt-4 space-y-3 border-t border-border/60 pt-4">
+      <div className="flex items-start gap-3">
+        <ShieldCheck
+          className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
+        <div className="min-w-0 space-y-1">
+          <Footnote data-location-type-role="helper" className="font-semibold">Shared securely through Hussh</Footnote>
+          <LegalText data-location-type-role="row-description" as="p">
+            This link shows a location, who shared it, and when it expires.
+          </LegalText>
+        </div>
+      </div>
+      <div
+        data-testid="public-location-growth-cta"
+        className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] bg-[color:var(--app-secondary-surface)] px-3.5 py-3"
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <Footnote data-location-type-role="helper" className="font-semibold text-foreground">
+            Share your own live location privately
+          </Footnote>
+          <LegalText data-location-type-role="row-description" as="p">
+            Time-limited links, trusted Circles, and Save My Soul alerts in Hussh One.
+          </LegalText>
+        </div>
+        <Button
+          asChild
+          variant="secondary"
+          size="sm"
+          className="min-h-11 shrink-0 rounded-full px-4"
+        >
+          <a href="/one/location?utm_source=public_location_link">
+            Try Hussh Location
+          </a>
+        </Button>
       </div>
     </footer>
   );

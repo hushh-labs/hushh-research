@@ -34,7 +34,13 @@ internal object LocationEnvelopeCrypto {
             ECPoint(decode("x"), decode("y")), params.getParameterSpec(ECParameterSpec::class.java)
         )) as ECPublicKey
     }
-    fun encrypt(point: JSONObject, recipient: ECPublicKey, keyId: String): JSONObject {
+    fun encrypt(
+        point: JSONObject,
+        recipient: ECPublicKey,
+        keyId: String,
+        precision: String = "precise",
+        publicationContext: String = "foreground_map_visible"
+    ): JSONObject {
         val pair = KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
         val secret = KeyAgreement.getInstance("ECDH").run { init(pair.private); doPhase(recipient, true); generateSecret() }
         try {
@@ -47,7 +53,8 @@ internal object LocationEnvelopeCrypto {
                 .put("senderEphemeralPublicKeyJwk", JSONObject().put("kty", "EC").put("crv", "P-256")
                     .put("x", encode(coordinate(pub.w.affineX))).put("y", encode(coordinate(pub.w.affineY))))
                 .put("capturedAt", point.getString("capturedAt")).put("sourcePlatform", "android")
-                .put("metadata", JSONObject().put("payload", "coordinate_envelope").put("plaintext", false))
+                .put("publicationContext", publicationContext)
+                .put("metadata", JSONObject().put("payload", "coordinate_envelope").put("plaintext", false).put("precision", precision))
         } finally { secret.fill(0) }
     }
 }

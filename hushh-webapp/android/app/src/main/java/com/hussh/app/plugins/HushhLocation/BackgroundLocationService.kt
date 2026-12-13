@@ -43,6 +43,7 @@ class BackgroundLocationService : Service(), LocationListener {
     }
     private val handler = Handler(Looper.getMainLooper())
     private var ownerUid: String? = null
+    private var bestLocation: Location? = null
     private val authListener = FirebaseAuth.AuthStateListener { auth ->
         if (ownerUid != null && auth.currentUser?.uid != ownerUid) clearSession(true)
     }
@@ -68,8 +69,42 @@ class BackgroundLocationService : Service(), LocationListener {
         return foreground && (Build.VERSION.SDK_INT < 29 || ContextCompat.checkSelfPermission(this,
             Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED)
     }
+    private fun enterForeground() {
+        val notifications = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) {
+            notifications.createNotificationChannel(
+                NotificationChannel("location-sharing", "Location sharing", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val stop = PendingIntent.getService(
+            this,
+            0,
+            Intent(this, BackgroundLocationService::class.java).setAction(STOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, "location-sharing")
+            .setSmallIcon(R.drawable.ic_stat_location_share)
+            .setContentTitle("Location sharing is on")
+            .setContentText("Sharing encrypted location with your approved recipients.")
+            .setOngoing(true)
+            .addAction(0, "Stop sharing", stop)
+            .build()
+        startForeground(4207, notification)
+    }
+
     @SuppressLint("MissingPermission")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Android 12-16 (API 31-36) throws ForegroundServiceDidNotStartInTimeException
+        // if startForegroundService() lands in onStartCommand() and returns without
+        // calling startForeground() — even when stopping immediately. Always satisfy
+        // the foreground contract first before any early-return stopSelf().
+        try {
+            enterForeground()
+        } catch (_: Exception) {
+            clearSession(true)
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == STOP) { clearSession(true); stopSelf(); return START_NOT_STICKY }
         return applyPendingSession()
     }
@@ -85,17 +120,9 @@ class BackgroundLocationService : Service(), LocationListener {
             callback?.invoke(false); clearSession(); stopSelf(); return START_NOT_STICKY
         }
         try {
-            val notifications = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= 26) notifications.createNotificationChannel(NotificationChannel(
-                "location-sharing", "Location sharing", NotificationManager.IMPORTANCE_LOW))
-            val stop = PendingIntent.getService(this, 0, Intent(this, BackgroundLocationService::class.java).setAction(STOP),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-            val notification = NotificationCompat.Builder(this, "location-sharing")
-                .setSmallIcon(R.drawable.ic_stat_location_share).setContentTitle("Location sharing is on")
-                .setContentText("Sharing encrypted location with your approved recipients.")
-                .setOngoing(true).addAction(0, "Stop sharing", stop).build()
-            startForeground(4207, notification)
+            enterForeground()
             manager.removeUpdates(this)
+            bestLocation = null
             publisher.start(session)
             ownerUid = session.ownerUid
             val precise = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -109,10 +136,19 @@ class BackgroundLocationService : Service(), LocationListener {
         } catch (_: Exception) { publisher.stop(); callback?.invoke(false); stopSelf() }
         return START_NOT_STICKY
     }
-    override fun onLocationChanged(location: Location) { if (hasPermission()) publisher.handle(location) else publisher.stop() }
+    override fun onLocationChanged(location: Location) {
+        if (!hasPermission()) {
+            publisher.stop()
+            return
+        }
+        if (!LocationFixArbitrator.isBetterLocation(location, bestLocation)) return
+        bestLocation = location
+        publisher.handle(location)
+    }
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         FirebaseAuth.getInstance().removeAuthStateListener(authListener)
+        bestLocation = null
         publisher.stop(false)
         manager.removeUpdates(this)
         if (instance === this) instance = null
