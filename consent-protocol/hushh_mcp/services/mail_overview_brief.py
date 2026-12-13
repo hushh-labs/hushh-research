@@ -965,17 +965,26 @@ def _verify_obligation(
     body_fingerprint = mail_repeats.body_digest(primary.subject, primary.text)
     # The model's own summary is used only when it is grounded and finished (who asked, the stated sum,
     # the stated date, no day-relative word); otherwise it is written here from the verified parts.
+    # A signature or correction can fall outside a short evidence span. Accept only
+    # names grounded in the primary message, never use them for routing or grouping.
+    author = _plain_clip(raw.get("requester"), 40) or ""
+    if not author.isalpha() or author.casefold() not in {
+        word.casefold() for word in _WORD.findall(primary.text)
+    }:
+        author = ""
+    display = author or primary.person
     proposed = mail_card_copy.without_honorific(
         _plain_clip(raw.get("summary"), mail_card_copy.SUMMARY_MAX) or ""
     )
     if proposed and not (
         _numbers(proposed) <= (quoted | _numbers(primary.haystack))
-        and _reason_is_supported(proposed, evidence)
+        and _reason_is_supported(proposed, [*evidence, (primary, primary.text)])
     ):
         proposed = None
     summary, summary_is_models = mail_card_copy.finished_summary(
         proposed,
-        person=primary.person,
+        person=display,
+        task=title,
         kind=kind,
         due=due_day,
         due_label=due_label,
@@ -998,6 +1007,7 @@ def _verify_obligation(
         "title": title,
         "reason": reason,
         "summary": summary,
+        "_requester": author,
         "_summary_written": not summary_is_models,
         "_reason_repaired": reason_repaired,
         "_title_repaired": title_repaired,
@@ -1081,6 +1091,7 @@ def _card(
         "priority": weightiest["priority"],
         "context": lead["context"],
         "person": lead["person"],
+        **({"_requester": lead["_requester"]} if lead.get("_requester") else {}),
         "due": lead["due"],
         "term": lead["term"],
         "action": {

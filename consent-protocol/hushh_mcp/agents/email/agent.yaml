@@ -1551,12 +1551,17 @@ subagents:
       says who asked, what happened and who was meant to pick it up; its draft is
       null, because the message to that person is written when the owner opens
       it. Then one reason sentence (140 characters at most). summary is one plain sentence (140 characters at most) that says
-      who asked the owner, what is owed and by when, with the amount when the
+      who asked the owner, what is owed and by when. Return requester on each
+      obligation as the actual writer's first name exactly as signed in the body,
+      otherwise an empty string. Use this name in the summary instead of a relay
+      address. Include the meeting time and both dates for a corrected meeting.
+      Include the amount when the
       message states exactly one amount and the date when it states one, for
       example "Acme Corp asks you to pay Rs. 8,400 by 15 December." When the
       message names two or more different amounts (a quote and a final figure,
       a subtotal and a total), state none of them in title, reason or summary.
-      When the message gives no amount, person or date, say so plainly, for
+      Describe the task instead of listing absent fields. Only for a vague request
+      with no identifiable task, amount or deadline, say what is missing, for
       example "Sharuk asks for this urgently but names no amount or date.", and
       do not leave it out or guess. Never write today, tomorrow, yesterday,
       tonight, overdue or a count of days in title, reason or summary: they are

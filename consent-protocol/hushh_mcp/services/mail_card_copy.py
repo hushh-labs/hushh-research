@@ -312,6 +312,7 @@ def compose_summary(
     due_label: str | None,
     amounts: list[str],
     term: str | None = None,
+    task: str = "",
 ) -> str:
     """The line when the model's own is missing or unfinished: only facts the mail proved.
 
@@ -321,6 +322,10 @@ def compose_summary(
     """
     who = " ".join(without_honorific(person).split())[:40] or "Someone"
     lead = f"{'Promised' if kind == 'follow_up' else 'Asked'} by {who}"
+    if task and ("@" in who or (not amounts and not due_label and not term)):
+        label = who if "@" not in who else "The sender"
+        verb = "promised to" if kind == "follow_up" else "asks you to"
+        lead = f"{label} {verb} {_lower_first(task.rstrip('.'))}"
     if amounts:
         lead += " for " + " and ".join(amounts)
     when: list[str] = []
@@ -329,7 +334,7 @@ def compose_summary(
     if due_label:
         label = " ".join(due_label.split())
         when.append(label[:1].lower() + label[1:])
-    if not amounts and not when:
+    if not task and not amounts and not when:
         return clip_at_boundary(f"{lead}, with no amount or date stated.", SUMMARY_MAX)
     return clip_at_boundary(", ".join([lead, *when]) + ".", SUMMARY_MAX)
 
@@ -390,13 +395,14 @@ def finished_summary(
     amounts: list[str],
     term: str | None,
     no_amount: bool = False,
+    task: str = "",
 ) -> tuple[str, bool]:
     """The summary to show and whether it is the model's own (True) or written here (False)."""
     text = " ".join(str(proposed or "").split())
     if summary_is_finished(text, person=person, amounts=amounts, due=due, no_amount=no_amount):
         return text, True
     return compose_summary(
-        person=person, kind=kind, due_label=due_label, amounts=amounts, term=term
+        person=person, kind=kind, due_label=due_label, amounts=amounts, term=term, task=task
     ), False
 
 
@@ -466,7 +472,7 @@ def finish_card(card: dict[str, Any], *, today: date | None = None) -> dict[str,
             kind = "follow_up" if card.get("kind") == "follow_up" else "reply"
             title = join_titles([str(item["title"]) for item in opened])
             summary = multi_summary(
-                person=person,
+                person=card.get("_requester") or ("The sender" if "@" in person else person),
                 kind=kind,
                 tasks=[
                     (

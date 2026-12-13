@@ -106,9 +106,11 @@ def fingerprint(identity: str) -> str:
     # model either.
     attention = copy.deepcopy(properties.get("attention", {}))
     item = attention.get("items", {})
-    item.get("properties", {}).pop("summary", None)
+    optional = {"summary", "requester"}
+    for field in optional:
+        item.get("properties", {}).pop(field, None)
     if "required" in item:
-        item["required"] = [name for name in item["required"] if name != "summary"]
+        item["required"] = [name for name in item["required"] if name not in optional]
     if attention:
         properties["attention"] = attention
     shape = json.dumps(

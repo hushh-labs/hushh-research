@@ -40,7 +40,7 @@ COPY_QUOTE_WORDS = 8
 # The client reads at most this many proofs for one card.
 MAX_EVIDENCE = 4
 # Not shown and not sent to the model: how a card was grouped and which messages it counted.
-PRIVATE_KEYS = ("_body", "_body_long", "_proofs")
+PRIVATE_KEYS = ("_requester", "_body", "_body_long", "_proofs")
 
 _TYPOGRAPHY = str.maketrans(
     {

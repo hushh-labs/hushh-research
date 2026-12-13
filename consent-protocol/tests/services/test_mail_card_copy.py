@@ -221,7 +221,7 @@ def test_a_summary_with_a_figure_the_mail_never_states_is_replaced():
     assert checked["repaired"]["summary_written_by_code"] == 1
 
 
-def test_a_vague_request_shows_who_asked_and_that_no_amount_or_date_was_given():
+def test_a_task_without_a_deadline_keeps_the_ask():
     rows = [
         _row(
             "g1",
@@ -237,7 +237,7 @@ def test_a_vague_request_shows_who_asked_and_that_no_amount_or_date_was_given():
         "pls create new salary as soon as possible",
     )
     [card] = _verify(rows, [item])["attention"]
-    assert card["summary"] == "Asked by Sharuk, with no amount or date stated."
+    assert card["summary"] == "Sharuk asks you to create new salary."
 
 
 def test_a_reason_that_says_today_is_replaced_by_one_that_states_its_dates():
