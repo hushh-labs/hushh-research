@@ -652,6 +652,8 @@ class PodCalendarService(GoogleCalendarService):
 
     connections: PodGoogleConnections
 
+    supports_primary_fallback: bool = True
+
     async def list_calendars(
         self,
         *,
@@ -660,8 +662,9 @@ class PodCalendarService(GoogleCalendarService):
         page_token: str | None = None,
         expected_binding: tuple[str, ...] | None = None,
         include_hidden_invitations: bool = False,
+        fallback_to_primary: bool = False,
     ) -> dict[str, Any]:
-        """List subscribed calendars, degrading cleanly to primary when list scope is absent."""
+        """List subscribed calendars, degrading cleanly to primary when requested by chat tools."""
         await credentials.ensure_loaded()
         try:
             return dict(
@@ -674,7 +677,11 @@ class PodCalendarService(GoogleCalendarService):
                 )
             )
         except GoogleConnectionError as exc:
-            if exc.reason_code != "calendar_list_permission_required" or page_token:
+            if (
+                not fallback_to_primary
+                or exc.reason_code != "calendar_list_permission_required"
+                or page_token
+            ):
                 raise
             held = self.connections.require_current("calendar")
             binding = await self.connections.read_grant_binding(user_id=user_id, service="calendar")

@@ -708,6 +708,7 @@ def build_one_instruction_blocks(
     split_clock: bool = False,
     is_live_audio: bool = False,
     model_name: str | None = None,
+    is_pod_mode: bool | None = None,
 ) -> InstructionBlocks:
     """Return One's strict 3-layer byte-stable prompt blocks (stable, context, volatile)."""
     return _build_one_instruction_blocks(
@@ -717,6 +718,7 @@ def build_one_instruction_blocks(
         split_clock=split_clock,
         is_live_audio=is_live_audio,
         model_name=model_name,
+        is_pod_mode=pod_mode() if is_pod_mode is None else is_pod_mode,
     )
 
 
@@ -734,6 +736,7 @@ def _compose_one_instruction_parts(
         context,
         split_clock=split_clock,
         is_live_audio=is_live_audio,
+        is_pod_mode=pod_mode(),
     )
     if split_clock:
         return blocks.stable, blocks.legacy_draft, blocks.context + blocks.volatile

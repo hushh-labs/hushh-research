@@ -603,7 +603,7 @@ async def test_pod_google_connections_list_token_passes_account_id_and_degrades_
         connections=conns,
         proposals=pod_google_connections.PodCalendarProposalStore(connections=conns),
     )
-    degraded = await service.list_calendars(user_id="owner-1")
+    degraded = await service.list_calendars(user_id="owner-1", fallback_to_primary=True)
     assert degraded["primary_only_fallback"] is True
     assert degraded["returned_count"] == 1
     assert degraded["calendars"][0]["id"] == "primary"

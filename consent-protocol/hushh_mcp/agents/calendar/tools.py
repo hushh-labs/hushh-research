@@ -1135,9 +1135,14 @@ async def calendar_calendars(
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
         tool_context.state[STATE_CALENDAR_OFFER] = None
         before = await _read_binding(service, user_id)
-        result = await service.list_calendars(
-            user_id=user_id, max_results=_bounded_limit(limit), page_token=page_token
-        )
+        list_kwargs: dict[str, Any] = {
+            "user_id": user_id,
+            "max_results": _bounded_limit(limit),
+            "page_token": page_token,
+        }
+        if getattr(service, "supports_primary_fallback", False):
+            list_kwargs["fallback_to_primary"] = True
+        result = await service.list_calendars(**list_kwargs)
         await _check_stable_binding(service, user_id, before)
         _remember_offer(
             tool_context,
@@ -2304,7 +2309,7 @@ async def _propose(
         or plan.get("opening_selection")
         or plan.get("shared_opening_selection")
         or clarification_time_zone is not None
-        or (action == "create" and source_binding is not None and plan_zone and plan_zone != "UTC")
+        or (action == "create" and source_binding is not None and bool(plan_zone))
         else owner_zone
     )
     if plan.get("all_day") and plan.get("calendar_time_zone"):

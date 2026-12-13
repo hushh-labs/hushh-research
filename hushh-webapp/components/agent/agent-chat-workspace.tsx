@@ -9083,10 +9083,19 @@ export function AgentChatWorkspace({
         if (isWorkspaceMountedRef.current && isTurnSessionActive() && stopOutcome?.waiting.length) {
           setQueuedPlacement(stopOutcome.waiting, "waiting");
         }
-        // Always abort the client SSE reader after signaling stop so a lingering
-        // HTTP socket never wedges SerialAgentOperationQueue for the next turn.
+        // Abort immediately if the server did not acknowledge /stop; if /stop
+        // succeeded, allow a brief graceful drain for RUN_FINISHED before
+        // forcing client abort so a lingering socket can never wedge the queue.
         if (!streamAbortController.signal.aborted) {
-          streamAbortController.abort();
+          if (stopOutcome?.stopped) {
+            window.setTimeout(() => {
+              if (!streamAbortController.signal.aborted) {
+                streamAbortController.abort();
+              }
+            }, 1500);
+          } else {
+            streamAbortController.abort();
+          }
         }
       };
 
