@@ -95,6 +95,8 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   const [loading, setLoading] = useState(true);
   const pageGeneration = useRef(0);
   const detailGeneration = useRef(0);
+  const retirePage = useCallback(() => { pageGeneration.current++; }, []);
+  const retireDetail = useCallback(() => { detailGeneration.current++; }, []);
   const closeDetail = useCallback(() => {
     detailGeneration.current++; setDetail(null); setDetailFailed(false);
     if (caseId) onCaseClose?.();
@@ -128,8 +130,8 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     setPage(null); setLoading(true); reload();
     const timer = setInterval(reload, 15000);
     window.addEventListener(FEED_STATE_CHANGED_EVENT, reload);
-    return () => { retired = true; pageGeneration.current++; clearInterval(timer); window.removeEventListener(FEED_STATE_CHANGED_EVENT, reload); };
-  }, [active, refresh]);
+    return () => { retired = true; retirePage(); clearInterval(timer); window.removeEventListener(FEED_STATE_CHANGED_EVENT, reload); };
+  }, [active, refresh, retirePage]);
   const open = useCallback(async (id: string, item?: AttentionCase) => {
     const generation = ++detailGeneration.current;
     const current = () => generation === detailGeneration.current && isCurrent();
@@ -150,9 +152,9 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
     if (!active || !caseId) return;
     if (/^[a-f0-9]{64}$/.test(caseId)) void open(caseId);
     else setDetailFailed(true);
-    return () => { detailGeneration.current++; };
-  }, [active, caseId, open]);
-  useEffect(() => () => { detailGeneration.current++; }, []);
+    return retireDetail;
+  }, [active, caseId, open, retireDetail]);
+  useEffect(() => retireDetail, [retireDetail]);
   const feedback = async (item: AttentionCase, operation: AttentionFeedback) => {
     if (busy) return;
     setBusy(true);
