@@ -11,8 +11,10 @@ import { CacheService, CACHE_KEYS, CACHE_TTL } from "@/lib/services/cache-servic
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
-import { formatCurrency as formatPrice } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import {
+  formatNativeCurrency,
+  inferListingCurrency,
+} from "@/lib/kai/market-value-format";
 interface ProfileBasedPicksListProps {
   userId: string;
   vaultOwnerToken: string;
@@ -52,7 +54,6 @@ export function ProfileBasedPicksList({
   onAdd,
   limit = 3,
 }: ProfileBasedPicksListProps) {
-  useMarketCurrency();
   const [loading, setLoading] = useState(true);
   const [riskProfile, setRiskProfile] = useState("balanced");
   const [picks, setPicks] = useState<KaiDashboardProfilePick[]>([]);
@@ -179,7 +180,7 @@ export function ProfileBasedPicksList({
                       {pick.sector ? ` • ${pick.sector}` : ""}
                     </p>
                     <p className="text-[11px] text-muted-foreground">
-                      {formatPrice(pick.price)}
+                      {formatNativeCurrency(pick.price, inferListingCurrency(pick.symbol))}
                       {change !== null ? (
                         <span
                           className={cn(

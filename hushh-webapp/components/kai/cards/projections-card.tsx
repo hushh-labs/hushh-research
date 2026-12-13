@@ -10,8 +10,7 @@ import { Icon } from "@/lib/morphy-ux/ui";
 import { BarChart, Bar, XAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { CHART_ANIMATION_ACTIVE, CHART_TOOLTIP_TRIGGER, CHART_RESIZE_DEBOUNCE_MS } from "@/components/ui/chart";
 
-import { formatCurrencyWhole as formatCurrency, formatCurrencyShort as formatCompact } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoneyWhole as formatCurrency, formatSavedPortfolioMoneyShort as formatCompact } from "@/lib/kai/market-value-format";
 // =============================================================================
 // TYPES
 // =============================================================================
@@ -72,7 +71,6 @@ function MRDSection({ mrd }: { mrd: MRDEstimate }) {
 }
 
 export function ProjectionsCard({ projections, className, isLoading }: ProjectionsCardProps) {
-  useMarketCurrency();
   const { estimated_cash_flow: cashFlow, mrd_estimate: mrd } = projections || {};
 
   const stats = useMemo(() => {
