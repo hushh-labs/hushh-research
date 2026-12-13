@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { GoalEditor } from "./goal-editor";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { areGoalsAvailable } from "@/lib/goals/availability";
 import { beginGoalTaskReview, GOAL_MATCH_DESCRIPTION, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { Button } from "@/lib/morphy-ux/button";
@@ -19,22 +19,30 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 
 const NO_SAVED_TASKS: readonly TodoItem[] = [];
 
-export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpenChange, hidden }: {
+export function ChatGoalPlanCard({
+  proposal, credentials, onSettled, onEditorOpenChange, hidden, conversational = false,
+  actionsDisabled = false, onAnswer, onRefine,
+}: {
   proposal: GoalPlanProposal;
   credentials: TodoWriteParams;
   onSettled?: (outcome: ChatPlanningOutcome) => void;
   onEditorOpenChange?: (open: boolean) => void;
   hidden?: boolean;
+  conversational?: boolean;
+  actionsDisabled?: boolean;
+  onAnswer?: (answer: string) => void;
+  onRefine?: (approach?: string) => void;
 }) {
-  const { approaches, ...basePlan } = proposal;
+  const { approaches, clarification, ...basePlan } = proposal;
   const [open, setOpen] = useState(false);
   const [matchReview, setMatchReview] = useState<GoalTaskReview | null>(null);
-  const matchAvailable = resolveAppEnvironment() === "development";
+  const matchAvailable = areGoalsAvailable();
   const [selection, setSelection] = useState("");
   const [draft, setDraft] = useState<GoalPlanInput | null>(null);
   const [submitted, setSubmitted] = useState<GoalPlanInput | null>(null);
   const approachPickerId = useId();
   const chosenApproach = selection === "" ? undefined : approaches?.[Number(selection)];
+  const inlinePlan = chosenApproach ? { ...basePlan, steps: chosenApproach.steps } : basePlan;
   useLayoutEffect(() => {
     onEditorOpenChange?.(open);
     return () => onEditorOpenChange?.(false);
@@ -114,9 +122,10 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
       return;
     }
     setError(null);
-    setSelection("");
-    setDraft(approaches ? null : basePlan);
-    if (!approaches) {
+    if (!conversational) setSelection("");
+    const initialPlan = conversational && chosenApproach ? inlinePlan : approaches ? null : basePlan;
+    setDraft(initialPlan);
+    if (initialPlan) {
       setMatchReview(beginGoalTaskReview(credentials.userId));
       void loadSavedTasks();
     }
@@ -164,7 +173,7 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
 
   async function save(plan: GoalPlanInput) {
     const current = currentReview();
-    if (!draft || (submitted && !canRetry) || inFlight.current || !current()) return;
+    if (clarification || (submitted && !canRetry) || inFlight.current || !current()) return;
     // The first request may have persisted even if its response was lost.
     const submission = submitted ?? { ...plan, category: plan.category?.trim() || null };
     inFlight.current = true;
@@ -196,11 +205,86 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
   }
 
   const stepCount = basePlan.steps?.length ?? 0;
-  const description = submitted ? "Save needs confirmation" : approaches ? "2 approaches" :
+  const description = submitted ? "Save needs confirmation" : approaches ? `${approaches.length} approaches` :
     stepCount ? `${stepCount} proposed ${stepCount === 1 ? "task" : "tasks"}` : "Goal proposal";
+  const inlineDisabled = Boolean(hidden || actionsDisabled || saving || checking || open);
+  const canSaveInline = !clarification && (!approaches || Boolean(chosenApproach));
+  const visible = !hidden || (conversational && Boolean(submitted));
+  const shownPlan = submitted ?? inlinePlan;
   return (
-    <div hidden={hidden && !outcome}>
-      {outcome ? <ChatPlanningReceipt outcome={outcome} /> : !hidden ? (
+    <div hidden={!visible && !outcome}>
+      {outcome ? <ChatPlanningReceipt outcome={outcome} /> : conversational && visible ? (
+        <section aria-label="Draft goal" className="my-3 max-w-xl space-y-3">
+          <div className="min-w-0 space-y-1 break-words">
+            <p className="text-xs font-medium text-muted-foreground">Draft goal</p>
+            <h3 className="text-base font-semibold">{shownPlan.title}</h3>
+            <p className="whitespace-pre-wrap text-sm">{shownPlan.outcome}</p>
+            {shownPlan.targetDate && (
+              <p className="text-sm text-muted-foreground">Target <time dateTime={shownPlan.targetDate}>{shownPlan.targetDate}</time></p>
+            )}
+          </div>
+          {approaches && !submitted && (
+            <div role="group" aria-label="Goal approaches" className="grid min-w-0 gap-2">
+              {approaches.map((approach, index) => (
+                <Button key={approach.label} type="button" variant="plain"
+                  aria-pressed={selection === String(index)} disabled={inlineDisabled}
+                  aria-labelledby={`${approachPickerId}-choice-${index}`}
+                  aria-describedby={`${approachPickerId}-effect-${index}`}
+                  className="h-auto min-h-11 w-full min-w-0 justify-start whitespace-normal rounded-xl border border-border px-3 py-2 text-left aria-pressed:bg-muted"
+                  onClick={() => {
+                    if (onAnswer) onAnswer(`I prefer ${approach.label}. Update the goal and tasks for that approach.`);
+                    else setSelection(String(index));
+                  }}>
+                  <span className="min-w-0 space-y-0.5 text-left [overflow-wrap:anywhere]">
+                    <span id={`${approachPickerId}-choice-${index}`} className="block text-sm font-medium">{approach.label}</span>
+                    <span id={`${approachPickerId}-effect-${index}`} className="block text-sm font-normal text-muted-foreground">{approach.tradeoff}</span>
+                  </span>
+                </Button>
+              ))}
+            </div>
+          )}
+          {(!approaches || chosenApproach || submitted) && Boolean(shownPlan.steps?.length) && (
+            <ul aria-label="Proposed tasks" className="list-disc space-y-1 break-words pl-5 text-sm">
+              {shownPlan.steps?.map(step => <li key={step}>{step}</li>)}
+            </ul>
+          )}
+          {clarification && (
+            <div className="space-y-2">
+              <p className="break-words text-sm font-medium">{clarification.question}</p>
+              <div role="group" aria-label="Answers" className="flex flex-wrap gap-2">
+                {clarification.answers.map(answer => (
+                  <Button key={answer} type="button" variant="plain" disabled={inlineDisabled || !onAnswer}
+                    className="h-auto min-h-11 max-w-full whitespace-normal break-words border border-border py-2 text-left aria-pressed:bg-muted"
+                    onClick={() => onAnswer?.(answer)}>{answer}</Button>
+                ))}
+                {stepCount > 0 && (
+                  <Button type="button" variant="none" disabled={inlineDisabled || !onAnswer}
+                    onClick={() => onAnswer?.("Use the current goal draft with the steps shown.")}>Use this draft</Button>
+                )}
+              </div>
+            </div>
+          )}
+          {error && !open && <p role="alert" className="text-sm text-muted-foreground">{error}</p>}
+          {submitted && !open ? (
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="plain" disabled={checking || saving || actionsDisabled}
+                onClick={() => void checkSaveStatus()}>{checking ? "Checking…" : "Check status"}</Button>
+              {canRetry && (
+                <Button type="button" disabled={inlineDisabled}
+                  onClick={() => void save(submitted)}>Retry save</Button>
+              )}
+            </div>
+          ) : canSaveInline && !submitted ? (
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" disabled={inlineDisabled} onClick={() => void save(inlinePlan)}>Save goal</Button>
+              {onRefine && (
+                <Button type="button" variant="plain" disabled={inlineDisabled} onClick={() => onRefine(chosenApproach?.label)}>Refine in Chat</Button>
+              )}
+              <Button type="button" variant="none" disabled={inlineDisabled} onClick={openReview}>Edit details</Button>
+            </div>
+          ) : null}
+        </section>
+      ) : !hidden ? (
         <ChatPlanningPreview kind="goal" title={proposal.title}
           description={matchAvailable && !approaches && !submitted ? description + ". " + GOAL_MATCH_DESCRIPTION : description}
           reviewLabel={matchAvailable && !approaches && !submitted ? "Review with task suggestions" : undefined}

@@ -328,6 +328,7 @@ class VirginStandbyRuntime:
                             for env_name in env_names:
                                 os.environ[env_name] = val
 
+                    os.environ.setdefault("POD_IDLE_GRACE_SECONDS", "600")
                     raw_epoch = payload.get("placement_epoch")
                     epoch_str = str(raw_epoch if raw_epoch is not None else "").strip()
                     if epoch_str.isdigit() and int(epoch_str) > 0:

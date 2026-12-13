@@ -320,6 +320,66 @@ def test_blocks_on_asymmetric_ours_backsync_merge(tmp_path: Path) -> None:
     assert any("Asymmetric merge fidelity violation" in b for b in report["blockers"])
 
 
+def test_allows_clean_ort_cherry_pick_superset_backsync_merge(tmp_path: Path) -> None:
+    mod = _load_module()
+    repo = _init_three_lane_repo(tmp_path)
+
+    svc_dir = repo / "consent-protocol" / "hushh_mcp" / "services"
+    svc_dir.mkdir(parents=True, exist_ok=True)
+    _git(repo, "checkout", "main")
+    for idx in range(4):
+        (svc_dir / f"svc_{idx}.py").write_text(
+            f"V = 0\nPAD_1 = 1\nPAD_2 = 2\nPAD_3 = 3\nPAD_4 = 4\nEXTRA_{idx} = False\n",
+            encoding="utf-8",
+        )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "chore: seed service files on base")
+    _git(repo, "checkout", "uat")
+    _git(repo, "merge", "--ff-only", "main")
+    _git(repo, "checkout", "dev")
+    _git(repo, "merge", "--ff-only", "main")
+
+    for idx in range(4):
+        (svc_dir / f"svc_{idx}.py").write_text(
+            f"V = 1\nPAD_1 = 1\nPAD_2 = 2\nPAD_3 = 3\nPAD_4 = 4\nEXTRA_{idx} = False\n",
+            encoding="utf-8",
+        )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "feat(dev): initial changes")
+    shared_sha = _git(repo, "rev-parse", "HEAD")
+
+    for idx in range(4):
+        (svc_dir / f"svc_{idx}.py").write_text(
+            f"V = 1\nPAD_1 = 1\nPAD_2 = 2\nPAD_3 = 3\nPAD_4 = 4\nEXTRA_{idx} = True\n",
+            encoding="utf-8",
+        )
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "feat(dev): subsequent advancement")
+
+    _git(repo, "checkout", "uat")
+    _git(repo, "cherry-pick", shared_sha)
+
+    _git(repo, "checkout", "dev")
+    _git(
+        repo,
+        "merge",
+        "--no-ff",
+        "uat",
+        "-m",
+        "chore(sync): symmetric back-sync of cherry-picked uat",
+    )
+
+    report = mod.build_parity_report(
+        repo,
+        dev_ref="dev",
+        uat_ref="uat",
+        main_ref="main",
+        require_clean_upstream=True,
+    )
+    assert report["merge_fidelity"]["violation_count"] == 0
+    assert report["status"] == "ready", report["blockers"]
+
+
 def test_release_manifest_and_serving_parity_enforcement(tmp_path: Path) -> None:
     mod = _load_module()
     repo = _init_three_lane_repo(tmp_path)

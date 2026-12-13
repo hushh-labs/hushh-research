@@ -724,14 +724,30 @@ function pendingLookupItemToConsentEntry(
   };
 }
 
+function activeConsentDatesSummary(entry: ConsentCenterEntry): string | null {
+  const startLabel = formatDate(entry.issued_at);
+  const endLabel = formatDate(entry.expires_at);
+  const parts: string[] = [];
+  if (startLabel) parts.push(`Started ${startLabel}`);
+  if (endLabel) parts.push(`Ends ${endLabel}`);
+  else if (startLabel) parts.push("No end date");
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 function ConsentEntryRow({
   entry,
   selected,
   onSelect,
+  showActiveLifecycle = false,
+  onStop,
+  stopBusy = false,
 }: {
   entry: ConsentCenterEntry;
   selected: boolean;
   onSelect: () => void;
+  showActiveLifecycle?: boolean;
+  onStop?: (entry: ConsentCenterEntry) => void;
+  stopBusy?: boolean;
 }) {
   const isIdentifierHistory =
     entry.kind === "history" && Boolean(entry.consent_trails?.length);
@@ -741,6 +757,15 @@ function ConsentEntryRow({
   const supportingCopy = isIdentifierHistory
     ? entrySummary(entry)
     : scopeLabel || entrySummary(entry);
+  const activeDates =
+    showActiveLifecycle || entry.kind === "active_grant"
+      ? activeConsentDatesSummary(entry)
+      : null;
+  const canStopInline =
+    Boolean(onStop) &&
+    (showActiveLifecycle || entry.kind === "active_grant") &&
+    !isDriveSharingEntry(entry) &&
+    isRevocableConsentStatus(entry.status);
 
   return (
     <SettingsRow
@@ -757,25 +782,54 @@ function ConsentEntryRow({
               : "Connected"}
           </span>
         ) : (
-          <span className="line-clamp-2">
-            <span>{supportingCopy}</span>
-            {counterpartSubtitle ? (
-              <>
-                <span aria-hidden="true"> · </span>
-                <span>{counterpartSubtitle}</span>
-              </>
+          <span className="flex flex-col gap-0.5">
+            <span className="line-clamp-2">
+              <span>{supportingCopy}</span>
+              {counterpartSubtitle ? (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  <span>{counterpartSubtitle}</span>
+                </>
+              ) : null}
+            </span>
+            {activeDates ? (
+              <span
+                data-testid="consent-active-row-dates"
+                className="text-[11.5px] leading-[16px] tabular-nums text-[color:var(--app-secondary-label)]"
+              >
+                {activeDates}
+              </span>
             ) : null}
           </span>
         )
       }
       trailing={
         entry.kind === "connection" ? null : (
-          <Badge data-consent-role="status"
-            variant="outline"
-            className={cn("shrink-0 font-medium", badgeClassName(entry.status))}
-          >
-            {formatStatus(entry.status)}
-          </Badge>
+          <div className="flex shrink-0 items-center gap-2">
+            {canStopInline && onStop ? (
+              <Button
+                type="button"
+                variant="plain"
+                size="sm"
+                disabled={stopBusy}
+                data-testid="consent-active-row-stop"
+                title={`Stop sharing with ${resolveCounterpartLabel(entry)}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onStop(entry);
+                }}
+                className="h-7 rounded-full border border-rose-500/30 px-2.5 text-[12px] font-medium text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+              >
+                {stopBusy ? "Stopping…" : "Stop"}
+              </Button>
+            ) : null}
+            <Badge data-consent-role="status"
+              variant="outline"
+              className={cn("shrink-0 font-medium", badgeClassName(entry.status))}
+            >
+              {formatStatus(entry.status)}
+            </Badge>
+          </div>
         )
       }
       className={selected ? "bg-accent-surface" : undefined}
@@ -785,7 +839,7 @@ function ConsentEntryRow({
 
 /**
  * One Active row per request ("Food preferences and Dietary constraints").
- * Each field stays its own revocable access, so opening the row lists them,
+ * Each item stays its own revocable access, so opening the row lists them,
  * and each opens the same sheet a single row does.
  */
 function ConsentActiveRequestRow({
@@ -794,12 +848,16 @@ function ConsentActiveRequestRow({
   selectedEntry,
   selectedId,
   onSelectEntry,
+  onStopEntry,
+  isEntryStopBusy,
 }: {
   label: string;
   members: ConsentCenterEntry[];
   selectedEntry: ConsentCenterEntry | null;
   selectedId: string | null;
   onSelectEntry: (entry: ConsentCenterEntry) => void;
+  onStopEntry?: (entry: ConsentCenterEntry) => void;
+  isEntryStopBusy?: (entry: ConsentCenterEntry) => boolean;
 }) {
   const head = members[0]!;
   const isSelected = (entry: ConsentCenterEntry) =>
@@ -817,6 +875,13 @@ function ConsentActiveRequestRow({
   }, [holdsSelection]);
   const counterpartSubtitle =
     head.counterpart_email || head.counterpart_secondary_label || null;
+  const activeDates = activeConsentDatesSummary(head);
+  const revocableMembers = members.filter(
+    (member) => !isDriveSharingEntry(member) && isRevocableConsentStatus(member.status),
+  );
+  const groupStopBusy = Boolean(
+    isEntryStopBusy && revocableMembers.some((member) => isEntryStopBusy(member)),
+  );
   return (
     <div data-testid="consent-active-request-row">
       <SettingsRow
@@ -824,39 +889,97 @@ function ConsentActiveRequestRow({
         leading={<ConsentCounterpartAvatar entry={head} />}
         title={resolveCounterpartLabel(head)}
         description={
-          <span className="line-clamp-2">
-            <span>{label}</span>
-            {counterpartSubtitle ? (
-              <>
-                <span aria-hidden="true"> · </span>
-                <span>{counterpartSubtitle}</span>
-              </>
+          <span className="flex flex-col gap-0.5">
+            <span className="line-clamp-2">
+              <span>{label}</span>
+              {counterpartSubtitle ? (
+                <>
+                  <span aria-hidden="true"> · </span>
+                  <span>{counterpartSubtitle}</span>
+                </>
+              ) : null}
+            </span>
+            {activeDates ? (
+              <span
+                data-testid="consent-active-row-dates"
+                className="text-[11.5px] leading-[16px] tabular-nums text-[color:var(--app-secondary-label)]"
+              >
+                {activeDates}
+              </span>
             ) : null}
           </span>
         }
         trailing={
-          <Badge data-consent-role="status"
-            className={cn("shrink-0 capitalize", badgeClassName(head.status))}
-          >
-            {formatStatus(head.status)}
-          </Badge>
+          <div className="flex shrink-0 items-center gap-2">
+            {onStopEntry && revocableMembers.length > 0 ? (
+              <Button
+                type="button"
+                variant="plain"
+                size="sm"
+                disabled={groupStopBusy}
+                data-testid="consent-active-row-stop"
+                title={`Stop sharing with ${resolveCounterpartLabel(head)}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  for (const member of revocableMembers) {
+                    onStopEntry(member);
+                  }
+                }}
+                className="h-7 rounded-full border border-rose-500/30 px-2.5 text-[12px] font-medium text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+              >
+                {groupStopBusy ? "Stopping…" : "Stop"}
+              </Button>
+            ) : null}
+            <Badge data-consent-role="status"
+              className={cn("shrink-0 capitalize", badgeClassName(head.status))}
+            >
+              {formatStatus(head.status)}
+            </Badge>
+          </div>
         }
         onClick={() => setExpanded((value) => !value)}
         ariaLabel={`${expanded ? "Hide" : "Show"} ${label} from ${resolveCounterpartLabel(head)}`}
       />
       {expanded ? (
         <SettingsGroup embedded separatorInset>
-          {members.map((member) => (
-            <SettingsRow
-              key={member.request_id || member.id}
-              title={consentEntryInformationLabel(member)}
-              description="Shared"
-              chevron
-              onClick={() => onSelectEntry(member)}
-              className={isSelected(member) ? "bg-accent-surface" : undefined}
-              testId="consent-active-request-item"
-            />
-          ))}
+          {members.map((member) => {
+            const memberDates = activeConsentDatesSummary(member);
+            const memberBusy = Boolean(isEntryStopBusy?.(member));
+            const memberCanStop =
+              Boolean(onStopEntry) &&
+              !isDriveSharingEntry(member) &&
+              isRevocableConsentStatus(member.status);
+            return (
+              <SettingsRow
+                key={member.request_id || member.id}
+                title={consentEntryInformationLabel(member)}
+                description={memberDates ? `Shared · ${memberDates}` : "Shared"}
+                trailing={
+                  memberCanStop && onStopEntry ? (
+                    <Button
+                      type="button"
+                      variant="plain"
+                      size="sm"
+                      disabled={memberBusy}
+                      data-testid="consent-active-item-stop"
+                      title={`Stop sharing ${consentEntryInformationLabel(member)}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onStopEntry(member);
+                      }}
+                      className="h-7 rounded-full border border-rose-500/30 px-2.5 text-[12px] font-medium text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+                    >
+                      {memberBusy ? "Stopping…" : "Stop"}
+                    </Button>
+                  ) : undefined
+                }
+                chevron
+                onClick={() => onSelectEntry(member)}
+                className={isSelected(member) ? "bg-accent-surface" : undefined}
+                testId="consent-active-request-item"
+              />
+            );
+          })}
         </SettingsGroup>
       ) : null}
     </div>
@@ -1909,6 +2032,8 @@ function ConsentSurfaceListSection({
   pagination,
   groupByRequest = false,
   decisionFor,
+  onStopEntry,
+  isEntryStopBusy,
 }: {
   loading: boolean;
   emptyMessage: string;
@@ -1917,10 +2042,12 @@ function ConsentSurfaceListSection({
   selectedId: string | null;
   selectedBundleId?: string | null;
   onSelectEntry: (entry: ConsentCenterEntry) => void;
-  /** Active access: one row per request, not one per field. */
+  /** Active access: one row per request, not one per item. */
   groupByRequest?: boolean;
   /** Requests: the ✗ / ✓ a row carries, or null when it cannot decide inline. */
   decisionFor?: (entry: ConsentCenterEntry) => ConsentRowDecision | null;
+  onStopEntry?: (entry: ConsentCenterEntry) => void;
+  isEntryStopBusy?: (entry: ConsentCenterEntry) => boolean;
   pagination: {
     page: number;
     limit: number;
@@ -1952,6 +2079,8 @@ function ConsentSurfaceListSection({
                   selectedEntry={selectedEntry}
                   selectedId={selectedId}
                   onSelectEntry={onSelectEntry}
+                  onStopEntry={onStopEntry}
+                  isEntryStopBusy={isEntryStopBusy}
                 />
               ) : (
                 <ConsentEntryRow
@@ -1970,6 +2099,9 @@ function ConsentSurfaceListSection({
                     )
                   }
                   onSelect={() => onSelectEntry(row.entry)}
+                  showActiveLifecycle
+                  onStop={onStopEntry}
+                  stopBusy={Boolean(isEntryStopBusy?.(row.entry))}
                 />
               ),
             )
@@ -4071,6 +4203,15 @@ export function ConsentCenterPage() {
                       selectedId={selectedId}
                       onSelectEntry={(entry) =>
                         setParam({ requestId: consentSelectionId(entry) })
+                      }
+                      onStopEntry={revokeEntryCalmly}
+                      isEntryStopBusy={(entry) =>
+                        Boolean(
+                          (entry.scope &&
+                            (stoppingScopes.has(entry.scope) ||
+                              isScopeBusy(entry.scope))) ||
+                            isRequestBusy(entry.request_id || entry.id),
+                        )
                       }
                       pagination={activePagination}
                       groupByRequest

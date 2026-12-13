@@ -42,7 +42,22 @@ ENVELOPE_VERSION = 1
 ENVELOPE_ALG = "X25519-HKDF-SHA256-AES256GCM"
 PURPOSE = "owner_feed"
 HKDF_INFO = b"hussh/owner-feed/v1"
-FEED_KINDS = frozenset({"location", "nav", "marketplace", "command", "consent", "information"})
+FEED_KINDS = frozenset(
+    {
+        "location",
+        "location_summary",
+        "messages",
+        "circle_chat",
+        "advisors",
+        "earnings",
+        "nav",
+        "marketplace",
+        "command",
+        "consent",
+        "information",
+        "feed",
+    }
+)
 #: How far a feed's issue time may sit from the agent's clock, either way.
 MAX_CLOCK_SKEW_MS = 5 * 60 * 1000
 _MAX_CIPHERTEXT_BYTES = 512 * 1024
@@ -186,6 +201,33 @@ def project_feed_projection(kind: str, raw: Any) -> dict[str, Any]:
         from hushh_mcp.services.pod_data_door import project_nav_state
 
         return project_nav_state(raw)
+    if kind == "feed":
+        from hushh_mcp.services.pod_data_door import project_feed_state
+
+        try:
+            return project_feed_state(raw)
+        except ValueError:
+            raise OwnerFeedRefused("BAD_PROJECTION") from None
+    if kind in {"location_summary", "messages", "circle_chat", "advisors", "earnings"}:
+        from hushh_mcp.services.pod_data_door import (
+            project_advisors_state,
+            project_circle_chat_state,
+            project_earnings_state,
+            project_location_summary_state,
+            project_messages_state,
+        )
+
+        projectors = {
+            "location_summary": project_location_summary_state,
+            "messages": project_messages_state,
+            "circle_chat": project_circle_chat_state,
+            "advisors": project_advisors_state,
+            "earnings": project_earnings_state,
+        }
+        try:
+            return projectors[kind](raw)
+        except ValueError:
+            raise OwnerFeedRefused("BAD_PROJECTION") from None
     if kind == "marketplace":
         return _project_marketplace_feed(raw)
     if kind != "command" or not isinstance(raw.get("projection"), dict):

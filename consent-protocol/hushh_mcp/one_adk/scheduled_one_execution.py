@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import AsyncExitStack, aclosing
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -11,6 +12,7 @@ from google.adk.apps import App, ResumabilityConfig
 from google.adk.plugins.base_plugin import BasePlugin
 from google.adk.runners import Runner
 from google.genai import types
+from google.genai.errors import ClientError
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 from hushh_mcp.hushh_adk.telemetry import private_telemetry
@@ -21,8 +23,18 @@ from hushh_mcp.one_adk.mcp_call_approval import (
 )
 from hushh_mcp.one_adk.mcp_pending_call import pending_resume_scope, private_pending_call_scope
 from hushh_mcp.one_adk.mcp_turn_scope import McpTurnResources, bind_mcp_turn
-from hushh_mcp.one_adk.request_secrets import consume_request_secret, resolve_request_secret
-from hushh_mcp.one_adk.scheduled_one_agent import build_scheduled_one_agent
+from hushh_mcp.one_adk.request_secrets import (
+    consume_request_secret,
+    resolve_request_secret,
+    store_request_secret,
+)
+from hushh_mcp.one_adk.scheduled_action_approval import (
+    STATE_SCHEDULED_ACTION_APPROVAL,
+    ScheduledActionPort,
+    admit_scheduled_action_receipt,
+    bind_scheduled_action_port,
+)
+from hushh_mcp.one_adk.scheduled_one_agent import build_scheduled_one_agent, scheduled_finish_tool
 from hushh_mcp.one_adk.scheduled_one_result import native_task_outputs
 from hushh_mcp.one_adk.scheduled_session_service import ScheduledSessionService
 from hushh_mcp.runtime_providers.lifecycle import finish_owned_cleanup
@@ -38,15 +50,129 @@ if TYPE_CHECKING:
 
 
 class _AccessPlugin(BasePlugin):
-    def __init__(self, check):
+    def __init__(self, check, *, gemini_model=None, allow_result_repair=False):
         super().__init__(name="scheduled_owner_access")
         self.check = check
+        self.gemini_model = gemini_model
+        self.recovered_forced_call = False
+        self.allow_result_repair = allow_result_repair
+
+    @staticmethod
+    def _allow_automatic_choice(request):
+        config = request.config
+        calling = (
+            config.tool_config.function_calling_config if config and config.tool_config else None
+        )
+        if not calling or calling.mode != "ANY" or calling.allowed_function_names:
+            return False
+        alternate = calling.model_copy(update={"mode": types.FunctionCallingConfigMode.AUTO})
+        tools = config.tool_config.model_copy(update={"function_calling_config": alternate})
+        request.config = config.model_copy(update={"tool_config": tools})
+        request.append_instructions(
+            [
+                "Use an available function for this scheduled step. Propose a requested change "
+                "for review before reporting it. Use finish_task to return the final result."
+            ]
+        )
+        return True
 
     async def before_model_callback(self, *, callback_context, llm_request):
         await self.check()
+        if (
+            callback_context.agent_name == "one"
+            and "propose_scheduled_gmail_send" in llm_request.tools_dict
+        ):
+            llm_request.append_instructions(
+                [
+                    "This scheduled run has no interactive mail editor. For a draft only, "
+                    "return the unsent text with finish_task. It is saved only in the run result. "
+                    "Never claim a Gmail draft, pending review or delivery from generated text. "
+                    "For an explicit send with known recipients call propose_scheduled_gmail_send "
+                    "and let the runtime request approval. Only report delivery from a successful "
+                    "send receipt. If intent, recipients or access are missing, finish blocked "
+                    "with a specific next step. Never repeat a send."
+                ]
+            )
+        if self.recovered_forced_call and callback_context.agent_name == "one":
+            self._allow_automatic_choice(llm_request)
 
     async def before_tool_callback(self, *, tool, tool_args, tool_context):
+        self.allow_result_repair = False
         await self.check()
+
+    async def _infer_once(self, context, request):
+        await self.check()
+        context._invocation_context.increment_llm_call_count()
+        async with aclosing(
+            self.gemini_model.generate_content_async(request, stream=False)
+        ) as responses:
+            async for response in responses:
+                if not response.partial:
+                    await self.check()
+                    return response
+        return None
+
+    async def on_model_error_callback(self, *, callback_context, llm_request, error):
+        """Retry only a rejected, non-streaming inference. ADK still owns every tool call."""
+        from hushh_mcp.one_adk.scheduled_one_agent import admitted_scheduled_surface
+
+        if (
+            self.gemini_model is None
+            or self.recovered_forced_call
+            or not isinstance(error, ClientError)
+            or error.code != 400
+            or error.status != "INVALID_ARGUMENT"
+            or callback_context.agent_name != "one"
+            or not admitted_scheduled_surface(callback_context)
+        ):
+            return None
+        # An unrestricted forced-call grammar includes every declaration. Preserve the
+        # admitted roster and all per-tool permissions when Gemini rejects that grammar.
+        # Narrower callback-imposed allowlists must never take this fallback.
+        retry = llm_request.model_copy()
+        if not self._allow_automatic_choice(retry):
+            return None
+        self.recovered_forced_call = True
+        logging.getLogger(__name__).info("scheduled_model.rejected_forced_call_retry")
+        response = await self._infer_once(callback_context, retry)
+        if response is None or response.get_function_calls():
+            return response
+        # AUTO can stop with prose. Only a fresh task with no tool invocation
+        # can ask for one correction. Never turn text into a completion or
+        # repeat a review, dispatch, or provider call from a resumed task.
+        if (
+            not self.allow_result_repair
+            or response.finish_reason != types.FinishReason.STOP
+            or response.interrupted
+            or response.error_code
+            or not response.content
+            or not any(
+                part.text and part.text.strip() and not part.thought
+                for part in response.content.parts or ()
+            )
+            or not scheduled_finish_tool(retry.tools_dict.get("finish_task"), callback_context)
+        ):
+            return None
+        logging.getLogger(__name__).info("scheduled_model.missing_terminal_correction")
+        retry.append_instructions(
+            [
+                "The previous response did not return a task result. Call finish_task once. "
+                "For a self-contained writing request, include the requested text in summary. "
+                "No tools or actions have run. If anything else is needed, return blocked "
+                "and explain the next step. Never report an unperformed action as completed."
+            ]
+        )
+        corrected = await self._infer_once(callback_context, retry)
+        if (
+            corrected
+            and not corrected.error_code
+            and not corrected.interrupted
+            and corrected.finish_reason in {None, types.FinishReason.STOP}
+        ):
+            calls = corrected.get_function_calls()
+            if len(calls) == 1 and calls[0].name == "finish_task":
+                return corrected
+        return None
 
 
 @dataclass(frozen=True)
@@ -71,6 +197,8 @@ class _Segment:
             self.check,
         )
         self.credential = ""
+        self._memory: Any = None
+        self._wiki_lib: Any = None
 
     async def check(self):
         await self.lease.check()
@@ -112,13 +240,25 @@ class _Segment:
         stack.push_async_callback(self.scope.close)
         from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
         from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
+        from hushh_mcp.one_adk.wiki_recall_tools import optional_pod_wiki_library
+
+        memory = resolve_pod_memory_service()
+        wiki_lib = optional_pod_wiki_library()
+        self._memory = memory
+        self._wiki_lib = wiki_lib
 
         head = build_scheduled_one_agent(
             model=model,
             consent_bundle_lookup=PodConsentReadPort(self.owner).lookup,
             require_function_call=resolved.binding.provider == "gemini",
+            memory_available=memory is not None,
+            environment=self.owner.authority.environment,
         )
-        memory = resolve_pod_memory_service()
+        chat_memory = (
+            PodChatMemory(self.owner, memory, wiki_library=wiki_lib)
+            if (memory is not None or wiki_lib is not None)
+            else None
+        )
         return await stack.enter_async_context(
             Runner(
                 app=App(
@@ -126,15 +266,102 @@ class _Segment:
                     root_agent=head,
                     resumability_config=ResumabilityConfig(is_resumable=True),
                     plugins=[
-                        _AccessPlugin(self.check),
+                        _AccessPlugin(
+                            self.check,
+                            gemini_model=model if resolved.binding.provider == "gemini" else None,
+                            allow_result_repair=(
+                                self.owner.authority.environment == "dev"
+                                # A reclaimed approval always carries its sealed checkpoint.
+                                and self.lease.claimed.get("checkpoint") is None
+                            ),
+                        ),
                         SafeSchemaRetryToolPlugin(),
                         *product_activity_plugins("agent_one"),
                     ],
                 ),
                 session_service=self.sessions,
-                memory_service=PodChatMemory(self.owner, memory) if memory is not None else None,
+                memory_service=chat_memory,
             )
         )
+
+    async def _background_state_delta(self) -> tuple[dict[str, Any], list[str]]:
+        """Hydrate Core Files, Personal Wiki, Pod Memory, and Agent-Custody Goals ephemerally."""
+        from hushh_mcp.one_adk.agent_tree import (
+            STATE_MEMORY_AVAILABLE,
+            STATE_MEMORY_DIGEST,
+            STATE_PKM_CONTEXT,
+        )
+        from hushh_mcp.one_adk.text_runtime import _memory_digest
+        from hushh_mcp.one_adk.wiki_recall_tools import (
+            STATE_WIKI_HOT_DIGEST,
+            build_wiki_hot_digest_context,
+            is_wiki_serving_primary,
+            read_fenced_pod_wiki_hot_digest,
+            read_pod_wiki_migration_state,
+        )
+        from hushh_mcp.services.pod_commit_log import PodLogFenced
+        from hushh_mcp.services.pod_goals_projection import (
+            format_pod_goals_grounding,
+            read_pod_goals_projection,
+        )
+        from hushh_mcp.services.pod_pkm_resolver import PodPkmOwnerMismatch, local_grounding
+
+        await self.check()
+        delta: dict[str, Any] = {"temp:hussh:split_dynamic_context": True}
+        ephemeral_refs: list[str] = []
+
+        wiki_hot = await read_fenced_pod_wiki_hot_digest()
+        if not wiki_hot and self._wiki_lib is not None:
+            try:
+                wiki_hot = await build_wiki_hot_digest_context(self._wiki_lib)
+            except PodLogFenced:
+                raise
+            except Exception:  # noqa: BLE001 - ordinary empty/unreadable wiki degrades safely
+                wiki_hot = ""
+
+        migration_state = await read_pod_wiki_migration_state(self._wiki_lib)
+        suppress_classic = bool(wiki_hot) and is_wiki_serving_primary(migration_state)
+        if self._memory is not None and not suppress_classic:
+            delta[STATE_MEMORY_AVAILABLE] = True
+            delta[STATE_MEMORY_DIGEST] = await _memory_digest(self._memory)
+        else:
+            delta[STATE_MEMORY_AVAILABLE] = False
+            delta[STATE_MEMORY_DIGEST] = ""
+
+        if wiki_hot:
+            delta[STATE_WIKI_HOT_DIGEST] = wiki_hot
+
+        grounding_parts: list[str] = []
+        if not is_wiki_serving_primary(migration_state):
+            try:
+                pkm_text = await local_grounding(self.owner.owner, log=self.lease.journal.log)
+            except (PodLogFenced, PodPkmOwnerMismatch):
+                raise
+            except Exception:  # noqa: BLE001
+                pkm_text = None
+            if pkm_text:
+                grounding_parts.append(pkm_text)
+
+        goals_plan, _ = await read_pod_goals_projection(
+            self.lease.journal.log,
+            hushh_id=self.owner.hushh_id,
+            owner_user_id=self.owner.owner,
+            background=True,
+        )
+        goal_id = self.lease.claimed["terms"].get("goal_id")
+        goals_text = format_pod_goals_grounding(goals_plan, goal_id=goal_id)
+        if goal_id and not goals_text:
+            raise ScheduleRefused("SCHEDULE_GOAL_LINK_UNAVAILABLE")
+        if goals_text:
+            grounding_parts.append(goals_text)
+
+        if grounding_parts:
+            grounding_ref = store_request_secret("\n\n".join(grounding_parts))
+            ephemeral_refs.append(grounding_ref)
+            delta[STATE_PKM_CONTEXT] = grounding_ref
+
+        await self.check()
+        return delta, ephemeral_refs
 
     async def _message(self, continuation: ScheduledContinuation | None):
         if continuation is not None:
@@ -159,13 +386,28 @@ class _Segment:
 
     async def run(self, runner, reference: str, continuation: ScheduledContinuation | None) -> str:
         message = await self._message(continuation)
+        is_pod_action_resume = bool(
+            continuation
+            and isinstance(continuation.approval, dict)
+            and "proposalId" in continuation.approval
+        )
         receipt = admit_resume_receipt(
-            {"mcpApproval": continuation.approval} if continuation else {},
+            {"mcpApproval": continuation.approval}
+            if (continuation and not is_pod_action_resume)
+            else {},
             owner_id=self.owner.owner,
             conversation_id=self.storage.session_id,
         )
+        action_receipt = admit_scheduled_action_receipt(
+            continuation.approval if (continuation and is_pod_action_resume) else None,
+            owner_id=self.owner.owner,
+            conversation_id=self.storage.session_id,
+        )
+        ephemeral_refs: list[str] = [ref for ref in (receipt, action_receipt) if ref]
         try:
-            async with pending_resume_scope(receipt):
+            background_delta, extra_refs = await self._background_state_delta()
+            ephemeral_refs.extend(extra_refs)
+            async with pending_resume_scope(action_receipt or receipt):
                 async with aclosing(
                     runner.run_async(
                         user_id=self.owner.owner,
@@ -173,9 +415,11 @@ class _Segment:
                         invocation_id=self.storage.invocation_id,
                         new_message=message,
                         state_delta={
+                            **background_delta,
                             "hussh:consent_token": reference,
                             "temp:one_execution_surface": "scheduled_task",
                             STATE_MCP_APPROVAL: receipt,
+                            STATE_SCHEDULED_ACTION_APPROVAL: action_receipt,
                         },
                         run_config=RunConfig(max_llm_calls=60, telemetry=private_telemetry()),
                     )
@@ -185,7 +429,8 @@ class _Segment:
             await self.check()
             return await self.outcome()
         finally:
-            consume_request_secret(receipt)
+            for ref in ephemeral_refs:
+                consume_request_secret(ref)
 
     async def outcome(self) -> str:
         checkpoint, _ = await self.storage.checkpoint()
@@ -224,6 +469,7 @@ async def execute_scheduled_one(
                 bind_specialist_runtime(segment.specialists),
                 bind_mcp_turn(segment.scope),
                 bind_mcp_approval_port(ScheduledMcpApprovalPort(segment.owner, segment.storage)),
+                bind_scheduled_action_port(ScheduledActionPort(segment.owner, segment.storage)),
                 private_pending_call_scope(segment.pending),
                 files_access(segment.check),
             ):

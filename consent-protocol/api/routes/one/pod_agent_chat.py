@@ -458,7 +458,12 @@ def _trusted_turn_state(
         STATE_PLAID_CLIENT_READY: plaid_client_ready,
         STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
-        **({"hussh:thread_title": "One"} if forwarded.get("mainChat") is True else {}),
+        "temp:hussh:is_main_chat": forwarded.get("mainChat") is True,
+        **(
+            {"hussh:thread_title": "One", "hussh:is_main_chat": True}
+            if forwarded.get("mainChat") is True
+            else {}
+        ),
     }
     return state, options
 

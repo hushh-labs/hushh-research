@@ -14,7 +14,11 @@ def valuation_prompt(ticker, market_data, peer_data, user_context):
         else "No peer data available."
     )
 
-    user_risk = user_context.get("risk_tolerance", "Balanced") if user_context else "Balanced"
+    user_risk = (
+        (user_context.get("risk_tolerance") or user_context.get("risk_profile") or "Balanced")
+        if user_context
+        else "Balanced"
+    )
 
     labels = {
         "price": "Current Price (provider quote)",

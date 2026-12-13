@@ -148,8 +148,8 @@ for (const [width, height] of [[393, 844], [768, 1024], [1024, 768], [1440, 1000
     await page.mouse.move(0, height!);
     await expectSharedDockFrame(page);
     const navigation = page.locator("[data-bottom-shell-navigation-slot]");
-    await expect(navigation.getByRole("radio", { name: "One", exact: true })).toHaveAttribute("aria-checked", "true");
-    await expect(navigation.getByRole("radio", { name: "Chat", exact: true })).toHaveAttribute("aria-checked", "false");
+    await expect(navigation.getByRole("radio", { name: "Dashboard", exact: true })).toHaveAttribute("aria-checked", "true");
+    await expect(navigation.getByRole("radio", { name: "One", exact: true })).toHaveAttribute("aria-checked", "false");
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width!);
     await page.screenshot({ path: test.info().outputPath(`messages-preview-${width}.png`), animations: "disabled" });
     for (const sidebar of width! >= 768 ? [240, 360] : [0]) {
@@ -189,8 +189,8 @@ for (const width of [393, 768, 960, 1920]) {
     const input = page.getByRole("textbox", { name: "Message", exact: true });
     await expect(input).toBeVisible();
     const navigation = page.locator("[data-bottom-shell-navigation-slot]");
-    await expect(navigation.getByRole("radio", { name: "One", exact: true })).toHaveAttribute("aria-checked", "true");
-    await expect(navigation.getByRole("radio", { name: "Chat", exact: true })).toHaveAttribute("aria-checked", "false");
+    await expect(navigation.getByRole("radio", { name: "Dashboard", exact: true })).toHaveAttribute("aria-checked", "true");
+    await expect(navigation.getByRole("radio", { name: "One", exact: true })).toHaveAttribute("aria-checked", "false");
     const pane = page.locator('[data-circle-messages-pane][data-active="true"]');
     const thread = pane.getByRole("region", { name: "Weekend friends messages" });
     const dock = page.locator('[data-bottom-shell-motion-stack]');

@@ -1,5 +1,6 @@
 """Source-bound tracking and delivery contracts, using synthetic messages only."""
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -725,6 +726,33 @@ async def test_open_selected_email_read_only_summary_and_original(monkeypatch, s
         assert "summary" not in result
 
 
+async def test_an_opened_email_lists_its_attachments_by_name_and_size():
+    message = row("mail:1", "Timesheet attached.", "2026-05-01T00:00:00Z", files=("Timesheet.pdf",))
+    message["attachment_details"].append({"filename": "Invoice.xlsx", "size_bytes": None})
+    reader = SimpleNamespace(
+        read_threads=AsyncMock(return_value={"untrusted_external_content": [message]}),
+        offered_message_ids=lambda: ("abcd",),
+        require_current=AsyncMock(),
+        search_hybrid=AsyncMock(return_value={"untrusted_external_content": []}),
+    )
+    result = await mail.assess_mail(
+        "open",
+        mail.OpenMessage(account="c", connection="slot-c", source=SOURCE, summarize=False),
+        owner="owner",
+        new_reader=lambda: reader,
+        credential_id="slot-c",
+        key_resolver=lambda: KEY,
+        owner_address=lambda: "",
+        consent_token=None,
+        model_factory=lambda: object(),
+    )
+    assert result["files"] == ["Timesheet.pdf", "Invoice.xlsx"]
+    assert result["file_details"] == [
+        {"name": "Timesheet.pdf", "size": 100},
+        {"name": "Invoice.xlsx", "size": None},
+    ]
+
+
 @pytest.mark.asyncio
 async def test_draft_model_authorization_is_distinct_from_mailbox_access(monkeypatch):
     message = row("mail:1", "Please confirm collection.", "2026-05-01T00:00:00Z")
@@ -921,12 +949,16 @@ class Elsewhere:
 
 
 @pytest.mark.asyncio
-async def test_a_promised_document_that_arrives_in_another_conversation_settles_the_promise(
+async def test_a_promised_document_that_arrives_in_another_conversation_is_shown_not_settled(
     monkeypatch,
 ):
     world = Elsewhere(monkeypatch, [elsewhere_row()])
     result = await world.check()
-    assert result["source"] and result["filename"] == "agreement.pdf"
+    # A look-alike in a different conversation (a thread fork, a new subject) never closes the promise by
+    # itself: it is reported as arrived, for the owner to confirm. Only the exact expected mail in the
+    # promise's own conversation, or a link the mailbox's ledger proved, settles it.
+    assert result["source"] is None and result["filename"] is None
+    assert result["arrived"]["filename"] == "agreement.pdf" and result["arrived"]["source"]
     # The search asks for exactly the debtor, a file, and the time after the promise.
     [query] = world.search.await_args.kwargs["queries"]
     assert query.startswith("from:lab@example.test has:attachment after:")
@@ -1181,3 +1213,82 @@ async def test_a_single_pass_brief_reads_the_default_when_the_saved_window_canno
     assert (
         await mail._brief_window_days(selection, "owner", "slot-c", None) == brief.BRIEF_WINDOW_DAYS
     )
+
+
+# --- the draft as a stream ---------------------------------------------------------------------
+
+
+async def _events(run):
+    from api.routes.one.pod_mail_followups import draft_events
+
+    out = []
+    async for frame in draft_events(run):
+        event, _, data = frame.partition("\ndata: ")
+        out.append((event.removeprefix("event: "), json.loads(data)))
+    return out
+
+
+@pytest.mark.asyncio
+async def test_a_draft_stream_tells_the_stages_and_words_as_they_happen_then_the_answer():
+    from hushh_mcp.services import pod_mail_draft as drafting
+
+    async def run():
+        drafting.report("stage", stage="writing", again=False)
+        drafting.report("text", text="Hi Sharu,")
+        drafting.report("text", text="Hi Sharu,\n\nThank you.")
+        drafting.report("stage", stage="reviewing")
+        return {"to": "a@example.test", "subject": "Re: Plan", "body": "Hi Sharu,\n\nThank you."}
+
+    events = await _events(run)
+    assert [kind for kind, _ in events] == [
+        "stage",
+        "stage",
+        "text",
+        "text",
+        "stage",
+        "stage",
+        "draft",
+    ]
+    assert events[0][1] == {"stage": "reading"}
+    # The pod's own account of where the time went comes with the end of the stream.
+    assert events[-2][1]["stage"] == "ready"
+    assert set(events[-2][1]["ms"]) == {"reading", "firstWords", "firstWrite", "total"}
+    assert events[-2][1]["ms"]["total"] >= events[-2][1]["ms"]["reading"] >= 0
+    assert events[-1][1]["body"] == "Hi Sharu,\n\nThank you."
+    assert not drafting.watching()
+
+
+@pytest.mark.asyncio
+async def test_a_draft_stream_that_fails_ends_with_a_coded_error_never_a_half_draft():
+    async def refused():
+        raise HTTPException(status_code=409, detail="MAIL_CONNECTION_CHANGED")
+
+    async def broken():
+        raise RuntimeError("the model fell over with a private sentence in it")
+
+    assert (await _events(refused))[-1] == ("error", {"code": "MAIL_CONNECTION_CHANGED"})
+    last = (await _events(broken))[-1]
+    assert last == ("error", {"code": "MAIL_FOLLOWUP_UNAVAILABLE"})
+    assert "private sentence" not in json.dumps(last)
+
+
+@pytest.mark.asyncio
+async def test_closing_a_draft_stream_stops_the_work():
+    import asyncio
+
+    from api.routes.one.pod_mail_followups import draft_events
+
+    stopped = asyncio.Event()
+
+    async def slow():
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            stopped.set()
+            raise
+
+    stream = draft_events(slow)
+    assert (await stream.__anext__()).startswith("event: stage")
+    await asyncio.sleep(0.05)  # the work has begun
+    await stream.aclose()
+    await asyncio.wait_for(stopped.wait(), 2)

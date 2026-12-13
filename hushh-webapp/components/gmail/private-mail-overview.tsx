@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/hooks/use-auth";
 import { MailOverviewError, type OpenedOverviewMessage } from "@/lib/mail/mail-overview-client";
-import type { AttentionItem, BriefEvidence, MailBrief, MailOrigin } from "@/lib/mail/mail-brief-client";
+import type { AttentionItem, BriefEvidence, MailBrief, MailOrigin, UpdateItem } from "@/lib/mail/mail-brief-client";
 import { mergeAttention, mergeBriefs, mergeReminderRows, mergeUpdates } from "@/lib/mail/mail-all-mail";
 import {
   cardStamp,
@@ -15,13 +15,16 @@ import {
   reconcileMailItems,
   reminderInstant,
   reminderRows,
+  updateStamp,
   visibleAttention,
+  visibleUpdates,
   type MailReminder,
   type ReminderRow,
 } from "@/lib/mail/mail-reminder-model";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { MailFollowupsService, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
+import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
@@ -130,7 +133,7 @@ export function PrivateMailOverview({
     [mailbox.accountId, mailbox.credentialId, mailbox.email],
   );
   const [why, setWhy] = useState<WhyTarget | null>(null);
-  const { userId } = useAuth();
+  const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
   const persistence = useMemo(
     () => (userId && isVaultUnlocked && vaultKey && vaultOwnerToken ? { userId, vaultKey, vaultOwnerToken } : null),
@@ -189,6 +192,13 @@ export function PrivateMailOverview({
       },
     );
   }, [lanes, viewAll, decided, now]);
+  // Recent updates: a notice that came several times is one row, and one the owner removed stays off.
+  const updates = useMemo(() => {
+    const read = lanes.filter((lane) => lane.brief);
+    const items = decided ?? [];
+    if (!viewAll) return read[0] ? visibleUpdates(read[0].brief!.updates, items, placeOf(read[0].box)) : [];
+    return mergeUpdates(read.map((lane) => ({ origin: lane.box, items: visibleUpdates(lane.brief!.updates, items, placeOf(lane.box)) })));
+  }, [lanes, viewAll, decided]);
   const rows = useMemo(() => {
     const read = lanes.filter((lane) => lane.brief);
     const items = decided ?? [];
@@ -275,6 +285,18 @@ export function PrivateMailOverview({
         const evidence = sourceEvidence(row);
         if (evidence) setWhy({ title: row.title, reason: row.reason ?? undefined, evidence: [evidence], openFirst: true });
       },
+    }),
+    [decide, metaOf],
+  );
+  // Removing a Recent update only hides it. It never touches the email, and it returns if the same notice comes again.
+  const updateActions = useMemo(
+    () => ({
+      remove: (update: UpdateItem) =>
+        decide({
+          meta: metaOf(update.origin, "update", update.id, "dismissed", updateStamp(update), update.evidence[0]?.sourceId ?? null),
+          title: update.title,
+          status: "deleted",
+        }),
     }),
     [decide, metaOf],
   );
@@ -392,7 +414,7 @@ export function PrivateMailOverview({
       if (known) return known;
       try {
         const opened = await withRetry(() => MailFollowupsService.open(from, sourceId, signal), signal);
-        const message: OpenedOverviewMessage = { sourceId, subject: opened.subject || null, sender: opened.sender || null, receivedAt: null, unread: false, body: opened.body, bodyTruncated: opened.body_truncated };
+        const message: OpenedOverviewMessage = { sourceId, subject: opened.subject || null, sender: opened.sender || null, receivedAt: null, unread: false, body: opened.body, bodyTruncated: opened.body_truncated, ...(opened.file_details?.length ? { files: opened.file_details } : {}) };
         remember(key, { message });
         return message;
       } catch (error) {
@@ -401,6 +423,22 @@ export function PrivateMailOverview({
       }
     },
     [originOf, remember],
+  );
+  // Reaching for a card's email (hover, focus, the start of a tap) reads it ahead, at most two at once, so
+  // the click finds it. A failure is silent: the click reads it again as it always did.
+  const readingAhead = useRef(new Set<string>());
+  const openAhead = useCallback(
+    (sourceId: string) => {
+      const from = originOf(sourceId);
+      const key = memoryKey(from, sourceId);
+      const ahead = readingAhead.current;
+      if (remembered.current.get(key)?.message || ahead.has(key) || ahead.size >= 2) return;
+      ahead.add(key);
+      void readMessage(sourceId, new AbortController().signal)
+        .catch(() => undefined)
+        .finally(() => ahead.delete(key));
+    },
+    [originOf, readMessage],
   );
   const readSummary = useCallback(
     async (sourceId: string, signal: AbortSignal): Promise<string> => {
@@ -490,6 +528,8 @@ export function PrivateMailOverview({
         inlineSuggestions
         brief={brief}
         attention={cards}
+        updates={updates}
+        updateActions={persistence ? updateActions : undefined}
         now={now}
         cardActions={cardActions}
         reminders={{ rows, actions: reminderActions, canWrite: persistence !== null }}
@@ -498,6 +538,20 @@ export function PrivateMailOverview({
         draftBusy={null}
         draftFailure={null}
         onWhy={setWhy}
+        // The owner reaching for Draft (hover, focus or the start of a tap) starts the draft already, with
+        // the same ask the click will make, so the click finds it written. Nothing is sent or saved.
+        onOpenIntent={openAhead}
+        onDraftIntent={(request: DraftRequest) => {
+          const from = originOf(request.sourceId);
+          if (from.account !== box.account || from.connection !== box.connection || !box.address) return;
+          const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
+          MailFollowupsService.draftAhead(
+            box,
+            request.sourceId,
+            info?.expectation ?? "Reply to this message.",
+            { obligations: info?.obligations ?? [], signer: ownerSignatureName(user, box.address) },
+          );
+        }}
         onDraft={(request: DraftRequest) => {
           const from = originOf(request.sourceId);
           const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);

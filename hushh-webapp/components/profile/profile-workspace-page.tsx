@@ -2137,7 +2137,7 @@ function ProfilePageContent({
       setGmailActionBusy("disconnect");
       const next = await gmail.disconnectGmail();
       if (!next) return;
-      morphyToast.success("Mail disconnected and Mail receipt data was deleted.");
+      morphyToast.success("Mail disconnected. Receipts deleted.");
     } catch (error) {
       const message = sanitizeGmailUserMessage(error, {
         fallback:

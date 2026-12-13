@@ -101,7 +101,9 @@ ONBOARDING_GOAL_LEAF_TOOLS: frozenset[str] = frozenset(
         "resolve_onboarding_goal",
         "report_no_app_action",
         "propose_goal_plan",
+        "review_saved_goal_workspace",
         "propose_pod_schedule",
+        "review_pod_schedule_control",
     }
 )
 
@@ -154,7 +156,9 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
         "continue_app_goal",
         "list_app_actions",
         "propose_goal_plan",
+        "review_saved_goal_workspace",
         "propose_pod_schedule",
+        "review_pod_schedule_control",
     ),
     "specialists_and_search": (
         "google_search",
@@ -208,6 +212,26 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
             }
         )
     ),
+    "chat_management": (
+        "list_chats",
+        "search_chats",
+        "rename_chat",
+        "switch_chat",
+        "start_new_chat",
+        "propose_clear_or_delete_chat",
+    ),
+    "tasks_and_feed": (
+        "list_tasks",
+        "create_task",
+        "complete_task",
+        "propose_remove_task",
+        "list_feed_activity",
+        "dismiss_feed_item",
+    ),
+    "core_files": (
+        "read_core_file",
+        "propose_core_file_edit",
+    ),
     "consent_and_connections": (
         "discover_person_information",
         "propose_information_request",
@@ -227,6 +251,9 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
         "show_portfolio_card",
         "show_portfolio_upload",
         "show_market_gainers",
+        "get_market_quotes",
+        "get_ticker_news",
+        "get_cached_stock_verdict",
         "add_to_pkm",
         "read_my_pkm_domain_summary",
         "read_my_profile_status",
@@ -243,6 +270,11 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
         "list_available_models",
         "set_preferred_model",
         "propose_style_settings",
+        "set_theme",
+        "set_accent_color",
+        "set_agent_name",
+        "set_reasoning_trace",
+        "check_or_enable_notifications",
         "get_current_time",
         "suggest_follow_ups",
         "react_to_message",
@@ -696,9 +728,15 @@ def deduplicate_root_roster_tools(tools: list[Any]) -> list[Any]:
             "GmailToolset",
             "DriveToolset",
             "ContactsToolset",
+            "ChatManagementToolset",
+            "CoreFilesToolset",
+            "TasksAndFeedToolset",
+            "PreferencesToolset",
         }:
-            provider = str(getattr(tool, "provider", cls_name))
-            key = f"WorkspaceDomainToolset:{provider}"
+            provider = str(
+                getattr(tool, "provider", None) or getattr(tool, "name", None) or cls_name
+            )
+            key = f"DomainToolset:{cls_name}:{provider}"
             if key in seen_singleton_toolsets:
                 continue
             seen_singleton_toolsets.add(key)

@@ -454,11 +454,13 @@ them. The compatible reader is the rollback floor once the first new-format
 row is written. Clearing an exception later still leaves it in journal history.
 The reader preserves existing schedules' behavior when the fields are absent.
 
-The month-end reader accepts an optional sealed `monthly_rule: last_day`
-on a monthly schedule whose first run falls on the last day in its own
-timezone. It advances to the last day of each following month at the
-approved local time. The create endpoint can accept that option only after
-this reader is serving and is available as the rollback target.
+The qualified Dev Sandbox advertises `monthly_last_day_available`. Eligible
+private-agent and Files schedules may confirm `repeat: monthly` with
+`monthly_rule: last_day`. The first run must fall on the last day in the
+schedule timezone. Each following run falls on its month's last day at the
+approved local time. The confirmed rule is sealed and returned in Tasks.
+Verify compatible readers are serving and available for rollback before
+deploying this writer.
 
 For schedules with an explicit missed-run policy, a delivery that is at least
 five minutes late counts as missed. Skip advances to the next eligible slot.
@@ -466,7 +468,32 @@ Run latest once delivers only the newest eligible missed slot within 24 hours.
 Both enforce the existing authorization end time and never replay a backlog.
 An explicitly paused series still skips elapsed slots on resume.
 
-Dev Confidential Sandbox advertises `recurrence_controls_available`.
+Dev and UAT Confidential Sandbox environments advertise `recurrence_controls_available`
+when scheduled background delivery is enabled (`HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED`
+defaults on in Dev and UAT and off in Production until native cross-device sign-off).
+Unattended scheduled private-agent runs hydrate the owner's Core Files, Personal Wiki
+hot digest, Pod Memory digest, Pod-local PKM grounding, and Agent-Custody active Goals
+and Tasks projection ephemerally in memory after verifying `session_only_lockdown` is off.
+
+`GET /api/one/pod/goals-plan`, `PUT /api/one/pod/goals-plan`, and
+`DELETE /api/one/pod/goals-plan` open strictly through the owner-local app-role Pod
+session (`pkm.read` for reads, `pod.config` with a held incarnation for writes and
+clears, refusing hub-relayed consent tokens). They project bounded active Goals and
+Tasks planning records into `pod_goals_projection_v1` inside the Pod's encrypted commit
+log, reject Plane C secret markers and card numbers fail-closed, and suppress background
+reads immediately whenever `session_only_lockdown` is enabled or `background_prep_enabled`
+is off.
+
+`POST /api/one/pod/tasks/review` and `POST /api/one/pod/tasks/continue` support both
+external private MCP approvals (`directiveId` with `mcp_*` tools) and first-party
+Private Pod action proposals (`proposalId` with `gcal_*` Calendar, `gmod_*` Gmail
+mailbox, `gdrv_*` Drive, and non-production `gsbx_*` verification proposals). First-party
+proposals mint an epoch-bound one-time receipt inside the Pod's AEAD-sealed schedule
+checkpoint on `/review`, transition the checkpoint to `dispatching` before executing
+the side effect on `/continue`, and claim the `PodActionProposalStore` entry once with
+zero central Hub database dependency. Unattended scheduled claims and offline `/pod/tick`
+preparation wakes share the Pod's durable daily wakeup budget (`background_daily_wake_cap`),
+pausing excess unattended wakes cleanly when the daily cap is reached.
 Recurring Files and private-agent schedules accept `missed_run_policy`
 (`skip` or `run_latest_once`) on creation. The accepted value is returned with
 the schedule and is part of the immutable confirmation. Existing schedules

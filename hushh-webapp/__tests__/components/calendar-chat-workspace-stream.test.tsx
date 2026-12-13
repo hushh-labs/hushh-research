@@ -154,6 +154,76 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     }));
   });
 
+  describe("the name question and the main composer", () => {
+    const openNameQuestion = () => {
+      fixture.nameOnboarding = true;
+      const started = reduceChatOnboarding(null, { type: "start", displayName: "Owner", anchor: null }).state;
+      useChatOnboardingSession.getState().reset("owner");
+      useChatOnboardingSession.getState().patch({ machine: started, durable: null });
+    };
+    const savedNames = () => vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.calls
+      .filter(([params]) => params.confirmation.source === "one_agent_display_name");
+    const send = (text: string) => {
+      fireEvent.change(screen.getByRole("textbox", { name: "Message One" }), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+
+    it("takes a name typed in Message One as the answer, saves it, and asks the next question", async () => {
+      openNameQuestion();
+      const fetchStream = vi.spyOn(ApiService, "apiFetchStream");
+      workspace();
+      await screen.findByRole("button", { name: "Choose another name" });
+      send("sharuk jr");
+      await screen.findByText("You can call me sharuk jr. What should I help with first?");
+      expect(fetchStream).not.toHaveBeenCalled();
+      expect(savedNames()).toHaveLength(1);
+      expect(screen.getByRole("textbox", { name: "Message One" })).toHaveValue("");
+      expect(screen.queryByText(/How can I help you with/)).not.toBeInTheDocument();
+    });
+
+    it("still sends an ordinary question to One while the name question is open", async () => {
+      openNameQuestion();
+      const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(new Response(
+        new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } },
+      ));
+      workspace();
+      await screen.findByRole("button", { name: "Choose another name" });
+      send("What can you do?");
+      await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
+      expect(savedNames()).toHaveLength(0);
+    });
+
+    it("renames the private agent from chat for \"call yourself\", and leaves \"call me\" to One", async () => {
+      const fetchStream = vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(new Response(
+        new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } },
+      ));
+      workspace();
+      await screen.findByRole("textbox", { name: "Message One" });
+      send("call yourself Max");
+      await waitFor(() => expect(savedNames()).toHaveLength(1));
+      expect(fetchStream).not.toHaveBeenCalled();
+      send("call me Max");
+      await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
+      expect(savedNames()).toHaveLength(1);
+    });
+  });
+
+  it.each([
+    ["opening", "connecting", "Connecting"],
+    ["done", "answering", "Done"],
+    ["milestone", "milestone", "Done"],
+  ] as const)("shows the %s moment as the %s pose with one %s label", async (moment, pose, label) => {
+    fixture.presenceMoments = { opening: moment === "opening", done: moment === "done", milestone: moment === "milestone" };
+    const view = workspace();
+    const avatar = () => view.container.querySelector("[data-agent-chat-one-profile-trigger] [data-one-presence-state]");
+    await waitFor(() => expect(avatar()).toHaveAttribute("data-one-presence-state", pose));
+    expect(await screen.findAllByText(label)).toHaveLength(1);
+    // The label is the header's job. The transcript carries no status text.
+    const transcript = view.container.querySelector("[data-one-transcript-viewport]");
+    expect(transcript).not.toBeNull();
+    expect(transcript?.textContent).not.toContain(label);
+  });
+
   it("shows the audio player's activity independently of the relay phase", async () => {
     const view = workspace();
     const voice = useVoiceSessionStore.getState();
@@ -361,7 +431,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     if (previous === "proposal") {
       fireEvent.change(composer, { target: { value: "guest@example.com" } });
       fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-      await screen.findByRole("button", { name: "Schedule meeting" });
+      await screen.findByRole("button", { name: "Add to Calendar" });
     }
     if (previous === "expired slot") vi.spyOn(Date, "now").mockReturnValue(Date.parse(start) + 1860000);
     stream.mockImplementation(async () => sse("state", { directive: { kind: "action", delegateAgentId: "agent_calendar", payload: { type: "calendar.invitations", filter: "pending" } } }));
@@ -372,7 +442,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     const wire = JSON.parse(String(stream.mock.calls.at(-1)?.[1]?.body));
     expect(wire.messages.at(-1).content).toBe("Show my pending invitations.");
     if (previous === "proposal") expect(wire.threadId).toBe(JSON.parse(String(stream.mock.calls[0][1]?.body)).threadId);
-    expect(screen.queryByRole("button", { name: "Schedule meeting" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
     expect(screen.queryByText("That free window has passed. What time would work for you?")).toBeNull();
     expect(useOneConversationSession.getState().pendingHandoff).toBeNull();
     expect(execute).not.toHaveBeenCalled();
@@ -469,14 +539,14 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     const composer = await screen.findByRole("textbox", { name: "Message One" });
     fireEvent.change(composer, { target: { value: "Earlier conversation" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await screen.findByRole("button", { name: "Schedule meeting" });
+    await screen.findByRole("button", { name: "Add to Calendar" });
     act(() => { useOneConversationSession.getState().createHandoff({ reason: "user_requested", calendarSlot: {
       ownerId: "owner", accountEmail: "owner@example.com", date: start.slice(0, 10), windowStart: start,
       windowEnd: new Date(Date.parse(start) + 7200000).toISOString(), durationMinutes: 30, timeZone: "UTC",
     } }); });
     await screen.findByText("Who should join?", {}, { timeout: 10000 });
     expect(screen.getByText("Earlier conversation")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Schedule meeting" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
     expect(fetchStream).toHaveBeenCalledOnce();
     expect(execute).not.toHaveBeenCalled();
     fireEvent.change(composer, { target: { value: "guest@example.com" } });
@@ -492,7 +562,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     expect(context).toContain(start);
     expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("guest@example.com");
     fireEvent.click(screen.getByRole("button", { name: "Change time" }));
-    expect(screen.getByRole("button", { name: "Schedule meeting" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add to Calendar" })).toBeDisabled();
     expect(execute).not.toHaveBeenCalled();
     fireEvent.keyDown(screen.getByRole("combobox", { name: "Choose a start inside your free window" }), { key: "ArrowDown" });
     const options = await screen.findAllByRole("option");
@@ -500,7 +570,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     proposedStart = new Date(Date.parse(start) + 900000).toISOString();
     fireEvent.click(options[1]);
     await waitFor(() => expect(fetchStream).toHaveBeenCalledTimes(3));
-    const confirm = await screen.findByRole("button", { name: "Schedule meeting" });
+    const confirm = await screen.findByRole("button", { name: "Add to Calendar" });
     const changedBody = JSON.parse(String(fetchStream.mock.calls[2][1]?.body));
     expect(changedBody.threadId).toBe(body.threadId);
     expect(changedBody.messages.at(-1).content).toContain(proposedStart);
@@ -524,13 +594,13 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     await screen.findByText("Who should join?", {}, { timeout: 10000 });
     fireEvent.change(composer, { target: { value: "guest@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    const confirm = await screen.findByRole("button", { name: "Schedule meeting" });
+    const confirm = await screen.findByRole("button", { name: "Add to Calendar" });
     expect(confirm).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("does not fit");
     fireEvent.click(confirm);
     fireEvent.click(screen.getByRole("button", { name: "Not now" }));
     expect(execute).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Schedule meeting" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
   });
 
   it.each(["conflict", "account change"])("fails closed after %s during confirmation", async failure => {
@@ -549,17 +619,17 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     fireEvent.change(composer, { target: { value: "guest@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     if (failure === "account change") vi.mocked(GoogleCalendarService.status).mockResolvedValue({ connected: true, google_email: "different@example.com", access_level: "manage" } as never);
-    fireEvent.click(await screen.findByRole("button", { name: "Schedule meeting" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add to Calendar" }));
     if (failure === "account change") {
       await screen.findByText("The connected Calendar account changed. Ask One to check this meeting again before scheduling.");
       expect(execute).not.toHaveBeenCalled();
-      expect(screen.queryByRole("button", { name: "Schedule meeting" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
       return;
     }
     await screen.findByText("Calendar availability changed; review the proposed time again before confirming");
     expect(execute).toHaveBeenCalledOnce();
     expect(stream).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("button", { name: "Schedule meeting" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: /Find newly available times/ }));
     await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
     expect(execute).toHaveBeenCalledOnce();
@@ -572,7 +642,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     workspace();
     fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Book a call with guest@example.com at 2pm for 30 minutes" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    const confirm = await screen.findByRole("button", { name: "Schedule meeting" }, { timeout: 15000 });
+    const confirm = await screen.findByRole("button", { name: "Add to Calendar" }, { timeout: 15000 });
     expect(fetchStream).toHaveBeenCalledOnce();
     expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("guest@example.com");
     expect(screen.getByTestId("agent-calendar-proposal-card")).toHaveTextContent("UTC+05:30 · 30 min");
@@ -582,10 +652,10 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     await waitFor(() => expect(execute).toHaveBeenCalledOnce());
     expect(execute).toHaveBeenCalledWith({ vaultOwnerToken: "test-owner-token", userId: "owner", proposalId: "gcal_local_review", accountId: "default" });
     resolveExecution({ action: "create", event: { id: "local-event", title: "Call" } } as never);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Schedule meeting" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull());
     fireEvent.change(screen.getByRole("textbox", { name: "Message One" }), { target: { value: "Book another call with the still-valid Calendar permission" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await screen.findByRole("button", { name: "Schedule meeting" });
+    await screen.findByRole("button", { name: "Add to Calendar" });
     expect(fetchStream).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("button", { name: "Allow Calendar scheduling" })).toBeNull();
     expect(execute).toHaveBeenCalledOnce();
@@ -805,7 +875,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
     let resolveStatus!: (value: Awaited<ReturnType<typeof GoogleCalendarService.status>>) => void;
     vi.mocked(GoogleCalendarService.status).mockImplementationOnce(() => new Promise(resolve => { resolveStatus = resolve; }));
-    fireEvent.click(await screen.findByRole("button", { name: "Schedule meeting" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add to Calendar" }));
     await waitFor(() => expect(resolveStatus).toBeTypeOf("function"));
 
     fixture.auth.user.uid = "replacement";
@@ -824,11 +894,11 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     const view = workspace();
     fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Book a call" } });
     fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-    await screen.findByRole("button", { name: "Schedule meeting" });
+    await screen.findByRole("button", { name: "Add to Calendar" });
     fixture.auth.user.uid = "replacement";
     publishValidatedAuthSessionPrincipal({ firebaseUid: "replacement", ownerId: "replacement", accountGeneration: 0 });
     view.rerender(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Schedule meeting" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Add to Calendar" })).toBeNull());
     expect(execute).not.toHaveBeenCalled();
   });
 
@@ -920,7 +990,7 @@ it.each(["navigation", "vault lock", "owner change", "verification required"])(
     ]));
     expect(legacyPreparation).not.toHaveBeenCalled();
     // The answer can finish while the independent semantic preparation is pending.
-    await screen.findByRole("button", { name: "Schedule meeting" });
+    await screen.findByRole("button", { name: "Add to Calendar" });
     view.unmount();
     if (boundary === "vault lock") advanceVaultSessionEpoch();
     if (boundary === "owner change") publishValidatedAuthSessionPrincipal({ firebaseUid: "replacement", ownerId: "replacement", accountGeneration: 0 });
@@ -944,7 +1014,7 @@ it.each(["capture", "read", "locked"] as const)("keeps a background memory %s fa
   fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: "Remember that I study robotics at Example University." } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   const blocked = "One couldn't load your private memory for this turn. Keep your vault unlocked and try again.";
-  await (failure === "locked" ? screen.findByText(blocked) : screen.findByRole("button", { name: "Schedule meeting" }));
+  await (failure === "locked" ? screen.findByText(blocked) : screen.findByRole("button", { name: "Add to Calendar" }));
   if (failure === "capture") await waitFor(() => expect(memory.rewrite).toHaveBeenCalled());
   else expect(memory.rewrite).not.toHaveBeenCalled();
   expect(memory.replace).not.toHaveBeenCalled(); expect(failureToast).not.toHaveBeenCalled();
@@ -969,7 +1039,7 @@ it("meeting context continues the current conversation with source attachments a
   fireEvent.change(composer, { target: { value: "Earlier conversation" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(stream).toHaveBeenCalledTimes(1));
-  await screen.findByRole("button", { name: "Schedule meeting" });
+  await screen.findByRole("button", { name: "Add to Calendar" });
   await waitFor(() => expect(memory.pendingMessages()).toEqual(expect.arrayContaining([
     expect.objectContaining({ content: "Earlier conversation" }),
   ])));
@@ -1064,7 +1134,7 @@ it("retries the meeting after initial permission denial, never the preceding ord
   const composer = await screen.findByRole("textbox", { name: "Message One" });
   fireEvent.change(composer, { target: { value: "Ordinary request" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-  await screen.findByRole("button", { name: "Schedule meeting" });
+  await screen.findByRole("button", { name: "Add to Calendar" });
   act(() => { useOneConversationSession.getState().createHandoff({ reason: "user_requested", calendarRequest: { ownerId: "owner", request: "Summarize this meeting.", meeting: { calendar_id: "primary", event_id: "event", expected_account_email: "owner@example.com" } } }); });
   await screen.findByText(/Meeting access changed/);
   fireEvent.click(screen.getAllByRole("button", { name: "Try again" }).at(-1)!);
@@ -1206,7 +1276,7 @@ it("does not borrow an active Mail reply workflow for a meeting turn", async () 
   workspace();
   await screen.findByRole("textbox", { name: "Message One" });
   act(() => { useOneConversationSession.getState().createHandoff({ reason: "user_requested", gmailInformationRequest: { workflow_id: "mail-workflow", requested_field_labels: [], candidate_scopes: [], attachment_review_required: false } }); });
-  await screen.findByRole("button", { name: "Schedule meeting" });
+  await screen.findByRole("button", { name: "Add to Calendar" });
   const first = JSON.parse(String(stream.mock.calls[0][1]?.body));
   expect(JSON.stringify(first)).toContain("mail-workflow");
   act(() => { useOneConversationSession.getState().createHandoff({ reason: "user_requested", calendarRequest: { ownerId: "owner", request: "Summarize this meeting.", meeting: { calendar_id: "primary", event_id: "event", expected_account_email: "owner@example.com" } } }); });
@@ -1247,7 +1317,7 @@ it("retires the previous booking review when its replacement needs clarification
   const composer = await screen.findByRole("textbox", { name: "Message One" });
   fireEvent.change(composer, { target: { value: "Book a call" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
-  expect(await screen.findByRole("button", { name: "Schedule meeting" })).toBeEnabled();
+  expect(await screen.findByRole("button", { name: "Add to Calendar" })).toBeEnabled();
   fireEvent.change(composer, { target: { value: "Change the time first" } });
   fireEvent.click(screen.getByRole("button", { name: "Send message" }));
   await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));

@@ -43,6 +43,7 @@ import {
   snapshotVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { peekLiveMirror } from "@/lib/pkm/memory-refresh";
+import { summarizePortfolioSnapshot } from "@/lib/kai/portfolio-snapshot-summary";
 import {
   appendLiveMirrorPacket,
   buildLiveMirrorFactsPacket,
@@ -925,6 +926,178 @@ export function buildAgentPkmContextFromMetadata(
  * clipped, when Soul leaves too little room, and a mirror fault only omits
  * the packet: it never costs the turn its Soul.
  */
+export function formatConsentedFinancialSummary(rawFinancial: unknown): string {
+  if (!rawFinancial || typeof rawFinancial !== "object" || Array.isArray(rawFinancial)) {
+    return "";
+  }
+  const fin = rawFinancial as Record<string, unknown>;
+  const lines: string[] = [];
+
+  // 1. Device-computed derived_v1 totals (monthly cash flow / recurring bills / net worth)
+  const derived =
+    fin.derived_v1 && typeof fin.derived_v1 === "object" && !Array.isArray(fin.derived_v1)
+      ? (fin.derived_v1 as Record<string, unknown>)
+      : null;
+  if (derived) {
+    const monthlyCashFlow =
+      derived.monthly_cash_flow &&
+      typeof derived.monthly_cash_flow === "object" &&
+      !Array.isArray(derived.monthly_cash_flow)
+        ? (derived.monthly_cash_flow as Record<string, unknown>)
+        : null;
+    if (monthlyCashFlow) {
+      const inflow = typeof monthlyCashFlow.inflow === "number" ? monthlyCashFlow.inflow : monthlyCashFlow.total_inflow;
+      const outflow = typeof monthlyCashFlow.outflow === "number" ? monthlyCashFlow.outflow : monthlyCashFlow.total_outflow;
+      const net = typeof monthlyCashFlow.net === "number" ? monthlyCashFlow.net : monthlyCashFlow.net_cash_flow;
+      const parts = [
+        typeof inflow === "number" && Number.isFinite(inflow) ? `inflow $${Math.round(inflow).toLocaleString("en-US")}` : null,
+        typeof outflow === "number" && Number.isFinite(outflow) ? `outflow $${Math.round(Math.abs(outflow)).toLocaleString("en-US")}` : null,
+        typeof net === "number" && Number.isFinite(net) ? `net ${net >= 0 ? "+" : "-"}$${Math.round(Math.abs(net)).toLocaleString("en-US")}` : null,
+      ].filter(Boolean);
+      if (parts.length > 0) {
+        lines.push(`- Financial > Derived V1 > Monthly Cash Flow: ${parts.join(", ")}`);
+      }
+    }
+    if (Array.isArray(derived.recurring_bills) && derived.recurring_bills.length > 0) {
+      lines.push(`- Financial > Derived V1 > Recurring Bills Count: ${derived.recurring_bills.length}`);
+    }
+  }
+
+  // 2. Compact active holdings & total value summary via unified snapshot helper
+  //    (consistent holdings + cash + receivables total, statement staleness, and zero account numbers)
+  const snapshot = summarizePortfolioSnapshot(fin);
+  const cleanHoldings = snapshot.holdings
+    .filter((row) => /^[A-Z0-9.\-]{1,10}$/.test(row.symbol))
+    .map((row) => ({
+      symbol: row.symbol,
+      value: row.market_value,
+      gainPct: row.unrealized_gain_pct,
+      isCash: row.is_cash,
+    }));
+
+  const totalValue = snapshot.total_value;
+
+  if (cleanHoldings.length > 0 || totalValue > 0) {
+    const sortedByVal = cleanHoldings.slice().sort((a, b) => b.value - a.value);
+    const topTickers = sortedByVal
+      .slice(0, 6)
+      .map((row) =>
+        totalValue > 0 && row.value > 0
+          ? `${row.symbol} (${((row.value / totalValue) * 100).toFixed(1)}%)`
+          : row.symbol,
+      );
+    const totalLabel = totalValue > 0 ? `$${Math.round(totalValue).toLocaleString("en-US")}` : "value unavailable";
+    const dateNote = snapshot.statement_date
+      ? `, statement date ${snapshot.statement_date.slice(0, 10)}${snapshot.is_stale && snapshot.stale_days !== null ? ` (stale: ${snapshot.stale_days}d old)` : ""}`
+      : "";
+    const syntheticNote = snapshot.is_synthetic_test ? " [sample/test data]" : "";
+    lines.push(
+      `- Financial > Portfolio Snapshot: ${cleanHoldings.length} holdings, total ${totalLabel}${dateNote}${syntheticNote}${topTickers.length > 0 ? `, top holdings: ${topTickers.join(", ")}` : ""}`,
+    );
+
+    // Concentration, cash cushion & receivables posture (zero PII / zero account numbers)
+    if (totalValue > 0) {
+      const nonCash = sortedByVal.filter((row) => !row.isCash && row.value > 0);
+      const top5Val = nonCash.slice(0, 5).reduce((sum, row) => sum + row.value, 0);
+      const cashVal = snapshot.cash_value;
+      const receivablesVal = snapshot.receivables_value;
+      const postureParts: string[] = [];
+      if (nonCash.length > 0) {
+        postureParts.push(`top 5 weight ${((top5Val / totalValue) * 100).toFixed(1)}%`);
+      }
+      if (cashVal > 0) {
+        postureParts.push(
+          `cash cushion ${((cashVal / totalValue) * 100).toFixed(1)}% ($${Math.round(cashVal).toLocaleString("en-US")})`,
+        );
+      }
+      if (receivablesVal > 0) {
+        postureParts.push(`receivables $${Math.round(receivablesVal).toLocaleString("en-US")}`);
+      }
+      if (postureParts.length > 0) {
+        lines.push(`- Financial > Portfolio Posture: ${postureParts.join(", ")}`);
+      }
+    }
+
+    // Winners & losers summary from holdings with known cost-basis gain %
+    const withGain = cleanHoldings.filter(
+      (row): row is typeof row & { gainPct: number } =>
+        !row.isCash && typeof row.gainPct === "number" && Number.isFinite(row.gainPct),
+    );
+    if (withGain.length > 0) {
+      const upCount = withGain.filter((row) => row.gainPct > 0.05).length;
+      const downCount = withGain.filter((row) => row.gainPct < -0.05).length;
+      const best = withGain.reduce((a, b) => (b.gainPct > a.gainPct ? b : a));
+      const worst = withGain.reduce((a, b) => (b.gainPct < a.gainPct ? b : a));
+      const parts = [`${upCount} up, ${downCount} down`];
+      parts.push(`top winner ${best.symbol} (${best.gainPct >= 0 ? "+" : ""}${best.gainPct.toFixed(1)}%)`);
+      if (worst.symbol !== best.symbol) {
+        parts.push(`weakest ${worst.symbol} (${worst.gainPct >= 0 ? "+" : ""}${worst.gainPct.toFixed(1)}%)`);
+      }
+      lines.push(`- Financial > Portfolio Movers: ${parts.join("; ")}`);
+    }
+  }
+
+  // 3. Investor risk profile / persona (RAM-only summary, zero personal identifiers)
+  const profileObj =
+    fin.profile && typeof fin.profile === "object" && !Array.isArray(fin.profile)
+      ? (fin.profile as Record<string, unknown>)
+      : null;
+  const rawRiskProfile = readString(
+    profileObj?.risk_profile ?? profileObj?.risk_tolerance ?? fin.risk_profile ?? fin.risk_tolerance,
+  );
+  if (rawRiskProfile) {
+    lines.push(`- Financial > Investor Profile: ${titleize(rawRiskProfile)}`);
+  }
+
+  // 4. Recent saved Kai stock debate verdicts (up to 5 latest tickers)
+  const rawHistory = fin.analysis_history;
+  const verdictRows: { ticker: string; decision: string; confidence: number | null; ts: string }[] = [];
+  if (rawHistory && typeof rawHistory === "object" && !Array.isArray(rawHistory)) {
+    for (const [key, val] of Object.entries(rawHistory as Record<string, unknown>)) {
+      const latest = Array.isArray(val) ? val[0] : val;
+      if (!latest || typeof latest !== "object") continue;
+      const entry = latest as Record<string, unknown>;
+      const ticker = readString(entry.ticker || key).toUpperCase();
+      const decision = readString(entry.decision).toUpperCase();
+      if (!/^[A-Z0-9.\-]{1,10}$/.test(ticker) || !decision) continue;
+      const confRaw = typeof entry.confidence === "number" && Number.isFinite(entry.confidence) ? entry.confidence : null;
+      const confPct = confRaw !== null ? Math.round(confRaw <= 1 ? confRaw * 100 : confRaw) : null;
+      const ts = readString(entry.timestamp).slice(0, 10);
+      verdictRows.push({ ticker, decision, confidence: confPct, ts });
+    }
+  }
+  if (verdictRows.length > 0) {
+    const formattedVerdicts = verdictRows
+      .sort((a, b) => b.ts.localeCompare(a.ts))
+      .slice(0, 5)
+      .map(
+        (v) =>
+          `${v.ticker} ${v.decision}${v.confidence !== null ? ` (${v.confidence}%` + (v.ts ? `, ${v.ts})` : ")") : v.ts ? ` (${v.ts})` : ""}`,
+      );
+    lines.push(`- Financial > Saved Stock Analyses: ${formattedVerdicts.join("; ")}`);
+  }
+
+  if (lines.length === 0) return "";
+  return `## Consented Financial Summary\n${lines.join("\n").slice(0, 1500)}`;
+}
+
+function withConsentedFinancialSummary(userId: string, context: AgentPkmContext): AgentPkmContext {
+  try {
+    const peekedFinancial = PkmDomainResourceService.peek({
+      userId,
+      domain: "financial",
+    })?.data?.data;
+    const block = formatConsentedFinancialSummary(peekedFinancial);
+    if (!block) return context;
+    return {
+      ...context,
+      text: context.text ? `${context.text}\n\n${block}` : block,
+    };
+  } catch {
+    return context;
+  }
+}
+
 function withLiveMirrorFacts(userId: string, vaultEpoch: number, context: AgentPkmContext): AgentPkmContext {
   let packet: LiveMirrorFactsPacket;
   try {
@@ -1003,7 +1176,9 @@ export async function loadAgentPkmContext(params: {
           ...markdownMemoryToAgentContext(peekMarkdownMemory(params.userId) ?? markdownMemory),
           communicationPreferences: ownerStyleRequestField(ownerStyleFromIdentityDomain(style?.data)),
         };
-        const context = params.markdownOnly ? base : withLiveMirrorFacts(params.userId, vaultEpoch, base);
+        const context = params.markdownOnly
+          ? base
+          : withLiveMirrorFacts(params.userId, vaultEpoch, withConsentedFinancialSummary(params.userId, base));
         if (!isVaultSessionEpochCurrent(vaultEpoch) || !isMarkdownMemoryGenerationCurrent(memoryGeneration))
           return { text: "", domains: [], totalAttributes: 0, updatedAt: null };
         return context;
@@ -1069,7 +1244,9 @@ export function peekAgentPkmContext(params: {
       PkmDomainResourceService.peek({ userId: params.userId, domain: OWNER_STYLE_DOMAIN })?.data?.data,
     )),
   };
-  const context = params.markdownOnly ? base : withLiveMirrorFacts(params.userId, vaultEpoch, base);
+  const context = params.markdownOnly
+    ? base
+    : withLiveMirrorFacts(params.userId, vaultEpoch, withConsentedFinancialSummary(params.userId, base));
   return isVaultSessionEpochCurrent(vaultEpoch) ? context : null;
 }
 

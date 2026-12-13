@@ -160,8 +160,13 @@ it("restores the nested Devices artwork while retaining its unlink action", () =
   const model: TrustedDevicesModel = {
     devices: [{ device_id: "synthetic-device", device_name: "Test computer", platform: "macos", status: "active" }],
     confirmation: null, busy: false, uncertain: false, loading: false, refreshing: false, error: "",
-    puppyAccess: {}, byocReady: false, changingPuppy: null, puppyNotice: "",
+    puppyAccess: {}, puppyReady: false, changingPuppy: null, puppyNotice: "",
+    showPuppyAccess: () => false, testPuppyRelay: vi.fn(),
     pendingPuppyWithdrawal: [], pendingPodRevocations: [], changePuppyAccess: vi.fn(),
+    currentBrowserDeviceId: null, pruningWeb: false, pruneWebConfirmOpen: false, pruneNotice: "",
+    openPruneWebConfirm: vi.fn(), closePruneWebConfirm: vi.fn(), confirmPruneWebBrowsers: vi.fn(),
+    cancellableVerification: false, verificationUnfinished: false, revocationConfirmed: false,
+    proof: { view: null, code: "", setCode: vi.fn(), send: vi.fn(), proof: vi.fn(), ownsOperation: () => false, clear: vi.fn() },
     refresh: vi.fn(), cancel: vi.fn(), choose: vi.fn(), confirm: vi.fn(),
   };
   render(<TrustedDevicesPage panePresentation model={model} />);
@@ -169,6 +174,7 @@ it("restores the nested Devices artwork while retaining its unlink action", () =
   const svg = row?.querySelector("[data-slot=settings-row-icon] svg");
   expect(svg).toHaveAttribute("viewBox", "0 0 24 24");
   expect(svg?.querySelector(".profile-pane-icon-accent, .profile-pane-icon-accent-fill")).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Enable Puppy" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Unlink Test computer" }));
   expect(model.choose).toHaveBeenCalledWith("synthetic-device");
 });

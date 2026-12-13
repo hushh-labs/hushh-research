@@ -11,6 +11,7 @@ import {
 } from "@/components/icons";
 
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { IdentityVerifiedBadge } from "@/components/profile/identity-verified-badge";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import {
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/sheet";
 import { useAuth } from "@/hooks/use-auth";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
+import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
 import { pickAvatar } from "@/lib/profile/avatar-capture";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { isNative } from "@/lib/capacitor/platform";
@@ -49,6 +51,7 @@ export function ProfileAvatarEditor({ openOnMount = false, optionsOnMount = fals
   openOnMount?: boolean; optionsOnMount?: boolean; onPresentationClose?: () => void;
 } = {}) {
   const { user } = useAuth();
+  const verified = useIdentityVerificationStatus().status?.status === "verified";
   const photo = useEffectiveAvatarUrl(768);
   const [sheetOpen, setSheetOpen] = useState(openOnMount && (optionsOnMount || !photo));
   const [photoOpen, setPhotoOpen] = useState(openOnMount && !optionsOnMount && !!photo);
@@ -186,6 +189,7 @@ export function ProfileAvatarEditor({ openOnMount = false, optionsOnMount = fals
             </div>
           )}
         </button>
+        {verified ? <IdentityVerifiedBadge className="absolute bottom-0 left-0" /> : null}
         <button
           type="button"
           data-profile-avatar-camera="true"

@@ -13,6 +13,7 @@
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import {
   PkmWriteCoordinator,
+  PkmWriteReviewConflict,
   type PkmWriteCoordinatorResult,
 } from "@/lib/services/pkm-write-coordinator";
 import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
@@ -480,7 +481,8 @@ async function write(
   isCurrent?: () => boolean,
   verifyAuthority?: () => Promise<void>,
 ): Promise<PkmWriteCoordinatorResult> {
-  return PkmWriteCoordinator.saveMergedDomain({
+  let projectedDomain: Record<string, unknown> | null = null;
+  const saved = await PkmWriteCoordinator.saveMergedDomain({
     userId: params.userId,
     domain: TODO_LIST_PKM_DOMAIN,
     vaultKey: params.vaultKey,
@@ -528,8 +530,10 @@ async function write(
         (task) => task.status === "done",
       ).length;
 
+      const nextDomainData = privateDomainData(currentDomain, tasks, updatedAt, selectedCapabilities);
+      projectedDomain = nextDomainData;
       return {
-        domainData: privateDomainData(currentDomain, tasks, updatedAt, selectedCapabilities),
+        domainData: nextDomainData,
         // Consumer details stay entirely under `_private`; the discovery
         // projection carries counters only.
         summary: {
@@ -542,6 +546,17 @@ async function write(
       };
     },
   });
+  if (projectedDomain && saved.success) {
+    const snapshot = projectedDomain;
+    void import("@/lib/services/pod-goals-plan-sync")
+      .then(({ syncGoalsPlanToPodCustodyBestEffort }) => {
+        if (!isCurrent || isCurrent()) {
+          return syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot });
+        }
+      })
+      .catch(() => undefined);
+  }
+  return saved;
 }
 
 /**
@@ -593,6 +608,11 @@ export const TodoListPkmService = {
       vaultKey: params.vaultKey,
       vaultOwnerToken: params.vaultOwnerToken,
     });
+    void import("@/lib/services/pod-goals-plan-sync")
+      .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
+        syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData }),
+      )
+      .catch(() => undefined);
     return readTodoListState(domainData);
   },
 
@@ -859,6 +879,8 @@ export const TodoListPkmService = {
     params: TodoWriteParams & {
       task: TodoItem;
       status: Exclude<TodoStatus, "deleted">;
+      expectedRevision?: number;
+      isCurrent?: () => boolean;
     },
   ) {
     const updatedAt = new Date().toISOString();
@@ -867,9 +889,13 @@ export const TodoListPkmService = {
       "one_todo_list_owner_confirmed_status",
       `one_todo_list:status:${params.task.id}:${params.status}:${updatedAt}`,
       (current) => {
-        const latest =
-          current.tasks.find((task) => task.id === params.task.id) ??
-          (params.task.type === "automatic" ? params.task : null);
+        const persisted = current.tasks.find((task) => task.id === params.task.id);
+        if (params.expectedRevision !== undefined && (
+          !persisted || persisted.status === "deleted" || persisted.revision !== params.expectedRevision
+        )) {
+          throw new PkmWriteReviewConflict("This task changed. Refresh it before trying again.");
+        }
+        const latest = persisted ?? (params.task.type === "automatic" ? params.task : null);
         if (!latest || latest.status === "deleted") return current.tasks;
         const next = {
           ...latest,
@@ -885,6 +911,8 @@ export const TodoListPkmService = {
             )
           : [next, ...current.tasks];
       },
+      undefined,
+      params.isCurrent,
     );
   },
 

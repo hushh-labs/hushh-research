@@ -90,7 +90,11 @@ export function turnInvolvesGoogleApps(input: {
   return false;
 }
 
-export function resolveProductionTurnGoogleNote(input: {
+/**
+ * Chat replies never repeat the Google Apps clearance disclaimer below every
+ * answer. The clearance notice remains exclusively on OAuth setup/connect cards.
+ */
+export function resolveProductionTurnGoogleNote(_input: {
   isStreaming?: boolean;
   streamEvents?: readonly { brand?: string | null }[];
   sources?: readonly { agentId?: string | null; id?: string | null }[];
@@ -104,29 +108,8 @@ export function resolveProductionTurnGoogleNote(input: {
   responseText?: string | null;
   isError?: boolean;
 }): string | undefined {
-  if (input.isStreaming || !isProductionVisitorPostureEnabled()) {
-    return undefined;
-  }
-  const structuredExperiences = input.experienceItems?.map(({ experience }) => ({
-    type: experience.type,
-    connector:
-      "connector" in experience && experience.connector != null
-        ? String(experience.connector)
-        : null,
-    provider:
-      "provider" in experience && experience.provider != null
-        ? String(experience.provider)
-        : null,
-  }));
-  return turnInvolvesGoogleApps({
-    streamEvents: input.streamEvents,
-    sources: input.sources,
-    structuredExperiences,
-    responseText: input.responseText,
-    isError: input.isError,
-  })
-    ? GOOGLE_APPS_CLEARANCE_NOTE
-    : undefined;
+  void _input;
+  return undefined;
 }
 
 /**

@@ -425,6 +425,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/calendar/schedule/brief",
         "/api/one/pod/calendar/invitations",
         "/api/one/pod/calendar/invitations/decision",
+        "/api/one/pod/calendar/invitations/day-view",
         "/api/one/pod/calendar/invitations/draft",
         "/api/one/pod/calendar/meetings/library",
         "/api/one/pod/calendar/meetings/files",
@@ -485,6 +486,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/files/chat-staging/complete",
         "/api/one/pod/files/chat-staging/content",
         "/api/one/pod/files/chat-staging/promote",
+        "/api/one/pod/files/chat-staging/unpromote",
         "/api/one/pod/files/wiki/overview",
         "/api/one/pod/files/wiki/page",
         "/api/one/pod/files/wiki/opt-in",
@@ -509,6 +511,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/turn/stream",
         "/api/one/pod/turn/cancel",
         "/api/one/pod/puppy/models",
+        "/api/one/pod/puppy/probe",
         # NOT /api/one/pod/live: the Live websocket is walled on purpose, and
         # test_a_walled_websocket_is_closed_before_accept pins the 1008 close.
         "/api/one/puppy/relay",
@@ -524,6 +527,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/circle-rules/preview",
         "/api/one/pod/circle-rules/{rule_id}",
         "/api/one/pod/circle-rules/{rule_id}/toggle",
+        "/api/one/pod/goals-plan",
         "/api/one/pod/conversation/{conversation_id}/close",
         "/api/one/pod/memory/status",
         "/api/one/pod/memory/rewrite",

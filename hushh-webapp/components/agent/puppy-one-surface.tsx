@@ -1,5 +1,6 @@
 "use client";
 
+import { supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { HermesChatPanel } from "@/components/agent/hermes-chat-panel";
@@ -125,7 +126,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
     };
   }, [active, ownerId, attempt]);
 
-  if (status?.hostingMode === "byoc" && status.hushhId) {
+  if (status?.hushhId && supportsPuppyRelay(status)) {
     // A transient status read must not destroy an in-flight reply. Send-time
     // admission remains authoritative; stale observations disable new input.
     return <>
@@ -133,17 +134,16 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
         <p role="status">Couldn’t check your agent.</p>
         <Button variant="ghost" onClick={() => setAttempt(value => value + 1)}>Try again</Button>
       </div>}
-      <PuppyChatSurface key={status.hushhId} {...props}
+      <PuppyChatSurface key={status.hushhId} {...props} sandbox={status.hostingMode === "hussh_pods"}
         composerDisabled={props.composerDisabled || checking || failed} />
     </>;
   }
   const message = !ownerId ? "Sign in to connect Puppy."
     : checking ? "Checking your agent…"
     : failed ? "Couldn’t check your agent."
-    : status?.hostingMode === "shared" ? "Puppy needs your own cloud."
-    : status?.hostingMode === "hussh_pods" ? "Puppy connects when Agent One runs in Bring Your Own Cloud."
+    : status?.hostingMode === "hussh_pods" ? "Puppy is unavailable on this private pod."
     : status?.hostingMode === "pending" ? "Finish setting up Agent One to connect Puppy."
-    : "Set up your own cloud to connect Puppy.";
+    : "Set up a private pod to connect Puppy.";
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col p-4", props.className)}
       inert={!active} data-agent-surface="puppy">
@@ -177,6 +177,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
  * strip whether or not anything is open, see `PuppyMachineSheet`.
  */
 function PuppyChatSurface({
+  sandbox,
   className,
   active = true,
   sharedDock = false,
@@ -184,12 +185,14 @@ function PuppyChatSurface({
   conversations,
   activeConversationId,
   onCreateConversation,
-}: PuppySurfaceProps) {
+}: PuppySurfaceProps & { sandbox: boolean }) {
   const link = usePuppyLink();
   // A deployed frontend's loopback is its Cloud Run container, never the
   // owner's Mac. Resolve after hydration so server and client render agree.
-  const [localBridge, setLocalBridge] = useState<boolean | null>(null);
-  useEffect(() => setLocalBridge(isLocalHost()), []);
+  const [localhost, setLocalhost] = useState<boolean | null>(null);
+  useEffect(() => setLocalhost(isLocalHost()), []);
+  // A sandbox approval grants inference through the pod, never local desktop chat.
+  const localBridge = sandbox ? false : localhost;
   // On a deployed origin the readings control shares the chat's header row,
   // so the chat opens on one quiet line instead of two stacked strips.
   const sheet = <PuppyMachineSheet ribbon active={active && !composerDisabled} />;

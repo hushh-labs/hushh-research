@@ -64,7 +64,7 @@ export function getCapabilityStatusDisplay(
         isActionable: false,
       };
     case "skipped":
-      return { label: actionLabel ?? "Set up later", tone, isActionable: true };
+      return { label: actionLabel ?? "Set up later", tone, isActionable: false };
     case "not-started":
       // Location gets a specific "Set up location" CTA (clearer than "Set up").
       return {

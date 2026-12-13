@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON, type MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
-import { compactRange, dayLabel, intervalOf, openingLabel, organizerName, type InvitationClash, type InvitationDayOpenings, type InvitationOpening } from "@/lib/calendar/calendar-invitation-model";
+import { compactRange, dayLabel, intervalOf, organizerName, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
@@ -14,9 +14,9 @@ import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
 
 /** One modal frame for every Invitations sheet, so each reads the same and closes the same way. */
-export function Sheet({ title, onClose, busy, footer, children }: { title: string; onClose: () => void; busy?: boolean; footer?: ReactNode; children: ReactNode }) {
+export function Sheet({ title, onClose, busy, footer, wide, children }: { title: string; onClose: () => void; busy?: boolean; footer?: ReactNode; /** A sheet that holds a whole day beside its form: up to 72rem on a wide screen, the same frame on a phone. */ wide?: boolean; children: ReactNode }) {
   return <Dialog modal open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface} ${styles.sheet}`} data-connect-type-scale="page" srDescription={title}
+    <DialogContent className={`${presentationStyles.portal} ${connectTypography.surface} ${styles.sheet}${wide ? ` ${styles.sheetWide}` : ""}`} data-connect-type-scale="page" srDescription={title}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogTitle className={styles.sheetTitle}>{title}</DialogTitle>
       <div className={styles.sheetBody}>{children}</div>
@@ -123,73 +123,6 @@ export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, on
       <label htmlFor={field}>Message</label>
       <textarea id={field} name="message" rows={8} maxLength={6000} required value={body} onChange={event => setBody(event.target.value)} />
       <p className={styles.hint}>{offer ? `One will decline the invite, hold the time for you and email this to ${organizerFirst}.` : `One will decline the invite and email this reply to ${organizerFirst}.`}</p>
-    </form>
-    <Notice text={notice} />
-  </Sheet>;
-}
-
-type OpeningsView = { date: string; state: "loading" } | { date: string; state: "failed" } | { date: string; state: "ready"; result: InvitationDayOpenings };
-
-/**
- * Another time for an invitation, on a day the owner picks. Availability is read for that day on
- * every connected calendar, whatever the original request's own state: while it is being read the
- * sheet says so, a day that could not be fully read says that (never "none"), and a day with no
- * room says so and leaves the date open to change.
- */
-export function SuggestSheet({ title, organizer, when, zone, today, initialDate, minutes, load, busy, notice, onSend, onClose }: {
-  title: string; organizer: string; when: string; zone: string; today: string; initialDate: string; minutes: number;
-  load: (date: string) => Promise<InvitationDayOpenings>; busy: boolean; notice: string | null;
-  onSend: (opening: InvitationOpening) => void; onClose: () => void;
-}) {
-  const field = useId();
-  const [date, setDate] = useState(initialDate < today ? today : initialDate);
-  const [attempt, setAttempt] = useState(0);
-  const [view, setView] = useState<OpeningsView>({ date, state: "loading" });
-  const [choice, setChoice] = useState("");
-  const cache = useRef(new Map<string, InvitationDayOpenings>());
-  // The read is the board's, which changes every render; the sheet reads through the latest one.
-  const loader = useRef(load);
-  useEffect(() => { loader.current = load; });
-
-  useEffect(() => {
-    const known = cache.current.get(date);
-    if (known) { setView({ date, state: "ready", result: known }); return; }
-    let current = true;
-    setView({ date, state: "loading" });
-    loader.current(date).then(result => {
-      if (!current) return;
-      // Only a fully read day is remembered, so "try again" really reads it again.
-      if (result.complete) cache.current.set(date, result);
-      setView({ date, state: "ready", result });
-    }).catch(() => { if (current) setView({ date, state: "failed" }); });
-    return () => { current = false; };
-  }, [date, attempt]);
-
-  const ready = view.date === date && view.state === "ready" ? view.result : null;
-  const openings = ready?.openings ?? [];
-  useEffect(() => { setChoice(previous => openings.some(opening => opening.start_at === previous) ? previous : openings[0]?.start_at ?? ""); }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
-  const chosen = openings.find(opening => opening.start_at === choice) ?? null;
-  const loading = view.state === "loading" || view.date !== date;
-  const message = loading ? "Checking availability…"
-    : view.state === "failed" ? "Availability couldn’t be checked for this day."
-      : !ready ? ""
-        : !ready.complete ? "Some calendars couldn’t be checked for this day, so no times are suggested."
-          : openings.length ? `Free on your calendars. ${organizer} confirms after you send.`
-            : `Nothing fits the full ${minutes} minutes on this day. Choose another date.`;
-  const retry = !loading && (view.state === "failed" || (ready && !ready.complete));
-  return <Sheet title="Suggest a time" onClose={onClose} busy={busy}
-    footer={<button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !chosen}>{busy ? "Drafting…" : "Review suggestion"}</button>}>
-    <div className={`${styles.paper} ${styles.offerEvent}`}><InvitationGlyph name="invite" size={20} /><div><strong>{title}</strong><p>{organizer} · {when}</p></div></div>
-    <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (chosen) onSend(chosen); }}>
-      <div className={styles.offerFields}>
-        <div><label htmlFor={`${field}-date`}>Date</label>
-          <input id={`${field}-date`} type="date" required min={today} value={date} disabled={busy} onChange={event => { if (event.target.value) setDate(event.target.value); }} /></div>
-        <div><label htmlFor={`${field}-time`}>Time</label>
-          <select id={`${field}-time`} required disabled={loading || !openings.length || busy} value={choice} onChange={event => setChoice(event.target.value)}>
-            {openings.length ? openings.map(opening => <option key={opening.start_at} value={opening.start_at}>{openingLabel(opening, zone)}</option>) : <option value="">{loading ? "Checking…" : "No time"}</option>}
-          </select></div>
-      </div>
-      <p className={styles.hint} role="status" aria-live="polite">{message}{retry ? <> <button type="button" className={styles.inlineLink} disabled={busy} onClick={() => { cache.current.delete(date); setAttempt(value => value + 1); }}>Try again</button></> : null}</p>
     </form>
     <Notice text={notice} />
   </Sheet>;

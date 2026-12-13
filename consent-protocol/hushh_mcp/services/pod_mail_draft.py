@@ -23,11 +23,15 @@ without it rather than invent one.
 from __future__ import annotations
 
 import asyncio
+import copy
+import hashlib
 import json
 import logging
 import re
 import time
 from collections import OrderedDict
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import getaddresses, parseaddr
 from typing import Any, Awaitable, Callable
@@ -35,6 +39,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from hushh_mcp.services import mail_roles
 from hushh_mcp.services.mail_card_copy import has_next_step
 
 _logger = logging.getLogger(__name__)
@@ -86,6 +91,18 @@ def _authored_tail(body: str) -> str:
     lines = [line for line in kept if line.strip()]
     tail = "\n".join(lines[-4:])
     return tail[-SIGN_OFF_CHARS:].strip()
+
+
+def _owner_part(row: dict[str, Any], owner_email: str) -> str:
+    """The owner's part in one message, from its headers: sender, to, cc, or not on it."""
+    if _is_owner(row, owner_email):
+        return "sender"
+    headers = row.get("headers_metadata") or {}
+    owner = owner_email.casefold()
+    for field, part in (("to", "to"), ("cc", "cc")):
+        if any(item.address == owner for item in mail_roles.people(headers.get(field))):
+            return part
+    return "not_on_it"
 
 
 def _is_owner(row: dict[str, Any], owner_email: str) -> bool:
@@ -171,6 +188,7 @@ def draft_prompt(
     recipients: dict[str, list[str]],
     now: dict[str, str],
     intelligence: list[dict[str, Any]],
+    hand_over: "mail_roles.HandOver | None" = None,
 ) -> dict[str, Any]:
     """The prompt object. Mail text sits under `untrusted_*` keys: it is evidence, never instruction."""
     ordered = sorted(range(len(rows)), key=lambda i: (str(rows[i].get("received_at") or ""), i))
@@ -185,6 +203,7 @@ def draft_prompt(
         body = str(row.get("body") or "")
         entry = {
             "direction": "sent_by_owner" if _is_owner(row, owner_email) else "received",
+            "owner_is": _owner_part(row, owner_email),
             "date": str(row.get("received_at") or "")[:10],
             "from": _people(headers.get("from")) or [str(row.get("sender") or "")],
             "to": _people(headers.get("to")),
@@ -215,6 +234,9 @@ def draft_prompt(
         prompt["earlier_messages_not_shown"] = omitted
     if intelligence:
         prompt["saved_intelligence"] = intelligence
+    if hand_over is not None:
+        # Roles settled by code from the headers; the writer is told them as facts.
+        prompt["roles"] = hand_over.facts()
     return prompt
 
 
@@ -248,6 +270,8 @@ class ReplyDraft(BaseModel):
     closing: str = Field(default="", max_length=300)
     suggestions: list[ReplySuggestion] = Field(default_factory=list, max_length=3)
     missing_details: list[str] = Field(default_factory=list, max_length=3)
+    # Set only when the email asks the owner to pass the matter to someone else: that person's name.
+    delegate: str = Field(default="", max_length=80)
 
 
 def clean_person_name(value: Any) -> str | None:
@@ -378,6 +402,7 @@ def reply_parts(
         "body": body,
         "suggestions": suggestions,
         "missing": missing,
+        "delegate": parsed.delegate.strip(),
         "problems": problems,
         "_loose": loose,
     }
@@ -406,30 +431,188 @@ def _fix_for(problems: list[str]) -> str:
     return " ".join([base, *notes])
 
 
-async def write_reply(prompt: dict[str, Any], write: Writer, *, name: str | None) -> dict[str, Any]:
+Perspective = Callable[[str], list[str]]
+
+
+@dataclass(frozen=True)
+class Delegation:
+    """How a message written for someone other than the sender is judged, when the writer names one.
+
+    `named` turns the name the writer gave into the first name the conversation uses for that person
+    (None when it is not a person to follow); `faults` judges the finished message for that person.
+    """
+
+    named: Callable[[str], str | None]
+    faults: Callable[[str, str], list[str]]
+
+
+# --- watching a draft being written ---------------------------------------------------------------
+# A caller that wants the owner to see the wait (the stream route) binds a callback for the length of
+# one draft. It hears real events only: a stage when the work moves to it, and the words the writer
+# has produced so far. Nothing here changes what is written, checked or returned.
+_PROGRESS: ContextVar[Callable[[str, dict[str, Any]], None] | None] = ContextVar(
+    "mail_draft_progress", default=None
+)
+
+
+def bind_progress(callback: Callable[[str, dict[str, Any]], None]):
+    return _PROGRESS.set(callback)
+
+
+def release_progress(token) -> None:
+    _PROGRESS.reset(token)
+
+
+def watching() -> bool:
+    return _PROGRESS.get() is not None
+
+
+def report(kind: str, **data: Any) -> None:
+    callback = _PROGRESS.get()
+    if callback is None:
+        return
+    try:
+        callback(kind, data)
+    except Exception:  # noqa: BLE001 - watching a draft never breaks it
+        _logger.debug("mail_draft_progress_failed")
+
+
+_ESCAPES = {"n": "\n", "t": "\t", "r": "", "b": "", "f": "", "/": "/", "\\": "\\", '"': '"'}
+
+
+def _string_after(raw: str, key: str) -> str | None:
+    """The JSON string value of `key` as far as it has been written, or None before it starts."""
+    start = re.search(r'"' + re.escape(key) + r'"\s*:\s*"', raw)
+    if start is None:
+        return None
+    out: list[str] = []
+    i, n = start.end(), len(raw)
+    while i < n:
+        char = raw[i]
+        if char == '"':
+            break
+        if char != "\\":
+            out.append(char)
+            i += 1
+            continue
+        if i + 1 >= n:
+            break
+        escape = raw[i + 1]
+        if escape == "u":
+            digits = raw[i + 2 : i + 6]
+            if len(digits) < 4:
+                break
+            try:
+                out.append(chr(int(digits, 16)))
+            except ValueError:
+                pass
+            i += 6
+            continue
+        out.append(_ESCAPES.get(escape, escape))
+        i += 2
+    return "".join(out)
+
+
+def partial_reply_text(raw: str) -> str:
+    """The greeting and body the writer has produced so far, from its JSON answer as it grows.
+
+    This is what the owner watches appear. The sign-off, the checks and any repair come after it, so
+    the finished draft can differ; it replaces this text when it is ready.
+    """
+    body = _string_after(raw, "body")
+    if body is None:
+        return ""
+    greeting = (_string_after(raw, "greeting") or "").strip()
+    return f"{greeting}\n\n{body}" if greeting else body
+
+
+async def write_reply(
+    prompt: dict[str, Any],
+    write: Writer,
+    *,
+    name: str | None,
+    perspective: Perspective | None = None,
+    fallback: Callable[[], dict[str, str]] | None = None,
+    greet: str | None = None,
+    delegation: Delegation | None = None,
+) -> dict[str, Any]:
     """Ask the writer once, check the answer in code, and ask again once if it broke a rule.
 
     The check is deterministic, so the reply the owner sees never depends on the model having
     followed the instruction. The second ask names what to fix and shows the first attempt. A reply
     that still holds a placeholder is refused; one that only states unsupported facts has those
     sentences removed; one that is merely long is kept.
+
+    `perspective` judges the finished reply against the roles code settled (who it goes to, whether it
+    asks for news the owner owes, whom it greets). A reply that still fails it after the second ask is
+    never shown: `fallback` is a reply code writes from the roles alone, or the draft is refused.
     """
     known = json.dumps(prompt, ensure_ascii=False)
     # What One already worked out about this email names an open request exactly when there is one to answer.
     asks = bool(prompt.get("saved_intelligence"))
-    answer = await write(prompt)
+
+    def faults(parts: dict[str, Any]) -> list[str]:
+        if parts.get("delegate"):
+            first = delegation.named(parts["delegate"]) if delegation else None
+            if delegation is None or first is None:
+                return ["delegate_unknown"]
+            return delegation.faults(parts["body"], first)
+        return perspective(parts["body"]) if perspective else []
+
+    async def ask(asked: dict[str, Any]) -> dict[str, Any]:
+        report("stage", stage="writing", again="revision" in asked)
+        result = await write(asked)
+        report("stage", stage="reviewing")
+        # The message is for someone the conversation names: that person, by first name, is greeted.
+        named = (
+            delegation.named(str(result.get("delegate") or ""))
+            if delegation and isinstance(result, dict) and result.get("delegate")
+            else None
+        )
+        if named:
+            return {**result, "greeting": f"Hi {named},"}
+        # The greeting is the first name of the person the reply goes to. Code sets it when the writer
+        # greeted anyone else, so a reply is never addressed to the wrong person by name.
+        if greet and isinstance(result, dict):
+            named = mail_roles.greeting_name(str(result.get("greeting") or ""))
+            if named is None or named.split()[0].casefold() != greet.casefold():
+                result = {**result, "greeting": f"Hi {greet},"}
+            else:
+                # The right person, written without the comma a greeting line ends in: code adds it.
+                line = str(result.get("greeting") or "").strip()
+                if line and not line.endswith(","):
+                    result = {**result, "greeting": f"{line.rstrip('.!:;')},"}
+        return result
+
+    answer = await ask(prompt)
     parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
-    if parts["problems"]:
+    wrong = faults(parts)
+    if parts["problems"] or wrong:
         again = {
             **prompt,
             "revision": {
-                "problems": parts["problems"],
+                "problems": [*parts["problems"], *wrong],
                 "previous_body": parts["body"][: MAX_REPLY_CHARS * 2],
-                "fix": _fix_for(parts["problems"]),
+                "fix": " ".join(
+                    part
+                    for part in (_fix_for(parts["problems"]), mail_roles.fix_for(wrong))
+                    if part
+                ),
             },
         }
-        answer = await write(again)
+        answer = await ask(again)
         parts = reply_parts(answer, name=name, known=known, answers_a_request=asks)
+        wrong = faults(parts)
+    if wrong:
+        # A backwards reply is never shown. Code writes the plain one the roles call for, or there is none.
+        if fallback is None:
+            raise ValueError("perspective")
+        answer = fallback()
+        parts = reply_parts(answer, name=name, known="", answers_a_request=False)
+        parts["suggestions"] = []
+    if parts.get("delegate") and delegation is not None:
+        # Kept only as the first name the conversation uses, so what the caller addresses is verified.
+        parts["delegate"] = delegation.named(parts["delegate"]) or ""
     if "placeholder" in parts["problems"]:
         raise ValueError("placeholder")
     if parts["_loose"]:
@@ -456,6 +639,68 @@ async def write_reply(prompt: dict[str, Any], write: Writer, *, name: str | None
     parts.pop("_loose", None)
     parts.pop("problems", None)
     return parts
+
+
+# -- a draft written for this exact conversation and ask is the draft the owner keeps getting --------
+
+# Opening the same card twice is the same draft, word for word: a model answers a little differently
+# each time, and a prompt that carries the clock changes every minute, so what was written is kept.
+# Held in the pod's memory only, keyed by the whole conversation and the whole ask: a new message in
+# the conversation, another instruction, other items on the card, or another day writes a new one.
+_DRAFT_TTL_SECONDS = 12 * 3600.0
+_DRAFT_MAX = 64
+_drafts: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+
+
+def draft_key(
+    *, owner: str, connection: str, source: str, rows: list[dict[str, Any]], ask: Any
+) -> str:
+    """One digest of everything the draft depends on, and nothing it does not (not the clock's time)."""
+    shown = [
+        {
+            "at": str(row.get("received_at") or ""),
+            "subject": str(row.get("subject") or ""),
+            "body": str(row.get("body") or ""),
+            "headers": {
+                field: str((row.get("headers_metadata") or {}).get(field) or "")
+                for field in ("from", "to", "cc", "reply_to")
+            },
+            "files": [
+                str(item.get("filename") or "")
+                for item in (row.get("attachment_details") or [])
+                if isinstance(item, dict)
+            ],
+        }
+        for row in rows
+    ]
+    text = json.dumps(
+        [owner, connection, source, shown, ask], ensure_ascii=False, sort_keys=True, default=str
+    )
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def remembered_draft(key: str, *, now: float | None = None) -> dict[str, Any] | None:
+    now = time.monotonic() if now is None else now
+    held = _drafts.get(key)
+    if held is None:
+        return None
+    if now - held[0] > _DRAFT_TTL_SECONDS:
+        _drafts.pop(key, None)
+        return None
+    _drafts.move_to_end(key)
+    return copy.deepcopy(held[1])
+
+
+def remember_draft(key: str, draft: dict[str, Any], *, now: float | None = None) -> None:
+    now = time.monotonic() if now is None else now
+    _drafts[key] = (now, copy.deepcopy(draft))
+    _drafts.move_to_end(key)
+    while len(_drafts) > _DRAFT_MAX:
+        _drafts.popitem(last=False)
+
+
+def forget_drafts() -> None:
+    _drafts.clear()
 
 
 # -- the name Gmail itself holds for the mailbox ---------------------------------------------------

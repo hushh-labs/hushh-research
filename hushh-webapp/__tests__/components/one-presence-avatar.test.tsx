@@ -1,45 +1,19 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OnePresenceState } from "@/components/agent/one-presence-avatar";
-
-type RiveOptions = {
-  canvas: HTMLCanvasElement;
-  buffer: ArrayBuffer;
-  enableRiveAssetCDN: boolean;
-  onLoad: () => void;
-  onLoadError: () => void;
-};
-
-const runtime = vi.hoisted(() => ({
-  instances: [] as Array<{
-    options: RiveOptions;
-    play: ReturnType<typeof vi.fn>;
-    stopRendering: ReturnType<typeof vi.fn>;
-    cleanup: ReturnType<typeof vi.fn>;
-    resizeDrawingSurfaceToCanvas: ReturnType<typeof vi.fn>;
-  }>,
-  ready: vi.fn(),
-}));
-vi.mock("@rive-app/canvas", () => ({
-  RuntimeLoader: {
-    setWasmUrl: vi.fn(), setWasmFallbackUrl: vi.fn(), setWasmBinary: vi.fn(), awaitInstance: runtime.ready,
-  },
-  Fit: { Contain: "contain" }, Alignment: { Center: "center" },
-  Layout: class {},
-  Rive: class {
-    play = vi.fn();
-    pause = vi.fn();
-    cleanup = vi.fn();
-    stopRendering = vi.fn();
-    resizeToCanvas = vi.fn();
-    resizeDrawingSurfaceToCanvas = vi.fn(() => {
-      this.options.canvas.width = 44;
-      this.options.canvas.height = 44;
-    });
-    constructor(public options: RiveOptions) { runtime.instances.push(this); }
-  },
-}));
+import {
+  OnePresenceAvatar,
+  ONE_PRESENCE_STATES,
+  resolveOnePresenceState,
+  type OnePresenceState,
+} from "@/components/agent/one-presence-avatar";
+import {
+  ONE_PRESENCE_MOTION,
+  ONE_PRESENCE_ONE_SHOT,
+  ONE_PRESENCE_VIDEO,
+  onePresencePosterSrc,
+  onePresenceVideoSrc,
+} from "@/lib/motion/one-presence-motion";
 
 const lifecycle = vi.hoisted(() => ({ state: "active", listeners: new Set<() => void>() }));
 vi.mock("@/lib/interaction/interaction-intent-coordinator", () => ({
@@ -55,20 +29,12 @@ vi.mock("@/lib/interaction/interaction-intent-coordinator", () => ({
 type ViewportCallback = (entries: Array<{ isIntersecting: boolean }>) => void;
 const viewport = new Set<ViewportCallback>();
 let media: EventTarget & { matches: boolean };
-let presence: typeof import("@/components/agent/one-presence-avatar");
-const fetchAsset = vi.fn();
-const decode = vi.fn();
-const pixels = vi.fn();
-const fadeMs = 180;
-const minDwellMs = 320;
-const originalDecode = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "decode");
+const play = vi.fn();
+const pause = vi.fn();
+const { fadeMs, connectingFadeInMs, posterWaitMs, minDwellMs } = ONE_PRESENCE_MOTION;
 
-beforeEach(async () => {
-  vi.resetModules();
-  presence = await import("@/components/agent/one-presence-avatar");
+beforeEach(() => {
   vi.useFakeTimers();
-  runtime.instances.length = 0;
-  runtime.ready.mockReset().mockResolvedValue(undefined);
   lifecycle.state = "active";
   lifecycle.listeners.clear();
   viewport.clear();
@@ -79,21 +45,12 @@ beforeEach(async () => {
     observe() {}
     disconnect() { viewport.delete(this.callback); }
   });
-  vi.stubGlobal("ResizeObserver", class {
-    observe() {}
-    disconnect() {}
-  });
-  fetchAsset.mockReset().mockImplementation(async () => new Response(new Uint8Array([1, 2, 3])));
-  vi.stubGlobal("fetch", fetchAsset);
-  decode.mockReset().mockResolvedValue(undefined);
-  Object.defineProperty(HTMLImageElement.prototype, "decode", { configurable: true, value: decode });
-  vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
-  vi.spyOn(HTMLImageElement.prototype, "naturalWidth", "get").mockReturnValue(320);
-  vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue({ width: 44, height: 44 } as DOMRect);
-  pixels.mockReset().mockReturnValue({ data: new Uint8ClampedArray([0, 0, 0, 255]) });
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    clearRect: vi.fn(), drawImage: vi.fn(), getImageData: pixels,
-  } as unknown as CanvasRenderingContext2D);
+  play.mockReset().mockResolvedValue(undefined);
+  pause.mockReset();
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) { return play(this); });
+  vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(function (this: HTMLMediaElement) { pause(this); });
+  vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => undefined);
+  vi.spyOn(HTMLMediaElement.prototype, "readyState", "get").mockReturnValue(4);
 });
 
 afterEach(() => {
@@ -101,371 +58,306 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
-  if (originalDecode) Object.defineProperty(HTMLImageElement.prototype, "decode", originalDecode);
-  else Reflect.deleteProperty(HTMLImageElement.prototype, "decode");
 });
 
 const advance = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const setViewport = (isIntersecting: boolean) => act(() => viewport.forEach(callback => callback([{ isIntersecting }])));
-const setMotion = (reduced: boolean) => act(() => {
-  media.matches = reduced;
-  media.dispatchEvent(new Event("change"));
-});
-const setLifecycle = (state: string) => act(() => {
-  lifecycle.state = state;
-  lifecycle.listeners.forEach(listener => listener());
-});
 
-function mount(initial: OnePresenceState = "connected", profile = false) {
-  const { OnePresenceAvatar } = presence;
+function mount(initial: OnePresenceState = "connected") {
   const element = (state: OnePresenceState) => (
-    <StrictMode><OnePresenceAvatar state={state} presentation={profile ? "profile" : "compact"} /></StrictMode>
+    <StrictMode><OnePresenceAvatar state={state} /></StrictMode>
   );
   const view = render(element(initial));
-  const layer = () => view.container.querySelector<HTMLElement>('[data-one-presence-layer="current"]')!;
+  const video = (pose: OnePresenceState) =>
+    view.container.querySelector<HTMLVideoElement>(`video[data-one-presence-artwork="${pose}"]`)!;
   return {
     ...view,
+    video,
+    videos: () => [...view.container.querySelectorAll<HTMLVideoElement>("video")],
     pose: (state: OnePresenceState) => view.rerender(element(state)),
-    layer,
-    canvas: () => layer().querySelector("canvas")!,
-    poster: () => layer().querySelector("img")!,
-    fallback: () => layer().querySelector<HTMLElement>("[data-one-presence-fallback]")!,
+    current: () => view.container.querySelector<HTMLElement>('[data-one-presence-layer="current"]')!.dataset.onePresenceArtwork,
   };
 }
 
-async function paint(index: number) {
-  const instance = runtime.instances[index]!;
-  act(() => instance.options.onLoad());
-  await advance(32);
-  return instance;
-}
+/** The first frame of a video reaches the screen (jsdom has no frame callback). */
+const present = (video: HTMLVideoElement) => act(() => { fireEvent(video, new Event("timeupdate")); });
+const playing = (video: HTMLVideoElement) => play.mock.calls.some(([element]) => element === video);
 
-describe("One mascot", () => {
-  it("paints the cold compact asset and reuses it on remount", async () => {
-    const first = mount();
+describe("One mascot video", () => {
+  it("keeps one muted, inline, looping video mounted per state for the life of the avatar", async () => {
+    const view = mount();
     setViewport(true);
     await advance();
-    expect(first.poster()).toBeVisible();
-    expect(first.canvas()).not.toBeVisible();
-    expect(runtime.instances).toHaveLength(1);
-    const instance = runtime.instances[0]!;
-    expect(instance.options.enableRiveAssetCDN).toBe(false);
-    act(() => instance.options.onLoad());
-    expect(instance.play).not.toHaveBeenCalled();
-    await advance(32);
-    expect(first.canvas()).toBeVisible();
-    expect(instance.resizeDrawingSurfaceToCanvas).toHaveBeenCalledTimes(1);
-    first.unmount();
-    expect(instance.cleanup).toHaveBeenCalledOnce();
-
-    const next = mount();
-    setViewport(true);
-    await advance();
-    await paint(1);
-    expect(next.canvas()).toBeVisible();
-    // StrictMode mounts each layer twice in development; the first request is aborted.
-    expect([...new Set(fetchAsset.mock.calls.map(([url]) => url))]).toEqual([
-      "/one-presence/compact/connected.riv", "/one-presence/rive.wasm",
-    ]);
-  });
-
-  // Each warmed pose is created after the previous one painted, in this order.
-  async function warmAllFrom(first: number) {
-    for (let index = first; index <= 3; index++) {
-      await advance(300);
-      await paint(index);
+    const mounted = view.videos();
+    expect(mounted.map(video => video.dataset.onePresenceArtwork)).toEqual([...ONE_PRESENCE_STATES]);
+    for (const video of mounted) {
+      expect(video.muted).toBe(true);
+      expect(video.getAttribute("preload")).toBe("auto");
+      expect(video.hasAttribute("playsinline")).toBe(true);
+      expect(video.hasAttribute("controls")).toBe(false);
+      // The clips that play once (the opening, the milestone, and the resting
+      // pose that rests between its turns on its own timer) do not loop natively.
+      expect(video.loop).toBe(![...ONE_PRESENCE_ONE_SHOT, "connected"].includes(video.dataset.onePresenceArtwork as OnePresenceState));
     }
-  }
-  const pose = (container: HTMLElement, name: OnePresenceState) =>
-    container.querySelector<HTMLElement>(`[data-one-presence-artwork="${name}"]`)!;
-
-  it("warms the other compact poses one at a time and parks them on their first frame", async () => {
-    const avatar = mount();
-    setViewport(true);
-    await advance();
-    const idle = await paint(0);
-    expect(runtime.instances).toHaveLength(1);
-    await advance(300);
-    expect(runtime.instances).toHaveLength(2);
-    // The next pose waits for the previous one to paint.
-    await advance(2000);
-    expect(runtime.instances).toHaveLength(2);
-    await paint(1);
-    await warmAllFrom(2);
-    expect(runtime.instances).toHaveLength(4);
-    for (const parked of runtime.instances.slice(1)) {
-      expect(parked.play).toHaveBeenCalledOnce();
-      expect(parked.pause).toHaveBeenCalled();
-      expect(parked.stopRendering).toHaveBeenCalled();
+    // A state change must never swap or remount a layer: that left a static frame.
+    for (const state of ["thinking", "working", "answering", "waiting", "connected"] as const) {
+      view.pose(state);
+      await advance(minDwellMs + posterWaitMs);
+      expect(view.videos()).toHaveLength(ONE_PRESENCE_STATES.length);
+      view.videos().forEach((video, index) => expect(video).toBe(mounted[index]));
     }
-    expect(idle.pause).not.toHaveBeenCalled();
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "connected");
-    expect(avatar.container.querySelectorAll("canvas")).toHaveLength(4);
-    // StrictMode mounts each layer twice in development; the first request is aborted.
-    expect([...new Set(fetchAsset.mock.calls.map(([url]) => url))]).toEqual([
-      "/one-presence/compact/connected.riv", "/one-presence/rive.wasm",
-      "/one-presence/compact/thinking.riv", "/one-presence/compact/working.riv", "/one-presence/compact/answering.riv",
-    ]);
   });
 
-  it("changes pose between running animations without loading or freezing anything", async () => {
-    const avatar = mount();
+  it("rests facing front for a second before and after every pass of the idle clip", async () => {
+    const view = mount();
     setViewport(true);
     await advance();
-    const idle = await paint(0);
-    await warmAllFrom(1);
-    const loaded = runtime.instances.length;
-    const requests = fetchAsset.mock.calls.length;
-    const [, thinking] = runtime.instances;
-
-    avatar.pose("thinking");
-    // The new pose is current in the same turn of the event loop: no poster
-    // wait, no new instance, no request.
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "thinking");
-    expect(avatar.layer()).toHaveStyle({ opacity: 1 });
-    expect(pose(avatar.container, "connected")).toHaveStyle({ opacity: 0 });
-    expect(thinking!.play).toHaveBeenCalledTimes(2);
-    expect(idle.pause).not.toHaveBeenCalled();
-    await advance(fadeMs - 20);
-    expect(idle.pause).not.toHaveBeenCalled();
-    await advance(40);
-    // After the fade the old pose is parked, not destroyed.
-    expect(idle.pause).toHaveBeenCalledOnce();
-    expect(idle.cleanup).not.toHaveBeenCalled();
-    expect(runtime.instances).toHaveLength(loaded);
-    expect(fetchAsset).toHaveBeenCalledTimes(requests);
-    expect(avatar.canvas()).toBeVisible();
-    // Returning to the first pose resumes the parked animation the same way.
-    await advance(minDwellMs);
-    avatar.pose("connected");
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "connected");
-    expect(idle.play).toHaveBeenCalledTimes(2);
-    expect(runtime.instances).toHaveLength(loaded);
-  });
-
-  it("keeps the outgoing pose moving while a cold pose loads", async () => {
-    const avatar = mount();
-    setViewport(true);
-    await advance();
-    const idle = await paint(0);
-    avatar.pose("thinking");
-    await advance();
-    // The incoming pose has its decoded poster, so it is current; the old one
-    // never paused and is still the only animation on screen until the
-    // incoming canvas paints.
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "thinking");
-    expect(idle.pause).not.toHaveBeenCalled();
-    expect(idle.stopRendering).not.toHaveBeenCalled();
-    expect(pose(avatar.container, "connected").querySelector("canvas")!.style.visibility).toBe("visible");
-    await paint(1);
-    await advance(fadeMs);
-    expect(idle.pause).toHaveBeenCalledOnce();
-    expect(idle.cleanup).not.toHaveBeenCalled();
-    expect(avatar.canvas()).toBeVisible();
-  });
-
-  it("shows only the latest pose when activity flickers", async () => {
-    const avatar = mount();
-    setViewport(true);
-    await advance();
-    await paint(0);
-    await warmAllFrom(1);
-    avatar.pose("thinking");
-    await advance(100);
-    avatar.pose("working");
-    await advance(100);
-    avatar.pose("thinking");
-    await advance(1000);
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "thinking");
-    expect(pose(avatar.container, "working")).toHaveStyle({ opacity: 0 });
-    // A pose that does persist is shown once its minimum time has passed.
-    avatar.pose("working");
+    const idle = view.video("connected");
+    const idlePlays = () => play.mock.calls.filter(([video]) => video === idle).length;
+    const idlePauses = () => pause.mock.calls.filter(([video]) => video === idle).length;
+    const rest = ONE_PRESENCE_VIDEO.connected.restSec! * 1000;
+    // Longer than the one second it started at, and the turn itself is slower.
+    expect(rest).toBe(1500);
+    expect(ONE_PRESENCE_VIDEO.connected.rate).toBe(0.75);
+    // First frame on screen: hold it, facing the person, before the first turn.
+    expect(idlePlays()).toBe(1);
+    expect(idle.playbackRate).toBe(0.75);
+    present(idle);
     await advance(1);
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "working");
-    await advance(500);
-    avatar.pose("answering");
-    avatar.pose("connected");
-    await advance(1000);
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "connected");
-    expect(runtime.instances).toHaveLength(4);
-    for (const instance of runtime.instances) expect(instance.cleanup).not.toHaveBeenCalled();
-    expect(avatar.container.querySelectorAll("[data-one-presence-layer=\"current\"]")).toHaveLength(1);
+    expect(idlePauses()).toBe(1);
+    await advance(rest - 10);
+    expect(idlePlays()).toBe(1);
+    await advance(10);
+    expect(idlePlays()).toBe(2);
+    // The pass ends facing front: rest again, then turn again, with no native loop.
+    act(() => { fireEvent(idle, new Event("ended")); });
+    await advance(rest - 10);
+    expect(idlePlays()).toBe(2);
+    await advance(10);
+    expect(idlePlays()).toBe(3);
+    expect(idle.currentTime).toBe(0);
+    // Hiding the surface cancels a pending rest, so nothing plays in the background.
+    act(() => { fireEvent(idle, new Event("ended")); });
+    await setViewport(false);
+    await advance(rest * 2);
+    expect(idlePlays()).toBe(3);
   });
 
-  it("never freezes the compact artwork for scrolling, unlike the large profile artwork", async () => {
+  it("never rests or slows the other poses: they loop natively at full speed", async () => {
+    const view = mount("thinking");
+    setViewport(true);
+    await advance();
+    present(view.video("thinking"));
+    await advance(2000);
+    expect(pause.mock.calls.some(([video]) => video === view.video("thinking"))).toBe(false);
+    expect(view.video("thinking").loop).toBe(true);
+    expect(view.video("thinking").playbackRate).toBe(1);
+    expect(ONE_PRESENCE_VIDEO.milestone).toEqual({ file: "milestone.mp4", loop: false, startSec: 0 });
+  });
+
+  it("shows the clip's own first frame until it plays, and never an older picture of the mascot", async () => {
+    const view = mount();
+    setViewport(true);
+    await advance();
+    // The showing pose carries its own poster; the parked ones download nothing.
+    expect(view.video("connected").getAttribute("poster")).toBe(onePresencePosterSrc("connected"));
+    expect(onePresencePosterSrc("connected")).toBe("/one-presence/poster/compact/connected.png");
+    expect(view.videos().filter(video => video.hasAttribute("poster"))).toHaveLength(1);
+    // A pose about to show gets its poster as it becomes the target.
+    view.pose("thinking");
+    await advance(1);
+    expect(view.video("thinking").getAttribute("poster")).toBe("/one-presence/poster/compact/thinking.png");
+    for (const video of view.videos()) {
+      expect(video.getAttribute("poster") ?? "").not.toMatch(/\/one-presence\/(?:compact|hd)\/|-hd\.|still\.webp|\.webp|answering-poster/);
+    }
+  });
+
+  it("requests the visible pose first and warms the others one at a time in idle time", async () => {
+    const view = mount();
+    setViewport(true);
+    await advance();
+    const withSource = () => view.videos().filter(video => video.getAttribute("src")).map(video => video.dataset.onePresenceArtwork);
+    expect(withSource()).toEqual(["connected"]);
+    expect(view.video("connected").getAttribute("src")).toBe(onePresenceVideoSrc("connected"));
+    for (let count = 2; count <= ONE_PRESENCE_STATES.length; count += 1) {
+      // Each file must have data before the next one is requested.
+      act(() => { view.videos().filter(video => video.getAttribute("src")).forEach(video => fireEvent(video, new Event("canplay"))); });
+      await advance(300);
+      expect(withSource()).toHaveLength(count);
+    }
+  });
+
+  it("starts the incoming pose before showing it and keeps the outgoing pose moving through the fade", async () => {
+    const view = mount();
+    setViewport(true);
+    await advance(minDwellMs);
+    view.pose("thinking");
+    await advance(1);
+    expect(playing(view.video("thinking"))).toBe(true);
+    // Not shown until it is really moving, and the outgoing pose has not stopped.
+    expect(view.current()).toBe("connected");
+    present(view.video("thinking"));
+    await advance(1);
+    expect(view.current()).toBe("thinking");
+    expect(pause.mock.calls.some(([video]) => video === view.video("connected"))).toBe(false);
+    await advance(fadeMs);
+    expect(pause.mock.calls.some(([video]) => video === view.video("connected"))).toBe(true);
+    expect(view.video("thinking").style.opacity).toBe("1");
+  });
+
+  it("shows a pose that never reports a frame after a short wait instead of staying on the old one", async () => {
+    const view = mount();
+    setViewport(true);
+    await advance(minDwellMs);
+    view.pose("working");
+    await advance(posterWaitMs + minDwellMs);
+    expect(view.current()).toBe("working");
+  });
+
+  it("plays connecting once over the resting pose, then hands back to it when the clip ends", async () => {
+    const view = mount("connecting");
+    setViewport(true);
+    await advance(10);
+    expect(view.video("connecting").loop).toBe(false);
+    // The blank lead-in never shows: the resting pose is what is visible first.
+    expect(view.current()).toBe("connected");
+    present(view.video("connecting"));
+    await advance(minDwellMs);
+    expect(view.current()).toBe("connecting");
+    expect(view.video("connecting").style.transition).toContain(`${connectingFadeInMs}ms`);
+    act(() => { fireEvent(view.video("connecting"), new Event("ended")); });
+    await advance(posterWaitMs + minDwellMs);
+    expect(view.current()).toBe("connected");
+    expect(view.video("connected").style.opacity).toBe("1");
+  });
+
+  it("gives the profile sheet the large poster and the header the small one", async () => {
     const compact = mount();
-    setViewport(true);
     await advance();
-    const instance = await paint(0);
-    act(() => { window.dispatchEvent(new Event("scroll")); });
-    await advance(400);
-    expect(instance.pause).not.toHaveBeenCalled();
-    expect(compact.canvas()).toHaveAttribute("data-one-presence-playback", "playing");
-    compact.unmount();
-
-    const profile = mount("connected", true);
-    setViewport(true);
+    expect(compact.video("connected").getAttribute("poster")).toBe("/one-presence/poster/compact/connected.png");
+    cleanup();
+    const profile = render(<OnePresenceAvatar state="working" presentation="profile" />);
     await advance();
-    // The compact avatar above also warmed a second pose before it unmounted.
-    const large = await paint(runtime.instances.length - 1);
-    act(() => { window.dispatchEvent(new Event("scroll")); });
-    expect(large.pause).toHaveBeenCalled();
-    expect(profile.canvas()).toHaveAttribute("data-one-presence-playback", "scroll-shed");
-    await advance(200);
-    expect(profile.canvas()).toHaveAttribute("data-one-presence-playback", "playing");
+    expect(profile.container.querySelector('video[data-one-presence-artwork="working"]')!.getAttribute("poster")).toBe("/one-presence/poster/working.png");
   });
 
-  it("keeps the large profile artwork to the visible pose", async () => {
-    const avatar = mount("thinking", true);
+  it("plays milestone once over whatever is showing, then hands back to the resting pose", async () => {
+    const view = mount("answering");
     setViewport(true);
-    await advance();
-    const outgoing = await paint(0);
-    avatar.pose("connected");
-    await advance();
-    const incoming = await paint(1);
-    await advance(fadeMs + 20);
-    expect(outgoing.cleanup).toHaveBeenCalledOnce();
-    expect(incoming.cleanup).not.toHaveBeenCalled();
+    await advance(minDwellMs);
+    view.pose("milestone");
+    await advance(1);
+    expect(view.video("milestone").loop).toBe(false);
+    // Not shown until it is really moving; the answering pose keeps playing under it.
+    expect(view.current()).toBe("answering");
+    present(view.video("milestone"));
+    await advance(1);
+    expect(view.current()).toBe("milestone");
+    // The clip has a full first frame, so it uses the ordinary crossfade.
+    expect(view.video("milestone").style.transition).toContain(`${fadeMs}ms`);
+    act(() => { fireEvent(view.video("milestone"), new Event("ended")); });
+    await advance(posterWaitMs + minDwellMs);
+    expect(view.current()).toBe("connected");
+    // Still reporting milestone: it does not replay.
     await advance(5000);
-    expect(runtime.instances).toHaveLength(2);
-    expect(avatar.container.querySelectorAll("canvas")).toHaveLength(1);
+    expect(view.current()).toBe("connected");
+    expect(play.mock.calls.filter(([video]) => video === view.video("milestone"))).toHaveLength(1);
+    // Reporting it again later is a new moment and plays again.
+    view.pose("connected");
+    await advance(minDwellMs);
+    view.pose("milestone");
+    await advance(1);
+    present(view.video("milestone"));
+    await advance(1);
+    expect(view.current()).toBe("milestone");
   });
 
-  it("shows the correct poster while loading and an embedded still if the poster never decodes", async () => {
-    const avatar = mount("working", true);
+  it("falls back to answering when milestone.mp4 cannot be loaded, with no error and no blank box", async () => {
+    const view = mount();
     setViewport(true);
+    await advance(minDwellMs);
+    view.pose("milestone");
+    await advance(1);
+    act(() => { fireEvent(view.video("milestone"), new Event("error")); });
+    await advance(posterWaitMs + minDwellMs);
+    expect(view.current()).toBe("answering");
+    expect(view.video("answering").style.opacity).toBe("1");
+    expect(view.container.querySelectorAll("video")).toHaveLength(ONE_PRESENCE_STATES.length);
+    // Leaving the moment returns to the resting pose.
+    view.pose("connected");
+    await advance(posterWaitMs + minDwellMs);
+    expect(view.current()).toBe("connected");
+  });
+
+  it("floats the mascot: no tile behind it and the clips' white keyed to transparent", async () => {
+    const view = mount();
     await advance();
-    expect(avatar.poster()).toBeVisible();
-    expect(avatar.poster()).toHaveAttribute("src", "/one-presence/drafting-hd.png");
-    decode.mockImplementation(() => new Promise(() => {}));
-    avatar.pose("connected");
-    await advance(100);
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "working");
-    expect(avatar.poster()).toBeVisible();
-    await advance(60);
-    await advance(200);
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "connected");
-    expect(avatar.poster()).not.toBeVisible();
-    expect(avatar.fallback()).toBeVisible();
-    expect(avatar.fallback().style.backgroundImage).toContain("data:image/webp;base64,");
+    const surface = view.container.querySelector<HTMLElement>("[data-one-presence-state]")!;
+    // The surface paints no tile; the filter is the only thing that removes the white.
+    expect(surface.className).not.toMatch(/\bbg-|rounded|mix-blend/);
+    expect(surface.style.filter).toBe("url(#one-presence-white-key)");
+    const filter = view.container.querySelector("filter#one-presence-white-key");
+    expect(filter).not.toBeNull();
+    expect(filter!.querySelector("feComposite")?.getAttribute("operator")).toBe("in");
   });
 
-  it("uses a still when the image request fails", async () => {
-    vi.mocked(Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "naturalWidth")!.get!).mockReturnValue(0);
-    const avatar = mount("answering");
-    fireEvent.error(avatar.poster());
-    expect(avatar.poster()).not.toBeVisible();
-    expect(avatar.fallback()).toBeVisible();
-  });
-
-  it("retries a failed asset and cleans up the failed instance", async () => {
-    const avatar = mount("thinking");
-    setViewport(true);
-    await advance();
-    act(() => runtime.instances[0]!.options.onLoadError());
-    await advance(250);
-    expect(runtime.instances).toHaveLength(2);
-    expect(runtime.instances[0]!.cleanup).toHaveBeenCalledOnce();
-    expect(avatar.poster()).toBeVisible();
-    await paint(1);
-    expect(avatar.canvas()).toBeVisible();
-  });
-
-  it("aborts hanging asset requests and stops retrying after two attempts", async () => {
-    const signals: AbortSignal[] = [];
-    fetchAsset.mockImplementation((url: string, { signal }: { signal: AbortSignal }) => {
-      if (url.endsWith(".wasm")) return Promise.resolve(new Response("wasm"));
-      signals.push(signal);
-      return new Promise(() => {});
-    });
-    const avatar = mount("thinking");
-    setViewport(true);
-    await advance(10_000);
-    expect(signals.map(signal => signal.aborted)).toEqual([true, true]);
-    expect(runtime.instances).toHaveLength(0);
-    expect(avatar.poster()).toBeVisible();
-    expect(avatar.canvas()).toHaveAttribute("data-one-presence-playback", "load-timeout");
-  });
-
-  it("recovers when the shared runtime rejects once", async () => {
-    runtime.ready.mockRejectedValueOnce(new Error("WASM rejected"));
-    const avatar = mount();
-    setViewport(true);
-    await advance(250);
-    expect(runtime.ready).toHaveBeenCalledTimes(2);
-    expect(runtime.instances).toHaveLength(1);
-    await paint(0);
-    expect(avatar.canvas()).toBeVisible();
-  });
-
-  it("times out transparent first frames and destroys both instances", async () => {
-    pixels.mockReturnValue({ data: new Uint8ClampedArray(4) });
-    const avatar = mount("thinking");
-    setViewport(true);
-    await advance();
-    await paint(0);
-    await advance(4700);
-    await paint(1);
-    await advance(4500);
-    for (const instance of runtime.instances) expect(instance.cleanup).toHaveBeenCalledOnce();
-    expect(runtime.instances).toHaveLength(2);
-    expect(avatar.poster()).toBeVisible();
-    expect(avatar.canvas()).toHaveAttribute("data-one-presence-playback", "paint-timeout");
-  });
-
-  it("pauses offscreen and when reduced motion changes, then resumes the same canvas", async () => {
+  it("shows the static reference image and no video under reduced motion", async () => {
     media.matches = true;
-    const avatar = mount();
+    const view = mount("thinking");
     setViewport(true);
     await advance();
-    expect(fetchAsset).not.toHaveBeenCalled();
-    expect(avatar.poster()).toBeVisible();
-    setMotion(false);
+    expect(view.videos()).toHaveLength(0);
+    // The still is the first frame of the pose's own clip, keyed like the video.
+    const still = () => view.container.querySelector("img")?.getAttribute("src") ?? "";
+    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/thinking.png");
+    expect(view.container.querySelector<HTMLElement>("[data-one-presence-state]")!.style.filter).toBe("url(#one-presence-white-key)");
+    view.pose("working");
     await advance();
-    const instance = await paint(0);
+    expect(view.current()).toBe("working");
+    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/working.png");
+    // Milestone has no still of its own; waiting and connecting share the resting pose.
+    view.pose("milestone");
+    await advance();
+    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/answering.png");
+    view.pose("waiting");
+    await advance();
+    expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/connected.png");
+    expect(view.videos()).toHaveLength(0);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("pauses every layer while offscreen and resumes only the current pose", async () => {
+    const view = mount("thinking");
+    setViewport(true);
+    await advance();
+    expect(playing(view.video("thinking"))).toBe(true);
     setViewport(false);
-    expect(instance.stopRendering).toHaveBeenCalled();
-    expect(avatar.poster()).toBeVisible();
-    setViewport(true);
-    expect(avatar.canvas()).toBeVisible();
-    setMotion(true);
-    expect(avatar.canvas()).not.toBeVisible();
-    expect(avatar.poster()).toBeVisible();
-    setMotion(false);
-    expect(avatar.canvas()).toBeVisible();
-    expect(runtime.instances).toHaveLength(1);
-  });
-
-  it("resumes only the latest background pose and cleans up on unmount", async () => {
-    const avatar = mount("working");
+    await advance();
+    expect(pause.mock.calls.some(([video]) => video === view.video("thinking"))).toBe(true);
+    play.mockClear();
     setViewport(true);
     await advance();
-    const working = await paint(0);
-    setLifecycle("background");
-    avatar.pose("answering");
-    avatar.pose("connected");
-    await advance(5000);
-    expect(working.stopRendering).toHaveBeenCalled();
-    expect(avatar.layer()).toHaveAttribute("data-one-presence-artwork", "connected");
-    expect(avatar.poster()).toBeVisible();
-    setLifecycle("active");
-    await advance();
-    const idle = await paint(1);
-    expect(avatar.canvas()).toBeVisible();
-    avatar.unmount();
-    expect(idle.cleanup).toHaveBeenCalledOnce();
-    expect(lifecycle.listeners.size).toBe(0);
-    expect(viewport.size).toBe(0);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(play.mock.calls.map(([video]) => (video as HTMLVideoElement).dataset.onePresenceArtwork)).toEqual(["thinking"]);
   });
+});
 
-  it.each([
-    [{ drafting: false, answering: false, thinking: false }, "connected"],
-    [{ drafting: false, answering: false, thinking: true }, "thinking"],
-    [{ drafting: false, answering: true, thinking: true }, "answering"],
-    [{ drafting: true, answering: true, thinking: true }, "working"],
-    [{ working: true, drafting: false, answering: true, thinking: true }, "working"],
-  ] as const)("maps overlapping activity %j to %s", (activity, expected) => {
-    expect(presence.resolveOnePresenceState(activity)).toBe(expected);
+describe("resolveOnePresenceState", () => {
+  const idle = { drafting: false, answering: false, thinking: false };
+  it("picks the broad state by priority and never from text", () => {
+    expect(resolveOnePresenceState(idle)).toBe("connected");
+    expect(resolveOnePresenceState({ ...idle, connecting: true })).toBe("connecting");
+    expect(resolveOnePresenceState({ ...idle, connecting: true, waiting: true })).toBe("waiting");
+    expect(resolveOnePresenceState({ ...idle, waiting: true, done: true })).toBe("answering");
+    // Milestone is a rare moment: it yields to anything still running, and wins
+    // over the ordinary Done pose and the quiet ones.
+    expect(resolveOnePresenceState({ ...idle, milestone: true })).toBe("milestone");
+    expect(resolveOnePresenceState({ ...idle, milestone: true, done: true, waiting: true, connecting: true })).toBe("milestone");
+    expect(resolveOnePresenceState({ ...idle, milestone: true, thinking: true })).toBe("thinking");
+    expect(resolveOnePresenceState({ ...idle, milestone: true, working: true })).toBe("working");
+    expect(resolveOnePresenceState({ ...idle, milestone: true, answering: true })).toBe("answering");
+    expect(resolveOnePresenceState({ ...idle, done: true, thinking: true })).toBe("thinking");
+    expect(resolveOnePresenceState({ ...idle, thinking: true, answering: true })).toBe("answering");
+    expect(resolveOnePresenceState({ ...idle, answering: true, drafting: true })).toBe("working");
+    expect(resolveOnePresenceState({ ...idle, thinking: true, working: true })).toBe("working");
   });
 });

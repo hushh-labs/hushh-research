@@ -18,6 +18,7 @@ from tests.test_pod_calendar_schedule import (
 
 LIST = "/api/one/pod/calendar/invitations"
 DECISION = "/api/one/pod/calendar/invitations/decision"
+DAY_VIEW = "/api/one/pod/calendar/invitations/day-view"
 REPLY = "/api/one/pod/actions/calendar/invitation-response"
 OWNER = h.OWNER_UID
 ACCOUNT = "account-subject"
@@ -69,7 +70,7 @@ def _raw(identity="invite-1", **over):
 
 class _Schedule:
     def __init__(self):
-        self.reads, self.decisions, self.replies = [], [], []
+        self.reads, self.decisions, self.replies, self.day_views = [], [], [], []
 
     async def invitations(self, **kwargs):
         self.reads.append(kwargs)
@@ -116,6 +117,68 @@ class _Schedule:
                     {"start_at": f"{DAY}T11:00:00Z", "end_at": f"{DAY}T11:30:00Z"}
                 ],
             },
+        }
+
+    async def invitation_day_view(self, **kwargs):
+        self.day_views.append(kwargs)
+        return {
+            "date": kwargs["date"],
+            "time_zone": kwargs["time_zone"],
+            "you": {
+                "complete": False,
+                "accounts": [
+                    {
+                        "account_id": "second",
+                        "account_email": "second@example.com",
+                        "status": "incomplete",
+                        "reason_code": "calendar_unreadable",
+                        "unchecked_calendars": [{"id": "holidays", "name": "Holidays"}],
+                        "token": "provider-secret",
+                    },
+                    {
+                        "account_id": "acct/with space",
+                        "account_email": None,
+                        "status": "made-up",
+                        "reason_code": "not-a-public-reason",
+                        "unchecked_calendars": [],
+                    },
+                ],
+                "busy": [
+                    {
+                        "start_at": f"{DAY}T09:00:00Z",
+                        "end_at": f"{DAY}T10:00:00Z",
+                        "title": "Dentist",
+                    }
+                ],
+                "window": {"start_at": f"{DAY}T00:00:00Z", "end_at": f"{DAY}T23:59:00Z"},
+                "original": {"start_at": START, "end_at": END},
+            },
+            "people": [
+                {
+                    "key": "p0",
+                    "label": "Maya Desai",
+                    "organizer": True,
+                    "status": "known",
+                    "reason": None,
+                    "busy": [
+                        {
+                            "start_at": f"{DAY}T10:00:00Z",
+                            "end_at": f"{DAY}T10:30:00Z",
+                            "summary": "Interview",
+                            "location": "Room 9",
+                        }
+                    ],
+                    "email": "maya@example.com",
+                },
+                {
+                    "key": "p1",
+                    "label": "Guest One",
+                    "organizer": False,
+                    "status": "unknown",
+                    "reason": "not_shared",
+                    "busy": [{"start_at": f"{DAY}T11:00:00Z", "end_at": f"{DAY}T12:00:00Z"}],
+                },
+            ],
         }
 
     async def respond_direct(self, **kwargs):
@@ -178,6 +241,7 @@ def test_every_door_needs_the_owners_own_session(served):
     for path, body in (
         (LIST, WINDOW),
         (DECISION, {**WINDOW, "id": _digest()}),
+        (DAY_VIEW, {**WINDOW, "id": _digest(), "date": DAY}),
         (REPLY, {**WINDOW, "id": _digest(), "response_status": "declined"}),
     ):
         assert served.client.post(path, json=body).status_code in {401, 403}
@@ -313,3 +377,81 @@ def test_a_reply_cannot_carry_anything_but_an_answer_a_reason_and_a_clash_acknow
     ):
         with pytest.raises(ValidationError):
             doors.InvitationReply(**WINDOW, id=_digest(), **bad)
+
+
+def test_the_day_view_is_read_for_the_invitation_the_list_named_and_carries_only_times_and_names(
+    served,
+):
+    answered = _post(served, DAY_VIEW, {**WINDOW, "id": _digest(), "date": DAY})
+    assert answered.status_code == 200
+    assert served.schedule.day_views == [
+        {
+            "user_id": OWNER,
+            "event_id": "invite-1",
+            "calendar_id": "primary",
+            "time_zone": "UTC",
+            "date": DAY,
+        }
+    ]
+    body = answered.json()
+    maya, guest = body["people"]
+    assert (maya["label"], maya["organizer"], maya["status"]) == ("Maya Desai", True, "known")
+    assert maya["busy"] == [{"start_at": f"{DAY}T10:00:00Z", "end_at": f"{DAY}T10:30:00Z"}]
+    # A person who cannot be read is unknown and shows no busy time, whatever was attached.
+    assert (guest["status"], guest["reason"], guest["busy"]) == ("unknown", "not_shared", [])
+    # No title, place, address or provider id of anyone's calendar leaves the pod.
+    text = answered.text
+    for secret in ("Dentist", "Interview", "Room 9", "maya@example.com", "provider-secret"):
+        assert secret not in text
+    assert body["you"]["busy"] == [{"start_at": f"{DAY}T09:00:00Z", "end_at": f"{DAY}T10:00:00Z"}]
+    assert body["you"]["complete"] is False
+    # Which of the owner's accounts was not read, why, and which calendar, with nothing invented.
+    named, odd = body["you"]["accounts"]
+    assert named == {
+        "account_id": "second",
+        "account_email": "second@example.com",
+        "status": "incomplete",
+        "reason_code": "calendar_unreadable",
+        "unchecked_calendars": [{"name": "Holidays"}],
+    }
+    assert (odd["account_id"], odd["status"], odd["reason_code"]) == ("", "unavailable", None)
+    missing = _post(served, DAY_VIEW, {**WINDOW, "id": "f" * 64, "date": DAY})
+    assert missing.status_code == 404 and len(served.schedule.day_views) == 1
+    for refused in (
+        {"date": "tomorrow"},
+        {"date": "2026-12-04T00:00:00"},
+        {"date": DAY, "extra": 1},
+    ):
+        assert _post(served, DAY_VIEW, {**WINDOW, "id": _digest(), **refused}).status_code == 422
+    assert len(served.schedule.day_views) == 1
+
+
+def test_a_chosen_days_openings_carry_the_accounts_and_never_a_provider_id():
+    day = doors._availability(
+        {
+            "state": "free",
+            "complete": True,
+            "openings_date": DAY,
+            "openings_complete": False,
+            "openings_accounts": [
+                {
+                    "account_id": "second",
+                    "account_email": "second@example.com",
+                    "status": "unavailable",
+                    "reason_code": "calendar_reauthorization_required",
+                    "unchecked_calendars": [],
+                    "token": "provider-secret",
+                }
+            ],
+        }
+    )
+    assert day["openings_accounts"] == [
+        {
+            "account_id": "second",
+            "account_email": "second@example.com",
+            "status": "unavailable",
+            "reason_code": "calendar_reauthorization_required",
+            "unchecked_calendars": [],
+        }
+    ]
+    assert "provider-secret" not in str(day)

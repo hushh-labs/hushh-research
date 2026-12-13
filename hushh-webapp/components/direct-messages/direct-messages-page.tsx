@@ -1567,13 +1567,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       setSettledReadScopes(handoffScopes);
       router.replace(href, { scroll: false });
     } catch (error) {
-      const definiteRefusal = error instanceof DirectMessagesServiceRequestError && [400, 401, 403, 404, 409, 413, 422, 429].includes(error.status);
+      const preflightRefusal =
+        !attempt.unconfirmed ||
+        (error instanceof DirectMessagesServiceRequestError && error.preflight);
+      const definiteRefusal =
+        preflightRefusal ||
+        (error instanceof DirectMessagesServiceRequestError &&
+          [400, 401, 403, 404, 409, 413, 422, 429].includes(error.status));
       if (error instanceof MessageDraftSessionExpiredError && generation === selectionGeneration.current
           && ownerRef.current === userId && selectionRef.current === routeSelection) {
         setComposerError(error.message); return;
       }
       if (!isCurrent()) {
-        if (!definiteRefusal) persistedDraft.preserve(content, retiredDraft ?? undefined);
+        if (preflightRefusal && sendAttempts.current.get(draftScope) === attempt) {
+          sendAttempts.current.delete(draftScope);
+        }
+        if (!definiteRefusal || preflightRefusal) {
+          persistedDraft.preserve(content, retiredDraft ?? undefined);
+        }
         return;
       }
       if (definiteRefusal && sendAttempts.current.get(draftScope) === attempt) sendAttempts.current.delete(draftScope);
@@ -1582,13 +1593,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       setUnconfirmedDraft(definiteRefusal ? null : content);
       setDraft(content);
       setComposerError(
-        reply
-          ? "Couldn’t send this reply. Your message is ready to try again."
-          : "Couldn’t send this message. Your draft is ready to try again.",
+        error instanceof DirectMessagesServiceRequestError && error.preflight && error.message.trim()
+          ? error.message
+          : reply
+            ? "Couldn’t send this reply. Your message is ready to try again."
+            : "Couldn’t send this message. Your draft is ready to try again.",
       );
-      // A 403/409 is authoritative: redraw the thread as read-only instead of
-      // leaving a stale connected composer visible.
-      void loadThread({ preserveMessages: true });
+      if (!preflightRefusal) {
+        // A 403/409 is authoritative: redraw the thread as read-only instead of
+        // leaving a stale connected composer visible.
+        void loadThread({ preserveMessages: true });
+      }
     } finally {
       if (sendingSelections.current.get(draftScope) === sendLease) {
         sendingSelections.current.delete(draftScope);
@@ -2148,6 +2163,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <MessageCircle className="h-9 w-9" aria-hidden="true" />
               <h2>Your messages</h2>
               <p>Select a conversation to see the chat here.</p>
+              <Button
+                type="button"
+                variant="none"
+                effect="fade"
+                className={cn(styles.newChatAction, quietStyles.action)}
+                onClick={() => {
+                  setNewChatQuery("");
+                  setNewChatPage(1);
+                  setNewChatPeople([]);
+                  setNewChatHasMore(false);
+                  setNewChatOpen(true);
+                }}
+              >
+                Start a new chat
+              </Button>
             </section>
           ) : null}
           {hasRouteSelection ? (
@@ -2282,18 +2312,62 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <div className={styles.emptyThread} role="status">
                     <Search className="h-7 w-7" aria-hidden="true" />
                     <p>No messages match “{messageSearchQuery.trim()}”.</p>
+                    <button
+                      type="button"
+                      className={quietStyles.action}
+                      onClick={() => setMessageSearchQuery("")}
+                    >
+                      Clear search
+                    </button>
                   </div>
                 ) : null}
                 {!pendingSelection && messages.length === 0 && thread.disconnectedNotice ? (
                   <div className={styles.emptyThread} role="status">
                     <MessageCircle className="h-7 w-7" aria-hidden="true" />
                     <p>{thread.disconnectedNotice}</p>
+                    <div className={styles.emptyThreadActions}>
+                      <button
+                        type="button"
+                        className={quietStyles.action}
+                        onClick={backToConnections}
+                      >
+                        Back to messages
+                      </button>
+                      <Link href={ROUTES.CONNECT} className={quietStyles.action}>
+                        Open Connect
+                      </Link>
+                    </div>
                   </div>
                 ) : null}
                 {!pendingSelection && messages.length === 0 && !threadError && !thread.disconnectedNotice ? (
                   <div className={styles.emptyThread}>
                     <MessageCircle className="h-7 w-7" aria-hidden="true" />
                     <p>Start the conversation with {selectedLabel}.</p>
+                    {canCompose && !sending && !recordingVoice && !hasUnconfirmedSend ? (
+                      <div className={styles.emptyThreadActions}>
+                        <button
+                          type="button"
+                          className={quietStyles.action}
+                          onClick={() => composerRef.current?.focus()}
+                        >
+                          Write a message
+                        </button>
+                        <button
+                          type="button"
+                          className={quietStyles.action}
+                          onClick={() => photoInputRef.current?.click()}
+                        >
+                          Share photo
+                        </button>
+                        <button
+                          type="button"
+                          className={quietStyles.action}
+                          onClick={() => documentInputRef.current?.click()}
+                        >
+                          Share document
+                        </button>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
                 {visibleMessages.map((message, index) => {
@@ -2864,7 +2938,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           <div className={styles.newChatResults}>
             {newChatLoading && !newChatPeople.length ? <p role="status">Loading connections…</p> : null}
             {newChatError ? <p role="alert">Connections are unavailable. Try your search again.</p> : null}
-            {!newChatLoading && !newChatError && !newChatPeople.length ? <p>No connections found.</p> : null}
+            {!newChatLoading && !newChatError && !newChatPeople.length ? (
+              <div className={styles.newChatEmpty}>
+                <p>No connections found.</p>
+                <Link
+                  href={ROUTES.CONNECT}
+                  className={quietStyles.action}
+                  onClick={() => setNewChatOpen(false)}
+                >
+                  Find people in Connect
+                </Link>
+              </div>
+            ) : null}
             {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
               aria-label={`Message ${person.displayName || "connection"}`}
               disabled={!person.publicPersonRef} onClick={() => {

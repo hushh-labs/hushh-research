@@ -139,6 +139,11 @@ async def test_goal_matches_use_only_approved_opaque_candidates(monkeypatch):
     with pytest.raises(ValueError, match="unoffered task source reference"):
         await suggest_tasks(body, **options)
     runner.reset_mock()
+    runner.return_value["items"][0]["source_ref"] = "s1"
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    uat_result = await suggest_tasks(body, **options)
+    assert [item.source_ref for item in uat_result.items] == ["s1"]
+    runner.reset_mock()
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
     with pytest.raises(RuntimeError, match="disabled"):
         await suggest_tasks(body, **options)

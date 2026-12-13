@@ -2909,6 +2909,61 @@ describe("private dock asynchronous submission boundary", () => {
     expect(operation).not.toHaveBeenCalled();
     await handle.remove();
   });
+  it("retires the native dock and releases presentation when switching to a React-owned composer without a native text port", async () => {
+    function SwitchableShell({ webOwned }: { webOwned: boolean }) {
+      const dock = useAgentDockState();
+      const host = useRef<HTMLDivElement>(null);
+      useLayoutEffect(() => { dock?.setHost(host.current); }, [dock]);
+      useNativeDockPort("text", webOwned ? null : {
+        projection: {
+          context: "synthetic-conversation", mode: "text", text: "Native draft", placeholder: "Message One",
+          expanded: false, editable: true, sendEnabled: true, micEnabled: true, cancelEnabled: false,
+          recording: false, recordingReady: false, muted: false, supportsHold: false,
+          attachments: [], attachmentRevision: 0, editorRevision: 0,
+        },
+        onAction: vi.fn(),
+      });
+      return <div data-agent-bar-shell>
+        <div ref={host} />
+        <AgentDockPortal enabled visible>
+          {webOwned ? <form><textarea aria-label="Message person" /></form> : <div data-agent-dock-embedded />}
+        </AgentDockPortal>
+        <NativeAgentDock enabled />
+        <PresentationProbe />
+      </div>;
+    }
+    const view = render(<AgentDockProvider><SwitchableShell webOwned={false} /></AgentDockProvider>);
+    await waitFor(() => expect(dockBridge.apply).toHaveBeenCalledTimes(1));
+    expect(view.getByTestId("dock-presentation").textContent).toBe("reserved");
+
+    view.rerender(<AgentDockProvider><SwitchableShell webOwned /></AgentDockProvider>);
+    await waitFor(() => expect(dockBridge.retire).toHaveBeenCalledTimes(1));
+    expect(dockBridge.suspend).not.toHaveBeenCalled();
+    await waitFor(() => expect(view.getByTestId("dock-presentation").textContent).toBe("fallback"));
+
+    view.rerender(<AgentDockProvider><SwitchableShell webOwned={false} /></AgentDockProvider>);
+    await waitFor(() => expect(dockBridge.apply).toHaveBeenCalledTimes(2));
+    expect(view.getByTestId("dock-presentation").textContent).toBe("reserved");
+  });
+  it.each(["suppressed", "react-composer"] as const)("releases cold presentation when mounting directly into %s mode without a native dock", async (mode) => {
+    function ColdMessagesShell() {
+      const dock = useAgentDockState();
+      const host = useRef<HTMLDivElement>(null);
+      useLayoutEffect(() => { dock?.setHost(host.current); }, [dock]);
+      return <div data-agent-bar-shell>
+        <div ref={host} />
+        <AgentDockPortal enabled visible={mode === "react-composer"} suppressed={mode === "suppressed"}>
+          <form><textarea aria-label="Message person" /></form>
+        </AgentDockPortal>
+        <NativeAgentDock enabled />
+        <PresentationProbe />
+      </div>;
+    }
+    const view = render(<AgentDockProvider><ColdMessagesShell /></AgentDockProvider>);
+    await waitFor(() => expect(view.getByTestId("dock-presentation").textContent).toBe("fallback"));
+    expect(dockBridge.apply).not.toHaveBeenCalled();
+    expect(dockBridge.suspend).not.toHaveBeenCalled();
+  });
 });
 
 describe("native chrome presentation lease", () => {

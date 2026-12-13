@@ -838,8 +838,9 @@ export function KaiMarketPreviewView() {
   const isSessionLive =
     !usingLocalPreviewFallback &&
     Boolean(
-      (baseMarketStatus?.isOpen && !baseMarketStatus.degraded) ||
-        isMarketSessionOpen(marketRegion),
+      baseMarketStatus && !baseMarketStatus.degraded
+        ? baseMarketStatus.isOpen
+        : isMarketSessionOpen(marketRegion),
     );
   const liveSymbols = useMemo(() => {
     if (!baseEffectivePayload) return [];

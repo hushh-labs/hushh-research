@@ -31,15 +31,15 @@ from api.routes.one.pod_relay import PodTurnRelayRequest, relay_pod_turn
 
 @pytest.fixture
 def shared_compatibility(monkeypatch):
-    """Explicit legacy Shared helper contract; never an owner-cloud admission."""
+    """Confidential Sandbox admission helper; never an owner-cloud admission."""
     from unittest.mock import AsyncMock
 
     from hushh_mcp.services import owner_placement_guard as guard
     from hushh_mcp.services import personal_agent_hosting as hosting
 
     monkeypatch.setattr(guard, "pod_mode", lambda: False)
-    monkeypatch.setattr(hosting, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
-    monkeypatch.setattr(guard, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr(hosting, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods"))
+    monkeypatch.setattr(guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods"))
 
 
 POD_URL = "https://one-pod-abc-uc.a.run.app"
@@ -109,27 +109,6 @@ def _enabled(monkeypatch):
     monkeypatch.setattr(pod_relay, "personal_agent_enabled", lambda: True)
     # No metadata server in a test process; the hub identity is orthogonal here.
     monkeypatch.setattr(pod_relay, "_identity_token", lambda _audience: "hub-id-token")
-
-
-@pytest.fixture(autouse=True)
-def _standing_door_issuers(monkeypatch):
-    from hushh_mcp.services.personal_agent_grant_service import PersonalAgentGrantService
-
-    calls = []
-
-    async def location(_self, user_id):
-        calls.append((user_id, "cap.location.live.view"))
-        return await _door_grants(user_id)
-
-    async def scoped(_self, user_id, *, scope, **_kwargs):
-        calls.append((user_id, scope))
-        return {"token": f"standing-{scope.value}", "scope": scope, "reused": True}
-
-    monkeypatch.setattr(
-        PersonalAgentGrantService, "issue_or_reuse_standing_location_view", location
-    )
-    monkeypatch.setattr(PersonalAgentGrantService, "issue_or_reuse_standing_scope", scoped)
-    return calls
 
 
 async def _turn(**kwargs):
@@ -370,79 +349,6 @@ def test_the_client_surfaces_the_typed_not_ready_state():
 # Best-effort by design: a mint failure degrades the read, never the turn.
 
 
-async def _door_grants(_user_id):
-    return {"token": "standing-location-view", "scope": "cap.location.live.view", "reused": True}
-
-
-async def test_the_door_grant_is_couriered_to_the_pod_when_enabled(
-    monkeypatch, shared_compatibility
-):
-    monkeypatch.setattr(pod_relay, "pod_data_door_enabled", lambda: True)
-    pod = _Pod()
-    await _turn(session=pod, door_grants=_door_grants)
-    assert pod.calls[0]["json"]["dataDoorGrants"] == {
-        "location": "standing-location-view",
-        "email": "standing-cap.email.inbox.view",
-        "calendar": "standing-cap.calendar.events.view",
-        "invoke": "standing-cap.one.invoke",
-        "nav": "standing-agent.nav.review",
-        "marketplace": "standing-cap.pkm.marketplace.view",
-        "cap.location.live.share": "standing-cap.location.live.share",
-    }
-
-
-async def test_no_door_grant_is_couriered_when_the_flag_is_off(
-    monkeypatch, _standing_door_issuers, shared_compatibility
-):
-    monkeypatch.setattr(pod_relay, "pod_data_door_enabled", lambda: False)
-    pod = _Pod()
-    # A door issuer is provided but must never be consulted while the flag is off.
-    consulted = {"called": False}
-
-    async def _tripwire(_user_id):
-        consulted["called"] = True
-        return {"token": "should-not-be-used"}
-
-    await _turn(session=pod, door_grants=_tripwire)
-    assert pod.calls[0]["json"]["dataDoorGrants"] == {"invoke": "standing-cap.one.invoke"}
-    assert consulted["called"] is False
-    assert [scope.value for _, scope in _standing_door_issuers] == ["cap.one.invoke"]
-
-
-async def test_a_door_mint_failure_degrades_the_read_not_the_turn(
-    monkeypatch, shared_compatibility
-):
-    monkeypatch.setattr(pod_relay, "pod_data_door_enabled", lambda: True)
-    pod = _Pod()
-
-    async def _broken(_user_id):
-        raise RuntimeError("consent DB down")
-
-    # The turn still completes and returns the pod's answer; only the door grant
-    # is dropped, so location falls back to today's runtime_unavailable.
-    result = await _turn(session=pod, door_grants=_broken)
-    assert result["text"] == "hello"
-    assert pod.calls[0]["json"]["dataDoorGrants"] == {
-        "email": "standing-cap.email.inbox.view",
-        "calendar": "standing-cap.calendar.events.view",
-        "invoke": "standing-cap.one.invoke",
-        "nav": "standing-agent.nav.review",
-        "marketplace": "standing-cap.pkm.marketplace.view",
-        "cap.location.live.share": "standing-cap.location.live.share",
-    }
-
-
-async def test_the_door_grant_is_never_the_pkm_read_grant(monkeypatch, shared_compatibility):
-    """The two grants are distinct authorities. The pod's turn runs on pkm.read
-    (the consent-token header); the door grant is a SEPARATE location-view scope
-    in the body. A bug that reused one for the other would over- or under-grant."""
-    monkeypatch.setattr(pod_relay, "pod_data_door_enabled", lambda: True)
-    pod = _Pod()
-    await _turn(session=pod, door_grants=_door_grants)
-    assert pod.calls[0]["headers"]["X-Consent-Token"] == "standing-pkm-read"
-    assert pod.calls[0]["json"]["dataDoorGrants"]["location"] == "standing-location-view"
-
-
 @pytest.mark.parametrize("redirect_status", [307, 308])
 async def test_redirect_cannot_become_an_authorized_turn(
     monkeypatch, redirect_status, shared_compatibility
@@ -457,63 +363,6 @@ async def test_redirect_cannot_become_an_authorized_turn(
         await _turn(session=pod)
     assert exc.value.status_code == 502
     assert exc.value.detail == {"detail": "pod redirect refused"}
-
-
-# -- the Location proposal path (Lane B5) ------------------------------------------
-# A standing share scope lets the pod's own Location service PROPOSE a public
-# link with zero hub information reads. It is couriered under its scope name,
-# gated by the same door flag, and best-effort like every door.
-
-
-async def test_the_share_grant_is_couriered_for_the_location_proposal_path(
-    monkeypatch, _standing_door_issuers, shared_compatibility
-):
-    monkeypatch.setattr(pod_relay, "pod_data_door_enabled", lambda: True)
-    pod = _Pod()
-    await _turn(session=pod, door_grants=_door_grants)
-    grants = pod.calls[0]["json"]["dataDoorGrants"]
-    assert grants["cap.location.live.share"] == "standing-cap.location.live.share"
-    assert ("u1", "cap.location.live.share") in [
-        (user, getattr(scope, "value", scope)) for user, scope in _standing_door_issuers
-    ]
-    # Every key the relay couriers is one the pod's turn request admits.
-    from api.routes.one.pod_turn import POD_TURN_GRANT_KEYS
-
-    assert set(grants) <= set(POD_TURN_GRANT_KEYS)
-
-
-async def test_no_share_grant_is_minted_while_the_door_flag_is_off(
-    monkeypatch, _standing_door_issuers, shared_compatibility
-):
-    monkeypatch.setattr(pod_relay, "pod_data_door_enabled", lambda: False)
-    pod = _Pod()
-    await _turn(session=pod, door_grants=_door_grants)
-    assert "cap.location.live.share" not in pod.calls[0]["json"]["dataDoorGrants"]
-    assert "cap.location.live.share" not in [
-        getattr(scope, "value", scope) for _, scope in _standing_door_issuers
-    ]
-
-
-async def test_a_share_mint_failure_degrades_the_proposal_not_the_turn(
-    monkeypatch, shared_compatibility
-):
-    from hushh_mcp.constants import ConsentScope
-    from hushh_mcp.services.personal_agent_grant_service import PersonalAgentGrantService
-
-    monkeypatch.setattr(pod_relay, "pod_data_door_enabled", lambda: True)
-
-    async def scoped(_self, user_id, *, scope, **_kwargs):
-        if scope == ConsentScope.CAP_LOCATION_LIVE_SHARE:
-            raise RuntimeError("consent DB down")
-        return {"token": f"standing-{scope.value}", "scope": scope, "reused": True}
-
-    monkeypatch.setattr(PersonalAgentGrantService, "issue_or_reuse_standing_scope", scoped)
-    pod = _Pod()
-    result = await _turn(session=pod, door_grants=_door_grants)
-    assert result["text"] == "hello"
-    grants = pod.calls[0]["json"]["dataDoorGrants"]
-    assert "cap.location.live.share" not in grants
-    assert grants["location"] == "standing-location-view"
 
 
 @pytest.mark.parametrize("mode", ["byoc", "pending", "unplaced", "hussh_pods", "unknown"])
@@ -535,28 +384,3 @@ async def test_private_or_unknown_owner_never_mints_hub_data_door_grants(monkeyp
         assert await pod_relay.issue_pod_data_door_grants("u1", door_grants=door) == {}
     mint.assert_not_awaited()
     door.assert_not_awaited()
-
-
-async def test_standing_door_grant_cache_reuses_within_ttl_and_invalidates_on_revoke(
-    monkeypatch, _standing_door_issuers, shared_compatibility
-):
-    from hushh_mcp.services.personal_agent_grant_service import invalidate_standing_door_grant_cache
-
-    monkeypatch.setattr(pod_relay, "pod_data_door_enabled", lambda: True)
-    uid = "u_cache_test"
-    invalidate_standing_door_grant_cache(uid)
-    try:
-        first = await pod_relay.issue_pod_data_door_grants(uid)
-        first_call_count = len(_standing_door_issuers)
-        assert first_call_count > 0
-
-        second = await pod_relay.issue_pod_data_door_grants(uid)
-        assert second == first
-        assert len(_standing_door_issuers) == first_call_count
-
-        invalidate_standing_door_grant_cache(uid)
-        third = await pod_relay.issue_pod_data_door_grants(uid)
-        assert third == first
-        assert len(_standing_door_issuers) == first_call_count * 2
-    finally:
-        invalidate_standing_door_grant_cache(uid)

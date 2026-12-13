@@ -2207,6 +2207,51 @@
       "native_surface_id": "native-route-one-goals"
     },
     {
+      "route_pattern": "/one/identity-verification",
+      "page_file": "app/one/identity-verification/page.tsx",
+      "route_mode": "standard",
+      "orchestration_class": "interactive",
+      "instruction_id": "route.one.identity_verification",
+      "context_policy": "minimal",
+      "voice_playbook": {
+        "playbook_id": "route.one.identity_verification",
+        "purpose": "Explain optional U.S. identity verification and show the signed-in owner's verification status.",
+        "screen": "identity_verification",
+        "entry_cue": "",
+        "proactivity": "ambient",
+        "primary_action_id": null,
+        "happy_path_action_ids": [],
+        "required_inputs": [],
+        "recoveries": {
+          "blocked": "Explain that the identity verification screen is available in enabled builds for signed-in owners.",
+          "cancelled": "Respect the owner's choice to leave the verification screen.",
+          "failed": "Point to the visible status or retry control and keep provider input on Stripe.",
+          "timeout": "The owner can check status again or return later.",
+          "callback_error": "Check the signed-in owner's status using the visible status control.",
+          "route_mismatch": "Use the verified current route and its generated actions only."
+        },
+        "completion_boundary": "Only a verified result from the authenticated status endpoint confirms identity verification.",
+        "next_route": "/one",
+        "return_policy": "external_callback",
+        "out_of_scope_behavior": "Keep government ID, selfie and Social Security number collection on Stripe. Do not request these in One."
+      },
+      "interaction_layer_policy": {
+        "allowed_families": []
+      },
+      "canonical_screen": "identity_verification",
+      "voice_contract_file": "app/one/identity-verification/page.voice-action-contract.json",
+      "action_ids": [
+        "identity_verification.leave"
+      ],
+      "action_coverage": "inherited",
+      "delegation_policy": {
+        "mode": "one_action_gate",
+        "allowed_delegate_agent_ids": []
+      },
+      "trust_boundary": "consent",
+      "native_surface_id": "native-route-identity-verification"
+    },
+    {
       "route_pattern": "/one/kai",
       "page_file": "app/one/kai/page.tsx",
       "route_mode": "standard",

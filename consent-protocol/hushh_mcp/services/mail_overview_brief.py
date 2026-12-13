@@ -38,7 +38,7 @@ from typing import Any
 
 from db.connection import get_pool
 from hushh_mcp.agents.email.runtime import EMAIL_OVERVIEW_BRIEF_SCHEMA, run_email_gene
-from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats
+from hushh_mcp.services import mail_card_copy, mail_related, mail_repeats, mail_roles
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
 from hushh_mcp.services.mail_overview import (
@@ -409,6 +409,10 @@ CORRECTION_TEXT: dict[str, str] = {
         "A promise to the owner is never taken from a message that only copied the owner "
         "(owner_is cc_only): it was made to the people it was written to. Leave it out."
     ),
+    "role_asker_is_automated": (
+        "A message from a no-reply, notification or automated address (automated_sender true) is never "
+        "a request or a question for the owner: nobody can answer there. Leave it out of attention."
+    ),
     "reason_not_in_quote": (
         "A reason may name only a person, a date or a number that appears in your quotes or among "
         "the people of those messages. Name nobody else, or leave the name out."
@@ -451,6 +455,20 @@ def model_prompt(
             "to": m.to,
             **({"cc": m.cc} if m.cc else {}),
             **({"owner_is": m.owner_role} if m.owner_role else {}),
+            # Found by code from the address: a no-reply or notification sender, whom nobody can answer.
+            **(
+                {"automated_sender": True}
+                if mail_card_copy.is_automated_sender(m.from_address)
+                else {}
+            ),
+            # Found by code: the sender says a colleague will follow up and the owner is on the message,
+            # so the owner may be that colleague and owe the follow-up to the person written to.
+            **(
+                {"hands_over": sentence}
+                if m.owner_role in ("cc_only", "direct")
+                and (sentence := mail_roles.hand_over_sentence(m.text))
+                else {}
+            ),
             "date": m.at.date().isoformat(),
             "subject": m.subject,
             "attachments": m.attachments,
@@ -474,7 +492,16 @@ def model_prompt(
             "the To line, cc_only means the owner was only copied; it is left out when the headers do "
             "not say. A reply is something someone else asks of the owner, so its first quote is "
             "never the owner's own message. A follow_up is something someone promised to the owner, "
-            "so it is never taken from a message where the owner was only copied. people counts how often the owner and a sender have written to "
+            "so it is never taken from a message where the owner was only copied. hands_over, when "
+            "present, was found by code: the sender says a colleague will follow up with the person "
+            "written to. When the owner was copied on it and is the only other person copied, the owner "
+            "is that colleague and owes that person the follow-up: that is a reply the owner owes, "
+            "never a request the owner makes of anyone. Its title names the task and the person written "
+            "to (never the owner, never the sender who handed it over), and its reason says who handed "
+            "it over and what is owed. Never ask the sender who handed it over for anything. automated_sender true, when present, was "
+            "found by code from the address: a no-reply, notification or automated sender that nobody can "
+            "answer. A message from one is never an attention item, even when it states a date or says "
+            "action is required. people counts how often the owner and a sender have written to "
             "each other in the mail read so far; it says nothing about who anyone is."
         ),
         "messages": [shown_message(m) for m in packet.messages],
@@ -840,10 +867,21 @@ def _verify_obligation(
         raise Reject("role_asker_is_owner")
     if kind == "follow_up" and primary.owner_role == "cc_only":
         raise Reject("role_promise_not_to_owner")
-    title = _plain_clip(raw.get("title"), _TITLE_MAX)
-    reason = _plain_clip(raw.get("reason"), _REASON_MAX)
+    # Nobody can answer a no-reply or notification address, so it never asks the owner for a reply.
+    if kind == "reply" and mail_card_copy.is_automated_sender(primary.from_address):
+        raise Reject("role_asker_is_automated")
+    # A person is named as the owner knows them: "Meera", never "Dr. Meera Nair".
+    title = mail_card_copy.without_honorific(_plain_clip(raw.get("title"), _TITLE_MAX) or "")
+    reason = mail_card_copy.without_honorific(_plain_clip(raw.get("reason"), _REASON_MAX) or "")
     if not title or not reason:
         raise Reject("copy")
+    # A title is read days after it was written: "tomorrow" and "overdue" are cut out of it, the same
+    # way a reason that says one is rewritten below.
+    title_repaired = mail_card_copy.has_relative_day(title)
+    if title_repaired:
+        title = mail_card_copy.without_relative_day(title)
+        if not title:
+            raise Reject("copy")
     quoted = _numbers(" ".join(quote for _m, quote in evidence))
     if not (_numbers(title) | _numbers(reason)) <= quoted:
         raise Reject("number_not_in_quote")
@@ -901,19 +939,35 @@ def _verify_obligation(
     draft_empty = bool(draft) and not mail_card_copy.has_next_step(draft or "")
     if draft_empty:
         draft = None
+    # Nobody reads a reply sent to a no-reply or notification address, so no reply is suggested for one.
+    draft_to_machine = bool(draft) and mail_card_copy.is_automated_sender(primary.from_address)
+    if draft_to_machine:
+        draft = None
     priority, downgraded = clean_priority(
         raw.get("priority"), allowed_numbers=_numbers(thread_text), plain=plain
     )
-    # A sum of money the mail states: from the quotes first, else the one sum the whole message names.
-    amounts = mail_card_copy.stated_amounts(" ".join(quote for _m, quote in evidence))
-    if not amounts:
-        sole = mail_card_copy.sole_amount(f"{primary.subject or ''}\n{primary.text}")
-        amounts = [sole] if sole else []
+    # A sum of money is shown only when the mail names exactly one: with two (a quote and a final invoice,
+    # a subtotal and a total) nothing says which is owed, so no card line states any of them.
+    every_amount = mail_card_copy.stated_amounts(
+        " ".join([f"{primary.subject or ''}\n{primary.text}", *(quote for _m, quote in evidence)]),
+        limit=99,
+    )
+    several_amounts = len(every_amount) > 1
+    amounts = every_amount if len(every_amount) == 1 else []
+    if several_amounts:
+        title = mail_card_copy.without_amount(title)
+        if not title:
+            raise Reject("copy")
     due_day = date.fromisoformat(due_out["date"]) if due_out else None
     due_label = due_out["label"] if due_out else None
+    # What the message itself asks, from its own body: how repeats of this ask are recognised later
+    # (never from the subject or from how the model worded the title).
+    body_fingerprint = mail_repeats.body_digest(primary.subject, primary.text)
     # The model's own summary is used only when it is grounded and finished (who asked, the stated sum,
     # the stated date, no day-relative word); otherwise it is written here from the verified parts.
-    proposed = _plain_clip(raw.get("summary"), mail_card_copy.SUMMARY_MAX)
+    proposed = mail_card_copy.without_honorific(
+        _plain_clip(raw.get("summary"), mail_card_copy.SUMMARY_MAX) or ""
+    )
     if proposed and not (
         _numbers(proposed) <= (quoted | _numbers(primary.haystack))
         and _reason_is_supported(proposed, evidence)
@@ -927,10 +981,14 @@ def _verify_obligation(
         due_label=due_label,
         amounts=amounts,
         term=term,
+        no_amount=several_amounts,
     )
     # "Today", "overdue" and "in 3 days" are true only on the day they were written; the brief is read
-    # later. A reason that says one is replaced by one that states its dates.
-    reason_repaired = mail_card_copy.has_relative_day(reason)
+    # later. A reason that says one, or that states one of several sums, is replaced by one that states
+    # its dates only.
+    reason_repaired = mail_card_copy.has_relative_day(reason) or (
+        several_amounts and mail_card_copy.has_amount(reason)
+    )
     if reason_repaired:
         reason = mail_card_copy.compose_reason(
             person=primary.person, kind=kind, asked_on=primary.at.date(), due_label=due_label
@@ -942,7 +1000,9 @@ def _verify_obligation(
         "summary": summary,
         "_summary_written": not summary_is_models,
         "_reason_repaired": reason_repaired,
+        "_title_repaired": title_repaired,
         "_draft_dropped": draft_empty,
+        "_draft_to_machine": draft_to_machine,
         "asked_role": primary.owner_role,
         "priority": priority,
         "_downgraded": downgraded,
@@ -962,6 +1022,8 @@ def _verify_obligation(
         ),
         "_thread": thread,
         "_primary": primary,
+        "_body": body_fingerprint[0],
+        "_body_long": body_fingerprint[1],
         "_key": (due_out["date"] if due_out else _NO_DUE, -primary.at.timestamp()),
     }
 
@@ -1033,6 +1095,8 @@ def _card(
             _obligation_out(item, owner_user_id=owner_user_id, account=account) for item in ordered
         ],
         "_thread": thread,
+        "_body": lead["_body"],
+        "_body_long": lead["_body_long"],
         "_sort": lead["_key"],
         # Not shown and not stored: how far back the open requests reach, so a caller can tell
         # whether messages it did not show could have settled one.
@@ -1103,7 +1167,11 @@ def _verify_update(
         allowed_numbers=_numbers("\n".join(m.haystack for m in members)),
         plain=plain,
     )
-    wants_thank = raw.get("action") == "thank" and kind in {"approval", "confirmation"}
+    wants_thank = (
+        raw.get("action") == "thank"
+        and kind in {"approval", "confirmation"}
+        and not mail_card_copy.is_automated_sender(after.from_address)
+    )
     action: dict[str, Any] = {"kind": "none", "source_id": None, "draft": None}
     if wants_thank:
         action = {
@@ -1309,7 +1377,9 @@ def verify_items(
         for flag, name in (
             ("_summary_written", "summary_written_by_code"),
             ("_reason_repaired", "reason_had_relative_day"),
+            ("_title_repaired", "title_had_relative_day"),
             ("_draft_dropped", "draft_without_next_step"),
+            ("_draft_to_machine", "draft_for_no_reply_sender"),
         ):
             if checked.pop(flag, False):
                 repaired[name] = repaired.get(name, 0) + 1
@@ -1338,25 +1408,24 @@ def verify_items(
                 (item for item in items if item["status"] == "open"), key=lambda item: item["_key"]
             )["_primary"]
     # How many times each request was stated (a resend, a forwarded copy), counted from the mail
-    # itself. Shown only when it is more than once; never a claim, only a count.
+    # itself as distinct messages. Shown only when it is more than once; never a claim, only a count.
     carded = {card["_thread"] for card in attention}
-    # A copy in a conversation with no card of its own is counted by one card only, so two cards that
-    # merge later do not both count the same forward.
-    claimed: set[str] = set()
     for card in attention:
         lead = leads[card["_thread"]]
-        times = mail_repeats.count_occurrences(
-            quote=card["evidence"][0]["quote"],
-            primary_id=lead.message_id,
-            primary_thread=card["_thread"],
-            sender=norm(lead.from_address or lead.from_name),
+        proofs = mail_repeats.occurrences(
+            digest=card["_body"],
+            long=card["_body_long"],
+            primary=lead,
             messages=packet.messages,
             carded_threads=carded,
-            claimed=claimed,
-            words=norm,
+            identify=lambda message: seal(
+                owner_user_id=owner_user_id, account=account, message_id=message.message_id
+            ),
+            sender_of=lambda message: norm(message.from_address or message.from_name),
         )
-        if times > 1:
-            card["repeat_count"] = times
+        card["_proofs"] = sorted(proofs)
+        if len(proofs) > 1:
+            card["repeat_count"] = len(proofs)
     for card in attention:
         marks = signals_of(packet.thread(card["_thread"]))
         if marks:
@@ -1527,12 +1596,16 @@ def verify_brief(
     # The same ask in several conversations is one card here, read time only (see mail_repeats).
     attention = mail_repeats.merge_repeats(checked["attention"])
     updates = mail_repeats.merge_update_repeats(checked["updates"])
+    # A card with several open requests names all of them (see mail_card_copy.finish_card).
+    attention = [mail_card_copy.finish_card(card, today=packet.today) for card in attention]
     if len(attention) != len(checked["attention"]):
         attention.sort(key=lambda card: (tier_of(card), card["_sort"]))
     for item in attention + updates:
         item.pop("_thread", None)
         item.pop("_sort", None)
         item.pop("_since", None)
+        for key in mail_repeats.PRIVATE_KEYS:
+            item.pop(key, None)
     return {
         "attention": attention,
         "updates": updates,
@@ -1636,6 +1709,22 @@ def window_days_of(chosen: Any) -> int:
     return chosen if type(chosen) is int and chosen in BRIEF_WINDOW_CHOICES else BRIEF_WINDOW_DAYS
 
 
+StageReporter = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+
+async def _report(on_stage: StageReporter | None, stage: str, **detail: Any) -> None:
+    """Tell a waiting screen which step the brief is on. A courtesy: it can never fail or slow the brief.
+
+    A stage names a step and carries a count at most, never a subject, sender, quote or address.
+    """
+    if on_stage is None:
+        return
+    try:
+        await on_stage(stage, detail)
+    except Exception:  # noqa: BLE001 - progress is optional; the brief matters more
+        _logger.debug("one.mail_overview.brief_stage_unreported stage=%s", stage)
+
+
 async def build_brief(
     *,
     gmail: GmailReceiptsService,
@@ -1647,6 +1736,7 @@ async def build_brief(
     clock: Callable[[], datetime] | None = None,
     scan_window_days: int | None = None,
     windows: WindowStore | None = None,
+    on_stage: StageReporter | None = None,
 ) -> dict[str, Any]:
     """The verified attention items and updates for the connected mailbox.
 
@@ -1677,6 +1767,7 @@ async def build_brief(
             "attention": [],
             "updates": [],
         }
+    await _report(on_stage, "reading")
     # Ask Gmail only where the mailbox stands (one small request). When nothing has changed since the last
     # brief for this window, that brief is the answer and the mailbox is not read at all.
     history = await _mailbox_history(
@@ -1740,6 +1831,7 @@ async def build_brief(
     cached = _cache.get(key, stamp)
     if cached is not None:
         return base | cached
+    await _report(on_stage, "assessing", messages=len(packet.messages))
     if user_id in _active:
         raise MailOverviewError("BRIEF_BUSY", "One is already checking. Try again shortly.", 429)
     _active.add(user_id)

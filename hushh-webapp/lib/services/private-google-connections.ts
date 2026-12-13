@@ -2,7 +2,10 @@ import { ApiService } from './api-service';
 import { isFilesWakingError } from '@/lib/files/local-error';
 import type { GoogleConnector } from '@/lib/one/connector-credential-seal';
 
-const POD_CONNECTOR_WAKE_DELAYS_MS = [1_200, 2_000, 3_000, 4_000, 5_000, 5_000, 5_000] as const;
+// A pod that is waking is usually ready within a second or two, so the first looks are quick and the
+// waits then lengthen. The whole budget is a little more than before (26.4 s against 25.2 s), so a slow
+// pod is waited for just as long and a fast one is found about a second sooner.
+const POD_CONNECTOR_WAKE_DELAYS_MS = [400, 800, 1_200, 2_000, 3_000, 4_000, 5_000, 5_000, 5_000] as const;
 
 function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));

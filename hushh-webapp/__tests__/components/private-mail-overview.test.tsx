@@ -14,6 +14,7 @@ const service = vi.hoisted(() => ({
   search: vi.fn(),
   open: vi.fn(),
   summary: vi.fn(),
+  draftAhead: vi.fn(),
 }));
 vi.mock("@/lib/services/mail-followups-service", () => ({ MailFollowupsService: service }));
 const session = vi.hoisted(() => ({
@@ -38,7 +39,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
 const decide = vi.hoisted(() => vi.fn(async (..._args: unknown[]) => ({ success: true })));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TodoListPkmService: { decideMailItem: decide } }));
 vi.mock("@/lib/mail/private-mail-session", () => ({ usePrivateMailSession: () => session }));
-const panel = vi.hoisted(() => ({ props: undefined as undefined | { onDraft: (request: { key: string; sourceId: string; draft: string | null }) => void; onWhy: (target: unknown) => void } }));
+const panel = vi.hoisted(() => ({ props: undefined as undefined | { onDraft: (request: { key: string; sourceId: string; draft: string | null }) => void; onWhy: (target: unknown) => void; onOpenIntent?: (sourceId: string) => void; onDraftIntent?: (request: { key: string; sourceId: string; draft: string | null }) => void } }));
 vi.mock("@/components/gmail/mail-brief-panel", () => ({
   MailBriefPanel: (props: NonNullable<typeof panel.props>) => {
     panel.props = props;
@@ -101,17 +102,32 @@ describe("the Overview", () => {
 });
 
 describe("opening the email behind a card", () => {
+  // A short email is its own summary; only a long one asks for a summary and shows it first.
+  const longOpened = { ...opened, body: `The shelving estimate is ready.\n\n${"The estimate covers the panels, the brackets and the fitting. ".repeat(20)}` };
   const open = () => panel.props!.onWhy({ title: "Estimate for shelving", evidence: [{ sourceId: source("one"), from: "Sharukhan", on: "", direction: "received", quote: "" }], openFirst: true });
 
-  it("shows the email and the summary beside it", async () => {
+  it("shows a short email in full with no summary asked for", async () => {
     mount();
     await screen.findByTestId("brief-stub");
     act(open);
     expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
+    expect(screen.queryByTestId("brief-summary")).toBeNull();
+    expect(service.summary).not.toHaveBeenCalled();
+  });
+
+  it("leads a long email with its summary, and the whole mail is one tap away", async () => {
+    service.open.mockResolvedValue(longOpened);
+    service.summary.mockResolvedValue({ ...longOpened, summary: "Sharukhan sent the shelving estimate." });
+    mount();
+    await screen.findByTestId("brief-stub");
+    act(open);
     expect(await screen.findByTestId("brief-summary")).toHaveTextContent("Sharukhan sent the shelving estimate.");
+    fireEvent.click(await screen.findByTestId("brief-show-full"));
+    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
   });
 
   it("still shows the email when the summary fails", async () => {
+    service.open.mockResolvedValue(longOpened);
     service.summary.mockRejectedValue(new Error("model unavailable"));
     mount();
     await screen.findByTestId("brief-stub");
@@ -122,16 +138,51 @@ describe("opening the email behind a card", () => {
   });
 
   it("opens the same email again without reading it again", async () => {
+    service.open.mockResolvedValue(longOpened);
+    service.summary.mockResolvedValue({ ...longOpened, summary: "Sharukhan sent the shelving estimate." });
     mount();
     await screen.findByTestId("brief-stub");
     act(open);
-    expect(await screen.findByTestId("brief-message-body")).toBeVisible();
+    expect(await screen.findByTestId("brief-summary")).toBeVisible();
     fireEvent.click(await screen.findByRole("button", { name: /close/i }));
-    await waitFor(() => expect(screen.queryByTestId("brief-message-body")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("brief-summary")).toBeNull());
     act(open);
-    expect(await screen.findByTestId("brief-message-body")).toBeVisible();
+    expect(await screen.findByTestId("brief-summary")).toBeVisible();
     expect(service.open).toHaveBeenCalledTimes(1);
     expect(service.summary).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("reaching for a card", () => {
+  it("reads the email ahead once, so opening it later costs no second read", async () => {
+    mount();
+    await screen.findByTestId("brief-stub");
+    act(() => panel.props?.onOpenIntent?.(source("one")));
+    act(() => panel.props?.onOpenIntent?.(source("one")));
+    await waitFor(() => expect(service.open).toHaveBeenCalledTimes(1));
+    act(() => panel.props!.onWhy({ title: "Estimate for shelving", evidence: [{ sourceId: source("one"), from: "Sharukhan", on: "", direction: "received", quote: "" }], openFirst: true }));
+    expect(await screen.findByTestId("brief-message-body")).toHaveTextContent("The shelving estimate is ready.");
+    expect(service.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads at most two emails ahead at once, and a failure is silent", async () => {
+    service.open.mockImplementation(() => new Promise(() => undefined));
+    mount();
+    await screen.findByTestId("brief-stub");
+    act(() => {
+      panel.props?.onOpenIntent?.(source("a"));
+      panel.props?.onOpenIntent?.(source("b"));
+      panel.props?.onOpenIntent?.(source("c"));
+    });
+    await waitFor(() => expect(service.open).toHaveBeenCalledTimes(2));
+  });
+
+  it("starts the draft early for the mailbox the card belongs to, with the same ask a click makes", async () => {
+    mount();
+    await screen.findByTestId("brief-stub");
+    act(() => panel.props?.onDraftIntent?.({ key: "k1", sourceId: source("one"), draft: "Reply to this message." }));
+    expect(service.draftAhead).toHaveBeenCalledTimes(1);
+    expect(service.draftAhead.mock.calls[0]?.[1]).toBe(source("one"));
   });
 });
 
@@ -222,6 +273,8 @@ describe("the owner's decisions about the Overview", () => {
         openEmail: (row: unknown) => void;
       };
     };
+    updates: { id: string; title: string; repeatCount?: number }[];
+    updateActions?: { remove: (update: { id: string; title: string; evidence: { sourceId: string }[] }) => Promise<void> };
     cardActions: {
       snooze: (card: Card, when: Date) => Promise<void>;
       dismiss: (card: Card) => Promise<void>;
@@ -290,6 +343,58 @@ describe("the owner's decisions about the Overview", () => {
       status: "deleted",
     });
     expect(decide.mock.calls[0]![1]).not.toHaveProperty("remindAt");
+  });
+
+  it("takes a card off the list once its conversation is a Follow-up, in any column, and not before", () => {
+    const followup = (name: string, over: Record<string, unknown> = {}) => ({
+      id: `followup:${name}`, title: "Reply", type: "automatic", date: null, time: null, status: "pending", sourceAgent: "gmail", sourceId: source(name),
+      link: null, notes: null, createdAt: "", updatedAt: "", completedAt: null, deletedAt: null,
+      mailFollowup: { account: "acct", connection: "cred", source: source(name) }, ...over,
+    });
+    Object.assign(session, { brief: briefOf({ attention: [attentionOf("a"), attentionOf("b"), attentionOf("c")] }), mailItems: [] });
+    mount();
+    expect(view().attention.map((card) => card.id)).toEqual(["a", "b", "c"]);
+    cleanup();
+    Object.assign(session, { mailItems: [followup("a"), followup("b", { status: "done" }), followup("c", { status: "deleted" })] });
+    mount();
+    expect(view().attention.map((card) => card.id)).toEqual(["c"]);
+  });
+
+  it("shows a notice that came several times as one Recent update", () => {
+    const news = (id: string, title: string, line: string) => ({
+      id, kind: "confirmation", title, line, person: "Google", on: "2026-12-05", action: { kind: "none", sourceId: null, draft: null },
+      evidence: [{ ...evidence, from: "Google", sourceId: source(id) }],
+    });
+    Object.assign(session, {
+      brief: briefOf({
+        updates: [
+          news("g1", "Google Account access granted to Hushh", "Google reports that Hushh was allowed access to some of your Google Account data."),
+          news("g2", "Google Account access granted", "Google reports that Muse and Hushh were allowed access to some of your Google Account data."),
+        ],
+      }),
+    });
+    mount();
+    expect(view().updates).toHaveLength(1);
+    expect(view().updates[0]).toMatchObject({ id: "g1", repeatCount: 2 });
+  });
+
+  it("removes a Recent update as a private marker only, and offers removal only while the vault is open", async () => {
+    const update = {
+      id: "u1", kind: "received", title: "Invoice received", line: "Lakeview Print sent invoice LP-5301.", person: "Lakeview Print", on: "2026-12-05",
+      action: { kind: "none", sourceId: null, draft: null }, evidence: [{ ...evidence, sourceId: source("inv") }],
+    };
+    Object.assign(session, { brief: briefOf({ updates: [update] }) });
+    mount();
+    await view().updateActions!.remove(view().updates[0] as never);
+    expect(decide.mock.calls[0]![1]).toMatchObject({
+      meta: { subject: "update", item: "u1", state: "dismissed", stamp: source("inv") },
+      status: "deleted",
+    });
+    expect(decide.mock.calls[0]![1]).not.toHaveProperty("remindAt");
+    cleanup();
+    vault.unlocked = false;
+    mount();
+    expect(view().updateActions).toBeUndefined();
   });
 
   it("turns a card's due date into an ordinary reminder with a link to its email", async () => {

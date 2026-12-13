@@ -352,17 +352,65 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   `hushh_mcp/agents/one/agent.yaml`. It decides which confirmed preferences and
   constraints matter, and asks the owner when a missing decision changes the plan.
 - Inputs: the current conversation and information admitted to that owner turn.
-  Read-only memory recall and the narrow Plaid mirror retain their existing
-  admission. A balance or transaction snapshot cannot establish how much the
-  owner has set aside, their future income or their spending preference.
+  The agent reads the relevant available sources that can change a planning
+  decision. It can use a permitted cash-flow summary or a previously synced
+  private wiki page, Calendar timing, a specific authorized email or file, and
+  fresh public facts when the search tool is available. The existing read
+  boundaries apply. Public queries exclude private details. A balance or
+  transaction snapshot cannot establish how much the owner has set aside,
+  their future income or their spending preference.
 - Output: a targeted question in Chat or the existing `propose_goal_plan`
-  review. The proposal validator bounds the steps and dates, and the owner
-  confirms any save. Background runs receive no new access.
+  review. In Dev typed Chat, a proposal can include the current draft and one
+  question with two to five possible answers. Choosing an answer sends a user
+  message. The agent decides which tasks to keep or revise in the next draft.
+  The proposal validator bounds the question, answers, steps and dates. The
+  owner confirms any save, and background runs receive no additional access.
 - Dev evaluation: compare the same car goal with two synthetic owners who have
   different transport preferences and cash flow. Cover a current correction
   to saved memory, inaccessible or partial finance information, and an unknown
   spending limit. Expect differentiated tasks with known facts, one question
   for a material unknown, and no sensitive financial details saved by default.
+
+### Declared: Saved goals and tasks in Chat
+
+- The private agent identifies an explicit request to view, edit, or complete
+  a saved item. Its Dev typed Chat tool returns a review intent and a short
+  search phrase supplied by the owner. The tool never returns record IDs or
+  reads or writes an item.
+- The Chat review loads a fresh encrypted-workspace snapshot for the active
+  owner. Matching happens in the browser. The owner selects a row if there
+  are multiple matches and confirms an edit or completion in Chat.
+- The existing Goals and Tasks writers check the reviewed revision during each
+  merge attempt. The active session must still own the review at effect time.
+  An uncertain response requires a fresh read before another change.
+- Dev acceptance covers duplicate titles, editing a saved goal without
+  creating a second one, and explicit completion of a goal and linked task.
+
+### Declared: Scheduled private-agent runs in Dev Chat
+
+- The private agent decides what the owner wants to run and which details are
+  missing. It returns typed terms through `propose_pod_schedule` and can ask
+  for the first run or the end of a repeating schedule.
+- Chat displays the terms and an inline confirmation for the current
+  authenticated turn. The proposal itself grants no authority. A separate
+  owner confirmation calls the existing scheduler with the displayed terms
+  and one request ID.
+- To view, pause, or resume a run, the private agent supplies only the operation
+  and a search phrase, or a request to refer to the last schedule changed in
+  that conversation. The app resolves the owner-scoped schedule from current
+  records. If there is more than one result, the owner chooses it in Chat.
+  The existing control checks the chosen ID and revision after confirmation.
+  Chat uses the same occurrence read and result as Tasks for a view request.
+- The scheduler admits the same private Pod and current grant, and
+  deduplicates retries for those exact terms. A scheduled Calendar read
+  has to pass the occurrence's own Calendar authorization. Completion and
+  a saved result are verified from the occurrence in Tasks.
+- When an instruction requests an outbound email and names its recipients,
+  a Dev occurrence can prepare the exact Gmail envelope. It uses the private
+  agent's existing Gmail connection and stores the proposal in its sealed
+  journal. The separate Allow once receipt binds the occurrence and action.
+  The Gmail service claims that proposal once and rechecks access before
+  sending. A missing acknowledgement does not authorize another send.
 
 ### Declared: Saved task relevance for a goal
 

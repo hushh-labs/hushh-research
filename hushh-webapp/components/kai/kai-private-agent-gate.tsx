@@ -22,7 +22,7 @@ export function KaiPrivateAgentGate({ children }: { children: ReactNode }) {
   const principal = !loading && accountPrincipal?.firebaseUid === user?.uid
     ? accountPrincipal : null;
   const placement = useKaiPlacement(principal, attempt);
-  if (placement === "shared") return <>{children}</>;
+  if (placement === "available") return <>{children}</>;
   if (placement === "checking") return <HushhLoader label="Opening Finance…" />;
 
   const fallback = (

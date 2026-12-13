@@ -1,7 +1,7 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { areGoalsAvailable } from "@/lib/goals/availability";
 import { MAX_GOAL_TASK_CANDIDATES } from "@/lib/services/todo-suggestion-service";
 import {
   isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner,
@@ -15,7 +15,7 @@ export type GoalTaskReview = Readonly<{ owner: AuthSessionOwnerSnapshot; epoch: 
 
 export function beginGoalTaskReview(userId: string): GoalTaskReview | null {
   const owner = snapshotValidatedAuthSessionOwner();
-  if (resolveAppEnvironment() !== "development" || owner?.userId !== userId) return null;
+  if (!areGoalsAvailable() || owner?.userId !== userId) return null;
   return { owner, epoch: snapshotVaultSessionEpoch(), allowModelProcessing: true };
 }
 

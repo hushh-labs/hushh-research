@@ -9,14 +9,15 @@ import { VaultContext } from "@/lib/vault/vault-context";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { OneLocationCircleSummary } from "@/lib/one-location/types";
 import { ROUTES } from "@/lib/navigation/routes";
-import { CONNECT_CIRCLES_LIST_HREF, CONNECT_CIRCLE_ACTION_PARAM } from "@/lib/navigation/connect-routes";
+import { CONNECT_CIRCLES_LIST_HREF, CONNECT_CIRCLE_ACTION_PARAM, CONNECT_CIRCLE_ID_PARAM } from "@/lib/navigation/connect-routes";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
 import { CircleChat } from "./circle-chat";
 import { AgentDockPortal } from "@/components/agent/agent-dock";
 import { MessagesBackButton } from "@/components/direct-messages/messages-back-button";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
-import { ArrowLeft, MessageCircle, Pencil, Plus, RefreshCw, Search, UsersRound } from "@/components/icons";
+import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
+import { ArrowLeft, Lock, MessageCircle, Pencil, Plus, RefreshCw, Search, UsersRound } from "@/components/icons";
 import styles from "./circle-messages-pane.module.css";
 import peopleStyles from "@/components/direct-messages/direct-messages-page.module.css";
 import quietStyles from "@/components/direct-messages/messages-quiet-action.module.css";
@@ -38,7 +39,7 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
   profileAction?: ReactNode;
   theme?: "light" | "dark";
 }) {
-  const { userId } = useAuth();
+  const { user, userId } = useAuth();
   const vault = useContext(VaultContext);
   const token = vault?.vaultOwnerToken ?? null;
   const ownerId = userId;
@@ -48,6 +49,12 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
   const [error, setError] = useState(false);
   const [search, setSearch] = useState("");
   const [refreshRevision, setRefreshRevision] = useState(0);
+  const [unlockOpen, setUnlockOpen] = useState(false);
+
+  const createCircleHref = `${CONNECT_CIRCLES_LIST_HREF}&${CONNECT_CIRCLE_ACTION_PARAM}=create-circle`;
+  const joinCircleHref = `${CONNECT_CIRCLES_LIST_HREF}&${CONNECT_CIRCLE_ACTION_PARAM}=join-circle`;
+  const circleDetailHref = (circleId: string) =>
+    `${CONNECT_CIRCLES_LIST_HREF}&${CONNECT_CIRCLE_ACTION_PARAM}=circle-detail&${CONNECT_CIRCLE_ID_PARAM}=${encodeURIComponent(circleId)}`;
 
   const closeThread = () => {
     setSelectedId(null);
@@ -174,16 +181,29 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
       </div>
       {laneSwitcher}
       <div className={styles.rows}>
-      {!token || !vault?.vaultKey ? <p className={styles.notice}>Unlock One to view your circles.</p> : null}
+      {!token || !vault?.vaultKey ? <div className={styles.empty}>
+        <Lock aria-hidden="true" className="size-7" />
+        <p>Unlock One to view your circles.</p>
+        {user ? <button type="button" className={quietStyles.action} onClick={() => setUnlockOpen(true)}>Unlock One</button> : null}
+      </div> : null}
       {loading && !circles.length ? <p role="status" className={styles.notice}>Loading circles…</p> : null}
-      {error ? <p role="alert" className={styles.notice}>Circles are unavailable. Return to this tab to retry.</p> : null}
-      {!loading && !error && token && !circles.length ? <div className={styles.empty}>
+      {error ? <div role="alert" className={styles.empty}>
+        <p>Circles are unavailable.</p>
+        <button type="button" className={quietStyles.action} disabled={loading || !token || !ownerId}
+          onClick={() => setRefreshRevision(current => current + 1)}>Try again</button>
+      </div> : null}
+      {!loading && !error && token && vault?.vaultKey && !circles.length ? <div className={styles.empty}>
         <UsersRound aria-hidden="true" className="size-7" />
         <p>No circles yet</p>
-        <Link href={ROUTES.CONNECT} className={quietStyles.action}>Create a circle</Link>
+        <div className={styles.emptyActions}>
+          <Link href={createCircleHref} className={quietStyles.action}>Create a circle</Link>
+          <Link href={joinCircleHref} className={quietStyles.action}>Join a circle</Link>
+        </div>
       </div> : null}
       {normalizedSearch && circles.length > 0 && visibleCircles.length === 0 ? <div className={styles.empty}>
-        <p>No matching circles</p><p>Try another name.</p>
+        <p>No matching circles</p>
+        <p>Try another name.</p>
+        <button type="button" className={quietStyles.action} onClick={() => setSearch("")}>Clear search</button>
       </div> : null}
       {visibleCircles.map((circle) => <button key={circle.id} type="button" className={styles.row}
         aria-current={selectedId === circle.id ? "true" : undefined}
@@ -202,26 +222,47 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
         <header className={peopleStyles.threadHeader}>
           <div className={peopleStyles.threadHeaderContent}>
           <ShellActionSurface className={`${peopleStyles.backButton} ${styles.back} !size-11`} aria-label="Back to circles" onClick={closeThread}><ArrowLeft aria-hidden="true" className="size-5" /></ShellActionSurface>
-          <div className={peopleStyles.threadIdentity}>
+          <Link href={circleDetailHref(selected.id)} className={peopleStyles.threadIdentity} aria-label={`Open ${selected.name} circle details`}>
           <GroupAvatar photoUrl={selected.photoUrl} header />
           <div className={peopleStyles.threadTitle}><h2>{selected.name}</h2><p>{selected.memberCount} {selected.memberCount === 1 ? "member" : "members"}</p></div>
+          </Link>
+          <div className={peopleStyles.threadHeaderActions}>
+            <Link href={circleDetailHref(selected.id)} className={peopleStyles.headerAction} aria-label="Circle details" title="Circle details">
+              <UsersRound aria-hidden="true" className="size-5" />
+            </Link>
+            {profileAction}
           </div>
-          <div className={peopleStyles.threadHeaderActions}>{profileAction}</div>
           </div>
         </header>
-      </> : <div className={styles.placeholder}><UsersRound aria-hidden="true" className="size-8" /><p>Select a circle to start chatting.</p></div>}
+      </> : <div className={styles.placeholder}>
+        <UsersRound aria-hidden="true" className="size-8" />
+        <p>Select a circle to start chatting.</p>
+        {token && vault?.vaultKey ? <Link href={createCircleHref} className={quietStyles.action}>Create a circle</Link> : null}
+      </div>}
       {sessions.map(session => {
         const visible = active && session.circleId === selectedCircleId;
         const circle = circles.find(circle => circle.id === session.circleId)!;
         return <div key={`${epoch.current.value}:${session.circleId}`} hidden={!visible} inert={!visible} aria-hidden={!visible}
           className={visible ? "min-h-0 flex-1" : "hidden"}>
-          <CircleChat session={session} circleName={circle.name} initialOpen active={visible} onAccessLost={() => {
-            if (scope.retired.has(session)) return;
-            scope.retired.add(session);
-            setRetained(current => current.scope === scope ? { ...current } : current);
-          }} collapsible={false} chatLane chatLaneTheme={theme} />
+          <CircleChat session={session} circleName={circle.name} initialOpen active={visible}
+            circleDetailsHref={circleDetailHref(circle.id)} onBackToCircles={closeThread}
+            onAccessLost={() => {
+              if (scope.retired.has(session)) return;
+              scope.retired.add(session);
+              setRetained(current => current.scope === scope ? { ...current } : current);
+            }} collapsible={false} chatLane chatLaneTheme={theme} />
         </div>;
       })}
     </section>
+    {user && unlockOpen ? (
+      <VaultUnlockDialog
+        user={user}
+        open={unlockOpen}
+        onOpenChange={setUnlockOpen}
+        onSuccess={() => setUnlockOpen(false)}
+        title="Unlock One"
+        description="Unlock your vault to view and message your circles."
+      />
+    ) : null}
   </div>;
 }

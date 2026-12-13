@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import {
   fetchMailBrief,
   fetchMailCompleted,
+  type BriefStage,
   type MailBrief,
   type MailCompleted,
   type ScanWindowDays,
@@ -58,6 +59,8 @@ type Cached = { brief: MailBrief | null; completed: MailCompleted | null; briefA
 
 export type MailBriefState = {
   brief: BriefPart<MailBrief>;
+  /** The step the hub is on while the brief is being built; `null` once it is answered or when nothing is loading. */
+  stage: BriefStage | null;
   completed: BriefPart<MailCompleted>;
   refresh: () => void;
   /** Answer "how far back should One look?" for this mailbox. Only the first answer counts. */
@@ -109,6 +112,7 @@ export function useMailBrief(input: {
         : EMPTY,
     };
   });
+  const [stage, setStage] = useState<BriefStage | null>(null);
   const flight = useRef<{ scope: string; controller: AbortController } | null>(null);
   const latestScope = useRef(scope);
   latestScope.current = scope;
@@ -146,6 +150,7 @@ export function useMailBrief(input: {
       error: null,
     });
     setState((value) => ({ ...value, brief: begin(value.brief), completed: begin(value.completed) }));
+    setStage(null);
 
     const settle = <T extends { account: string }>(
       pick: "brief" | "completed",
@@ -210,10 +215,13 @@ export function useMailBrief(input: {
       });
 
     void Promise.all([
-      settle("brief", fetchMailBrief({ ...auth, scanWindowDays: answer })),
+      settle("brief", fetchMailBrief({ ...auth, scanWindowDays: answer, onStage: (step) => { if (current()) setStage(step); } })),
       settle("completed", fetchMailCompleted(auth)),
     ]).finally(() => {
-      if (flight.current?.controller === controller) flight.current = null;
+      if (flight.current?.controller === controller) {
+        flight.current = null;
+        setStage(null);
+      }
     });
   }, [ready, scope, epoch, vaultOwnerToken, expectedAccount, userId, accountKey, cachedNow]);
 
@@ -252,7 +260,7 @@ export function useMailBrief(input: {
     [scope, refresh],
   );
 
-  return { brief: state.brief, completed: state.completed, refresh, chooseScanWindow };
+  return { brief: state.brief, stage, completed: state.completed, refresh, chooseScanWindow };
 }
 
 /** Forget what the brief held for one owner (sign-out, disconnect). */

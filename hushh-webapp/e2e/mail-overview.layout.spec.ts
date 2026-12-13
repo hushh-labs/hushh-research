@@ -877,10 +877,46 @@ for (const width of [393, 1440]) {
     const body = page.getByTestId("brief-message-body");
     await expect(summary).toContainText("Upload A by June 2.");
     await expect(summary).toContainText("Ask Sam for B.");
+    // A long mail leads with its summary; the whole mail opens on request.
+    await expect(body).toHaveCount(0);
+    await page.getByTestId("brief-show-full").click();
     await expect(body).toContainText("Original excerpt");
     await expect(page.getByText("Reviewer", { exact: true })).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     await expect(page.getByRole("button", { name: "View original email" })).toHaveCount(0);
     await expect(page.getByText(/Showing the available portion/)).toBeVisible();
+  });
+}
+
+for (const width of [375, 1024]) {
+  test(`An opened email shows its links, folds its history and lists its files at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 852 });
+    await page.route("http://localhost/fixture.js", route => route.fulfill({ contentType: "application/javascript", body: script }));
+    await page.route("http://localhost/mail-workspace", route => route.fulfill({
+      contentType: "text/html",
+      body: `<html data-mail-view="1"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+    }));
+    await page.goto("http://localhost/mail-workspace");
+    const body = page.getByTestId("brief-message-body");
+    await expect(body).toContainText("Please find the timesheet");
+    // Both links are real links that open in a new tab.
+    const links = body.getByRole("link");
+    await expect(links).toHaveCount(2);
+    for (const link of await links.all()) {
+      await expect(link).toHaveAttribute("target", "_blank");
+      await expect(link).toHaveAttribute("href", /^https:\/\/(drive|docs)\.google\.com\//);
+    }
+    // The quoted history is folded, and opens on request without any "> " marks.
+    await expect(body).not.toContainText("October timesheet and the invoice");
+    await page.getByTestId("brief-toggle-history").click();
+    await expect(page.getByTestId("brief-quoted-history")).toContainText("Please send the October timesheet and the invoice.");
+    await expect(page.getByTestId("brief-quoted-history")).not.toContainText(">");
+    // The files are listed with their sizes.
+    const files = page.getByTestId("brief-attachments");
+    await expect(files).toContainText("Timesheet-October-2026.pdf");
+    await expect(files).toContainText("51 KB");
+    await expect(files).toContainText("1.5 MB");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: testInfo.outputPath(`mail-view-${width}.png`) });
   });
 }

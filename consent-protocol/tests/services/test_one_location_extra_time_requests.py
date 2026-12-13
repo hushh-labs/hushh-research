@@ -602,8 +602,11 @@ def test_auto_approving_extra_time_adds_rather_than_replaces() -> None:
         auto_approve_rule_version=1,
     )
 
-    added = _added_seconds(service, original["id"], resolved["grant"]["id"])
-    assert added == pytest.approx(1800, abs=120)
+    assert resolved["grant"]["id"] == original["id"]
+    added = datetime.fromisoformat(resolved["grant"]["expiresAt"]) - datetime.fromisoformat(
+        original["expiresAt"]
+    )
+    assert added.total_seconds() == pytest.approx(1800, abs=120)
 
 
 def test_an_extension_past_the_day_ceiling_is_clamped_not_refused() -> None:

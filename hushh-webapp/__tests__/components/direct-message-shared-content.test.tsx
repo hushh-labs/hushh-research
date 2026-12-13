@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
   DirectMessageSharedContent,
   directMessagePlainText,
 } from "@/components/direct-messages/direct-message-shared-content";
-import { DirectMessageSharedLedgerProvider } from "@/components/direct-messages/direct-message-shared-ledger-context";
+import {
+  DirectMessageSharedLedgerProvider,
+  useDirectMessageSharedLedger,
+} from "@/components/direct-messages/direct-message-shared-ledger-context";
 import {
   formatAnswerRequestReference,
   formatInfoRequestReference,
@@ -14,6 +17,8 @@ import {
 } from "@/lib/direct-messages/shared-content-contract";
 import { VaultContext, type VaultContextType } from "@/lib/vault/vault-context";
 import { ConsentCenterService } from "@/lib/services/consent-center-service";
+import { PersonProfileService } from "@/lib/services/person-profile-service";
+import { CacheService } from "@/lib/services/cache-service";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
@@ -60,11 +65,13 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     mockAuthState.userId = null;
     vi.restoreAllMocks();
     OneLocationStateResource.discardAll();
+    CacheService.getInstance().clear();
   });
 
   afterEach(() => {
     cleanup();
     OneLocationStateResource.discardAll();
+    CacheService.getInstance().clear();
   });
 
   it("strips all native opaque share/request tokens from plain-text copy", () => {
@@ -274,5 +281,326 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
       dispatchFeedStateChanged("read");
     });
     expect(getStateSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops stale consent responses and forwards force: true on consent mutations", async () => {
+    mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
+    mockAuthState.userId = "user-recipient";
+
+    type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void };
+    const defer = <T,>(): Deferred<T> => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    };
+
+    const staleIncoming = defer<Awaited<ReturnType<typeof ConsentCenterService.getCenter>>>();
+    const staleHistory = defer<Awaited<ReturnType<typeof ConsentCenterService.getCenter>>>();
+    const staleOwnerBundle = defer<Awaited<ReturnType<typeof PersonProfileService.getInformationRequest>>>();
+
+    const getCenterSpy = vi
+      .spyOn(ConsentCenterService, "getCenter")
+      .mockImplementation(async (params) => {
+        if (!params.force) {
+          return params.view === "incoming" ? staleIncoming.promise : staleHistory.promise;
+        }
+        if (params.view === "incoming") {
+          return { actor: "investor", summary: { pending: 0, active: 0, previous: 1 }, incoming_requests: [], active_grants: [] };
+        }
+        return {
+          actor: "investor",
+          summary: { pending: 0, active: 0, previous: 1 },
+          history: [
+            {
+              id: "revoked-entry",
+              kind: "history",
+              status: "revoked",
+              action: "revoke",
+              bundle_id: SAMPLE_UUID,
+              bundle_label: "Billing address",
+              reason: "Verify billing address",
+            },
+          ],
+        };
+      });
+
+    const getOwnerBundleSpy = vi
+      .spyOn(PersonProfileService, "getInformationRequest")
+      .mockImplementationOnce(() => staleOwnerBundle.promise)
+      .mockResolvedValueOnce({
+        bundleId: SECOND_UUID,
+        requesterUserId: "user-recipient",
+        ownerUserId: "user-peer",
+        purpose: "Employment check",
+        cancelled: true,
+        items: [{ requestId: "r2", label: "Work email", status: "cancelled" }],
+      } as Awaited<ReturnType<typeof PersonProfileService.getInformationRequest>>);
+
+    render(
+      <VaultContext.Provider value={createVaultContext()}>
+        <DirectMessageSharedLedgerProvider>
+          <DirectMessageSharedContent
+            content={formatInfoRequestReference(SAMPLE_UUID)}
+            senderIsViewer={false}
+          />
+          <DirectMessageSharedContent
+            content={formatInfoRequestReference(SECOND_UUID)}
+            senderIsViewer={true}
+          />
+        </DirectMessageSharedLedgerProvider>
+      </VaultContext.Provider>,
+    );
+
+    await waitFor(() => {
+      expect(getCenterSpy).toHaveBeenCalledTimes(2);
+      expect(getOwnerBundleSpy).toHaveBeenCalledTimes(1);
+    });
+
+    await act(async () => {
+      dispatchConsentStateChanged({ action: "revoke", bundleId: SAMPLE_UUID });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Revoked")).toBeTruthy();
+      expect(screen.getByText("Cancelled")).toBeTruthy();
+    });
+    expect(getCenterSpy).toHaveBeenNthCalledWith(3, expect.objectContaining({ force: true }));
+    expect(getCenterSpy).toHaveBeenNthCalledWith(4, expect.objectContaining({ force: true }));
+
+    // Late resolution of pre-mutation requests must not resurrect Pending state.
+    await act(async () => {
+      staleIncoming.resolve({
+        actor: "investor",
+        summary: { pending: 1, active: 0, previous: 0 },
+        incoming_requests: [
+          {
+            id: "stale-entry",
+            kind: "incoming_request",
+            status: "pending",
+            action: "request",
+            bundle_id: SAMPLE_UUID,
+            bundle_label: "Billing address",
+            reason: "Verify billing address",
+          },
+        ],
+        active_grants: [],
+      });
+      staleHistory.resolve({
+        actor: "investor",
+        summary: { pending: 1, active: 0, previous: 0 },
+        history: [],
+      });
+      staleOwnerBundle.resolve({
+        bundleId: SECOND_UUID,
+        requesterUserId: "user-recipient",
+        ownerUserId: "user-peer",
+        purpose: "Employment check",
+        cancelled: false,
+        items: [{ requestId: "r2", label: "Work email", status: "pending" }],
+      } as Awaited<ReturnType<typeof PersonProfileService.getInformationRequest>>);
+    });
+
+    expect(screen.getByText("Revoked")).toBeTruthy();
+    expect(screen.getByText("Cancelled")).toBeTruthy();
+    expect(screen.queryByText("Pending")).not.toBeInTheDocument();
+  });
+
+  it("fences stale location loads and does not flash Ended when applyOwnerGrant runs before state hydrates", async () => {
+    mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
+    mockAuthState.userId = "user-owner";
+
+    let resolveInitial!: (value: Awaited<ReturnType<typeof OneLocationService.getState>>) => void;
+    const getStateSpy = vi
+      .spyOn(OneLocationService, "getState")
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveInitial = resolve;
+          }),
+      )
+      .mockResolvedValue({
+        ownerGrants: [
+          {
+            id: SAMPLE_UUID,
+            ownerUserId: "user-owner",
+            recipientUserId: "user-peer",
+            recipientKeyId: "k1",
+            status: "revoked",
+            consentScope: "location.live",
+            capabilityScopes: [],
+            durationMode: "until_stopped",
+            durationHours: null,
+          },
+        ],
+        receivedGrants: [],
+        pendingIncomingRequests: [],
+        pendingOutgoingRequests: [],
+        circles: [],
+      });
+
+    function GrantApplier() {
+      const ledger = useDirectMessageSharedLedger();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            ledger?.location.applyOwnerGrant({
+              id: SECOND_UUID,
+              ownerUserId: "user-owner",
+              recipientUserId: "user-peer",
+              recipientKeyId: "k1",
+              status: "active",
+              consentScope: "location.live",
+              capabilityScopes: [],
+              durationMode: "until_stopped",
+              durationHours: null,
+            })
+          }
+        >
+          Apply grant
+        </button>
+      );
+    }
+
+    render(
+      <VaultContext.Provider value={createVaultContext()}>
+        <DirectMessageSharedLedgerProvider>
+          <GrantApplier />
+          <DirectMessageSharedContent
+            content={formatLocationShareReference(SAMPLE_UUID)}
+            senderIsViewer={true}
+          />
+        </DirectMessageSharedLedgerProvider>
+      </VaultContext.Provider>,
+    );
+
+    await waitFor(() => expect(getStateSpy).toHaveBeenCalledTimes(1));
+
+    // Applying a grant while locationState is still null must stay Checking, never flash Ended.
+    fireEvent.click(screen.getByRole("button", { name: "Apply grant" }));
+    expect(screen.getByText("Checking live location share…")).toBeTruthy();
+    expect(screen.queryByText("Ended")).not.toBeInTheDocument();
+
+    // Wait for forced reload triggered by null-base applyOwnerGrant and resolve stale initial load last.
+    await waitFor(() => expect(screen.getByText("Ended")).toBeTruthy());
+    await act(async () => {
+      resolveInitial({
+        ownerGrants: [
+          {
+            id: SAMPLE_UUID,
+            ownerUserId: "user-owner",
+            recipientUserId: "user-peer",
+            recipientKeyId: "k1",
+            status: "active",
+            consentScope: "location.live",
+            capabilityScopes: [],
+            durationMode: "until_stopped",
+            durationHours: null,
+          },
+        ],
+        receivedGrants: [],
+        pendingIncomingRequests: [],
+        pendingOutgoingRequests: [],
+        circles: [],
+      });
+    });
+
+    expect(screen.getByText("Ended")).toBeTruthy();
+    expect(screen.queryByText("Active")).not.toBeInTheDocument();
+  });
+
+  it("rehydrates newly arrived info-request cards after consentLoaded is already true without refetch loops", async () => {
+    mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
+    mockAuthState.userId = "user-recipient";
+
+    const getCenterSpy = vi
+      .spyOn(ConsentCenterService, "getCenter")
+      .mockImplementation(async (params) => {
+        if (!params.force) {
+          return params.view === "incoming"
+            ? {
+                actor: "investor",
+                summary: { pending: 1, active: 0, previous: 0 },
+                incoming_requests: [
+                  {
+                    id: "initial-1",
+                    kind: "incoming_request",
+                    status: "pending",
+                    action: "request",
+                    bundle_id: SAMPLE_UUID,
+                    bundle_label: "Billing address",
+                    reason: "Initial card reason",
+                  },
+                ],
+                active_grants: [],
+              }
+            : { actor: "investor", summary: { pending: 1, active: 0, previous: 0 }, history: [] };
+        }
+        return params.view === "incoming"
+          ? {
+              actor: "investor",
+              summary: { pending: 2, active: 0, previous: 0 },
+              incoming_requests: [
+                {
+                  id: "initial-1",
+                  kind: "incoming_request",
+                  status: "pending",
+                  action: "request",
+                  bundle_id: SAMPLE_UUID,
+                  bundle_label: "Billing address",
+                  reason: "Initial card reason",
+                },
+                {
+                  id: "arrived-2",
+                  kind: "incoming_request",
+                  status: "pending",
+                  action: "request",
+                  bundle_id: SECOND_UUID,
+                  bundle_label: "Work email",
+                  reason: "Late arriving request",
+                },
+              ],
+              active_grants: [],
+            }
+          : { actor: "investor", summary: { pending: 2, active: 0, previous: 0 }, history: [] };
+      });
+
+    const view = render(
+      <DirectMessageSharedLedgerProvider>
+        <DirectMessageSharedContent
+          content={formatInfoRequestReference(SAMPLE_UUID)}
+          senderIsViewer={false}
+        />
+      </DirectMessageSharedLedgerProvider>,
+    );
+
+    await screen.findByText("Initial card reason");
+    expect(getCenterSpy).toHaveBeenCalledTimes(2);
+
+    view.rerender(
+      <DirectMessageSharedLedgerProvider>
+        <DirectMessageSharedContent
+          content={formatInfoRequestReference(SAMPLE_UUID)}
+          senderIsViewer={false}
+        />
+        <DirectMessageSharedContent
+          content={formatInfoRequestReference(SECOND_UUID)}
+          senderIsViewer={false}
+        />
+        <DirectMessageSharedContent
+          content={formatInfoRequestReference(THIRD_UUID)}
+          senderIsViewer={false}
+        />
+      </DirectMessageSharedLedgerProvider>,
+    );
+
+    await screen.findByText("Late arriving request");
+    // Missing bundle fetch executes with force: true once; concurrent missing cards coalesce without looping.
+    await act(async () => {});
+    expect(getCenterSpy).toHaveBeenCalledTimes(4);
+    expect(getCenterSpy).toHaveBeenNthCalledWith(3, expect.objectContaining({ force: true }));
+    expect(getCenterSpy).toHaveBeenNthCalledWith(4, expect.objectContaining({ force: true }));
   });
 });

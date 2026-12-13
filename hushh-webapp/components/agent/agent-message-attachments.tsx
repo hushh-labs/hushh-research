@@ -11,6 +11,7 @@ import {
   Check,
   ChevronRight,
   Download,
+  Eye,
   FileText,
   FolderLock,
   Image as ImageIcon,
@@ -19,10 +20,18 @@ import {
 import { AgentTextAttachmentEditor } from "@/components/agent/agent-text-attachment-editor";
 import { AgentTextAttachmentViewer } from "@/components/agent/agent-text-attachment-viewer";
 import {
+  classifyMediaPreviewKind,
+  FilesMediaPreviewSheet,
+  type FilesMediaPreviewEntry,
+  type FilesMediaPreviewTarget,
+} from "@/components/files/files-media-preview-sheet";
+import {
   downloadChatAttachment,
+  fetchChatAttachmentBytes,
   formatAttachmentSize,
   humanizeAttachmentError,
   promoteChatAttachmentToFiles,
+  unpromoteChatAttachmentFromFiles,
   type AgentMediaAttachment,
 } from "@/lib/agent/chat-attachments";
 import { CORE_AGENT_MARKDOWN_IDS } from "@/lib/pkm/agent-core-markdown-files";
@@ -86,9 +95,30 @@ function AgentMessageMediaChip({
   const [promoted, setPromoted] = useState(Boolean(attachment.promoted));
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
+  const [previewTarget, setPreviewTarget] =
+    useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>(null);
+
+  const handleUndoSaveToFiles = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await unpromoteChatAttachmentFromFiles({ fileId: attachment.fileId });
+      setPromoted(false);
+      toast.info(`Removed "${attachment.name}" from One Files. Still available in this chat.`);
+    } catch (error) {
+      toast.error(humanizeAttachmentError(error));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSaveToFiles = async () => {
-    if (promoted || saving) return;
+    if (saving) return;
+    if (promoted) {
+      await handleUndoSaveToFiles();
+      return;
+    }
     setSaving(true);
     try {
       await promoteChatAttachmentToFiles({
@@ -97,11 +127,46 @@ function AgentMessageMediaChip({
         messageId: messageId ?? "",
       });
       setPromoted(true);
-      toast.success(`Saved "${attachment.name}" to One Files.`);
+      toast.success(`Saved "${attachment.name}" to One Files.`, {
+        duration: 6000,
+        action: {
+          label: "Undo",
+          onClick: () => void handleUndoSaveToFiles(),
+        },
+      });
     } catch (error) {
       toast.error(humanizeAttachmentError(error));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handlePreview = async () => {
+    if (previewing) return;
+    setPreviewing(true);
+    try {
+      const { bytes, mimeType } = await fetchChatAttachmentBytes({
+        fileId: attachment.fileId,
+      });
+      const resolvedMime = mimeType !== "application/octet-stream" ? mimeType : attachment.mimeType;
+      const kind =
+        classifyMediaPreviewKind(attachment.name, resolvedMime, {
+          includeTextAndBinary: true,
+        }) ?? "binary";
+      setPreviewTarget({
+        entry: {
+          id: attachment.fileId,
+          name: attachment.name,
+          mimeType: resolvedMime,
+          size: bytes.byteLength,
+        },
+        kind,
+        bytes,
+      });
+    } catch (error) {
+      toast.error(humanizeAttachmentError(error));
+    } finally {
+      setPreviewing(false);
     }
   };
 
@@ -125,78 +190,112 @@ function AgentMessageMediaChip({
   const isImage = attachment.mimeType.startsWith("image/");
 
   return (
-    <div
-      data-testid="agent-message-media-attachment"
-      data-file-id={attachment.fileId}
-      className="flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-2xl border border-white/25 bg-white/15 px-3 py-2 text-left text-white"
-    >
-      {attachment.previewUrl ? (
-        <Image
-          src={attachment.previewUrl}
-          alt={attachment.name}
-          width={36}
-          height={36}
-          unoptimized
-          className="size-9 shrink-0 rounded-lg object-cover"
-        />
-      ) : (
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-white/15">
-          {isAudio ? (
-            <AudioLines className="size-4 opacity-95" aria-hidden="true" />
-          ) : isImage ? (
-            <ImageIcon className="size-4 opacity-95" aria-hidden="true" />
-          ) : (
-            <FileText className="size-4 opacity-95" aria-hidden="true" />
-          )}
-        </span>
-      )}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-medium leading-tight">{attachment.name}</span>
-        <span className="block truncate text-xs opacity-80">
-          {formatAttachmentSize(attachment.byteSize)} ·{" "}
-          {(CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(attachment.name.toLowerCase())
-            ? "Core file"
-            : attachment.source === "one_files"
-              ? "In One Files"
-              : promoted
-                ? "Saved in Files"
-                : "Encrypted 90d"}
-        </span>
-      </span>
-      <button
-        type="button"
-        aria-label={`Download ${attachment.name}`}
-        disabled={downloading}
-        onClick={() => void handleDownload()}
-        className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25 disabled:opacity-50"
+    <>
+      <div
+        data-testid="agent-message-media-attachment"
+        data-file-id={attachment.fileId}
+        className="flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-2xl border border-white/25 bg-white/15 px-3 py-2 text-left text-white"
       >
-        {downloading ? (
-          <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-        ) : (
-          <Download className="size-3.5" aria-hidden="true" />
-        )}
-      </button>
-      {!(CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(attachment.name.toLowerCase()) &&
-      attachment.source !== "one_files" ? (
         <button
           type="button"
-          data-testid="agent-attachment-save-to-files"
-          aria-label={promoted ? `${attachment.name} saved to Files` : `Save ${attachment.name} to Files`}
-          title={promoted ? "Saved in One Files" : "Save to Files"}
-          disabled={promoted || saving}
-          onClick={() => void handleSaveToFiles()}
-          className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25 disabled:opacity-80"
+          data-testid="agent-attachment-preview"
+          aria-label={`Preview ${attachment.name}`}
+          disabled={previewing}
+          onClick={() => void handlePreview()}
+          className="flex min-w-0 flex-1 items-center gap-2.5 text-left transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
         >
-          {saving ? (
-            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-          ) : promoted ? (
-            <Check className="size-3.5" aria-hidden="true" />
+          {attachment.previewUrl ? (
+            <Image
+              src={attachment.previewUrl}
+              alt={attachment.name}
+              width={36}
+              height={36}
+              unoptimized
+              className="size-9 shrink-0 rounded-lg object-cover"
+            />
           ) : (
-            <FolderLock className="size-3.5" aria-hidden="true" />
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-white/15">
+              {isAudio ? (
+                <AudioLines className="size-4 opacity-95" aria-hidden="true" />
+              ) : isImage ? (
+                <ImageIcon className="size-4 opacity-95" aria-hidden="true" />
+              ) : (
+                <FileText className="size-4 opacity-95" aria-hidden="true" />
+              )}
+            </span>
+          )}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-medium leading-tight">{attachment.name}</span>
+            <span className="block truncate text-xs opacity-80">
+              {formatAttachmentSize(attachment.byteSize)} ·{" "}
+              {(CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(attachment.name.toLowerCase())
+                ? "Core file"
+                : attachment.source === "one_files"
+                  ? "In One Files"
+                  : promoted
+                    ? "Saved in Files"
+                    : "Encrypted 90d"}
+            </span>
+          </span>
+        </button>
+        <button
+          type="button"
+          aria-label={`Open preview for ${attachment.name}`}
+          title="Preview"
+          disabled={previewing}
+          onClick={() => void handlePreview()}
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25 disabled:opacity-50"
+        >
+          {previewing ? (
+            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Eye className="size-3.5" aria-hidden="true" />
           )}
         </button>
-      ) : null}
-    </div>
+        <button
+          type="button"
+          aria-label={`Download ${attachment.name}`}
+          disabled={downloading}
+          onClick={() => void handleDownload()}
+          className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25 disabled:opacity-50"
+        >
+          {downloading ? (
+            <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+          ) : (
+            <Download className="size-3.5" aria-hidden="true" />
+          )}
+        </button>
+        {!(CORE_AGENT_MARKDOWN_IDS as readonly string[]).includes(attachment.name.toLowerCase()) &&
+        attachment.source !== "one_files" ? (
+          <button
+            type="button"
+            data-testid="agent-attachment-save-to-files"
+            aria-label={
+              promoted
+                ? `Undo saving ${attachment.name} to Files`
+                : `Save ${attachment.name} to Files`
+            }
+            title={promoted ? "Saved in One Files (click to undo)" : "Save to Files"}
+            disabled={saving}
+            onClick={() => void handleSaveToFiles()}
+            className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-white/15 transition-colors hover:bg-white/25 disabled:opacity-60"
+          >
+            {saving ? (
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+            ) : promoted ? (
+              <Check className="size-3.5" aria-hidden="true" />
+            ) : (
+              <FolderLock className="size-3.5" aria-hidden="true" />
+            )}
+          </button>
+        ) : null}
+      </div>
+      <FilesMediaPreviewSheet
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+        onDownload={() => void handleDownload()}
+      />
+    </>
   );
 }
 

@@ -37,7 +37,7 @@ def active_fixture_vault_owner_grants(monkeypatch):
     from hushh_mcp.services.consent_db import ConsentDBService
 
     async def selected_fixture_placement(user_id: str) -> str:
-        return "shared" if user_id in {"user_a", "user_b"} else "unplaced"
+        return "hussh_pods" if user_id in {"user_a", "user_b"} else "unplaced"
 
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", selected_fixture_placement)
 

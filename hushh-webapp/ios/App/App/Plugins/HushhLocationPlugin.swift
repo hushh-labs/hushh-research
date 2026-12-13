@@ -25,6 +25,7 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
         CAPPluginMethod(name: "getPermissionState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "requestLocationPermission", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openAppSettings", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openNotificationSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openLocationSettings", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getCurrentPosition", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "watchPosition", returnType: CAPPluginReturnCallback),
@@ -136,6 +137,45 @@ public class HushhLocationPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManager
 
     @objc func openAppSettings(_ call: CAPPluginCall) {
         openAppSettingsPage(call)
+    }
+
+    @objc func openNotificationSettings(_ call: CAPPluginCall) {
+        let rawUrl: String
+        if #available(iOS 16.0, *) {
+            rawUrl = UIApplication.openNotificationSettingsURLString
+        } else {
+            rawUrl = UIApplication.openSettingsURLString
+        }
+        guard let settingsUrl = URL(string: rawUrl) ?? URL(string: UIApplication.openSettingsURLString) else {
+            call.reject("Notification settings are unavailable on this device.")
+            return
+        }
+
+        DispatchQueue.main.async {
+            UIApplication.shared.open(settingsUrl, options: [:]) { opened in
+                if opened {
+                    call.resolve([
+                        "opened": true,
+                        "sourcePlatform": "ios"
+                    ])
+                    return
+                }
+                if rawUrl != UIApplication.openSettingsURLString,
+                   let fallbackUrl = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(fallbackUrl, options: [:]) { fallbackOpened in
+                        call.resolve([
+                            "opened": fallbackOpened,
+                            "sourcePlatform": "ios"
+                        ])
+                    }
+                } else {
+                    call.resolve([
+                        "opened": false,
+                        "sourcePlatform": "ios"
+                    ])
+                }
+            }
+        }
     }
 
     @objc func openLocationSettings(_ call: CAPPluginCall) {

@@ -1533,6 +1533,7 @@ async def analyze_stream_generator(
 
         full_user_context: Dict[str, Any] = {
             "risk_profile": risk_profile,
+            "risk_tolerance": risk_profile,
             "holdings_summary": [],
             "holdings_count": 0,
             "goals": [],
@@ -1674,23 +1675,32 @@ async def analyze_stream_generator(
         full_user_context["preferences"] = {
             key: value for key, value in preference_container.items() if value not in (None, "")
         }
-
-        missing_requirements = sorted(
-            set(
-                _validate_pkm_context_requirements(full_user_context)
-                + _validate_renaissance_context_requirements(
-                    renaissance_context,
-                    renaissance_lookup_error,
-                )
-            )
+        resolved_risk_tolerance = (
+            full_user_context["preferences"].get("risk_profile")
+            or full_user_context.get("financial_profile_summary", {}).get("risk_profile")
+            or full_user_context.get("risk_profile")
+            or risk_profile
+            or "balanced"
         )
+        full_user_context["risk_profile"] = resolved_risk_tolerance
+        full_user_context["risk_tolerance"] = resolved_risk_tolerance
+
+        pkm_missing = _validate_pkm_context_requirements(full_user_context)
+        renaissance_missing = _validate_renaissance_context_requirements(
+            renaissance_context,
+            renaissance_lookup_error,
+        )
+        require_portfolio_context = bool(request_context.get("require_portfolio_context"))
+        is_cold_start_public_only = "pkm_holdings" in pkm_missing and not require_portfolio_context
+        enforced_pkm_missing = [] if is_cold_start_public_only else pkm_missing
+        missing_requirements = sorted(set(enforced_pkm_missing + renaissance_missing))
         context_integrity = {
-            "pkm_context_present": not any(
-                item.startswith("pkm_") for item in missing_requirements
+            "pkm_context_present": not bool(pkm_missing),
+            "renaissance_context_present": not bool(renaissance_missing),
+            "personalization_tier": (
+                "public_only" if is_cold_start_public_only else "portfolio_personalized"
             ),
-            "renaissance_context_present": not any(
-                item.startswith("renaissance_") for item in missing_requirements
-            ),
+            "missing_pkm_signals": pkm_missing,
             "missing_requirements": missing_requirements,
         }
         if missing_requirements:

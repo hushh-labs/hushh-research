@@ -79,7 +79,7 @@ beforeEach(() => {
   PreVaultSensitiveDraftService.clearForUser("fresh-user");
   publishValidatedAuthSessionOwner(null);
   publishValidatedAuthSessionOwner("fresh-user");
-  getPersonalAgentStatusMock.mockResolvedValue({ hostingMode: "shared" });
+  getPersonalAgentStatusMock.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
   loadRuntimeSecretMock.mockResolvedValue(null);
   storeRuntimeSecretMock.mockResolvedValue({ success: true });
   removeRuntimeSecretMock.mockResolvedValue({ success: true });
@@ -419,7 +419,7 @@ describe("GeminiRuntimeSettingsCard setup choice", () => {
 
   it("recovers pending and unavailable hosting without inferring a ready connection", async () => {
     getPersonalAgentStatusMock.mockResolvedValueOnce({ hostingMode: "pending" });
-    getPersonalAgentStatusMock.mockResolvedValue({ hostingMode: "shared" });
+    getPersonalAgentStatusMock.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
     render(<GeminiRuntimeSettingsCard {...ownerProps("fresh-user")} />);
     const retry = await screen.findByRole("button", { name: "Check connection" });
     expect(runtimeChoice("profile-byok-runtime")).toBeDisabled();
