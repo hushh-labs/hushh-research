@@ -15,7 +15,6 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from hushh_mcp.agents.base_agent import HushhAgent
 from hushh_mcp.constants import GEMINI_MODEL
 
 logger = logging.getLogger(__name__)
@@ -35,12 +34,11 @@ class SentimentInsight:
     analysis_degraded: bool = False
 
 
-class SentimentAgent(HushhAgent):
+class SentimentAgent:
     """
     Sentiment Agent - Analyzes market sentiment and news.
 
-    ADK-compliant implementation that uses tools with proper consent validation.
-
+    Lightweight orchestrator backing Kai's native ADK 2.15 stock committee.
     Processes news articles, social media, and earnings transcripts
     to gauge market momentum and identify short-term catalysts.
     """
@@ -49,17 +47,13 @@ class SentimentAgent(HushhAgent):
         self.agent_id = "sentiment"
         self.processing_mode = processing_mode
         self.color = "#8b5cf6"
-
-        # Initialize with proper ADK parameters
-        super().__init__(
-            name="Sentiment Agent",
-            model=GEMINI_MODEL,  # Standardized model
-            system_prompt="""
-            You are a Sentiment Analyst focused on market momentum, news catalysts, and sentiment analysis.
-            Your job is to evaluate recent market events, news, and social sentiment to identify short-term catalysts.
-            """,
-            required_scopes=["agent.kai.sentiment"],
+        self.name = "Sentiment Agent"
+        self.model = GEMINI_MODEL
+        self.system_prompt = (
+            "You are a Sentiment Analyst focused on market momentum, news catalysts, and sentiment analysis. "
+            "Your job is to evaluate recent market events, news, and social sentiment to identify short-term catalysts."
         )
+        self.required_scopes = ["agent.kai.sentiment"]
 
     async def analyze(
         self,

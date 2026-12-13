@@ -28,10 +28,28 @@ NOTE: The 'data' field should be a plain dict, not json.dumps()!
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from hushh_mcp.agents.kai.runtime import run_kai_debate_turn
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    KaiConsensusEscalationAgent as KaiConsensusEscalationAgent,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    build_kai_committee_app as build_kai_committee_app,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    build_kai_stock_committee_agent as build_kai_stock_committee_agent,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    evaluate_round1_consensus as evaluate_round1_consensus,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    persist_committee_dossier_artifact as persist_committee_dossier_artifact,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    prepare_ticker_dossier as prepare_ticker_dossier,
+)
 from hushh_mcp.operons.kai.llm import stream_gemini_response
 
 from .config import (
@@ -257,7 +275,7 @@ class DebateEngine:
         }
 
         # Record Round 1
-        self.rounds.append(DebateRound(1, round1_statements, datetime.utcnow()))
+        self.rounds.append(DebateRound(1, round1_statements, datetime.now(timezone.utc)))
         yield {
             "event": "debate_round",
             "data": {
@@ -390,7 +408,7 @@ class DebateEngine:
             )
 
         # Record Round 2
-        self.rounds.append(DebateRound(2, round2_statements, datetime.utcnow()))
+        self.rounds.append(DebateRound(2, round2_statements, datetime.now(timezone.utc)))
         yield {
             "event": "debate_round",
             "data": {
