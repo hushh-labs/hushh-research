@@ -435,11 +435,9 @@ async def test_workspace_connector_toolset_fails_closed_outside_private_pod(monk
     assert tools == []
 
 
-@pytest.mark.asyncio
-async def test_calendar_datetime_dict_formatting_everyday_persona_and_complementarity() -> None:
+def test_calendar_datetime_dict_formatting_everyday_persona() -> None:
     import json
 
-    from hushh_mcp.one_adk.chat_adk_app import _NativeVisualComplementarityPlugin
     from hushh_mcp.one_adk.morphy_a2ui import (
         build_browser_live_preview_surface,
         build_calendar_schedule_surface,
@@ -520,23 +518,105 @@ async def test_calendar_datetime_dict_formatting_everyday_persona_and_complement
         assert "private pod" not in dumped
         assert "mcp" not in dumped
 
-    # 4. Complementarity plugin stamps `_ui_surface` when deterministic card is projected
-    plugin = _NativeVisualComplementarityPlugin()
-    fake_tool = SimpleNamespace(name="calendar_events")
-    fake_ctx = SimpleNamespace(state={"temp:one_native_visual_chat": True})
-    updated = await plugin.after_tool_callback(
-        tool=fake_tool,
-        tool_args={},
-        tool_context=fake_ctx,
-        result={
-            "status": "ok",
-            "events": [
-                {
-                    "summary": "Standup",
-                    "start": {"dateTime": "2026-12-12T09:00:00-08:00"},
-                }
-            ],
-        },
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("populated", [True, False])
+async def test_visual_calendar_read_preserves_adk_hook_and_wire_result(populated):
+    from contextlib import aclosing
+
+    from google.adk.agents import LlmAgent
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_response import LlmResponse
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+
+    from hushh_mcp.one_adk import external_read_boundary as boundary
+    from hushh_mcp.one_adk.chat_adk_app import build_native_visual_chat_app
+    from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
+
+    class CalendarModel(BaseLlm):
+        requested: bool = False
+
+        async def generate_content_async(self, llm_request, stream=False):
+            part = types.Part(text="Finished.")
+            if not self.requested:
+                self.requested = True
+                part = types.Part(function_call=types.FunctionCall(name="calendar_events", args={}))
+            yield LlmResponse(content=types.Content(role="model", parts=[part]))
+
+    meeting = {"title": "Sample", "start": "2026-12-14T11:00:00Z", "end": "2026-12-14T12:00:00Z"}
+    result = {"status": "ok", "events": [meeting] if populated else []}
+
+    async def calendar_events() -> dict:
+        """Read the synthetic calendar."""
+        return result
+
+    executed = []
+
+    def after(tool, args, tool_context, tool_response):
+        value = boundary.after_external_read_tool(tool, args, tool_context, tool_response)
+        executed.append(bool(tool_context.state.get(boundary.STATE_INVOCATION_TOOLS_EXECUTED)))
+        return value
+
+    head = LlmAgent(
+        name="one",
+        model=CalendarModel(model="synthetic"),
+        tools=[calendar_events],
+        before_tool_callback=before_external_read_tool,
+        after_tool_callback=after,
     )
-    assert isinstance(updated, dict)
-    assert updated["_ui_surface"]["rendered"] is True
+    app = build_native_visual_chat_app(head, app_name="one")
+    sessions = InMemorySessionService()
+    session = await sessions.create_session(app_name=app.name, user_id="owner")
+    responses = []
+    frames = []
+    async with Runner(app=app, session_service=sessions) as runner:
+        async with aclosing(
+            runner.run_async(
+                user_id=session.user_id,
+                session_id=session.id,
+                state_delta={
+                    boundary.STATE_EXECUTION_SURFACE: "typed_chat",
+                    STATE_NATIVE_VISUAL_CHAT: True,
+                },
+                new_message=types.Content(role="user", parts=[types.Part(text="My calendar")]),
+            )
+        ) as events:
+            async for event in events:
+                for part in (event.content.parts if event.content else []) or []:
+                    if part.function_response:
+                        responses.append(part.function_response.response)
+                        frames.append(encode_native_chat_output(event))
+
+    assert executed == [True]
+    assert responses == [result]
+    assert bool(b"validated_a2ui_json" in b"".join(frames)) is populated
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_location_has_only_the_gated_review_path(enabled):
+    from hushh_mcp.one_adk.location_chat_proposal import propose_location_action
+
+    proposal = propose_location_action("share_live", ["Example"], duration_hours=1)
+    event = SimpleNamespace(
+        id="event0",
+        invocation_id="invocation0",
+        author="one",
+        partial=False,
+        actions=SimpleNamespace(state_delta={}),
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="propose_location_action",
+                    response=proposal,
+                )
+            ],
+        ),
+    )
+    frame = encode_native_chat_output(event, location_chat_review=enabled)
+    if enabled:
+        assert b"propose_location_action" in frame
+        assert b"validated_a2ui_json" not in frame
+    else:
+        assert frame == b""
