@@ -271,6 +271,7 @@ DELETE /api/one/world-model/invitations/{invitation_id}
 POST /api/one/world-model/claims
 POST /api/connectors/google_drive/collection/processing
 POST /api/connectors/google_drive/sharing/packets/{packet_id}/listing
+POST /api/one/feed/attention/{case_id}/feedback
 POST /api/one/feed/clear
 POST /api/one/feed/{item_id}/dismiss
 POST /api/one/feed/{item_id}/restore

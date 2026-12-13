@@ -389,6 +389,8 @@ def test_attention_activation_replay_and_account_erasure_preserve_rollout_bounda
     apply_fixture_migrations(attention_db, ["488_feed_attention.sql"])
     attention = FeedAttentionService(session(attention_db))
     assert attention.capabilities(OWNER)["enabled"] is True
+    attention.store.set_case(OWNER, "a" * 64, "b" * 64, operation="seen")
+    attention.store.set_preference(OWNER, "mute_category", "location")
     with attention_db.begin() as connection:
         connection.execute(text("UPDATE feed_attention_runtime SET enabled=FALSE"))
     rollback = (
@@ -407,10 +409,12 @@ def test_attention_activation_replay_and_account_erasure_preserve_rollout_bounda
         connection.execute(
             text("DELETE FROM actor_profiles WHERE user_id=:owner"), {"owner": OWNER}
         )
-        assert (
-            connection.execute(text("SELECT count(*) FROM feed_attention_activations")).scalar_one()
-            == 0
-        )
+        for table in (
+            "feed_attention_activations",
+            "feed_attention_case_state",
+            "feed_attention_preferences",
+        ):
+            assert connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
 
 
 def test_attention_pending_connections_exclude_deleted_self_and_foreign_people(attention_db):
