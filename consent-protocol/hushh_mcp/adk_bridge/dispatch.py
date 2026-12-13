@@ -111,45 +111,44 @@ async def dispatch(agent_id: str, task: A2ATask) -> SpecialistTurnResult:
         registered = _REGISTRY[agent_id]
     except KeyError as exc:
         raise KeyError(f"No A2A specialist registered for {agent_id!r}") from exc
-    if runtime is None:
-        if agent_id in _BRIDGE_OBSERVED_SPECIALISTS and _has_verified_owner_authority(task):
-            from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
-            from hushh_mcp.services.product_activity import (
-                normalize_execution_surface,
-                observe_execution_span,
-            )
+    from hushh_mcp.services.product_activity import (
+        bind_execution_surface,
+        normalize_execution_surface,
+        observe_execution_span,
+    )
 
-            surface = normalize_execution_surface(task.execution_surface)
+    surface = normalize_execution_surface(task.execution_surface)
+    if runtime is None:
+        with bind_execution_surface(surface):
+            if agent_id in _BRIDGE_OBSERVED_SPECIALISTS and _has_verified_owner_authority(task):
+                from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
+
+                async with observe_execution_span(
+                    task.user_id,
+                    f"agent:{agent_id}",
+                    blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
+                    surface=surface,
+                ):
+                    return await registered.handler(task)
+            return await registered.handler(task)
+    if registered.service_handler is None:
+        raise RuntimeError("specialist runtime dependencies unavailable")
+    service = await runtime.service_for(agent_id)
+    if service is None:
+        raise RuntimeError("specialist runtime dependencies unavailable")
+    with bind_execution_surface(surface):
+        if agent_id in _BRIDGE_OBSERVED_SPECIALISTS:
+            from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
+
             async with observe_execution_span(
                 task.user_id,
                 f"agent:{agent_id}",
                 blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
                 surface=surface,
             ):
-                return await registered.handler(task)
-        return await registered.handler(task)
-    if registered.service_handler is None:
-        raise RuntimeError("specialist runtime dependencies unavailable")
-    service = await runtime.service_for(agent_id)
-    if service is None:
-        raise RuntimeError("specialist runtime dependencies unavailable")
-    if agent_id in _BRIDGE_OBSERVED_SPECIALISTS:
-        from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
-        from hushh_mcp.services.product_activity import (
-            normalize_execution_surface,
-            observe_execution_span,
-        )
-
-        surface = normalize_execution_surface(task.execution_surface)
-        async with observe_execution_span(
-            task.user_id,
-            f"agent:{agent_id}",
-            blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
-            surface=surface,
-        ):
-            result = await registered.service_handler(task, service)
-            await runtime.require_access()
-            return result
-    result = await registered.service_handler(task, service)
-    await runtime.require_access()
-    return result
+                result = await registered.service_handler(task, service)
+                await runtime.require_access()
+                return result
+        result = await registered.service_handler(task, service)
+        await runtime.require_access()
+        return result

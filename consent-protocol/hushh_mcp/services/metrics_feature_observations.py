@@ -184,7 +184,7 @@ def _groups(groups, keys, users):
     return result
 
 
-def _observations(raw, descriptors, eligible):
+def _observations(raw, descriptors, eligible, *, expect_surfaces: bool = False):
     if isinstance(raw, str):
         raw = json.loads(raw)
     if not isinstance(raw, dict) or set(raw) != {
@@ -224,11 +224,12 @@ def _observations(raw, descriptors, eligible):
         "attempts",
     }
     surface_feature_keys = base_feature_keys | {"surfaces"}
+    expected_feature_keys = surface_feature_keys if expect_surfaces else base_feature_keys
     for row in rows:
-        if not isinstance(row, dict) or set(row) not in (base_feature_keys, surface_feature_keys):
+        if not isinstance(row, dict) or set(row) != expected_feature_keys:
             raise native.AggregateUnavailable("Invalid feature aggregate")
         descriptor = descriptors.get(row["action_id"])
-        has_surfaces = "surfaces" in row
+        has_surfaces = expect_surfaces
         if (
             not descriptor
             or descriptor["agentId"] != row["agent_id"]
@@ -240,7 +241,10 @@ def _observations(raw, descriptors, eligible):
             or not set(row["results"]) <= set(RESULTS)
             or (
                 has_surfaces
-                and (not isinstance(row["surfaces"], dict) or not set(row["surfaces"]) <= set(SURFACES))
+                and (
+                    not isinstance(row["surfaces"], dict)
+                    or not set(row["surfaces"]) <= set(SURFACES)
+                )
             )
             or not isinstance(row["attempts"], dict)
             or set(row["attempts"]) not in (set(), set(ATTEMPTS))
@@ -456,7 +460,9 @@ async def aggregate(request, binding, *, pool=None, now=None, environment="produ
             raw = await data.fetchval(
                 query, enabled, retained_from, through, now, reviewed, timeout=5
             )
-            features, values, by_agent = _observations(raw, descriptors, enabled)
+            features, values, by_agent = _observations(
+                raw, descriptors, enabled, expect_surfaces=bool(surface_column)
+            )
             confirmed = await _confirmed(data, eligible, since, through - timedelta(microseconds=1))
         after = await native._identity(ids, guard, environment)
         active_after = await native._active_projection_ids(guard, ids) if ids else set()

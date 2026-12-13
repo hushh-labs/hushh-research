@@ -338,8 +338,8 @@ async def test_real_adk_specialists_emit_single_execution_observed_without_doubl
     created_plugins: list[sdk.ProductActivityPlugin] = []
     real_plugins = sdk.product_activity_plugins
 
-    def _spy_plugins(owner_agent_id: str | None = None):
-        plugins = real_plugins(owner_agent_id)
+    def _spy_plugins(owner_agent_id: str | None = None, *, default_surface: str | None = None):
+        plugins = real_plugins(owner_agent_id, default_surface=default_surface)
         for plugin in plugins:
             if isinstance(plugin, sdk.ProductActivityPlugin):
                 created_plugins.append(plugin)
@@ -352,7 +352,7 @@ async def test_real_adk_specialists_emit_single_execution_observed_without_doubl
         "admission",
         lambda _uid: {"generation": "12345678-1234-1234-1234-123456789012"},
     )
-    monkeypatch.setattr(sink, "observe", lambda *args: recorded.append(args) or True)
+    monkeypatch.setattr(sink, "observe", lambda *args, **_kwargs: recorded.append(args) or True)
 
     async def _flush_all() -> None:
         for plugin in created_plugins:
@@ -760,7 +760,7 @@ async def test_specialist_chat_routes_scope_spans_only_to_non_adk_paths(monkeypa
         "admission",
         lambda _uid: {"generation": "12345678-1234-1234-1234-123456789012"},
     )
-    monkeypatch.setattr(sink, "observe", lambda *args: recorded.append(args) or True)
+    monkeypatch.setattr(sink, "observe", lambda *args, **_kwargs: recorded.append(args) or True)
 
     ok_non_adk_email = SimpleNamespace(
         _use_adk=False,
@@ -838,3 +838,303 @@ async def test_specialist_chat_routes_scope_spans_only_to_non_adk_paths(monkeypa
         ("agent:agent_location", "blocked", "execution_observed"),
     }
     assert len(recorded) == 4
+
+
+@pytest.mark.asyncio
+async def test_surface_attribution_normalization_propagation_and_no_fabrication(monkeypatch):
+    """Phase 3B: end-to-end chat/voice/direct_ui surface propagation without 'or chat' fabrication."""
+    _stub_win32_fcntl(monkeypatch)
+    from api.routes.one import email_chat, information_chat, location_chat, plg
+    from hushh_mcp.agents.nav.agent import build_nav_agent
+    from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.services import metrics_adoption_sql as sql_mod
+    from hushh_mcp.services import metrics_feature_observations as obs_mod
+    from hushh_mcp.services.information_chat_service import InformationChatService
+    from hushh_mcp.services.location_chat_service import LocationChatService
+
+    # 1. Surface normalization map (closed vocabulary; unknown stays None).
+    assert sink.normalize_execution_surface("chat") == "chat"
+    assert sink.normalize_execution_surface("typed_chat") == "chat"
+    assert sink.normalize_execution_surface("specialist_chat") == "chat"
+    assert sink.normalize_execution_surface("voice") == "voice"
+    assert sink.normalize_execution_surface("live_voice") == "voice"
+    assert sink.normalize_execution_surface("live_audio") == "voice"
+    assert sink.normalize_execution_surface("direct_ui") == "direct_ui"
+    assert sink.normalize_execution_surface("scheduled_task") is None
+    assert sink.normalize_execution_surface("PRIVATE_SURFACE") is None
+    assert sink.normalize_execution_surface(None) is None
+
+    # 2. SQL GROUP BY alias must not shadow input column valid.surface.
+    assert "AS surface_bucket" in sql_mod.FEATURE_OBSERVATIONS_WITH_SURFACES_SQL
+    assert (
+        "GROUP BY action_id,agent_id,source,surface_bucket"
+        in sql_mod.FEATURE_OBSERVATIONS_WITH_SURFACES_SQL
+    )
+    assert "jsonb_object_agg(surface_bucket," in sql_mod.FEATURE_OBSERVATIONS_WITH_SURFACES_SQL
+    assert (
+        "GROUP BY action_id,agent_id,source,surface\n"
+        not in sql_mod.FEATURE_OBSERVATIONS_WITH_SURFACES_SQL
+    )
+
+    # 3. _observations enforces uniform row keys against expect_surfaces.
+    catalog = activity_catalog("production")
+    descriptors = {row["id"]: row for row in catalog["actions"]}
+    sample_row = {
+        "action_id": "agent:agent_one",
+        "all_source_accounts": 1,
+        "agent_id": "agent_one",
+        "source": "execution_observed",
+        "accounts": 1,
+        "observations": 1,
+        "uncorrelated": 1,
+        "phases": {"returned": {"accounts": 1, "observations": 1}},
+        "results": {"unclassified": {"accounts": 1, "observations": 1}},
+        "correlated": 0,
+        "attempts": {},
+    }
+    mixed_payload = {
+        "sourceRows": 2,
+        "dailyCappedAccounts": 0,
+        "unmappedObservations": 0,
+        "observedAccounts": 1,
+        "observations": 2,
+        "correlatedAttempts": 0,
+        "features": [
+            sample_row,
+            {
+                **sample_row,
+                "action_id": "agent:agent_email",
+                "agent_id": "agent_email",
+                "surfaces": {"chat": {"accounts": 1, "observations": 1}},
+            },
+        ],
+        "byAgent": {
+            "agent_one": {"observedAccounts": 1, "observations": 1, "correlatedAttempts": 0},
+            "agent_email": {"observedAccounts": 1, "observations": 1, "correlatedAttempts": 0},
+        },
+    }
+    with pytest.raises(obs_mod.native.AggregateUnavailable, match="Invalid feature aggregate"):
+        obs_mod._observations(mixed_payload, descriptors, ["u1"], expect_surfaces=True)
+    with pytest.raises(obs_mod.native.AggregateUnavailable, match="Invalid feature aggregate"):
+        obs_mod._observations(mixed_payload, descriptors, ["u1"], expect_surfaces=False)
+
+    # 4. build_one_live_runner attaches ProductActivityPlugin with default_surface='voice'.
+    monkeypatch.setattr(agent_tree, "_build_one_live_model", lambda: "gemini-live-test")
+    live_runner = agent_tree.build_one_live_runner(
+        runtime_mode="hushh_managed_vertex",
+        public_intro_only=True,
+    )
+    activity_plugins = [
+        p for p in live_runner.app.plugins if isinstance(p, sdk.ProductActivityPlugin)
+    ]
+    assert len(activity_plugins) == 1
+    assert activity_plugins[0].default_surface == "voice"
+
+    # 5. ProductActivityPlugin emits 'voice' via default_surface even when state lacks surface key.
+    recorded_kwargs: list[tuple[tuple, dict]] = []
+    monkeypatch.setattr(sdk, "_owner", lambda _: "owner-surf")
+    monkeypatch.setattr(sink, "enabled_for", lambda uid: uid == "owner-surf")
+    monkeypatch.setattr(
+        sink,
+        "admission",
+        lambda _uid: {"generation": "12345678-1234-1234-1234-123456789012"},
+    )
+    monkeypatch.setattr(
+        sink, "observe", lambda *args, **kwargs: recorded_kwargs.append((args, kwargs)) or True
+    )
+    voice_plugin = sdk.ProductActivityPlugin("agent_one", default_surface="voice")
+    run_ctx = SimpleNamespace(
+        user_id="owner-surf",
+        invocation_id="inv-voice",
+        session=SimpleNamespace(state={}),
+        agent=SimpleNamespace(name="one"),
+    )
+    await voice_plugin.before_run_callback(invocation_context=run_ctx)
+    cb_ctx = SimpleNamespace(
+        user_id="owner-surf",
+        agent_name="one",
+        invocation_id="inv-voice",
+        state={},
+    )
+    await voice_plugin.before_agent_callback(agent=None, callback_context=cb_ctx)
+    await voice_plugin.after_agent_callback(agent=None, callback_context=cb_ctx)
+    await voice_plugin.flush()
+    assert [(args[2], args[3], kw.get("surface")) for args, kw in recorded_kwargs] == [
+        ("agent:agent_one", "started", "voice"),
+        ("agent:agent_one", "returned", "voice"),
+    ]
+
+    # 6. dispatch.py must NEVER fabricate 'chat' when task.execution_surface is None,
+    #    and must propagate 'typed_chat' -> 'chat' and 'voice' -> 'voice' to BOTH
+    #    non-ADK spans AND ADK specialists via bind_execution_surface.
+    owner_id = "owner-surf"
+    valid_token = issue_token(
+        user_id=owner_id,
+        agent_id="agent_one",
+        scope=ConsentScope.VAULT_OWNER,
+    ).token
+    created_plugins: list[sdk.ProductActivityPlugin] = []
+    real_plugins = sdk.product_activity_plugins
+
+    def _spy_plugins(owner_agent_id: str | None = None, *, default_surface: str | None = None):
+        plugins = real_plugins(owner_agent_id, default_surface=default_surface)
+        for plugin in plugins:
+            if isinstance(plugin, sdk.ProductActivityPlugin):
+                created_plugins.append(plugin)
+        return plugins
+
+    monkeypatch.setattr(adk_turn, "product_activity_plugins", _spy_plugins)
+
+    async def _flush_all() -> None:
+        for plugin in created_plugins:
+            await plugin.flush()
+        await sink.flush_span_tasks()
+
+    previous = dict(dispatch_mod._REGISTRY)
+    try:
+        recorded_kwargs.clear()
+        fake_llm = _SingleTextLlm(reply="Voice reply.")
+        loc_service = LocationChatService(
+            chat_store=_FakeChatStore(), model=fake_llm, ready=lambda: True, tools=[]
+        )
+        info_service = InformationChatService(
+            chat_store=_FakeChatStore(), model=fake_llm, ready=lambda: True, tools=[]
+        )
+
+        async def _email_ok(task: A2ATask, _svc=None) -> SpecialistTurnResult:
+            return SpecialistTurnResult(
+                conversation_id=task.conversation_id or "c1",
+                text="ok",
+                directive=None,
+                is_complete=True,
+                state_changed=False,
+                model="test",
+            )
+
+        from hushh_mcp.adk_bridge.location_agent import LocationAgentA2A
+
+        dispatch_mod.register_specialist("agent_email", _email_ok, service_handler=_email_ok)
+        dispatch_mod.register_specialist(
+            "agent_location",
+            lambda task: LocationAgentA2A(service=loc_service).handle(task),
+            service_handler=lambda task, svc: LocationAgentA2A(service=svc).handle(task),
+        )
+        runtime = dispatch_mod.SpecialistRuntime(
+            owner_id,
+            AsyncMock(),
+            AsyncMock(side_effect=lambda aid: loc_service if aid == "agent_location" else object()),
+        )
+        base_authority = A2AAuthorityContext(
+            subject_user_id=owner_id,
+            tenant_id="tenant",
+            task_id="task",
+            caller_kind="first_party",
+            invocation_capabilities=("cap.one.invoke",),
+        )
+        # Unknown execution_surface=None -> surface MUST be omitted (never fabricated as 'chat'!).
+        unknown_task = A2ATask(
+            user_id=owner_id,
+            consent_token=valid_token,
+            conversation_id="c1",
+            message="hi",
+            authority=base_authority,
+            execution_surface=None,
+        )
+        voice_task = A2ATask(
+            user_id=owner_id,
+            consent_token=valid_token,
+            conversation_id="c1",
+            message="where am i",
+            authority=base_authority,
+            execution_surface="voice",
+        )
+        with dispatch_mod.bind_specialist_runtime(runtime):
+            await dispatch_mod.dispatch("agent_email", unknown_task)
+            await dispatch_mod.dispatch("agent_location", voice_task)
+        await _flush_all()
+
+        assert {(args[2], args[3], kw.get("surface")) for args, kw in recorded_kwargs} == {
+            ("agent:agent_email", "started", None),
+            ("agent:agent_email", "returned", None),
+            ("agent:agent_location", "started", "voice"),
+            ("agent:agent_location", "returned", "voice"),
+        }
+
+        # Direct HTTP /api/one/location/chat and /api/one/information/chat propagate surface='chat'.
+        recorded_kwargs.clear()
+        monkeypatch.setattr(location_chat, "_service", lambda: loc_service)
+        monkeypatch.setattr(information_chat, "_service", lambda: info_service)
+        monkeypatch.setattr(
+            email_chat,
+            "_service",
+            lambda: SimpleNamespace(
+                _use_adk=False,
+                handle_turn=AsyncMock(
+                    return_value={
+                        "conversationId": "c1",
+                        "response": "ok",
+                        "isComplete": True,
+                        "stateChanged": False,
+                    }
+                ),
+            ),
+        )
+        token_data = {"user_id": owner_id, "token": valid_token}
+        await location_chat.location_chat(
+            location_chat.LocationChatRequest(message="hi"), token_data=token_data
+        )
+        await information_chat.information_chat(
+            information_chat.InformationChatRequest(message="hi"), token_data=token_data
+        )
+        await email_chat.email_chat(
+            email_chat.EmailChatRequest(message="hi"), token_data=token_data
+        )
+        await _flush_all()
+        assert {(args[2], args[3], kw.get("surface")) for args, kw in recorded_kwargs} == {
+            ("agent:agent_location", "started", "chat"),
+            ("agent:agent_location", "returned", "chat"),
+            ("agent:agent_personal_information", "started", "chat"),
+            ("agent:agent_personal_information", "returned", "chat"),
+            ("agent:agent_email", "started", "chat"),
+            ("agent:agent_email", "returned", "chat"),
+        }
+
+        # Nav agent with temp:one_execution_surface='voice' emits 'voice'.
+        recorded_kwargs.clear()
+        nav_agent = build_nav_agent(model=fake_llm)
+        await adk_turn.run_specialist_adk_turn(
+            agent=nav_agent,
+            app_name="nav",
+            user_id=owner_id,
+            consent_token=valid_token,
+            message="review consents",
+            state={"temp:one_execution_surface": "voice"},
+        )
+        await _flush_all()
+        assert {(args[2], args[3], kw.get("surface")) for args, kw in recorded_kwargs} == {
+            ("agent:agent_nav", "started", "voice"),
+            ("agent:agent_nav", "returned", "voice"),
+        }
+    finally:
+        dispatch_mod._REGISTRY.clear()
+        dispatch_mod._REGISTRY.update(previous)
+
+    # 7. GET /api/one/plg/activity gates surfaceVersion: 1 behind rollout flag.
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.middleware import require_firebase_auth_read_only
+
+    app = FastAPI()
+    app.include_router(plg.router)
+    app.dependency_overrides[require_firebase_auth_read_only] = lambda: owner_id
+    monkeypatch.delenv("ONE_PLG_ACTIVITY_SURFACE_ADVERTISE", raising=False)
+    monkeypatch.delenv("ONE_METRICS_FEATURE_SURFACE_EXPORT", raising=False)
+    with TestClient(app) as client:
+        res_off = client.get("/api/one/plg/activity")
+        assert res_off.status_code == 200
+        assert "surfaceVersion" not in res_off.json()
+        monkeypatch.setenv("ONE_PLG_ACTIVITY_SURFACE_ADVERTISE", "true")
+        res_on = client.get("/api/one/plg/activity")
+        assert res_on.status_code == 200
+        assert res_on.json()["surfaceVersion"] == 1

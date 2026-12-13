@@ -12,7 +12,7 @@ from api.middleware import require_vault_owner_token as require_vault_owner_toke
 from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
 from hushh_mcp.services.location_chat_service import LocationChatService
 from hushh_mcp.services.owner_placement_guard import hub_content_owner
-from hushh_mcp.services.product_activity import observe_execution_span
+from hushh_mcp.services.product_activity import bind_execution_surface, observe_execution_span
 
 logger = logging.getLogger(__name__)
 
@@ -93,14 +93,15 @@ async def location_chat(
                     selection_result=selection_result,
                 )
             return result
-        result = await _service().handle_turn(
-            user_id=token_data["user_id"],
-            message=request.message,
-            consent_token=token_data.get("token", ""),
-            conversation_id=request.conversation_id,
-            action_result=None,
-            selection_result=None,
-        )
+        with bind_execution_surface("chat"):
+            result = await _service().handle_turn(
+                user_id=token_data["user_id"],
+                message=request.message,
+                consent_token=token_data.get("token", ""),
+                conversation_id=request.conversation_id,
+                action_result=None,
+                selection_result=None,
+            )
         return result
     except CHAT_KEY_ERRORS:
         # Refuse with the recoverable chat-key message (app handler), not a 500.

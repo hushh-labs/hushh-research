@@ -1,8 +1,11 @@
 /** Private best-effort observations. Bounded memory only; no payloads or send authority. */
 import contract from "@/contracts/plg/observability-actions.v1.json";
 import {
+  inferObservationSurfaceFromPathname,
+  normalizeObservationSurface,
   snapshotProductActivityScope,
   isProductActivityScopeCurrent,
+  type ObservationSurface,
   type ProductActivityScope,
 } from "./product-activity-scope";
 import { ApiService } from "@/lib/services/api-service";
@@ -11,7 +14,7 @@ import { touchSubagentFromAction } from "./subagent-email-touch-client";
 
 type Phase = "started" | "returned" | "failed" | "cancelled" | "blocked";
 type EventResult = "success" | "error" | "expected_error";
-export type ObservationSurface = "chat" | "voice" | "direct_ui";
+export type { ObservationSurface };
 type Admission = { enabled: boolean; generation?: string; resultVersion?: number; surfaceVersion?: number };
 type Observation = { scope: ProductActivityScope | null; admitted: Promise<Admission> };
 type DispatchObservation = { actionId: string; id: string; captured: Observation; surface?: ObservationSurface };
@@ -24,13 +27,11 @@ type QueuedObservation = { actionId: string; phase: Phase; operationId: string; 
 let queued: QueuedObservation[] = [];
 
 function inferSurface(actionId: string, explicit?: ObservationSurface): ObservationSurface {
-  if (explicit) return explicit;
+  const admittedExplicit = normalizeObservationSurface(explicit);
+  if (admittedExplicit) return admittedExplicit;
   if (actionId.startsWith("chat:")) return "chat";
   if (typeof window !== "undefined") {
-    const pathname = window.location?.pathname ?? "";
-    if (pathname === "/one/chat" || pathname.startsWith("/one/chat/") || pathname === "/agent" || pathname.startsWith("/agent/")) {
-      return "chat";
-    }
+    return inferObservationSurfaceFromPathname(window.location?.pathname);
   }
   return "direct_ui";
 }
@@ -88,10 +89,11 @@ async function send(actionId: string, phase: Phase, operationId: string, capture
     if (!token || !isProductActivityScopeCurrent(scope)) return;
     const options = { headers: { Authorization: `Bearer ${token}` },
       isEffectCurrent: () => isProductActivityScopeCurrent(scope) };
+    const validSurface = normalizeObservationSurface(surface);
     await ApiService.apiFetch("/api/one/plg/activity", { ...options, method: "POST",
       body: JSON.stringify({ generation: allowed.generation, actionId, phase, operationId,
         ...(allowed.resultVersion === 1 && result ? { result } : {}),
-        ...(allowed.surfaceVersion === 1 && surface ? { surface } : {}) }) });
+        ...(allowed.surfaceVersion === 1 && validSurface ? { surface: validSurface } : {}) }) });
   } catch {
     // Collection failure never affects execution. This volatile buffer smooths
     // bursts; network errors, expiry, overflow and page exit can still lose reports.

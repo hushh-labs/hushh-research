@@ -1,5 +1,5 @@
 import { executeOneCommandInvocation } from "@/lib/agent/one-system-action-executor";
-import { observeDispatch } from "@/lib/observability/product-activity-client";
+import { observeDispatch, type ObservationSurface } from "@/lib/observability/product-activity-client";
 import { executeKaiCommand } from "@/lib/kai/command-executor";
 import type { KaiCommandAction } from "@/lib/kai/kai-command-types";
 import {
@@ -57,6 +57,8 @@ export type ExecuteAgentGatewayActionInput = {
   switchPersona?: (target: Persona) => Promise<unknown>;
   executionContext?: LocalOnboardingActionContext;
   signal?: AbortSignal;
+  /** Optional explicit observation surface (e.g., "voice" for live voice action dispatch). */
+  surface?: ObservationSurface;
   /** Supplied by admitted Main Chat turns to display older Location reviews inline. */
   openMainChatLocationReview?: (proposal: MainLocationProposal) => boolean;
   /**
@@ -235,7 +237,7 @@ export function executeTrustedActivationGatewayAction(
   input: ExecuteAgentGatewayActionInput,
 ): Promise<AgentActionRuntimeResult> {
   // Invoke synchronously first: observation cannot consume the trusted tap.
-  return observeDispatch(input.actionId, executeTrustedActivationGatewayActionImpl(input));
+  return observeDispatch(input.actionId, executeTrustedActivationGatewayActionImpl(input), input.surface);
 }
 
 function executeTrustedActivationGatewayActionImpl(
@@ -504,7 +506,7 @@ function executeConnectedSystemAgentAction(
 export async function executeAgentGatewayAction(
   input: ExecuteAgentGatewayActionInput,
 ): Promise<AgentActionRuntimeResult> {
-  return observeDispatch(input.actionId, executeAgentGatewayActionImpl(input));
+  return observeDispatch(input.actionId, executeAgentGatewayActionImpl(input), input.surface);
 }
 
 async function executeAgentGatewayActionImpl(

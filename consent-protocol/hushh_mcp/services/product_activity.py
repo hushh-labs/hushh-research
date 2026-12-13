@@ -6,8 +6,9 @@ import asyncio
 import hashlib
 import os
 import threading
-from collections.abc import AsyncIterator, Coroutine
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Coroutine, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID, uuid4
@@ -23,6 +24,24 @@ DAILY_LIMIT = 500
 OBSERVE_CAPACITY = threading.BoundedSemaphore(4)
 _PENDING_SPAN_TASKS: set[asyncio.Task[None]] = set()
 _MAX_PENDING_SPAN_TASKS = 64
+_CURRENT_EXECUTION_SURFACE: ContextVar[str | None] = ContextVar(
+    "product_activity_execution_surface", default=None
+)
+
+
+def current_execution_surface() -> str | None:
+    """Return the normalized execution surface bound to the current async task, if any."""
+    return _CURRENT_EXECUTION_SURFACE.get()
+
+
+@contextmanager
+def bind_execution_surface(surface: str | None) -> Iterator[None]:
+    """Bind an execution surface across a specialist call without altering its signature."""
+    token = _CURRENT_EXECUTION_SURFACE.set(normalize_execution_surface(surface))
+    try:
+        yield
+    finally:
+        _CURRENT_EXECUTION_SURFACE.reset(token)
 
 
 def _schedule_span_task(coro: Coroutine[Any, Any, None]) -> None:
@@ -47,6 +66,7 @@ async def flush_span_tasks(*, timeout: float = 0.5) -> None:
         await asyncio.wait(tuple(_PENDING_SPAN_TASKS), timeout=timeout)
     except Exception:  # noqa: BLE001 - telemetry drain never affects callers
         return
+
 
 _INSERT_OBSERVATION_SQL: dict[tuple[bool, bool], str] = {
     (False, False): """INSERT INTO one_product_activity_observations
@@ -264,7 +284,9 @@ def observe(
         supports_result = False
         supports_surface = False
         if event_result is not None or surface is not None:
-            conn.execute(text("LOCK TABLE one_product_activity_observations IN ROW EXCLUSIVE MODE"))
+            conn.execute(
+                text("LOCK TABLE public.one_product_activity_observations IN ROW EXCLUSIVE MODE")
+            )
             supported_rows = conn.execute(
                 text("""SELECT attname FROM pg_attribute
               WHERE attrelid='public.one_product_activity_observations'::regclass

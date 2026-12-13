@@ -58,7 +58,14 @@ class ConnectedSystemsAgentA2A:
                 user_id=task.user_id,
                 consent_token=task.consent_token,
                 message=message,
-                state={"planned_action": task.planned_action} if task.planned_action else {},
+                state={
+                    **({"planned_action": task.planned_action} if task.planned_action else {}),
+                    **(
+                        {"temp:one_execution_surface": task.execution_surface}
+                        if task.execution_surface
+                        else {}
+                    ),
+                },
                 service_ports=(
                     {"connected_systems": self._service} if self._service is not None else {}
                 ),

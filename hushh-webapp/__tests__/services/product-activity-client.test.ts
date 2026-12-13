@@ -667,7 +667,23 @@ describe("private product observation lifecycle", () => {
     ).toHaveLength(beforePrivate);
   });
 
-  it("sends closed surface attribution only when the server advertises surfaceVersion 1", async () => {
+  it("omits surface when server does not advertise surfaceVersion 1", async () => {
+    const f = await fixture();
+    const originalUrl = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/");
+      f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      await f.observeSpecialistChatTurn("chat:agent_email", async () => ({ ok: true }));
+      await vi.waitFor(() => expect(posts()).toHaveLength(3));
+      for (const call of posts()) {
+        expect(JSON.parse(call[1].body)).not.toHaveProperty("surface");
+      }
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
+  it("attributes canonical '/', Capacitor '/index.html', '/agent', explicit 'voice', and direct_ui with runtime allowlist", async () => {
     mocks.fetch.mockImplementation(async (_url, options) => new Response(JSON.stringify(
       options.method === "POST"
         ? { recorded: true }
@@ -678,13 +694,108 @@ describe("private product observation lifecycle", () => {
     try {
       window.history.replaceState(null, "", "/one/calendar");
       f.observeProductEvent("one_calendar_action", "booking_create", "success");
-      window.history.replaceState(null, "", "/one/chat/private-conversation-id");
+      window.history.replaceState(null, "", "/");
       f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      window.history.replaceState(null, "", "/index.html");
+      f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      window.history.replaceState(null, "", "/agent/private-conversation-id");
+      f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      // Explicit "voice" overrides route pathname; invalid explicit surface falls back safely.
+      window.history.replaceState(null, "", "/one/location");
+      f.observeProductAction("calendar.event.create", "started", undefined, "voice");
+      f.observeProductAction(
+        "calendar.event.create",
+        "started",
+        undefined,
+        "PRIVATE_SURFACE" as unknown as "chat",
+      );
       await f.observeSpecialistChatTurn("chat:agent_email", async () => ({ ok: true }));
-      await vi.waitFor(() => expect(posts()).toHaveLength(4));
+      await vi.waitFor(() => expect(posts()).toHaveLength(8));
       const bodies = posts().map(call => JSON.parse(call[1].body));
-      expect(bodies.map(b => b.surface)).toEqual(["direct_ui", "chat", "chat", "chat"]);
-      expect(JSON.stringify(posts())).not.toContain("private-conversation-id");
+      expect(bodies.map(b => b.surface)).toEqual([
+        "direct_ui",
+        "chat",
+        "chat",
+        "chat",
+        "voice",
+        "direct_ui",
+        "chat",
+        "chat",
+      ]);
+      expect(JSON.stringify(posts())).not.toMatch(/private-conversation-id|PRIVATE_SURFACE/);
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
+  it("pins original surface across mid-flight route transitions for observeDispatch and captureProductAttempt", async () => {
+    mocks.fetch.mockImplementation(async (_url, options) => new Response(JSON.stringify(
+      options.method === "POST"
+        ? { recorded: true }
+        : { enabled: true, generation: "12345678-1234-1234-1234-123456789012", resultVersion: 1, surfaceVersion: 1 },
+    )));
+    const f = await fixture();
+    const originalUrl = window.location.href;
+    try {
+      // 1. observeDispatch + settleProductDispatch started on '/' (chat), settled on '/one/location'
+      window.history.replaceState(null, "", "/");
+      const startedResult = { status: "started" as const };
+      await f.observeDispatch("route.one_location", Promise.resolve(startedResult));
+      await vi.waitFor(() => expect(posts()).toHaveLength(1));
+      window.history.replaceState(null, "", "/one/location");
+      f.settleProductDispatch(startedResult, { status: "succeeded" as const });
+      await vi.waitFor(() => expect(posts()).toHaveLength(2));
+      expect(posts().map(c => [JSON.parse(c[1].body).phase, JSON.parse(c[1].body).surface])).toEqual([
+        ["started", "chat"],
+        ["returned", "chat"],
+      ]);
+
+      // 2. captureProductAttempt started with explicit 'voice', settled after route change
+      const attempt = f.captureProductAttempt("calendar.event.create", "owner-a", undefined, "voice");
+      attempt.started();
+      window.history.replaceState(null, "", "/one/calendar");
+      attempt.settled("returned");
+      await vi.waitFor(() => expect(posts()).toHaveLength(4));
+      expect(posts().slice(2).map(c => [JSON.parse(c[1].body).phase, JSON.parse(c[1].body).surface])).toEqual([
+        ["started", "voice"],
+        ["returned", "voice"],
+      ]);
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
+  it("snapshots surface synchronously in trackEvent before dynamic import and route transition", async () => {
+    mocks.fetch.mockImplementation(async (_url, options) => new Response(JSON.stringify(
+      options.method === "POST"
+        ? { recorded: true }
+        : { enabled: true, generation: "12345678-1234-1234-1234-123456789012", resultVersion: 1, surfaceVersion: 1 },
+    )));
+    vi.doMock("@/lib/observability/adapters/native-firebase", () => ({
+      nativeFirebaseAdapter: { name: "native", isAvailable: () => false, track: vi.fn() },
+    }));
+    vi.doMock("@/lib/observability/adapters/web-gtm", () => ({
+      webGtmAdapter: { name: "gtm", isAvailable: () => false, track: vi.fn() },
+    }));
+    vi.doMock("@/lib/observability/env", () => ({
+      isObservabilityDebugEnabled: () => false,
+      isObservabilityEnabled: () => true,
+      resolveObservabilityEnvironment: () => "development",
+      resolveObservabilitySampleRate: () => 0,
+    }));
+    await fixture();
+    const { trackEvent } = await import("@/lib/observability/client");
+    const originalUrl = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/");
+      trackEvent("one_memory_action", { action: "detail_edited", result: "success" });
+      // Immediate navigation before the dynamic import in trackEvent resolves:
+      window.history.replaceState(null, "", "/one/location");
+      await vi.waitFor(() => expect(posts()).toHaveLength(1));
+      expect(JSON.parse(posts()[0][1].body)).toMatchObject({
+        actionId: "observation:one_memory_action:detail_edited",
+        surface: "chat",
+      });
     } finally {
       window.history.replaceState(null, "", originalUrl);
     }

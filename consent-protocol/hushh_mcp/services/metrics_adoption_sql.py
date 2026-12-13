@@ -199,11 +199,11 @@ FEATURE_OBSERVATIONS_WITH_SURFACES_SQL = (
         """), surface_counts AS (
  SELECT action_id,agent_id,source,
    CASE WHEN surface IN ('chat','voice','direct_ui') THEN surface
-        ELSE 'unclassified' END AS surface,
+        ELSE 'unclassified' END AS surface_bucket,
    COUNT(DISTINCT user_id)::int AS accounts,COUNT(*)::int AS observations
- FROM valid GROUP BY action_id,agent_id,source,surface
+ FROM valid GROUP BY action_id,agent_id,source,surface_bucket
 ), surface_objects AS (
- SELECT action_id,agent_id,source,jsonb_object_agg(surface,
+ SELECT action_id,agent_id,source,jsonb_object_agg(surface_bucket,
    jsonb_build_object('accounts',accounts,'observations',observations)) AS surfaces
  FROM surface_counts GROUP BY action_id,agent_id,source
 ), operations AS (""",

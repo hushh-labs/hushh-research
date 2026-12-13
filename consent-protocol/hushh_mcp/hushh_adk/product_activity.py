@@ -33,22 +33,36 @@ def _owner(context) -> str | None:
     return None
 
 
-def _surface(context) -> str | None:
+def _surface(context, default_surface: str | None = None) -> str | None:
     state = getattr(context, "state", None)
-    if state is None or not hasattr(state, "get"):
-        return None
-    normalized = sink.normalize_execution_surface(state.get("temp:one_execution_surface"))
-    if normalized is not None:
-        return normalized
-    if state.get("temp:hussh:workspace_chat_admission") is True:
+    if state is not None and hasattr(state, "get"):
+        normalized = sink.normalize_execution_surface(state.get("temp:one_execution_surface"))
+        if normalized is not None:
+            return normalized
+    if default_surface is not None:
+        return default_surface
+    bound = sink.current_execution_surface()
+    if bound is not None:
+        return bound
+    if (
+        state is not None
+        and hasattr(state, "get")
+        and state.get("temp:hussh:workspace_chat_admission") is True
+    ):
         return "chat"
     return None
 
 
 class ProductActivityPlugin(BasePlugin):
-    def __init__(self, owner_agent_id: str | None = None):
+    def __init__(
+        self,
+        owner_agent_id: str | None = None,
+        *,
+        default_surface: str | None = None,
+    ):
         super().__init__(name="product_activity_observations")
         self.owner_agent_id = owner_agent_id
+        self.default_surface = sink.normalize_execution_surface(default_surface)
         self._runs: dict[tuple[str, str], tuple[float, str | None]] = {}
         self._pending_tasks: set[asyncio.Task[None]] = set()
 
@@ -163,7 +177,7 @@ class ProductActivityPlugin(BasePlugin):
                 descriptor_id=descriptor["id"],
                 phase=phase,
                 operation=operation,
-                surface=_surface(context),
+                surface=_surface(context, self.default_surface),
             )
         except Exception:  # noqa: BLE001 - best-effort metadata never changes product execution
             return
@@ -227,5 +241,9 @@ class ProductActivityPlugin(BasePlugin):
         return None
 
 
-def product_activity_plugins(owner_agent_id: str | None = None) -> list[BasePlugin]:
-    return [ProductActivityPlugin(owner_agent_id)]
+def product_activity_plugins(
+    owner_agent_id: str | None = None,
+    *,
+    default_surface: str | None = None,
+) -> list[BasePlugin]:
+    return [ProductActivityPlugin(owner_agent_id, default_surface=default_surface)]
