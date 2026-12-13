@@ -914,6 +914,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking your consent marketplace earnings summary.",
     activity: "Checking earnings summary",
   },
+  get_weekly_money_flywheel: {
+    label: "Weekly money brief",
+    message: "Preparing your cross-agent weekly money brief.",
+    activity: "Preparing weekly money brief",
+  },
   ask_memory_agent: {
     label: "Your memory",
     message: "Checking what One remembers.",
