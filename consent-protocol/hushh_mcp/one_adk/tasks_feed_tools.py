@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import secrets
 import time
+from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
@@ -21,7 +22,9 @@ from google.adk.tools.tool_context import ToolContext
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.services.pod_log_replay import PodLogCursor
 
+POD_TASKS_EVENT_KIND = "pod_tasks_v1"
 TaskPriority = Literal["low", "normal", "high"]
 TaskStatusFilter = Literal["all", "open", "completed", "scheduled"]
 
@@ -127,6 +130,207 @@ class InMemoryPodTasksStore:
     async def remove_task(self, owner_id: str, task_id: str) -> bool:
         owner_map = self._tasks.get(owner_id, {})
         return owner_map.pop(task_id, None) is not None
+
+
+class PodCommitLogTasksStore:
+    """PodTasksPort persisted to the pod's encrypted hash-chained commit log."""
+
+    def __init__(
+        self,
+        log: Any,
+        require_access: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        self._log = log
+        self._require_access = require_access
+        self._lock = asyncio.Lock()
+        self._cursor: PodLogCursor | None = None
+        self._tasks: dict[str, dict[str, dict[str, Any]]] = {}
+
+    async def _admit(self) -> None:
+        if self._require_access is not None:
+            await self._require_access()
+        await self._log.require_open()
+
+    def _apply_record_locked(self, record: dict[str, Any]) -> None:
+        if record.get("kind") != POD_TASKS_EVENT_KIND:
+            return
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            return
+        op = payload.get("op")
+        owner_id = str(payload.get("owner_id") or "").strip()
+        task_id = str(payload.get("task_id") or "").strip()
+        if not owner_id or not task_id:
+            return
+        if op == "create":
+            task = payload.get("task")
+            if isinstance(task, dict):
+                self._tasks.setdefault(owner_id, {})[task_id] = dict(task)
+        elif op == "complete":
+            existing = self._tasks.get(owner_id, {}).get(task_id)
+            if existing is not None:
+                existing["completed"] = bool(payload.get("completed", True))
+                updated_ms = payload.get("updated_at_ms")
+                if isinstance(updated_ms, int):
+                    existing["updated_at_ms"] = updated_ms
+        elif op == "remove":
+            self._tasks.get(owner_id, {}).pop(task_id, None)
+
+    async def _sync_locked(self) -> None:
+        records, next_cursor = await self._log.replay_since(self._cursor)
+        for record in records:
+            if isinstance(record, dict):
+                self._apply_record_locked(record)
+        self._cursor = next_cursor
+        await self._admit()
+
+    async def list_tasks(
+        self, owner_id: str, *, status: TaskStatusFilter = "all", limit: int = 20
+    ) -> list[dict[str, Any]]:
+        async with self._lock:
+            await self._admit()
+            await self._sync_locked()
+            rows = list(self._tasks.get(owner_id, {}).values())
+            if status == "open":
+                rows = [row for row in rows if not row.get("completed")]
+            elif status == "completed":
+                rows = [row for row in rows if row.get("completed")]
+            elif status == "scheduled":
+                rows = []
+            rows.sort(key=lambda item: int(item.get("updated_at_ms") or 0), reverse=True)
+            return [dict(row) for row in rows[:limit]]
+
+    async def get_task(self, owner_id: str, task_id: str) -> dict[str, Any] | None:
+        async with self._lock:
+            await self._admit()
+            await self._sync_locked()
+            item = self._tasks.get(owner_id, {}).get(task_id)
+            return dict(item) if item is not None else None
+
+    async def create_task(
+        self,
+        owner_id: str,
+        *,
+        title: str,
+        due_at: str = "",
+        notes: str = "",
+        priority: TaskPriority = "normal",
+    ) -> dict[str, Any]:
+        async with self._lock:
+            await self._admit()
+            await self._sync_locked()
+            now_ms = int(time.time() * 1000)
+            task_id = f"task_{secrets.token_hex(10)}"
+            record: dict[str, Any] = {
+                "task_id": task_id,
+                "title": title,
+                "due_at": due_at or None,
+                "notes": notes,
+                "priority": priority,
+                "completed": False,
+                "created_at_ms": now_ms,
+                "updated_at_ms": now_ms,
+            }
+            await self._log.append(
+                POD_TASKS_EVENT_KIND,
+                {
+                    "version": 1,
+                    "op": "create",
+                    "owner_id": owner_id,
+                    "task_id": task_id,
+                    "task": record,
+                },
+            )
+            await self._sync_locked()
+            stored = self._tasks.get(owner_id, {}).get(task_id) or record
+            return dict(stored)
+
+    async def complete_task(
+        self, owner_id: str, task_id: str, *, completed: bool = True
+    ) -> dict[str, Any] | None:
+        async with self._lock:
+            await self._admit()
+            await self._sync_locked()
+            if task_id not in self._tasks.get(owner_id, {}):
+                return None
+            now_ms = int(time.time() * 1000)
+            await self._log.append(
+                POD_TASKS_EVENT_KIND,
+                {
+                    "version": 1,
+                    "op": "complete",
+                    "owner_id": owner_id,
+                    "task_id": task_id,
+                    "completed": bool(completed),
+                    "updated_at_ms": now_ms,
+                },
+            )
+            await self._sync_locked()
+            updated = self._tasks.get(owner_id, {}).get(task_id)
+            return dict(updated) if updated is not None else None
+
+    async def remove_task(self, owner_id: str, task_id: str) -> bool:
+        async with self._lock:
+            await self._admit()
+            await self._sync_locked()
+            if task_id not in self._tasks.get(owner_id, {}):
+                return False
+            await self._log.append(
+                POD_TASKS_EVENT_KIND,
+                {
+                    "version": 1,
+                    "op": "remove",
+                    "owner_id": owner_id,
+                    "task_id": task_id,
+                    "removed_at_ms": int(time.time() * 1000),
+                },
+            )
+            await self._sync_locked()
+            return True
+
+
+class OwnerFeedPodFeedPort:
+    """PodFeedPort backed by the Hub's signed, sealed 'feed' owner feed."""
+
+    def __init__(self, client: Any = None) -> None:
+        self._client = client
+
+    def _resolve_client(self) -> Any:
+        if self._client is None:
+            from hushh_mcp.services.pod_owner_feed_client import owner_feed_client
+
+            resolved = owner_feed_client()
+        elif callable(self._client) and not hasattr(self._client, "read"):
+            resolved = self._client()
+        else:
+            resolved = self._client
+        if resolved is None:
+            raise RuntimeError("Owner feed client is unavailable.")
+        return resolved
+
+    async def list_feed(self, owner_id: str, *, limit: int = 20) -> dict[str, Any]:
+        clean_owner = str(owner_id or "").strip()
+        if not clean_owner:
+            raise PermissionError("Feed owner is required.")
+        client = self._resolve_client()
+        projection = await asyncio.to_thread(client.read, "feed", clean_owner)
+        if not isinstance(projection, dict):
+            raise RuntimeError("Owner feed projection is invalid.")
+        items = list(projection.get("items") or ())
+        bounded_limit = max(1, min(int(limit or 20), 50))
+        return {
+            "items": items[:bounded_limit],
+            "unread_count": int(projection.get("unread_count") or 0),
+        }
+
+    async def dismiss(self, owner_id: str, *, item_id: int) -> dict[str, Any]:
+        """Signed owner feed is read-only; hand off confirmed dismissal to the client."""
+        clean_owner = str(owner_id or "").strip()
+        if not clean_owner:
+            raise PermissionError("Feed owner is required.")
+        if int(item_id) <= 0:
+            return {"dismissed": False, "dismissal_token": ""}
+        return {"dismissed": True, "dismissal_token": "", "client_handoff": True}
 
 
 _DEFAULT_TASKS_STORE = InMemoryPodTasksStore()
@@ -449,7 +653,7 @@ async def apply_remove_task_proposal(
 
 
 def _safe_feed_row(raw: dict[str, Any]) -> dict[str, Any]:
-    return {
+    row: dict[str, Any] = {
         "id": raw.get("id"),
         "source_domain": raw.get("source_domain"),
         "event_type": raw.get("event_type"),
@@ -457,6 +661,9 @@ def _safe_feed_row(raw: dict[str, Any]) -> dict[str, Any]:
         "read_at": raw.get("read_at"),
         "created_at": raw.get("created_at"),
     }
+    if isinstance(raw.get("read"), bool):
+        row["read"] = raw["read"]
+    return row
 
 
 async def list_feed_activity(
@@ -473,6 +680,8 @@ async def list_feed_activity(
     clean_domain = _clean_text(domain, limit=64).lower()
 
     port = _feed_port.get()
+    if port is None and pod_mode():
+        port = OwnerFeedPodFeedPort()
     try:
         if port is not None:
             page = await port.list_feed(owner, limit=bounded_limit)
@@ -494,7 +703,7 @@ async def list_feed_activity(
             continue
         if clean_domain and str(item.get("source_domain") or "").lower() != clean_domain:
             continue
-        if unread_only and item.get("read_at") is not None:
+        if unread_only and (item.get("read_at") is not None or item.get("read") is True):
             continue
         filtered.append(_safe_feed_row(item))
 
@@ -523,6 +732,8 @@ async def dismiss_feed_item(
         }
     numeric_id = int(raw_id)
     port = _feed_port.get()
+    if port is None and pod_mode():
+        port = OwnerFeedPodFeedPort()
     try:
         if port is not None:
             result = await port.dismiss(owner, item_id=numeric_id)
@@ -607,6 +818,9 @@ class TasksAndFeedToolset(BaseToolset):
 
 __all__ = [
     "InMemoryPodTasksStore",
+    "OwnerFeedPodFeedPort",
+    "POD_TASKS_EVENT_KIND",
+    "PodCommitLogTasksStore",
     "PodFeedPort",
     "PodTasksPort",
     "TASKS_FEED_TOOLS",

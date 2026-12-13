@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import math
 import os
 import re
 from typing import Any
@@ -47,6 +49,7 @@ from hushh_mcp.one_adk.pod_schedule_proposal import (
     pod_schedule_control_from_result,
     pod_schedule_proposal_from_result,
 )
+from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.chat_key import current_chat_key_markers
 from hushh_mcp.services.email_mail_brief import MailBrief
 
@@ -65,6 +68,205 @@ _HIDDEN_NATIVE_TOOLS = frozenset(
         "react_to_message",
     }
 )
+_CLIENT_DIRECTIVE_KINDS = frozenset({"action", "confirm_action", "navigate"})
+_CLIENT_DIRECTIVE_PREFIXES: tuple[str, ...] = (
+    "preferences.",
+    "chat.",
+    "core_files.",
+    "tasks.",
+    "feed.",
+    "wallet.",
+    "route.",
+)
+_CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
+    {
+        "pkm.add",
+        "gmail.connect",
+        "calendar.connect",
+        "drive.connect",
+        "contacts.connect",
+        "consent.cancel_request",
+    }
+)
+_CLIENT_DIRECTIVE_ACTION_ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,127}$")
+_CLIENT_DIRECTIVE_SECRET_KEY_RE = re.compile(
+    r"(secret|token|passphrase|password|vault_?key|private_?key|api_?key|access_?key|credential|authorization|cookie)",
+    re.IGNORECASE,
+)
+_CLIENT_DIRECTIVE_SECRET_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+)
+_MAX_CLIENT_DIRECTIVE_BYTES = 32_768
+_MAX_CLIENT_DIRECTIVE_DEPTH = 6
+_MAX_CLIENT_DIRECTIVE_COLLECTION_ITEMS = 64
+_MAX_CLIENT_DIRECTIVE_STRING_LEN = 32_000
+_MAX_CLIENT_DIRECTIVES_PER_EVENT = 12
+
+
+def _is_allowed_client_directive_action(action_id: str) -> bool:
+    if not action_id or not _CLIENT_DIRECTIVE_ACTION_ID_RE.fullmatch(action_id):
+        return False
+    if action_id in _CLIENT_DIRECTIVE_EXACT_IDS:
+        return True
+    return any(
+        action_id.startswith(prefix) and len(action_id) > len(prefix)
+        for prefix in _CLIENT_DIRECTIVE_PREFIXES
+    )
+
+
+def _contains_directive_secret_value(text: str) -> bool:
+    if "one_secret_ref:" in text:
+        return True
+    return any(
+        pattern.search(text) is not None for pattern in _CLIENT_DIRECTIVE_SECRET_VALUE_PATTERNS
+    )
+
+
+def _sanitize_directive_value(value: Any, *, depth: int = 0) -> Any:
+    if depth > _MAX_CLIENT_DIRECTIVE_DEPTH:
+        raise ValueError("directive depth exceeded")
+    if value is None or isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("directive float non-finite")
+        return value
+    if isinstance(value, str):
+        if len(value) > _MAX_CLIENT_DIRECTIVE_STRING_LEN:
+            raise ValueError("directive string too large")
+        if _contains_directive_secret_value(value):
+            raise ValueError("directive secret value refused")
+        return value
+    if isinstance(value, (list, tuple)):
+        if len(value) > _MAX_CLIENT_DIRECTIVE_COLLECTION_ITEMS:
+            raise ValueError("directive list too large")
+        return [_sanitize_directive_value(item, depth=depth + 1) for item in value]
+    if isinstance(value, dict):
+        sanitized: dict[str, Any] = {}
+        for raw_key, raw_val in value.items():
+            if not isinstance(raw_key, str) or not raw_key or len(raw_key) > 128:
+                continue
+            if _CLIENT_DIRECTIVE_SECRET_KEY_RE.search(raw_key):
+                continue
+            if len(sanitized) >= _MAX_CLIENT_DIRECTIVE_COLLECTION_ITEMS:
+                raise ValueError("directive object too large")
+            sanitized[raw_key] = _sanitize_directive_value(raw_val, depth=depth + 1)
+        return sanitized
+    raise ValueError("directive unsupported value type")
+
+
+def _extract_directive_action_key(payload: dict[str, Any]) -> str | None:
+    raw_action_id = payload.get("actionId")
+    if raw_action_id is not None:
+        if not isinstance(raw_action_id, str):
+            return None
+        clean_action = raw_action_id.strip()
+        if clean_action:
+            return clean_action if _is_allowed_client_directive_action(clean_action) else None
+    raw_type = payload.get("type")
+    if isinstance(raw_type, str):
+        clean_type = raw_type.strip()
+        if clean_type and _is_allowed_client_directive_action(clean_type):
+            return clean_type
+    return None
+
+
+def _validate_client_directive(raw: Any) -> tuple[str, dict[str, Any]] | None:
+    if not isinstance(raw, dict):
+        return None
+    kind = raw.get("kind")
+    if not isinstance(kind, str) or kind not in _CLIENT_DIRECTIVE_KINDS:
+        return None
+    payload = raw.get("payload")
+    if not isinstance(payload, dict):
+        return None
+    if _extract_directive_action_key(payload) is None:
+        return None
+    try:
+        sanitized = _sanitize_directive_value(payload)
+    except ValueError:
+        return None
+    if not isinstance(sanitized, dict) or _extract_directive_action_key(sanitized) is None:
+        return None
+    return kind, sanitized
+
+
+def _client_directive_frames(event: Event) -> list[str]:
+    if event.partial is True:
+        return []
+    candidates: list[Any] = []
+    actions = getattr(event, "actions", None)
+    state_delta = getattr(actions, "state_delta", None)
+    if isinstance(state_delta, dict):
+        for key in sorted(state_delta):
+            if isinstance(key, str) and (
+                key == STATE_PENDING_DIRECTIVE or key.startswith(f"{STATE_PENDING_DIRECTIVE}:")
+            ):
+                candidates.append(state_delta[key])
+    content = getattr(event, "content", None)
+    if content is not None:
+        for part in content.parts or []:
+            if part.thought:
+                continue
+            response = part.function_response
+            if response is None:
+                continue
+            raw_resp = response.response
+            if isinstance(raw_resp, dict):
+                if "directive" in raw_resp:
+                    candidates.append(raw_resp["directive"])
+                unwrapped = _unwrap_tool_dict(raw_resp)
+                if unwrapped is not None and unwrapped is not raw_resp and "directive" in unwrapped:
+                    candidates.append(unwrapped["directive"])
+    if not candidates:
+        return []
+
+    raw_event_id = getattr(event, "id", None)
+    event_prefix = (
+        raw_event_id
+        if isinstance(raw_event_id, str)
+        and len(raw_event_id) <= 160
+        and _CORRELATION_ID.fullmatch(raw_event_id)
+        else ""
+    )
+    markers = current_chat_key_markers()
+    seen: set[str] = set()
+    out: list[str] = []
+    for raw_candidate in candidates:
+        validated = _validate_client_directive(raw_candidate)
+        if validated is None:
+            continue
+        kind, sanitized_payload = validated
+        canonical = json.dumps(
+            {"kind": kind, "payload": sanitized_payload},
+            sort_keys=True,
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        if canonical in seen:
+            continue
+        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+        directive_id = f"{event_prefix}:{digest[:16]}" if event_prefix else f"dir_{digest[:24]}"
+        encoded = json.dumps(
+            {"id": directive_id, "kind": kind, "payload": sanitized_payload},
+            allow_nan=False,
+            separators=(",", ":"),
+        )
+        if len(encoded.encode("utf-8")) > _MAX_CLIENT_DIRECTIVE_BYTES:
+            continue
+        if any(marker in encoded for marker in markers):
+            continue
+        seen.add(canonical)
+        out.append(f"event: client_directive\ndata: {encoded}\n\n")
+        if len(out) >= _MAX_CLIENT_DIRECTIVES_PER_EVENT:
+            break
+    return out
 
 
 def _browser_task_receipt(event: Event, response: Any) -> dict[str, Any] | None:
@@ -894,15 +1096,16 @@ def project_durable_post_tool_a2ui_surfaces(
 
 def encode_native_chat_output(event: Event, *, location_chat_review: bool = False) -> bytes:
     """Project an admitted One event without exposing provider or session state."""
-    if event.author != "one" or event.content is None:
+    if event.author != "one":
         return b""
 
     parts: list[dict[str, Any]] = []
     frames: list[str] = []
-    for part in event.content.parts or []:
+    content = getattr(event, "content", None)
+    for part in (content.parts or []) if content is not None else []:
         if part.thought:
             continue
-        if event.content.role == "model" and part.text:
+        if content is not None and content.role == "model" and part.text:
             parts.append({"text": part.text})
         response = part.function_response
         if event.partial or response is None:
@@ -1014,8 +1217,9 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
             )
             + "\n\n"
         )
+    frames.extend(_client_directive_frames(event))
     payload = "".join(frames)
-    if any(marker in payload for marker in current_chat_key_markers()):
+    if not payload or any(marker in payload for marker in current_chat_key_markers()):
         return b""
     return payload.encode()
 

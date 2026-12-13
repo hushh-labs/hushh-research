@@ -4,9 +4,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import secrets
-from typing import Any, Literal
+import time
+from collections.abc import Awaitable, Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Literal, Protocol
 
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import FunctionTool
@@ -23,6 +28,9 @@ from hushh_mcp.one_adk.owner_style import (
 )
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
+from hushh_mcp.services.pod_log_replay import PodLogCursor
+
+POD_CORE_FILES_EVENT_KIND = "pod_core_files_v1"
 
 CoreFileName = Literal[
     "soul",
@@ -70,6 +78,155 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
 _CORE_FILES_CACHE: dict[str, dict[str, tuple[int, str, str]]] = {}
 _CORE_FILES_OVERRIDES: dict[str, dict[str, str]] = {}
 _CORE_FILES_VERSIONS: dict[str, int] = {}
+
+
+class PodCoreFilesPort(Protocol):
+    """Owner-scoped storage boundary for confirmed Core File overrides inside a pod."""
+
+    async def get_override(self, owner_id: str, doc_id: str) -> str | None: ...
+
+    async def list_overrides(self, owner_id: str) -> dict[str, str]: ...
+
+    async def put_override(self, owner_id: str, doc_id: str, content: str) -> dict[str, Any]: ...
+
+    def cached_overrides(self, owner_id: str) -> dict[str, str]: ...
+
+
+_core_files_port: ContextVar[PodCoreFilesPort | None] = ContextVar(
+    "pod_core_files_port", default=None
+)
+
+
+@contextmanager
+def pod_core_files_scope(port: PodCoreFilesPort | None):
+    """Bind a request-scoped Core Files store port for a single pod turn."""
+    token = _core_files_port.set(port)
+    try:
+        yield
+    finally:
+        _core_files_port.reset(token)
+
+
+def active_core_files_port() -> PodCoreFilesPort | None:
+    return _core_files_port.get()
+
+
+class PodCommitLogCoreFilesStore:
+    """PodCoreFilesPort persisted to the pod's encrypted hash-chained commit log."""
+
+    def __init__(
+        self,
+        log: Any,
+        require_access: Callable[[], Awaitable[None]] | None = None,
+    ) -> None:
+        self._log = log
+        self._require_access = require_access
+        self._lock = asyncio.Lock()
+        self._cursor: PodLogCursor | None = None
+        self._overrides: dict[str, dict[str, str]] = {}
+
+    async def _admit(self) -> None:
+        if self._require_access is not None:
+            await self._require_access()
+        await self._log.require_open()
+
+    def _apply_record_locked(self, record: dict[str, Any]) -> None:
+        if record.get("kind") != POD_CORE_FILES_EVENT_KIND:
+            return
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            return
+        if payload.get("op") != "put":
+            return
+        owner_id = str(payload.get("owner_id") or "").strip()
+        doc_id = normalize_core_file_name(payload.get("file_name"))
+        raw_content = payload.get("content")
+        if (
+            not owner_id
+            or doc_id not in _EDITABLE_CORE_FILES
+            or not isinstance(raw_content, str)
+            or not raw_content.strip()
+            or "\x00" in raw_content
+            or len(raw_content) > _MAX_CORE_FILE_CHARS
+            or contains_secret_span(raw_content)
+        ):
+            return
+        self._overrides.setdefault(owner_id, {})[doc_id] = raw_content.strip()
+
+    async def _sync_locked(self) -> None:
+        records, next_cursor = await self._log.replay_since(self._cursor)
+        for record in records:
+            if isinstance(record, dict):
+                self._apply_record_locked(record)
+        self._cursor = next_cursor
+        await self._admit()
+
+    def cached_overrides(self, owner_id: str) -> dict[str, str]:
+        return dict(self._overrides.get(owner_id, {}))
+
+    async def get_override(self, owner_id: str, doc_id: str) -> str | None:
+        clean_owner = str(owner_id or "").strip()
+        canonical = normalize_core_file_name(doc_id)
+        if not clean_owner or canonical not in _EDITABLE_CORE_FILES:
+            return None
+        async with self._lock:
+            await self._admit()
+            await self._sync_locked()
+            return self._overrides.get(clean_owner, {}).get(canonical)
+
+    async def list_overrides(self, owner_id: str) -> dict[str, str]:
+        clean_owner = str(owner_id or "").strip()
+        if not clean_owner:
+            return {}
+        async with self._lock:
+            await self._admit()
+            await self._sync_locked()
+            return dict(self._overrides.get(clean_owner, {}))
+
+    async def put_override(self, owner_id: str, doc_id: str, content: str) -> dict[str, Any]:
+        clean_owner = str(owner_id or "").strip()
+        if not clean_owner or clean_owner.startswith("anonymous:"):
+            return {"status": "blocked", "code": "CORE_FILES_OWNER_REQUIRED"}
+        canonical = normalize_core_file_name(doc_id)
+        if canonical not in _EDITABLE_CORE_FILES:
+            return {"status": "blocked", "code": "CORE_FILE_NOT_EDITABLE"}
+        clean_content = str(content or "").strip()
+        if (
+            not clean_content
+            or "\x00" in clean_content
+            or len(clean_content) > _MAX_CORE_FILE_CHARS
+        ):
+            return {"status": "invalid_argument", "code": "CORE_FILE_CONTENT_INVALID"}
+        if contains_secret_span(clean_content):
+            return {"status": "blocked", "code": "CORE_FILE_SECRET_REFUSED"}
+
+        async with self._lock:
+            await self._admit()
+            await self._sync_locked()
+            updated_at_ms = int(time.time() * 1000)
+            await self._log.append(
+                POD_CORE_FILES_EVENT_KIND,
+                {
+                    "version": 1,
+                    "op": "put",
+                    "owner_id": clean_owner,
+                    "file_name": canonical,
+                    "content": clean_content,
+                    "updated_at_ms": updated_at_ms,
+                },
+            )
+            await self._sync_locked()
+        new_version = invalidate_core_files_cache(clean_owner, canonical)
+        return {
+            "status": "ok",
+            "file_name": canonical,
+            "applied": True,
+            "persisted": True,
+            "cache_invalidated": True,
+            "cache_version": new_version,
+            "updated_at_ms": updated_at_ms,
+        }
+
 
 _TONE_LABELS: dict[str, str] = {
     "direct": "Direct",
@@ -311,8 +468,15 @@ async def read_core_file(
         }
 
     version = get_core_files_cache_version(owner)
+    port = _core_files_port.get()
+    port_override: str | None = None
+    if port is not None and doc_id in _EDITABLE_CORE_FILES:
+        port_override = await port.get_override(owner, doc_id)
     override = _CORE_FILES_OVERRIDES.get(owner, {}).get(doc_id)
-    if override is not None:
+    if port_override is not None:
+        source = "pod_commit_log"
+        content = port_override
+    elif override is not None:
         source = "cached_override"
         content = override
     else:
@@ -466,12 +630,34 @@ def apply_core_file_edit_proposal(
     }
 
 
+async def apply_confirmed_core_file_edit(
+    owner_id: str,
+    name: EditableCoreFileName,
+    content_or_patch: str,
+    *,
+    confirmed: bool = False,
+) -> dict[str, Any]:
+    """Persist an owner-confirmed Core File edit via the bound pod store (or in-memory fallback)."""
+    if confirmed is not True:
+        return {"status": "blocked", "code": "CORE_FILE_CONFIRMATION_REQUIRED"}
+    port = _core_files_port.get()
+    if port is not None:
+        doc_id = normalize_core_file_name(name)
+        if doc_id not in _EDITABLE_CORE_FILES:
+            return {"status": "blocked", "code": "CORE_FILE_NOT_EDITABLE"}
+        return await port.put_override(owner_id, doc_id, content_or_patch)
+    return apply_core_file_edit_proposal(owner_id, name, content_or_patch, confirmed=True)
+
+
 def render_tier3_core_files_tail(owner_id: str) -> str:
     """Render confirmed owner Core File updates for the Tier 3 dynamic tail (data, never authority)."""
     clean_owner = str(owner_id or "").strip()
     if not clean_owner:
         return ""
-    overrides = _CORE_FILES_OVERRIDES.get(clean_owner)
+    overrides: dict[str, str] = dict(_CORE_FILES_OVERRIDES.get(clean_owner) or {})
+    port = _core_files_port.get()
+    if port is not None:
+        overrides.update(port.cached_overrides(clean_owner))
     if not overrides:
         return ""
     sections: list[str] = []
@@ -532,6 +718,11 @@ __all__ = [
     "CoreFileName",
     "CoreFilesToolset",
     "EditableCoreFileName",
+    "POD_CORE_FILES_EVENT_KIND",
+    "PodCommitLogCoreFilesStore",
+    "PodCoreFilesPort",
+    "active_core_files_port",
+    "apply_confirmed_core_file_edit",
     "apply_core_file_edit_proposal",
     "clear_owner_core_files_state",
     "contains_secret_span",
@@ -539,6 +730,7 @@ __all__ = [
     "get_core_files_cache_version",
     "invalidate_core_files_cache",
     "normalize_core_file_name",
+    "pod_core_files_scope",
     "propose_core_file_edit",
     "read_core_file",
     "render_tier3_core_files_tail",

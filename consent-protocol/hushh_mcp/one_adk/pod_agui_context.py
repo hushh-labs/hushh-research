@@ -282,11 +282,20 @@ class PodChatContext:
     @contextmanager
     def runtime_scope(self):
         from hushh_mcp.adk_bridge.dispatch import bind_specialist_runtime
+        from hushh_mcp.one_adk.core_files_tools import (
+            PodCommitLogCoreFilesStore,
+            pod_core_files_scope,
+        )
         from hushh_mcp.one_adk.mcp_call_approval import bind_mcp_approval_port
         from hushh_mcp.one_adk.mcp_pending_call import private_pending_call_scope
         from hushh_mcp.one_adk.pod_chat_tools import (
             PodChatSessionAccess,
             pod_chat_session_scope,
+        )
+        from hushh_mcp.one_adk.tasks_feed_tools import (
+            OwnerFeedPodFeedPort,
+            PodCommitLogTasksStore,
+            pod_tasks_feed_scope,
         )
         from hushh_mcp.services.pod_files.runtime import files_access
 
@@ -302,6 +311,13 @@ class PodChatContext:
                     sessions=self.sessions,
                     require_access=self.require_access,
                 )
+            ),
+            pod_tasks_feed_scope(
+                tasks_port=PodCommitLogTasksStore(self.log, self.require_access),
+                feed_port=OwnerFeedPodFeedPort(),
+            ),
+            pod_core_files_scope(
+                PodCommitLogCoreFilesStore(self.log, self.require_access),
             ),
             files_access(self._files_access, manage=self._files_manage),
             self._browser_scope(),

@@ -22,7 +22,8 @@ describe("Unified open-source OOXML & file preview classification", () => {
     expect(classifyMediaPreviewKind("budget.xlsx")).toBe("xlsx");
     expect(classifyMediaPreviewKind("deck.pptx")).toBe("pptx");
     expect(classifyMediaPreviewKind("archive.zip")).toBe("zip");
-    expect(classifyMediaPreviewKind("logo.svg")).toBe("image");
+    // Raw SVG scripts stay excluded from inline image preview for XSS safety.
+    expect(classifyMediaPreviewKind("logo.svg", "image/svg+xml")).toBeNull();
     expect(
       classifyMediaPreviewKind("notes.md", "text/markdown", {
         includeTextAndBinary: true,

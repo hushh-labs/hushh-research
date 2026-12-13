@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -790,3 +791,575 @@ def test_pod_root_roster_wires_all_new_toolsets_and_15_clean_skills(
         lowered = combined.lower()
         for token in banned_vendor_tokens:
             assert token not in lowered
+
+
+# ---------------------------------------------------------------------------
+# 8. Native Pod Chat client_directive Projection, Commit-Log Stores & Signed Feed
+# ---------------------------------------------------------------------------
+
+
+def _parse_client_directive_frames(raw: bytes) -> list[dict[str, Any]]:
+    frames: list[dict[str, Any]] = []
+    for block in raw.decode("utf-8").split("\n\n"):
+        if block.startswith("event: client_directive\ndata: "):
+            frames.append(json.loads(block.removeprefix("event: client_directive\ndata: ")))
+    return frames
+
+
+@pytest.mark.asyncio
+async def test_encode_native_chat_output_projects_and_guards_client_directives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from google.adk.events.event_actions import EventActions
+
+    from hushh_mcp.one_adk import native_chat_output
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission
+
+    allowed_directives: list[dict[str, Any]] = [
+        {
+            "kind": "action",
+            "payload": {
+                "actionId": "preferences.set_theme",
+                "slots": {"theme": "dark"},
+            },
+        },
+        {
+            "kind": "action",
+            "payload": {
+                "actionId": "chat.switch_conversation",
+                "conversationId": "conv_2",
+                "route": "/one?conversation=conv_2",
+            },
+        },
+        {
+            "kind": "confirm_action",
+            "payload": {
+                "actionId": "core_files.apply_edit",
+                "type": "core_file.edit_confirm",
+                "fileName": "soul.md",
+                "summary": "Refine voice",
+                "contentOrPatch": "# Soul\nConcise.",
+            },
+        },
+        {
+            "kind": "action",
+            "payload": {
+                "actionId": "tasks.create",
+                "task": {"task_id": "task_1", "title": "Ship release"},
+            },
+        },
+        {
+            "kind": "action",
+            "payload": {
+                "actionId": "feed.dismiss_item",
+                "itemId": 42,
+                "dismissalToken": "should-be-stripped-token",
+            },
+        },
+        {
+            "kind": "action",
+            "payload": {
+                "type": "wallet.open_card",
+                "cardId": "card_9",
+            },
+        },
+        {
+            "kind": "action",
+            "payload": {
+                "actionId": "pkm.add",
+                "slots": {"source_text": "Likes espresso"},
+            },
+        },
+        {
+            "kind": "action",
+            "payload": {"actionId": "gmail.connect"},
+        },
+        {
+            "kind": "navigate",
+            "payload": {"actionId": "route.one_kai"},
+        },
+        {
+            "kind": "confirm_action",
+            "payload": {"actionId": "consent.cancel_request", "requestId": "req_1"},
+        },
+    ]
+
+    # 1. State-delta-only event (content=None) emits client_directive frames cleanly.
+    state_only_event = Event(
+        id="evt_state_only",
+        author="one",
+        actions=EventActions(
+            state_delta={
+                STATE_PENDING_DIRECTIVE: allowed_directives[0],
+                f"{STATE_PENDING_DIRECTIVE}:chat": allowed_directives[1],
+                f"{STATE_PENDING_DIRECTIVE}:core": allowed_directives[2],
+                f"{STATE_PENDING_DIRECTIVE}:tasks": allowed_directives[3],
+                f"{STATE_PENDING_DIRECTIVE}:feed": allowed_directives[4],
+                f"{STATE_PENDING_DIRECTIVE}:wallet": allowed_directives[5],
+                f"{STATE_PENDING_DIRECTIVE}:pkm": allowed_directives[6],
+                f"{STATE_PENDING_DIRECTIVE}:gmail": allowed_directives[7],
+                f"{STATE_PENDING_DIRECTIVE}:route": allowed_directives[8],
+                f"{STATE_PENDING_DIRECTIVE}:consent": allowed_directives[9],
+            }
+        ),
+        content=None,
+    )
+    raw = native_chat_output.encode_native_chat_output(state_only_event)
+    emitted = _parse_client_directive_frames(raw)
+    assert len(emitted) == len(allowed_directives)
+    action_ids = {str(d["payload"].get("actionId") or d["payload"].get("type")) for d in emitted}
+    assert {
+        "preferences.set_theme",
+        "chat.switch_conversation",
+        "core_files.apply_edit",
+        "tasks.create",
+        "feed.dismiss_item",
+        "wallet.open_card",
+        "pkm.add",
+        "gmail.connect",
+        "route.one_kai",
+        "consent.cancel_request",
+    } == action_ids
+    feed_dir = next(d for d in emitted if d["payload"].get("actionId") == "feed.dismiss_item")
+    assert "dismissalToken" not in feed_dir["payload"]
+    assert feed_dir["payload"]["itemId"] == 42
+
+    # 2. Deduplicates identical directive emitted in both state_delta and function_response
+    #    and strips secret-named keys recursively.
+    secret_bearing_dir = {
+        "kind": "action",
+        "payload": {
+            "actionId": "preferences.set_accent_color",
+            "slots": {
+                "accent": "gold",
+                "password": "hidden-password",
+                "vault_key": "hidden-vault-key",
+            },
+            "accessToken": "hidden-token",
+            "passphrase": "hidden-passphrase",
+            "clientSecret": "hidden-secret",
+        },
+    }
+    dual_event = Event(
+        id="evt_dual",
+        author="one",
+        actions=EventActions(state_delta={f"{STATE_PENDING_DIRECTIVE}:accent": secret_bearing_dir}),
+        content=genai_types.Content(
+            role="user",
+            parts=[
+                genai_types.Part.from_function_response(
+                    name="set_accent_color",
+                    response={"status": "ok", "directive": secret_bearing_dir},
+                )
+            ],
+        ),
+    )
+    dual_frames = _parse_client_directive_frames(
+        native_chat_output.encode_native_chat_output(dual_event)
+    )
+    assert len(dual_frames) == 1
+    assert dual_frames[0]["payload"] == {
+        "actionId": "preferences.set_accent_color",
+        "slots": {"accent": "gold"},
+    }
+    assert "hidden-" not in json.dumps(dual_frames)
+
+    # 3. Rejects disallowed actionIds, bad kinds, non-one author, partial events,
+    #    oversized directives, secret-bearing values, and active chat-key markers.
+    bad_events = [
+        Event(
+            id="evt_bad_action",
+            author="one",
+            actions=EventActions(
+                state_delta={
+                    f"{STATE_PENDING_DIRECTIVE}:evil": {
+                        "kind": "action",
+                        "payload": {"actionId": "evil.delete_vault"},
+                    }
+                }
+            ),
+        ),
+        Event(
+            id="evt_bad_pkm",
+            author="one",
+            actions=EventActions(
+                state_delta={
+                    f"{STATE_PENDING_DIRECTIVE}:pkm": {
+                        "kind": "action",
+                        "payload": {"actionId": "pkm.delete_all"},
+                    }
+                }
+            ),
+        ),
+        Event(
+            id="evt_bad_kind",
+            author="one",
+            actions=EventActions(
+                state_delta={
+                    f"{STATE_PENDING_DIRECTIVE}:kind": {
+                        "kind": "script",
+                        "payload": {"actionId": "preferences.set_theme"},
+                    }
+                }
+            ),
+        ),
+        Event(
+            id="evt_wrong_author",
+            author="finance",
+            actions=EventActions(
+                state_delta={f"{STATE_PENDING_DIRECTIVE}:pref": allowed_directives[0]}
+            ),
+        ),
+        Event(
+            id="evt_partial",
+            author="one",
+            partial=True,
+            actions=EventActions(
+                state_delta={f"{STATE_PENDING_DIRECTIVE}:pref": allowed_directives[0]}
+            ),
+        ),
+        Event(
+            id="evt_oversized",
+            author="one",
+            actions=EventActions(
+                state_delta={
+                    f"{STATE_PENDING_DIRECTIVE}:big": {
+                        "kind": "action",
+                        "payload": {"actionId": "pkm.add", "slots": {"source_text": "x" * 40_000}},
+                    }
+                }
+            ),
+        ),
+        Event(
+            id="evt_secret_val",
+            author="one",
+            actions=EventActions(
+                state_delta={
+                    f"{STATE_PENDING_DIRECTIVE}:sec": {
+                        "kind": "action",
+                        "payload": {
+                            "actionId": "pkm.add",
+                            "slots": {"source_text": "sk-" + ("z" * 24)},
+                        },
+                    }
+                }
+            ),
+        ),
+    ]
+    for bad in bad_events:
+        assert native_chat_output.encode_native_chat_output(bad) == b""
+
+    monkeypatch.setattr(
+        native_chat_output, "current_chat_key_markers", lambda: ("CHAT_KEY_SENTINEL",)
+    )
+    leaked_event = Event(
+        id="evt_key_leak",
+        author="one",
+        actions=EventActions(
+            state_delta={
+                f"{STATE_PENDING_DIRECTIVE}:leak": {
+                    "kind": "action",
+                    "payload": {
+                        "actionId": "pkm.add",
+                        "slots": {"source_text": "prefix CHAT_KEY_SENTINEL suffix"},
+                    },
+                }
+            }
+        ),
+    )
+    assert native_chat_output.encode_native_chat_output(leaked_event) == b""
+    monkeypatch.setattr(native_chat_output, "current_chat_key_markers", lambda: ())
+
+    # 4. native_chat_frames treats a state-delta-only client_directive as visible = True.
+    async def directive_only_source():
+        yield Event(
+            id="evt_visible_dir",
+            author="one",
+            actions=EventActions(
+                state_delta={f"{STATE_PENDING_DIRECTIVE}:pref": allowed_directives[0]}
+            ),
+            content=None,
+        )
+
+    settled = AsyncMock()
+    stream_frames = [
+        frame
+        async for frame in native_chat_frames(
+            directive_only_source,
+            owner_id="owner_parity",
+            conversation_id="conv_dir",
+            require_access=AsyncMock(),
+            settle=settled,
+            admission=PodUpgradeAdmission(log_resolver=lambda: None),
+            incarnation="dir-test",
+        )
+    ]
+    assert any(frame.startswith(b"event: client_directive\n") for frame in stream_frames)
+    assert stream_frames[-1] == b"event: done\ndata: {}\n\n"
+    settled.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_pod_commit_log_tasks_and_core_files_persist_and_reload_across_instances(
+    tmp_path: Path,
+) -> None:
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    owner = "owner_commit_log_test"
+    pod_id = "ha1_parity_test_pod"
+    key = b"Z" * 32
+    store_root = str(tmp_path / "pod_log")
+    require_access = AsyncMock()
+
+    log_a = PodCommitLog(LocalObjectStore(store_root), key, owner_id=pod_id)
+    tasks_a = tasks_feed_tools.PodCommitLogTasksStore(log_a, require_access)
+    t1 = await tasks_a.create_task(
+        owner, title="Review Q1 plan", due_at="2026-12-20T18:00:00Z", priority="high"
+    )
+    t2 = await tasks_a.create_task(owner, title="Temporary draft", priority="low")
+    await tasks_a.complete_task(owner, t1["task_id"], completed=True)
+    assert await tasks_a.remove_task(owner, t2["task_id"]) is True
+
+    # Reload via a brand-new PodCommitLog + brand-new PodCommitLogTasksStore instance.
+    log_b = PodCommitLog(LocalObjectStore(store_root), key, owner_id=pod_id)
+    tasks_b = tasks_feed_tools.PodCommitLogTasksStore(log_b, require_access)
+    reloaded_all = await tasks_b.list_tasks(owner, status="all")
+    assert [row["task_id"] for row in reloaded_all] == [t1["task_id"]]
+    assert reloaded_all[0]["completed"] is True
+    assert await tasks_b.get_task(owner, t2["task_id"]) is None
+    assert await tasks_b.list_tasks("other_owner", status="all") == []
+
+    # Core Files store persists confirmed overrides to encrypted commit log & invalidates cache.
+    core_files_tools.clear_owner_core_files_state(owner)
+    try:
+        core_a = core_files_tools.PodCommitLogCoreFilesStore(log_a, require_access)
+        v_before = core_files_tools.get_core_files_cache_version(owner)
+        with core_files_tools.pod_core_files_scope(core_a):
+            denied = await core_files_tools.apply_confirmed_core_file_edit(
+                owner, "soul", "# Soul\nUnconfirmed", confirmed=False
+            )
+            assert denied["code"] == "CORE_FILE_CONFIRMATION_REQUIRED"
+
+            saved = await core_files_tools.apply_confirmed_core_file_edit(
+                owner,
+                "soul",
+                "# Soul\n\n## Persona\nPersisted pod persona.",
+                confirmed=True,
+            )
+            assert saved["status"] == "ok"
+            assert saved["persisted"] is True
+            assert saved["cache_invalidated"] is True
+            assert saved["cache_version"] == v_before + 1
+            assert "Persisted pod persona." in core_files_tools.render_tier3_core_files_tail(owner)
+
+        # Fresh log + fresh store instance reloads persisted Core File override cleanly.
+        core_files_tools.clear_owner_core_files_state(owner)
+        log_c = PodCommitLog(LocalObjectStore(store_root), key, owner_id=pod_id)
+        core_b = core_files_tools.PodCommitLogCoreFilesStore(log_c, require_access)
+        ctx = _typed_ctx(owner=owner)
+        with core_files_tools.pod_core_files_scope(core_b):
+            reloaded_soul = await core_files_tools.read_core_file("soul", ctx)
+            assert reloaded_soul["status"] == "ok"
+            assert reloaded_soul["source"] == "pod_commit_log"
+            assert "Persisted pod persona." in reloaded_soul["untrusted_content"]
+            assert "Persisted pod persona." in core_files_tools.render_tier3_core_files_tail(owner)
+    finally:
+        core_files_tools.clear_owner_core_files_state(owner)
+
+
+@pytest.mark.asyncio
+async def test_owner_feed_pod_feed_port_reads_signed_feed_without_postgres(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+    import base64
+
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+
+    from api.routes.one import pod_owner_feed as owner_feed_route
+    from hushh_mcp.consent import token_signing
+    from hushh_mcp.services import feed_service, pod_data_door
+    from hushh_mcp.services.pod_owner_feed_client import PodOwnerFeedClient
+    from hushh_mcp.services.pod_request_signing import VerifiedPod
+
+    owner = "owner_feed_pod_user"
+    pod_id = "ha1_owner_feed_pod"
+    signing_kid = "pods_" + "f" * 32
+    pod_key_id = "pod-feed0123456789ab"
+    seed = base64.b64encode(
+        Ed25519PrivateKey.generate().private_bytes(
+            serialization.Encoding.Raw,
+            serialization.PrivateFormat.Raw,
+            serialization.NoEncryption(),
+        )
+    ).decode()
+    pod_priv = X25519PrivateKey.generate()
+    pod_pub_b64 = base64.b64encode(
+        pod_priv.public_key().public_bytes(
+            serialization.Encoding.Raw, serialization.PublicFormat.Raw
+        )
+    ).decode()
+
+    monkeypatch.setenv("HUSSH_ID", pod_id)
+    monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_POD_KMS_KEY", "synthetic-owner-kms")
+    monkeypatch.setenv("OWNER_FEED_ED25519_PRIVATE_KEY", seed)
+    monkeypatch.delenv("OWNER_FEED_ED25519_PUBLIC_KEYS", raising=False)
+    token_signing.reset_caches()
+
+    hub_feed_raw = {
+        "items": [
+            {
+                "id": 501,
+                "source_domain": "consent",
+                "event_type": "grant_approved",
+                "actor_label": "Manish",
+                "read": False,
+                "read_at": None,
+                "created_at": "2026-12-12T10:00:00Z",
+                "metadata": {"message_preview": "PRIVATE_DM_PREVIEW"},
+            },
+            {
+                "id": 502,
+                "source_domain": "kai",
+                "event_type": "portfolio_updated",
+                "actor_label": "Finance",
+                "read": True,
+                "read_at": "2026-12-12T09:00:00Z",
+                "created_at": "2026-12-12T08:00:00Z",
+            },
+        ],
+        "unread_count": 1,
+    }
+
+    # Verify Hub data door read invokes FeedService.list_feed(owner_id, limit=25) and strips metadata.
+    class _StubHubFeedService:
+        def list_feed(self, user_id: str, *, limit: int = 20) -> dict[str, Any]:
+            assert user_id == owner
+            assert limit == 25
+            return hub_feed_raw
+
+    monkeypatch.setattr(feed_service, "FeedService", _StubHubFeedService)
+    door_projection = await pod_data_door.run_pod_data_door_read("feed", owner_id=owner)
+    assert door_projection["unread_count"] == 1
+    assert len(door_projection["items"]) == 2
+    assert "PRIVATE_DM_PREVIEW" not in str(door_projection)
+
+    # Now poison FeedService so any Postgres access inside pod_mode fails loudly.
+    class _PoisonFeedService:
+        def __init__(self) -> None:
+            raise AssertionError("FeedService Postgres must never be called inside pod_mode")
+
+    monkeypatch.setattr(feed_service, "FeedService", _PoisonFeedService)
+
+    row = {
+        "user_id": owner,
+        "hushh_id": pod_id,
+        "status": "provisioned",
+        "deployment_target": "user_gcp",
+        "pod_signing_key_id": signing_kid,
+        "pod_key_id": pod_key_id,
+        "pod_pubkey": pod_pub_b64,
+        "backend_metadata": {},
+    }
+
+    class _Reg:
+        async def get_by_hushh_id(self, hid: str):
+            return row if hid == pod_id else None
+
+        async def get(self, uid: str):
+            return row if uid == owner else None
+
+    async def _verify(_req: Any, _auth: Any, *, owner_bound: bool):
+        assert owner_bound is True
+        return VerifiedPod(pod_id, key_id=signing_kid)
+
+    async def _reader(kind: str, owner_id: str, **_kwargs: Any):
+        assert kind == "feed" and owner_id == owner
+        return hub_feed_raw
+
+    class _SignedFeedHub:
+        def get(self, path: str, *, params: Any = None):
+            del params
+            assert path.endswith("/feed")
+            served = asyncio.run(
+                owner_feed_route.serve_owner_feed(
+                    SimpleNamespace(),
+                    "feed",
+                    None,
+                    registry=_Reg(),
+                    verifier=_verify,
+                    reader=_reader,
+                )
+            )
+            return SimpleNamespace(status_code=200, json=lambda: served)
+
+    client = PodOwnerFeedClient(
+        hub=_SignedFeedHub(),
+        keypair=SimpleNamespace(private_key=pod_priv, key_id=pod_key_id),
+    )
+    feed_port = tasks_feed_tools.OwnerFeedPodFeedPort(client)
+    ctx = _typed_ctx(owner=owner)
+    try:
+        with tasks_feed_tools.pod_tasks_feed_scope(feed_port=feed_port):
+            res = await tasks_feed_tools.list_feed_activity(ctx, unread_only=True)
+            assert res["status"] == "ok"
+            assert res["unread_count"] == 1
+            assert [item["id"] for item in res["items"]] == [501]
+            assert "PRIVATE_DM_PREVIEW" not in str(res)
+
+            dismissed = await tasks_feed_tools.dismiss_feed_item("501", ctx)
+            assert dismissed["status"] == "ok"
+            assert dismissed["dismissed"] is True
+            assert (
+                ctx.state[f"{STATE_PENDING_DIRECTIVE}:feed_dismiss"]["payload"]["actionId"]
+                == "feed.dismiss_item"
+            )
+    finally:
+        token_signing.reset_caches()
+
+
+def test_pod_chat_context_runtime_scope_binds_tasks_feed_and_core_files_ports(
+    tmp_path: Path,
+) -> None:
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(
+        LocalObjectStore(str(tmp_path / "ctx_log")),
+        b"R" * 32,
+        owner_id="ha1_ctx_pod",
+    )
+    ctx = PodChatContext.__new__(PodChatContext)
+    ctx.owner = "owner_ctx"
+    ctx.hushh_id = "ha1_ctx_pod"
+    ctx.log = log
+    ctx.sessions = SimpleNamespace()
+    ctx.runtime = SimpleNamespace(owner_user_id="owner_ctx")
+    ctx.mcp_approval = SimpleNamespace()
+    ctx.mcp_pending = SimpleNamespace()
+    ctx.browser_runtime = None
+    ctx.claims = {"scopes": []}
+    ctx.authority = SimpleNamespace(environment="development")
+
+    assert tasks_feed_tools._tasks_port.get() is None
+    assert tasks_feed_tools._feed_port.get() is None
+    assert core_files_tools.active_core_files_port() is None
+
+    with ctx.runtime_scope():
+        assert isinstance(
+            tasks_feed_tools._tasks_port.get(), tasks_feed_tools.PodCommitLogTasksStore
+        )
+        assert isinstance(tasks_feed_tools._feed_port.get(), tasks_feed_tools.OwnerFeedPodFeedPort)
+        assert isinstance(
+            core_files_tools.active_core_files_port(),
+            core_files_tools.PodCommitLogCoreFilesStore,
+        )
+
+    assert tasks_feed_tools._tasks_port.get() is None
+    assert tasks_feed_tools._feed_port.get() is None
+    assert core_files_tools.active_core_files_port() is None

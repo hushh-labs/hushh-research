@@ -7749,6 +7749,205 @@ export function AgentChatWorkspace({
         };
       }
 
+      if (
+        toolEvent.actionId === "chat.clear_main" ||
+        toolEvent.actionId === "chat.delete_conversation" ||
+        toolEvent.actionId === "chat.clear_conversation"
+      ) {
+        const isMain = toolEvent.actionId === "chat.clear_main";
+        const targetId = String(
+          toolEvent.slots?.conversationId ??
+            toolEvent.slots?.conversation_id ??
+            (isMain
+              ? (pinnedOneConversationIdRef.current ??
+                  pendingMainChatIdRef.current ??
+                  conversationIdRef.current ??
+                  "")
+              : (conversationIdRef.current ?? "")),
+        ).trim();
+        if (!targetId) {
+          return {
+            status: "noop",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "There is no active chat to clear right now.",
+          };
+        }
+        await handleDeleteConversation(targetId);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: isMain ? "Cleared Main Chat." : "Removed conversation.",
+        };
+      }
+
+      if (toolEvent.actionId === "core_files.apply_edit") {
+        const fileName = String(
+          toolEvent.slots?.fileName ?? toolEvent.slots?.file_name ?? "",
+        ).trim();
+        const contentOrPatch = String(
+          toolEvent.slots?.contentOrPatch ?? toolEvent.slots?.content_or_patch ?? "",
+        );
+        if (
+          (fileName !== "soul.md" && fileName !== "identity.md" && fileName !== "style.md") ||
+          !contentOrPatch.trim()
+        ) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Specify soul.md, identity.md, or style.md with valid text.",
+          };
+        }
+        if (!vaultKey || !token) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Unlock your vault to update Core Files.",
+            reason: "vault_locked",
+          };
+        }
+        const { loadCoreAgentMarkdownFile, saveCoreAgentMarkdownFile } = await import(
+          "@/lib/pkm/agent-core-markdown-files"
+        );
+        const existing = await loadCoreAgentMarkdownFile({
+          userId,
+          vaultKey,
+          vaultOwnerToken: token,
+          docId: fileName,
+          forceRefresh: true,
+        });
+        const previousMarkdown = existing.storedMarkdown;
+        const previousPersisted = existing.persisted;
+        const saved = await saveCoreAgentMarkdownFile({
+          userId,
+          vaultKey,
+          vaultOwnerToken: token,
+          docId: fileName,
+          markdown: contentOrPatch,
+          expectedStoredMarkdown: previousMarkdown,
+          expectedPersisted: previousPersisted,
+          beforeEffect: async () => undefined,
+        });
+        if (!saved.success) {
+          toast.error(saved.message ?? `Could not save ${fileName}.`);
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: saved.message ?? `Could not save ${fileName}.`,
+          };
+        }
+        toast.success(`Updated ${fileName}.`, {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void saveCoreAgentMarkdownFile({
+                userId,
+                vaultKey,
+                vaultOwnerToken: token,
+                docId: fileName,
+                markdown: previousMarkdown,
+                expectedStoredMarkdown: saved.document?.storedMarkdown ?? contentOrPatch,
+                expectedPersisted: true,
+                beforeEffect: async () => undefined,
+              }).then(() => {
+                toast.success(`Restored previous ${fileName}.`);
+              });
+            },
+          },
+        });
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: `Updated ${fileName} and refreshed your agent profile.`,
+        };
+      }
+
+      if (toolEvent.actionId === "feed.dismiss_item") {
+        const itemId = String(toolEvent.slots?.itemId ?? toolEvent.slots?.item_id ?? "").trim();
+        const idToken = await ApiService.getFirebaseIdToken();
+        if (!itemId || !idToken) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Could not dismiss that Feed item right now.",
+          };
+        }
+        const { FeedService } = await import("@/lib/services/feed-service");
+        const dismissal = await FeedService.dismiss({ idToken, userId, itemId });
+        if (!dismissal) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Could not dismiss that Feed item right now.",
+          };
+        }
+        toast.success("Feed item dismissed.", {
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void FeedService.restore({
+                idToken,
+                userId,
+                itemId,
+                dismissalToken: dismissal.token,
+              }).then(() => {
+                toast.success("Feed item restored.");
+              });
+            },
+          },
+        });
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: "Dismissed that Feed item.",
+        };
+      }
+
+      if (
+        toolEvent.actionId === "tasks.create" ||
+        toolEvent.actionId === "tasks.complete" ||
+        toolEvent.actionId === "tasks.remove"
+      ) {
+        const title = String(toolEvent.slots?.title ?? "").trim();
+        const summary =
+          toolEvent.actionId === "tasks.create"
+            ? title
+              ? `Task saved: ${title}.`
+              : "Task saved."
+            : toolEvent.actionId === "tasks.complete"
+              ? title
+                ? `Marked complete: ${title}.`
+                : "Task updated."
+              : title
+                ? `Removed task: ${title}.`
+                : "Task removed.";
+        toast.success(summary);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: summary,
+        };
+      }
+
       // Wallet actions execute entirely on this device: the browser decrypts
       // under the vault key and renders secure widgets. Only metadata (and
       // never PAN/CVV/PIN) flows back to the model through resultSummary.

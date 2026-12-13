@@ -12,8 +12,26 @@ const NATIVE_ERROR_CODES = [
   "POD_CHAT_BUSY", "POD_CHAT_UPDATING", "AGENT_ERROR", "PUPPY_NOT_CONFIGURED",
   "PUPPY_SESSION_UNAVAILABLE", "PUPPY_KEY_REFUSED", "PUPPY_UNAVAILABLE",
 ] as const;
-const NATIVE_EVENTS = new Set(["message", "start", "activity", "portfolio_context", "plaid_context", "review", "done", "error", "browser_task"]);
+const NATIVE_EVENTS = new Set([
+  "message",
+  "start",
+  "activity",
+  "portfolio_context",
+  "plaid_context",
+  "review",
+  "done",
+  "error",
+  "browser_task",
+  "client_directive",
+]);
 type NativeErrorCode = typeof NATIVE_ERROR_CODES[number];
+
+export type NativeClientDirective = {
+  id: string;
+  kind: "action" | "confirm_action" | "navigate";
+  payload: Record<string, unknown>;
+};
+type ClientDirectiveObserver = (directive: NativeClientDirective, sessionId?: string) => void;
 
 export type NativeBrowserTaskReceipt = {
   invocationId: string;
@@ -113,10 +131,31 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   return { ...next, settledText: output.settledText + text, partialText: "", serverMessageId: eventId };
 }
 
+function clientDirectiveEvent(value: unknown): NativeClientDirective | null {
+  const record = object(value);
+  const payload = object(record?.payload);
+  if (!record || !payload) return null;
+  const id = typeof record.id === "string" ? record.id.trim() : "";
+  const kind = record.kind;
+  if (
+    !id ||
+    id.length > 200 ||
+    !/^[A-Za-z0-9_.:-]+$/.test(id) ||
+    (kind !== "action" && kind !== "confirm_action" && kind !== "navigate")
+  ) {
+    return null;
+  }
+  const actionId = typeof payload.actionId === "string" ? payload.actionId.trim() : "";
+  const type = typeof payload.type === "string" ? payload.type.trim() : "";
+  if (!actionId && !type) return null;
+  return { id, kind, payload };
+}
+
 export function consumeNativeAdkFrames(
   output: NativeAdkTurnOutput, chunk: string, remainder = "",
   onBrowserTask?: BrowserTaskObserver,
   locationChatReview = false,
+  onClientDirective?: ClientDirectiveObserver,
 ): { output: NativeAdkTurnOutput; remainder: string } {
   const parsed = parseSSEBlocks(chunk, remainder, "message");
   let next = output;
@@ -139,6 +178,11 @@ export function consumeNativeAdkFrames(
     if (event === "browser_task") {
       const receipt = browserTaskReceipt(payload);
       if (receipt) onBrowserTask?.(receipt, next.sessionId);
+      continue;
+    }
+    if (event === "client_directive") {
+      const directive = clientDirectiveEvent(payload);
+      if (directive) onClientDirective?.(directive, next.sessionId);
       continue;
     }
     if (event === "start" && !next.sessionId && typeof payload.sessionId === "string" &&
@@ -180,6 +224,7 @@ export async function readNativeAdkTurn(
   onOutput: (turn: NativeAdkTurnOutput) => void,
   onBrowserTask?: BrowserTaskObserver,
   locationChatReview = false,
+  onClientDirective?: ClientDirectiveObserver,
 ): Promise<NativeAdkTurnOutput> {
   const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (!response.ok || type !== "text/event-stream" || !response.body) {
@@ -194,7 +239,14 @@ export async function readNativeAdkTurn(
     while (output.status === "streaming") {
       const { value, done } = await reader.read();
       if (done) break;
-      const next = consumeNativeAdkFrames(output, decoder.decode(value, { stream: true }), remainder, onBrowserTask, locationChatReview);
+      const next = consumeNativeAdkFrames(
+        output,
+        decoder.decode(value, { stream: true }),
+        remainder,
+        onBrowserTask,
+        locationChatReview,
+        onClientDirective,
+      );
       remainder = next.remainder;
       if (next.output !== output) {
         output = next.output;
