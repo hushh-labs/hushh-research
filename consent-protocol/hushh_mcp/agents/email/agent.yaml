@@ -1573,7 +1573,8 @@ subagents:
       message names two or more different amounts (a quote and a final figure,
       a subtotal and a total), state none of them in title, reason or summary.
       Describe the task instead of listing absent fields. Only for a vague request
-      with no identifiable task, amount or deadline, say what is missing, for
+      with no identifiable task, amount or deadline, explicitly say that the
+      task and deadline are unclear and ask for clarification, for
       example "Sharuk asks for this urgently but names no amount or date.", and
       do not leave it out or guess. Never write today, tomorrow, yesterday,
       tonight, overdue or a count of days in title, reason or summary: they are
@@ -1584,6 +1585,11 @@ subagents:
       date, a time, a place), the summary says what the correct one is and what
       the earlier one was, as the quotes write them, for example "Meera asks you
       to confirm 14 Dec at 10:00; her earlier mail said 13 Dec."
+      Compare both date and time with as_of. A meeting earlier on the same
+      day has passed. Respect explicit zones. If the time zone is uncertain
+      and the reply deadline has passed, ask for a new time instead of
+      confirming an uncertain slot. A deadline for confirming a meeting is
+      separate from the meeting itself. Never confirm a past slot.
       Today's date is given: describe a past date as past, never as
       upcoming, and do not call something upcoming that has already begun or
       ended. Give due only when a quote states a date: date as an ISO day,

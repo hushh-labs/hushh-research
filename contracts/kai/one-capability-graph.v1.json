@@ -58219,7 +58219,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "91c9b1f177b74984c600f4d2897bf1efd4f39a948ed2298135ad9f129c2db54e",
+      "projection_digest": "b4cb853d02f3631078a530a450eb96970bcafc16a64c8696fb8705775bac01d6",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -58238,7 +58238,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "cdc30452fcc6bc30",
+      "source_revision": "dc28a01edbf9e05a",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -59756,7 +59756,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "cdc30452fcc6bc30",
+    "source_revision": "dc28a01edbf9e05a",
     "web": {
       "actions": [
         {
@@ -59799,7 +59799,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "411b8d5ee87f1e6707baac2068368e6cacd3022ad3816d319bed634fc6c12b13",
+      "projection_digest": "780eea9136f7b54797eaa1907f5bc22b29e5a2297c3cdc3903a0dcc6aa54dd06",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59818,7 +59818,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "cdc30452fcc6bc30",
+      "source_revision": "dc28a01edbf9e05a",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -61375,7 +61375,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "cdc30452fcc6bc30",
+  "revision": "dc28a01edbf9e05a",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -65861,13 +65861,13 @@
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "cfa768b6f4f1c4788234a3764d72686975e835b393c7664dee05822ff4228b93",
+    "product_agent_registry": "283949d5a1fddf759ce33a33e958e5a5401b5a8c3b4e24d3d521dacadfb9aaba",
     "route_orchestration_index": "2bcabb259f421930806d179305c9be98b37bcbce05a3b30126e9d173e79f193b",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "cdc30452fcc6bc30",
+  "source_revision": "dc28a01edbf9e05a",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "cdc30452fcc6bc30",
+    "current_graph_revision": "dc28a01edbf9e05a",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
