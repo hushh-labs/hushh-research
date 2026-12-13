@@ -475,7 +475,18 @@ def finish_card(card: dict[str, Any], *, today: date | None = None) -> dict[str,
             # Preserve its checked sentence alongside dated deliverables.
             meetings = [item for item in opened if item.get("reschedule_missed")]
             others = [item for item in opened if not item.get("reschedule_missed")]
-            title = join_titles([str(item["title"]) for item in meetings + others])
+            titles = [str(item["title"]) for item in meetings + others]
+            title = join_titles(titles)
+            # The same participant can occur in both task labels. Keep the
+            # full rows, but try sharing the name before hiding a task.
+            if len(meetings) == 1 and title.endswith(" more"):
+                first, *rest = titles
+                _, separator, participant = first.rpartition(" with ")
+                if separator and participant.isalpha() and participant[:1].isupper():
+                    compact = [item.removesuffix(f" to {participant}") for item in rest]
+                    candidate = join_titles([first, *compact])
+                    if not candidate.endswith(" more"):
+                        title = candidate
             summary = multi_summary(
                 person=card.get("_requester") or ("The sender" if "@" in person else person),
                 kind=kind,
