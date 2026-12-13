@@ -1054,10 +1054,23 @@ def test_finance_stage_telemetry_logs_all_11_fields_and_attaches_span_attributes
     assert fields["thinking_level"] == "MINIMAL"
     # 2k uncached * $0.30/1M + 18k cached * $0.03/1M + 120 out+think * $2.50/1M = $0.00144
     assert fields["cost_usd_est"] == "0.001440"
+    assert "[REDACTED]" not in _timing_lines(caplog)[-1]
     assert captured_attrs["hushh.finance.preroute_route"] == "finance.market_quote"
     assert captured_attrs["hushh.finance.prefetch_hit"] is True
     assert captured_attrs["hushh.finance.thinking_level"] == "MINIMAL"
     assert captured_attrs["hushh.finance.cost_usd_est"] == 0.00144
+
+    # Verify cost_usd_est and preroute_score survive the production SensitiveLogFilter.
+    from mcp_modules.log_redaction import SensitiveLogFilter
+
+    timing_record = [r for r in caplog.records if "one_agent_chat_turn_complete" in r.getMessage()][
+        -1
+    ]
+    SensitiveLogFilter().filter(timing_record)
+    redacted_fields = _fields(timing_record.getMessage())
+    assert redacted_fields["cost_usd_est"] == "0.001440"
+    assert redacted_fields["preroute_score"] == "0.912"
+    assert "[REDACTED]" not in timing_record.getMessage()
 
 
 def test_finance_telemetry_discards_untrusted_text_and_clamps_bounds(caplog):

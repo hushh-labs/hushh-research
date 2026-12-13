@@ -624,9 +624,9 @@ class TurnTiming:
             "error_code=%s tools_peak=%s tools_schema_hash=%s "
             "prompt_tokens=%s cached_tokens=%s uncached_prompt_tokens=%s cache_hit_pct=%s "
             "output_tokens=%s thoughts_tokens=%s total_tokens=%s "
-            "preroute_ms=%s preroute_route=%s preroute_score=%s prefetch_wait_ms=%s "
+            "preroute_ms=%s preroute_route=%s preroute_score=%.3f prefetch_wait_ms=%s "
             "prefetch_hit=%s skill_load_ms=%s portfolio_bounce_ms=%s quote_fetch_ms=%s "
-            "a2ui_emit_ms=%s cost_usd_est=%s request_id=%s",
+            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s",
             self.head,
             self.run,
             _ms_since(self.started_at, self.first_visible_at),
@@ -676,14 +676,14 @@ class TurnTiming:
             self.total_tokens if self.usage_calls > 0 else None,
             round(finance_snapshot["preroute_ms"]),
             finance_snapshot["preroute_route"],
-            f"{finance_snapshot['preroute_score']:.3f}",
+            float(finance_snapshot["preroute_score"]),
             round(finance_snapshot["prefetch_wait_ms"]),
             str(finance_snapshot["prefetch_hit"]).lower(),
             round(finance_snapshot["skill_load_ms"]),
             round(finance_snapshot["portfolio_bounce_ms"]),
             round(finance_snapshot["quote_fetch_ms"]),
             round(finance_snapshot["a2ui_emit_ms"]),
-            f"{finance_snapshot['cost_usd_est']:.6f}",
+            float(finance_snapshot["cost_usd_est"]),
             get_request_id() or "-",
         )
 
