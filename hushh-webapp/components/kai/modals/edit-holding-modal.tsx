@@ -21,7 +21,7 @@ import { toHoldingViewModel } from "@/components/kai/holdings/holding-view-model
 import { HoldingAcquisitionDateField } from "@/components/kai/holdings/holding-acquisition-date-field";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { cn } from "@/lib/utils";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
 import { Button } from "@/components/ui/button";
 import {
   getTickerUniverseSnapshot,

@@ -990,3 +990,122 @@ async def test_a_failed_supersede_never_breaks_the_turn(monkeypatch):
 
 async def _drain_run(agent: TimedADKAgent, run: RunAgentInput) -> list[BaseEvent]:
     return [event async for event in agent.run(run)]
+
+
+def test_finance_stage_telemetry_logs_all_11_fields_and_attaches_span_attributes(
+    monkeypatch, caplog
+):
+    from google.genai import types as genai_types
+
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    captured_attrs: dict[str, object] = {}
+
+    class _FakeSpan:
+        def is_recording(self) -> bool:
+            return True
+
+        def set_attribute(self, key: str, value: object) -> None:
+            captured_attrs[key] = value
+
+    import opentelemetry.trace as otel_trace
+
+    monkeypatch.setattr(otel_trace, "get_current_span", lambda: _FakeSpan())
+
+    timing = agui_turn_timing.TurnTiming(
+        head=HEAD_ONE, run="fin01234", started_at=time.perf_counter()
+    )
+    token = agui_turn_timing._CURRENT_TURN.set(timing)
+    try:
+        agui_turn_timing.record_finance_preroute(
+            route="finance.market_quote",
+            score=0.9125,
+            elapsed_ms=11.4,
+        )
+        agui_turn_timing.record_finance_prefetch(wait_ms=18.6, hit=True)
+        agui_turn_timing.record_finance_stage("skill_load", 0.0)
+        agui_turn_timing.record_finance_stage("portfolio_bounce", 0.0)
+        agui_turn_timing.record_finance_stage("quote_fetch", 242.2)
+        agui_turn_timing.record_finance_stage("a2ui_emit", 0.7)
+        agui_turn_timing.record_finance_thinking_level("minimal")
+        timing.model_id = "gemini-3.8-flash"
+        timing.record_usage_metadata(
+            genai_types.GenerateContentResponseUsageMetadata(
+                prompt_token_count=20_000,
+                cached_content_token_count=18_000,
+                candidates_token_count=100,
+                thoughts_token_count=20,
+                total_token_count=20_120,
+            )
+        )
+        timing.log()
+    finally:
+        agui_turn_timing._CURRENT_TURN.reset(token)
+
+    fields = _fields(_timing_lines(caplog)[-1])
+    assert fields["preroute_ms"] == "11"
+    assert fields["preroute_route"] == "finance.market_quote"
+    assert fields["preroute_score"] == "0.912"
+    assert fields["prefetch_wait_ms"] == "19"
+    assert fields["prefetch_hit"] == "true"
+    assert fields["skill_load_ms"] == "0"
+    assert fields["portfolio_bounce_ms"] == "0"
+    assert fields["quote_fetch_ms"] == "242"
+    assert fields["a2ui_emit_ms"] == "1"
+    assert fields["thinking_level"] == "MINIMAL"
+    # 2k uncached * $0.30/1M + 18k cached * $0.03/1M + 120 out+think * $2.50/1M = $0.00144
+    assert fields["cost_usd_est"] == "0.001440"
+    assert "[REDACTED]" not in _timing_lines(caplog)[-1]
+    assert captured_attrs["hushh.finance.preroute_route"] == "finance.market_quote"
+    assert captured_attrs["hushh.finance.prefetch_hit"] is True
+    assert captured_attrs["hushh.finance.thinking_level"] == "MINIMAL"
+    assert captured_attrs["hushh.finance.cost_usd_est"] == 0.00144
+
+    # Verify cost_usd_est and preroute_score survive the production SensitiveLogFilter.
+    from mcp_modules.log_redaction import SensitiveLogFilter
+
+    timing_record = [r for r in caplog.records if "one_agent_chat_turn_complete" in r.getMessage()][
+        -1
+    ]
+    SensitiveLogFilter().filter(timing_record)
+    redacted_fields = _fields(timing_record.getMessage())
+    assert redacted_fields["cost_usd_est"] == "0.001440"
+    assert redacted_fields["preroute_score"] == "0.912"
+    assert "[REDACTED]" not in timing_record.getMessage()
+
+
+def test_finance_telemetry_discards_untrusted_text_and_clamps_bounds(caplog):
+    caplog.set_level(logging.INFO, logger=LOGGER_NAME)
+    # Inert outside an active turn.
+    agui_turn_timing.record_finance_preroute(
+        route="finance.market_quote", score=0.9, elapsed_ms=5.0
+    )
+    agui_turn_timing.record_finance_stage("quote_fetch", 12.0)
+
+    timing = agui_turn_timing.TurnTiming(
+        head=HEAD_ONE, run="priv9876", started_at=time.perf_counter()
+    )
+    token = agui_turn_timing._CURRENT_TURN.set(timing)
+    try:
+        agui_turn_timing.record_finance_preroute(
+            route="NVDA balance $410018.75",
+            score=4.5,
+            elapsed_ms=-99.0,
+        )
+        agui_turn_timing.record_finance_thinking_level("SECRET_USER_PROMPT")
+        agui_turn_timing.record_finance_stage("quote_fetch", -50.0)
+        agui_turn_timing.record_finance_stage("unknown_stage", 999.0)
+        # Even direct attribute tampering must never leak into logs.
+        timing.preroute_route = "AAPL_PRIVATE_HOLDING_SECRET"
+        timing.log()
+    finally:
+        agui_turn_timing._CURRENT_TURN.reset(token)
+
+    line = _timing_lines(caplog)[-1]
+    fields = _fields(line)
+    assert fields["preroute_route"] == "none"
+    assert fields["preroute_score"] == "1.000"
+    assert fields["preroute_ms"] == "0"
+    assert fields["quote_fetch_ms"] == "0"
+    assert fields["thinking_level"] == "unavailable"
+    for forbidden in ("NVDA", "410018", "SECRET_USER_PROMPT", "AAPL_PRIVATE_HOLDING_SECRET"):
+        assert forbidden not in line

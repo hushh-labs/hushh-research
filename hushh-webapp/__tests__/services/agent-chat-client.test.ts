@@ -152,7 +152,8 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
-  it("delivers only the final validated draft when a turn adds choices after a lookup", async () => {
+  it("keeps the comparison chart and delivers only the final validated goal choices", async () => {
+    const { ONE_A2UI_CATALOG } = await import("@/lib/a2ui/surface-store");
     const approaches = [
       { label: "Write first", tradeoff: "Create a full agenda now.", steps: ["Draft agenda"] },
       { label: "Meet first", tradeoff: "Collect priorities early.", steps: ["Interview attendees"] },
@@ -160,12 +161,19 @@ describe("native Cloud chat", () => {
     const proposal = { status: "proposal_ready", type: "goals.plan", title: "Plan launch",
       outcome: "Agenda approved", category: null, steps: ["Draft agenda"],
       target_date: "2028-02-29", approaches, taskIds: ["untrusted"] };
-    const frame = (response: unknown) => `data: ${JSON.stringify({ author: "one", content: { parts: [
-      { functionResponse: { name: "propose_goal_plan", response } },
+    const bars = [{ label: "Write first", value: 30 }, { label: "Meet first", value: 45 }];
+    const surface = { version: "1.0", createSurface: { catalogId: ONE_A2UI_CATALOG, surfaceId: "paths",
+      components: [
+        { id: "root", component: "SectionStack", children: ["comparison"] },
+        { id: "comparison", component: "BarChart", label: "Preparation time", unit: "minutes", bars },
+      ] } };
+    const frame = (response: unknown, name = "propose_goal_plan") => `data: ${JSON.stringify({ author: "one", content: { parts: [
+      { functionResponse: { name, response } },
     ] } })}\n\n`;
     vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
       'event: start\ndata: {"sessionId":"native-thread"}\n\n' + frame({ ...proposal, steps: [""] }) +
       frame({ ...proposal, title: "Earlier draft", approaches: undefined }) + frame(proposal) +
+      frame({ validated_a2ui_json: [surface] }, "send_a2ui_json_to_client") +
       frame({ ...proposal, approaches: undefined, steps: [] }) +
       frame({ ...proposal, steps: [""] }) + 'event: done\ndata: {}\n\n',
       { headers: { "Content-Type": "text/event-stream" } },
@@ -177,6 +185,8 @@ describe("native Cloud chat", () => {
     expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({ title: "Plan launch", outcome: "Agenda approved",
       category: null, steps: ["Draft agenda"], targetDate: "2028-02-29", approaches, taskIds: [] });
     expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("Interview attendees");
+    expect(onNativeOutput.mock.lastCall?.[0].surfaces.get("paths").components.get("comparison"))
+      .toMatchObject({ component: "BarChart", unit: "minutes", bars });
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 

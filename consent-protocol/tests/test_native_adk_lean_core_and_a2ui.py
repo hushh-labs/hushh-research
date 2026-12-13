@@ -206,6 +206,30 @@ def test_send_a2ui_json_to_client_validates_and_sanitizes_history() -> None:
     )
     assert bad_res["status"] == "invalid_a2ui_surface"
 
+    bars = [{"label": "Write first", "value": 30}, {"label": "Meet first", "value": 45}]
+    comparison = send_a2ui_json_to_client(
+        ctx,
+        a2ui_json={
+            "version": "1.0",
+            "createSurface": {
+                "catalogId": ONE_A2UI_CATALOG_ID,
+                "components": [
+                    {"id": "root", "component": "SectionStack", "children": ["comparison"]},
+                    {
+                        "id": "comparison",
+                        "component": "BarChart",
+                        "label": "Preparation time",
+                        "unit": "minutes",
+                        "bars": bars,
+                    },
+                ],
+            },
+        },
+    )
+    assert comparison["status"] == "card_offered"
+    restored = sanitize_a2ui_surfaces_for_history(comparison)
+    assert restored[0]["createSurface"]["components"][1]["bars"] == bars
+
     # History sanitizer replaces OtpField with expired StatusBadge and strips untrusted dataModel keys
     ephemeral_handle = f"ephemeral_otp_handle_{999}"
     otp_surface = build_sensitive_code_surface(secret_ref=ephemeral_handle)

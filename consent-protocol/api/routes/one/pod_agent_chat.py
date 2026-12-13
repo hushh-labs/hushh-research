@@ -507,12 +507,40 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     state[_STATE_NATIVE_ADK_CHAT] = True
     state[STATE_DEV_FINANCE_VISUALS] = finance_only
     await owner.require_access()
+    in_pod_financial_mirror = None
+    from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
+    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+    if one_finance_chat_semantic_brain_enabled() and (
+        input.portfolio_context or input.plaid_context
+    ):
+        try:
+            from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
+
+            pod_store = await resolve_pod_pkm_store(owner.owner)
+            if pod_store is not None:
+                in_pod_financial_mirror = await pod_store.read_financial_mirror(
+                    owner.owner, expected_owner_id=owner.owner
+                )
+        except PermissionError:
+            raise HTTPException(403, detail={"code": "POD_CHAT_PORTFOLIO_OWNER_REQUIRED"}) from None
+        except Exception:  # noqa: BLE001 - ordinary mirror absence falls back cleanly to device bridge
+            in_pod_financial_mirror = None
+
     portfolio = None
     if input.portfolio_context:
         state[STATE_PORTFOLIO_CONTEXT_ENABLED] = 2
         state[STATE_NATIVE_PORTFOLIO_READ] = True
+        if in_pod_financial_mirror is not None and in_pod_financial_mirror.get(
+            "portfolio_snapshot"
+        ):
+            state[STATE_IN_POD_PORTFOLIO_MIRROR] = True
         portfolio = NativePortfolioContext(
-            owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
+            owner.owner,
+            input.thread_id,
+            input.run_id,
+            _portfolio_binding(owner),
+            prefetched_mirror=in_pod_financial_mirror,
         )
     plaid = None
     if input.plaid_context:
@@ -520,7 +548,11 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
 
         state[STATE_PLAID_CLIENT_READY] = True
         plaid = NativePlaidContext(
-            owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
+            owner.owner,
+            input.thread_id,
+            input.run_id,
+            _portfolio_binding(owner),
+            prefetched_mirror=in_pod_financial_mirror,
         )
     turn = AdmittedNativePodTurn(
         input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid

@@ -122,6 +122,7 @@ class PortfolioImportAgent(HushhAgent):
 
     SUPPORTED_EXTENSIONS = {
         "csv": "csv",
+        "xlsx": "xlsx",
         "pdf": "pdf",
         "png": "image",
         "jpg": "image",
@@ -256,12 +257,26 @@ class PortfolioImportAgent(HushhAgent):
             if not file_type:
                 return ImportResult(
                     success=False,
-                    error=f"Unsupported file type: {ext}. Supported: CSV, PDF, PNG, JPG, WEBP",
+                    error=f"Unsupported file type: {ext}. Supported: CSV, XLSX, PDF, PNG, JPG, WEBP",
                 )
 
             # 2. Parse based on type
             if file_type == "csv":
                 portfolio = self.csv_parser.parse(file_content)
+            elif file_type == "xlsx":
+                from .parsers.xlsx_converter import (
+                    InvalidXlsxStatementError,
+                    convert_xlsx_to_csv_bytes,
+                )
+
+                try:
+                    csv_bytes = convert_xlsx_to_csv_bytes(file_content)
+                except InvalidXlsxStatementError as exc:
+                    return ImportResult(success=False, error=str(exc))
+                portfolio = self.csv_parser.parse(csv_bytes)
+                portfolio.source = "xlsx" if portfolio.source == "csv" else portfolio.source
+                file_content = csv_bytes
+                file_type = "csv"
             elif file_type == "pdf":
                 portfolio = await self.pdf_parser.parse(file_content, filename)
             elif file_type == "image":

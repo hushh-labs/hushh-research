@@ -1469,7 +1469,21 @@ class DirectMessagesService:
                         """SELECT id, conversation_id, sender_user_id, content_ciphertext,
                                   content_iv, content_algorithm, created_at, read_at, delivered_at, reply_to_message_id,
                                   edited_at, deleted_for_sender_at, deleted_for_recipient_at,
-                                  deleted_for_everyone_at
+                                  deleted_for_everyone_at,
+                                  COALESCE((
+                                    SELECT jsonb_agg(jsonb_build_object(
+                                      'emoji', reaction_summary.emoji,
+                                      'count', reaction_summary.count,
+                                      'reactedByViewer', reaction_summary.reacted_by_viewer
+                                    ) ORDER BY reaction_summary.emoji)
+                                    FROM (
+                                      SELECT reaction.emoji, COUNT(*)::INTEGER AS count,
+                                        BOOL_OR(reaction.user_id = :sender_user_id) AS reacted_by_viewer
+                                      FROM direct_message_reactions reaction
+                                      WHERE reaction.message_id = messages.id
+                                      GROUP BY reaction.emoji
+                                    ) AS reaction_summary
+                                  ), '[]'::JSONB) AS reactions
                            FROM messages WHERE id=CAST(:message_id AS UUID)
                              AND conversation_id=CAST(:conversation_id AS UUID)
                              AND sender_user_id=:sender_user_id""",
@@ -1682,8 +1696,10 @@ class DirectMessagesService:
             )
         return row
 
-    def _notify_message_action(self, row: dict[str, Any]) -> None:
-        """Wake both participants after an already-committed message mutation."""
+    def _notify_message_action(
+        self, row: dict[str, Any], *, owner_user_id: str | None = None
+    ) -> None:
+        """Wake admitted participants after an already-committed message mutation."""
 
         conversation_id = str(row.get("conversation_id") or "").strip()
         message_id = str(row.get("id") or "").strip()
@@ -1691,10 +1707,13 @@ class DirectMessagesService:
             return
         from hushh_mcp.services.direct_message_route_cipher import DirectMessageRouteCipher
 
-        for participant in {
+        participants = {
             str(row.get("participant_a_user_id") or "").strip(),
             str(row.get("participant_b_user_id") or "").strip(),
-        } - {""}:
+        } - {""}
+        if owner_user_id is not None:
+            participants &= {owner_user_id}
+        for participant in participants:
             try:
                 self._event_notifier(
                     participant,
@@ -1949,6 +1968,8 @@ class DirectMessagesService:
             ) from exc
         if result["scope"] == "everyone":
             self._notify_message_action(updated)
+        else:
+            self._notify_message_action(current, owner_user_id=viewer)
         return result
 
     def react_to_message(

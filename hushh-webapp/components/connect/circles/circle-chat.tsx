@@ -628,9 +628,12 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       await cacheTargets(page.replyTargets);
       if (!active.current || generation !== historyGeneration.current) return;
       const refreshed = new Map([...targetsRef.current, ...messagesRef.current.map((item) => [item.id, item] as const)]);
+      const receipts = new Map(page.receipts?.map((receipt) => [receipt.id, receipt]));
       messagesRef.current = opened.map((item) => {
         const current = refreshed.get(item.id);
-        return current && (current.revision ?? 0) > (item.revision ?? 0) ? current : item;
+        const latest = current && (current.revision ?? 0) > (item.revision ?? 0) ? current : item;
+        const receipt = receipts.get(item.id);
+        return receipt ? { ...latest, receipt: { recipientCount: receipt.recipientCount, readCount: receipt.readCount } } : latest;
       }).filter(accepts);
       setMessages(messagesRef.current); setHasOlder(page.hasMore);
       mergeMembershipEvents(page.events); last.current = messagesRef.current.at(-1)?.sequence ?? 0;
@@ -665,13 +668,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     if (!next) return;
     const selection = ++attachmentSelection.current;
     if (!next.size || next.size > MAX_CHAT_IMAGE_BYTES) { setError("Choose a file up to 5 MB."); clearFileInputs(); return; }
-    setValidFile(null); setError(null);
+    setError(null);
     try {
       const bytes = new Uint8Array(await next.arrayBuffer());
       if (!active.current || selection !== attachmentSelection.current || input.files?.[0] !== next) return;
       const kind = validateChatAttachmentBytes(bytes, next.type);
       setFile(next);
-      if (kind !== "photo") setValidFile(next);
+      setValidFile(kind === "photo" ? null : next);
     } catch (caught) {
       if (!active.current || selection !== attachmentSelection.current || input.files?.[0] !== next) return;
       setError(errorText(caught)); clearFileInputs();
@@ -680,7 +683,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
 
   const send = async () => {
     if (sendLock.current || !active.current || loading || jumping || (!pending && file && validFile !== file) || (!pending && !text.trim() && !file)) return;
-    sendLock.current = true; setSending(true); setError(null);
+    sendLock.current = true; attachmentSelection.current += 1; setSending(true); setError(null);
     let sealed = pending;
     let local = outgoingRef.current;
     // Keep every outbound message visible while sealing/sending — including

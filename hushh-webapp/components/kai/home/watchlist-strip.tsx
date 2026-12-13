@@ -4,19 +4,20 @@ import { Card, CardContent } from "@/lib/morphy-ux/card";
 import type { KaiHomeWatchlistItem } from "@/lib/services/api-service";
 import { cn } from "@/lib/utils";
 
-import { formatCurrency as formatDisplayCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import {
+  formatNativeCurrency,
+  inferListingCurrency,
+} from "@/lib/kai/market-value-format";
 interface WatchlistStripProps {
   items: KaiHomeWatchlistItem[];
 }
 
-function formatCurrency(value: number | null | undefined): string {
+function formatWatchlistPrice(value: number | null | undefined, symbol?: string): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "Unavailable";
-  return formatDisplayCurrency(value);
+  return formatNativeCurrency(value, inferListingCurrency(symbol));
 }
 
 export function WatchlistStrip({ items }: WatchlistStripProps) {
-  useMarketCurrency();
   if (!items.length) {
     return (
       <Card variant="muted" effect="fill" preset="compact">
@@ -54,7 +55,7 @@ export function WatchlistStrip({ items }: WatchlistStripProps) {
                 </div>
 
                 <div>
-                  <p className="text-base font-semibold tracking-tight">{formatCurrency(item.price)}</p>
+                  <p className="text-base font-semibold tracking-tight">{formatWatchlistPrice(item.price, item.symbol)}</p>
                   <p
                     className={cn(
                       "text-xs font-semibold",
