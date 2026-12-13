@@ -9,10 +9,10 @@ import {
   ChevronDown,
   ChevronUp,
   ShieldCheck,
-  Sparkles,
+  Sparkle,
   TrendingDown,
   TrendingUp,
-} from "lucide-react";
+} from "@/components/icons";
 
 import {
   SurfaceCard,
@@ -111,7 +111,7 @@ export function FinancePortfolioOptimizerCard({
       <SurfaceCardHeader className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Sparkles className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+            <Sparkle className="h-4 w-4 shrink-0 text-primary" aria-hidden />
             <SurfaceCardTitle className="text-base leading-tight">
               Portfolio Health &amp; Optimizer
             </SurfaceCardTitle>
