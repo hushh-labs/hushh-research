@@ -678,3 +678,212 @@ def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_
     ]
     assert LEGACY_FINANCE_CARD_TOOLS.isdisjoint(set(remaining))
     assert LEGACY_FINANCE_CARD_TOOLS.isdisjoint(set(req_on.tools_dict.keys()))
+
+
+@pytest.mark.asyncio
+async def test_finance_semantic_prerouter_baking_principle9_and_prefetch_cancellation(
+    monkeypatch, tmp_path
+):
+    import asyncio
+    import json
+    import math
+    import time
+    from types import SimpleNamespace
+
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk import agui_turn_timing
+    from hushh_mcp.one_adk.finance_accelerator_plugin import (
+        FinanceLatencyBudgetPlugin,
+        FinanceSemanticAcceleratorPlugin,
+    )
+    from hushh_mcp.one_adk.prompt_kernel import (
+        STATE_FINANCE_LAYER3_PREWARM,
+        build_one_instruction_blocks,
+    )
+    from hushh_mcp.one_adk.semantic_prerouter import (
+        FINANCE_ROUTE_SPECS,
+        FinanceSemanticPreRouter,
+        load_baked_finance_vectors,
+        write_baked_finance_vectors,
+    )
+
+    dim = len(FINANCE_ROUTE_SPECS) + 1
+    route_index = {spec.route_id: idx for idx, spec in enumerate(FINANCE_ROUTE_SPECS)}
+
+    class _CoordinateFinanceEncoder:
+        def __call__(self, docs: list[str]) -> list[list[float]]:
+            out: list[list[float]] = []
+            for doc in docs:
+                vec = [0.0] * dim
+                matched = False
+                for spec in FINANCE_ROUTE_SPECS:
+                    if doc in spec.exemplars:
+                        vec[route_index[spec.route_id]] = 1.0
+                        matched = True
+                        break
+                if not matched:
+                    lower = doc.lower()
+                    if "nvda" in lower and "email" in lower:
+                        vec[route_index["finance.market_quote"]] = 0.96
+                        vec[dim - 1] = 0.28
+                    elif "full debate" in lower:
+                        vec[route_index["finance.stock_verdict_debate"]] = 1.0
+                    elif "apple pay" in lower:
+                        vec[route_index["finance.wallet_cards"]] = 1.0
+                    elif "weekly money" in lower:
+                        vec[route_index["finance.cross_domain_money"]] = 1.0
+                    else:
+                        vec[dim - 1] = 1.0
+                norm = math.sqrt(sum(v * v for v in vec)) or 1.0
+                out.append([v / norm for v in vec])
+            return out
+
+    encoder = _CoordinateFinanceEncoder()
+    # 1. Build-time SHA-256 vector baking + tamper-detection negative control.
+    vectors_path = tmp_path / "finance-router-vectors.v1.json"
+    vectors_by_route = {
+        spec.route_id: encoder(list(spec.exemplars)) for spec in FINANCE_ROUTE_SPECS
+    }
+    checksum = write_baked_finance_vectors(vectors_path, vectors_by_route=vectors_by_route)
+    loaded = load_baked_finance_vectors(vectors_path)
+    assert loaded is not None and loaded.artifact_sha256 == checksum
+
+    tampered_path = tmp_path / "tampered.json"
+    raw = json.loads(vectors_path.read_text(encoding="utf-8"))
+    raw["vectors"][0][0] = 0.123456
+    tampered_path.write_text(json.dumps(raw), encoding="utf-8")
+    assert load_baked_finance_vectors(tampered_path) is None
+
+    # 2. Sub-15ms classification, adaptive ThinkingConfig, wallet no-prefetch, Phase 4 gating.
+    router = FinanceSemanticPreRouter(encoder=encoder, vectors_path=vectors_path)
+    quote_decision = await router.classify("check NVDA and email Neelesh")
+    assert quote_decision.matched
+    assert quote_decision.route_id == "finance.market_quote"
+    assert quote_decision.thinking_level == "MINIMAL"
+    assert "NVDA" in quote_decision.extracted_tickers
+    assert quote_decision.elapsed_ms < 15.0
+
+    debate_decision = await router.classify("run a full debate on AAPL")
+    assert debate_decision.route_id == "finance.stock_verdict_debate"
+    assert debate_decision.thinking_level == "MEDIUM"
+
+    wallet_decision = await router.classify("can I sync Apple Pay?")
+    assert wallet_decision.route_id == "finance.wallet_cards"
+    assert wallet_decision.thinking_level == "MINIMAL"
+    assert wallet_decision.prefetch_targets == ()
+
+    # Phase 4 cross-domain route stays closed when flywheel is disabled.
+    assert not (
+        await router.classify("give me my weekly money summary", allow_phase4_flywheel=False)
+    ).matched
+    assert (
+        await router.classify("give me my weekly money summary", allow_phase4_flywheel=True)
+    ).route_id == "finance.cross_domain_money"
+
+    # Non-finance query falls back cleanly without false positive.
+    unmatched = await router.classify("write a poem about mountains")
+    assert not unmatched.matched and unmatched.fallback_reason == "low_confidence"
+
+    # 3. Principle 9 non-hiding + Layer 1 byte-stability + shield-free prefetch cancellation.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    cancelled_event = asyncio.Event()
+    started_event = asyncio.Event()
+
+    async def _slow_quote_prefetch(_owner: str, _decision):
+        started_event.set()
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            cancelled_event.set()
+            raise
+
+    plugin = FinanceSemanticAcceleratorPlugin(
+        router=router,
+        prefetchers={"yahoo_quote_fast": _slow_quote_prefetch},
+    )
+    budget_plugin = FinanceLatencyBudgetPlugin()
+
+    timing = agui_turn_timing.TurnTiming(head="one", run="prer0001", started_at=time.perf_counter())
+    token = agui_turn_timing._CURRENT_TURN.set(timing)
+    try:
+        session_state: dict[str, object] = {"hussh:user_id": "owner-1"}
+        inv_ctx = SimpleNamespace(
+            invocation_id="inv-finance-1",
+            user_content=SimpleNamespace(
+                parts=[SimpleNamespace(text="check NVDA and email Neelesh")]
+            ),
+            session=SimpleNamespace(user_id="owner-1", state=session_state),
+        )
+        await plugin.before_run_callback(invocation_context=inv_ctx)
+        await asyncio.wait_for(started_event.wait(), timeout=2.0)
+
+        assert STATE_FINANCE_LAYER3_PREWARM in session_state
+        assert timing.preroute_route == "finance.market_quote"
+        assert timing.preroute_score >= 0.78
+
+        # Layer 1 stable prompt stays 100% byte-identical with or without Layer 3 prewarm.
+        blocks_without = build_one_instruction_blocks(
+            SimpleNamespace(
+                state={"hussh:user_id": "owner-1", "temp:one_execution_surface": "typed_chat"}
+            ),
+            base_text_identity="One text identity",
+            base_voice_identity="One voice identity",
+        )
+        blocks_with = build_one_instruction_blocks(
+            SimpleNamespace(
+                state={
+                    "hussh:user_id": "owner-1",
+                    "temp:one_execution_surface": "typed_chat",
+                    STATE_FINANCE_LAYER3_PREWARM: session_state[STATE_FINANCE_LAYER3_PREWARM],
+                }
+            ),
+            base_text_identity="One text identity",
+            base_voice_identity="One voice identity",
+        )
+        assert blocks_with.stable == blocks_without.stable
+        assert "[PRE-WARMED L2 FINANCE SLICE: market_quote]" in blocks_with.volatile
+
+        # Principle 9: non-Finance tools (Mail, Calendar, Drive) stay 100% visible!
+        all_tools = [
+            "get_market_quotes",
+            "gmail_search_mail",
+            "calendar_events",
+            "read_google_drive",
+        ]
+        decls = [genai_types.FunctionDeclaration(name=n, description=n) for n in all_tools]
+        llm_req = SimpleNamespace(
+            config=SimpleNamespace(
+                system_instruction="BYTE_STABLE_LAYER_1",
+                thinking_config=None,
+                tools=[genai_types.Tool(function_declarations=decls)],
+            )
+        )
+        await plugin.before_model_callback(
+            callback_context=SimpleNamespace(invocation_id="inv-finance-1"),
+            llm_request=llm_req,
+        )
+        assert llm_req.config.system_instruction == "BYTE_STABLE_LAYER_1"
+        assert [d.name for d in llm_req.config.tools[0].function_declarations] == all_tools
+        assert timing.thinking_level == "MINIMAL"
+
+        # LatencyBudgetPlugin records stage timings cleanly.
+        tctx = SimpleNamespace(function_call_id="call-q-1")
+        await budget_plugin.before_tool_callback(
+            tool=SimpleNamespace(name="get_market_quotes"), tool_args={}, tool_context=tctx
+        )
+        await asyncio.sleep(0.01)
+        await budget_plugin.after_tool_callback(
+            tool=SimpleNamespace(name="get_market_quotes"),
+            tool_args={},
+            tool_context=tctx,
+            result={"status": "ok"},
+        )
+        assert timing.quote_fetch_ms >= 5.0
+
+        # Unused prefetch task is cancelled cleanly on after_run_callback.
+        await plugin.after_run_callback(invocation_context=inv_ctx)
+        await asyncio.wait_for(cancelled_event.wait(), timeout=2.0)
+        assert STATE_FINANCE_LAYER3_PREWARM not in session_state
+    finally:
+        agui_turn_timing._CURRENT_TURN.reset(token)
