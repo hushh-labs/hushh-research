@@ -63463,7 +63463,13 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:identity_verification.check_status",
+      "actions:identity_verification.continue",
+      "actions:identity_verification.leave",
+      "actions:identity_verification.open",
+      "screens:screen:/one/identity-verification"
+    ],
     "breaking": [],
     "changed": [
       "actions:wallet.add",
@@ -63476,7 +63482,7 @@
       "actions:wallet.list",
       "actions:wallet.reveal"
     ],
-    "from_revision": "bde013a82ef17e29",
+    "from_revision": "235715f443cf1d03",
     "migrated": [],
     "removed": []
   },
