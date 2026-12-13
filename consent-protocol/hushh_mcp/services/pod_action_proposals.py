@@ -22,14 +22,22 @@ import logging
 import os
 import secrets
 import time
-from typing import Any, Callable, Literal, Optional, TypedDict
+from collections.abc import Awaitable
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Iterator, Literal, Optional, TypedDict
 
 logger = logging.getLogger(__name__)
 
 RECORD_KIND = "pod_action_proposal_v1"
 SETTLED_KIND = "pod_action_proposal_settled_v1"
-KINDS = frozenset({"calendar", "gmail_mailbox", "drive"})
-PREFIXES = {"calendar": "gcal_", "gmail_mailbox": "gmod_", "drive": "gdrv_"}
+KINDS = frozenset({"calendar", "gmail_mailbox", "drive", "sandbox_note"})
+PREFIXES = {
+    "calendar": "gcal_",
+    "gmail_mailbox": "gmod_",
+    "drive": "gdrv_",
+    "sandbox_note": "gsbx_",
+}
 STATUS_PENDING = "pending"
 STATUS_EXECUTING = "executing"
 TERMINAL = frozenset({"executed", "failed"})
@@ -63,9 +71,13 @@ class PodActionProposalStore:
         *,
         log_resolver: Optional[Callable[[], Any]] = None,
         clock: Callable[[], float] = time.time,
+        hushh_id: Optional[str] = None,
+        verified_history: Callable[[], Awaitable[tuple[list[dict], int]]] | None = None,
     ) -> None:
+        self._verified_history = verified_history
         self._log_resolver = log_resolver
         self._clock = clock
+        self._explicit_hushh_id = (hushh_id or "").strip() or None
 
     def _log(self) -> Any:
         if self._log_resolver is not None:
@@ -78,13 +90,17 @@ class PodActionProposalStore:
             raise ProposalStoreUnavailable("this agent has no durable log for proposals")
         return log
 
-    @staticmethod
-    def _hushh_id() -> str:
-        return (os.environ.get("HUSSH_ID") or "").strip()
+    def _hushh_id(self) -> str:
+        return self._explicit_hushh_id or (os.environ.get("HUSSH_ID") or "").strip()
 
     async def _snapshot(self, log: Any) -> tuple[dict[str, dict[str, Any]], int]:
         """(proposal id -> {payload, status}, last seq) for this agent's owner."""
-        records = await log.replay()
+        if self._verified_history is None:
+            records = await log.replay()
+            last_seq = int(records[-1]["seq"]) if records else 0
+        else:
+            # The global head, not the last proposal, fences concurrent claims.
+            records, last_seq = await self._verified_history()
         hushh_id = self._hushh_id()
         state: dict[str, dict[str, Any]] = {}
         for record in records or []:
@@ -100,6 +116,8 @@ class PodActionProposalStore:
                     state[proposal_id] = {"proposal": payload, "status": STATUS_PENDING}
             elif proposal_id in state:
                 state[proposal_id]["status"] = str(payload.get("status") or "")
+                if payload.get("status") == "executed" and payload.get("checkpoint_occurrence"):
+                    state[proposal_id]["checkpoint_occurrence"] = payload["checkpoint_occurrence"]
                 if isinstance(payload.get("calendar_reply"), dict):
                     state[proposal_id]["calendar_reply"] = payload["calendar_reply"]
                 if payload.get("status") == "executed" and isinstance(
@@ -110,7 +128,7 @@ class PodActionProposalStore:
                         "at_ms": payload.get("atMs"),
                         "sequence": record["seq"],
                     }
-        return state, int(records[-1]["seq"]) if records else 0
+        return state, last_seq
 
     async def issue(
         self, *, kind: str, owner_id: str, payload: dict[str, Any], ttl_s: int = DEFAULT_TTL_S
@@ -207,6 +225,21 @@ class PodActionProposalStore:
             "gmail": gmail,
         }
 
+    async def peek(self, *, proposal_id: str, owner_id: str, kind: str) -> Optional[dict]:
+        """Inspect a live pending proposal without claiming or mutating its status."""
+        state, _ = await self._snapshot(self._log())
+        held = state.get(proposal_id)
+        if held is None or held["status"] != STATUS_PENDING:
+            return None
+        proposal = held["proposal"]
+        if (
+            proposal.get("ownerId") != owner_id
+            or proposal.get("kind") != kind
+            or int(proposal.get("expiresAtMs") or 0) <= int(self._clock() * 1000)
+        ):
+            return None
+        return dict(proposal.get("payload") or {})
+
     async def claim(self, *, proposal_id: str, owner_id: str, kind: str) -> Optional[dict]:
         """Move a live pending proposal to ``executing``; its payload, or None."""
         from hushh_mcp.services.pod_commit_log import PodLogConflict  # noqa: PLC0415
@@ -234,6 +267,54 @@ class PodActionProposalStore:
                 continue
             return dict(proposal.get("payload") or {})
         return None
+
+    async def save_checkpoint_note(
+        self, *, proposal_id: str, owner_id: str, occurrence_id: str
+    ) -> dict | None:
+        """The settlement itself commits the approved note in the owner's journal."""
+        from hushh_mcp.services.pod_commit_log import PodLogConflict
+
+        log = self._log()
+        for _ in range(_ATTEMPTS):
+            state, last_seq = await self._snapshot(log)
+            held = state.get(proposal_id)
+            if held is None or held["status"] != STATUS_PENDING:
+                return None
+            proposal = held["proposal"]
+            if (
+                proposal.get("ownerId") != owner_id
+                or proposal.get("kind") != "sandbox_note"
+                or int(proposal.get("expiresAtMs") or 0) <= int(self._clock() * 1000)
+            ):
+                return None
+            try:
+                await log.append(
+                    SETTLED_KIND,
+                    {
+                        **self._settled(proposal_id, "executed"),
+                        "checkpoint_occurrence": occurrence_id,
+                    },
+                    expected_seq=last_seq,
+                )
+            except PodLogConflict:
+                continue
+            return dict(proposal["payload"])
+        return None
+
+    async def saved_checkpoint_notes(self, *, owner_id: str, occurrence_id: str) -> list[dict]:
+        state, _ = await self._snapshot(self._log())
+        return [
+            {
+                "id": proposal_id,
+                "label": held["proposal"]["payload"]["label"],
+                "note": held["proposal"]["payload"]["note"],
+            }
+            for proposal_id, held in state.items()
+            if held.get("checkpoint_occurrence") == occurrence_id
+            and held["status"] == "executed"
+            and held["proposal"].get("kind") == "sandbox_note"
+            and held["proposal"].get("ownerId") == owner_id
+        ]
 
     async def settle(
         self, *, proposal_id: str, status: str, calendar_event_id: str | None = None
@@ -340,10 +421,26 @@ class PodActionProposalStore:
 
 
 _STORE: Optional[PodActionProposalStore] = None
+_SCOPED_STORE: ContextVar[Optional[PodActionProposalStore]] = ContextVar(
+    "scoped_pod_action_proposals", default=None
+)
+
+
+@contextmanager
+def bind_pod_action_proposals(store: PodActionProposalStore) -> Iterator[PodActionProposalStore]:
+    """Bind an explicit Pod commit-log proposal store for the current task/review scope."""
+    token = _SCOPED_STORE.set(store)
+    try:
+        yield store
+    finally:
+        _SCOPED_STORE.reset(token)
 
 
 def pod_action_proposals() -> PodActionProposalStore:
-    """The process-wide store every in-agent connector shares."""
+    """The active scoped store when bound, else the process-wide in-agent store."""
+    scoped = _SCOPED_STORE.get()
+    if scoped is not None:
+        return scoped
     global _STORE
     if _STORE is None:
         _STORE = PodActionProposalStore()
@@ -356,6 +453,7 @@ __all__ = [
     "SETTLED_KIND",
     "PodActionProposalStore",
     "ProposalStoreUnavailable",
+    "bind_pod_action_proposals",
     "kind_of",
     "pod_action_proposals",
 ]

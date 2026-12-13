@@ -286,28 +286,62 @@ function DockPresentation({ enabled }: { enabled: boolean }) {
   }, [enabled, supported, dock?.host, family]);
 
   useLayoutEffect(() => {
-    if (!supported || !listenersReady || !ports) return;
-    if (!userId || suppressed || dock?.suppressed) {
-      generation.current++;
+    if (!supported || !listenersReady || !ports) return undefined;
+    // Web-owned composers such as Messages People and Circle threads portal into
+    // AgentDockPortal without a native text port or embedded seat. Retire any
+    // active native dock lease and release host presentation so React keeps focus
+    // and keyboard interactivity on iOS.
+    const reactOwnedComposer =
+      family === "text" &&
+      !port &&
+      Boolean(
+        dock?.host &&
+          dock.host.querySelector("[data-agent-dock-owner]:not([hidden]):not([inert])") &&
+          !activeAgentDockSeat(dock.host),
+      );
+    if (!userId || suppressed || dock?.suppressed || reactOwnedComposer) {
+      const retireGeneration = ++generation.current;
       const previous = identity.current;
       identity.current = null; fence.current = null;
       if (previous) void (async () => {
         const ack = await retireDock(previous);
         if (!sameDock(previous, ack) || ack.phase !== "retired") throw new Error("NATIVE_DOCK_RETIRE_UNCONFIRMED");
-        if (!identity.current && presentationOwner === presentation.current) { ports.present(false); setActive(false); }
+        if (generation.current === retireGeneration && !identity.current && (!presentationOwner || presentationOwner === presentation.current)) {
+          ports.present(false); setActive(false);
+        }
       })().catch(() => { ports.present(true); });
-      return;
+      else if (!presentationOwner || presentationOwner === presentation.current) {
+        ports.present(false); setActive(false);
+      }
+      return undefined;
     }
     if (!enabled || overlay && !reservedRegions.current && !coherentPresentation.current || !port) {
       generation.current++;
-      ports.setLayout(null);
+      const suspendGeneration = generation.current;
       const lease = identity.current;
+      // During an instant One <-> Dashboard retained tab transition, family can
+      // flip one layout pass before the incoming port publishes. Deferring the
+      // suspend by a single animation frame avoids flashing/hiding the native
+      // dock when the incoming port lands on the very next commit.
+      if (enabled && !overlay && !port && lease && typeof window !== "undefined") {
+        const frame = window.requestAnimationFrame(() => {
+          if (generation.current !== suspendGeneration || identity.current !== lease) return;
+          ports.setLayout(null);
+          void (async () => {
+            if (identity.current !== lease) return;
+            const ack = await boundedDock(nativeDock.suspend(lease));
+            if (!sameDock(lease, ack) || ack.phase !== "active") throw new Error("NATIVE_DOCK_SUSPEND_UNCONFIRMED");
+          })().catch(() => { failed.current = true; });
+        });
+        return () => window.cancelAnimationFrame(frame);
+      }
+      ports.setLayout(null);
       if (lease) void (async () => {
         if (identity.current !== lease) return;
         const ack = await boundedDock(nativeDock.suspend(lease));
         if (!sameDock(lease, ack) || ack.phase !== "active") throw new Error("NATIVE_DOCK_SUSPEND_UNCONFIRMED");
       })().catch(() => { failed.current = true; });
-      return;
+      return undefined;
     }
     if (!theme || !port || !dock?.host || failed.current) return;
     const shell = dock.host.closest<HTMLElement>("[data-agent-bar-shell]");
@@ -383,6 +417,7 @@ function DockPresentation({ enabled }: { enabled: boolean }) {
         identity.current = null; fence.current = null; ports.present(false); setActive(false);
       } catch { /* uncertain ownership remains concealed and noninteractive */ }
     });
+    return undefined;
   }, [supported, listenersReady, userId, suppressed, dock?.suppressed, dock?.host, enabled, overlay, theme, port, measurement, ports, family, regionRevision]);
 
   useEffect(() => {

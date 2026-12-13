@@ -86,15 +86,8 @@ export function MailFollowupsBoard({
   onDraft,
   onRemoveDone,
   sends,
-  overviewCount,
 }: {
   tasks: readonly TodoItem[];
-  /**
-   * How many conversations the Overview lists as needing the owner. The board holds only the ones the
-   * owner started, so the two numbers differ by design; this lets the board say so in one line instead
-   * of showing "0 need you" under an Overview that says 26.
-   */
-  overviewCount?: number;
   mailboxes: readonly FollowupMailbox[];
   /** The scheduled sends the owner approved, by schedule id. */
   sends?: ReadonlyMap<string, FollowupSend>;
@@ -172,12 +165,6 @@ export function MailFollowupsBoard({
           <p>
             {count("To Do")} need you · {count("In Progress")} waiting
           </p>
-          {overviewCount ? (
-            <p className={styles.overviewNote} data-testid="followups-overview-note">
-              Overview lists {overviewCount} that {overviewCount === 1 ? "needs" : "need"} you. This board shows only the conversations you
-              track or have started a reply to.
-            </p>
-          ) : null}
         </div>
         <button type="button" className={styles.primary} onClick={onTrack}>
           Track a conversation

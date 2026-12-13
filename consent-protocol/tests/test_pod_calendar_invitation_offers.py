@@ -111,15 +111,26 @@ async def test_a_draft_needs_a_known_invitation_with_an_organizer_and_a_sensible
     with pytest.raises(HTTPException) as unknown:
         await doors.run_invitation_draft(doors.InvitationDraft(**WINDOW, id="e" * 64, reason="x"))
     assert unknown.value.status_code == 404
-    wrong_length = {
-        "offer_start": f"{OFFER_DAY}T15:00:00+00:00",
-        "offer_end": f"{OFFER_DAY}T16:00:00+00:00",
-    }
-    with pytest.raises(HTTPException) as refused:
-        await doors.run_invitation_draft(
-            doors.InvitationDraft(**WINDOW, id=_digest(), reason="x", **wrong_length)
+    # The owner types both ends, so the length is theirs to set, within reason.
+    for nonsense in (
+        {"offer_start": f"{OFFER_DAY}T15:00:00+00:00", "offer_end": f"{OFFER_DAY}T15:03:00+00:00"},
+        {"offer_start": f"{OFFER_DAY}T08:00:00+00:00", "offer_end": f"{OFFER_DAY}T21:00:00+00:00"},
+    ):
+        with pytest.raises(HTTPException) as refused:
+            await doors.run_invitation_draft(
+                doors.InvitationDraft(**WINDOW, id=_digest(), reason="x", **nonsense)
+            )
+        assert refused.value.status_code == 422
+    longer = await doors.run_invitation_draft(
+        doors.InvitationDraft(
+            **WINDOW,
+            id=_digest(),
+            reason="x",
+            offer_start=f"{OFFER_DAY}T15:00:00+00:00",
+            offer_end=f"{OFFER_DAY}T15:45:00+00:00",
         )
-    assert refused.value.status_code == 422
+    )
+    assert "(UTC), 45 minutes." in longer["body"]
     with pytest.raises(Exception):  # noqa: B017 - pydantic: both ends or neither
         doors.InvitationDraft(**WINDOW, id=_digest(), reason="x", offer_start=OFFER["offer_start"])
 
@@ -140,6 +151,21 @@ async def test_an_offer_holds_the_time_then_declines_with_the_owners_reason(serv
     assert served.schedule.proposed == (OFFER_DAY, "UTC", "15:00", "15:30")
 
 
+async def test_a_time_the_owner_lengthens_is_held_as_typed(served):
+    """Typed Ends: a 45 minute offer for a 30 minute invitation is held for exactly that long."""
+    longer = {
+        "offer_start": f"{OFFER_DAY}T15:00:00+00:00",
+        "offer_end": f"{OFFER_DAY}T15:45:00+00:00",
+    }
+    result = await doors.run_invitation_offer(
+        doors.InvitationOffer(**WINDOW, id=_digest(), reason="Needs longer.", **longer)
+    )
+    assert result["calendar"] == "declined" and result["hold"]["state"] == "active"
+    assert result["hold"]["start_at"] == f"{OFFER_DAY}T15:00:00Z"
+    assert result["hold"]["end_at"] == f"{OFFER_DAY}T15:45:00Z"
+    assert served.schedule.proposed == (OFFER_DAY, "UTC", "15:00", "15:45")
+
+
 async def test_a_busy_offered_time_is_refused_before_anything_is_held_or_declined(served):
     served.schedule.busy = [{"title": "Client call"}]
     with pytest.raises(HTTPException) as busy:
@@ -158,7 +184,7 @@ async def test_a_decline_that_fails_releases_the_hold_so_nothing_is_reserved_for
     assert [e for e in served.google.events.values() if e.get("summary")] == []
 
 
-async def test_an_offer_needs_an_open_invitation_and_a_time_of_the_same_length_in_the_future(
+async def test_an_offer_needs_an_open_invitation_and_a_sensible_time_in_the_future(
     served,
 ):
     async def refused(offer):
@@ -168,11 +194,16 @@ async def test_an_offer_needs_an_open_invitation_and_a_time_of_the_same_length_i
 
     answered = doors.InvitationOffer(**WINDOW, id=_digest("invite-2"), **OFFER)
     assert await refused(answered) == 409
-    longer = {
+    too_short = {
         "offer_start": f"{OFFER_DAY}T15:00:00+00:00",
-        "offer_end": f"{OFFER_DAY}T16:00:00+00:00",
+        "offer_end": f"{OFFER_DAY}T15:03:00+00:00",
     }
-    assert await refused(doors.InvitationOffer(**WINDOW, id=_digest(), **longer)) == 422
+    too_long = {
+        "offer_start": f"{OFFER_DAY}T08:00:00+00:00",
+        "offer_end": f"{OFFER_DAY}T21:00:00+00:00",
+    }
+    assert await refused(doors.InvitationOffer(**WINDOW, id=_digest(), **too_short)) == 422
+    assert await refused(doors.InvitationOffer(**WINDOW, id=_digest(), **too_long)) == 422
     past = {"offer_start": "2020-01-01T10:00:00+00:00", "offer_end": "2020-01-01T10:30:00+00:00"}
     assert await refused(doors.InvitationOffer(**WINDOW, id=_digest(), **past)) == 422
     assert await refused(doors.InvitationOffer(**WINDOW, id="e" * 64, **OFFER)) == 404

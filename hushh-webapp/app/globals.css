@@ -2517,6 +2517,31 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
   transition-delay: 0s, 0s, var(--motion-side-pane-exit-duration) !important;
 }
 
+/* 1:1 finger-tracking drag & Apple velocity-projected spring settle:
+   must override stylesheet !important transitions and Tailwind translate so
+   the panel and scrim stay glued to the user's thumb at 120Hz with zero lag. */
+[data-retained-side-pane][data-profile-pull="drag"],
+[data-retained-side-pane-scrim][data-profile-pull="drag"],
+[data-agent-history-drawer][data-agent-history-preview="true"],
+[data-agent-history-scrim][data-agent-history-preview="true"] {
+  visibility: visible !important;
+  translate: none !important;
+  transition: none !important;
+  transition-delay: 0s !important;
+}
+
+[data-retained-side-pane][data-profile-pull="settle"],
+[data-retained-side-pane-scrim][data-profile-pull="settle"],
+[data-retained-side-pane][data-profile-pull="exit"],
+[data-retained-side-pane-scrim][data-profile-pull="exit"],
+[data-agent-history-drawer][data-agent-history-settle="true"],
+[data-agent-history-scrim][data-agent-history-settle="true"] {
+  visibility: visible !important;
+  translate: none !important;
+  transition-property: transform, opacity !important;
+  transition-delay: 0s !important;
+}
+
 [data-retained-side-pane="left"] {
   right: auto !important;
   left: var(--app-side-pane-left-inset) !important;
@@ -6753,6 +6778,33 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   --ambient-chrome-tail-wash: 0%;
 }
 
+/* Theme-calibrated perceptual top-edge dimming veil (zero white glow in Light,
+ * deep obsidian #0e0e10 dissolve in Dark) driven at 120Hz by --infinity-shell-top-edge.
+ * Mounted on ::after so .ambient-chrome-mask--top itself stays a zero-paint sentinel. */
+.ambient-chrome-mask--top::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 calc(var(--ambient-chrome-top-fade-span, 44px) * -0.5) 0;
+  pointer-events: none;
+  opacity: var(--infinity-shell-top-edge, 0);
+  background: linear-gradient(
+    to bottom,
+    rgba(15, 23, 42, 0.11) 0%,
+    rgba(15, 23, 42, 0.05) 48%,
+    rgba(15, 23, 42, 0) 100%
+  );
+}
+
+.dark .ambient-chrome-mask--top::after {
+  background: linear-gradient(
+    to bottom,
+    rgba(14, 14, 16, 0.90) 0%,
+    rgba(14, 14, 16, 0.56) 52%,
+    rgba(14, 14, 16, 0.16) 80%,
+    rgba(14, 14, 16, 0) 100%
+  );
+}
+
 .ambient-chrome-mask--top-with-tabs {
 }
 
@@ -6906,8 +6958,8 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
  * At the bottom, canonical root Chat portals its composer into AppBottomShell,
  * so --app-bottom-shell-height already equals the exact top of the composer. */
 [data-one-transcript-viewport="true"] {
-  --infinity-top-chrome: var(--agent-chat-header-safe-top, 0px);
-  --infinity-top-feather: 72px;
+  --infinity-top-chrome: calc(var(--agent-chat-header-safe-top, 0px) + 28px);
+  --infinity-top-feather: 64px;
   --infinity-top-span: calc(
     var(--infinity-top-chrome) + var(--infinity-top-feather)
   );
@@ -6941,17 +6993,17 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
  * deliver pronounced optical dimming across both floating-pill headers (c = 0px)
  * and attached tab bars / composer docks (c > 0px) on Light and Dark surfaces. */
 :root {
-  --infinity-cut-1: 0.90;
-  --infinity-cut-2: 0.72;
-  --infinity-cut-3: 0.46;
-  --infinity-cut-4: 0.18;
+  --infinity-cut-1: 0.72;
+  --infinity-cut-2: 0.48;
+  --infinity-cut-3: 0.24;
+  --infinity-cut-4: 0.08;
 }
 
 .dark {
-  --infinity-cut-1: 0.92;
-  --infinity-cut-2: 0.76;
-  --infinity-cut-3: 0.50;
-  --infinity-cut-4: 0.22;
+  --infinity-cut-1: 0.97;
+  --infinity-cut-2: 0.88;
+  --infinity-cut-3: 0.72;
+  --infinity-cut-4: 0.40;
 }
 
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
@@ -11727,11 +11779,11 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   padding: 3px 13px;
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 82%,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 94%,
     transparent
   );
-  border: 1px solid rgba(15, 23, 42, 0.065);
-  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.10);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.12);
   -webkit-backdrop-filter: blur(20px) saturate(125%);
   backdrop-filter: blur(20px) saturate(125%);
 }
@@ -11739,11 +11791,11 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
 .dark .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 72%,
-    rgba(34, 34, 40, 0.18)
+    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 88%,
+    rgba(34, 34, 40, 0.22)
   );
-  border-color: rgba(255, 255, 255, 0.09);
-  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.72);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.78);
 }
 
 /* Smooth, bounded silk ripple containment across Morphy and core primitives. */
@@ -11760,7 +11812,8 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   contain-intrinsic-size: auto 88px;
 }
 
-html.native-ios [data-agent-settled-row="true"] {
+html.native-ios [data-agent-settled-row="true"],
+html.native-android [data-agent-settled-row="true"] {
   content-visibility: visible;
   contain-intrinsic-size: none;
 }
@@ -11799,8 +11852,28 @@ html.native-ios [data-agent-settled-row="true"] {
 }
 
 [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  content: none;
-  display: none;
+  content: "";
+  position: absolute;
+  inset: 0 0 calc(var(--one-chat-top-fade-span, 44px) * -0.75) 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: var(--infinity-shell-top-edge, 0);
+  background: linear-gradient(
+    to bottom,
+    rgba(15, 23, 42, 0.11) 0%,
+    rgba(15, 23, 42, 0.05) 48%,
+    rgba(15, 23, 42, 0) 100%
+  );
+}
+
+.dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
+  background: linear-gradient(
+    to bottom,
+    rgba(14, 14, 16, 0.90) 0%,
+    rgba(14, 14, 16, 0.56) 52%,
+    rgba(14, 14, 16, 0.16) 80%,
+    rgba(14, 14, 16, 0) 100%
+  );
 }
 
 [data-one-chat-split-section="true"] > .agent-chat-header > :first-child,
@@ -11888,6 +11961,14 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   -webkit-backface-visibility: hidden;
   contain: layout style paint;
   will-change: transform;
+}
+
+[data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) [data-one-transcript-viewport="true"] {
+  --infinity-top-chrome: calc(var(--agent-chat-header-safe-top, 0px) + 84px);
+  --infinity-top-feather: 48px;
+  --infinity-top-span: calc(
+    var(--infinity-top-chrome) + var(--infinity-top-feather)
+  );
 }
 
 [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) [data-one-transcript-viewport="true"] > [role="region"] {
@@ -12016,9 +12097,9 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   }
 }
 @media (max-width: 1039px) {
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control { width: 84px; }
+  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control { min-width: 76px; width: auto; }
   .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control [role="radio"] > svg { display: block; }
-  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control [role="radio"] > span { display: none; }
+  .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-surface-control [role="radio"] > span:not([data-slot="segmented-selection"]) { display: none; }
   /* Match the unified 36px visible control scale across hamburger, provider/model pill, Cloud/Local track, and profile avatar. */
   .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-picker,
   .agent-chat-header[data-agent-header-layout="portrait"] .agent-chat-model-connection {

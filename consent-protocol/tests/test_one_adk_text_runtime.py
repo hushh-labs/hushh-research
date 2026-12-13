@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from google.adk.events import Event, EventActions
 from google.genai import types as genai_types
@@ -874,6 +876,100 @@ def test_event_memory_recalls_reads_only_load_memory_parts():
     assert text_runtime._pair_memory_recalls(text_runtime._event_memory_recalls(call)) == [
         {"queryChars": 4, "hits": 0, "backend": None}
     ]
+
+
+@pytest.mark.parametrize(
+    "window, expected", [(None, ["user"]), (128217, ["user", "model", "user"])]
+)
+async def test_puppy_history_respects_the_loaded_window(monkeypatch, window, expected):
+    from google.adk.models.llm_response import LlmResponse
+
+    from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
+
+    seen = []
+
+    async def reply(self, llm_request, stream=False):
+        seen.append([content.role for content in llm_request.contents])
+        yield LlmResponse(
+            content=genai_types.Content(
+                role="model", parts=[genai_types.Part.from_text(text="LILAC")]
+            ),
+            partial=False,
+        )
+
+    monkeypatch.setattr(ProviderAdkModel, "generate_content_async", reply)
+    async for _ in text_runtime.stream_one_text_turn(
+        user_id="u1",
+        consent_token="opaque-" + "token",
+        conversation_id="c1",
+        message="What was the flower?",
+        history=[
+            SimpleNamespace(role="user", content="Say LILAC"),
+            SimpleNamespace(role="assistant", content="LILAC"),
+        ],
+        timezone=None,
+        screen_context=None,
+        pkm_context="",
+        runtime_provider="puppy",
+        runtime_model="local-model",
+        runtime_mode="puppy_relay",
+        runtime_credential="synthetic",
+        puppy_device_id="test-device",
+        puppy_context_tokens=window,
+        memory_commit_allowed=False,
+    ):
+        pass
+    assert seen == [expected]
+
+
+@pytest.mark.parametrize("aggregate_only", [True, False])
+async def test_tool_steps_cannot_fuse_separate_numbers(monkeypatch, aggregate_only):
+    class _Runner:
+        def __init__(self, **kwargs):
+            pass
+
+        async def run_async(self, **kwargs):
+            def event(*parts, partial=False):
+                return Event(
+                    author="one",
+                    partial=partial,
+                    content=genai_types.Content(role="model", parts=list(parts)),
+                )
+
+            def text(value):
+                return genai_types.Part.from_text(text=value)
+
+            yield event(text("3,151"), partial=True)
+            yield event(text("3,151"), genai_types.Part.from_function_call(name="lookup", args={}))
+            yield event(genai_types.Part.from_function_response(name="lookup", response={}))
+            if not aggregate_only:
+                yield event(text("31"), partial=True)
+                yield event(text("51"), partial=True)
+            yield event(text("3151"))
+
+    monkeypatch.setattr(text_runtime, "Runner", _Runner)
+    monkeypatch.setattr(text_runtime, "build_one_text_agent", _raw_text_head)
+    tokens = [
+        e.text
+        async for e in text_runtime.stream_one_text_turn(
+            user_id="u1",
+            consent_token="opaque-" + "token",
+            conversation_id="c1",
+            message="calculate",
+            history=[],
+            timezone=None,
+            screen_context=None,
+            pkm_context="",
+            runtime_provider="puppy",
+            runtime_model="local",
+            runtime_mode="puppy_relay",
+            runtime_credential="synthetic",
+            puppy_device_id="test-device",
+            memory_commit_allowed=False,
+        )
+        if e.kind == "token"
+    ]
+    assert "".join(tokens) == "3,151\n\n3151"
 
 
 async def test_a_second_model_step_answer_is_not_discarded_as_a_duplicate(monkeypatch):

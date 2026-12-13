@@ -100,6 +100,34 @@ export function measureTranscriptReveal(
   };
 }
 
+/**
+ * Compute the smooth one-shot send reveal scrollTop that brings both the newly
+ * submitted user turn and the incoming assistant anchor cleanly above the
+ * composer/dock overlay, while never scrolling the start of a tall user turn
+ * above the floating top header.
+ */
+export function computeSendRevealScrollTop(
+  transcript: HTMLElement,
+  messagesEnd: HTMLElement,
+  overlay: Pick<HTMLElement, "getBoundingClientRect"> | null,
+  topInsetPx: number = 0,
+  gap: number = TRANSCRIPT_REVEAL_GAP_PX,
+): number {
+  const latestUser = findLatestUserTurn(transcript);
+  const pendingEnd = findPendingAssistantTurn(transcript) ?? messagesEnd;
+  const endTop = transcriptRevealScrollTop(
+    measureTranscriptReveal(transcript, pendingEnd, overlay, topInsetPx),
+    gap,
+  );
+  if (!latestUser) return endTop;
+  const userGeom = measureTranscriptReveal(transcript, latestUser, overlay, topInsetPx);
+  const userTop = transcriptRevealScrollTop(userGeom, gap);
+  const bandTop = (userGeom.visibleTop ?? userGeom.viewportTop) + gap;
+  // Maximum scrollTop that still keeps latestUser's top edge visible below the header.
+  const maxSafeTop = Math.max(0, userGeom.scrollTop + (userGeom.elementTop - bandTop));
+  return Math.min(endTop, Math.max(userTop, maxSafeTop));
+}
+
 /** How far the end may sit below the composer band and still be "at the end". */
 export const TRANSCRIPT_FOLLOW_SLACK_PX = 48;
 
@@ -125,7 +153,7 @@ export type TranscriptFollowState = {
 /**
  * Whether the transcript runs a scroll reveal for the current update.
  *
- * User-owned scroll contract (Antigravity behavior): streaming token updates
+ * User-owned scroll contract (user-owned viewport): streaming token updates
  * and inline card growth never pull the reader down automatically. Only an
  * explicit `submittedTurn` (sending a prompt or receiving a consent
  * continuation reply) triggers the one-shot reveal, and it always yields once

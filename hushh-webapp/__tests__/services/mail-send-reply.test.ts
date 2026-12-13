@@ -48,6 +48,37 @@ describe("sending a reply now", () => {
     expect(body.reply.reply_all).toBe(true);
   });
 
+  it("sends a hand-over reply as one, so the pod writes to the person who is waiting", async () => {
+    pod.mockResolvedValueOnce(prepared({ to: ["frieda@example.test"] }))
+      .mockResolvedValueOnce(Response.json({ proposalId: PROPOSAL, kind: "gmail_mailbox", result: { status: "sent" } }));
+    await expect(send({ to: "frieda@example.test", handOver: true })).resolves.toMatchObject({ source: null });
+    const body = JSON.parse(String(pod.mock.calls[0]![1]!.body));
+    expect(body.reply.hand_over).toBe(true);
+    expect(body.reply.reply_all).toBeUndefined();
+  });
+
+  it("sends a message for the person who must act as a new email to the reviewed address, bound to no reply", async () => {
+    const raj = { to: "raj@example.test", subject: "Missed call", body: "Hi Raj,\n\nCould you share times with Frieda?" };
+    pod.mockResolvedValueOnce(Response.json({
+      status: "confirmation_required", proposal_id: PROPOSAL, action: "send_email",
+      preview: { to: [raj.to], cc: [], bcc: [], subject: raj.subject, body: raj.body },
+    })).mockResolvedValueOnce(Response.json({ proposalId: PROPOSAL, kind: "gmail_mailbox", result: { status: "sent" } }));
+    await expect(MailFollowupsService.sendReply(box, { source: sid("m"), draft: { ...raj, delegate: true } }, new AbortController().signal))
+      .resolves.toMatchObject({ source: null });
+    const body = JSON.parse(String(pod.mock.calls[0]![1]!.body));
+    expect(body).toEqual({ action: "send_email", draft: { to: raj.to, cc: "", bcc: "", subject: raj.subject, body: raj.body, html_body: "" } });
+    expect(body).not.toHaveProperty("reply");
+  });
+
+  it("refuses, before asking the pod anything, to send a message for someone else with no address or with files", async () => {
+    const message = { to: "", subject: "Missed call", body: "Hi Raj,\n\nCould you share times?", delegate: true };
+    await expect(MailFollowupsService.sendReply(box, { source: sid("m"), draft: message }, new AbortController().signal)).rejects.toThrow(/no address/);
+    const file = { id: "f".repeat(32), sha256: "a".repeat(64), size: 10, name: "a.pdf" };
+    await expect(MailFollowupsService.sendReply(box, { source: sid("m"), draft: { ...message, to: "raj@example.test", attachments: [file] } }, new AbortController().signal))
+      .rejects.toThrow(/Files cannot be attached/);
+    expect(pod).not.toHaveBeenCalled();
+  });
+
   it("confirms nothing when the prepared message is not what was reviewed", async () => {
     for (const changed of [{ to: ["someone@example.test"] }, { cc: ["extra@example.test"] }, { bcc: ["hidden@example.test"] }, { body: "Other words." }]) {
       pod.mockReset().mockResolvedValueOnce(prepared(changed));

@@ -48,6 +48,8 @@ class GmailReplySelection(BaseModel):
     )
     source: str = Field(pattern=r"^ms1\.[A-Za-z0-9_-]{16,2044}$")
     reply_all: bool = False
+    # The owner answers the person waiting after someone handed the conversation over to them.
+    hand_over: bool = False
 
 
 class GmailProposalRequest(BaseModel):

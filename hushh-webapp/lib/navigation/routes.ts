@@ -212,6 +212,7 @@ export const ROUTES = {
   MARKETPLACE_RIA_PROFILE: "/marketplace/ria",
   /** The KYC request-and-review screen. It is its own screen, not a Mail tab. */
   ONE_KYC: "/one/kyc",
+  ONE_IDENTITY_VERIFICATION: "/one/identity-verification",
   ONE_FILES: "/one/files",
   ONE_DOCUMENTS_OPEN: "/one/documents/open",
   ONE_CAREER: "/one/career",

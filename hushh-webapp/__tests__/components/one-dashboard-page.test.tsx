@@ -55,20 +55,33 @@ describe("Scheduled tasks placement", () => {
     schedule.status.mockReset();
     schedule.status.mockResolvedValue({ available: true, tasks: [] });
   });
-  it("hides production scheduling without reading hosting or admitting a pod", () => {
+  it("hides production Goals and scheduling without reading hosting or admitting a pod", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     render(<OneDashboardPage userId="owner" />);
+    expect(screen.queryByRole("link", { name: "Open Goals" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Scheduled tasks" })).toBeNull();
     expect(schedule.hosting).not.toHaveBeenCalled();
     expect(schedule.status).not.toHaveBeenCalled();
   });
-  it("hides both Goals and the retired Scheduled tasks button beside the view toggle on UAT", () => {
+  it("exposes Goals on UAT without restoring the retired Scheduled tasks button beside the view toggle", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
     render(<OneDashboardPage userId="owner" />);
-    expect(screen.queryByRole("link", { name: "Open Goals" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Goals" })).toHaveAttribute("href", "/one/goals");
     expect(screen.queryByRole("button", { name: "Scheduled tasks" })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Location" })).toBeInTheDocument();
     expect(schedule.status).not.toHaveBeenCalled();
+  });
+  it("shows the KYC route on UAT", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    render(<OneDashboardPage userId="owner" />);
+    expect(screen.getByRole("link", { name: "Open KYC" })).toHaveAttribute(
+      "href", ROUTES.ONE_IDENTITY_VERIFICATION,
+    );
+  });
+  it("hides the KYC route in production", () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    render(<OneDashboardPage userId="owner" />);
+    expect(screen.queryByRole("link", { name: "Open KYC" })).toBeNull();
   });
   it("uses Goals as the dashboard entry on Dev without opening the legacy schedule panel", () => {
     render(<OneDashboardPage userId="owner" />);
@@ -77,12 +90,12 @@ describe("Scheduled tasks placement", () => {
     expect(schedule.hosting).not.toHaveBeenCalled();
     expect(schedule.status).not.toHaveBeenCalled();
   });
-  it("explains the Shared limit without admitting or waking a pod", async () => {
-    schedule.hosting.mockResolvedValue({ hostingMode: "shared" });
+  it("explains the unplaced limit without admitting or waking a pod", async () => {
+    schedule.hosting.mockResolvedValue({ hostingMode: "unplaced" });
     render(<ScheduledTasksPanel ownerId="owner" />);
     expect(schedule.hosting).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Scheduled tasks" }));
-    await screen.findByText("Scheduling requires a private agent.");
+    await screen.findByText("Finish setting up Agent One to schedule work.");
     expect(schedule.status).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: "Hosting" })).toHaveAttribute("href", "/one/profile/hosting");
   });
@@ -212,11 +225,11 @@ describe("OneDashboardPage", () => {
     expect(label).toHaveTextContent(count === null ? "checking" : count === 1 ? "action" : "actions");
   });
 
-  it("keeps unfinished Finance actionable after root onboarding is dismissed", () => {
+  it("opens Finance directly in one tap after root onboarding is dismissed or skipped", () => {
     const userId = "dashboard-dismissed-user";
     OneSetupCompletionHintService.markResolved(userId); // dismissed
 
-    render(
+    const { rerender } = render(
       <OneDashboardPage
         userId={userId}
         capabilityStatusById={buildStatusMap({
@@ -225,12 +238,25 @@ describe("OneDashboardPage", () => {
       />,
     );
 
-    // Root onboarding completion is not Finance completion. The resolver's
-    // actionable state must still lead to the bounded Finance setup workspace.
-    const financeLink = screen.getByRole("link", { name: "Open Finance" });
-    expect(financeLink.getAttribute("href")).toBe(
-      financeSetupFromOne,
+    // Once root setup is dismissed, tapping Finance opens the live workspace
+    // directly in one tap like Calendar, Mail, and Location instead of hijacking
+    // into /one/setup/finance.
+    expect(
+      screen.getByRole("link", { name: "Open Finance" }).getAttribute("href"),
+    ).toBe(ROUTES.KAI_HOME);
+
+    // Intentionally skipping Finance setup also opens /one/kai directly with no redirect loop.
+    rerender(
+      <OneDashboardPage
+        userId="dashboard-skipped-finance-user"
+        capabilityStatusById={buildStatusMap({
+          finance: { state: "skipped" },
+        })}
+      />,
     );
+    expect(
+      screen.getByRole("link", { name: "Open Finance" }).getAttribute("href"),
+    ).toBe(ROUTES.KAI_HOME);
   });
 
   it("does not put a setup progress tile above the roster", () => {
@@ -274,7 +300,7 @@ describe("OneDashboardPage", () => {
     expect(screen.getByTestId("one-agents-section")).toBeTruthy();
     expect(screen.getByTestId("one-agents-grid")).toBeTruthy();
     expect(container.textContent).not.toContain("Finish setup");
-    expect(screen.getByRole("heading", { name: "Agents (11)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Agents (12)" })).toBeTruthy();
 
     // Every dashboard tile enters the same static setup workspace as the hub.
     // A resolved journey is redirected by that workspace to the normal product
@@ -294,6 +320,7 @@ describe("OneDashboardPage", () => {
       "pkm",
       "files",
       "messages",
+      "identity-verification",
       "goals",
     ] as const;
     const grid = screen.getByTestId("one-agents-grid");
@@ -343,7 +370,9 @@ describe("OneDashboardPage", () => {
       screen.getByRole("link", { name: "Open Calendar" }).getAttribute("href"),
     ).toBe(buildOneSetupCapabilityRoute("calendar"));
     expect(screen.getByRole("link", { name: "Open Messages" })).toHaveAttribute("href", ROUTES.ONE_MESSAGES);
-    expect(screen.queryByRole("link", { name: "Open KYC" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open KYC" })).toHaveAttribute(
+      "href", ROUTES.ONE_IDENTITY_VERIFICATION,
+    );
     expect(
       screen.getByRole("link", { name: "Open Location" }).getAttribute("href"),
     ).toBe(ROUTES.ONE_LOCATION);
@@ -360,7 +389,7 @@ describe("OneDashboardPage", () => {
     expect(screen.queryByText("Explore")).toBeNull();
     // Gmail and Calendar are first-class setup capabilities; Wallet, Memory,
     // and Consent remain direct workspaces and do not inflate setup progress.
-    expect(container.querySelectorAll('a[aria-label^="Open "]').length).toBe(11);
+    expect(container.querySelectorAll('a[aria-label^="Open "]').length).toBe(12);
     expect(
       screen.getByRole("link", { name: "Open Memory" }).getAttribute("href"),
     ).toBe(ROUTES.PKM);
@@ -392,7 +421,7 @@ describe("OneDashboardPage", () => {
     // Completed workspace setup is represented as an operational KPI rather
     // than the generic Ready label.
     expect(countRosterMetrics(container, "0", "actions")).toBe(5);
-    expect(screen.getByRole("heading", { name: "Agents (11)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Agents (12)" })).toBeTruthy();
     expect(screen.queryByText("Finish setup")).toBeNull();
 
     // Completed setup keeps the same capability artwork as unfinished setup.
@@ -478,13 +507,13 @@ describe("OneDashboardPage", () => {
     window.localStorage.setItem("hushh:one-agent-roster-view", "grid");
     render(<OneDashboardPage displayName="Kushal Trivedi" />);
 
-    const heading = screen.getByRole("heading", { name: "Agents (11)" });
+    const heading = screen.getByRole("heading", { name: "Agents (12)" });
     const gridControl = screen.getByLabelText("Show agent grid view");
     const listControl = screen.getByLabelText("Show agent list view");
     const gridContent = screen.getByTestId("one-agents-view-content");
 
     fireEvent.click(listControl);
-    expect(screen.getByRole("heading", { name: "Agents (11)" })).toBe(heading);
+    expect(screen.getByRole("heading", { name: "Agents (12)" })).toBe(heading);
     expect(screen.getByLabelText("Show agent grid view")).toBe(gridControl);
     expect(screen.getByLabelText("Show agent list view")).toBe(listControl);
     expect(gridContent.isConnected).toBe(false);
@@ -493,7 +522,7 @@ describe("OneDashboardPage", () => {
     expect(list.getAllByRole("link").at(-1)).toBe(list.getByRole("link", { name: "Open Goals" }));
 
     fireEvent.click(gridControl);
-    expect(screen.getByRole("heading", { name: "Agents (11)" })).toBe(heading);
+    expect(screen.getByRole("heading", { name: "Agents (12)" })).toBe(heading);
     expect(screen.queryByTestId("one-agents-list")).toBeNull();
     expect(screen.getAllByTestId("one-agents-grid")).toHaveLength(1);
   });

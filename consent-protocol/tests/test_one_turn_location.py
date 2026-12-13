@@ -49,7 +49,7 @@ async def test_route_admits_location_only_as_an_opaque_turn_reference(
         "_session_service",
         SimpleNamespace(is_legacy_session=AsyncMock(return_value=False)),
     )
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
     headers = [(b"authorization", b"Bearer synthetic")]
     if unlocked:
         headers.append((b"x-hushh-consent", b"synthetic"))

@@ -21,6 +21,7 @@ import {
   PodScheduledTasksClient,
   PodScheduleError,
   SCHEDULE_WEEKDAYS,
+  formatLocalScheduleDateTime,
   type ScheduleControl,
   type ScheduledRun,
   type ScheduledTask,
@@ -37,7 +38,6 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { MediumRowLabel, SectionLabel } from "@/components/app-ui/typography";
 import { CalendarClock, ChevronRight, RefreshCw } from "@/components/icons";
-import { resolveAppEnvironment } from "@/lib/app-env";
 import { ScheduleAgentRunDialog } from "./schedule-agent-run-dialog";
 import { ScheduleOccurrenceDialog } from "./schedule-occurrence-dialog";
 
@@ -73,7 +73,7 @@ const controlLabels: Record<ScheduleControl, { pending: string; success: string 
 };
 
 export function runSummary(run: ScheduledRun): string {
-  const when = new Date((run.finished_at ?? run.started_at) * 1000).toLocaleString();
+  const when = formatLocalScheduleDateTime(run.finished_at ?? run.started_at);
   return `${runLabels[run.state] ?? "Unavailable"} · ${when}`;
 }
 
@@ -95,7 +95,9 @@ export function ScheduledTasksPanel({ ownerId }: { ownerId: string }) {
   return <OwnerScheduledTasksPanel key={`${ownerId}:${generation}`} ownerId={ownerId} />;
 }
 
-export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.ONE_HOME, inline = false) {
+export function useScheduledTasksModel(
+  ownerId: string, route: string = ROUTES.ONE_HOME, inline = false, occurrenceLink: string | null = null,
+) {
   const [open, setOpen] = useState(false);
   const visible = open || inline;
   const [review, setReview] = useState<{
@@ -114,6 +116,18 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
     return true;
   };
   useBackLayer(route, open ? 2 : 0, close);
+  // Query-only navigation keeps Tasks mounted. A new occurrence needs a fresh read,
+  // but the first load already covers cold links and controls must finish undisturbed.
+  const observedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!visible || !occurrenceLink) {
+      observedLink.current = null;
+      return;
+    }
+    if (busy || active.current || observedLink.current === occurrenceLink) return;
+    observedLink.current = occurrenceLink;
+    if (work.current) setReadRevision(value => value + 1);
+  }, [visible, occurrenceLink, busy]);
   useEffect(() => {
     if (!areScheduledTasksAvailable() || !visible) return;
     const owner = snapshotValidatedAuthSessionPrincipal();
@@ -130,9 +144,7 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
       .then(async (hosting) => {
         if (!current()) return null;
         if (hosting.hostingMode !== "byoc" && hosting.hostingMode !== "hussh_pods") {
-          setPlacementMessage(hosting.hostingMode === "shared"
-            ? "Scheduling requires a private agent."
-            : "Finish setting up Agent One to schedule work.");
+          setPlacementMessage("Finish setting up Agent One to schedule work.");
           return null;
         }
         return client.status(request.signal);
@@ -140,10 +152,12 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
       .then((value) => {
         if (current() && value) setReview({ client, status: value });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (current()) {
           setMessage(
-            "Connect and unlock your cloud agent to view scheduled tasks.",
+            error instanceof Error && error.message === "PRIVATE_AGENT_UNLOCK_REQUIRED"
+              ? "Unlock your private agent to view scheduled runs."
+              : "Scheduled runs couldn’t load. Refresh to try again.",
           );
         }
       })
@@ -247,7 +261,7 @@ function OwnerScheduledTasksPanel({ ownerId }: { ownerId: string }) {
   return <ScheduledTasksPanelBody model={useScheduledTasksModel(ownerId)} />;
 }
 
-function scheduledStateLabel(task: ScheduledTask) {
+export function scheduledStateLabel(task: ScheduledTask) {
   return task.run_now_pending ? "Run requested" : scheduledTaskLabels[task.state];
 }
 
@@ -256,12 +270,13 @@ export function ScheduledRunInformation({ task, renderResult }: {
   renderResult?: (run: ScheduledRun) => ReactNode;
 }) {
   const earlierRuns = task.recent_runs?.filter(run => run.id !== task.last_run?.id);
-  const repeat = task.weekdays?.map(day => SCHEDULE_WEEKDAYS[day]).join(", ") ?? repeatLabels[task.repeat];
+  const repeat = task.monthly_rule === "last_day" ? "Last day of each month" :
+    task.weekdays?.map(day => SCHEDULE_WEEKDAYS[day]).join(", ") ?? repeatLabels[task.repeat];
   return (
     <div className="space-y-1">
       <p role="status">{scheduledStateLabel(task)}</p>
       {task.state === "scheduled" && (
-        <p>Next run: {new Date(task.next_run_at * 1000).toLocaleString()}</p>
+        <p>Next run: {formatLocalScheduleDateTime(task.next_run_at)}</p>
       )}
       <p>{repeat}</p>
       {task.missed_run_policy && (
@@ -375,7 +390,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
   const ordered = [...(status?.tasks ?? [])].sort((a, b) => a.next_run_at - b.next_run_at);
   const tasks = preferredScheduledTasks(ordered, selectedId);
   const canScheduleFile = inline && status?.available && status.templates.includes(FILE_ORGANIZATION_TEMPLATE);
-  const canScheduleAgent = inline && resolveAppEnvironment() === "development" &&
+  const canScheduleAgent = inline && areScheduledTasksAvailable() &&
     status?.available && status.templates.includes(ONE_TASK_TEMPLATE);
 
   const actions = (

@@ -95,6 +95,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/files/chat-staging/complete",
         "/api/one/pod/files/chat-staging/content",
         "/api/one/pod/files/chat-staging/promote",
+        "/api/one/pod/files/chat-staging/unpromote",
         "/api/one/pod/files/wiki/overview",
         "/api/one/pod/files/wiki/page",
         "/api/one/pod/files/wiki/opt-in",
@@ -115,6 +116,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/turn/stream",
         "/api/one/pod/turn/cancel",
         "/api/one/pod/puppy/models",
+        "/api/one/pod/puppy/probe",
         "/api/one/pod/plaid/vault/link-token",
         "/api/one/pod/plaid/vault/exchange",
         "/api/one/pod/plaid/vault/snapshot",
@@ -151,6 +153,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/calendar/schedule/brief",
         "/api/one/pod/calendar/invitations",
         "/api/one/pod/calendar/invitations/decision",
+        "/api/one/pod/calendar/invitations/day-view",
         "/api/one/pod/calendar/invitations/draft",
         "/api/one/pod/calendar/meetings/library",
         "/api/one/pod/calendar/meetings/files",
@@ -218,6 +221,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/ai-selection/deactivate",
         "/api/one/pod/circle-rules",
         "/api/one/pod/circle-rules/preview",
+        "/api/one/pod/goals-plan",
     }
 )
 APP_SURFACE_PREFIXES: tuple[str, ...] = (

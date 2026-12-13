@@ -541,9 +541,9 @@ async def _fetch_finnhub_quote(ticker: str) -> Dict[str, Any]:
             "change_percent": float(quote["dp"]) if quote.get("dp") is not None else None,
             "volume": None,
             "market_cap": market_cap,
-            "pe_ratio": 0,
-            "pb_ratio": 0,
-            "dividend_yield": 0,
+            "pe_ratio": None,
+            "pb_ratio": None,
+            "dividend_yield": None,
             "company_name": str(profile.get("name") or symbol),
             "sector": str(profile.get("finnhubIndustry") or "Unknown"),
             "industry": str(profile.get("finnhubIndustry") or "Unknown"),
@@ -609,6 +609,33 @@ async def _fetch_pmp_quote(ticker: str) -> Dict[str, Any]:
             details_payload[0] if isinstance(details_payload, list) and details_payload else {}
         )
 
+        def _positive_metric(*candidates: Any) -> float | None:
+            for candidate in candidates:
+                if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
+                    val = float(candidate)
+                    if math.isfinite(val) and val > 0:
+                        return val
+            return None
+
+        raw_last_div = (
+            details.get("lastDividend")
+            if details.get("lastDividend") is not None
+            else details.get("lastDiv")
+        )
+        resolved_div_yield = _positive_metric(
+            row.get("dividendYield"), details.get("dividendYield")
+        )
+        if (
+            resolved_div_yield is None
+            and isinstance(raw_last_div, (int, float))
+            and not isinstance(raw_last_div, bool)
+            and float(raw_last_div) > 0
+            and price > 0
+        ):
+            computed_yield = float(raw_last_div) / price
+            if math.isfinite(computed_yield) and 0 < computed_yield < 1.0:
+                resolved_div_yield = computed_yield
+
         return {
             "ticker": symbol,
             "price": price,
@@ -617,9 +644,9 @@ async def _fetch_pmp_quote(ticker: str) -> Dict[str, Any]:
             else None,
             "volume": int(row["volume"]) if row.get("volume") is not None else None,
             "market_cap": float(row.get("marketCap") or details.get("marketCap") or 0),
-            "pe_ratio": 0,
-            "pb_ratio": 0,
-            "dividend_yield": 0,
+            "pe_ratio": _positive_metric(row.get("pe"), details.get("pe")),
+            "pb_ratio": _positive_metric(row.get("priceToBook"), details.get("priceToBook")),
+            "dividend_yield": resolved_div_yield,
             "company_name": str(details.get("companyName") or row.get("name") or symbol),
             "sector": str(details.get("sector") or "Unknown"),
             "industry": str(details.get("industry") or "Unknown"),

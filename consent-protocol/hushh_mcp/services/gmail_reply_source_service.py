@@ -30,7 +30,7 @@ import secrets
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from email.utils import getaddresses
+from email.utils import getaddresses, parseaddr
 from typing import Any, Literal
 
 from cryptography.exceptions import InvalidTag
@@ -100,9 +100,9 @@ RETRYABLE = "REPLY_SOURCE_RETRYABLE"
 UNAVAILABLE = "MAIL_REPLY_UNAVAILABLE"
 
 
-ReplyMode = Literal["reply", "reply_all", "follow_up"]
+ReplyMode = Literal["reply", "reply_all", "follow_up", "hand_over"]
 ReplySurface = Literal["voice", "typed_chat"]
-_VALID_REPLY_MODES = frozenset({"reply", "reply_all", "follow_up"})
+_VALID_REPLY_MODES = frozenset({"reply", "reply_all", "follow_up", "hand_over"})
 _VALID_REPLY_SURFACES = frozenset({"voice", "typed_chat"})
 
 
@@ -384,6 +384,8 @@ def reply_source_from_message(
     headers = _header_map(message)
     routing_headers = headers
     cc_list: tuple[str, ...] = ()
+    if effective_mode == "hand_over" and "SENT" in labels:
+        raise _error(TARGET_AMBIGUOUS, "That email has no one waiting on you to answer.", 422)
     if "SENT" in labels:
         # Follow up the original addressee(s) while excluding the owner.
         if not owner_email or not headers.get("to"):
@@ -412,6 +414,29 @@ def reply_source_from_message(
             recipient_email, recipient_display = _recipient(
                 routing_headers, owner_email=owner_email.lower()
             )
+    elif effective_mode == "hand_over":
+        # Someone handed the conversation over and copied the owner: the owner answers the person
+        # who is waiting, the first person the email was written to who is neither the owner nor
+        # the one who handed it over. The one who handed it over is not written to again.
+        owner_key = _mailbox_key(owner_email) if owner_email else ""
+        sender_key = _mailbox_key(parseaddr(_safe_header(headers.get("from", "")))[1])
+        waiting = [
+            (n, a.strip().lower())
+            for n, a in getaddresses([_safe_header(headers.get("to", ""))])
+            if a.strip() and "@" in a and _mailbox_key(a) not in {owner_key, sender_key}
+        ]
+        if not waiting:
+            raise _error(TARGET_AMBIGUOUS, "That email has no one waiting on you to answer.", 422)
+        waiting_name, waiting_addr = waiting[0]
+        recipient_email = normalize_draft({"to": waiting_addr, "subject": "", "body": ""}).to[0]
+        recipient_display = _display_name(waiting_name, recipient_email)
+        cc_list = tuple(
+            address
+            for address in _collect_reply_all_cc(
+                headers, owner_email=owner_email, primary_to=recipient_email
+            )
+            if _mailbox_key(address) != sender_key
+        )
     else:
         recipient_email, recipient_display = _recipient(
             routing_headers, owner_email=owner_email.lower()
@@ -488,7 +513,7 @@ async def read_reply_source(
         require_access=require_access,
         expect_account=expected_account,
     )
-    need_cc = mode in {"reply_all", "follow_up"}
+    need_cc = mode in {"reply_all", "follow_up", "hand_over"}
     try:
         message = (
             await reader.reply_source(message_id, include_cc=True)

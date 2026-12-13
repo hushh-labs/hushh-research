@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from hushh_mcp.agents.base_agent import HushhAgent
+from hushh_mcp.consent.token import validate_token
 from hushh_mcp.constants import GEMINI_MODEL, ConsentScope
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
 from hushh_mcp.runtime_providers import (
@@ -221,6 +222,33 @@ class PortfolioImportAgent(HushhAgent):
         logger.info(f"📄 Portfolio Import Agent processing: {filename}")
 
         try:
+            # 0. Enforce consent token validation (VAULT_OWNER or PORTFOLIO_IMPORT)
+            if not consent_token or not str(consent_token).strip():
+                return ImportResult(
+                    success=False,
+                    error="Access denied: missing portfolio import consent token",
+                )
+            is_authorized = False
+            rejection_reason = "invalid_scope"
+            matched_grant = None
+            for allowed_scope in (ConsentScope.VAULT_OWNER, ConsentScope.PORTFOLIO_IMPORT):
+                valid, reason, parsed_token = validate_token(consent_token, allowed_scope)
+                if valid and parsed_token is not None:
+                    is_authorized = True
+                    matched_grant = parsed_token
+                    break
+                rejection_reason = reason or rejection_reason
+            if not is_authorized or matched_grant is None:
+                return ImportResult(
+                    success=False,
+                    error=f"Access denied: {rejection_reason}",
+                )
+            if matched_grant.user_id != user_id:
+                return ImportResult(
+                    success=False,
+                    error="Access denied: consent token user mismatch",
+                )
+
             # 1. Detect file type
             ext = filename.lower().split(".")[-1]
             file_type = self.SUPPORTED_EXTENSIONS.get(ext)
@@ -241,9 +269,10 @@ class PortfolioImportAgent(HushhAgent):
             else:
                 return ImportResult(success=False, error=f"Unknown file type: {file_type}")
 
-            # 3. LLM enhancement if holdings incomplete
-            if len(portfolio.holdings) < 3:
-                logger.info("Holdings incomplete, attempting LLM enhancement")
+            # 3. LLM enhancement ONLY when structured parsing yielded zero holdings
+            # (valid 1- or 2-holding accounts must never re-run LLM extraction or duplicate rows)
+            if len(portfolio.holdings) == 0:
+                logger.info("No structured holdings extracted, attempting LLM enhancement")
                 portfolio = await self._enhance_with_llm(
                     portfolio, file_content, file_type, filename
                 )
@@ -370,14 +399,21 @@ Document text:
 
             data = json.loads(response_text)
 
-            # Update portfolio with LLM-extracted data
+            # Update portfolio with LLM-extracted data (deduplicated by symbol)
+            existing_symbols = {
+                str(existing.symbol or "").strip().upper()
+                for existing in portfolio.holdings
+                if str(existing.symbol or "").strip()
+            }
             if data.get("holdings"):
                 for item in data["holdings"]:
-                    if not item.get("symbol"):
+                    raw_sym = str(item.get("symbol") or "").strip().upper()
+                    if not raw_sym or raw_sym in existing_symbols:
                         continue
+                    existing_symbols.add(raw_sym)
 
                     holding = EnhancedHolding(
-                        symbol=item.get("symbol", "").upper(),
+                        symbol=raw_sym,
                         name=item.get("name", item.get("symbol", "")),
                         quantity=float(item.get("quantity", 0) or 0),
                         price_per_unit=float(item.get("price", 0) or 0),

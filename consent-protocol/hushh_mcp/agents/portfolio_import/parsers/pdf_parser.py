@@ -84,11 +84,12 @@ class PDFParser:
 
                 portfolio.holdings = holdings
 
-                # Calculate totals
+                # Calculate totals (sum market_value across ALL holdings when header ending_value was absent)
+                compute_ending_from_holdings = portfolio.ending_value == 0
                 for h in holdings:
                     portfolio.total_cost_basis += h.cost_basis
                     portfolio.total_unrealized_gain_loss += h.unrealized_gain_loss
-                    if portfolio.ending_value == 0:
+                    if compute_ending_from_holdings:
                         portfolio.ending_value += h.market_value
 
                 logger.info(f"PDF Parser: {len(holdings)} holdings, ${portfolio.ending_value:,.2f}")

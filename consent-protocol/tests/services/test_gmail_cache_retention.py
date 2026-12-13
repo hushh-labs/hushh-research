@@ -424,7 +424,7 @@ def connected_gmail(engine, monkeypatch, active_account_lifecycle):
     from hushh_mcp.services import owner_placement_guard
 
     async def selected_fixture_placement(user_id: str) -> str:
-        return "shared" if user_id in {"owner-a", "owner-b"} else "unplaced"
+        return "hussh_pods" if user_id in {"owner-a", "owner-b"} else "unplaced"
 
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", selected_fixture_placement)
     source = (ROOT / "consent-protocol/db/legacy/init_legacy_schema.sql").read_text()

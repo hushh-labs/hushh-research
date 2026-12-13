@@ -125,8 +125,11 @@ export function isPooledSandboxSwitchAvailable(): boolean {
     .trim()
     .toLowerCase();
   if (explicit === "0" || explicit === "false") return false;
-  const env = String(process.env.NEXT_PUBLIC_APP_ENV ?? "").trim().toLowerCase();
-  return env === "dev" || env === "uat" || env === "production";
+  if (explicit === "1" || explicit === "true") return true;
+  const appEnv = String(process.env.NEXT_PUBLIC_APP_ENV ?? "")
+    .trim()
+    .toLowerCase();
+  return appEnv === "dev" || appEnv === "uat" || appEnv === "production";
 }
 
 /**
@@ -170,5 +173,18 @@ export function isPrivatePodBinding(binding: Record<string, unknown>): boolean {
     (binding.deployment_target === "gcp" || binding.deployment_target === "azure")
     && binding.hosting_mode === "hussh_hosted"
     && binding.environment === "dev"
+  );
+}
+
+/** Only the hub can attest to an active pooled sandbox on the approved Edge. */
+export function supportsPuppyRelay(status: {
+  hostingMode?: string | null;
+  deploymentTarget?: string | null;
+  puppySandboxRelayEnabled?: boolean;
+}): boolean {
+  return status.hostingMode === "byoc" || (
+    status.hostingMode === "hussh_pods" &&
+    status.deploymentTarget === "ace" &&
+    status.puppySandboxRelayEnabled === true
   );
 }

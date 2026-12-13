@@ -66,7 +66,7 @@ TaskSuggestionInput = TaskSuggestionRequest | GoalTaskMatchRequest
 
 def task_suggestion_input_enabled(request: TaskSuggestionInput) -> bool:
     if isinstance(request, GoalTaskMatchRequest):
-        return _clean_env("HUSHH_DEPLOY_ENV").lower() in {"dev", "development"}
+        return _clean_env("HUSHH_DEPLOY_ENV").lower() in {"dev", "development", "uat", "staging"}
     return one_todo_suggestions_enabled()
 
 

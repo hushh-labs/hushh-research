@@ -218,6 +218,14 @@ async def propose_gmail_mailbox_change(
     inbox, sent or anywhere. limit is how many matching emails, 1 to 25. label is
     the label name for add_label and remove_label only.
     """
+    if getattr(tool_context, "tool_confirmation", None) is not None:
+        from hushh_mcp.one_adk.scheduled_action_approval import (
+            execute_resumed_scheduled_pod_action,
+        )
+
+        return await execute_resumed_scheduled_pod_action(
+            tool_context, tool_name="propose_gmail_mailbox_change"
+        )
     from hushh_mcp.one_adk.workspace_mcp_tools import _owner
 
     user_id = await _owner(tool_context, "gmail")
@@ -229,6 +237,13 @@ async def propose_gmail_mailbox_change(
 
     # Recovering from Trash uses Gmail's dedicated /messages/{id}/untrash endpoint.
     if raw_action == "untrash":
+        from hushh_mcp.one_adk.scheduled_action_approval import is_scheduled_action_surface
+
+        if is_scheduled_action_surface(tool_context):
+            return {
+                "status": "unavailable",
+                "message": "Recovering emails from Trash requires an interactive chat session.",
+            }
         offered_ids, offered_account, _, ordinal_error = _resolve_offered_message_ids(
             tool_context, user_id=user_id, ordinals=ordinals, max_items=25
         )
@@ -368,6 +383,35 @@ async def propose_gmail_mailbox_change(
             "truncated": bool(preview.get("truncated")),
         },
     }
+    from hushh_mcp.one_adk.scheduled_action_approval import (
+        is_scheduled_action_surface,
+        park_scheduled_pod_action,
+    )
+
+    if is_scheduled_action_surface(tool_context):
+        return await park_scheduled_pod_action(
+            tool_context,
+            tool_name="propose_gmail_mailbox_change",
+            raw_arguments={
+                "action": action,
+                "query": query,
+                "mailbox": mailbox,
+                "limit": limit,
+                "label": label,
+            },
+            proposal_id=proposal["proposal_id"],
+            connector_id="gmail",
+            connector_label="Gmail",
+            tool_label=confirm_label,
+            expires_at=proposal["expires_at"],
+            display_arguments={
+                "summary": summary,
+                "action": resolved_action,
+                "label": resolved_label,
+                "matchedEmails": len(messages),
+                "messages": messages,
+            },
+        )
     tool_context.state[_STATE_PENDING_DIRECTIVE] = directive
     return {
         "status": "confirmation_required",

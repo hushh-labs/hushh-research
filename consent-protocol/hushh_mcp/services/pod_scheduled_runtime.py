@@ -11,7 +11,10 @@ def active_scheduled_tasks() -> ScheduledTasks:
     from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime
     from hushh_mcp.services.pod_platform import workload_platform
     from hushh_mcp.services.pod_role import require_serving_role
-    from hushh_mcp.services.pod_sandbox_scheduled_delivery import SandboxScheduledDelivery
+    from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
+        SandboxScheduledDelivery,
+        sandbox_scheduled_delivery_enabled,
+    )
     from hushh_mcp.services.pod_scheduled_authority import ScheduledGrantAuthority
     from hushh_mcp.services.pod_scheduled_delivery import (
         GcpScheduledDelivery,
@@ -27,7 +30,7 @@ def active_scheduled_tasks() -> ScheduledTasks:
     if (
         authority is None
         or log is None
-        or authority.environment not in {"dev", "development", "uat"}
+        or not sandbox_scheduled_delivery_enabled(authority.environment)
     ):
         raise ScheduleRefused("SCHEDULE_AUTHORITY_UNAVAILABLE")
     existing = getattr(authority, "scheduled_tasks", None)

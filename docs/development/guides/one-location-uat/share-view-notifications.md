@@ -126,8 +126,11 @@ the scope, then turn it off from Chat. Verify the saved preference on both
 surfaces and that requests already waiting still require an answer. Ask Chat to
 enable automatic approval for three hours. Confirm the named scope and duration
 in the conversation. With five minutes left, submit a one-hour request from
-an eligible test contact while the owner's Chat is open and Location is on.
-Verify both devices show the grant ending at the rule deadline. A new request
+an eligible test contact while the owner's vault is locked and One is closed.
+Verify the requester sees approval before the owner opens One. If no device has
+published a point, the map should show that it is waiting for an update. Check
+that the owner receives no pending-request reminder and that both devices show
+the grant ending at the rule deadline. A new request
 after that deadline stays pending. A client without timed approval support must
 keep the requested limit and explain that it cannot create the timed rule.
 

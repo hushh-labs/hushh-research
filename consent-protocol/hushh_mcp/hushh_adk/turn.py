@@ -7,12 +7,12 @@ import copy
 import logging
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from google.adk.agents import LlmAgent
-from google.adk.agents.run_config import RunConfig
+from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.apps import App
 from google.adk.events import Event
 from google.adk.plugins.base_plugin import BasePlugin
@@ -163,8 +163,13 @@ async def run_specialist_adk_turn(
     first_event_timeout_s: float = 20,
     between_event_timeout_s: float = 20,
     total_timeout_s: float = 60,
+    on_partial_text: Callable[[str], None] | None = None,
 ) -> SpecialistAdkTurn:
     """Run once with caller-built model/transport and fresh turn-local storage.
+
+    `on_partial_text`, when given, hears the answer as the model writes it: the text so far, each
+    time it grows. The answer itself is still only the final response; a model that does not stream
+    simply never calls it.
 
     Agent builders own model configuration and the shared tool-error callback.
     This helper does not replay a whole turn on provider failure, because a
@@ -244,8 +249,13 @@ async def run_specialist_adk_turn(
                 user_id=user_id,
                 session_id=session.id,
                 new_message=user_message,
-                run_config=RunConfig(max_llm_calls=max_llm_calls, telemetry=private_telemetry()),
+                run_config=RunConfig(
+                    max_llm_calls=max_llm_calls,
+                    telemetry=private_telemetry(),
+                    **({"streaming_mode": StreamingMode.SSE} if on_partial_text else {}),
+                ),
             )
+            heard = ""
             async for event in bounded_adk_events(
                 source,
                 first_event_timeout_s=first_event_timeout_s,
@@ -259,6 +269,21 @@ async def run_specialist_adk_turn(
                     reported_failure = True
                 if event.author == agent.name and event.output is not None:
                     structured_output = copy.deepcopy(event.output)
+                if (
+                    on_partial_text
+                    and event.author == agent.name
+                    and getattr(event, "partial", False)
+                    and event.content
+                ):
+                    heard += "".join(
+                        part.text
+                        for part in event.content.parts or []
+                        if isinstance(part.text, str) and not part.thought
+                    )
+                    try:
+                        on_partial_text(heard)
+                    except Exception:  # noqa: BLE001 - watching the answer never breaks it
+                        logger.debug("specialist_runner.partial_text_failed")
                 if event.author == agent.name and event.is_final_response() and event.content:
                     text = "".join(
                         part.text

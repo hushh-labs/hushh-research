@@ -416,7 +416,8 @@ def test_one_conversation_with_several_requests_is_one_card_that_keeps_every_obl
         "Confirm the Birch quote",
         "Share the site photos",
     ]
-    assert card["title"] == "Send the signed NDA"
+    # The card names every open request, in the order its rows show them; it is led by the one due first.
+    assert card["title"] == "Send signed NDA, confirm Birch quote and share site photos"
     assert card["due"]["label"] == "Needed by 24 November"
     # Each obligation carries its own proof, and none shares another's.
     assert [o["evidence"][0]["quote"] for o in card["obligations"]] == [
@@ -439,8 +440,8 @@ def test_settling_one_obligation_never_removes_the_others():
         "Confirm the Birch quote": "open",
         "Share the site photos": "open",
     }
-    # The card leads with an open one, and the settled one keeps the message that settled it.
-    assert card["title"] in {"Confirm the Birch quote", "Share the site photos"}
+    # The card names the open ones only, and the settled one keeps the message that settled it.
+    assert card["title"] == "Confirm Birch quote and share site photos"
     nda = next(o for o in card["obligations"] if o["status"] == "resolved")
     assert nda["resolution"]["quote"] == "The signed NDA is attached"
     assert nda["resolution"]["direction"] == "sent"
@@ -1717,3 +1718,35 @@ def test_the_repeat_prompt_says_what_code_rejected_and_the_first_prompt_says_not
     assert "corrections" not in json.loads(
         model_prompt(packet, None, {alias: ["not_a_known_code"]})
     )
+
+
+async def test_the_brief_reports_which_step_it_is_on_and_never_any_mail_content():
+    fake = _mailbox()
+    seen: list[tuple[str, dict]] = []
+
+    async def stage(name, detail):
+        seen.append((name, detail))
+
+    async def answer(prompt):
+        return _raw()
+
+    await _brief(fake, answer, on_stage=stage)
+
+    assert [name for name, _ in seen] == ["reading", "assessing"]
+    # A step and at most a count: no subject, sender, quote or address can be in a stage.
+    assert seen[0][1] == {}
+    assert set(seen[1][1]) == {"messages"} and seen[1][1]["messages"] > 0
+
+
+async def test_a_progress_report_that_fails_never_fails_the_brief():
+    fake = _mailbox()
+
+    async def stage(name, detail):
+        raise RuntimeError("the socket closed")
+
+    async def answer(prompt):
+        return _raw()
+
+    result, _ = await _brief(fake, answer, on_stage=stage)
+
+    assert result["attention"] == [] and "coverage" in result

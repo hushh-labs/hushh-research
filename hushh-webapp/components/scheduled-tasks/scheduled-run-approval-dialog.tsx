@@ -12,11 +12,12 @@ import { ExternalConnectorService } from "@/lib/services/external-connector-serv
 import type { PodScheduledTasksClient, ScheduledApprovalReview, ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-export function ScheduledRunApprovalDialog({ task, client, vaultOwnerToken, onExit }: {
+export function ScheduledRunApprovalDialog({ task, client, vaultOwnerToken, onExit, inline = false }: {
   task: ScheduledTask;
   client: PodScheduledTasksClient;
-  vaultOwnerToken: string;
+  vaultOwnerToken: string | null;
   onExit: () => void;
+  inline?: boolean;
 }) {
   const [review, setReview] = useState<ScheduledApprovalReview | null>(null);
   const [message, setMessage] = useState("");
@@ -47,30 +48,50 @@ export function ScheduledRunApprovalDialog({ task, client, vaultOwnerToken, onEx
     if (!busy) onExit();
     return true;
   };
-  useBackLayer(ROUTES.ONE_TASKS, 3, close);
+  useBackLayer(ROUTES.ONE_TASKS, inline ? 0 : 3, close);
 
   async function approve() {
     const active = operation.current;
-    if (!review?.preview.podReview || !active?.isCurrent() || attempted.current) return;
+    if (!review || !active?.isCurrent() || attempted.current) return;
+    if (review.preview.kind === "mcp_call_review" && !review.preview.podReview) return;
     if (Date.parse(review.preview.expiresAt) <= serverNow()) {
       setReview(null);
       setMessage("This approval expired. Refresh the run to check its current status.");
       return;
     }
+    const currentReview = review;
     attempted.current = true;
     setBusy(true);
     setReview(null);
     try {
-      const approval = await ExternalConnectorService.confirmMcpCall({
-        vaultOwnerToken,
-        scheduled: true,
-        conversationId: review.preview.podReview.conversationId,
-        reference: review.preview,
-        signal: active.signal,
-        isEffectCurrent: active.isCurrent,
-      });
-      if (!active.isCurrent()) return;
-      await client.continueParkedRun(review, approval, active.signal);
+      if (currentReview.preview.kind === "pod_action_review") {
+        await client.continueParkedRun(
+          currentReview,
+          {
+            proposalId: currentReview.preview.proposalId,
+            pendingHandle: currentReview.preview.pendingHandle,
+            connectorId: currentReview.preview.connectorId,
+            toolName: currentReview.preview.toolName,
+            receipt: currentReview.preview.receipt,
+          },
+          active.signal,
+        );
+      } else {
+        if (!vaultOwnerToken) {
+          setMessage("Unlock your vault to approve this external connector action.");
+          return;
+        }
+        const approval = await ExternalConnectorService.confirmMcpCall({
+          vaultOwnerToken,
+          scheduled: true,
+          conversationId: currentReview.preview.podReview!.conversationId,
+          reference: currentReview.preview,
+          signal: active.signal,
+          isEffectCurrent: active.isCurrent,
+        });
+        if (!active.isCurrent()) return;
+        await client.continueParkedRun(currentReview, approval, active.signal);
+      }
       if (active.isCurrent()) onExit();
     } catch {
       if (active.isCurrent()) {
@@ -81,6 +102,34 @@ export function ScheduledRunApprovalDialog({ task, client, vaultOwnerToken, onEx
     }
   }
 
+  const preview = <>
+    {review && (
+      <div className="space-y-2">
+        <p className="break-words text-sm font-medium">{review.preview.connectorLabel} · {review.preview.toolLabel.replaceAll("_", " ")}</p>
+        <ReviewArguments args={review.preview.arguments} />
+      </div>
+    )}
+    {message ? (
+      <p role="alert" className="text-sm text-muted-foreground">{message}</p>
+    ) : !review && (
+      <p role="status" className="text-sm text-muted-foreground">{busy ? "Continuing the run…" : "Loading the action for review…"}</p>
+    )}
+  </>;
+  const actions = <>
+    <Button variant="outline" disabled={busy} onClick={close}>Close</Button>
+    {message ? (
+      <Button onClick={onExit}>Refresh run</Button>
+    ) : (
+      <Button disabled={!review || busy} onClick={() => void approve()}>Allow once</Button>
+    )}
+  </>;
+
+  if (inline) {
+    return <section aria-label="Review scheduled action" className="space-y-2">
+      {preview}
+      <div className="flex flex-wrap gap-2">{actions}</div>
+    </section>;
+  }
   return (
     <Dialog modal open onOpenChange={open => { if (!open) close(); }}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-md">
@@ -88,25 +137,8 @@ export function ScheduledRunApprovalDialog({ task, client, vaultOwnerToken, onEx
           <DialogTitle>Review scheduled action</DialogTitle>
           <DialogDescription>Allow this exact connector action once to continue the paused run.</DialogDescription>
         </DialogHeader>
-        {review && (
-          <div className="space-y-2">
-            <p className="break-words text-sm font-medium">{review.preview.connectorLabel} · {review.preview.toolLabel.replaceAll("_", " ")}</p>
-            <ReviewArguments args={review.preview.arguments} />
-          </div>
-        )}
-        {message ? (
-          <p role="alert" className="text-sm text-muted-foreground">{message}</p>
-        ) : !review && (
-          <p role="status" className="text-sm text-muted-foreground">{busy ? "Continuing the run…" : "Loading the action for review…"}</p>
-        )}
-        <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={close}>Close</Button>
-          {message ? (
-            <Button onClick={onExit}>Refresh run</Button>
-          ) : (
-            <Button disabled={!review || busy} onClick={() => void approve()}>Allow once</Button>
-          )}
-        </DialogFooter>
+        {preview}
+        <DialogFooter>{actions}</DialogFooter>
       </DialogContent>
     </Dialog>
   );

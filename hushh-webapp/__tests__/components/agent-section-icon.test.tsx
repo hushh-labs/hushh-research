@@ -54,12 +54,16 @@ describe("AgentSectionIcon roster palette", () => {
     expect(goals).toHaveAttribute("data-agent-icon-kind", "custom");
     const goalsGlyph = goals.querySelector("svg");
     expect(goalsGlyph).toHaveAttribute("viewBox", "0 0 256 256");
-    expect(container.querySelectorAll("svg")).toHaveLength(5);
+    const kyc = screen.getByTestId("one-agent-icon-identity-verification");
+    expect(kyc).toHaveAttribute("data-agent-icon-kind", "custom");
+    const kycGlyph = kyc.querySelector("svg");
+    expect(kycGlyph).toHaveAttribute("viewBox", "0 0 256 256");
+    expect(container.querySelectorAll("svg")).toHaveLength(6);
     expect(container.querySelectorAll("img")).toHaveLength(18);
     const files = screen.getByTestId("one-agent-icon-files").querySelector("svg");
     expect(files).toHaveAttribute("viewBox", "0 0 256 256");
     for (const svg of container.querySelectorAll("svg")) {
-      if (svg === goalsGlyph) continue;
+      if (svg === goalsGlyph || svg === kycGlyph) continue;
       expect(svg.getAttribute("viewBox")).toBe(svg === files ? "0 0 256 256" : "0 0 64 64");
     }
   });

@@ -187,6 +187,9 @@ class FilesLibrary:
     async def read_chunk(self, file_id: str, index: int) -> bytes:
         return await transfers.read_chunk(self, file_id, index)
 
+    async def replace_content(self, file_id: str, *, revision: int, data: bytes) -> dict[str, Any]:
+        return await transfers.replace_content(self, file_id, revision=revision, data=data)
+
     async def list_folder(
         self, parent: str = "root", cursor: str = "", *, trash: bool = False
     ) -> dict[str, Any]:

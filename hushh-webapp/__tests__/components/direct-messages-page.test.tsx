@@ -2011,4 +2011,114 @@ describe("DirectMessagesPage", () => {
       vi.stubGlobal("ResizeObserver", BaseResizeObserver);
     }
   });
+
+  it("shows starter quick actions in empty People threads and recovery actions when disconnected or without connections", async () => {
+    const starterView = renderConnectionThread();
+    await screen.findByText("Start the conversation with Ankit Kumar Singh.");
+    fireEvent.click(screen.getByRole("button", { name: "Write a message" }));
+    expect(screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Share photo" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Share document" })).toBeEnabled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    starterView.unmount();
+
+    mocks.search = "";
+    mocks.listConnectionsPage.mockResolvedValueOnce({
+      items: [], page: 1, hasMore: false, totalCount: 0, audience: "all",
+    });
+    const inboxView = renderConnectionThread();
+    fireEvent.click(await screen.findByRole("button", { name: "Start a new chat" }));
+    const picker = await screen.findByRole("dialog", { name: "New chat" });
+    expect(await within(picker).findByRole("link", { name: "Find people in Connect" })).toHaveAttribute(
+      "href",
+      "/one/connect",
+    );
+    inboxView.unmount();
+
+    mocks.search = "person=person-1";
+    mocks.getConversationWithPerson.mockResolvedValueOnce({
+      conversation: null,
+      peerPersonRef: "person-1",
+      peerDisplayName: "Ankit Kumar Singh",
+      peerPhotoUrl: null,
+      canSend: false,
+      disconnectedNotice: "You are no longer connected.",
+    });
+    renderConnectionThread();
+    const notice = await screen.findByText("You are no longer connected.");
+    const emptyState = notice.closest('[role="status"]') as HTMLElement;
+    expect(within(emptyState).getByRole("link", { name: "Open Connect" })).toHaveAttribute("href", "/one/connect");
+    fireEvent.click(within(emptyState).getByRole("button", { name: "Back to messages" }));
+    expect(mocks.router.replace).toHaveBeenCalledWith("/one/messages", { scroll: false });
+  });
+
+  it("keeps the DM composer unlocked when preflight attachment validation fails", async () => {
+    mocks.sendMessage.mockRejectedValueOnce(
+      new DirectMessagesServiceRequestError(422, "Choose a valid document.", {
+        code: "DIRECT_MESSAGE_VALIDATION_FAILED",
+        preflight: true,
+      }),
+    );
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    const docInput = document.querySelector(
+      'input[type="file"][accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,.pdf,.docx,.txt"]',
+    ) as HTMLInputElement;
+    const badPdf = new File(["not-a-pdf"], "broken.pdf", { type: "application/pdf" });
+    fireEvent.change(docInput, { target: { files: [badPdf] } });
+    fireEvent.change(composer, { target: { value: "See attached" } });
+    const messagesCallsBefore = mocks.getConversationMessages.mock.calls.length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(mocks.sendMessage).toHaveBeenCalledOnce());
+
+    expect(await screen.findByText("Choose a valid document.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+    expect(composer).not.toHaveAttribute("readonly");
+    expect(composer).toHaveValue("See attached");
+    const removeAttachment = screen.getByRole("button", { name: "Remove attachment" });
+    expect(removeAttachment).toBeEnabled();
+    fireEvent.click(removeAttachment);
+    expect(screen.queryByLabelText("Selected attachment")).not.toBeInTheDocument();
+    expect(mocks.getConversationMessages).toHaveBeenCalledTimes(messagesCallsBefore);
+  });
+
+  it("keeps composer editable when idToken fails before POST while preserving Retry lock for uncertain network failures", async () => {
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    await waitFor(() => expect(composer).toBeEnabled());
+
+    mocks.user.getIdToken.mockRejectedValueOnce(new Error("Firebase auth offline"));
+    fireEvent.change(composer, { target: { value: "Draft before token glitch" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled(),
+    );
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(composer).not.toHaveAttribute("readonly");
+
+    mocks.sendMessage
+      .mockRejectedValueOnce(new Error("Connection reset"))
+      .mockResolvedValueOnce({
+        conversation: mocks.conversation,
+        message: {
+          id: "recovered-id",
+          conversationId: "conversation-1",
+          senderIsViewer: true,
+          content: "Draft before token glitch",
+          createdAt: "2026-10-06T10:02:00.000Z",
+          readAt: null,
+        },
+      });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(composer).toHaveAttribute("readonly");
+    await waitFor(() => expect(retry).toBeEnabled());
+    fireEvent.click(retry);
+    await screen.findByText("Draft before token glitch");
+  });
 });

@@ -334,6 +334,16 @@ POD_SPECIALIST_EXECUTION: dict[str, dict[str, Any]] = {
         confirmation_owner="hub",
         why="Financial analysis needs the consented projection service; hub only today.",
     ),
+    "agent_identity_verification": _declare(
+        executes_in_pod=False,
+        information_source="hub",
+        write_scope="none",
+        confirmation_owner="hub",
+        why=(
+            "The owner starts a Stripe-hosted identity check from One. The hub "
+            "owns the profile status and reconciles signed Stripe results."
+        ),
+    ),
     "agent_kyc": _declare(
         executes_in_pod=False,
         information_source="hub",

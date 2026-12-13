@@ -83,6 +83,7 @@ DELETE,GET,POST /api/one/world-model/source-reviews
 POST /api/one/world-model/source-reviews/complete
 POST /api/one/calendar/invitations
 POST /api/one/calendar/invitations/decision
+POST /api/one/calendar/invitations/day-view
 POST /api/one/calendar/schedule/today
 POST /api/one/calendar/schedule/availability
 POST /api/one/calendar/attendance/review
@@ -232,6 +233,7 @@ POST /api/one/mail/overview/search
 POST /api/one/mail/overview/open
 POST /api/one/mail/overview/reply-source
 POST /api/one/mail/overview/brief
+POST /api/one/mail/overview/brief/stream
 POST /api/one/mail/overview/completed
 POST /api/one/voice/mail/open
 GET /api/one/voice/pending-actions
@@ -246,6 +248,8 @@ POST /api/pkm/memory/rewrite
 GET /api/one/answer-requests/runtime
 POST /api/one/answer-requests/{request_id}/pod-composition-receipt
 GET /api/one/finance/shares/active-recipients
+GET /api/one/identity-verification/status
+POST /api/one/identity-verification/session
 GET,PUT /api/one/plg/preferences
 GET,PUT /api/one/plg/attempt-email/preferences
 GET,POST /api/one/plg/attempt-email/unsubscribe
@@ -464,6 +468,7 @@ POST /api/one/plg/attempt-email/feedback-state
 POST /api/one/plg/attempt-email/feedback-apply
 POST /api/one/runtime/byoc/attach/retry
 POST /api/kai/gmail/webhook
+POST /api/one/identity-verification/webhook
 GET /api/one/agent-prompt
 POST /api/one/personal-agent/adopt
 POST /api/one/personal-agent/deprovision
@@ -510,7 +515,6 @@ POST /api/one/runtime/hosting/switch
 GET /api/one/runtime/managed/readiness
 POST /api/one/runtime/managed/select
 POST /api/one/runtime/pooled-sandbox/adopt
-POST /api/one/runtime/shared/select
 POST /api/one/runtime/standby/sync
 POST /api/one/sandbox/claims
 DELETE,GET /api/one/sandbox/claims/{lease_id}

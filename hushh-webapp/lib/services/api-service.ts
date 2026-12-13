@@ -36,7 +36,7 @@ import { AuthService } from "@/lib/services/auth-service";
 import { decodeFirebaseTokenSubject } from "@/lib/auth/firebase-token-subject";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
 import type { PersonalAgentStatus } from "@/lib/services/personal-agent-status";
-import { isPrivateHostingMode } from "@/lib/one/owner-cloud";
+import { isPrivateHostingMode, supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import * as AzureByoc from "@/lib/services/azure-byoc-contract";
 import {
   extractHostedMigrationErrorMessage,
@@ -2072,26 +2072,8 @@ export class ApiService {
     return parseHostedSourceRetirementStatus(payload);
   }
 
-  static async selectSharedHosting(): Promise<{
-    hostingMode: "shared";
-    nextStep: string;
-  }> {
-    const token = await this.getFirebaseToken();
-    const response = await apiFetch("/api/one/runtime/shared/select", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({}),
-    });
-    if (!response.ok) throw new Error("SHARED_SELECT_FAILED");
-    ApiService.clearRoutingHostingBurstCache();
-    return response.json();
-  }
-
   static async switchHostingMode(options: {
-    target: "shared" | "own_cloud";
+    target: "own_cloud";
     isEffectCurrent?: () => boolean;
   }): Promise<{
     hostingMode: string;
@@ -2117,18 +2099,6 @@ export class ApiService {
       );
     }
     ApiService.clearRoutingHostingBurstCache();
-    if (options.target === "shared") {
-      try {
-        const { snapshotValidatedAuthSessionPrincipal } = await import("@/lib/auth/session-owner");
-        const principal = snapshotValidatedAuthSessionPrincipal();
-        if (principal?.ownerId) {
-          const ownerPod = await import("./owner-pod-endpoint");
-          await ownerPod.clearPinnedPodEndpoint(principal.ownerId);
-        }
-      } catch {
-        // Best-effort local pin eviction; server detach remains authoritative.
-      }
-    }
     return payload;
   }
 
@@ -4386,8 +4356,8 @@ export class ApiService {
     }
     if (!current()) throw new Error("POD_OWNER_CHANGED");
     const settled =
-      status.hostingMode === "shared" ||
-      (status.hostingMode === "byoc" && status.state === "active");
+      (status.hostingMode === "hussh_pods" || status.hostingMode === "byoc") &&
+      status.state === "active";
     if (settled && cacheAllowed) {
       ApiService.routingHostingBurstCache = {
         key,
@@ -4655,7 +4625,8 @@ export class ApiService {
       { method: "GET", headers: { Authorization: `Bearer ${vaultOwnerToken}` }, cache: "no-store" },
     );
     if (!response.ok) throw new Error(`PUPPY_ACCESS_UNAVAILABLE:${response.status}`);
-    return Boolean(((await response.json()) as { enabled?: boolean }).enabled);
+    const choice = await response.json() as { enabled?: boolean; withdrawalAvailable?: boolean };
+    return choice.enabled === true || choice.withdrawalAvailable === true;
   }
 
   static async setPuppyAccess(
@@ -4671,12 +4642,15 @@ export class ApiService {
     const transport = await ApiService.ownerPodTransport();
     const status = await ApiService.getPersonalAgentStatus();
     if (!isCurrentOwner()) throw new Error("OWNER_CHANGED");
-    if (status.hostingMode !== "byoc" || !status.hushhId) {
+    if (!status.hushhId || (enabled
+      ? !supportsPuppyRelay(status) || status.state !== "active"
+      : !isPrivateHostingMode(status.hostingMode))) {
       throw new Error("PUPPY_REQUIRES_BYOC_POD");
     }
     let revocationPending = false;
     if (enabled) {
-      await ownerPod.refreshEndpointFromHub(uid, transport);
+      const pin = await ownerPod.refreshEndpointFromHub(uid, transport);
+      if (pin.hushhId !== status.hushhId) throw new Error("POD_OWNER_CHANGED");
     }
     if (!isCurrentOwner()) throw new Error("OWNER_CHANGED");
     const response = await ApiService.apiFetch(
@@ -4691,12 +4665,20 @@ export class ApiService {
     if (!response.ok) throw new Error(`PUPPY_ACCESS_CHANGE_FAILED:${response.status}`);
     if (!enabled) {
       const changed = (await response.json()) as { bindingVersion?: number };
+      if (changed.bindingVersion === 0) return { enabled, revocationPending: false };
       const atVersion = Number(changed.bindingVersion);
       if (!Number.isInteger(atVersion) || atVersion < 1) {
         throw new Error("PUPPY_ACCESS_DISABLED_REVOCATION_RETRY_REQUIRED");
       }
       if (!isCurrentOwner()) return { enabled, revocationPending: true };
       try {
+        // Admit the app before withdrawing from a new browser.
+        if (!await ownerPod.loadPinnedEndpoint(uid)) await ownerPod.refreshEndpointFromHub(uid, transport);
+        if (!isCurrentOwner()) return { enabled, revocationPending: true };
+        const connection = await ownerPod.currentPodConnection(uid, transport);
+        if (!isCurrentOwner() || connection.endpoint.hushhId !== status.hushhId) {
+          return { enabled, revocationPending: true };
+        }
         const revoked = await ownerPod.revokeAtPod(uid, deviceId, transport, {
           atVersion,
           reason: "owner_withdrew_puppy_access",
@@ -4731,17 +4713,7 @@ export class ApiService {
   }> {
     const pinnedStatus = await ApiService.ownerDirectPuppyStatus(deviceId);
     if (pinnedStatus) return pinnedStatus;
-    const token = await ApiService.getFirebaseToken();
-    const response = await ApiService.apiFetch(
-      `/api/one/puppy/status/${encodeURIComponent(deviceId)}`,
-      {
-        method: "GET",
-        cache: "no-store",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      },
-    );
-    if (!response.ok) throw new Error(`PUPPY_STATUS_UNAVAILABLE:${response.status}`);
-    return response.json();
+    throw new Error("PUPPY_DIRECT_UNAVAILABLE");
   }
 
   static async revokeTrustedDeviceEverywhere(deviceId: string, expectedOwnerId?: string,
@@ -4923,14 +4895,62 @@ export class ApiService {
     current();
     const pin = await ownerPod.loadPinnedEndpoint(uid);
     current();
-    if (!pin) await ownerPod.refreshEndpointFromHub(uid, transport);
-    current();
-    const connection = await ownerPod.currentPodConnection(uid, transport);
+    let connection: Awaited<ReturnType<typeof ownerPod.currentPodConnection>>;
+    if (!pin) {
+      await ownerPod.refreshEndpointFromHub(uid, transport);
+      current();
+      connection = await ownerPod.currentPodConnection(uid, transport);
+    } else {
+      try {
+        connection = await ownerPod.currentPodConnection(uid, transport);
+      } catch (error) {
+        if (!access.isStalePinnedEndpointAdmissionError(error)) throw error;
+        current();
+        const refreshed = await ownerPod.refreshEndpointFromHub(uid, transport);
+        current();
+        if (!refreshed || refreshed.endpointVersion < pin.endpointVersion) {
+          throw error;
+        }
+        if (refreshed.endpointVersion === pin.endpointVersion) {
+          const message = error instanceof Error ? error.message : "";
+          const canReopenSameVersionSession =
+            refreshed.hushhId === pin.hushhId &&
+            refreshed.podKeyId === pin.podKeyId &&
+            refreshed.url === pin.url &&
+            typeof ownerPod.openPodSession === "function" &&
+            (message.startsWith("POD_CHALLENGE_REFUSED:") ||
+              message.startsWith("POD_ADMISSION_REFUSED:"));
+          if (!canReopenSameVersionSession) {
+            throw error;
+          }
+          await ownerPod.openPodSession(uid, transport, true);
+          current();
+        }
+        connection = await ownerPod.currentPodConnection(uid, transport);
+      }
+    }
     current();
     if (connection.session.role !== "app") {
       throw new Error("BROWSER_OWNER_CHANGED");
     }
     return { ownerId: uid, podId: connection.endpoint.hushhId, environment: connection.endpoint.environment };
+  }
+
+  static async testPuppyRelay(deviceId: string, vaultOwnerToken: string, signal: AbortSignal, current: () => boolean) {
+    const status = await this.getPersonalAgentStatus({ signal });
+    if (!current() || !status.hushhId || !supportsPuppyRelay(status) || status.state !== "active") {
+      throw new Error("PRIVATE_AGENT_UNAVAILABLE");
+    }
+    const catalog = await this.getPuppyDirectModels(status.hushhId, deviceId, vaultOwnerToken, signal);
+    if (!current() || signal.aborted) throw new Error("POD_OWNER_CHANGED");
+    if (catalog.status !== "available") return "offline";
+    const response = await this.ownerPodRequest(
+      `puppy/probe?deviceId=${encodeURIComponent(deviceId)}`,
+      { method: "POST", signal, cache: "no-store" }, false, undefined, status.hushhId, current,
+    );
+    if (!response.ok) throw new Error("PUPPY_PROBE_UNAVAILABLE");
+    const result = await response.json() as { state?: string };
+    return result.state;
   }
 
   static async getPuppyDirectModels(hushhId: string, deviceId: string, vaultOwnerToken: string, signal?: AbortSignal, onAgentAnswered?: () => void): Promise<{

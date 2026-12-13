@@ -1,0 +1,207 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  padding-block: clamp(16px, 4vw, 56px) 36px;
+}
+
+.heading {
+  min-width: 0;
+}
+
+.heroIcon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-block-end: 14px;
+  border-radius: var(--app-radius-lg);
+  background: var(--app-accent-tint);
+  color: var(--tone-blue);
+  font-size: 28px;
+}
+
+.heroIcon[data-tone="success"] {
+  background: var(--app-success-tint);
+  color: var(--app-success-deep);
+}
+
+.heroIcon[data-tone="caution"] {
+  background: var(--app-warning-tint);
+  color: var(--app-warning-deep);
+}
+
+:global(.dark) .heroIcon[data-tone="accent"] {
+  color: var(--app-accent-bright);
+}
+
+:global(.dark) .heroIcon[data-tone="success"] {
+  color: var(--app-success-bright);
+}
+
+:global(.dark) .heroIcon[data-tone="caution"] {
+  color: var(--app-warning-bright);
+}
+
+.heroIcon > svg {
+  width: 1em;
+  height: 1em;
+}
+
+.description {
+  max-width: 37ch;
+  margin-block-start: 10px;
+  color: var(--app-secondary-label);
+  font-size: clamp(15px, 1.4vw, 18px);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.checklist {
+  gap: 0;
+  padding: 16px;
+  outline: 1px solid var(--app-card-border-standard);
+  outline-offset: -1px;
+}
+
+.requirements {
+  margin-block-start: 8px;
+}
+
+.requirements li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: 10px;
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.requirements li + li {
+  border-block-start: 1px solid var(--app-separator);
+}
+
+.rowIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--app-neutral-fill);
+  color: var(--foreground);
+}
+
+.rowIcon > svg {
+  fill: currentColor;
+}
+
+.detail {
+  margin-block-start: 2px;
+  color: var(--app-secondary-label);
+  font-size: 13px;
+}
+
+.privacy {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-block-start: 2px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--app-separator);
+  color: var(--app-secondary-label);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.privacy svg {
+  color: var(--tone-blue);
+}
+
+:global(.dark) .privacy svg {
+  color: var(--app-accent-bright);
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin-block-start: 16px;
+}
+
+.actions a,
+.actions button {
+  min-height: 44px;
+}
+
+.error {
+  margin-block-start: 12px;
+  color: var(--destructive);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.result {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  padding-block: clamp(30px, 8vw, 108px) 36px;
+}
+
+.result .heroIcon,
+.result .description {
+  margin-inline: auto;
+}
+
+.result .actions {
+  width: min(100%, 20rem);
+  margin-block-start: 24px;
+}
+
+@media (min-width: 48rem) {
+  .layout {
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+    align-items: center;
+    gap: clamp(32px, 4vw, 56px);
+  }
+
+  .heroIcon {
+    width: 66px;
+    height: 66px;
+    margin-block-end: 18px;
+    font-size: 34px;
+  }
+
+  .checklist {
+    padding: 22px;
+  }
+}
+
+@media (max-width: 22.5rem) {
+  .checklist {
+    padding: 14px;
+  }
+
+  .requirements li {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 22.5rem) and (max-height: 39rem) {
+  .layout {
+    gap: 16px;
+    padding-block-start: 12px;
+  }
+
+  .layout .heroIcon {
+    display: none;
+  }
+
+  .requirements li {
+    padding-block: 8px;
+  }
+
+  .privacy {
+    padding-block-start: 10px;
+  }
+}

@@ -1,4 +1,4 @@
-"""Hub-only queue publication for signed Dev Sandbox requests."""
+"""Hub-only queue publication for signed Confidential Sandbox requests."""
 
 from __future__ import annotations
 
@@ -7,13 +7,14 @@ from starlette.concurrency import run_in_threadpool
 
 from api.routes.one.pod_identity_auth import verify_pod_request
 from api.routes.one.pod_scheduled_tasks import PrivateScheduleRoute
-from hushh_mcp.services.dev_simulation_guard import deploy_lane
 from hushh_mcp.services.hosted_ace_placement import retained_hosted_ace_placement
 from hushh_mcp.services.personal_agent_registry_repo import PersonalAgentRegistryRepo
 from hushh_mcp.services.pod_sandbox_scheduled_delivery import (
     OFFER_PATH,
     SandboxScheduleOffer,
     enqueue_sandbox_schedule,
+    normalize_sandbox_environment,
+    sandbox_scheduled_delivery_enabled,
     sandbox_worker_email,
 )
 from hushh_mcp.services.pod_scheduled_contracts import ScheduleRefused
@@ -65,10 +66,11 @@ async def offer_sandbox_schedule(
 async def publish_scheduled_run_notice(
     request: Request, body: ScheduledRunNotice, authorization: str | None = Header(default=None)
 ) -> Response:
-    if deploy_lane() != "dev":
+    lane = normalize_sandbox_environment()
+    if not sandbox_scheduled_delivery_enabled(lane):
         raise HTTPException(404, detail={"code": "SCHEDULE_NOTICE_UNAVAILABLE"})
     verified, row, placement = await _verified_schedule_publisher(request, authorization)
-    if placement.environment != "dev" or not row.get("user_id"):
+    if normalize_sandbox_environment(placement.environment) != lane or not row.get("user_id"):
         raise HTTPException(403, detail={"code": "SCHEDULE_NOTICE_PLACEMENT_REFUSED"})
     try:
         await run_in_threadpool(

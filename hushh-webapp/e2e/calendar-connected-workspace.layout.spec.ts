@@ -375,7 +375,7 @@ for (const width of [320, 390, 1440]) {
 }
 
 
-for (const width of [320, 390, 1440]) {
+for (const width of [320, 375, 390, 1440]) {
   test(`Invitations cards, compare times, clash confirmation and accept at ${width}px`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests, calls } = await openFixture(page, width);
     const cta = page.getByRole("button", { name: "Try Calendar Agent with One", exact: true });
@@ -412,11 +412,42 @@ for (const width of [320, 390, 1440]) {
     await expect(original.getByText("Synthetic event details for rendered QA.")).toBeVisible();
     await original.getByRole("button", { name: "Done", exact: true }).click();
     await card.getByRole("button", { name: "Offer 11:30 am" }).click();
-    const suggest = page.getByRole("dialog", { name: "Suggest a time" });
-    await expect(suggest.getByRole("button", { name: "Review suggestion" })).toBeEnabled();
-    await expect(suggest.getByLabel("Date")).toBeVisible();
-    await expect(suggest.getByLabel("Time")).toBeVisible();
+    const suggest = page.getByRole("dialog", { name: "Propose a new time" });
+    await expect(suggest.getByRole("button", { name: "Send proposal" })).toBeEnabled();
+    await expect(suggest.getByLabel("Start date")).toBeVisible();
+    await expect(suggest.getByLabel("Start time")).toBeVisible();
+    await expect(suggest.getByLabel("End date")).toBeVisible();
+    await expect(suggest.getByLabel("End time")).toBeVisible();
+    await expect(suggest.getByText("Current event time")).toBeVisible();
+    await expect(suggest.getByTestId("proposal-timeline")).toBeVisible();
     await expect(suggest).not.toContainText(/UTC|IST|GMT/);
+    // One column per person: you and the four others, with the unreadable one named as such.
+    await expect(suggest.getByRole("group", { name: /^Manish: not visible/ })).toBeVisible();
+    await expect(suggest.getByText("Calendar not shared")).toBeVisible();
+    // The layout: the proposal beside the day from a tablet up, the day under the proposal on a phone, and never wider than the screen.
+    const panel = (await suggest.locator("form > div").first().boundingBox())!, day = (await suggest.getByTestId("proposal-timeline").boundingBox())!, frame = (await suggest.boundingBox())!;
+    expect(frame.width).toBeLessThanOrEqual(Math.min(1152, width - 32) + 1);
+    if (width >= 768) {
+      expect(day.x, "the day sits beside the proposal").toBeGreaterThanOrEqual(panel.x + panel.width - 1);
+      expect(frame.width).toBeGreaterThan(720);
+      expect(panel.width).toBeLessThanOrEqual(310);
+    } else {
+      expect(day.y, "the day sits under the proposal").toBeGreaterThanOrEqual(panel.y + panel.height - 1);
+      expect(day.x).toBeGreaterThanOrEqual(frame.x);
+      // Four people and you do not fit a phone: the columns scroll sideways inside the day, the page and the sheet never do.
+      expect(await suggest.getByTestId("proposal-timeline").evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+      for (const [name, control] of [["Start date", suggest.getByLabel("Start date")], ["Start time", suggest.getByLabel("Start time")], ["End time", suggest.getByLabel("End time")], ["Send proposal", suggest.getByRole("button", { name: "Send proposal" })], ["Cancel", suggest.getByRole("button", { name: "Cancel" })], ["Previous day", suggest.getByRole("button", { name: "Previous day" })], ["a suggestion", suggest.getByRole("button", { name: /\d–\d.* [ap]m$/ }).first()]] as const) {
+        // The sheet zooms in as it opens: measure once it has settled.
+        await expect.poll(async () => (await control.boundingBox())!.height, { message: `${name} target`, timeout: 3000 }).toBeGreaterThanOrEqual(44);
+      }
+    }
+    expect(await suggest.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // The timeline answers a click: a time on the day becomes the proposal, and the fields follow it.
+    const before = await suggest.getByLabel("Start time").inputValue();
+    await suggest.getByRole("application", { name: /Day timeline/ }).focus();
+    await page.keyboard.press("ArrowDown");
+    expect(await suggest.getByLabel("Start time").inputValue()).not.toBe(before);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-detail-${testInfo.project.name}-${width}.png`) });
     await page.keyboard.press("Escape");
     await expect(suggest).toBeHidden();

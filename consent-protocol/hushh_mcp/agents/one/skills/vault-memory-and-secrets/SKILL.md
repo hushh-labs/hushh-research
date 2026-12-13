@@ -14,6 +14,7 @@ Use this playbook when reading or saving durable owner memory, citing personal w
   - `identity.md`: owner profile, role, and active goals.
   - `memory.md`: durable facts, preferences, relationships, and commitments (historically `Soul.md`).
   - `style.md`: tone, brevity, language, and formatting preferences (`propose_style_settings` stages lasting style updates; never address the owner by your own agent name).
+- Inspect any Core File cleanly with `read_core_file(name="soul"|"identity"|"style"|"memory")`. To update `soul.md`, `identity.md`, or `style.md`, call confirmation-gated `propose_core_file_edit(name, content_or_patch, summary)` so the owner reviews and confirms the change before it is applied and the Tier 3 Core Files cache refreshes. Never place raw credentials, keys, or payment card numbers in Core Files.
 - For explicit "remember this" requests, call `add_to_pkm` once (`whole_message=True` for pasted documents). Confirm a save strictly from `LATEST MEMORY SAVE RECEIPT` (or explain if vault unlock or review is pending); never announce background memory capture or print internal UUIDs.
 
 ## Personal Wiki Recall and Account Identity

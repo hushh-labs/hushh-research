@@ -25,6 +25,7 @@ This backend docs home uses the same founder-language matrix as root `docs/`, wh
 
 ## Reference Documents
 
+- [stripe-identity-verification.md](./stripe-identity-verification.md): US profile verification and Stripe webhook configuration
 - [agent-development.md](./agent-development.md): agent, tool, operon, and service development model
 - [backend-semantic-baseline-audit.md](./backend-semantic-baseline-audit.md): backend semantic audit reference
 - [backend-semantic-boundary.md](./backend-semantic-boundary.md): backend semantic boundary contract

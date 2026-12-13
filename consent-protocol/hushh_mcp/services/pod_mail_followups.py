@@ -19,12 +19,14 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from hushh_mcp.agents.email.runtime import FREE_JSON, run_email_gene
+from hushh_mcp.services import mail_delegate, mail_roles
 from hushh_mcp.services import pod_connector_credentials as credentials
 from hushh_mcp.services.byoc_key_custody import resolve_pod_log_key
 from hushh_mcp.services.calendar_email_followup_relevance import quoted_or_signature_regions
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError, GmailMetadataReader
 from hushh_mcp.services.mail_promise_date import promise_deadline
 from hushh_mcp.services.mail_source_identity import open_source_id, seal_source_id
+from hushh_mcp.services.mail_summary_once import say_once
 from hushh_mcp.services.pod_gmail_local import PodGmailConnection
 
 _logger = logging.getLogger(__name__)
@@ -36,9 +38,11 @@ def reply_mode(selection, message) -> str:
     An email the owner sent is answered to the people they wrote to ("follow_up"); one they received
     is answered by reply-all. Either way the recipients are read from the email, never from a request.
     """
+    labels = {label for label in message.get("labelIds", []) if isinstance(label, str)}
+    if getattr(selection, "hand_over", False) and "SENT" not in labels:
+        return "hand_over"
     if not getattr(selection, "reply_all", False):
         return "reply"
-    labels = {label for label in message.get("labelIds", []) if isinstance(label, str)}
     return "follow_up" if "SENT" in labels else "reply_all"
 
 
@@ -67,6 +71,9 @@ class Source(Selection):
     # Whether a reply also goes to the others on the email, by the source-bound reply-all. Their
     # addresses are read from the email each time, never taken from the browser.
     reply_all: bool = False
+    # The owner is taking over from someone who copied them and answers the person who is waiting. The
+    # recipients are still read from the email, never taken from the browser.
+    hand_over: bool = False
 
 
 class OpenMessage(Source):
@@ -131,6 +138,8 @@ class Track(Source):
     signer: str | None = Field(default=None, max_length=80)
     # The card's own verified finding. When it matches the email, nothing is sent to a model.
     known: KnownPromise | None = None
+    # The owner asked for a new draft: the one kept for this conversation and ask is not reused.
+    fresh: bool = False
 
 
 class Promise(BaseModel):
@@ -517,7 +526,42 @@ async def run_mail(
     )
 
 
-async def _draft_reply(
+async def _draft_reply(selection, source, **context):
+    """A draft, kept: the same conversation and the same ask give the same words until either changes.
+
+    `fresh` is the owner's own "write a new one": it skips what was kept and replaces it.
+    """
+    from hushh_mcp.services import pod_mail_draft as drafting
+
+    if source.message_id not in context["ids"]:
+        raise _refuse(409, "MAIL_SOURCE_CHANGED")
+    ask = {
+        "expectation": selection.expectation,
+        "obligations": [item.model_dump(exclude_none=True) for item in selection.obligations],
+        "reply_all": bool(getattr(selection, "reply_all", False)),
+        "hand_over": bool(getattr(selection, "hand_over", False)),
+        "signer": getattr(selection, "signer", None),
+        "today": drafting.local_now(selection.timezone)["date"],
+    }
+    kept = drafting.draft_key(
+        owner=context["owner"],
+        connection=context["credential_id"],
+        source=source.message_id,
+        rows=context["rows"],
+        ask=ask,
+    )
+    if not getattr(selection, "fresh", False):
+        held = drafting.remembered_draft(kept)
+        if held is not None:
+            # Nothing is written again, but the mailbox must still be the one this was written for.
+            await context["reader"].require_current()
+            return held
+    written = await _write_draft_reply(selection, source, **context)
+    drafting.remember_draft(kept, written)
+    return written
+
+
+async def _write_draft_reply(
     selection,
     source,
     *,
@@ -584,6 +628,18 @@ async def _draft_reply(
     }
     if named:
         voice["sender"]["name"] = named
+    # Who is who, settled by code from every message's headers: if someone handed the conversation to
+    # the owner and copied them, the owner answers the person waiting, not the person who handed it over.
+    roles = mail_roles.resolve_hand_over(rows, owner_email)
+    handed_to_owner = (
+        roles is not None
+        and roles.reading == "clear"
+        and 0 <= roles.message_index < len(ids)
+        and ids[roles.message_index] == source.message_id
+        and not getattr(selection, "reply_all", False)
+    )
+    if handed_to_owner and not getattr(selection, "hand_over", False):
+        selection = selection.model_copy(update={"hand_over": True})
     envelope = reply_source_from_message(
         message=message,
         account=reader.account,
@@ -601,6 +657,9 @@ async def _draft_reply(
         recipients={"to": [envelope.recipient_email], "cc": list(envelope.cc_list)},
         now=drafting.local_now(selection.timezone),
         intelligence=[item.model_dump(exclude_none=True) for item in selection.obligations],
+        hand_over=roles
+        if handed_to_owner or (roles is not None and roles.reading != "clear")
+        else None,
     )
     revision = ai_selection_revision()
     model = model_factory()
@@ -615,10 +674,46 @@ async def _draft_reply(
             model=model,
             timeout_seconds=35,
             retry_on_failure=False,
+            # Only when the owner is watching: the words are reported as the model writes them.
+            on_partial_text=_watch_words if drafting.watching() else None,
         )
 
+    def _watch_words(raw: str) -> None:
+        text = drafting.partial_reply_text(raw)
+        if text:
+            drafting.report("text", text=text)
+
+    sender_first = mail_roles.greeting_first(getattr(envelope, "recipient_display", ""))
+    owner_first = mail_roles.greeting_first(str(voice["sender"].get("name") or ""))
+    # The first names that are never "the person who must act": the owner and the person writing.
+    not_the_actor = [name for name in (owner_first, sender_first) if name]
+    delegation = drafting.Delegation(
+        named=lambda name: mail_delegate.named_in_thread(name, rows, exclude=not_the_actor),
+        faults=lambda body, first: mail_roles.check_delegate(body, first=first),
+    )
     try:
-        parts = await drafting.write_reply(prompt, write, name=voice["sender"].get("name"))
+        parts = await drafting.write_reply(
+            prompt,
+            write,
+            name=voice["sender"].get("name"),
+            delegation=delegation,
+            greet=sender_first,
+            perspective=lambda body: mail_roles.check_reply(
+                body,
+                to=f"{getattr(envelope, 'recipient_display', '')} <{envelope.recipient_email}>",
+                owner_email=owner_email,
+                owner_name=voice["sender"].get("name"),
+                rows=rows,
+                hand_over=roles,
+            ),
+            fallback=(
+                (lambda: mail_roles.handover_reply(roles, owner_name=voice["sender"].get("name")))
+                if handed_to_owner
+                else (lambda: mail_roles.acknowledgement(roles))
+            )
+            if roles is not None
+            else None,
+        )
     except (ValueError, TypeError):
         raise _refuse(422, "MAIL_DRAFT_UNAVAILABLE") from None
     except Exception as exc:
@@ -628,10 +723,32 @@ async def _draft_reply(
     await reader.require_current()
     if ai_selection_revision() != revision:
         raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
+    if parts.get("delegate"):
+        # The email asks the owner to pass this to someone else. The message is for that person, to the
+        # address code found for them (or to nobody, said plainly), never a holding reply to the sender.
+        return await _delegate_draft(
+            parts,
+            rows=rows,
+            envelope=envelope,
+            owner_email=owner_email,
+            sender_first=sender_first,
+            new_reader=new_reader,
+        )
     # Who it goes to is the source-bound reply's, never the model's. The owner is also shown who
     # Reply all would add, so every intended recipient is on screen before anything is approved.
     everyone: list[str] = list(envelope.cc_list)
-    if not selection.reply_all:
+    if roles is not None and roles.reading != "clear" and not handed_to_owner:
+        parts["missing"] = [
+            (
+                f"I could not tell whether you are taking this over from {roles.handed_by.first} or were "
+                f"only copied. This reply assumes you were only copied. If you are taking over, write to "
+                f"{roles.waiting.first} instead."
+            ),
+            *parts["missing"],
+        ][:3]
+    if getattr(envelope, "mode", "reply") == "hand_over":
+        everyone = []
+    elif not selection.reply_all:
         try:
             wider = reply_source_from_message(
                 message=message,
@@ -654,8 +771,51 @@ async def _draft_reply(
         "body": parts["body"],
         "cc": list(envelope.cc_list),
         "reply_all_cc": everyone,
+        **({"hand_over": True} if getattr(envelope, "mode", "reply") == "hand_over" else {}),
         **({"suggestions": parts["suggestions"]} if parts["suggestions"] else {}),
         **({"missing": parts["missing"]} if parts["missing"] else {}),
+    }
+
+
+async def _delegate_draft(parts, *, rows, envelope, owner_email, sender_first, new_reader):
+    """The draft for the person who must act: composed to them, with the address code found or none."""
+    first = parts["delegate"]
+
+    async def search(name: str):
+        page = await new_reader().search_hybrid(
+            intent=name,
+            queries=[f"from:{name}", f"to:{name}"],
+            mailbox="anywhere",
+            limit=15,
+            read_top_bodies=0,
+        )
+        values: list[str] = []
+        for row in page.get("untrusted_external_content") or []:
+            values.extend(str(row.get(field) or "") for field in ("sender", "recipient"))
+        return values
+
+    found = await mail_delegate.find(
+        first,
+        rows,
+        owner_email=owner_email,
+        avoid=[envelope.recipient_email],
+        search=search,
+    )
+    told = mail_delegate.note(first, found, sender_first=sender_first)
+    return {
+        "to": found.address or "",
+        "from": owner_email,
+        "subject": mail_delegate.subject_for(envelope.subject),
+        "body": parts["body"],
+        "cc": [],
+        "reply_all_cc": [],
+        "delegate": {"name": first, "found": bool(found.address)},
+        **({"suggestions": parts["suggestions"]} if parts["suggestions"] else {}),
+        **(
+            {"missing": [told, *parts["missing"]][:3]}
+            if told
+            else ({"missing": parts["missing"]} if parts["missing"] else {})
+        ),
     }
 
 
@@ -989,6 +1149,8 @@ async def assess_mail(
             return verified, answered, (scope, digest)
 
         scope = (judged, "")
+        # True when the matching mail is in another conversation than the promise's own.
+        elsewhere_found = False
         if eligible:
             found, match, scope = await judge(judged, eligible)
         if not found and not arrived and selection.document:
@@ -1005,6 +1167,7 @@ async def assess_mail(
                     other = {}
                 if other:
                     found, match, scope = await judge(elsewhere_key, other)
+                    elsewhere_found = bool(found)
         if found and selection.document:
             verdict = await verify_document(
                 new_reader(), found, match.filename, selection, owner, consent_token, model_factory
@@ -1018,6 +1181,14 @@ async def assess_mail(
                 arrived = {"source": source_ref(found), "filename": match.filename}
                 found = None
                 _remember_judged(credential_id, *scope, arrived)
+        if found and elsewhere_found:
+            # The mail that looks like the answer is in a different conversation (a thread fork, a new
+            # subject). A promise is settled by the exact expected mail in its own conversation, or by a
+            # link the mailbox's ledger proved; a look-alike elsewhere is shown as arrived for the owner
+            # to confirm, never closed on its own.
+            arrived = {"source": source_ref(found), "filename": match.filename}
+            found = None
+            _remember_judged(credential_id, *scope, arrived)
         await reader.require_current()
         if not found and not arrived and settlement is not None:
             # No reply settled it. A later email in another conversation may have: the request was
@@ -1090,10 +1261,13 @@ async def assess_mail(
                     prompt=json.dumps(
                         {
                             "user_request": (
-                                "Summarize this email. Lead with what changed or what is needed. "
-                                "Give a short bullet for each distinct request or blocker. Retain "
-                                "names, owners, exact dates, amounts, attachments, technical terms "
-                                "and conditions when relevant. Skip greetings and repeated headers."
+                                "Summarize this email. Say each thing once. Lead with one short "
+                                "sentence on what changed or what is needed. Add a bullet only for a "
+                                "request, blocker or date that sentence does not already say, and never "
+                                "restate the sentence as a bullet or label it Blocker or Next step. A "
+                                "single request is just the sentence, and never more than two bullets. Retain names, owners, exact dates, "
+                                "amounts, attachments, technical terms and conditions when relevant. "
+                                "Skip greetings and repeated headers."
                             ),
                             "retrieved_metadata": {
                                 "untrusted_external_content": [
@@ -1115,7 +1289,7 @@ async def assess_mail(
             )
             if answer.source_refs != [ref] or not answer.answer.strip():
                 raise _refuse(502, "MAIL_SUMMARY_UNVERIFIED")
-            summary = {"summary": answer.answer.strip(), "body": ""}
+            summary = {"summary": say_once(answer.answer) or answer.answer.strip(), "body": ""}
         await reader.require_current()
         if summary and ai_selection_revision() != revision:
             raise _refuse(409, "OWNER_AI_SELECTION_CHANGED")
@@ -1123,6 +1297,11 @@ async def assess_mail(
             **{k: row.get(k) for k in ("subject", "sender", "body", "body_truncated")},
             **summary,
             "files": [f["filename"] for f in row.get("attachment_details", [])],
+            # Name and size (bytes, or None when Gmail did not say), so the screen can list them.
+            "file_details": [
+                {"name": f["filename"], "size": f.get("size_bytes")}
+                for f in row.get("attachment_details", [])
+            ],
         }
     if operation == "envelope":
         from hushh_mcp.services.gmail_reply_source_service import reply_source_from_message

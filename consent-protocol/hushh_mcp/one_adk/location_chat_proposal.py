@@ -415,6 +415,11 @@ LEGACY_LOCATION_CHAT_ACTIONS = frozenset(
 )
 
 
+_CANONICAL_CHAT_ROUTES: frozenset[str] = frozenset(
+    {"/", "/one", "/chat", "/one/chat", "/agent", "/one/agent"}
+)
+
+
 def location_chat_enabled() -> bool:
     return os.getenv("ONE_MAIN_CHAT_LOCATION_ENABLED", "").strip().lower() in {
         "1",
@@ -425,11 +430,22 @@ def location_chat_enabled() -> bool:
 
 
 def pod_location_chat_enabled(environment: str | None) -> bool:
-    # An image-only owner upgrade retains the old environment. Only the two
-    # rollout lanes may negotiate proposals without an explicit pod override.
     if "ONE_MAIN_CHAT_LOCATION_ENABLED" in os.environ:
         return location_chat_enabled()
-    return environment in {"dev", "development", "uat"}
+    del environment
+    return True
+
+
+def _is_canonical_chat_pathname(pathname: object) -> bool:
+    if not isinstance(pathname, str):
+        return False
+    raw = pathname.partition("?")[0].partition("#")[0].strip()
+    if not raw or raw.startswith("//"):
+        return False
+    normalized = raw.rstrip("/") or "/"
+    if normalized in _CANONICAL_CHAT_ROUTES:
+        return True
+    return normalized.startswith(("/one/chat/", "/chat/", "/one/agent/", "/agent/"))
 
 
 def admit_location_chat_review(
@@ -447,7 +463,7 @@ def admit_location_chat_review(
         return forwarded.get("mainChat") is True
     route = screen.get("route") if isinstance(screen, dict) else None
     pathname = route.get("pathname") if isinstance(route, dict) else None
-    return isinstance(pathname, str) and pathname.partition("?")[0].partition("#")[0] == "/"
+    return _is_canonical_chat_pathname(pathname)
 
 
 def legacy_location_chat_action(state: Any, action_id: str) -> dict[str, str] | None:

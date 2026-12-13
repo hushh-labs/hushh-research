@@ -139,9 +139,11 @@ async def ledger(monkeypatch, active_account_lifecycle) -> AsyncIterator[Any]:
         ):
             await pool.execute((MIGRATIONS / "parked" / name).read_text())
         await pool.execute(
-            "UPDATE vault_keys SET one_hosting_choice = 'shared',"
-            " one_hosting_choice_at = NOW() WHERE user_id = $1",
+            "INSERT INTO personal_agent_registry"
+            " (user_id, hushh_id, backend, deployment_target, status)"
+            " VALUES ($1, $2, 'gcp', 'gcp', 'provisioned')",
             OWNER,
+            f"ha1_{OWNER}",
         )
         parts = urlsplit(_postgres_url())
         database = await pool.fetchval("SELECT current_database()")
