@@ -106,6 +106,26 @@ function HoldingsList({ positions, singleCurrency, totalValue, onFollowUpPrompt 
                       Analyze
                     </button>
                   ) : null}
+                  {!holding.is_cash_equivalent && onFollowUpPrompt ? (
+                    <button
+                      type="button"
+                      aria-label={`Ask an Advisor about ${ticker || name}`}
+                      data-testid={`holding-ask-advisor-${ticker || holding.client_id}`}
+                      onClick={() =>
+                        onFollowUpPrompt(
+                          `Recommend a verified financial advisor to review my ${ticker || name} holding${gainPct !== null && gainPct < 0 ? ` (currently down ${Math.abs(gainPct).toFixed(1)}%)` : ""} and discuss next steps.`,
+                        )
+                      }
+                      className={cn(
+                        "rounded-full px-1.5 py-0.5 text-[10px] font-semibold transition-colors",
+                        gainPct !== null && gainPct < 0
+                          ? "bg-rose-500/12 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                          : "bg-foreground/[0.06] text-foreground/80 hover:bg-foreground/[0.12] dark:bg-white/[0.08]",
+                      )}
+                    >
+                      Ask an Advisor
+                    </button>
+                  ) : null}
                 </div>
               </div>
               <div className="text-right tabular-nums">
@@ -373,7 +393,36 @@ function OpenPortfolioSnapshot({ section, conversationId, userId, vaultKey, vaul
 
   return (
     <div className="space-y-3">
-      <p className="ui-text-row-description text-muted-foreground">{source} · {period}{currency ? ` · ${currency}` : ""}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="ui-text-row-description text-muted-foreground">{source} · {period}{currency ? ` · ${currency}` : ""}</p>
+        {view.is_stale ? (
+          <span
+            data-testid="portfolio-stale-badge"
+            className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+          >
+            Outdated statement{view.stale_days ? ` (${view.stale_days}d old)` : ""}
+          </span>
+        ) : null}
+        {view.is_synthetic_test ? (
+          <span
+            data-testid="portfolio-synthetic-badge"
+            className="inline-flex items-center rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300"
+          >
+            Sample data
+          </span>
+        ) : null}
+      </div>
+      {view.is_stale || view.is_synthetic_test ? (
+        <div
+          role="note"
+          data-testid="portfolio-freshness-warning"
+          className="rounded-xl border border-amber-500/25 bg-amber-500/[0.08] px-3 py-2 text-xs leading-relaxed text-amber-900 dark:text-amber-200"
+        >
+          {view.is_synthetic_test
+            ? "This snapshot appears to use sample or test portfolio data rather than a live brokerage statement."
+            : `This statement is from ${asOfLabel ?? "an earlier date"} (${view.stale_days ?? "over 30"} days old). Upload a recent statement or sync a live brokerage account for current values.`}
+        </div>
+      ) : null}
       {section === "holdings" ? (
         <HoldingsList
           positions={view.positions}

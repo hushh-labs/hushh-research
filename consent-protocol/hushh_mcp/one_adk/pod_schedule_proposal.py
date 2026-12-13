@@ -10,9 +10,44 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
 POD_SCHEDULE_TOOL = "propose_pod_schedule"
 POD_SCHEDULE_CONTROL_TOOL = "review_pod_schedule_control"
 _POD_SCHEDULE_REPEATS = frozenset({"once", "daily", "weekdays", "weekly", "monthly"})
+_POD_SCHEDULE_CONTROL_OPS = frozenset({"view", "pause", "resume", "cancel"})
+
+
+def format_schedule_local_time(
+    instant_iso: str | None, timezone_name: str
+) -> tuple[str | None, str | None]:
+    """Render an ISO instant in the owner's local timezone with an explicit timezone label."""
+    if not instant_iso:
+        return None, None
+    try:
+        parsed = datetime.fromisoformat(instant_iso.strip().replace("Z", "+00:00"))
+        if parsed.utcoffset() is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+    except (OverflowError, ValueError):
+        return None, None
+    clean_tz = " ".join(str(timezone_name or "UTC").split()).strip()[:64] or "UTC"
+    try:
+        zone = ZoneInfo(clean_tz)
+        resolved_zone = clean_tz
+    except ZoneInfoNotFoundError:
+        zone = ZoneInfo("UTC")
+        resolved_zone = "UTC"
+    local_dt = parsed.astimezone(zone)
+    local_iso = local_dt.isoformat(timespec="seconds")
+    tz_abbr = local_dt.tzname() or resolved_zone
+    hour_12 = local_dt.hour % 12 or 12
+    ampm = "AM" if local_dt.hour < 12 else "PM"
+    tz_label = f"{tz_abbr} ({resolved_zone})" if tz_abbr != resolved_zone else resolved_zone
+    display = (
+        f"{local_dt.strftime('%a, %b')} {local_dt.day}, {local_dt.year} "
+        f"at {hour_12}:{local_dt.minute:02d} {ampm} {tz_label}"
+    )
+    return local_iso, display
 
 
 def propose_pod_schedule(
@@ -46,6 +81,7 @@ def propose_pod_schedule(
     clean_tz = " ".join(str(timezone_name or "UTC").split()).strip()[:64] or "UTC"
     instant = _instant(run_at)
     end = _schedule_expiry(ends_at, clean_tz) if repeat != "once" else None
+    run_at_local, display_time = format_schedule_local_time(instant, clean_tz)
     linked_goal = " ".join(str(goal_title or "").split()).strip()
     if len(linked_goal) > 240:
         return {"status": "invalid_argument", "message": "Choose a saved goal by its title."}
@@ -57,6 +93,8 @@ def propose_pod_schedule(
         "repeat": repeat,
         "run_at": instant,
         "timezone": clean_tz,
+        **({"run_at_local": run_at_local} if run_at_local else {}),
+        **({"display_time": display_time} if display_time else {}),
         **({"ends_at": end} if end else {}),
         **({"goal_title": linked_goal} if linked_goal else {}),
     }
@@ -89,22 +127,20 @@ def _instant(value: object) -> str | None:
 
 
 def review_pod_schedule_control(
-    operation: Literal["view", "pause", "resume"],
+    operation: Literal["view", "pause", "resume", "cancel"],
     query: str = "",
     refer_to_last: bool = False,
     tool_context: ToolContext | None = None,
 ) -> dict[str, Any]:
-    """Show a saved run or review a pause or resume inside Dev Chat.
+    """Show a saved reminder or schedule, or review a pause, resume, or cancel action in Chat.
 
-    Pass a short title or phrase the owner gave. Set refer_to_last only when
-    the owner refers to a schedule just used in this conversation, such as
-    "resume it" or "pause the daily reminder" after scheduling it. Leave query
-    empty for that reference. Use view for the status, result, or pending
-    approval of a run. The review tool cannot inspect or change a schedule.
+    Works across all environments in typed Chat. Pass a short title or phrase
+    the owner gave. Set refer_to_last only when the owner refers to a schedule
+    just used in this conversation, such as "resume it", "pause the daily
+    reminder", or "cancel that reminder". Leave query empty for that reference.
+    Use view for the status, result, or pending approval of a run.
     """
-    from hushh_mcp.one_adk.goal_plan_proposal import goal_conversation_enabled
-
-    if tool_context is None or not goal_conversation_enabled(tool_context.state.get):
+    if tool_context is None or tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return {"status": "invalid_proposal"}
     offer = {
         "status": "review_requested",
@@ -127,7 +163,7 @@ def pod_schedule_control_from_result(result: object) -> dict[str, Any] | None:
     if (
         payload.get("status") != "review_requested"
         or payload.get("type") != "pod.schedule_control"
-        or operation not in ("view", "pause", "resume")
+        or operation not in _POD_SCHEDULE_CONTROL_OPS
         or not isinstance(query, str)
         or len(query) > 160
         or not all(ch.isprintable() for ch in query)
@@ -179,6 +215,7 @@ def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
         end is not None and (_instant(end) != end or repeat == "once")
     ):
         return None
+    run_at_local, display_time = format_schedule_local_time(instant, tz.strip())
     return {
         "status": "proposal_ready",
         "type": "pod.scheduled_task",
@@ -187,6 +224,8 @@ def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
         "repeat": repeat,
         "run_at": instant,
         "timezone": tz.strip(),
+        **({"run_at_local": run_at_local} if run_at_local else {}),
+        **({"display_time": display_time} if display_time else {}),
         **({"ends_at": end} if end else {}),
         **({"goal_title": goal_title.strip()} if goal_title else {}),
     }

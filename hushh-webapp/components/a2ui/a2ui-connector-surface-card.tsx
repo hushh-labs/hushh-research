@@ -196,6 +196,7 @@ export function A2uiConnectorSurfaceCard({
 
   const isGoogle = GOOGLE_CONNECTORS.has(provider as GoogleConnector);
   const [liveAccounts, setLiveAccounts] = useState<AccountRow[] | null>(null);
+  const [reconnectedLive, setReconnectedLive] = useState(false);
 
   useEffect(() => {
     if (!isGoogle) return;
@@ -221,11 +222,15 @@ export function A2uiConnectorSurfaceCard({
     const onGoogleChanged = (event: Event) => {
       const detail = (event as CustomEvent<PrivateGoogleConnectorChangedDetail | undefined>).detail;
       if (!detail || !detail.connector || detail.connector === provider) {
+        setReconnectedLive(true);
         void loadAccounts();
       }
     };
     const onMailChanged = () => {
-      if (provider === "gmail") void loadAccounts();
+      if (provider === "gmail") {
+        setReconnectedLive(true);
+        void loadAccounts();
+      }
     };
 
     window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onGoogleChanged);
@@ -245,20 +250,23 @@ export function A2uiConnectorSurfaceCard({
     typeof surface.dataModel?.status === "string"
       ? surface.dataModel.status.trim().toLowerCase()
       : "connect_required";
+  const backendNeedsReconnect =
+    rawStatus === "reconnect_required" ||
+    rawStatus === "needs_reauth" ||
+    rawStatus === "reauth_required" ||
+    rawStatus === "expired";
 
   const hasLiveConnected = accounts.some((a) => a.status === "connected");
   const hasLiveReauth = accounts.some((a) => a.status === "needs_reauth");
   const effectiveStatus: "connected" | "needs_reauth" | "connect_required" =
-    liveAccounts !== null
-      ? accounts.length === 0
-        ? "connect_required"
-        : hasLiveReauth && !hasLiveConnected
-          ? "needs_reauth"
+    hasLiveReauth || (backendNeedsReconnect && !reconnectedLive)
+      ? "needs_reauth"
+      : liveAccounts !== null
+        ? accounts.length === 0
+          ? "connect_required"
           : "connected"
-      : rawStatus === "connected" || hasLiveConnected
-        ? "connected"
-        : rawStatus === "needs_reauth" || hasLiveReauth
-          ? "needs_reauth"
+        : rawStatus === "connected" || hasLiveConnected
+          ? "connected"
           : "connect_required";
 
   const isSigningIn = Boolean(
@@ -312,6 +320,31 @@ export function A2uiConnectorSurfaceCard({
 
   const actions = useMemo(() => {
     const extracted = extractSurfaceActions(surface);
+    if (effectiveStatus === "needs_reauth") {
+      const hasReconnectAction = extracted.some((a) =>
+        a.intent.startsWith("connector.reconnect:"),
+      );
+      if (hasReconnectAction) {
+        return extracted;
+      }
+      return [
+        ...(meta.supportsMultiple
+          ? [
+              {
+                label: "Manage",
+                intent: `connector.open_hub:${provider}`,
+                variant: "outline" as const,
+              },
+            ]
+          : []),
+        {
+          label: `Reconnect ${meta.displayName}`,
+          intent: `connector.reconnect:${provider}`,
+          variant: "primary" as const,
+          semanticRole: "action" as const,
+        },
+      ];
+    }
     // Ensure live transition from disconnected -> connected upgrades primary CTA cleanly to "Add another account"
     if (effectiveStatus === "connected" && meta.supportsMultiple) {
       const hasAddAction = extracted.some((a) => a.intent.startsWith("connector.add_account:"));
@@ -454,11 +487,11 @@ export function A2uiConnectorSurfaceCard({
         ) : null}
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
-          <p className="text-[11.5px] leading-[1.35] text-muted-foreground/85">
-            {isSigningIn
-              ? "Finish approving sign-in in the browser window."
-              : "Private to you. Disconnect anytime."}
-          </p>
+          {isSigningIn ? (
+            <p className="text-[11.5px] leading-[1.35] text-muted-foreground/85">
+              Finish approving sign-in in the browser window.
+            </p>
+          ) : null}
 
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {isSigningIn ? (

@@ -341,7 +341,7 @@ def test_calendar_write_only_creates_a_confirmation_directive(monkeypatch) -> No
     assert directive["payload"]["proposalId"] == "gcal_example"
     assert directive["payload"]["type"] == "calendar.execute_proposal"
     assert directive["payload"]["googleMeet"] is True
-    assert directive["payload"]["confirmLabel"] == "Schedule meeting"
+    assert directive["payload"]["confirmLabel"] == "Add to Calendar"
     assert calendar.proposal_payload is not None
     assert str(calendar.proposal_payload["start_at"]).endswith("+05:30")
 

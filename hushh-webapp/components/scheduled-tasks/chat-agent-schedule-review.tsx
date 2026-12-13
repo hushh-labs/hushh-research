@@ -6,7 +6,15 @@ import type { PodScheduleProposal } from "@/lib/agent/pod-schedule-proposal";
 import type { Goal } from "@/lib/goals/goal-model";
 import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
 import type { TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
-import { ONE_TASK_TEMPLATE, PodScheduleError, PodScheduledTasksClient, scheduledRunBlockMessage, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
+import {
+  ONE_TASK_TEMPLATE,
+  PodScheduleError,
+  PodScheduledTasksClient,
+  formatLocalScheduleDateTime,
+  localScheduleTimeZoneName,
+  scheduledRunBlockMessage,
+  type ScheduledTask,
+} from "@/lib/services/pod-scheduled-tasks";
 
 type Terms = Parameters<PodScheduledTasksClient["scheduleOne"]>[0];
 
@@ -51,10 +59,8 @@ export function ChatAgentScheduleReview({
   const repeating = repeat !== "once";
   const firstRun = proposal.runAt;
   const expiry = repeating ? proposal.endsAt : firstRun === null ? null : firstRun + 1800;
-  const format = new Intl.DateTimeFormat(undefined, {
-    timeZone: proposal.timezone, dateStyle: "medium", timeStyle: "short",
-  });
-  const displayTime = (value: number) => format.format(value * 1000);
+  const displayTime = (value: number) => formatLocalScheduleDateTime(value);
+  const displayTimeZone = localScheduleTimeZoneName();
   const timeMissing = firstRun === null || expiry === null || expiry <= firstRun;
 
   async function confirm() {
@@ -123,7 +129,7 @@ export function ChatAgentScheduleReview({
     <p className="font-medium">{proposal.title}</p>
     <p>{proposal.instruction}</p>
     <p className="text-muted-foreground">
-      {firstRun !== null ? `${displayTime(firstRun)} · ${proposal.timezone} · ` : ""}
+      {firstRun !== null ? `${displayTime(firstRun)} · ${displayTimeZone} · ` : ""}
       {proposal.repeat.charAt(0).toUpperCase() + proposal.repeat.slice(1)}
       {repeating && !timeMissing && expiry !== null ? ` · Runs before ${displayTime(expiry)}` : ""}
     </p>

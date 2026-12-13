@@ -6,6 +6,7 @@ import { ArrowUpRight, ConsentAgentIcon, ExternalLink, ShieldCheck, ShieldOff, W
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { humanizeConsentDescription } from "@/lib/consent/consent-display";
 import { REQUEST_DURATION_OPTIONS } from "@/lib/agent/action-directive-summary";
 import { AuthService } from "@/lib/services/auth-service";
 import {
@@ -999,17 +1000,18 @@ export function OneStreamEventCard({
   const badgeLabel = resolved
     ? resolvedOneStreamStatusLabels[item.status as Exclude<OneStreamEventStatus, "pending">]
     : isSharedAccess
-      ? "Encrypted"
+      ? null
       : isSettlement
         ? "Settlement"
         : "Invite";
   const badgeToneClass = resolved
     ? "border-black/[0.08] bg-black/[0.04] text-muted-foreground dark:border-white/[0.1] dark:bg-white/[0.06]"
-    : isSharedAccess
-      ? "border-emerald-500/20 bg-emerald-500/[0.09] text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/[0.12] dark:text-emerald-300"
-      : isSettlement
-        ? "border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
-        : "border-black/[0.08] bg-black/[0.04] text-[color:var(--app-secondary-label)] dark:border-white/[0.1] dark:bg-white/[0.06]";
+    : isSettlement
+      ? "border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
+      : "border-black/[0.08] bg-black/[0.04] text-[color:var(--app-secondary-label)] dark:border-white/[0.1] dark:bg-white/[0.06]";
+  const cleanDetail = item.detail
+    ? humanizeConsentDescription(item.detail) ?? item.detail
+    : null;
 
   return (
     <div
@@ -1053,20 +1055,22 @@ export function OneStreamEventCard({
             >
               {item.headline}
             </p>
-            <span
-              data-consent-role={resolved ? "status" : "meta"}
-              data-testid={resolved ? "one-stream-event-status" : "one-stream-event-badge"}
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-[14px] tracking-[-0.005em] ${badgeToneClass}`}
-            >
-              {badgeLabel}
-            </span>
+            {badgeLabel ? (
+              <span
+                data-consent-role={resolved ? "status" : "meta"}
+                data-testid={resolved ? "one-stream-event-status" : "one-stream-event-badge"}
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-[14px] tracking-[-0.005em] ${badgeToneClass}`}
+              >
+                {badgeLabel}
+              </span>
+            ) : null}
           </div>
-          {item.detail ? (
+          {cleanDetail ? (
             <p
               data-consent-role="body"
               className="text-[12.5px] leading-[17px] text-muted-foreground [overflow-wrap:anywhere]"
             >
-              {item.detail}
+              {cleanDetail}
             </p>
           ) : null}
         </div>

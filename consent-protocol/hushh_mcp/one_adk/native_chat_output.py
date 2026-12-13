@@ -77,6 +77,12 @@ _CLIENT_DIRECTIVE_PREFIXES: tuple[str, ...] = (
     "feed.",
     "wallet.",
     "route.",
+    "messages.",
+    "circle_chat.",
+    "advisor_reviews.",
+    "earnings.",
+    "goals.",
+    "schedules.",
 )
 _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
     {

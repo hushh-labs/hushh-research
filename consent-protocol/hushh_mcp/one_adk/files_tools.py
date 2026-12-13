@@ -579,12 +579,70 @@ async def list_files(
         return _storage_unavailable_response()
 
 
-async def search_files(query: str, limit: int = 20) -> dict[str, Any]:
-    """Search private library files and folders recursively by normalized name or path."""
+class DriveSearchPort(Protocol):
+    """Optional request-scoped Google Drive metadata search port for unified file search."""
+
+    async def search_drive(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]: ...
+
+
+_drive_search_port: ContextVar[DriveSearchPort | None] = ContextVar(
+    "files_drive_search_port", default=None
+)
+
+
+@contextmanager
+def pod_drive_search_scope(port: DriveSearchPort | None):
+    """Bind an optional Google Drive metadata search port for unified search_files turns."""
+    token = _drive_search_port.set(port)
+    try:
+        yield
+    finally:
+        _drive_search_port.reset(token)
+
+
+def _preview_card_for_entry(
+    entry: dict[str, Any],
+    *,
+    source: Literal["one_files", "google_drive"],
+    rel_path: str,
+) -> dict[str, Any]:
+    file_id = str(entry.get("id") or "")
+    name = str(entry.get("name") or rel_path or "Untitled file")
+    is_folder = entry.get("kind") == "folder" or entry.get("mimeType") == (
+        "application/vnd.google-apps.folder"
+    )
+    open_href = (
+        str(entry.get("webViewLink") or entry.get("openHref") or "")
+        if source == "google_drive"
+        else f"/one/files?file={file_id}"
+    )
+    return {
+        "kind": "file_preview",
+        "fileId": file_id,
+        "name": name,
+        "path": rel_path or name,
+        "source": source,
+        "sourceLabel": "Google Drive" if source == "google_drive" else "One Files",
+        "mimeType": entry.get("mimeType"),
+        "size": entry.get("size"),
+        "isFolder": bool(is_folder),
+        "openHref": open_href or None,
+        "tappable": True,
+    }
+
+
+async def search_files(
+    query: str,
+    limit: int = 20,
+    include_drive: bool = True,
+) -> dict[str, Any]:
+    """Search private One Files (and connected Google Drive when enabled) with tappable preview cards."""
     if _foreground.get() is not None:
         return {"status": "blocked", "code": "FILES_PROJECTION_UNAVAILABLE"}
     require_bg = _job_target.get() is not None
     bounded_limit = max(1, min(int(limit or 20), 50))
+    sources_searched: list[str] = ["one_files"]
+    drive_status = "skipped"
     try:
         await require_files_access()
         async with operation() as library:
@@ -598,19 +656,82 @@ async def search_files(query: str, limit: int = 20) -> dict[str, Any]:
             for entry, rel_path in collected:
                 score = _match_score(query, entry, rel_path)
                 if score > 0:
-                    scored.append((score, {**entry, "path": rel_path}))
-            scored.sort(
-                key=lambda item: (item[0], int(item[1].get("updatedAt") or 0)), reverse=True
-            )
+                    scored.append(
+                        (
+                            score,
+                            {
+                                **entry,
+                                "path": rel_path,
+                                "source": "one_files",
+                                "preview_card": _preview_card_for_entry(
+                                    entry, source="one_files", rel_path=rel_path
+                                ),
+                            },
+                        )
+                    )
             if (await library.settings())["revision"] != settings["revision"]:
                 raise FilesRefused("FILES_CONSENT_CHANGED", 403)
             await require_files_access()
-            return {
-                "status": "ok",
-                "query": query,
-                "matches": [item[1] for item in scored[:bounded_limit]],
-                "scanned": len(collected),
+
+        if include_drive and not require_bg:
+            drive_port = _drive_search_port.get()
+            if drive_port is not None:
+                try:
+                    drive_hits = await drive_port.search_drive(query, limit=bounded_limit)
+                    sources_searched.append("google_drive")
+                    drive_status = "searched"
+                    for hit in drive_hits or []:
+                        if not isinstance(hit, dict):
+                            continue
+                        hit_name = str(hit.get("name") or "")
+                        hit_path = str(hit.get("path") or hit_name)
+                        score = max(_match_score(query, hit, hit_path), 75)
+                        scored.append(
+                            (
+                                score,
+                                {
+                                    "id": str(hit.get("id") or ""),
+                                    "name": hit_name,
+                                    "kind": "folder"
+                                    if hit.get("mimeType") == "application/vnd.google-apps.folder"
+                                    else "file",
+                                    "mimeType": hit.get("mimeType"),
+                                    "size": hit.get("size"),
+                                    "updatedAt": hit.get("updatedAt") or 0,
+                                    "path": hit_path,
+                                    "source": "google_drive",
+                                    "webViewLink": hit.get("webViewLink"),
+                                    "preview_card": _preview_card_for_entry(
+                                        hit, source="google_drive", rel_path=hit_path
+                                    ),
+                                },
+                            )
+                        )
+                except Exception:  # noqa: BLE001 - Drive failure never breaks One Files search
+                    drive_status = "unavailable"
+            else:
+                drive_status = "not_connected"
+
+        scored.sort(key=lambda item: (item[0], int(item[1].get("updatedAt") or 0)), reverse=True)
+        matches = [item[1] for item in scored[:bounded_limit]]
+        missing_cta = len(matches) == 0
+        result: dict[str, Any] = {
+            "status": "ok",
+            "query": query,
+            "include_drive": bool(include_drive),
+            "sources_searched": sources_searched,
+            "drive_status": drive_status,
+            "matches": matches,
+            "scanned": len(collected),
+            "missing_file_upload_cta": missing_cta,
+        }
+        if missing_cta:
+            result["upload_cta"] = {
+                "label": "Upload a file to One Files",
+                "actionId": "files.upload",
+                "href": "/one/files?action=upload",
             }
+        return result
     except FilesRefused as exc:
         return {"status": "blocked", "code": exc.code}
     except _TRANSIENT_STORAGE_ERRORS:

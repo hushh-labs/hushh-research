@@ -85,7 +85,18 @@ async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool
     except Exception:  # noqa: BLE001 - fail closed when credential log is unreadable
         return False
     if states is None:
-        return False
+        try:
+            loaded = await credentials.ensure_loaded()
+        except Exception:  # noqa: BLE001
+            loaded = False
+        if not loaded:
+            return False
+        try:
+            states = credentials.connector_states()
+        except Exception:  # noqa: BLE001
+            return False
+        if states is None:
+            return False
     if states.get(provider) == credentials.STATUS_CONNECTED:
         return True
     try:

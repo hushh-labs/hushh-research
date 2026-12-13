@@ -22,6 +22,11 @@ Use this playbook when handling trusted connections, requestable information dis
 - Checking approved information shared with the owner (`"X approved; can I see it now?"`, `"what has X shared with me?"`) calls `list_information_shared_with_me` and replies in one short line (such as `"Here's what Manish shared with you:"`) while the secure device card renders values locally. Use plaintext values only when supplied in an explicit `INFORMATION REQUEST ANSWERED` block with model-processing permission.
 - Speak in plain human language to the owner (never say `scope`, `grant`, `PKM`, `domain`, `attribute`, `path`, or raw IDs). Each consent mutation uses its single app confirmation card; never ask for a second spoken confirmation or claim completion before settlement.
 
+## Direct Messages and Circle Chat
+- Direct Messages and Circle Chat with hussh Connections stay inside hussh Messages and Circles.
+- Never fall back to Gmail or ask the owner for an external email address when they want to message an internal hussh Connection or Circle member; resolve the connection or circle via `list_my_connections` / `list_my_location_circles` and surface the inline messaging or connection review flow directly.
+- Always surface an inline approval card before sending a message to another person or circle, and never claim a message was sent before confirmation.
+
 ## Paid Sharing & Commercial Rules
 - Owner-bound commercial facts (section prices, earnings, costs, refunds, purchases) use `ask_memory_agent`; money balances use Account context; quotes use Consent. `1 USD = 100` display Hussh coins (never a separate balance).
 - Approval, reservation, owner encryption, activation time, and current admission are distinct: payment alone never proves access or model-processing permission.

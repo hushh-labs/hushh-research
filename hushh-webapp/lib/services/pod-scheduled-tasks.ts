@@ -27,6 +27,35 @@ export function areScheduledTasksAvailable(): boolean {
   return resolveAppEnvironment() !== "production";
 }
 
+/** Formats a Unix epoch-second schedule/reminder timestamp in the owner's local timezone with an explicit timezone label. */
+export function formatLocalScheduleDateTime(epochSeconds: number): string {
+  const date = new Date(epochSeconds * 1000);
+  if (!Number.isFinite(date.getTime())) return "";
+  try {
+    const localTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return new Intl.DateTimeFormat(undefined, {
+      ...(localTimeZone ? { timeZone: localTimeZone } : {}),
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short",
+    }).format(date);
+  } catch {
+    return date.toLocaleString();
+  }
+}
+
+/** Returns the owner's current browser IANA timezone name for display fallbacks. */
+export function localScheduleTimeZoneName(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local time";
+  } catch {
+    return "Local time";
+  }
+}
+
 // The Dev Sandbox may still be committing a schedule or resuming an approved run
 // after the normal fetch deadline. Wait for its answer without replaying the write.
 function scheduleWriteTimeoutMs(): number | undefined {

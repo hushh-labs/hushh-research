@@ -11779,11 +11779,11 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
   padding: 3px 13px;
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 82%,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 94%,
     transparent
   );
-  border: 1px solid rgba(15, 23, 42, 0.065);
-  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.10);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.12);
   -webkit-backdrop-filter: blur(20px) saturate(125%);
   backdrop-filter: blur(20px) saturate(125%);
 }
@@ -11791,11 +11791,11 @@ html[data-workspace-fullscreen="true"] [data-slot="sheet-content"]:has([data-wor
 .dark .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 72%,
-    rgba(34, 34, 40, 0.18)
+    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 88%,
+    rgba(34, 34, 40, 0.22)
   );
-  border-color: rgba(255, 255, 255, 0.09);
-  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.72);
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.78);
 }
 
 /* Smooth, bounded silk ripple containment across Morphy and core primitives. */
@@ -11961,6 +11961,14 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   -webkit-backface-visibility: hidden;
   contain: layout style paint;
   will-change: transform;
+}
+
+[data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) [data-one-transcript-viewport="true"] {
+  --infinity-top-chrome: calc(var(--agent-chat-header-safe-top, 0px) + 84px);
+  --infinity-top-feather: 48px;
+  --infinity-top-span: calc(
+    var(--infinity-top-chrome) + var(--infinity-top-feather)
+  );
 }
 
 [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) [data-one-transcript-viewport="true"] > [role="region"] {

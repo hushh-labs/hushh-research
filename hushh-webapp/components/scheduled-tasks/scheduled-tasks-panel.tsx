@@ -21,6 +21,7 @@ import {
   PodScheduledTasksClient,
   PodScheduleError,
   SCHEDULE_WEEKDAYS,
+  formatLocalScheduleDateTime,
   type ScheduleControl,
   type ScheduledRun,
   type ScheduledTask,
@@ -72,7 +73,7 @@ const controlLabels: Record<ScheduleControl, { pending: string; success: string 
 };
 
 export function runSummary(run: ScheduledRun): string {
-  const when = new Date((run.finished_at ?? run.started_at) * 1000).toLocaleString();
+  const when = formatLocalScheduleDateTime(run.finished_at ?? run.started_at);
   return `${runLabels[run.state] ?? "Unavailable"} · ${when}`;
 }
 
@@ -275,7 +276,7 @@ export function ScheduledRunInformation({ task, renderResult }: {
     <div className="space-y-1">
       <p role="status">{scheduledStateLabel(task)}</p>
       {task.state === "scheduled" && (
-        <p>Next run: {new Date(task.next_run_at * 1000).toLocaleString()}</p>
+        <p>Next run: {formatLocalScheduleDateTime(task.next_run_at)}</p>
       )}
       <p>{repeat}</p>
       {task.missed_run_policy && (
