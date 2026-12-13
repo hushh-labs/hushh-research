@@ -179,3 +179,50 @@ SELECT format_type(atttypid,atttypmod) FROM pg_attribute
 WHERE attrelid='public.one_product_activity_observations'::regclass
  AND attname='event_result' AND attnum>0 AND NOT attisdropped
 """
+
+FEATURE_SURFACE_COLUMN_SQL = """
+SELECT format_type(atttypid,atttypmod) FROM pg_attribute
+WHERE attrelid='public.one_product_activity_observations'::regclass
+ AND attname='surface' AND attnum>0 AND NOT attisdropped
+"""
+
+# Optional migration488 surface breakdown variants (kept separate from the
+# immutable v1 SQL constants until ONE_METRICS_FEATURE_SURFACE_EXPORT=true).
+FEATURE_OBSERVATIONS_WITH_SURFACES_SQL = (
+    FEATURE_OBSERVATIONS_SQL.replace(
+        "NULL::text AS event_result",
+        "NULL::text AS event_result,o.surface AS surface",
+        1,
+    )
+    .replace(
+        "), operations AS (",
+        """), surface_counts AS (
+ SELECT action_id,agent_id,source,
+   CASE WHEN surface IN ('chat','voice','direct_ui') THEN surface
+        ELSE 'unclassified' END AS surface,
+   COUNT(DISTINCT user_id)::int AS accounts,COUNT(*)::int AS observations
+ FROM valid GROUP BY action_id,agent_id,source,surface
+), surface_objects AS (
+ SELECT action_id,agent_id,source,jsonb_object_agg(surface,
+   jsonb_build_object('accounts',accounts,'observations',observations)) AS surfaces
+ FROM surface_counts GROUP BY action_id,agent_id,source
+), operations AS (""",
+        1,
+    )
+    .replace(
+        "SELECT f.*,p.phases,r.results,u.all_source_accounts,COALESCE(a.correlated,0) AS correlated,",
+        "SELECT f.*,p.phases,r.results,s.surfaces,u.all_source_accounts,COALESCE(a.correlated,0) AS correlated,",
+        1,
+    )
+    .replace(
+        "JOIN result_objects r USING(action_id,agent_id,source)",
+        "JOIN result_objects r USING(action_id,agent_id,source)\n   JOIN surface_objects s USING(action_id,agent_id,source)",
+        1,
+    )
+)
+
+FEATURE_OBSERVATIONS_WITH_RESULTS_AND_SURFACES_SQL = FEATURE_OBSERVATIONS_WITH_SURFACES_SQL.replace(
+    "NULL::text AS event_result,o.surface AS surface",
+    "o.event_result AS event_result,o.surface AS surface",
+    1,
+)

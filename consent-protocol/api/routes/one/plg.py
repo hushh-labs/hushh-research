@@ -179,6 +179,7 @@ class Observation(BaseModel):
     actionId: str = Field(min_length=1, max_length=256)
     phase: Literal["started", "returned", "failed", "cancelled", "blocked"]
     result: Literal["success", "error", "expected_error"] | None = None
+    surface: Literal["chat", "voice", "direct_ui"] | None = None
 
 
 @router.get("/activity", include_in_schema=False)
@@ -188,7 +189,10 @@ async def activity_admission(uid: str = Depends(require_firebase_auth_read_only)
     except Exception:
         raise HTTPException(503, "Product observation unavailable", headers=NO_STORE) from None
     return JSONResponse(
-        {"enabled": result is not None, **({**result, "resultVersion": 1} if result else {})},
+        {
+            "enabled": result is not None,
+            **({**result, "resultVersion": 1, "surfaceVersion": 1} if result else {}),
+        },
         headers=NO_STORE,
     )
 
@@ -214,6 +218,7 @@ async def report_activity(request: Request, uid: str = Depends(require_firebase_
             "client_reported",
             payload.operationId,
             **({"event_result": payload.result} if payload.result is not None else {}),
+            **({"surface": payload.surface} if payload.surface is not None else {}),
         )
     except (ValueError, ValidationError):
         raise HTTPException(400, "Invalid product observation", headers=NO_STORE) from None

@@ -55,6 +55,7 @@ async def email_chat(
             token_data["user_id"],
             "agent:agent_email",
             blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
+            surface="chat",
         ):
             result = await service.handle_turn(
                 user_id=token_data["user_id"],

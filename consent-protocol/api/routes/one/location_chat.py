@@ -82,6 +82,7 @@ async def location_chat(
                 token_data["user_id"],
                 "agent:agent_location",
                 blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
+                surface="chat",
             ):
                 result: dict[str, Any] = await _service().handle_turn(
                     user_id=token_data["user_id"],

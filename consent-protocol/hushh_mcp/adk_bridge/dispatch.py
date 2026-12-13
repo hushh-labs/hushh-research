@@ -114,12 +114,17 @@ async def dispatch(agent_id: str, task: A2ATask) -> SpecialistTurnResult:
     if runtime is None:
         if agent_id in _BRIDGE_OBSERVED_SPECIALISTS and _has_verified_owner_authority(task):
             from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
-            from hushh_mcp.services.product_activity import observe_execution_span
+            from hushh_mcp.services.product_activity import (
+                normalize_execution_surface,
+                observe_execution_span,
+            )
 
+            surface = normalize_execution_surface(task.execution_surface)
             async with observe_execution_span(
                 task.user_id,
                 f"agent:{agent_id}",
                 blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
+                surface=surface,
             ):
                 return await registered.handler(task)
         return await registered.handler(task)
@@ -130,12 +135,17 @@ async def dispatch(agent_id: str, task: A2ATask) -> SpecialistTurnResult:
         raise RuntimeError("specialist runtime dependencies unavailable")
     if agent_id in _BRIDGE_OBSERVED_SPECIALISTS:
         from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
-        from hushh_mcp.services.product_activity import observe_execution_span
+        from hushh_mcp.services.product_activity import (
+            normalize_execution_surface,
+            observe_execution_span,
+        )
 
+        surface = normalize_execution_surface(task.execution_surface)
         async with observe_execution_span(
             task.user_id,
             f"agent:{agent_id}",
             blocked_exceptions=(PermissionError, *CHAT_KEY_ERRORS),
+            surface=surface,
         ):
             result = await registered.service_handler(task, service)
             await runtime.require_access()

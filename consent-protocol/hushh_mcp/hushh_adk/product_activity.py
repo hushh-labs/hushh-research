@@ -33,6 +33,18 @@ def _owner(context) -> str | None:
     return None
 
 
+def _surface(context) -> str | None:
+    state = getattr(context, "state", None)
+    if not isinstance(state, dict) and not hasattr(state, "get"):
+        return None
+    normalized = sink.normalize_execution_surface(state.get("temp:one_execution_surface"))
+    if normalized is not None:
+        return normalized
+    if state.get("temp:hussh:workspace_chat_admission") is True:
+        return "chat"
+    return None
+
+
 class ProductActivityPlugin(BasePlugin):
     def __init__(self, owner_agent_id: str | None = None):
         super().__init__(name="product_activity_observations")
@@ -57,6 +69,7 @@ class ProductActivityPlugin(BasePlugin):
         descriptor_id: str,
         phase: str,
         operation: str,
+        surface: str | None = None,
     ) -> None:
         if len(self._pending_tasks) >= 64:
             return
@@ -72,6 +85,7 @@ class ProductActivityPlugin(BasePlugin):
                     phase,
                     "execution_observed",
                     operation,
+                    **({"surface": surface} if surface is not None else {}),
                 )
             finally:
                 _capacity.release()
@@ -149,6 +163,7 @@ class ProductActivityPlugin(BasePlugin):
                 descriptor_id=descriptor["id"],
                 phase=phase,
                 operation=operation,
+                surface=_surface(context),
             )
         except Exception:  # noqa: BLE001 - best-effort metadata never changes product execution
             return

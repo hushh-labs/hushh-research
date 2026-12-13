@@ -666,4 +666,27 @@ describe("private product observation lifecycle", () => {
       ),
     ).toHaveLength(beforePrivate);
   });
+
+  it("sends closed surface attribution only when the server advertises surfaceVersion 1", async () => {
+    mocks.fetch.mockImplementation(async (_url, options) => new Response(JSON.stringify(
+      options.method === "POST"
+        ? { recorded: true }
+        : { enabled: true, generation: "12345678-1234-1234-1234-123456789012", resultVersion: 1, surfaceVersion: 1 },
+    )));
+    const f = await fixture();
+    const originalUrl = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/one/calendar");
+      f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      window.history.replaceState(null, "", "/one/chat/private-conversation-id");
+      f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      await f.observeSpecialistChatTurn("chat:agent_email", async () => ({ ok: true }));
+      await vi.waitFor(() => expect(posts()).toHaveLength(4));
+      const bodies = posts().map(call => JSON.parse(call[1].body));
+      expect(bodies.map(b => b.surface)).toEqual(["direct_ui", "chat", "chat", "chat"]);
+      expect(JSON.stringify(posts())).not.toContain("private-conversation-id");
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
 });
