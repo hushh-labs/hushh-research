@@ -616,7 +616,7 @@ describe("SmsContactsFlow", () => {
 
   it("keeps Circle growth off this screen", () => {
     // This screen answers one question: who gets the alert. A per-Circle
-    // "Add people / Share code" block for every Circle pushed the contact
+    // "Invite people / Share code" block for every Circle pushed the contact
     // lists below the fold and mixed a membership task into a contact-picking
     // one. Growing a Circle belongs to the People tab, which owns membership.
     render(<SmsContactsFlow {...baseProps} />);
@@ -626,7 +626,7 @@ describe("SmsContactsFlow", () => {
     ).not.toBeInTheDocument();
     expect(screen.queryByText(/^Grow /)).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: /Add people/i }),
+      screen.queryByRole("button", { name: /Invite people/i }),
     ).not.toBeInTheDocument();
   });
 });
