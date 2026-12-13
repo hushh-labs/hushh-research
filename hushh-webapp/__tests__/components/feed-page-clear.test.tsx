@@ -60,6 +60,23 @@ it.each(["page", "detail", "feedback"])("selects legacy without an error page wh
   view.unmount();
 });
 
+it("selects legacy when a manual dismiss loses preview admission", async () => {
+  const disabled = vi.fn();
+  const item = { id: "a".repeat(64), material_version: "b".repeat(64), intent: "review_connections",
+    children: [], agent: "connections", why: "Requested", child_count: 1, at: "2026-12-13T10:00:00Z", needs_you: true };
+  mocks.attentionPage.mockResolvedValue({ items: [item], live: [], covered_operation_keys: [], view: "for_you", config: { snooze_days: 30 } });
+  mocks.attentionFeedback.mockRejectedValue(Object.assign(new Error("disabled"), { code: "FEED_ATTENTION_DISABLED" }));
+  const view = render(<FeedAttentionView owner="feed-user" active getToken={async () => "memory-only"} isCurrent={() => true}
+    actions={[]} onOpen={vi.fn()} onDisabled={disabled} />);
+  await screen.findByText("1 request needs you");
+  fireEvent.keyDown(screen.getByRole("button", { name: "Feed options" }), { key: "ArrowDown" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Dismiss" }));
+  await waitFor(() => expect(disabled).toHaveBeenCalledOnce());
+  expect(mocks.attentionFeedback.mock.calls.at(-1)?.at(-1)).toBe("dismiss");
+  expect(screen.queryByText("Feed could not refresh")).not.toBeInTheDocument();
+  view.unmount();
+});
+
 it("publishes a received request outcome while reading older Feed history", async () => {
   const original = mocks.data;
   const renderPage = () => <div data-app-scroll-root="true"><FeedPage /></div>;
