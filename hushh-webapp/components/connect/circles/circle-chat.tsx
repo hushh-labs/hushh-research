@@ -665,13 +665,13 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     if (!next) return;
     const selection = ++attachmentSelection.current;
     if (!next.size || next.size > MAX_CHAT_IMAGE_BYTES) { setError("Choose a file up to 5 MB."); clearFileInputs(); return; }
-    setValidFile(null); setError(null);
+    setError(null);
     try {
       const bytes = new Uint8Array(await next.arrayBuffer());
       if (!active.current || selection !== attachmentSelection.current || input.files?.[0] !== next) return;
       const kind = validateChatAttachmentBytes(bytes, next.type);
       setFile(next);
-      if (kind !== "photo") setValidFile(next);
+      setValidFile(kind === "photo" ? null : next);
     } catch (caught) {
       if (!active.current || selection !== attachmentSelection.current || input.files?.[0] !== next) return;
       setError(errorText(caught)); clearFileInputs();
@@ -680,7 +680,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
 
   const send = async () => {
     if (sendLock.current || !active.current || loading || jumping || (!pending && file && validFile !== file) || (!pending && !text.trim() && !file)) return;
-    sendLock.current = true; setSending(true); setError(null);
+    sendLock.current = true; attachmentSelection.current += 1; setSending(true); setError(null);
     let sealed = pending;
     let local = outgoingRef.current;
     // Keep every outbound message visible while sealing/sending — including
