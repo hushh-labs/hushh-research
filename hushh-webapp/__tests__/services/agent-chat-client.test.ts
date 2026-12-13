@@ -123,6 +123,53 @@ describe("native Cloud chat", () => {
     publishValidatedAuthSessionOwner(null);
   });
 
+  it.each(["background", "navigation", "owner", "vault", "stop", "complete"] as const)(
+    "recovers only admitted unfinished native turns after %s", async reason => {
+      clearWatchedAgentTurns();
+      const abort = new AbortController();
+      const start = 'event: start\ndata: {"sessionId":"native-thread"}\n\n';
+      const terminal = reason === "complete" ? 'event: done\ndata: {}\n\n' : "";
+      vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+        new Response(start + terminal, { headers: { "Content-Type": "text/event-stream" } }),
+      );
+      const onStart = vi.fn(() => {
+        if (reason === "complete") return;
+        if (reason === "owner") publishValidatedAuthSessionOwner(null);
+        if (reason === "vault") advanceVaultSessionEpoch();
+        if (reason === "stop") abort.abort();
+        else if (reason === "navigation") abort.abort(AGENT_TURN_DETACH_REASON);
+        else detachAttachedAgentTurns();
+      });
+      const onNativeOutput = vi.fn(output => {
+        if (output.status === "complete") detachAttachedAgentTurns();
+      });
+      try {
+        const turn = streamAgentChat({ ...input, signal: abort.signal, handlers: { onStart, onNativeOutput } });
+        if (reason === "stop") await expect(turn).rejects.toMatchObject({ name: "AbortError" });
+        else await expect(turn).resolves.toMatchObject({ detached: true });
+        expect(onStart).toHaveBeenCalledTimes(1);
+        if (reason === "complete") {
+          expect(onNativeOutput.mock.calls.filter(([output]) => output.status === "complete")).toHaveLength(1);
+        }
+        expect(isAgentTurnWatched(input.userId, input.conversationId))
+          .toBe(reason === "background" || reason === "navigation");
+      } finally {
+        clearWatchedAgentTurns();
+      }
+    },
+  );
+
+  it("refuses a native directive before the matching session starts", async () => {
+    const directive = 'event: client_directive\ndata: {"id":"dir-1","kind":"action","payload":{"actionId":"preferences.set_theme","theme":"dark"}}\n\n';
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      directive + 'event: done\ndata: {}\n\n', { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const handlers = { onStart: vi.fn(), onToolWaiting: vi.fn() };
+    await expect(streamAgentChat({ ...input, handlers })).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    expect(handlers.onStart).not.toHaveBeenCalled();
+    expect(handlers.onToolWaiting).not.toHaveBeenCalled();
+  });
+
   it("delivers a named one-hour Location proposal alongside a native Browser receipt", async () => {
     const proposal = { type: "location.chat_action", id: "00000000-0000-4000-8000-000000000001",
       action: "share_live", people: ["Kushal"], durationHours: 1, conversation: true };

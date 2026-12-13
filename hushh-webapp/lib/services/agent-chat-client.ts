@@ -2420,6 +2420,8 @@ async function streamAgentChatAttempt(input: {
       const begun = Date.now();
       const transportAbort = new AbortController();
       let detached = false;
+      let admitted = false;
+      let terminal = false;
       const detach = () => { detached = true; transportAbort.abort(); };
       const cancel = () => {
         if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detach();
@@ -2431,7 +2433,18 @@ async function streamAgentChatAttempt(input: {
       try {
         const output = await streamNativeCloudChat({
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, handlers, portfolio, plaid,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid,
+          handlers: {
+            ...handlers,
+            onStart(start) {
+              admitted = true;
+              handlers.onStart?.(start);
+            },
+            onNativeOutput(output) {
+              terminal = output.status !== "streaming";
+              handlers.onNativeOutput?.(output);
+            },
+          },
           locationChatReview: !nativeResume && input.locationChatReview,
         });
         if (output.status === "error") throw new Error(formatAgentChatErrorMessage("", output.errorCode));
@@ -2452,7 +2465,14 @@ async function streamAgentChatAttempt(input: {
         }
         return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
       } catch (error) {
-        if (detached) return { conversationId: threadId, model: null, text: "", interrupted: false, detached };
+        if (detached) {
+          // Navigation aborts the reader while the admitted pod turn may still run.
+          if (admitted && !terminal && ownerSessionCurrent()) {
+            watchDetachedAgentTurn({ ownerId: input.userId, conversationId: threadId, startedAtMs: begun });
+          }
+          return { conversationId: threadId, model: null, text: "", interrupted: false, detached };
+        }
+        input.signal?.throwIfAborted();
         const refusal = error instanceof Error ? chatKeyRefusalCode(error.message) : null;
         if (refusal) throw routeChatKeyRefusal(refusal, mcpVaultEpoch);
         if (error instanceof Error && error.message === "AGENT_STREAM_INCOMPLETE") {

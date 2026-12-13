@@ -273,12 +273,12 @@ export async function streamNativeCloudChat(input: {
       handlers.onBrowserTaskCreated?.(progress.taskId);
     }, input.locationChatReview, (directive, sessionId) => {
       if (!active()) return;
-      if (sessionId && sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
+      if (sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
       if (!started) {
         started = true;
         handlers.onStart?.({ conversationId });
       }
-      if (deliveredDirectives.has(directive.id)) return;
+      if (!active() || deliveredDirectives.has(directive.id)) return;
       deliveredDirectives.add(directive.id);
       const toolEvent = parseNativeClientDirectiveToToolEvent(directive, conversationId);
       if (toolEvent) {
