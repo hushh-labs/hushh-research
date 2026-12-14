@@ -724,7 +724,7 @@ export function DirectMessageLocationShareDialog({
         <TaskSurfaceHeader>
           <DialogTitle>Share live location with {peerDisplayName}</DialogTitle>
           <DialogDescription>
-            Your position is coarsened to your {precision} precision setting, encrypted for {peerDisplayName}&apos;s key, and shared as a live revocable card in this thread.
+            Your {precision === "approximate" ? "approximate" : "precise"} location is encrypted for {peerDisplayName}. You can stop sharing anytime.
           </DialogDescription>
         </TaskSurfaceHeader>
         <TaskSurfaceBody>
@@ -750,6 +750,7 @@ export function DirectMessageLocationShareDialog({
                 <legend className="text-sm font-medium">Duration</legend>
                 <SegmentedControl
                   ariaLabel="Location share duration"
+                  mobileColumns={2}
                   value={duration}
                   options={LOCATION_DURATION_OPTIONS}
                   onValueChange={(value) => {
@@ -913,7 +914,7 @@ export function DirectMessageWalletShareDialog({
     }
     // Fail-closed re-check of Plane C governance posture before creating a lease.
     if (normalizeVaultGovernance(selectedCard.governance, "card").shareable !== true) {
-      setError("Only cards explicitly marked shareable in your Vault may be shared.");
+      setError("Only cards you allow for sharing in your vault can be sent.");
       return;
     }
 
@@ -989,7 +990,7 @@ export function DirectMessageWalletShareDialog({
         <TaskSurfaceHeader>
           <DialogTitle>Share a Wallet card with {peerDisplayName}</DialogTitle>
           <DialogDescription>
-            Only cards you explicitly marked shareable in Vault governance appear here. Access is end-to-end encrypted, time-bounded, and revocable from this chat card.
+            Choose a card you allow for sharing. Access is encrypted and expires after the time you choose. You can stop sharing anytime.
           </DialogDescription>
         </TaskSurfaceHeader>
         <TaskSurfaceBody>
@@ -1009,14 +1010,14 @@ export function DirectMessageWalletShareDialog({
                 className="text-sm text-muted-foreground"
               >
                 {totalCardCount > 0
-                  ? "None of your saved Wallet cards are marked shareable yet. Cards stay private by default; enable Shareable in your Vault settings first."
-                  : "You have no shareable Wallet cards yet."}
+                  ? "Your cards are private by default. Allow sharing for a card in your vault to send it here."
+                  : "Add a card to your wallet before sharing it here."}
               </p>
             ) : (
               <>
                 <div className="space-y-1.5">
                   <p className="text-xs font-medium text-muted-foreground">
-                    Choose a shareable card
+                    Choose a card
                   </p>
                   <div className="space-y-1.5">
                     {shareableCards.map((card) => {
@@ -1093,7 +1094,7 @@ export function DirectMessageWalletShareDialog({
           </Button>
           <Button
             type="button"
-            variant="blue-gradient"
+            variant={canSubmit ? "blue-gradient" : "muted"}
             effect="fill"
             disabled={!canSubmit}
             onClick={() => void handleSubmit()}
