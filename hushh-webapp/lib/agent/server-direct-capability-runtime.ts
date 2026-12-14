@@ -7,7 +7,7 @@
 
 import capabilityGraph from "@/contracts/kai/one-capability-graph.v1.json";
 import { ApiService } from "@/lib/services/api-service";
-import { observeDispatch } from "@/lib/observability/product-activity-client";
+import { observeDispatch, type ObservationSurface } from "@/lib/observability/product-activity-client";
 
 type CapabilityExecution = {
   mode?: unknown;
@@ -120,10 +120,11 @@ type ServerDirectInput = {
   vaultOwnerToken: string | null | undefined;
   invocationId: string;
   signal?: AbortSignal;
+  surface?: ObservationSurface;
 };
 
 export function dispatchServerDirectCapability(input: ServerDirectInput): Promise<ServerDirectCapabilityDispatchResult> {
-  return observeDispatch(input.actionId, dispatchServerDirectCapabilityImpl(input));
+  return observeDispatch(input.actionId, dispatchServerDirectCapabilityImpl(input), input.surface);
 }
 
 async function dispatchServerDirectCapabilityImpl(input: ServerDirectInput): Promise<ServerDirectCapabilityDispatchResult> {

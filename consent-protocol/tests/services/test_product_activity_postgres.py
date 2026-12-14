@@ -370,6 +370,7 @@ def test_observation_lifecycle_on_disposable_postgres(monkeypatch):
             conn.connection.cursor().execute(correlation)
             conn.connection.cursor().execute(value_migration)
         _assert_explicit_result_roundtrip(engine, monkeypatch)
+        _assert_surface_roundtrip(engine, monkeypatch)
     finally:
         engine.dispose()
         with admin.connect() as conn:
@@ -1504,6 +1505,113 @@ async def _assert_all_account_feature_aggregate(url):
         finally:
             await result_tx.rollback()
         assert await conn.fetchval(features.FEATURE_RESULT_COLUMN_SQL) is None
+        assert await conn.fetchval(features.FEATURE_SURFACE_COLUMN_SQL) is None
+        surface_tx = conn.transaction()
+        await surface_tx.start()
+        try:
+            expansion_488 = (
+                ROOT / "db/migrations/488_one_product_activity_surface.sql"
+            ).read_text()
+            await conn.execute(expansion_488)
+            await conn.execute(expansion_488)
+            assert await conn.fetchval(features.FEATURE_SURFACE_COLUMN_SQL) == "text"
+            await conn.execute(
+                "UPDATE one_product_activity_observations SET surface='chat' "
+                "WHERE user_id=$1 AND action_id=$2",
+                owners[0],
+                generic,
+            )
+            await emit(owners[0], generic, "agent_personal_information", "returned", None)
+            await conn.execute(
+                "UPDATE one_product_activity_observations SET surface='voice' WHERE event_id=$1",
+                f"{sequence:064x}",
+            )
+            await emit(owners[1], generic, "agent_personal_information", "returned", None)
+            await conn.execute(
+                "UPDATE one_product_activity_observations SET surface='direct_ui' WHERE event_id=$1",
+                f"{sequence:064x}",
+            )
+            # One extra NULL-surface row on owners[0] remains unclassified.
+            await emit(owners[0], generic, "agent_personal_information", "returned", None)
+            with_surfaces = json.loads(
+                await conn.fetchval(
+                    features.FEATURE_OBSERVATIONS_WITH_SURFACES_SQL,
+                    owners[:2],
+                    since,
+                    cutoff,
+                    at,
+                    reviewed,
+                )
+            )
+            surface_rows, _, _ = features._observations(
+                with_surfaces, descriptors, owners[:2], expect_surfaces=True
+            )
+            surface_row = next(value for value in surface_rows if value["actionId"] == generic)
+            assert surface_row["surfaces"]["chat"] == {"accounts": 1, "observations": 1}
+            assert surface_row["surfaces"]["voice"] == {"accounts": 1, "observations": 1}
+            assert surface_row["surfaces"]["direct_ui"] == {"accounts": 1, "observations": 1}
+            assert surface_row["surfaces"]["unclassified"] == {"accounts": 2, "observations": 2}
+
+            # Regression test for GROUP BY alias shadowing: an unknown future surface
+            # text alongside NULL must collapse into ONE 'unclassified' key without
+            # duplicate-key collisions in jsonb_object_agg.
+            await conn.execute(
+                "ALTER TABLE public.one_product_activity_observations "
+                "DROP CONSTRAINT one_product_activity_observations_surface_check"
+            )
+            await emit(owners[1], generic, "agent_personal_information", "returned", None)
+            await conn.execute(
+                "UPDATE one_product_activity_observations SET surface='future_surface_v2' "
+                "WHERE event_id=$1",
+                f"{sequence:064x}",
+            )
+            collapsed = json.loads(
+                await conn.fetchval(
+                    features.FEATURE_OBSERVATIONS_WITH_SURFACES_SQL,
+                    owners[:2],
+                    since,
+                    cutoff,
+                    at,
+                    reviewed,
+                )
+            )
+            collapsed_rows, _, _ = features._observations(
+                collapsed, descriptors, owners[:2], expect_surfaces=True
+            )
+            collapsed_row = next(value for value in collapsed_rows if value["actionId"] == generic)
+            assert collapsed_row["surfaces"]["unclassified"] == {"accounts": 2, "observations": 3}
+
+            # Combined results + surfaces SQL path (both migration 465 and 488 installed).
+            await conn.execute(
+                "ALTER TABLE public.one_product_activity_observations "
+                "ADD COLUMN event_result TEXT CHECK(event_result IN ('success','error','expected_error'))"
+            )
+            await conn.execute(
+                "UPDATE one_product_activity_observations SET event_result='success' "
+                "WHERE user_id=$1 AND action_id=$2 AND surface='chat'",
+                owners[0],
+                generic,
+            )
+            combined = json.loads(
+                await conn.fetchval(
+                    features.FEATURE_OBSERVATIONS_WITH_RESULTS_AND_SURFACES_SQL,
+                    owners[:2],
+                    since,
+                    cutoff,
+                    at,
+                    reviewed,
+                )
+            )
+            combined_rows, _, _ = features._observations(
+                combined, descriptors, owners[:2], expect_surfaces=True
+            )
+            combined_row = next(value for value in combined_rows if value["actionId"] == generic)
+            assert combined_row["results"]["success"] == {"accounts": 1, "observations": 1}
+            assert combined_row["surfaces"]["chat"] == {"accounts": 1, "observations": 1}
+            assert combined_row["surfaces"]["unclassified"] == {"accounts": 2, "observations": 3}
+        finally:
+            await surface_tx.rollback()
+        assert await conn.fetchval(features.FEATURE_SURFACE_COLUMN_SQL) is None
         # Empty private fixture tables isolate the unchanged native candidate
         # branch, while observations exercise its real expiry-indexed branch.
         for table, column in [
@@ -1664,3 +1772,133 @@ def _assert_explicit_result_roundtrip(engine, monkeypatch):
             "/api/one/plg/activity",
             json={**body, "operationId": "rollback-operation-1234", "result": "success"},
         ).json() == {"recorded": True}
+
+
+def _assert_surface_roundtrip(engine, monkeypatch):
+    """Actual authenticated DTO -> writer -> old/new/rolled-back PostgreSQL surface schema."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.middleware import require_firebase_auth_read_only
+    from api.routes.one import plg
+
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO actor_profiles(user_id) VALUES ('surface-owner')"))
+        conn.execute(text("INSERT INTO vault_keys(user_id) VALUES ('surface-owner')"))
+    monkeypatch.setattr(activity, "enabled_for", lambda uid: uid == "surface-owner")
+    monkeypatch.setattr(activity, "DAILY_LIMIT", 500)
+    monkeypatch.delenv("ONE_PLG_ACTIVITY_SURFACE_ADVERTISE", raising=False)
+    monkeypatch.delenv("ONE_METRICS_FEATURE_SURFACE_EXPORT", raising=False)
+    app = FastAPI()
+    app.include_router(plg.router)
+    app.dependency_overrides[require_firebase_auth_read_only] = lambda: "surface-owner"
+    expansion_465 = (ROOT / "db/migrations/465_one_product_activity_event_result.sql").read_text()
+    rollback_465 = (
+        ROOT / "db/migrations/rollback/465_one_product_activity_event_result.rollback.sql"
+    ).read_text()
+    expansion_488 = (ROOT / "db/migrations/488_one_product_activity_surface.sql").read_text()
+    rollback_488 = (
+        ROOT / "db/migrations/rollback/488_one_product_activity_surface.rollback.sql"
+    ).read_text()
+    with TestClient(app) as client:
+        # Rollout guard: default admission omits surfaceVersion until advertised.
+        default_admission = client.get("/api/one/plg/activity")
+        assert default_admission.status_code == 200
+        assert "surfaceVersion" not in default_admission.json()
+        monkeypatch.setenv("ONE_PLG_ACTIVITY_SURFACE_ADVERTISE", "true")
+        admission = client.get("/api/one/plg/activity")
+        assert admission.status_code == 200
+        assert admission.json()["surfaceVersion"] == 1
+        generation = admission.json()["generation"]
+        body = {
+            "generation": generation,
+            "operationId": "legacy-surface-op-1234",
+            "actionId": "observation:one_memory_action:detail_edited",
+            "phase": "returned",
+        }
+        # 1. (supports_result=False, supports_surface=False): pre-488 write succeeds gracefully.
+        assert client.post("/api/one/plg/activity", json={**body, "surface": "chat"}).json() == {
+            "recorded": True
+        }
+        with engine.begin() as conn:
+            conn.connection.cursor().execute(expansion_488)
+            conn.connection.cursor().execute(expansion_488)
+            assert (
+                conn.execute(
+                    text(
+                        "SELECT surface FROM one_product_activity_observations "
+                        "WHERE user_id='surface-owner'"
+                    )
+                ).scalar()
+                is None
+            )
+        # Replaying a pre-488 receipt must not overwrite its NULL surface.
+        assert client.post("/api/one/plg/activity", json={**body, "surface": "chat"}).json() == {
+            "recorded": False
+        }
+
+        # 2. (supports_result=False, supports_surface=True): chat, voice, direct_ui, None.
+        for i, surface in enumerate(["chat", "voice", "direct_ui", None]):
+            payload = {**body, "operationId": f"surface-only-op-{i:04d}"}
+            if surface is not None:
+                payload["surface"] = surface
+            assert client.post("/api/one/plg/activity", json=payload).json() == {"recorded": True}
+        assert activity.observe(
+            "surface-owner",
+            generation,
+            "agent:agent_one",
+            "returned",
+            "execution_observed",
+            "surface-exec-voice-0001",
+            surface="voice",
+        )
+
+        # 3. (supports_result=True, supports_surface=True): both 465 and 488 installed.
+        with engine.begin() as conn:
+            conn.connection.cursor().execute(expansion_465)
+        assert client.post(
+            "/api/one/plg/activity",
+            json={
+                **body,
+                "operationId": "result-and-surface-0001",
+                "result": "success",
+                "surface": "voice",
+            },
+        ).json() == {"recorded": True}
+
+        # Invalid surfaces rejected with 400 and never reflected.
+        for invalid in ["PRIVATE_SURFACE", {"secret": "PRIVATE_SURFACE"}, 1]:
+            rejected = client.post("/api/one/plg/activity", json={**body, "surface": invalid})
+            assert rejected.status_code == 400
+            assert "PRIVATE_SURFACE" not in rejected.text
+
+        with engine.begin() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT surface, COUNT(*) FROM one_product_activity_observations "
+                    "WHERE user_id='surface-owner' GROUP BY surface"
+                )
+            ).all()
+            assert dict(rows) == {None: 2, "chat": 1, "voice": 3, "direct_ui": 1}
+            with pytest.raises(DBAPIError):
+                with conn.begin_nested():
+                    conn.execute(
+                        text(
+                            "UPDATE one_product_activity_observations "
+                            "SET surface='PRIVATE_SURFACE' WHERE user_id='surface-owner'"
+                        )
+                    )
+            # 4. Roll back 488 (idempotently twice) while 465 remains -> (True, False).
+            conn.connection.cursor().execute(rollback_488)
+            conn.connection.cursor().execute(rollback_488)
+        assert client.post(
+            "/api/one/plg/activity",
+            json={
+                **body,
+                "operationId": "post-488-rollback-0001",
+                "result": "success",
+                "surface": "chat",
+            },
+        ).json() == {"recorded": True}
+        with engine.begin() as conn:
+            conn.connection.cursor().execute(rollback_465)
