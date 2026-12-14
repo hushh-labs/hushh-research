@@ -414,16 +414,33 @@ for (const width of [320, 375, 390, 1440]) {
     await card.getByRole("button", { name: "Offer 11:30 am" }).click();
     const suggest = page.getByRole("dialog", { name: "Propose a new time" });
     await expect(suggest.getByRole("button", { name: "Send proposal" })).toBeEnabled();
+    // One compact row: a start date with a start and an end time, the end following the start at the invitation's length.
     await expect(suggest.getByLabel("Start date")).toBeVisible();
     await expect(suggest.getByLabel("Start time")).toBeVisible();
-    await expect(suggest.getByLabel("End date")).toBeVisible();
     await expect(suggest.getByLabel("End time")).toBeVisible();
-    await expect(suggest.getByText("Current event time")).toBeVisible();
+    await expect(suggest.getByLabel("End date")).toHaveCount(0);
+    await expect(suggest.getByText("Current event time")).toHaveCount(0);
+    await expect(suggest.getByText("Needs your reply")).toHaveCount(0);
+    await expect(suggest.getByText(/· From Priya Mehta$/)).toBeVisible();
+    await expect(suggest.getByRole("textbox", { name: "Add a note (optional)" })).toBeVisible();
     await expect(suggest.getByTestId("proposal-timeline")).toBeVisible();
     await expect(suggest).not.toContainText(/UTC|IST|GMT/);
-    // One column per person: you and the four others, with the unreadable one named as such.
-    await expect(suggest.getByRole("group", { name: /^Manish: not visible/ })).toBeVisible();
-    await expect(suggest.getByText("Calendar not shared")).toBeVisible();
+    // Suggested times come first, above the time fields, as one-tap chips.
+    const chips = suggest.getByText("Suggested", { exact: true });
+    await expect(chips).toBeVisible();
+    expect((await chips.boundingBox())!.y, "Suggested sits above the time fields").toBeLessThan((await suggest.getByLabel("Start date").boundingBox())!.y);
+    // The one availability line, never a paragraph: you are free, and the one calendar nobody shared is counted, not drawn.
+    await expect(suggest.getByRole("status")).toContainText(/Free for you and 3 teammates · 1 calendar not shared|Overlaps with/);
+    // Four people do not become four stripes: the one that cannot be read is one pill, and the day keeps You and the three that can.
+    await expect(suggest.getByRole("group", { name: /^Manish:/ })).toHaveCount(0);
+    for (const name of ["You", "Priya Mehta", "Anoushka", "Divya"]) await expect(suggest.getByRole("group", { name: new RegExp(`^${name}:`) })).toBeVisible();
+    const pill = suggest.getByRole("button", { name: "1 calendar not shared" });
+    await expect(pill).toBeVisible();
+    await expect(suggest.getByText("Calendar not shared", { exact: true })).toHaveCount(0);
+    await pill.click();
+    await expect(suggest.getByText("Manish", { exact: true })).toBeVisible();
+    await expect(suggest.getByText("Calendar not shared", { exact: true })).toBeVisible();
+    await pill.click();
     // The layout: the proposal beside the day from a tablet up, the day under the proposal on a phone, and never wider than the screen.
     const panel = (await suggest.locator("form > div").first().boundingBox())!, day = (await suggest.getByTestId("proposal-timeline").boundingBox())!, frame = (await suggest.boundingBox())!;
     expect(frame.width).toBeLessThanOrEqual(Math.min(1152, width - 32) + 1);

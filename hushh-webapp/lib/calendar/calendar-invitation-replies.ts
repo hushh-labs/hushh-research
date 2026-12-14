@@ -185,6 +185,8 @@ export function mailCannotSend(error: unknown): boolean {
 }
 
 export const MAIL_UNAVAILABLE = "Mail can’t send this email right now, so nothing was changed. You can still answer without an email.";
+/** For a proposed time, where the owner has no "answer without an email": the message can still be copied and sent another way. */
+export const MAIL_UNAVAILABLE_FOR_PROPOSAL = "Mail can’t send your proposal right now, so nothing was changed or held. Copy the message and send it another way.";
 
 async function declinePrivatelyWithEmail(ctx: ReplyContext, plan: EmailPlan, body: string): Promise<CalendarAttendanceResult> {
   const mail = await prepareMail(ctx, plan.draft, body);
