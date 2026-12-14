@@ -24,6 +24,7 @@ from typing import Any, AsyncGenerator, Optional
 from .puppy_transport import (
     DEFAULT_TIMEOUT_SECONDS,
     DEVICE_CAPABILITY_NAMES,
+    UNSUPPORTED_CAPABILITY_CODE,
     PuppyCapabilityUnsupported,
     PuppyCatalogStale,
     PuppyInferenceTimedOut,
@@ -126,6 +127,13 @@ class PuppyLocalBrokerTransport(PuppyRelayTransport):
                     kind = str(frame.get("type") or "")
                     if kind == "inference.error":
                         code = str(frame.get("code") or "")
+                        if code == UNSUPPORTED_CAPABILITY_CODE:
+                            capability = frame.get("capability")
+                            raise PuppyCapabilityUnsupported(
+                                capability
+                                if capability in DEVICE_CAPABILITY_NAMES
+                                else "requested capability"
+                            )
                         if code == "PUPPY_TIMEOUT":
                             raise PuppyInferenceTimedOut("Puppy inference timed out")
                         if code == "MODEL_UNAVAILABLE" or code == "PUPPY_MODEL_UNAVAILABLE":
