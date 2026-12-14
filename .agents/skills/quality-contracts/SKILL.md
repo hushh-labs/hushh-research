@@ -53,7 +53,7 @@ Non-owned surfaces:
 For One, select checks from the [execution and recovery map](../../../docs/architecture/modules/one.md#review-a-change). Distinguish a passing component test, a live request and a verified owner outcome. Include the relevant negative control.
 
 1. Start from the contract or user-visible behavior that needs proof.
-2. Select the smallest authoritative checks across frontend, backend, route, data, and browser surfaces.
+2. For runtime and interface work, start with the [localhost verification loop](../repo-operations/references/branch-runtime-ops.md#runtime-terminals). Pair a reproduced failure with a passing control. Choose focused tests for the owning code and verify both cases on the combined candidate before hosted checks.
 3. Keep frontend and backend contract tests aligned with the same user-visible or policy-visible rule.
 4. Do not add one-time, manual, skipped-by-default, or source-string tests to routine suites when a reusable runtime helper, component test, service test, or script-first smoke proves the behavior.
 5. Source-reading contract tests are allowed only for explicit architecture boundaries with no cheaper runtime surface; delete them when behavior-level coverage becomes available.
