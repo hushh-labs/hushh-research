@@ -13,7 +13,7 @@ const money = (value: number | null, currency?: string) => value === null ? "—
 const numeric = "block whitespace-nowrap text-right text-sm tabular-nums";
 
 /** Table and detail use the same statement values, missing-value and gain rules. */
-export function holdingTableColumns(total: number, onEntries?: (id: string) => void): ColumnDef<HoldingsListItem>[] {
+export function holdingTableColumns(total: number | null, onEntries?: (id: string) => void): ColumnDef<HoldingsListItem>[] {
   const columns: ColumnDef<HoldingsListItem>[] = [
     {
       accessorKey: "symbol", header: "Holding",
@@ -41,8 +41,10 @@ export function holdingTableColumns(total: number, onEntries?: (id: string) => v
     } },
     { accessorKey: "market_value", header: () => <span className={numeric}>Market value</span>, cell: ({ row }) =>
       <span className={cn(numeric, "font-semibold")}>{money(toHoldingViewModel(row.original, total).marketValue, row.original.currency || row.original.iso_currency_code)}</span> },
-    { id: "weight", header: () => <span className={numeric}>Weight</span>, cell: ({ row }) =>
-      <span className={cn(numeric, "text-muted-foreground")}>{toHoldingViewModel(row.original, total).portfolioWeightPct.toFixed(1)}%</span> },
+    { id: "weight", header: () => <span className={numeric}>Weight</span>, cell: ({ row }) => {
+      const weight = toHoldingViewModel(row.original, total).portfolioWeightPct;
+      return <span className={cn(numeric, "text-muted-foreground")}>{weight === null ? "—" : `${weight.toFixed(1)}%`}</span>;
+    } },
     { id: "gain_loss", header: () => <span className={numeric}>Gain / loss</span>, cell: ({ row }) =>
       <HoldingGainLoss className={numeric} holding={toHoldingViewModel(row.original, total)} /> },
   ];
