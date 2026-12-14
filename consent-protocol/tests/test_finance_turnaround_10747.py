@@ -1456,3 +1456,167 @@ async def test_live_uat_fixes_thinking_coercion_ha1_owner_and_real_sparkline(mon
     comp_ids = {c["id"] for c in no_price_surface["createSurface"]["components"]}
     assert "stock_chart" not in comp_ids
     assert no_price_surface["createSurface"]["dataModel"]["stock"]["points"] == []
+
+
+@pytest.mark.asyncio
+async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directive(monkeypatch):
+    """Regression suite for UAT #2872 live QA fixes (Q3/Q4 portfolio, Q6 advisors, Q8 wallet)."""
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.finance_accelerator_plugin import STATE_FINANCE_ROUTE_ID
+    from hushh_mcp.one_adk.native_chat_output import (
+        _client_directive_frames,
+        _finance_tool_a2ui_surfaces,
+        project_durable_post_tool_a2ui_surfaces,
+    )
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        STATE_PORTFOLIO_THREAD_ID,
+        _maybe_stage_optimizer_surface,
+        cache_ephemeral_portfolio_mirror,
+        get_ephemeral_portfolio_mirror,
+    )
+    from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setenv("HUSSH_POD_MODE", "0")
+
+    # 1. Cold device-bridge turn omits read_portfolio_snapshot and run_portfolio_optimizer
+    # so Root One calls read_portfolio_context alone first instead of bouncing.
+    toolset = fdt.FinanceDomainToolset()
+    cold_ro = SimpleNamespace(
+        state={
+            "hussh:user_id": "owner-q3-test",
+            STATE_PORTFOLIO_THREAD_ID: "thread-q3-cold",
+            STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        }
+    )
+    cold_names = {t.name for t in await toolset.get_tools(cold_ro)}
+    assert "read_portfolio_snapshot" not in cold_names
+    assert "run_portfolio_optimizer" not in cold_names
+    assert "get_market_quotes" in cold_names
+
+    # Once browser holdings hydrate RAM mirror (and even after a performance-only merge),
+    # holdings stay intact and both snapshot + optimizer reappear immediately.
+    holdings_payload = {
+        "status": "ok",
+        "currency": "USD",
+        "as_of": "2026-11-30",
+        "total_value": 410018.75,
+        "cash_value": 18450.25,
+        "holdings": {
+            "positions": [
+                {
+                    "ticker": "VOO",
+                    "name": "Vanguard S&P 500 ETF",
+                    "currency": "USD",
+                    "market_value": 72052.50,
+                    "cost_basis": 58317.50,
+                    "unrealized_gain": 13735.0,
+                },
+                {
+                    "ticker": "JNJ",
+                    "name": "Johnson & Johnson",
+                    "currency": "USD",
+                    "market_value": 18148.0,
+                    "cost_basis": 19600.0,
+                    "unrealized_gain": -1452.0,
+                },
+            ],
+            "total_count": 2,
+            "matched_count": 2,
+        },
+    }
+    cache_ephemeral_portfolio_mirror("owner-q3-test", "thread-q3-cold", holdings_payload)
+    cache_ephemeral_portfolio_mirror(
+        "owner-q3-test",
+        "thread-q3-cold",
+        {"status": "ok", "performance": {"value": 410018.75, "unrealized_gain": 87150.0}},
+    )
+    merged = get_ephemeral_portfolio_mirror("owner-q3-test", "thread-q3-cold")
+    assert merged is not None and "holdings" in merged and "performance" in merged
+    warm_names = {t.name for t in await toolset.get_tools(cold_ro)}
+    assert "read_portfolio_snapshot" in warm_names
+    assert "run_portfolio_optimizer" in warm_names
+
+    # Cold portfolio_optimize route stages one-shot PortfolioOptimizerSurface for live SSE only.
+    opt_ctx = SimpleNamespace(state={STATE_FINANCE_ROUTE_ID: "finance.portfolio_optimize"})
+    call_id = _maybe_stage_optimizer_surface(opt_ctx, merged, "call-opt-q4")
+    assert call_id == "call-opt-q4"
+    # Durable history remains strictly PII-free (SavedPortfolio only, never raw optimizer payload).
+    durable_surfaces = project_durable_post_tool_a2ui_surfaces(
+        "read_portfolio_context",
+        {
+            "status": "read_complete",
+            "section": "holdings",
+            "optimizer_surface_call_id": call_id,
+        },
+    )
+    assert durable_surfaces[0]["createSurface"]["dataModel"]["surfaceKind"] == "finance_portfolio"
+    # Live SSE consumes the staged PortfolioOptimizerSurface with real JNJ loser.
+    live_surfaces = _finance_tool_a2ui_surfaces(
+        "read_portfolio_context",
+        {
+            "status": "read_complete",
+            "section": "holdings",
+            "optimizer_surface_call_id": call_id,
+        },
+        "read_complete",
+    )
+    assert (
+        live_surfaces[0]["createSurface"]["components"][0]["component"]
+        == "PortfolioOptimizerSurface"
+    )
+    assert any(
+        row["symbol"] == "JNJ" for row in live_surfaces[0]["createSurface"]["dataModel"]["losers"]
+    )
+
+    # 2. Verified advisor search projects DataTable card with exact names & Form ADV fee honesty.
+    adv_surfaces = _finance_tool_a2ui_surfaces(
+        "search_verified_advisors",
+        {
+            "status": "ok",
+            "count": 2,
+            "advisors": [
+                {
+                    "name": "Elena Vance, CFA",
+                    "firm": "Vance Fiduciary Partners",
+                    "crd": "847934",
+                    "specialties": ["Portfolio Management"],
+                    "fee_structure": "Disclosed in advisor plan prior to engagement",
+                },
+                {
+                    "name": "Marcus Sterling, CFP",
+                    "firm": "Sterling Wealth",
+                    "crd": "873059",
+                    "specialties": ["Tax Planning"],
+                    "fee_structure": "$0",
+                },
+            ],
+        },
+        "ok",
+    )
+    assert adv_surfaces[0]["createSurface"]["dataModel"]["surfaceKind"] == "verified_advisors"
+    table_comp = next(
+        c for c in adv_surfaces[0]["createSurface"]["components"] if c["component"] == "DataTable"
+    )
+    assert table_comp["rows"][0][0] == "Elena Vance, CFA"
+    assert table_comp["rows"][0][2] == "CRD 847934"
+    # Never fabricate "$0" as a fee disclosure.
+    assert table_comp["rows"][1][3] == "Disclosed in advisor plan prior to engagement"
+
+    # 3. propose_wallet_card_action("list") emits canonical client_directive SSE frame for wallet.list.
+    wallet_state: dict[str, object] = {"hussh:user_id": "owner-q8-test"}
+    wallet_ctx = SimpleNamespace(user_id="owner-q8-test", state=wallet_state)
+    wallet_res = await fdt.propose_wallet_card_action(wallet_ctx, "list")
+    assert wallet_res["status"] == "directive_ready"
+    fake_event = SimpleNamespace(
+        id="evt-wallet-q8",
+        partial=False,
+        actions=SimpleNamespace(state_delta=wallet_state),
+        content=None,
+    )
+    frames = _client_directive_frames(fake_event)
+    assert len(frames) == 1
+    assert "event: client_directive" in frames[0]
+    assert '"actionId":"wallet.list"' in frames[0]

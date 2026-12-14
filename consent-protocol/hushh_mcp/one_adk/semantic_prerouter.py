@@ -131,10 +131,11 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         thinking_level="LOW",
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: portfolio_inspection]\n"
-            "Call read_portfolio_context (source active, detail expanded) for saved holdings, "
-            "allocation, or performance. Preserve exact currency (never merge USD and INR), "
-            "observation date, and totals. If the statement is older than 30 days, flag the "
-            "exact date plainly and offer inline statement upload or Plaid refresh."
+            "Call read_portfolio_context ALONE as the only tool call in its step "
+            "(section='holdings', source='active', detail='expanded') before answering or "
+            "offering upload. Never claim the user has no portfolio unless read_portfolio_context "
+            "actually returns unavailable. Preserve exact native currency (never merge USD and INR), "
+            "observation date, and totals. Inline cards render below your text (never say 'card above')."
         ),
         prefetch_targets=("pod_pkm_portfolio",),
         exemplars=(
@@ -162,10 +163,11 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         thinking_level="MEDIUM",
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: portfolio_optimize]\n"
-            "Inspect saved holdings with read_portfolio_context, identify underperforming or "
-            "concentrated positions with exact observation dates, run Portfolio Optimizer "
-            "rebalancing proposals (illustrative only, never executing trades), and offer a "
-            "1-tap verified Advisor brief handoff for losing holdings inline in Chat."
+            "If run_portfolio_optimizer is available, call it directly; otherwise call "
+            "read_portfolio_context ALONE as the only tool call in its step (section='holdings', "
+            "source='active', detail='expanded') to decrypt holdings and render the inline Portfolio "
+            "Optimizer card. Never offer FinancePortfolioUpload unless read_portfolio_context returns "
+            "unavailable. Flag losing positions with exact observation dates and offer a 1-tap advisor brief."
         ),
         prefetch_targets=("pod_pkm_portfolio", "advisors_feed"),
         exemplars=(
@@ -226,7 +228,7 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
             "Keep brokerage statement import inline via FinancePortfolioUpload (supporting PDF, "
             "CSV, and XLSX statements plus 1-tap Plaid linking). Stage files via "
             "PodEncryptedArtifactService, preview holding diffs, and require explicit confirmation "
-            "before committing to the owner's vault."
+            "before committing to the owner's vault. Inline cards render below your text (never say 'card above')."
         ),
         prefetch_targets=("artifact_staging_slots",),
         exemplars=(
@@ -255,9 +257,10 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: advisor_ria]\n"
             "Call search_verified_advisors, prepare_advisor_review_brief, or "
-            "read_advisor_brochure_fees directly in Chat. Cite CRD/SEC numbers, Form ADV fees, "
-            "and FINRA BrokerCheck/SEC IAPD verification links. Keep dollar amounts hidden by "
-            "default until the owner explicitly confirms sharing or booking."
+            "read_advisor_brochure_fees directly in Chat. Explicitly list each matched verified "
+            "advisor's full name, CRD number, and honest Form ADV fee disclosure in your reply "
+            "with FINRA BrokerCheck and SEC IAPD links (never invent $0 minimums and never say "
+            "'listed above'). Keep portfolio dollar amounts hidden until the owner confirms sharing."
         ),
         prefetch_targets=("advisors_feed", "brochure_index"),
         exemplars=(
