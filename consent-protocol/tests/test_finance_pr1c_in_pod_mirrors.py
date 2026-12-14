@@ -204,3 +204,54 @@ async def test_in_pod_financial_mirror_serves_portfolio_and_plaid_zero_bounce_wi
         assert "batch it in parallel" in cue
     finally:
         agui_turn_timing._CURRENT_TURN.reset(token)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ids", [("a", "b"), (None, None), ("repeat", "repeat")])
+async def test_overlapping_optimizer_cards_are_single_use_per_read(monkeypatch, ids):
+    from hushh_mcp.one_adk import native_portfolio_context as portfolio
+    from hushh_mcp.one_adk.finance_accelerator_plugin import STATE_FINANCE_ROUTE_ID
+    from hushh_mcp.one_adk.native_chat_output import _finance_tool_a2ui_surfaces
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setattr(portfolio, "_ephemeral_mirrors", {})
+    monkeypatch.setattr(portfolio, "_pending_optimizer_surfaces", {})
+
+    async def stage(symbol, call_id):
+        position = {
+            "ticker": symbol,
+            "name": "Synthetic holding",
+            "currency": "USD",
+            "market_value": 100.0,
+            "cost_basis": 125.0,
+            "unrealized_gain": -25.0,
+        }
+        mirror = {
+            "owner_id": "owner",
+            "observation_date": "2026-11-30",
+            "currency": "USD",
+            "portfolio_snapshot": {
+                "total_value": 120.0,
+                "cash_value": 20.0,
+                "holdings": {"positions": [position]},
+            },
+        }
+        context = NativePortfolioContext("owner", symbol, symbol, b"test", prefetched_mirror=mirror)
+        tool = SimpleNamespace(
+            user_id="owner",
+            function_call_id=call_id,
+            state={STATE_FINANCE_ROUTE_ID: "finance.portfolio_optimize"},
+        )
+        try:
+            return await context.read_portfolio_context("holdings", "active", "expanded", tool)
+        finally:
+            context.finish()
+
+    def losers(result):
+        cards = _finance_tool_a2ui_surfaces("read_portfolio_context", result, "read_complete")
+        return [row["symbol"] for row in cards[0]["createSurface"]["dataModel"].get("losers", [])]
+
+    first = await stage("AAA", ids[0])
+    second = await stage("BBB", ids[1])
+    assert (losers(first), losers(second)) == (["AAA"], ["BBB"])
+    assert losers(first) == losers(second) == []
