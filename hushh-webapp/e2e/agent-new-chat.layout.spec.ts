@@ -254,14 +254,20 @@ for (const width of [375, 1440]) {
         // darken only the overlay, never punch a hole in the transcript.
         await page.clock.fastForward(1_000);
         const promptBox = transcript.getByText(prompt, { exact: true });
-        await promptBox.evaluate(el => {
+        // The virtual clock does not deliver native scroll events. Sample at the
+        // first real event, after the document capture listener has run.
+        const edge = await promptBox.evaluate(el => {
           const region = el.closest('[role="region"]')!;
-          region.scrollTop += el.getBoundingClientRect().top - 24;
+          const header = document.querySelector(".agent-chat-header")!;
+          return new Promise<number>(resolve => {
+            region.addEventListener("scroll", () => {
+              resolve(Number(getComputedStyle(header, "::before").opacity));
+            }, { once: true });
+            region.scrollTop += el.getBoundingClientRect().top - 24;
+          });
         });
-        await page.clock.runFor(200);
         await expect(page.locator("[data-one-transcript-viewport]")).toHaveAttribute("data-infinity-scroll-active", "true");
-        const edge = await page.locator(".agent-chat-header").evaluate(el => getComputedStyle(el, "::before").opacity);
-        expect(Number(edge)).toBeGreaterThan(0);
+        expect(edge).toBeGreaterThan(0);
         expect((await promptBox.boundingBox())!.y).toBeCloseTo(24, -1);
         for (const theme of ["light", "dark"]) {
           await page.evaluate(theme => document.documentElement.classList.toggle("dark", theme === "dark"), theme);
