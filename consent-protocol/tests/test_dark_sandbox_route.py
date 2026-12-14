@@ -240,3 +240,53 @@ def test_dark_stage_requires_unchanged_public_and_exact_candidate(problem):
     else:
         route.verify_stage(doc, "live", "candidate", True)
         route.verify_stage(doc, "live", "", False)
+
+
+def workflow_steps():
+    workflow = yaml.safe_load((ROOT / ".github/workflows/deploy-production.yml").read_text())
+    return {step["name"]: step for step in workflow["jobs"]["deploy"]["steps"]}
+
+
+@pytest.mark.parametrize("posture", ["stage_dark", "live"])
+def test_required_public_fence_blocks_only_dark_stage(tmp_path, posture):
+    step = workflow_steps()["Qualify uninterrupted account deletion"]["run"]
+    body = step[step.index('if [ "${decision}"') :]
+    output = tmp_path / "out"
+    result = subprocess.run(  # noqa: S603
+        ["/bin/bash", "-euc", body],
+        env={
+            "TRAFFIC_POSTURE": posture,
+            "decision": "fence_required",
+            "GITHUB_OUTPUT": str(output),
+        },
+        capture_output=True,
+        text=True,
+        timeout=5,
+    )
+    if posture == "stage_dark":
+        assert result.returncode != 0 and "cannot install" in result.stderr and not output.exists()
+    else:
+        assert result.returncode == 0 and output.read_text().strip() == "required=true"
+
+
+@pytest.mark.parametrize(
+    ("posture", "phase", "expected"),
+    [
+        ("stage_dark", "standard", ["observe"]),
+        ("live", "standard", ["replay"]),
+        ("live", "cold", ["observe", "replay", "observe"]),
+    ],
+)
+def test_dark_schema_observation_preserves_live_replay(posture, phase, expected):
+    run = workflow_steps()["Apply production DB migrations behind account deletion fence"]["run"]
+    start = run.index('if [[ "$PHONE_DEPLOY_PHASE" == cold || "$TRAFFIC_POSTURE"')
+    end = run.index('if [[ "$PHONE_DEPLOY_PHASE" == cold ]]; then', start)
+    body = run[start:end].replace("${{ env.PROTOCOL_PYTHON }}", "record")
+    calls = subprocess.check_output(  # noqa: S603
+        ["/bin/bash", "-euc", 'record() { echo "${!#}"; }\n' + body],
+        cwd=ROOT,
+        env={"TRAFFIC_POSTURE": posture, "PHONE_DEPLOY_PHASE": phase},
+        text=True,
+        timeout=5,
+    )
+    assert calls.splitlines() == expected

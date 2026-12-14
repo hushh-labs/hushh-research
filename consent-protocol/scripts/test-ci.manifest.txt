@@ -366,6 +366,7 @@ tests/test_llm_operon_stream_error_leak.py
 tests/test_stream_agent_thinking_gemini_error_cwe209.py
 tests/test_one_location_db_error_detail_cwe209.py
 tests/test_cloudbuild_step_arg_limit.py
+tests/test_dark_sandbox_route.py
 tests/test_one_wallet_card_deploy_parity.py
 tests/test_account_generation_admission_deploy.py
 tests/test_gmail_information_request_release_contract.py

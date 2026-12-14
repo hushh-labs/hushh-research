@@ -1805,23 +1805,24 @@ jobs:
               | tee /tmp/prod-account-deletion-fence-premigration.log
           fi
 
-          if [[ "$TRAFFIC_POSTURE" == stage_dark ]]; then
-            (cd consent-protocol && "${{ env.PROTOCOL_PYTHON }}" db/migrate.py --release --release-environment production --migration-mode observe)
-          elif [ -n "$RESTORATION_RUN" ]; then
+          if [ -n "$RESTORATION_RUN" ]; then
+            [[ "$TRAFFIC_POSTURE" == live ]] || exit 1
             "${{ env.PROTOCOL_PYTHON }}" deploy/account-deletion/restoration_database.py prepare \
               --sha "${{ inputs.sha }}" --run-id "$GITHUB_RUN_ID" \
               --output /tmp/prod-migration-release-manifest.json --github-output "$GITHUB_OUTPUT"
           else
-          if [[ "$PHONE_DEPLOY_PHASE" == cold ]]; then
+          if [[ "$PHONE_DEPLOY_PHASE" == cold || "$TRAFFIC_POSTURE" == stage_dark ]]; then
             (cd consent-protocol && "${{ env.PROTOCOL_PYTHON }}" db/migrate.py --release --release-environment production --migration-mode observe)
           fi
-          (
-            cd consent-protocol
-            "${{ env.PROTOCOL_PYTHON }}" db/migrate.py --release \
-              --release-environment production \
-              --migration-mode replay
-          )
-          if [[ "$PHONE_DEPLOY_PHASE" == cold ]]; then
+          if [[ "$TRAFFIC_POSTURE" == live ]]; then
+            (
+              cd consent-protocol
+              "${{ env.PROTOCOL_PYTHON }}" db/migrate.py --release \
+                --release-environment production \
+                --migration-mode replay
+            )
+          fi
+          if [[ "$PHONE_DEPLOY_PHASE" == cold && "$TRAFFIC_POSTURE" == live ]]; then
             (cd consent-protocol && "${{ env.PROTOCOL_PYTHON }}" db/migrate.py --release --release-environment production --migration-mode observe)
           fi
           if [[ "$PHONE_DEPLOY_PHASE" == cold ]]; then
@@ -3318,7 +3319,7 @@ jobs:
           STATUS="blocked"
           if [ "${{ steps.classify.outputs.release_failed }}" = "false" ]; then
             STATUS="healthy"
-            if [[ "$TRAFFIC_POSTURE" == stage_dark && "${{ steps.dark-proof.outcome }}" != success ]]; then
+            if [[ "${TRAFFIC_POSTURE:-live}" == stage_dark && "${{ steps.dark-proof.outcome }}" != success ]]; then
               STATUS="blocked"
             fi
             if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
