@@ -144,7 +144,7 @@ export function inferPortfolioBehaviorPersona(
     Math.max(0, ((cashValue + fixedIncomeValue) / totalValue) * 100),
   );
   const largestPositionPct = Math.min(100, Math.max(0, (largestValue / totalValue) * 100));
-  const holdingsCount = nonCashPositions.length;
+  const holdingsCount = model.hero.holdingsCount || positions.length;
 
   let kind: "careful" | "balanced" | "growth";
   let headline: string;
@@ -171,7 +171,7 @@ export function inferPortfolioBehaviorPersona(
   const parts = [
     `${Math.round(equityPct)}% equities`,
     `${Math.round(cashAndFixedIncomePct)}% cash & bonds`,
-    `${holdingsCount} ${holdingsCount === 1 ? "holding" : "holdings"}`,
+    `${holdingsCount} ${holdingsCount === 1 ? "position" : "positions"}`,
   ];
   if (largestPositionPct >= 25) {
     parts.push(`top holding ${Math.round(largestPositionPct)}%`);

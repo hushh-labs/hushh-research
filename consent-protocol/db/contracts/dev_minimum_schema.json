@@ -1,7 +1,7 @@
 {
   "contract_name": "dev_minimum_schema",
-  "expected_migration_version": 489,
-  "expected_schema_head": 489,
+  "expected_migration_version": 492,
+  "expected_schema_head": 492,
   "migration_version_policy": "minimum",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -686,6 +686,13 @@
       "result_json",
       "review_id",
       "state",
+      "user_id"
+    ],
+    "calendar_booking_records": [
+      "kind",
+      "record_id",
+      "retire_at",
+      "sealed",
       "user_id"
     ],
     "calendar_email_followup_conversations": [

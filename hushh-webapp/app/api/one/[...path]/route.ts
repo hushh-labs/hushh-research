@@ -292,6 +292,7 @@ async function proxyRequest(request: NextRequest, params: { path: string[] }) {
   try {
     const headers = createUpstreamHeaders(requestId);
     if (authHeader) headers.set("Authorization", authHeader);
+    if (path === "calendar/booking/public" && request.method === "DELETE") headers.set("X-Calendar-Hold", request.headers.get("x-calendar-hold") ?? "");
     if (hushhConsentHeader) headers.set("X-Hushh-Consent", hushhConsentHeader);
     if (chatKeyHeader) headers.set(ONE_CHAT_KEY_HEADER, chatKeyHeader);
     if (acceptHeader) headers.set("Accept", acceptHeader);

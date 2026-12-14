@@ -1121,7 +1121,9 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
       ? buildNearbyCheckInResumeHref(nearbyReturnToken)
       : ROUTES.ONE_LOCATION_CHECK_IN;
   const [tab, setTabState] = useState<LocationHubTab>(() =>
-    resolveLocationHubTab(searchParams.get(LOCATION_HUB_TAB_PARAM)),
+    resolveLocationHubTab(
+      searchParams.get(LOCATION_HUB_TAB_PARAM) ?? searchParams.get("tab"),
+    ),
   );
   const [flow, setFlow] = useState<FlowKind>(() => {
     const action = searchParams.get(FLOW_ACTION_PARAM)?.trim() ?? "";
@@ -1246,11 +1248,17 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
   );
 
   useEffect(() => {
-    const next = resolveLocationHubTab(
-      searchParams.get(LOCATION_HUB_TAB_PARAM),
-    );
+    const rawView = searchParams.get(LOCATION_HUB_TAB_PARAM);
+    const rawLegacyTab = searchParams.get("tab");
+    const next = resolveLocationHubTab(rawView ?? rawLegacyTab);
     setTabState((current) => (current === next ? current : next));
-  }, [searchParams]);
+    if (rawLegacyTab !== null && !rawView?.trim()) {
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete("tab");
+      params.set(LOCATION_HUB_TAB_PARAM, next);
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    }
+  }, [pathname, router, searchParams]);
   // Notification links resolve to focused detail surfaces. The inbox was a mixed
   // catch-all, so incoming shares and requests now land on exactly the task the
   // notification describes. `view=inbox` remains a harmless legacy alias for
@@ -1561,6 +1569,22 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
       return;
     }
     const flowAction = action === "event-check-in" ? "check-in" : action;
+    if (
+      flowAction &&
+      !ACTION_TO_FLOW[flowAction] &&
+      action !== "check-in" &&
+      action !== "event-check-in"
+    ) {
+      const params = new URLSearchParams(searchParams.toString());
+      params.delete(FLOW_ACTION_PARAM);
+      params.delete("tab");
+      const targetTab = resolveLocationHubTab(
+        searchParams.get(LOCATION_HUB_TAB_PARAM) ?? searchParams.get("tab"),
+      );
+      params.set(LOCATION_HUB_TAB_PARAM, targetTab);
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+      return;
+    }
     const requested: FlowKind = flowAction
       ? (ACTION_TO_FLOW[flowAction] ?? "none")
       : resolveLocationNotificationFocus(searchParams).detailAction ?? "none";

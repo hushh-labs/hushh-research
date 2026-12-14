@@ -15,6 +15,7 @@ import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { CacheService } from "@/lib/services/cache-service";
 import { DirectMessagesServiceRequestError } from "@/lib/services/direct-messages-service";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
+import { DIRECT_MESSAGE_MAX_LENGTH } from "@/lib/direct-messages/limits";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { registerDirectMessageVideoCases, registerDirectMessagePhotoPreviewCase, registerDirectMessageReplyCases, registerDirectMessageVoiceCases } from "./direct-message-media-cases";
@@ -150,7 +151,6 @@ vi.mock("@/components/wallet/wallet-shared-card-message", () => ({
 
 vi.mock("@/lib/services/direct-messages-service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/services/direct-messages-service")>()),
-  DIRECT_MESSAGE_MAX_LENGTH: 2_000,
   DirectMessagesService: {
     listConversations: (...args: unknown[]) => mocks.listConversations(...args),
     getConversationWithPerson: (...args: unknown[]) =>
@@ -728,13 +728,131 @@ describe("DirectMessagesPage", () => {
     expect(screen.queryByRole("button", { name: "❤️ reaction, 1" })).not.toBeInTheDocument();
   });
 
-  it("hides reaction chips on legacy tombstones", async () => {
+  it("hides Edited and reaction chips on legacy tombstones while retaining live edit labels", async () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation,
-      items: [{ ...visibleMessage, content: "This message was deleted.", deletedForEveryoneAt: "2026-11-09T10:00:00Z",
+      items: [{ ...visibleMessage, id: "live-edited", content: "A live edited message", editedAt: "2026-11-08T10:00:00Z" },
+        { ...visibleMessage, content: "This message was deleted.", deletedForEveryoneAt: "2026-11-09T10:00:00Z", editedAt: "2026-11-08T10:00:00Z",
         reactions: [{ emoji: "❤️", count: 1, reactedByViewer: true }] }], canSend: true, nextBefore: null });
     renderConnectionThread();
     await screen.findByText("This message was deleted.");
+    expect(screen.getAllByText("Edited", { exact: true })).toHaveLength(1);
+    expect(within(screen.getByText("A live edited message").closest<HTMLElement>("[data-chat-message]")!).getByText("Edited")).toBeVisible();
+    expect(within(screen.getByText("This message was deleted.").closest<HTMLElement>("[data-chat-message]")!).queryByText("Edited")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "❤️ reaction, 1" })).not.toBeInTheDocument();
+  });
+
+  it.each(["me", "everyone"] as const)("refreshes the authoritative inbox after deleting the latest message for %s", async (scope) => {
+    const removed = { ...visibleMessage, senderIsViewer: true, content: "Synthetic latest message to remove" };
+    const tombstone = { ...removed, content: "", deletedForEveryoneAt: "2026-11-09T10:00:00Z" };
+    const previous = { ...visibleMessage, id: "previous-message", content: "Synthetic previous message", createdAt: "2026-10-06T10:00:00.000Z" };
+    let finishInbox!: (value: unknown) => void;
+    mocks.listConversations.mockReset()
+      .mockResolvedValueOnce({ items: [{ ...mocks.conversation, latestMessage: removed }], unreadCount: 0 })
+      .mockReturnValueOnce(new Promise(resolve => { finishInbox = resolve; }));
+    mocks.getConversationMessages.mockResolvedValue({ conversation: { ...mocks.conversation, latestMessage: removed },
+      items: [removed], canSend: true, nextBefore: "older-history" });
+    mocks.deleteMessage.mockReset().mockResolvedValue({ scope, message: scope === "everyone" ? tombstone : null });
+    const invalidate = vi.spyOn(CacheSyncService, "onDirectMessagesMutated");
+    renderConnectionThread();
+    fireEvent.click(await screen.findByText(removed.content));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: scope === "me" ? "Delete for me" : "Delete for everyone" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete", exact: true }));
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+    expect(invalidate).toHaveBeenCalledWith("viewer-1");
+    const row = screen.getByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(row).getByText("Message deleted")).toBeVisible();
+    expect(within(row).queryByText(`You: ${removed.content}`)).not.toBeInTheDocument();
+    expect(mocks.deleteConversation).not.toHaveBeenCalled();
+    await act(async () => finishInbox({ items: [{ ...mocks.conversation, latestMessage: scope === "me" ? previous : tombstone }], unreadCount: 0 }));
+    expect(within(row).getByText(scope === "me" ? previous.content : "Message deleted")).toBeVisible();
+  });
+
+  it("keeps a newer inbox preview while deleting an older message", async () => {
+    const removed = { ...visibleMessage, senderIsViewer: true, content: "Synthetic older message to remove" };
+    const latest = { ...visibleMessage, id: "newest-message", content: "Synthetic latest preview to retain", createdAt: "2026-10-06T10:02:00.000Z" };
+    mocks.listConversations.mockReset().mockResolvedValue({ items: [{ ...mocks.conversation, latestMessage: latest }], unreadCount: 0 });
+    mocks.getConversationMessages.mockResolvedValue({ conversation: { ...mocks.conversation, latestMessage: latest }, items: [removed], canSend: true, nextBefore: null });
+    mocks.deleteMessage.mockReset().mockResolvedValue({ scope: "me", message: null });
+    renderConnectionThread();
+    fireEvent.click(await screen.findByText(removed.content));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete for me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete", exact: true }));
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+    expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByText(latest.content)).toBeVisible();
+    expect(mocks.deleteConversation).not.toHaveBeenCalled();
+  });
+
+  it.each(["tail", "newer-head", "stale-target", "wrong-conversation", "wrong-peer", "wrong-latest-conversation", "failed-target", "owner-change", "route-change"] as const)(
+    "reconciles a removed preview outside the refreshed inbox head: %s", async (outcome) => {
+      const removed = { ...visibleMessage, senderIsViewer: true, content: "Synthetic paginated message to remove" };
+      const previous = { ...visibleMessage, id: "previous-preview", content: "Synthetic canonical previous preview" };
+      const newer = { ...visibleMessage, id: "newer-preview", content: "Synthetic newer head preview" };
+      const target = { ...mocks.conversation, latestMessage: removed };
+      const head = { ...mocks.conversation, id: "head-conversation", peerPersonRef: "head-person", peerDisplayName: "Head connection" };
+      let finishTarget!: (value: unknown) => void;
+      let failTarget!: (error: Error) => void;
+      mocks.listConversations.mockReset()
+        .mockResolvedValueOnce({ items: [head, target], unreadCount: 0, nextCursor: "older-inbox" })
+        .mockResolvedValueOnce({ items: outcome === "newer-head" ? [head, { ...target, latestMessage: newer }] : [head], unreadCount: 0 });
+      mocks.getConversationMessages.mockReset()
+        .mockResolvedValueOnce({ conversation: target, items: [removed], canSend: true, nextBefore: "older-history" })
+        .mockReturnValueOnce(new Promise((resolve, reject) => { finishTarget = resolve; failTarget = reject; }));
+      mocks.deleteMessage.mockReset().mockResolvedValue({ scope: "me", message: null });
+      const view = renderConnectionThread();
+      fireEvent.click(await screen.findByText(removed.content));
+      fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Delete for me" }));
+      fireEvent.click(screen.getByRole("button", { name: "Yes, delete", exact: true }));
+      await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(mocks.getConversationMessages).toHaveBeenLastCalledWith({ idToken: "test-token", conversationId: target.id, limit: 1 }));
+      const row = screen.getByRole("group", { name: "Ankit Kumar Singh chat" });
+      if (outcome === "newer-head") await within(row).findByText(newer.content);
+      else expect(within(row).getByText("Message deleted")).toBeVisible();
+      if (outcome === "owner-change" || outcome === "route-change") {
+        const nextConversation = { ...mocks.conversation, id: "next-conversation", peerPersonRef: "next-person", peerDisplayName: "New active peer" };
+        mocks.getConversationWithPerson.mockResolvedValue({ conversation: nextConversation, peerPersonRef: "next-person", peerDisplayName: "New active peer", canSend: true, disconnectedNotice: null });
+        mocks.getConversationMessages.mockResolvedValue({ conversation: nextConversation, items: [], canSend: true, nextBefore: null });
+        if (outcome === "owner-change") {
+          mocks.listConversations.mockResolvedValue({ items: [nextConversation], unreadCount: 0 });
+          mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("next-owner-token") };
+        } else mocks.search = "person=next-person";
+        view.rerender(connectionThread());
+        await screen.findByRole("heading", { name: "New active peer", exact: true });
+      }
+      await act(async () => {
+        if (outcome === "failed-target") failTarget(new Error("Synthetic metadata read failure"));
+        else finishTarget({ conversation: { ...target, id: outcome === "wrong-conversation" ? "unrelated-conversation" : target.id,
+          peerPersonRef: outcome === "wrong-peer" ? "unrelated-person" : target.peerPersonRef,
+          latestMessage: outcome === "stale-target" ? removed : { ...previous,
+            conversationId: outcome === "wrong-latest-conversation" ? "unrelated-conversation" : target.id } }, items: [previous], canSend: true, nextBefore: null });
+      });
+      if (outcome === "tail") expect(within(row).getByText(previous.content)).toBeVisible();
+      else {
+        expect(screen.queryByText(previous.content)).not.toBeInTheDocument();
+        if (outcome === "newer-head") expect(within(row).getByText(newer.content)).toBeVisible();
+        else if (outcome !== "owner-change") expect(within(row).getByText("Message deleted")).toBeVisible();
+      }
+      expect(mocks.deleteConversation).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves the inbox preview and cache when deleting a message fails", async () => {
+    const removed = { ...visibleMessage, senderIsViewer: true, content: "Synthetic message whose deletion fails" };
+    mocks.listConversations.mockReset().mockResolvedValue({ items: [{ ...mocks.conversation, latestMessage: removed }], unreadCount: 0 });
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [removed], canSend: true, nextBefore: null });
+    mocks.deleteMessage.mockReset().mockRejectedValueOnce(new Error("Synthetic delete failure"));
+    const invalidate = vi.spyOn(CacheSyncService, "onDirectMessagesMutated");
+    renderConnectionThread();
+    fireEvent.click(await screen.findByText(removed.content));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete for me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete", exact: true }));
+    await screen.findByText("Couldn’t delete this message. Try again.");
+    expect(mocks.listConversations).toHaveBeenCalledTimes(1);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByText(`You: ${removed.content}`)).toBeVisible();
   });
 
   it("loads older conversations once, deduplicates them and retries a failed page", async () => {
@@ -743,12 +861,15 @@ describe("DirectMessagesPage", () => {
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce({ items: [mocks.conversation, { ...mocks.conversation, id: "older", peerDisplayName: "Oldest unread" }], unreadCount: 1, nextCursor: null });
     renderConnectionThread();
-    fireEvent.click(await screen.findByRole("button", { name: "Load more chats" }));
+    const more = await screen.findByRole("button", { name: "Load more chats" });
+    expect(screen.getByRole("tab", { name: "People 1 loaded, more available" })).toHaveTextContent("1+");
+    fireEvent.click(more);
     fireEvent.click(await screen.findByRole("button", { name: "Retry loading chats" }));
     await screen.findByRole("button", { name: "Oldest unread", exact: true });
     expect(screen.getAllByRole("button", { name: "Ankit Kumar Singh", exact: true })).toHaveLength(1);
     expect(mocks.listConversations).toHaveBeenLastCalledWith({ idToken: "test-token", cursor: "page-2" });
     expect(screen.queryByRole("button", { name: "Load more chats" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "People 2", exact: true })).toBeVisible();
   });
 
   it("searches remaining pages before declaring no matches and stops on repeated cursors", async () => {
@@ -1051,6 +1172,9 @@ describe("DirectMessagesPage", () => {
   it("starts a chat with an accepted connection that has no conversation yet", async () => {
     mocks.search = "";
     const view = renderConnectionThread();
+    const inbox = within(screen.getByRole("complementary", { name: "Conversations" }));
+    expect(inbox.queryByRole("button", { name: "Compose message", exact: true })).toBeNull();
+    expect(inbox.getAllByRole("button", { name: "New chat", exact: true })).toHaveLength(1);
     fireEvent.click(await screen.findByRole("button", { name: "New chat" }));
     const picker = await screen.findByRole("dialog", { name: "New chat" });
     expect(picker).toHaveAttribute("aria-modal", "true");
@@ -1221,7 +1345,7 @@ describe("DirectMessagesPage", () => {
     },
   );
 
-  it("searches the open thread and keeps voice access in the header", async () => {
+  it("navigates highlighted thread matches without hiding context or taking typing focus", async () => {
     mocks.getConversationMessages.mockResolvedValue({
       conversation: mocks.conversation,
       items: [
@@ -1243,6 +1367,7 @@ describe("DirectMessagesPage", () => {
           readAt: null,
           reactions: [],
         },
+        { ...visibleMessage, id: "message-search-second", content: "Budget agreed", createdAt: "2026-10-06T10:03:00.000Z" },
       ],
       canSend: true,
       disconnectedNotice: null,
@@ -1252,16 +1377,112 @@ describe("DirectMessagesPage", () => {
     renderConnectionThread();
 
     expect(await screen.findByText("Budget review tomorrow")).toBeVisible();
+    const list = screen.getByTestId("direct-message-list");
+    list.scrollTo = vi.fn();
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), {
+    const search = screen.getByRole("searchbox", { name: "Search messages" });
+    fireEvent.change(search, {
       target: { value: "budget" },
     });
-    expect(screen.getByText("Budget review tomorrow")).toBeVisible();
-    expect(screen.getByText("1 match")).toBeVisible();
-    expect(screen.queryByText("See you then")).not.toBeInTheDocument();
+    expect(list).toHaveTextContent("Budget review tomorrow");
+    expect(screen.getByText("1 of 2 · loaded messages")).toBeVisible();
+    expect(screen.getByText("See you then")).toBeVisible();
+    expect(Array.from(list.querySelectorAll("mark"), mark => mark.textContent)).toEqual(["Budget", "Budget"]);
+    expect(search).toHaveFocus();
+    expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", "message-search-match");
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(screen.getByText("2 of 2 · loaded messages")).toBeVisible();
+    expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", "message-search-second");
+    fireEvent.keyDown(search, { key: "Enter", shiftKey: true });
+    expect(screen.getByText("1 of 2 · loaded messages")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Previous match" }));
+    expect(screen.getByText("2 of 2 · loaded messages")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+    expect(screen.getByText("1 of 2 · loaded messages")).toBeVisible();
+    expect(search).toHaveFocus();
+    expect(list.scrollTo).toHaveBeenCalledTimes(5);
 
     expect(screen.getByRole("button", { name: "Start voice call" })).toBeDisabled();
     expect(mocks.router.push).not.toHaveBeenCalled();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(list.querySelector("mark")).toBeNull();
+    expect(list.querySelector('[aria-current="true"]')).toBeNull();
+    expect(screen.getByText("Budget review tomorrow")).toBeVisible();
+  });
+
+  it("searches live human reply text without indexing tombstones or deleted quotes", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [
+      { ...visibleMessage, id: "deleted", content: "Needle tombstoned secret", deletedForEveryoneAt: "2026-10-06T10:02:00Z" },
+      { ...visibleMessage, id: "deleted-quote", content: "Reply with unavailable quote", replyTo: { id: "old-quote", content: "Needle deleted quote", senderIsViewer: false, deletedForEveryoneAt: "2026-10-06T10:02:00Z" } },
+      { ...visibleMessage, id: "live-quote", content: "Reply with live quote", replyTo: { id: "live-original", content: "Needle live quote", senderIsViewer: false, deletedForEveryoneAt: null } },
+    ], canSend: true, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByText("Reply with live quote");
+    const list = screen.getByTestId("direct-message-list"); list.scrollTo = vi.fn();
+    fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "needle" } });
+    expect(screen.getByText("1 of 1 · loaded messages")).toBeVisible();
+    expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", "live-quote");
+    expect(list.querySelectorAll("mark")).toHaveLength(1);
+    expect(list).not.toHaveTextContent("Needle tombstoned secret");
+    expect(list).not.toHaveTextContent("Needle deleted quote");
+    expect(screen.getByText("Reply with unavailable quote")).toBeVisible();
+  });
+
+  it("searches one older history page on request and preserves the current match", async () => {
+    const latest = { ...visibleMessage, content: "Budget latest context" };
+    const older = { ...visibleMessage, id: "older-match", content: "Budget older context", createdAt: "2026-10-05T10:00:00Z" };
+    let finish!: (value: unknown) => void;
+    mocks.getConversationMessages.mockReset()
+      .mockResolvedValueOnce({ conversation: mocks.conversation, items: [latest], canSend: true, nextBefore: "older-page" })
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderConnectionThread();
+    await screen.findByText(latest.content);
+    const list = screen.getByTestId("direct-message-list"); list.scrollTo = vi.fn();
+    fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "budget" } });
+    expect(screen.getByText("1 of 1 · loaded messages")).toBeVisible();
+    expect(mocks.getConversationMessages).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Search older messages" }));
+    await waitFor(() => expect(mocks.getConversationMessages).toHaveBeenLastCalledWith({ idToken: "test-token", conversationId: "conversation-1", before: "older-page", limit: 60 }));
+    expect(screen.getByRole("button", { name: "Loading…" })).toBeDisabled();
+    await act(async () => finish({ conversation: mocks.conversation, items: [older], canSend: true, nextBefore: "further-page" }));
+    expect(screen.getByText("2 of 2 · loaded messages")).toBeVisible();
+    expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", latest.id);
+    expect(list).toHaveTextContent(older.content);
+    expect(list).toHaveTextContent(latest.content);
+    expect(screen.getByRole("button", { name: "Search older messages" })).toBeEnabled();
+    expect(mocks.getConversationMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["owner", "route"] as const)("retires the visible message search when its %s changes", async (change) => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation,
+      items: [{ ...visibleMessage, content: "Previous private search context" }], canSend: true, nextBefore: null });
+    const view = renderConnectionThread();
+    await screen.findByText("Previous private search context");
+    screen.getByTestId("direct-message-list").scrollTo = vi.fn();
+    fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "private" } });
+    expect(screen.getByText("1 of 1 · loaded messages")).toBeVisible();
+    const next = change === "owner" ? mocks.conversation : { ...mocks.conversation, id: "next-conversation", peerPersonRef: "next-person", peerDisplayName: "Next peer" };
+    mocks.getConversationWithPerson.mockResolvedValue({ conversation: next, peerPersonRef: next.peerPersonRef, peerDisplayName: next.peerDisplayName, canSend: true, disconnectedNotice: null });
+    mocks.getConversationMessages.mockResolvedValue({ conversation: next,
+      items: [{ ...visibleMessage, id: "next-message", conversationId: next.id, content: "Current context" }], canSend: true, nextBefore: null });
+    if (change === "owner") mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("next-owner-token") };
+    else mocks.search = "person=next-person";
+    view.rerender(connectionThread());
+    expect(screen.queryByRole("searchbox", { name: "Search messages" })).toBeNull();
+    expect(screen.queryByText("1 of 1 · loaded messages")).toBeNull();
+    await screen.findByText("Current context");
+    expect(screen.queryByText("Previous private search context")).toBeNull();
+    const list = screen.getByTestId("direct-message-list"); list.scrollTo = vi.fn();
+    expect(list.querySelector("mark")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
+    const search = screen.getByRole("searchbox", { name: "Search messages" });
+    expect(search).toHaveValue("");
+    fireEvent.change(search, { target: { value: "current" } });
+    expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", "next-message");
+    expect(search).toHaveFocus();
   });
 
   it("keeps encrypted card envelopes out of message previews, search, replies, and editing", async () => {
@@ -1278,7 +1499,9 @@ describe("DirectMessagesPage", () => {
     expect(document.body).not.toHaveTextContent("synthetic-encrypted-payload");
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "synthetic-encrypted-payload" } });
-    expect(screen.queryByRole("region", { name: "Shared payment card" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Shared payment card" })).toBeVisible();
+    expect(screen.getByText("No matches in loaded messages")).toBeVisible();
+    expect(screen.getByTestId("direct-message-list").querySelector("mark")).toBeNull();
   });
 
   it.each(["authentication", "response"] as const)(
@@ -1338,6 +1561,127 @@ describe("DirectMessagesPage", () => {
     },
   );
 
+
+  it("preserves a bounded message draft through overflow typing, whole-paste rejection, and IME input", async () => {
+    const write = vi.spyOn(MessagesDraftService, "write").mockResolvedValue(true);
+    render(<VaultContext.Provider value={{ vaultKey: "ab".repeat(32) } as never}><ConnectionThread /></VaultContext.Provider>);
+    const input = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(input).toHaveAttribute("maxlength", String(DIRECT_MESSAGE_MAX_LENGTH));
+    const initial = "a".repeat(DIRECT_MESSAGE_MAX_LENGTH - 1);
+    fireEvent.change(input, { target: { value: initial } });
+    input.setSelectionRange(initial.length, initial.length);
+    expect(fireEvent.paste(input, { clipboardData: { getData: () => "bc" } })).toBe(false);
+    expect(input).toHaveValue(initial);
+    expect(screen.getByText(/Paste not added/)).toBeVisible();
+    input.setSelectionRange(0, 2);
+    expect(fireEvent.paste(input, { clipboardData: { getData: () => "xyz" } })).toBe(true);
+    const full = `xyz${initial.slice(2)}`;
+    // JSDOM does not perform the browser's default clipboard insertion.
+    fireEvent.change(input, { target: { value: full } });
+    expect(input).toHaveValue(full);
+    expect(screen.getByText(/Character limit reached/)).toBeVisible();
+    input.setSelectionRange(full.length, full.length);
+    fireEvent.keyDown(input, { key: "b" });
+    expect(screen.getByText(/Character limit reached/)).toBeVisible();
+    fireEvent.change(input, { target: { value: `${full}b` } });
+    expect(input).toHaveValue(full);
+    expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+    await waitFor(() => expect(write.mock.calls.at(-1)?.[3]).toBe(full));
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "你好" } });
+    fireEvent.compositionEnd(input, { data: "好" });
+    expect(input).toHaveValue("你好");
+    expect(screen.queryByText(/Your text wasn’t changed/)).toBeNull();
+    await waitFor(() => expect(write.mock.calls.at(-1)?.[3]).toBe("你好"));
+    fireEvent.compositionStart(input);
+    const composedAtLimit = `${initial}好`;
+    fireEvent.change(input, { target: { value: composedAtLimit } });
+    fireEvent.compositionEnd(input, { data: "好" });
+    expect(input).toHaveValue(composedAtLimit);
+    expect(screen.queryByText(/Your text wasn’t changed/)).toBeNull();
+    await waitFor(() => expect(write.mock.calls.at(-1)?.[3]).toBe(composedAtLimit));
+    expect(write.mock.calls.every(call => call[3].length <= DIRECT_MESSAGE_MAX_LENGTH)).toBe(true);
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { length: DIRECT_MESSAGE_MAX_LENGTH - 2, replace: false, accepted: true },
+    { length: DIRECT_MESSAGE_MAX_LENGTH - 1, replace: false, accepted: false },
+    { length: DIRECT_MESSAGE_MAX_LENGTH, replace: true, accepted: true },
+  ])("keeps emoji insertion within the UTF-16 message limit: $length, replacement $replace", async ({ length, replace, accepted }) => {
+    const write = vi.spyOn(MessagesDraftService, "write").mockResolvedValue(true);
+    render(<VaultContext.Provider value={{ vaultKey: "ab".repeat(32) } as never}><ConnectionThread /></VaultContext.Provider>);
+    const input = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input).toBeEnabled());
+    const original = "a".repeat(length);
+    fireEvent.change(input, { target: { value: original } });
+    input.setSelectionRange(replace ? length - 2 : length, length);
+    fireEvent.click(screen.getByRole("button", { name: "Choose emoji" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Use 😀" })[0]!);
+    const expected = accepted ? `${original.slice(0, replace ? -2 : original.length)}😀` : original;
+    expect(input).toHaveValue(expected);
+    if (!accepted) expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+    await waitFor(() => expect(write.mock.calls.at(-1)?.[3]).toBe(expected));
+    expect(write.mock.calls.every(call => call[3].length <= DIRECT_MESSAGE_MAX_LENGTH)).toBe(true);
+  });
+
+  it("keeps the message edit intact when a paste or committed change exceeds the message limit", async () => {
+    const message = { ...visibleMessage, senderIsViewer: true, content: "Original to edit" };
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [message], canSend: true, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByText(message.content);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit", exact: true }));
+    const input = await screen.findByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement;
+    const full = "a".repeat(DIRECT_MESSAGE_MAX_LENGTH);
+    fireEvent.change(input, { target: { value: full } });
+    expect(input).toHaveAttribute("maxlength", String(DIRECT_MESSAGE_MAX_LENGTH));
+    input.setSelectionRange(full.length, full.length);
+    expect(fireEvent.paste(input, { clipboardData: { getData: () => "bc" } })).toBe(false);
+    expect(input).toHaveValue(full);
+    expect(screen.getByText(/Paste not added/)).toBeVisible();
+    fireEvent.change(input, { target: { value: `${full}b` } });
+    expect(input).toHaveValue(full);
+    input.setSelectionRange(0, 2);
+    expect(fireEvent.paste(input, { clipboardData: { getData: () => "😀" } })).toBe(true);
+    const replacement = `😀${full.slice(2)}`;
+    fireEvent.change(input, { target: { value: replacement } });
+    mocks.editMessage.mockResolvedValueOnce({ ...message, content: replacement });
+    fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+    await waitFor(() => expect(mocks.editMessage).toHaveBeenCalledWith({ idToken: "test-token", conversationId: message.conversationId, messageId: message.id, content: replacement }));
+  });
+
+  it.each(["owner", "route"] as const)("retires queued emoji caret changes and limit feedback when the %s changes", async (change) => {
+    const view = renderConnectionThread();
+    const input = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input).toBeEnabled());
+    const original = "a".repeat(DIRECT_MESSAGE_MAX_LENGTH - 1);
+    fireEvent.change(input, { target: { value: original } });
+    input.setSelectionRange(original.length, original.length);
+    fireEvent.click(screen.getByRole("button", { name: "Choose emoji" }));
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { frames.push(callback); return frames.length; });
+    fireEvent.click(screen.getAllByRole("button", { name: "Use 😀" })[0]!);
+    expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+    if (change === "owner") mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("next-owner-token") };
+    else {
+      mocks.search = "person=next-person";
+      const next = { ...mocks.conversation, id: "next-conversation", peerPersonRef: "next-person", peerDisplayName: "Next peer" };
+      mocks.getConversationWithPerson.mockResolvedValue({ conversation: next, peerPersonRef: "next-person", peerDisplayName: "Next peer", canSend: true, disconnectedNotice: null });
+      mocks.getConversationMessages.mockResolvedValue({ conversation: next, items: [], canSend: true, nextBefore: null });
+    }
+    view.rerender(connectionThread());
+    const nextInput = await screen.findByRole("textbox", { name: change === "owner" ? "Message Ankit Kumar Singh" : "Message Next peer" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(nextInput).toBeEnabled());
+    expect(screen.queryByText(/Your text wasn’t changed/)).toBeNull();
+    fireEvent.change(nextInput, { target: { value: "Current draft" } });
+    nextInput.setSelectionRange(0, 0);
+    act(() => { for (const frame of [...frames]) frame(0); });
+    expect(nextInput).toHaveValue("Current draft");
+    expect(nextInput.selectionStart).toBe(0);
+    expect(nextInput.selectionEnd).toBe(0);
+  });
 
   it("offers the full emoji picker and a voice recorder for the selected person", async () => {
     const view = renderConnectionThread();
@@ -2121,4 +2465,85 @@ describe("DirectMessagesPage", () => {
     fireEvent.click(retry);
     await screen.findByText("Draft before token glitch");
   });
+
+  it.each(["empty", "populated", "failed"] as const)("keeps the People count unknown until the current inbox read is admitted: %s", async (outcome) => {
+    mocks.search = "";
+    let finish!: (value: unknown) => void;
+    let fail!: (error: Error) => void;
+    mocks.listConversations.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+    renderConnectionThread();
+    const unknown = screen.getByRole("tab", { name: "People count unavailable" });
+    expect(unknown).toHaveTextContent("—");
+    expect(screen.queryByRole("tab", { name: "People 0", exact: true })).toBeNull();
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      if (outcome === "failed") fail(new Error("Synthetic count read failure"));
+      else finish({ items: outcome === "empty" ? [] : [mocks.conversation], unreadCount: 0 });
+    });
+    expect(screen.getByRole("tab", { name: outcome === "failed" ? "People count unavailable" : `People ${outcome === "empty" ? 0 : 1}`, exact: true })).toBeVisible();
+  });
+
+  it.each(["success", "failure"] as const)("shows real refresh feedback while preserving the admitted People count: %s", async (outcome) => {
+    mocks.search = "";
+    const tail = { ...mocks.conversation, id: "tail-chat", peerPersonRef: "tail-person", peerDisplayName: "Loaded tail" };
+    const newest = { ...mocks.conversation, id: "newest-chat", peerPersonRef: "newest-person", peerDisplayName: "Newest chat" };
+    let finish!: (value: unknown) => void;
+    let fail!: (error: Error) => void;
+    mocks.listConversations.mockReset()
+      .mockResolvedValueOnce({ items: [mocks.conversation, tail], unreadCount: 0, nextCursor: "remaining-page" })
+      .mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+    renderConnectionThread();
+    await screen.findByRole("tab", { name: "People 2 loaded, more available" });
+    const refresh = screen.getByRole("button", { name: "Refresh conversations", exact: true });
+    fireEvent.click(refresh);
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+    expect(refresh).toBeDisabled();
+    expect(refresh).toHaveAttribute("aria-busy", "true");
+    expect(refresh.querySelector("svg")).toHaveClass("animate-spin");
+    expect(screen.getByText("Refreshing conversations…")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "People 2 loaded, more available" })).toHaveTextContent("2+");
+    expect(screen.getByRole("button", { name: "Loaded tail", exact: true })).toBeVisible();
+    fireEvent.click(refresh);
+    expect(mocks.listConversations).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      if (outcome === "failure") fail(new Error("Synthetic refresh failure"));
+      else finish({ items: [newest, mocks.conversation], unreadCount: 0, nextCursor: "new-head-page" });
+    });
+    expect(refresh).toBeEnabled();
+    expect(refresh).toHaveAttribute("aria-busy", "false");
+    expect(refresh.querySelector("svg")).not.toHaveClass("animate-spin");
+    expect(screen.queryByText("Refreshing conversations…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Loaded tail", exact: true })).toBeVisible();
+    expect(screen.getByRole("tab", { name: `People ${outcome === "success" ? 3 : 2} loaded, more available` })).toHaveTextContent(outcome === "success" ? "3+" : "2+");
+  });
+
+  it("does not let a retired owner's refresh settle the current owner's count or spinner", async () => {
+    mocks.search = "";
+    let finishOld!: (value: unknown) => void;
+    let finishNew!: (value: unknown) => void;
+    mocks.listConversations.mockReset().mockResolvedValueOnce({ items: [mocks.conversation], unreadCount: 0 })
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+    const view = renderConnectionThread();
+    await screen.findByRole("tab", { name: "People 1", exact: true });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh conversations" }));
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+    mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("new-owner-token") };
+    view.rerender(connectionThread());
+    expect(screen.getByRole("tab", { name: "People count unavailable" })).toBeVisible();
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(3));
+    await act(async () => finishOld({ items: [mocks.conversation], unreadCount: 0 }));
+    const refresh = screen.getByRole("button", { name: "Refresh conversations" });
+    expect(refresh).toBeDisabled();
+    expect(refresh).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("tab", { name: "People count unavailable" })).toBeVisible();
+    const current = { ...mocks.conversation, id: "current-chat", peerDisplayName: "Current owner chat" };
+    await act(async () => finishNew({ items: [current], unreadCount: 0 }));
+    expect(refresh).toBeEnabled();
+    expect(refresh).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("tab", { name: "People 1", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Current owner chat", exact: true })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeNull();
+  });
+
 });

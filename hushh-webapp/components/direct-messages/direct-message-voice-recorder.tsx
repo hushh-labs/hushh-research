@@ -8,6 +8,8 @@ import { inspectVoiceMessage, formatVoiceDuration } from "@/lib/direct-messages/
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import styles from "./direct-messages-page.module.css";
 
+const STARTUP_TIMEOUT_MS = 8_000;
+
 export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingChange }: {
   disabled: boolean;
   onRecorded: (file: File) => void;
@@ -23,11 +25,21 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
   const busy = useRef(false);
   const finishing = useRef(false);
   const startedAt = useRef(0);
+  const startup = useRef<{
+    timer: ReturnType<typeof setTimeout>;
+    cancel: () => void;
+  } | null>(null);
   const onLimit = useRef<() => void>(() => undefined);
   useEffect(() => { onRecordingChange(phase !== "idle"); }, [onRecordingChange, phase]);
 
   const cancel = useCallback(() => {
     generation.current += 1;
+    const pendingStartup = startup.current;
+    startup.current = null;
+    if (pendingStartup) {
+      clearTimeout(pendingStartup.timer);
+      pendingStartup.cancel();
+    }
     busy.current = false;
     finishing.current = false;
     void capture.current?.cancel();
@@ -89,12 +101,27 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     capture.current = recorder;
     lease.current = appInteractionCoordinator.acquireVoiceLease({ owner: "direct-message-recording", onRevoked: cancel });
     onRecordingChange(true); setPhase("starting");
+    let settleStartup!: (error: Error) => void;
+    const deadline = new Promise<Error>(resolve => { settleStartup = resolve; });
+    const pendingStartup = {
+      timer: setTimeout(() => settleStartup(new Error(
+        "The microphone took too long to start. Check microphone access and try again.",
+      )), STARTUP_TIMEOUT_MS),
+      cancel: () => settleStartup(new Error("Recording cancelled.")),
+    };
+    startup.current = pendingStartup;
     try {
-      await recorder.start(crypto.randomUUID(), () => onLimit.current(), undefined, () => {
-        if (!active.current || current !== generation.current) return;
-        cancel();
-        morphyToast.error("The microphone disconnected. Record your message again.");
-      });
+      const startupError = await Promise.race([
+        recorder.start(crypto.randomUUID(), () => {
+          if (active.current && current === generation.current) onLimit.current();
+        }, undefined, () => {
+          if (!active.current || current !== generation.current) return;
+          cancel();
+          morphyToast.error("The microphone disconnected. Record your message again.");
+        }),
+        deadline,
+      ]);
+      if (startupError instanceof Error) throw startupError;
       if (!active.current || current !== generation.current || !lease.current?.isCurrent()) {
         return; // Cancellation already fenced this session; never cancel a newer retry.
       }
@@ -108,6 +135,9 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
         morphyToast.error(message.includes("Microphone permission updated")
           ? "Microphone enabled. Tap the mic again to record." : message);
       }
+    } finally {
+      clearTimeout(pendingStartup.timer);
+      if (startup.current === pendingStartup) startup.current = null;
     }
   };
 

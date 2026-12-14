@@ -234,3 +234,33 @@ def test_confirm_rechecks_final_invitation_before_provider_write(monkeypatch):
     assert result["calendar_error"] == "You already responded to this invitation."
     assert not any(request.get("method") == "PATCH" for request in calendar.requests)
     assert not mail.sends
+
+
+@pytest.mark.parametrize("verified", [True, False])
+async def test_maybe_requires_provider_attendee_confirmation(monkeypatch, verified):
+    from api.routes.one.calendar_workspace_models import CalendarRsvpReview
+
+    service, calendar, _, mail = _service(monkeypatch)
+    calendar.event["attendees"][1]["responseStatus"] = "needsAction"
+    request = CalendarRsvpReview(event_id="event/id", response_status="tentative")
+    review = await service.review(
+        user_id="owner",
+        review_kind="rsvp",
+        **request.model_dump(exclude={"account_id"}, exclude_none=True),
+    )
+    assert review["response_status"] == "tentative"
+    assert not any(call["method"] == "PATCH" for call in calendar.requests)
+    provider = calendar._request
+
+    async def patch(**kwargs):
+        event = await provider(**kwargs)
+        if kwargs["method"] == "PATCH" and not verified:
+            event["attendees"][1]["responseStatus"] = "needsAction"
+        return event
+
+    monkeypatch.setattr(calendar, "_request", patch)
+    result = await service.confirm_rsvp(
+        user_id="owner", review_id=review["review_id"], review_token=review["review_token"]
+    )
+    assert result["calendar"] == ("tentative" if verified else "unknown")
+    assert result["email"] == "not_sent" and not mail.sends

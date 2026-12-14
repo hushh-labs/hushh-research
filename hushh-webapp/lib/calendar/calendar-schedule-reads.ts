@@ -1,3 +1,4 @@
+import { MAX_CALENDAR_ACCOUNTS } from "./calendar-account-status";
 import {
   GoogleCalendarError, GoogleCalendarService, privateScheduleRead,
   type CalendarAvailability, type CalendarBoardAccount, type CalendarBoardDay, type CalendarBoardRange,
@@ -17,7 +18,7 @@ import { isCivilDate, shiftDate } from "./calendar-schedule-model";
 
 type ReadAuth = { firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean };
 type Duration = 15 | 30 | 60;
-export type ScheduleAccountHint = { accountId?: string; accountEmail?: string | null };
+export type ScheduleAccountHint = { unsupportedAccountCount?: number; accountId?: string; accountEmail?: string | null };
 
 export const MAX_RANGE_DAYS = 41;
 
@@ -36,7 +37,11 @@ export async function readScheduleDay(params: ReadAuth & ScheduleAccountHint & {
 }): Promise<CalendarBoardDay> {
   if (!isCivilDate(params.date)) throw invalid("Calendar day is invalid.");
   if (!(await sessionUsesPrivateConnectorCustody())) return GoogleCalendarService.boardDay(params);
-  const accountId = params.accountId || "default", accountEmail = params.accountEmail || "";
+  if (params.accountId !== undefined && params.accountId !== "default")
+    throw new GoogleCalendarError("Only the default Calendar account is available here.", "calendar_account_unavailable", 422);
+  const accountId = "default", accountEmail = params.accountEmail || "";
+  if (Object.keys(params.calendarOverridesByAccount ?? {}).some(id => id !== accountId))
+    throw new GoogleCalendarError("This Calendar selection is unavailable.", "calendar_account_unavailable", 422);
   const overrides = params.calendarOverridesByAccount?.[accountId];
   const [day, free] = await Promise.all([
     privateScheduleRead<CalendarDailyResponse>("calendar/schedule/today", { date: params.date, time_zone: params.timeZone }, params),
@@ -49,7 +54,8 @@ export async function readScheduleDay(params: ReadAuth & ScheduleAccountHint & {
     || !free || free.date !== params.date || !Array.isArray(free.windows) || !Number.isInteger(free.full_count)) {
     throw invalid("Calendar day could not be checked.");
   }
-  const openings: CalendarOpening[] = free.windows.map(({ start_at, end_at }) => ({ start_at, end_at }));
+  const complete = !params.unsupportedAccountCount && !day.unreadable_calendars.length;
+  const openings: CalendarOpening[] = (complete ? free.windows : []).map(({ start_at, end_at }) => ({ start_at, end_at }));
   const account: CalendarBoardAccount = {
     account_id: accountId, google_email: accountEmail, connection_status: "connected", status: "complete",
     events: tag(day.events, accountId, accountEmail), calendars: day.calendars,
@@ -58,7 +64,7 @@ export async function readScheduleDay(params: ReadAuth & ScheduleAccountHint & {
   };
   return {
     date: params.date, time_zone: params.timeZone, duration_minutes: params.durationMinutes, accounts: [account],
-    complete: true, conflicts_complete: day.unreadable_calendars.length === 0, conflicts: [],
+    complete, conflicts_complete: complete, conflicts: [],
     // One account has no cross-account overlap; its free time is the shared free time.
     shared_free_windows: openings, checked_at: account.checked_at!,
   };
@@ -74,16 +80,21 @@ export async function readScheduleRange(params: ReadAuth & ScheduleAccountHint &
     const result = await scheduleRead<CalendarBoardRange>("board/range", { start_date: params.startDate, end_date: params.endDate, time_zone: params.timeZone }, params);
     if (!result || result.start_date !== params.startDate || result.end_date !== params.endDate || result.time_zone !== params.timeZone
       || !Array.isArray(result.accounts) || result.accounts.some(account => !account.account_id || !Array.isArray(account.events))) throw invalid("Calendar range could not be checked.");
+    if (result.accounts.length > MAX_CALENDAR_ACCOUNTS || result.over_limit) {
+      return { ...result, complete: false, over_limit: true, reason_code: "account_cap_exceeded" };
+    }
     return result;
   }
-  const accountId = params.accountId || "default", accountEmail = params.accountEmail || "";
+  if (params.accountId !== undefined && params.accountId !== "default")
+    throw new GoogleCalendarError("Only the default Calendar account is available here.", "calendar_account_unavailable", 422);
+  const accountId = "default", accountEmail = params.accountEmail || "";
   const day = await privateScheduleRead<CalendarDailyResponse & { through?: string }>("calendar/schedule/today",
     { date: params.startDate, through: params.endDate, time_zone: params.timeZone }, params);
   if (!day || day.date !== params.startDate || day.through !== params.endDate || day.time_zone !== params.timeZone || !Array.isArray(day.events) || !Array.isArray(day.unreadable_calendars)) {
     throw invalid("Calendar range could not be checked.");
   }
   return {
-    start_date: params.startDate, end_date: params.endDate, time_zone: params.timeZone, complete: true, checked_at: new Date().toISOString(),
+    start_date: params.startDate, end_date: params.endDate, time_zone: params.timeZone, complete: !params.unsupportedAccountCount && !day.unreadable_calendars.length, checked_at: new Date().toISOString(),
     accounts: [{ account_id: accountId, google_email: accountEmail, connection_status: "connected", status: "complete",
       events: tag(day.events, accountId, accountEmail), unreadable_calendars: day.unreadable_calendars }],
   };

@@ -44,7 +44,26 @@ web_ci_install() {
     return 0
   fi
 
-  npm ci --prefer-offline --no-audit --progress=false
+  local_npm_ci --prefer-offline --no-audit --progress=false
+}
+
+# Call in the package directory. Never run npm ci through a borrowed tree.
+local_npm_ci() {
+  # An explicit zero requests the install path, even with a complete local tree.
+  if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${WEB_CI_CLEAN_INSTALL:-0}" != 1 ] &&
+    [ "${WEB_CI_DEPS_INSTALLED:-auto}" != 0 ]; then
+    local common source_dir
+    common="$(git rev-parse --path-format=absolute --git-common-dir)"
+    source_dir="$(dirname "$common")/$(git rev-parse --show-prefix)"
+    if node "$(web_ci_repo_root)/scripts/ci/reuse-local-node-modules.mjs" "$source_dir"; then
+      return 0
+    fi
+  fi
+  if [ -L node_modules ]; then
+    echo "Refusing to install through shared dependencies." >&2
+    return 1
+  fi
+  npm ci "$@"
 }
 
 web_ci_build() {
