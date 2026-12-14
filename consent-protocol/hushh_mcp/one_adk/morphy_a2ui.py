@@ -1790,6 +1790,7 @@ def build_stock_preview_surface(
     change_label: str | None = None,
     as_of_label: str | None = None,
     quality_badge: str | None = None,
+    price_points: list[dict[str, Any]] | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
     """Compose the single-ticker Stock Preview A2UI v1.0 surface."""
@@ -1812,26 +1813,33 @@ def build_stock_preview_surface(
     )
     clean_price = str(price_label or "").strip()[:32] or "Loading..."
     clean_change = str(change_label or "").strip()[:32] or "--"
-    return _compose_card_surface(
-        surface_id=sid,
-        title=f"{clean_ticker} research preview",
-        subtitle=subtitle,
-        capability_accent="finance",
-        body_ids=["stock_metrics", "stock_chart"],
-        components=[
-            {
-                "id": "stock_metrics",
-                "component": "MetricStrip",
-                "items": [
-                    {"label": "Ticker", "value": clean_ticker},
-                    {
-                        "label": "Last price",
-                        "value": {"@path": "/stock/price"},
-                        "delta": {"@path": "/stock/change"},
-                    },
-                    {"label": "Your holding", "value": {"@path": "/stock/positionSummary"}},
-                ],
-            },
+    clean_points = [
+        {"label": str(pt.get("label") or "")[:32], "value": float(pt["value"])}
+        for pt in (price_points or [])
+        if isinstance(pt, dict)
+        and isinstance(pt.get("value"), (int, float))
+        and not isinstance(pt.get("value"), bool)
+        and float(pt["value"]) > 0
+    ]
+    body_ids = ["stock_metrics"]
+    components: list[dict[str, Any]] = [
+        {
+            "id": "stock_metrics",
+            "component": "MetricStrip",
+            "items": [
+                {"label": "Ticker", "value": clean_ticker},
+                {
+                    "label": "Last price",
+                    "value": {"@path": "/stock/price"},
+                    "delta": {"@path": "/stock/change"},
+                },
+                {"label": "Your holding", "value": {"@path": "/stock/positionSummary"}},
+            ],
+        },
+    ]
+    if len(clean_points) >= 2:
+        body_ids.append("stock_chart")
+        components.append(
             {
                 "id": "stock_chart",
                 "component": "TimeSeriesChart",
@@ -1839,8 +1847,15 @@ def build_stock_preview_surface(
                 "unit": "USD",
                 "delayed": True,
                 "points": {"@path": "/stock/points"},
-            },
-        ],
+            }
+        )
+    return _compose_card_surface(
+        surface_id=sid,
+        title=f"{clean_ticker} research preview",
+        subtitle=subtitle,
+        capability_accent="finance",
+        body_ids=body_ids,
+        components=components,
         footer_actions=[
             {
                 "label": "Refresh quote",
@@ -1863,10 +1878,7 @@ def build_stock_preview_surface(
                 "price": clean_price,
                 "change": clean_change,
                 "positionSummary": "Checking vault",
-                "points": [
-                    {"label": "Prior", "value": 100},
-                    {"label": "Latest", "value": 100},
-                ],
+                "points": clean_points,
             },
         },
     )
