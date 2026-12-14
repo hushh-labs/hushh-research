@@ -1,5 +1,7 @@
 "use client";
 
+import { FeedAttentionView } from "./feed-attention-view";
+import { useFeedAttention } from "@/lib/feed/use-feed-attention";
 import { foldFeedConnectorPrerequisites } from "@/lib/feed/connector-prerequisites";
 import {
   useCallback,
@@ -94,36 +96,7 @@ import {
   isFeedIdAtOrBefore,
   latestFeedId,
 } from "@/lib/feed/feed-pagination";
-
-const CONSENT_BUNDLE_EVENTS = new Set([
-  "consent_requested", "consent_granted", "consent_revoked",
-]);
-
-/**
- * Mirror the server's presentation group while a mutation revalidates. Used
- * only when the server does not return the ids it hid (an older backend).
- */
-function belongsToDismissedRow(candidate: FeedItem, selected: FeedItem): boolean {
-  if (candidate.id === selected.id) return true;
-  if (!isFeedIdAtOrBefore(candidate.id, selected.id)) return false;
-  if (selected.source_domain === "consent" &&
-      CONSENT_BUNDLE_EVENTS.has(selected.event_type)) {
-    const bundle = selected.metadata.bundle_id;
-    return typeof bundle === "string" && bundle.length > 0 &&
-      candidate.source_domain === "consent" &&
-      candidate.event_type === selected.event_type &&
-      candidate.metadata.bundle_id === bundle;
-  }
-  if (selected.source_domain === "connected_systems" &&
-      selected.event_type === "document_share_outcome") {
-    const requestId = selected.metadata.request_id;
-    return typeof requestId === "string" && requestId.length > 0 &&
-      candidate.source_domain === "connected_systems" &&
-      candidate.event_type === "document_share_outcome" &&
-      candidate.metadata.request_id === requestId;
-  }
-  return false;
-}
+import { belongsToDismissedRow } from "@/lib/feed/dismissed-group";
 
 /** A closed price step, for an actionables source that has none to offer. */
 const CLOSED_DOCUMENT_PRICE_PROMPT: DocumentPricePrompt = {
@@ -181,7 +154,9 @@ const FEED_VOICE_ACTIONS = listKaiActionsForSurface({ screen: "one_feed" })
     purpose: action.meaning.split(/(?<=[.!?])\s/)[0] || action.meaning,
   }));
 
-export function FeedPage() {
+export function FeedPage({ attentionCaseId, onAttentionCaseClose }: {
+  attentionCaseId?: string | null; onAttentionCaseClose?: () => void;
+} = {}) {
   const { user, userId, loading: authLoading } = useAuth();
 
   const prepareConnectionRequest = (accept: boolean): LocalActionPreparer => async (slots, chosenResourceId) => {
@@ -252,6 +227,8 @@ export function FeedPage() {
       user={user}
       userId={userId}
       authLoading={authLoading}
+      attentionCaseId={attentionCaseId}
+      onAttentionCaseClose={onAttentionCaseClose}
     />
   );
 }
@@ -260,10 +237,14 @@ function FeedPageSession({
   user,
   userId,
   authLoading,
+  attentionCaseId,
+  onAttentionCaseClose,
 }: {
   user: User | null;
   userId: string | null;
   authLoading: boolean;
+  attentionCaseId?: string | null;
+  onAttentionCaseClose?: () => void;
 }) {
   const surfaceActive = useVoiceSurfaceActive();
   useDocumentFeedStream(surfaceActive ? user : null);
@@ -277,6 +258,7 @@ function FeedPageSession({
     if (!isSessionCurrent()) throw new DOMException("The Feed session changed.", "AbortError");
     return token;
   }, [user, isSessionCurrent]);
+  const attention = useFeedAttention(userId, surfaceActive, getSessionToken, isSessionCurrent);
   const router = useRouter();
   const persona = usePersonaState().activePersona === "ria" ? "ria" : "investor";
   const [restoredSearch] = useState(() => userId ? consumeFeedSearchReturn(userId) : null);
@@ -639,6 +621,9 @@ function FeedPageSession({
   }, [visiblePage]);
 
   const markSeen = useCallback(() => {
+    // An opted-in capped view must never acknowledge its hidden legacy page.
+    // Checking the switch first also prevents an initial mount race.
+    if (attention.modeRef.current !== "legacy") return;
     const latestId = latestIdRef.current;
     // Outcomes above the viewport remain unread until seen. Search never acknowledges hidden activity.
     if ((getAppScrollRoot()?.scrollTop ?? 0) > 100) return;
@@ -653,7 +638,7 @@ function FeedPageSession({
     void (async () => {
       try {
         const idToken = await getSessionToken();
-        if(searchingActivityRef.current){markedReadUpToRef.current=null;CacheSyncService.onFeedReadFailed(userId);dispatchFeedStateChanged("read");return;}
+        if(searchingActivityRef.current || attention.modeRef.current !== "legacy"){markedReadUpToRef.current=null;CacheSyncService.onFeedReadFailed(userId);dispatchFeedStateChanged("read");return;}
         await FeedService.markRead({ idToken, upToId: latestId, throughTime, snapshotFingerprint, isEffectCurrent: isSessionCurrent });
         CacheSyncService.onFeedReadSettled(userId);
         // Recount after success so a row that arrived above the posted
@@ -666,7 +651,7 @@ function FeedPageSession({
         console.warn("[FeedPage] Failed to mark notifications read:", error);
       }
     })();
-  }, [userId, getSessionToken, isSessionCurrent]);
+  }, [userId, getSessionToken, isSessionCurrent, attention.modeRef]);
 
   // Mark the current watermark when the Feed is visible, and again for a truly
   // newer live row. Keep the hidden/unmount calls as a final settlement path
@@ -703,7 +688,7 @@ function FeedPageSession({
 
   useEffect(() => {
     if (!searchingActivity && visiblePage?.items[0]?.id) markSeen();
-  }, [visiblePage?.items, visiblePage?.read_snapshot?.fingerprint, markSeen, searchingActivity]);
+  }, [visiblePage?.items, visiblePage?.read_snapshot?.fingerprint, markSeen, searchingActivity, attention.mode]);
 
   // Keep unchanged rows stable, but include the presentation metadata: bundled
   // consent details and current counterpart photos can change under the same id.
@@ -1048,7 +1033,7 @@ function FeedPageSession({
     const available = typeof IntersectionObserver !== "undefined";
     setAutomaticPaginationAvailable(available);
     const sentinel = loadMoreSentinelRef.current;
-    if (searchingActivity || !available || !sentinel || !pagination.nextCursor || loadingMore ||
+    if (attention.mode !== "legacy" || searchingActivity || !available || !sentinel || !pagination.nextCursor || loadingMore ||
         loadMoreError || !clearWatermarkHydrated || !visiblePage || clearing) return;
     let active = true;
     const observer = new IntersectionObserver((entries) => {
@@ -1061,7 +1046,7 @@ function FeedPageSession({
     // Reobserve after each page: short/grouped pages may leave the end visible.
     // Errors deliberately stop automatic reads until the person chooses Retry.
     return () => { active = false; observer.disconnect(); };
-  }, [searchingActivity, pagination.nextCursor, loadingMore, loadMoreError, clearWatermarkHydrated, visiblePage, clearing, loadMore]);
+  }, [attention.mode, searchingActivity, pagination.nextCursor, loadingMore, loadMoreError, clearWatermarkHydrated, visiblePage, clearing, loadMore]);
   const hasUsableContent = hasActionables || hasHistory || hasBankPayout;
   const beaconDataState = hasUsableContent ? "loaded" : contentLoading
     ? "loading"
@@ -1093,7 +1078,7 @@ function FeedPageSession({
         {/* No in-body header: the shared top bar owns the single Feed title. */}
         <SettingsPresentationProvider density="compact">
           <AppPageContentRegion>
-            <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} />
+            <FeedActivitySearch key={`${userId}:${sessionGeneration}`} ownerId={userId || "signed-out"} getToken={getSessionToken} isCurrent={isSessionCurrent} onOpen={openItem} onModeChange={setSearchingActivity} pinnedOperations={liveOperations} initial={restoredSearch} actionables={regularActionables} persona={persona} attentionProof={attention.mode === "attention"} onAttentionDisabled={attention.disable} />
             <FeedPaymentReturnNotice />
             {hasLiveActionables ? (
               <section aria-label="Live">
@@ -1112,7 +1097,8 @@ function FeedPageSession({
               </section>
             ) : null}
 
-            {!searchingActivity ? <>
+            {!searchingActivity && attention.mode === "attention" && userId ? <FeedAttentionView owner={userId} active={surfaceActive} getToken={getSessionToken} isCurrent={isSessionCurrent} actions={regularActionables} onOpen={openItem} onDisabled={attention.disable} caseId={attentionCaseId} onCaseClose={onAttentionCaseClose} /> : null}
+            {!searchingActivity && attention.mode !== "attention" ? <>
             {hasUsableContent ? <>
               <FeedLaneStatus label="Needs you" loading={actionablesLoading && !hasActionables} error={actionablesError} retry={retryActionables} />
               <FeedLaneStatus label="Recent activity" loading={loading && !hasHistory} error={resourceError} retry={() => refresh({ force: true })} />

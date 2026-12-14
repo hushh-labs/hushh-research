@@ -4,7 +4,7 @@ import { FeedWithRecordDetail } from "@/components/feed/feed-funding-detail";
 
 const m = vi.hoisted(() => ({ query: "", ready: true, current: true, session: "owner:1", load: vi.fn(), history:vi.fn() }));
 const capture = () => ({ userId: "owner", vaultKey: "memory-only", vaultOwnerToken: "memory-only", isCurrent: () => m.current });
-vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(m.query) }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams(m.query) }));
 vi.mock("@/lib/finance-sharing/use-finance-share-context", () => ({ useFinanceShareContext: () => ({ capture, ready: m.ready, session: m.session }) }));
 vi.mock("@/lib/services/personal-knowledge-model-service", () => ({ PersonalKnowledgeModelService: { loadDomainData: m.load } }));
 vi.mock("@/lib/services/kai-history-service", async original => ({

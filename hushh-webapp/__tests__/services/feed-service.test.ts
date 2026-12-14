@@ -20,6 +20,12 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("FeedService", () => {
+  it("preserves the disabled code so preview proof search can select legacy", async () => {
+    mockApiFetch.mockResolvedValue(jsonResponse({ detail: { code: "FEED_ATTENTION_DISABLED" } }, 404));
+    await expect(FeedService.searchActivity({ idToken: "memory-only", query: { attention_proof: true } }))
+      .rejects.toMatchObject({ code: "FEED_ATTENTION_DISABLED", status: 404 });
+  });
+
   const cache = CacheService.getInstance();
 
   beforeEach(() => {
