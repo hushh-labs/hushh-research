@@ -946,7 +946,6 @@ def create_sandbox_edge_gateway_app(
             await websocket.close(code=1008, reason="Invalid owner identifier")
             return
         lease = await manager.ensure_owner_lease(hushh_id)
-        lease.active_ws_count += 1
         query_string = str(websocket.url.query or "").strip()
         upstream_url = f"ws://{lease.pod_ip}:{lease.port}{upstream_path}" + (
             f"?{query_string}" if query_string else ""
@@ -974,6 +973,8 @@ def create_sandbox_edge_gateway_app(
                     canon = "-".join(part.capitalize() for part in key_lower.split("-"))
                     forward_headers[canon] = clean_val
 
+        accepted = False
+        lease.active_ws_count += 1
         try:
             async with websockets.connect(
                 upstream_url,
@@ -982,6 +983,7 @@ def create_sandbox_edge_gateway_app(
                 max_size=5 * 1024 * 1024,
             ) as upstream_ws:
                 await websocket.accept()
+                accepted = True
 
                 async def _client_to_upstream() -> None:
                     while True:
@@ -1020,14 +1022,23 @@ def create_sandbox_edge_gateway_app(
                     asyncio.create_task(_client_to_upstream()),
                     asyncio.create_task(_upstream_to_client()),
                 ]
-                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for p in pending:
-                    p.cancel()
-                for d in done:
-                    with contextlib.suppress(WebSocketDisconnect, asyncio.CancelledError):
-                        await d
+                try:
+                    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    # An ASGI cancellation can interrupt the wait itself. Keep the
+                    # lease active until both forwarding loops have finished.
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                for task in tasks:
+                    if not task.cancelled():
+                        task.result()
+        except WebSocketDisconnect:
+            return
         except ConnectionClosed as closed:
-            await websocket.accept()
+            if not accepted:
+                await websocket.accept()
             rc = getattr(closed, "rcvd", None)
             code = rc.code if rc and 1000 <= rc.code <= 4999 else 1008
             reason = rc.reason if rc and rc.reason else "Upstream relay closed"
