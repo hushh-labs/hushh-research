@@ -218,6 +218,49 @@ describe("WalletService", () => {
     vi.clearAllMocks();
   });
 
+  it.each([CARD_ID, "  EVERYDAY visa ", "1111"])("reveals a unique reference from one snapshot (%s)", async ref => {
+    const result = await WalletService.resolveCardForReveal(CONTEXT, ref);
+    expect(result).toMatchObject({ status: "ready", card: { summary: { cardId: CARD_ID } } });
+    expect(mockLoadDomainData).toHaveBeenCalledOnce();
+  });
+
+  it.each(["1111", "everyday visa"])("offers only matching metadata when %s is ambiguous", async ref => {
+    const card = DOMAIN_DATA.summary[CARD_ID];
+    for (const secondId of ["a", "z"]) {
+      mockLoadDomainData.mockResolvedValueOnce({
+        ...DOMAIN_DATA,
+        summary: {
+          ...DOMAIN_DATA.summary,
+          [secondId]: { ...card, nickname: " everyday VISA " },
+          other: { ...card, nickname: "Work", last4: "2222" },
+        },
+      });
+      const result = await WalletService.resolveCardForReveal(CONTEXT, ref);
+      expect(result.status).toBe("choose");
+      if (result.status !== "choose") throw new Error("Expected a choice");
+      expect(result.summaries.map(item => item.cardId).sort()).toEqual([CARD_ID, secondId].sort());
+      expect(JSON.stringify(result)).not.toContain("secrets");
+      expect(JSON.stringify(result)).not.toContain(DOMAIN_DATA.secrets[CARD_ID].pan);
+    }
+  });
+
+  it.each(["", " ", "other-551111", "invalid1111"])("rejects an unrelated or blank reference (%s)", async ref => {
+    mockLoadDomainData.mockResolvedValueOnce({
+      ...DOMAIN_DATA,
+      summary: { [CARD_ID]: { ...DOMAIN_DATA.summary[CARD_ID], nickname: "" } },
+    });
+    await expect(WalletService.resolveCardForReveal(CONTEXT, ref)).resolves.toEqual({ status: "not_found" });
+  });
+
+  it("distinguishes an empty Wallet from a missing private record or a retired session", async () => {
+    mockLoadDomainData.mockResolvedValueOnce(null).mockResolvedValueOnce({ summary: DOMAIN_DATA.summary });
+    await expect(WalletService.resolveCardForReveal(CONTEXT, "1111")).resolves.toEqual({ status: "empty" });
+    await expect(WalletService.resolveCardForReveal(CONTEXT, "1111")).resolves.toEqual({ status: "unavailable" });
+    const pending = WalletService.resolveCardForReveal(CONTEXT, "1111");
+    advanceVaultSessionEpoch();
+    await expect(pending).rejects.toThrow("Wallet changed");
+  });
+
   it("lists metadata only", async () => {
     const summaries = await WalletService.listCardSummaries(CONTEXT);
     expect(summaries).toHaveLength(1);
