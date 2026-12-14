@@ -308,8 +308,7 @@ for (const width of [375, 1440]) {
         await page.getByTitle("Send immediately (Enter)").click();
       }
       await expect.poll(() => stops).toBe(1);
-      await page.clock.fastForward(2_000);
-      await expect(transcript.getByText("Use a shorter outline.", { exact: true })).toHaveCount(1);
+      await expect(transcript.getByText("Use a shorter outline.", { exact: true })).toHaveCount(1, { timeout: 1_000 });
       await expect(transcript.getByText(/Stopped|Try again/i)).toHaveCount(0);
       await expect(transcript.locator('[data-message-role="assistant"]')).toHaveCount(1);
       await expect(indicator).toBeVisible();
@@ -321,6 +320,8 @@ for (const width of [375, 1440]) {
       );
       await expect(transcript.getByText("Short outline.", { exact: true })).toHaveCount(1);
       await expect(subtitle).toHaveText("Ready");
+      await expect(transcript.getByText(/Stopped|Try again/i)).toHaveCount(0);
+      await expect(transcript.getByRole("button", { name: "Regenerate response" })).toHaveCount(1);
       expect(stops).toBe(1);
       if (queue) await page.evaluate(() => localStorage.removeItem("CapacitorStorage.hushh_settings"));
       await page.unroute(path);

@@ -9157,14 +9157,14 @@ export function AgentChatWorkspace({
           });
           patchTurnSessionState({ isChatLoading: false, isStreaming: false, abort: null });
         }
-        // Let an acknowledged run drain its terminal event. Closing our reader
-        // must never submit a second conversation-scoped Stop.
+        // A replacement can release its local reader as soon as Stop is
+        // confirmed. Keep a plain Stop attached for its final receipt.
         const closeReader = () => {
           if (!streamAbortController.signal.aborted) {
             streamAbortController.abort(liveQueue ? AGENT_TURN_STOP_SENT_REASON : undefined);
           }
         };
-        if (outcome?.stopped) window.setTimeout(closeReader, 1500);
+        if (outcome?.stopped && !replacingReply) window.setTimeout(closeReader, 1500);
         else closeReader();
       };
       const stopThisTurn = async (intent?: "replace") => {
