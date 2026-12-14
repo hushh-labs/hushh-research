@@ -188,18 +188,66 @@ def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
     perf: dict[str, Any] = raw_perf if isinstance(raw_perf, dict) else {}
     raw_snap_perf = snap_dict.get("performance")
     snap_perf: dict[str, Any] = raw_snap_perf if isinstance(raw_snap_perf, dict) else {}
+    raw_acct = raw.get("account_summary")
+    acct_summary: dict[str, Any] = raw_acct if isinstance(raw_acct, dict) else {}
+    raw_snap_acct = snap_dict.get("account_summary")
+    snap_acct: dict[str, Any] = raw_snap_acct if isinstance(raw_snap_acct, dict) else {}
+
+    cash_symbols = {"CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF"}
+    holdings_cash_sum = 0.0
+    holdings_has_cash = False
+    holdings_sum = 0.0
+    for h in normalized_holdings:
+        mv = _safe_float(h.get("market_value")) or 0.0
+        holdings_sum += max(0.0, mv)
+        if h.get("symbol") in cash_symbols:
+            holdings_has_cash = True
+            holdings_cash_sum += max(0.0, mv)
+
+    allocation_cash: float | None = None
+    for alloc_source in (raw.get("allocation"), snap_dict.get("allocation")):
+        if isinstance(alloc_source, list):
+            for entry in alloc_source:
+                if (
+                    isinstance(entry, dict)
+                    and str(entry.get("bucket") or entry.get("name") or "").strip().lower()
+                    == "cash"
+                ):
+                    val = _safe_float(entry.get("value"))
+                    if val is not None and val >= 0:
+                        allocation_cash = val
+                        break
+        if allocation_cash is not None:
+            break
+
+    cash_candidates = (
+        raw.get("cash_value"),
+        raw.get("cash_balance"),
+        snap_dict.get("cash_value"),
+        snap_dict.get("cash_balance"),
+        perf.get("cash_value"),
+        snap_perf.get("cash_value"),
+        acct_summary.get("cash_balance"),
+        snap_acct.get("cash_balance"),
+        allocation_cash,
+        holdings_cash_sum if holdings_has_cash else None,
+    )
+    cash_value = next(
+        (parsed for candidate in cash_candidates if (parsed := _safe_float(candidate)) is not None),
+        None,
+    )
 
     total_value = (
         _safe_float(raw.get("total_value"))
         or _safe_float(snap_dict.get("total_value"))
         or _safe_float(perf.get("value"))
         or _safe_float(snap_perf.get("value"))
+        or _safe_float(acct_summary.get("ending_value"))
+        or _safe_float(snap_acct.get("ending_value"))
     )
-    cash_value = (
-        _safe_float(raw.get("cash_value"))
-        if raw.get("cash_value") is not None
-        else _safe_float(snap_dict.get("cash_value"))
-    )
+    expected_total = holdings_sum + (0.0 if holdings_has_cash else max(0.0, cash_value or 0.0))
+    if expected_total > 0 and (total_value is None or total_value + 0.01 < expected_total):
+        total_value = round(expected_total, 2)
     currency = str(raw.get("currency") or snap_dict.get("currency") or "").strip().upper() or next(
         (str(h["currency"]) for h in normalized_holdings if h.get("currency")),
         "USD",
@@ -385,13 +433,35 @@ def _compute_portfolio_optimizer_payload(
     observation_date = str(mirror.get("observation_date") or "").strip() or None
     is_stale_gt_30d = bool(mirror.get("is_stale_gt_30d", False))
 
+    raw_acct_summary = mirror.get("account_summary")
+    acct_summary: dict[str, Any] = raw_acct_summary if isinstance(raw_acct_summary, dict) else {}
     total_value = _safe_float(mirror.get("total_value"))
-    cash_value = _safe_float(mirror.get("cash_value")) or 0.0
-    if total_value is None or total_value <= 0:
-        inferred = sum(max(0.0, _safe_float(h.get("market_value")) or 0.0) for h in holdings) + max(
-            0.0, cash_value
+    cash_value = (
+        _safe_float(mirror.get("cash_value"))
+        if mirror.get("cash_value") is not None
+        else _safe_float(mirror.get("cash_balance"))
+        if mirror.get("cash_balance") is not None
+        else _safe_float(acct_summary.get("cash_balance"))
+    ) or 0.0
+    cash_symbols = {"CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF"}
+    holdings_sum = sum(max(0.0, _safe_float(h.get("market_value")) or 0.0) for h in holdings)
+    holdings_has_cash = any(
+        bool(h.get("is_cash_equivalent"))
+        or str(h.get("symbol") or h.get("ticker") or "").strip().upper() in cash_symbols
+        for h in holdings
+    )
+    if holdings_has_cash and cash_value <= 0:
+        cash_value = sum(
+            max(0.0, _safe_float(h.get("market_value")) or 0.0)
+            for h in holdings
+            if bool(h.get("is_cash_equivalent"))
+            or str(h.get("symbol") or h.get("ticker") or "").strip().upper() in cash_symbols
         )
-        total_value = inferred if inferred > 0 else None
+    expected_total = holdings_sum + (0.0 if holdings_has_cash else max(0.0, cash_value))
+    if expected_total > 0 and (total_value is None or total_value + 0.01 < expected_total):
+        total_value = round(expected_total, 2)
+    elif total_value is not None and total_value <= 0:
+        total_value = None
 
     if not holdings and total_value is None:
         return {
@@ -533,6 +603,8 @@ def _compute_portfolio_optimizer_payload(
         "overall_score": overall_score,
         "position_count": position_count,
         "total_value": round(total_value, 2) if total_value is not None else None,
+        "cash_value": round(cash_value, 2),
+        "cash_pct": round(cash_pct, 2),
         "health_radar": health_radar,
         "losers": losers[:6],
         "plans": plans[:4],

@@ -554,8 +554,8 @@ subagents:
       plaintext_telemetry: false
     telemetry_namespace: agent.kai.synthesis
     performance:
-      latency_p95_ms: 45000
-      max_output_tokens: 8192
+      latency_p95_ms: 25000
+      max_output_tokens: 2048
     rollout:
       strategy: general
       rollback: Retain deterministic recommendation-card fallback and disable model synthesis.

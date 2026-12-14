@@ -260,13 +260,15 @@ export function buildInPodPortfolioMirrorSummary(
 }
 
 function portfolioFacts(resource: KaiFinancialResource, source: PortfolioSource, portfolio: PortfolioData) {
-  const { as_of, date_kind, stale_days, is_stale, is_synthetic_test, currency, positions, allocation, performance } =
+  const { as_of, date_kind, stale_days, is_stale, is_synthetic_test, currency, positions, allocation, performance, cash, receivables } =
     portfolioChatView(resource, source, portfolio);
   return {
     as_of, date_kind, stale_days, is_stale, is_synthetic_test, currency,
     positions: positions.map(({ facts }) => facts),
     allocation: allocation?.map(({ name, percent, value }) => ({ bucket: name, percent, value })) ?? null,
     performance,
+    cash,
+    receivables,
   };
 }
 
@@ -318,8 +320,8 @@ export async function readPortfolioContext(
     resource.financialDomain && resolveFinancePortfolio(resource.financialDomain, source);
   if (!portfolio) return unavailable(reference ? "card_unavailable" : "source_unavailable");
 
-  const { positions, allocation, performance, ...metadata } = portfolioFacts(resource, source, portfolio);
-  if (reference && (await fingerprint({ ...metadata, positions, allocation, performance })) !== reference.fingerprint) {
+  const { positions, allocation, performance, cash, receivables, ...metadata } = portfolioFacts(resource, source, portfolio);
+  if (reference && (await fingerprint({ ...metadata, positions, allocation, performance, cash, receivables })) !== reference.fingerprint) {
     return unavailable("card_unavailable");
   }
   if (!read.isCurrent()) return unavailable("portfolio_changed");
@@ -338,6 +340,13 @@ export async function readPortfolioContext(
   const matched = request.ticker ? positions.filter(position => position.ticker === request.ticker) : positions;
   return {
     ...result,
+    ...(request.detail === "expanded"
+      ? {
+          ...(performance.value !== null ? { total_value: performance.value } : {}),
+          ...(cash !== null ? { cash_value: cash } : {}),
+          ...(receivables !== null ? { receivables_value: receivables } : {}),
+        }
+      : {}),
     holdings: {
       positions: matched.slice(0, request.detail === "expanded" ? MAX_EXPANDED_POSITIONS : MAX_LEGACY_POSITIONS),
       total_count: positions.length,

@@ -479,11 +479,11 @@ KAI_LLM_MAX_OUTPUT_TOKENS_LARGE = 32768
 # Optimize stream output budget.
 KAI_OPTIMIZE_MAX_OUTPUT_TOKENS = 16384
 # Debate synthesis output budget.
-KAI_SYNTHESIS_MAX_OUTPUT_TOKENS = 8192
+KAI_SYNTHESIS_MAX_OUTPUT_TOKENS = 2048
 # Keep reasoning mode enabled for optimize/debate quality.
 KAI_LLM_THINKING_ENABLED = True
-# Generic default for non-import LLM paths.
-KAI_LLM_THINKING_LEVEL = "MEDIUM"
+# Keep Kai LLM operons aligned with manifest thinking_level=low for fast responses.
+KAI_LLM_THINKING_LEVEL = "LOW"
 # Stream thought chunks for telemetry/progress surfaces.
 KAI_LLM_STREAM_INCLUDE_THOUGHTS = True
 # Optimize stream hard timeout (seconds).
