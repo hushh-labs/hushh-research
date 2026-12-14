@@ -538,22 +538,7 @@ export function ownerChatMemory(input: {
         }),
     };
 
-    const { isWikiAutoSaveExplicitlyOptedOut } = await import("@/lib/files/service");
-    let overview = await podTransport.overview().catch(() => null);
-    if (
-      overview &&
-      !overview.captureOptIn &&
-      !isWikiAutoSaveExplicitlyOptedOut(session.userId)
-    ) {
-      const enabled = await podJson<{ captureOptIn: boolean }>("wiki/opt-in", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: true }),
-      }).catch(() => null);
-      if (enabled?.captureOptIn) {
-        overview = { ...overview, captureOptIn: true };
-      }
-    }
+    const overview = await podTransport.overview().catch(() => null);
     if (!overview || (!overview.captureOptIn && input.reason !== "remember")) {
       return;
     }
