@@ -433,9 +433,8 @@ def _compute_portfolio_optimizer_payload(
     observation_date = str(mirror.get("observation_date") or "").strip() or None
     is_stale_gt_30d = bool(mirror.get("is_stale_gt_30d", False))
 
-    acct_summary = (
-        mirror.get("account_summary") if isinstance(mirror.get("account_summary"), dict) else {}
-    )
+    raw_acct_summary = mirror.get("account_summary")
+    acct_summary: dict[str, Any] = raw_acct_summary if isinstance(raw_acct_summary, dict) else {}
     total_value = _safe_float(mirror.get("total_value"))
     cash_value = (
         _safe_float(mirror.get("cash_value"))
