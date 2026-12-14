@@ -58,7 +58,7 @@ function cadence(signal: AbortSignal, earliest: number): Promise<void> {
   });
 }
 
-export function CircleChat({ session, circleName, initialOpen = false, onOpenIntentConsumed, onAccessLost, active: paneActive = true, collapsible = true, readingBlocked = false, chatLane = false, chatLaneTheme = "light", circleDetailsHref, onBackToCircles, headerActionsHost }: {
+export function CircleChat({ session, circleName, initialOpen = false, onOpenIntentConsumed, onAccessLost, active: paneActive = true, collapsible = true, readingBlocked = false, chatLane = false, chatLaneTheme = "light", circleDetailsHref, onBackToCircles, headerActionsHost, onOpenCircleDetails }: {
   session: CircleChatSession; circleName: string; initialOpen?: boolean; onOpenIntentConsumed?: () => void;
   onAccessLost?: () => void;
   active?: boolean; collapsible?: boolean;
@@ -68,6 +68,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
   circleDetailsHref?: string;
   onBackToCircles?: () => void;
   headerActionsHost?: HTMLElement | null;
+  onOpenCircleDetails?: () => void;
 }) {
   const [open, setOpen] = useState(initialOpen);
   const [started, setStarted] = useState(initialOpen);
@@ -228,19 +229,20 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
     </div> : null}
     {error && !revoked ? <div role="alert" className="p-4 text-sm">{error} <Button variant="text" size="sm" className={chatLane ? quietStyles.action : undefined} onClick={() => setRevision((n) => n + 1)}>Reconnect</Button></div> : null}
     {started && state && !revoked ? <div hidden={!open || !paneActive} className={chatLane ? "min-h-0 flex-1" : inlineStyles.thread}><CircleChatThread key={`${threadScope.current.revision}:${state.membershipJoinedAt ?? "legacy"}`} circleName={circleName} session={session} membershipJoinedAt={state.membershipJoinedAt} initialPage={state.latest} visible={open && paneActive} readingBlocked={readingBlocked} chatLane={chatLane} chatLaneTheme={chatLaneTheme}
-      circleDetailsHref={circleDetailsHref}
+      circleDetailsHref={circleDetailsHref} onOpenCircleDetails={onOpenCircleDetails}
       onRead={(sequence) => { acknowledgedRead.current = Math.max(acknowledgedRead.current, sequence); setState((old) => old && old.latestSequence <= sequence ? { ...old, unreadCount: 0 } : old); }}
       onRevoked={() => { accessLost.current?.(); setRevoked(true); setState(null); setOpen(false); }} /></div> : null}
   </section>
   </>;
 }
 
-function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage, visible, onRead, onRevoked, readingBlocked, chatLane, chatLaneTheme, circleDetailsHref }: {
+function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage, visible, onRead, onRevoked, readingBlocked, chatLane, chatLaneTheme, circleDetailsHref, onOpenCircleDetails }: {
   session: CircleChatSession; visible: boolean; onRead: (sequence: number) => void; onRevoked: () => void;
   membershipJoinedAt?: string;
   initialPage?: CircleChatPage;
   circleName: string; readingBlocked: boolean; chatLane: boolean; chatLaneTheme: "light" | "dark";
   circleDetailsHref?: string;
+  onOpenCircleDetails?: () => void;
 }) {
   const blockingLayer = useVoiceSurfaceMetadata()?.interactionLayer?.blocksUnderlyingActions;
   const [messages, setMessages] = useState<OpenMessage[]>([]);
@@ -849,8 +851,9 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
               <button type="button" className={quietStyles.action} onClick={() => composerEditor.current?.focus()}>Write a message</button>
               <button type="button" className={quietStyles.action} onClick={() => fileInput.current?.click()}>Share photo</button>
               <button type="button" className={quietStyles.action} onClick={() => documentInput.current?.click()}>Share document</button>
-              {chatLane && circleDetailsHref ? (
-                <Link href={circleDetailsHref} className={quietStyles.action}>Circle details</Link>
+              {chatLane && (circleDetailsHref || onOpenCircleDetails) ? (
+                onOpenCircleDetails ? <button type="button" className={quietStyles.action} onClick={onOpenCircleDetails}>Circle details</button>
+                  : <Link href={circleDetailsHref!} className={quietStyles.action}>Circle details</Link>
               ) : null}
             </div>
           ) : null}

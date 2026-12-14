@@ -974,13 +974,14 @@ it("retires a mounted editor when the owner's Circle membership incarnation chan
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(""));
 });
 
-it("shows starter quick actions on an empty or newly initiated Circle chat and Back to circles on revocation", async () => {
+it.each([false, true])("shows starter actions with local details=%s and Back to circles on revocation", async (localDetails) => {
   api.messages.mockResolvedValueOnce({
     items: [],
     hasMore: false,
     events: [{ id: "created-1", kind: "member_joined", subjectName: "Bob", actorName: "Alice", createdAt: "2026-10-02T10:00:00Z" }],
   });
   const onBackToCircles = vi.fn();
+  const onOpenCircleDetails = localDetails ? vi.fn() : undefined;
   render(
     <AgentDockProvider>
       <AgentDockVoiceBoundary><AgentBarSurface><span>Talk to One</span></AgentBarSurface></AgentDockVoiceBoundary>
@@ -991,6 +992,7 @@ it("shows starter quick actions on an empty or newly initiated Circle chat and B
         chatLane
         circleDetailsHref="/one/connect?tab=circles&action=circle-detail&circleId=circle"
         onBackToCircles={onBackToCircles}
+        onOpenCircleDetails={onOpenCircleDetails}
       />
     </AgentDockProvider>,
   );
@@ -1002,10 +1004,15 @@ it("shows starter quick actions on an empty or newly initiated Circle chat and B
   fireEvent.click(screen.getByRole("button", { name: "Share document" }));
   expect(docSpy).toHaveBeenCalledOnce();
   expect(screen.getByRole("button", { name: "Share photo" })).toBeEnabled();
-  expect(screen.getByRole("link", { name: "Circle details" })).toHaveAttribute(
-    "href",
-    "/one/connect?tab=circles&action=circle-detail&circleId=circle",
-  );
+  if (localDetails) {
+    expect(screen.queryByRole("link", { name: "Circle details" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Circle details" }));
+    expect(onOpenCircleDetails).toHaveBeenCalledOnce();
+  } else {
+    expect(screen.getByRole("link", { name: "Circle details" })).toHaveAttribute(
+      "href", "/one/connect?tab=circles&action=circle-detail&circleId=circle",
+    );
+  }
 
   api.messages.mockRejectedValueOnce(new ApiError("Removed", 403));
   act(() => window.dispatchEvent(new CustomEvent("hushh:circle-chat-changed", { detail: { userId: session.userId, circleId: session.circleId } })));
