@@ -1,8 +1,8 @@
 {
   "generated_at": "2026-11-26",
-  "total_routes": 152,
+  "total_routes": 153,
   "native_required_routes": 122,
-  "excluded_routes": 30,
+  "excluded_routes": 31,
   "routes": [
     {
       "route": "/one/documents/open",
