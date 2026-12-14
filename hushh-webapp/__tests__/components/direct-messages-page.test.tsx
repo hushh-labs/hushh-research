@@ -728,12 +728,16 @@ describe("DirectMessagesPage", () => {
     expect(screen.queryByRole("button", { name: "❤️ reaction, 1" })).not.toBeInTheDocument();
   });
 
-  it("hides reaction chips on legacy tombstones", async () => {
+  it("hides Edited and reaction chips on legacy tombstones while retaining live edit labels", async () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation,
-      items: [{ ...visibleMessage, content: "This message was deleted.", deletedForEveryoneAt: "2026-11-09T10:00:00Z",
+      items: [{ ...visibleMessage, id: "live-edited", content: "A live edited message", editedAt: "2026-11-08T10:00:00Z" },
+        { ...visibleMessage, content: "This message was deleted.", deletedForEveryoneAt: "2026-11-09T10:00:00Z", editedAt: "2026-11-08T10:00:00Z",
         reactions: [{ emoji: "❤️", count: 1, reactedByViewer: true }] }], canSend: true, nextBefore: null });
     renderConnectionThread();
     await screen.findByText("This message was deleted.");
+    expect(screen.getAllByText("Edited", { exact: true })).toHaveLength(1);
+    expect(within(screen.getByText("A live edited message").closest<HTMLElement>("[data-chat-message]")!).getByText("Edited")).toBeVisible();
+    expect(within(screen.getByText("This message was deleted.").closest<HTMLElement>("[data-chat-message]")!).queryByText("Edited")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "❤️ reaction, 1" })).not.toBeInTheDocument();
   });
 

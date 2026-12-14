@@ -2485,7 +2485,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                   </>
                                 )}
                                   <div className={styles.messageBubbleMeta}>
-                                    {message.editedAt ? <span>Edited</span> : null}
+                                    {message.editedAt && !message.deletedForEveryoneAt ? <span>Edited</span> : null}
                                     <span className={styles.messageTimestamp}>
                                       <time
                                         dateTime={message.createdAt}
