@@ -68,10 +68,23 @@ function isCommitteeBoilerplate(text: string): boolean {
   return COMMITTEE_BOILERPLATE_RE.test(text.trim());
 }
 
+function sanitizeInvestorProse(text: string): string {
+  return text
+    .replace(/\bRenaissance\s+investable\s+universe\b/gi, "screened stock list")
+    .replace(/\bRenaissance\s+screening\s+signals?\b/gi, "quantitative screening signals")
+    .replace(/\bRenaissance\s+screen(?:ing)?\b/gi, "quantitative screen")
+    .replace(/\bRenaissance\b/gi, "screened")
+    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\s+STRONG[_ ]BUY\b/gi, "high-conviction Buy signal")
+    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\b/gi, "high-conviction")
+    .replace(/\bSTRONG[_ ]BUY\b/g, "Strong Buy")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function pickCleanDetail(values: unknown[], fallback: string): string {
   for (const value of values) {
     if (typeof value === "string") {
-      const trimmed = value.trim();
+      const trimmed = sanitizeInvestorProse(value);
       if (trimmed && !isCommitteeBoilerplate(trimmed)) {
         return trimmed;
       }
@@ -85,7 +98,7 @@ function readStringArray(value: unknown, limit = 5): string[] {
   const out: string[] = [];
   for (const item of value) {
     if (typeof item !== "string") continue;
-    const trimmed = item.trim();
+    const trimmed = sanitizeInvestorProse(item);
     if (!trimmed || isCommitteeBoilerplate(trimmed)) continue;
     if (!out.includes(trimmed)) out.push(trimmed);
     if (out.length >= limit) break;
@@ -392,11 +405,63 @@ export function AnalysisSummaryView({
   const quoteCurrency = savedQuoteCurrency || "USD";
   const priceLabel = formatNativeCurrency(currentPrice, marketSnapshot?.currency ?? quoteCurrency);
 
+  const fundamentalInsight = isRecord(rawCard.fundamental_insight) ? rawCard.fundamental_insight : {};
+  const sentimentInsight = isRecord(rawCard.sentiment_insight) ? rawCard.sentiment_insight : {};
+  const valuationInsight = isRecord(rawCard.valuation_insight) ? rawCard.valuation_insight : {};
+
   const priceTargets = useMemo(() => resolvePriceTargets(rawCard), [rawCard]);
   const targetCurrency = priceTargets.currency || quoteCurrency;
   const hasCurrencyMismatch = Boolean(savedQuoteCurrency && priceTargets.currency && quoteCurrency !== targetCurrency);
-  const fairValueScore = hasCurrencyMismatch ? null : readNumber(rawCard.fair_value_score);
-  const fairValueLabel = hasCurrencyMismatch ? "Unavailable" : String(rawCard.fair_value_label || "Fair value unavailable");
+  const valuationVoteRaw = String(
+    valuationInsight.recommendation ??
+      (entry.agent_votes && typeof entry.agent_votes === "object"
+        ? entry.agent_votes.valuation
+        : "") ??
+      "",
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/[-\s]+/g, "_");
+  const rawFairValueScore = hasCurrencyMismatch ? null : readNumber(rawCard.fair_value_score);
+  const rawFairValueLabel = hasCurrencyMismatch
+    ? "Unavailable"
+    : String(rawCard.fair_value_label || "Fair value unavailable");
+  const rawFairValueLower = rawFairValueLabel.toLowerCase();
+  // Reconcile Fair Value headline against the Valuation specialist's verdict so an
+  // overvalued (REDUCE) or fairly-valued (HOLD) stock never displays green "Undervalued".
+  const { fairValueLabel, fairValueScore } = useMemo(() => {
+    if (hasCurrencyMismatch || rawFairValueLower.includes("unavailable")) {
+      return { fairValueLabel: rawFairValueLabel, fairValueScore: rawFairValueScore };
+    }
+    if (
+      valuationVoteRaw === "overvalued" ||
+      valuationVoteRaw === "reduce" ||
+      valuationVoteRaw === "sell" ||
+      valuationVoteRaw === "bearish"
+    ) {
+      return {
+        fairValueLabel: "Overvalued",
+        fairValueScore:
+          rawFairValueScore !== null ? Math.min(rawFairValueScore, 3.6) : rawFairValueScore,
+      };
+    }
+    if (
+      (valuationVoteRaw === "hold" ||
+        valuationVoteRaw === "fair" ||
+        valuationVoteRaw === "fairly_valued" ||
+        valuationVoteRaw === "neutral") &&
+      rawFairValueLower.includes("under")
+    ) {
+      return {
+        fairValueLabel: "Fairly Valued",
+        fairValueScore:
+          rawFairValueScore !== null
+            ? Math.max(4.2, Math.min(rawFairValueScore, 5.8))
+            : rawFairValueScore,
+      };
+    }
+    return { fairValueLabel: rawFairValueLabel, fairValueScore: rawFairValueScore };
+  }, [hasCurrencyMismatch, rawFairValueLabel, rawFairValueLower, rawFairValueScore, valuationVoteRaw]);
   const fairValueGapPct = hasCurrencyMismatch ? null : readNumber(rawCard.fair_value_gap_pct);
   const analysisPrice = savedPrice !== null && savedPrice > 0 && quoteCurrency === targetCurrency ? savedPrice : null;
   const analysisPriceLabel = formatNativeCurrency(analysisPrice, quoteCurrency);
@@ -410,10 +475,6 @@ export function AnalysisSummaryView({
     ? null
     : (shownGapPct >= 0 ? "+" : "") + shownGapPct.toFixed(1) + "% vs "
       + (targetUpsidePct !== null ? "analyst target at analysis" : "fair value at analysis");
-
-  const fundamentalInsight = isRecord(rawCard.fundamental_insight) ? rawCard.fundamental_insight : {};
-  const sentimentInsight = isRecord(rawCard.sentiment_insight) ? rawCard.sentiment_insight : {};
-  const valuationInsight = isRecord(rawCard.valuation_insight) ? rawCard.valuation_insight : {};
   const ownedHolding = useMemo(() => resolveOwnedHoldingSnapshot(entry, userId), [entry, userId]);
   const ownsPosition = resolveOwnsPosition(entry, userId);
   const degradedAgents = readStringArray(rawCard.degraded_agents, 8);
@@ -503,13 +564,17 @@ export function AnalysisSummaryView({
 
   const shortRecommendation = decisionPresentation.recommendationUnavailable
     ? ""
-    : String(rawCard.short_recommendation || entry.final_statement || "Recommendation unavailable.");
+    : sanitizeInvestorProse(
+        String(rawCard.short_recommendation || entry.final_statement || "Recommendation unavailable."),
+      );
   const thesisText = decisionPresentation.recommendationUnavailable
     ? ""
     : pickCleanDetail([llmSynthesis.thesis, rawCard.short_recommendation, entry.final_statement], "");
   const synthesisDrivers = readStringArray(llmSynthesis.key_drivers, 4);
   const bullCaseText =
-    typeof fundamentalInsight.bull_case === "string" ? fundamentalInsight.bull_case.trim() : "";
+    typeof fundamentalInsight.bull_case === "string"
+      ? sanitizeInvestorProse(fundamentalInsight.bull_case)
+      : "";
   const keyDrivers =
     synthesisDrivers.length > 0
       ? synthesisDrivers
@@ -519,7 +584,9 @@ export function AnalysisSummaryView({
 
   const synthesisRisks = readStringArray(llmSynthesis.key_risks, 4);
   const bearCaseText =
-    typeof fundamentalInsight.bear_case === "string" ? fundamentalInsight.bear_case.trim() : "";
+    typeof fundamentalInsight.bear_case === "string"
+      ? sanitizeInvestorProse(fundamentalInsight.bear_case)
+      : "";
   const keyRisks =
     synthesisRisks.length > 0
       ? synthesisRisks
@@ -531,7 +598,7 @@ export function AnalysisSummaryView({
   const watchlistTriggers = readStringArray(llmSynthesis.watchlist_triggers, 4);
   const horizonFit =
     typeof llmSynthesis.horizon_fit === "string" && llmSynthesis.horizon_fit.trim()
-      ? llmSynthesis.horizon_fit.trim()
+      ? sanitizeInvestorProse(llmSynthesis.horizon_fit)
       : null;
 
   const keyMetrics = resolveKeyMetrics(rawCard, quoteCurrency);

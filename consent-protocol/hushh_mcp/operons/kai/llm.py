@@ -697,14 +697,19 @@ async def synthesize_debate_recommendation_card(
 
     Returns strict JSON fields for frontend decision-card rendering.
     """
+    sanitized_screening = {
+        k: v
+        for k, v in (renaissance_context or {}).items()
+        if str(k).lower() not in {"tier", "renaissance_tier", "badge", "rank_tier"}
+    }
     synthesis_prompt = f"""
 You are Kai Chief Investment Strategist.
 You are given finalized multi-agent debate artifacts for {ticker}.
 
-Your task: produce a concise, institution-grade synthesis that explicitly fuses:
-1) AlphaAgents debate outputs,
-2) PKM portfolio/user context,
-3) Renaissance screening signals.
+Your task: produce a concise, plain-English synthesis that explicitly fuses:
+1) Specialist debate outputs,
+2) User portfolio context,
+3) Quantitative screening signals.
 
 Return STRICT JSON with keys:
 - thesis: string (2-3 plain-English sentences explaining what the company does well or where it is struggling, what the investor should do, and what to watch, without leading with valuation jargon like P/E or EV/EBITDA)
@@ -716,16 +721,17 @@ Return STRICT JSON with keys:
 
 Constraints:
 - No markdown.
+- NEVER mention internal model/screening names or tier labels such as "Renaissance", "ACE", "KING", "QUEEN", "JACK", "CORE", or "STRONG_BUY" anywhere in your response. Use everyday investor language instead.
 - No generic filler or vague hedging ("after 2 rounds of analysis..."). Give the investor a direct, crystal-clear answer.
 - Use plain everyday investor language first; explain any metric in simple terms.
 - Must include at least one concrete user-context personalization (holdings/risk/horizon/style) and portfolio impact statement when supplied.
-- If a screening signal conflicts with the committee decision, state the risk-control framing clearly.
+- If a screening signal conflicts with the committee decision, state the risk-control framing clearly in plain words.
 - Keep each bullet <= 140 chars.
 
 INPUT:
 risk_profile={risk_profile}
 user_context={json.dumps(user_context, default=str)[:2400]}
-renaissance_context={json.dumps(renaissance_context, default=str)[:1200]}
+screening_signals={json.dumps(sanitized_screening, default=str)[:1200]}
 fundamental={json.dumps(fundamental_payload, default=str)[:2200]}
 sentiment={json.dumps(sentiment_payload, default=str)[:1400]}
 valuation={json.dumps(valuation_payload, default=str)[:1600]}

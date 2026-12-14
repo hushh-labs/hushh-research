@@ -240,12 +240,19 @@ class FundamentalAgent:
         # Step 3: Traditional Analysis (Fallback or baseline metrics)
         from hushh_mcp.operons.kai.analysis import analyze_fundamentals
 
+        is_etf_fund = False
         if sec_filings:
             analysis = analyze_fundamentals(
                 ticker=ticker,
                 user_id=user_id,
                 sec_filings=sec_filings,
                 consent_token=consent_token,
+            )
+        elif self._is_etf_or_fund_security(ticker, market_data):
+            is_etf_fund = True
+            analysis = self._build_etf_fund_analysis(
+                ticker=ticker,
+                market_data=market_data,
             )
         else:
             analysis = self._build_market_only_analysis(
@@ -265,7 +272,7 @@ class FundamentalAgent:
                 self._format_sources(sec_filings),
             )
 
-        # Step 5: Format as FundamentalInsight (Fallback)
+        # Step 5: Format as FundamentalInsight (Fallback or ETF/Index Fund Structure)
         return FundamentalInsight(
             summary=analysis["summary"],
             key_metrics=analysis["key_metrics"],
@@ -278,8 +285,130 @@ class FundamentalAgent:
             confidence=analysis["confidence"],
             recommendation=analysis["recommendation"],
             sources=analysis.get("sources", self._format_sources(sec_filings)),
-            analysis_degraded=True,
+            analysis_degraded=not is_etf_fund,
         )
+
+    _KNOWN_ETF_FUND_SYMBOLS = frozenset(
+        {
+            "SPY",
+            "VOO",
+            "VTI",
+            "IVV",
+            "QQQ",
+            "QQQM",
+            "DIA",
+            "IWM",
+            "SCHD",
+            "VEA",
+            "VWO",
+            "VXUS",
+            "BND",
+            "AGG",
+            "TLT",
+            "GLD",
+            "SLV",
+            "ARKK",
+            "XLF",
+            "XLK",
+            "XLE",
+            "XLV",
+            "XLY",
+            "XLP",
+            "XLI",
+            "XLU",
+            "XLB",
+            "XLRE",
+            "XLC",
+            "SPYD",
+            "SPYG",
+            "SPYV",
+            "VFIAX",
+            "VTSAX",
+            "FXAIX",
+            "SWPPX",
+        }
+    )
+
+    def _is_etf_or_fund_security(self, ticker: str, market_data: Dict[str, Any]) -> bool:
+        """Detect broad ETFs and index/mutual funds that do not file corporate 10-K reports."""
+        sym = str(ticker or "").strip().upper()
+        if sym in self._KNOWN_ETF_FUND_SYMBOLS:
+            return True
+        quote_type = str(
+            market_data.get("quote_type") or market_data.get("asset_type") or ""
+        ).lower()
+        if any(token in quote_type for token in ("etf", "mutual", "index", "fund")):
+            return True
+        descriptor = " ".join(
+            str(market_data.get(field) or "")
+            for field in ("company_name", "name", "sector", "industry")
+        ).lower()
+        return any(
+            token in descriptor
+            for token in (" etf", "etf ", "index fund", "mutual fund", "broad market etf", "spdr ")
+        )
+
+    def _build_etf_fund_analysis(
+        self,
+        ticker: str,
+        market_data: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Structured, plain-English fundamental overview tailored to ETFs and index funds."""
+        price = market_data.get("price")
+        change_percent = market_data.get("change_percent")
+        if change_percent is None:
+            change_percent = market_data.get("change_pct")
+        dividend_yield = market_data.get("dividend_yield")
+        high_52w = market_data.get("52w_high")
+        low_52w = market_data.get("52w_low")
+        display_name = str(
+            market_data.get("company_name") or market_data.get("name") or ticker
+        ).strip()
+        source = market_data.get("source") or market_data.get("provider") or "Live market data"
+
+        range_note = ""
+        if isinstance(price, (int, float)) and isinstance(high_52w, (int, float)) and high_52w > 0:
+            pct_from_high = ((float(price) - float(high_52w)) / float(high_52w)) * 100.0
+            range_note = f" Trading {abs(pct_from_high):.1f}% {'below' if pct_from_high < 0 else 'above'} its 52-week high."
+        div_note = ""
+        if isinstance(dividend_yield, (int, float)) and dividend_yield > 0:
+            yield_pct = (
+                float(dividend_yield) * 100.0 if dividend_yield < 0.25 else float(dividend_yield)
+            )
+            div_note = f" Current dividend yield is around {yield_pct:.2f}%."
+
+        return {
+            "summary": (
+                f"{display_name} ({ticker}) is a pooled fund/ETF evaluated by index diversification, "
+                f"liquidity, and market trend rather than single-company 10-K filings.{range_note}{div_note}"
+            ),
+            "key_metrics": {
+                "price": price,
+                "change_percent": change_percent,
+                "dividend_yield": dividend_yield,
+                "52w_high": high_52w,
+                "52w_low": low_52w,
+                "security_structure": "ETF / Index Fund",
+            },
+            "confidence": 0.68,
+            "recommendation": "hold",
+            "business_moat": (
+                "Broad diversification across constituent securities reduces single-company earnings risk."
+            ),
+            "financial_resilience": (
+                "Fund liquidity and index rebalancing provide steady core portfolio exposure."
+            ),
+            "growth_efficiency": (
+                "Returns track the underlying benchmark minus fund expenses rather than individual corporate margins."
+            ),
+            "bull_case": (
+                f"{ticker} offers diversified market exposure and lower single-stock risk as a core holding."
+            ),
+            "bear_case": (
+                f"{ticker} remains fully exposed to broad market pullbacks and top-index-weight concentration."
+            ),
+            "sources": [source, "ETF / Index Fund structural review"],
+        }
 
     def _build_market_only_analysis(
         self,
