@@ -32,9 +32,26 @@ def _notification_preview_text(raw_content: str) -> str:
     return body[:160]
 
 
+def _push_preview_text(source, is_wallet_request: bool) -> str:
+    if is_wallet_request:
+        return "A connection requested access to a card"
+    return _notification_preview_text(DirectMessageCipher().open(dict(source)))
+
+
 logger = logging.getLogger(__name__)
 _wakeup: asyncio.Event | None = None
 _grace_wakeup: asyncio.TimerHandle | None = None
+
+
+def _wallet_request_status(conn, message: str, sender: str, recipient: str):
+    """Classify by the authoritative request row, never by message text."""
+    return conn.execute(
+        text("""SELECT CASE WHEN status='pending' AND expires_at<=now() THEN 'expired'
+                            ELSE status END FROM wallet_card_requests
+                WHERE message_id=CAST(:message AS uuid) AND requester_user_id=:sender
+                  AND target_user_id=:recipient"""),
+        {"message": message, "sender": sender, "recipient": recipient},
+    ).scalar()
 
 
 def wake_direct_message_push_worker() -> None:
@@ -60,6 +77,7 @@ def wake_direct_message_push_worker() -> None:
 def dispatch_direct_message_pushes() -> int:
     db = get_db()
     processed = 0
+    wallet_requests_installed = None
     for _ in range(20):
         with db.engine.begin() as conn:
             conn.execute(
@@ -85,9 +103,14 @@ def dispatch_direct_message_pushes() -> int:
             break
         processed += 1
         with db.engine.begin() as conn:
+            if wallet_requests_installed is None:
+                wallet_requests_installed = bool(
+                    conn.execute(text("SELECT to_regclass('public.wallet_card_requests')")).scalar()
+                )
             source = (
                 conn.execute(
-                    text("""
+                    text(
+                        """
               SELECT m.*, NULLIF(i.display_name, m.sender_user_id) AS sender_name,
                 COALESCE(i.custom_photo_url, i.photo_url) AS sender_photo
               FROM messages m JOIN conversations c ON c.id=m.conversation_id
@@ -105,11 +128,19 @@ def dispatch_direct_message_pushes() -> int:
                 AND NOT EXISTS (SELECT 1 FROM account_deletion_tombstones t
                   WHERE t.user_id_hash IN ('sha256:' || encode(digest(:user,'sha256'),'hex'),
                     'sha256:' || encode(digest(m.sender_user_id,'sha256'),'hex')))
-            """),
+            """
+                    ),
                     {"message": row["message_id"], "user": row["recipient_user_id"]},
                 )
                 .mappings()
                 .first()
+            )
+            wallet_status = (
+                _wallet_request_status(
+                    conn, str(row["message_id"]), source["sender_user_id"], row["recipient_user_id"]
+                )
+                if source and wallet_requests_installed
+                else None
             )
         status = "suppressed"
         if source:
@@ -117,8 +148,18 @@ def dispatch_direct_message_pushes() -> int:
             conversation = str(source["conversation_id"])
             context = f"direct:{conversation}:{message}"
             preview = None
+            is_wallet_request = wallet_status is not None
+            wallet_ineligible = is_wallet_request and wallet_status != "pending"
 
-            def eligible(renew, connection=None, row=row):
+            def eligible(
+                renew,
+                connection=None,
+                row=row,
+                is_wallet_request=is_wallet_request,
+                message=message,
+                sender=source["sender_user_id"],
+            ):
+                nonlocal wallet_ineligible
                 with (
                     nullcontext(connection) if connection is not None else db.engine.begin()
                 ) as conn:
@@ -128,6 +169,13 @@ def dispatch_direct_message_pushes() -> int:
                         else "SELECT o.message_id FROM direct_message_push_outbox o,"
                     )
                     tail = " RETURNING o.message_id" if renew else ""
+                    if (
+                        is_wallet_request
+                        and _wallet_request_status(conn, message, sender, row["recipient_user_id"])
+                        != "pending"
+                    ):
+                        wallet_ineligible = True
+                        return False
                     return bool(
                         conn.execute(
                             text(
@@ -147,16 +195,16 @@ def dispatch_direct_message_pushes() -> int:
                         ).scalar()
                     )
 
-            def for_device(device, source=source, context=context):
+            def for_device(
+                device, source=source, context=context, is_wallet_request=is_wallet_request
+            ):
                 nonlocal preview
                 if not device.get("preview_public_key"):
                     return None
                 if preview is None:
                     preview = {
                         "sender": str(source["sender_name"] or "Your connection")[:80],
-                        "text": _notification_preview_text(
-                            DirectMessageCipher().open(dict(source))
-                        ),
+                        "text": _push_preview_text(source, is_wallet_request),
                         "senderRef": hashlib.sha256(source["sender_user_id"].encode()).hexdigest(),
                         "avatar": thumbnail(source["sender_photo"]),
                     }
@@ -166,19 +214,23 @@ def dispatch_direct_message_pushes() -> int:
                     device["preview_public_key"], str(device["preview_key_id"]), context, preview
                 )
 
-            route_token = DirectMessageRouteCipher().seal(
-                row["recipient_user_id"], "conversation", conversation
+            route_token = (
+                None
+                if is_wallet_request
+                else DirectMessageRouteCipher().seal(
+                    row["recipient_user_id"], "conversation", conversation
+                )
             )
-            ok = deliver_chat_push(
+            ok = not wallet_ineligible and deliver_chat_push(
                 db,
                 row["recipient_user_id"],
                 event_id=f"direct-message:{message}",
-                kind="direct_message",
-                link=f"/one/messages?token={route_token}",
+                kind="wallet_card_request" if is_wallet_request else "direct_message",
+                link="/" if is_wallet_request else f"/one/messages?token={route_token}",
                 tag=f"direct-chat:{conversation}",
                 context=context,
                 data={
-                    "route_token": route_token,
+                    **({"route_token": route_token} if route_token else {}),
                     "conversation_id": conversation,
                     "direct_message_id": message,
                     "chat_sent_at": str(int(source["created_at"].timestamp() * 1000)),
@@ -187,7 +239,13 @@ def dispatch_direct_message_pushes() -> int:
                 preview_for=for_device,
                 eligible=eligible,
             )
-            status = "sent" if ok else ("failed" if row["attempts"] >= 5 else "pending")
+            status = (
+                "suppressed"
+                if wallet_ineligible
+                else "sent"
+                if ok
+                else ("failed" if row["attempts"] >= 5 else "pending")
+            )
         with db.engine.begin() as conn:
             conn.execute(
                 text(

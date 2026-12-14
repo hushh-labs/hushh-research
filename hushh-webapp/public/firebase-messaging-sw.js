@@ -264,7 +264,7 @@ function notificationTapTarget(data) {
       ? `/?informationRequest=${encodeURIComponent(bundleId)}`
       : "/";
   }
-  if (type === "answer_request_received" || type === "location_access_request") return "/";
+  if (["answer_request_received", "location_access_request", "wallet_card_request"].includes(type)) return "/";
   if (type !== "consent_request") {
     return self.__HUSHH_FCM_DEFAULT_TARGET__;
   }

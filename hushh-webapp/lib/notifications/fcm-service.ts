@@ -246,7 +246,7 @@ function consentRequestNotificationTapTarget(
   data: Record<string, unknown> | undefined,
 ): string | null {
   const type = String(data?.type || "").trim().toLowerCase();
-  if (type === "answer_request_received" || type === "location_access_request") return ROUTES.HOME;
+  if (["answer_request_received", "location_access_request", "wallet_card_request"].includes(type)) return ROUTES.HOME;
   if (type !== "consent_request") return null;
   const params = new URLSearchParams();
   const requestId = String(data?.request_id || "").trim();

@@ -238,7 +238,7 @@ describe("web system-notification click bridge", () => {
     ).toBe("/one/feed");
   });
 
-  it.each(["answer_request_received", "location_access_request"])("routes an incoming %s to Main", (type) => {
+  it.each(["answer_request_received", "location_access_request", "wallet_card_request"])("routes an incoming %s to Main", (type) => {
     expect(buildNotificationTapTarget({ type, request_url: "https://example.com/ignored" })).toBe("/");
   });
 

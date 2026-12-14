@@ -219,3 +219,14 @@ def test_direct_push_preview_decodes_envelopes():
     assert direct._notification_preview_text("Plain text " + "y" * 200) == (
         "Plain text " + "y" * 149
     )
+
+
+def test_wallet_request_preview_is_safe_and_ordinary_message_preview_is_unchanged(monkeypatch):
+    class Cipher:
+        def open(self, source):
+            return source["content"]
+
+    monkeypatch.setattr(direct, "DirectMessageCipher", Cipher)
+    source = {"content": "[wallet-request:secret-id]"}
+    assert direct._push_preview_text(source, True) == "A connection requested access to a card"
+    assert direct._push_preview_text({"content": "Hello"}, False) == "Hello"

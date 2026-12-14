@@ -625,7 +625,7 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
     );
   });
 
-  it.each(["answer_request_received", "location_access_request"])("opens Main for an incoming %s", async (type) => {
+  it.each(["answer_request_received", "location_access_request", "wallet_card_request"])("opens Main for an incoming %s", async (type) => {
     const harness = createHarness({ clientState: "none" });
     await harness.click({ type, request_url: "https://example.com/ignored" });
     expect(harness.openedUrls).toEqual(["/"]);
