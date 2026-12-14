@@ -1,5 +1,6 @@
 {
   "events": {
+    "agent_pkm_save_confirmation_completed": [],
     "analysis_stream_aborted": [],
     "analysis_stream_error": [],
     "analysis_stream_started": [],

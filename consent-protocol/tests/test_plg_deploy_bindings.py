@@ -217,6 +217,7 @@ def test_observation_projection_follows_split_literals_and_rejects_expressions()
         "import_save_completed",
         "consent_action_submitted",
         "consent_action_result",
+        "agent_pkm_save_confirmation_completed",
     }
     assert generator["REVIEWED_SYSTEM_FEATURE_EVENTS"] == reviewed
     assert reviewed <= contract["events"].keys()

@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ reset: null as null | ((owner: string) => void), token: vi.fn(), fetch: vi.fn() }));
+vi.mock("@capacitor/core", () => ({
+  Capacitor: { isNativePlatform: () => false, getPlatform: () => "web" },
+  registerPlugin: () => ({}),
+}));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { getFirebaseIdTokenForOwner: mocks.token, apiFetch: mocks.fetch } }));
 vi.mock("@/lib/services/secure-durable-resource-service", () => ({ subscribeDurableOwnerReset: (fn: (owner: string) => void) => { mocks.reset = fn; return () => {}; } }));
 
@@ -461,5 +465,339 @@ describe("private product observation lifecycle", () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(posts().map(call => JSON.parse(call[1].body).phase)).toEqual(["started"]);
     expect(JSON.stringify(posts())).not.toMatch(/PRIVATE_ABORT|PRIVATE_TIMEOUT/);
+  });
+
+  it("records agent_pkm_save_confirmation_completed through the governed observation contract", async () => {
+    const f = await fixture();
+    f.observeProductEvent("agent_pkm_save_confirmation_completed", undefined, "success");
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(posts()[0][1].body)).toMatchObject({
+      actionId: "observation:agent_pkm_save_confirmation_completed",
+      phase: "returned",
+    });
+  });
+
+  it("pairs started and terminal observations for shared-custody specialist chat turns without leaking payloads", async () => {
+    const f = await fixture();
+    const reply = await f.observeSpecialistChatTurn("chat:agent_email", async () => ({
+      conversationId: "PRIVATE_CONVERSATION_ID",
+      response: "PRIVATE_EMAIL_ANSWER",
+      isComplete: true,
+      stateChanged: false,
+    }));
+    expect(reply.response).toBe("PRIVATE_EMAIL_ANSWER");
+    await vi.waitFor(() => expect(posts()).toHaveLength(2));
+    const bodies = posts().map(call => JSON.parse(call[1].body));
+    expect(bodies.map(b => [b.actionId, b.phase])).toEqual([
+      ["chat:agent_email", "started"],
+      ["chat:agent_email", "returned"],
+    ]);
+    expect(bodies[0].operationId).toBe(bodies[1].operationId);
+    expect(JSON.stringify(posts())).not.toMatch(/PRIVATE_CONVERSATION_ID|PRIVATE_EMAIL_ANSWER/);
+
+    // 500 server error -> failed
+    const { ApiError } = await import("@/lib/services/api-client");
+    const err = new ApiError("PRIVATE_SERVER_ERROR", 500);
+    await expect(f.observeSpecialistChatTurn("chat:agent_location", async () => { throw err; })).rejects.toBe(err);
+    await vi.waitFor(() => expect(posts()).toHaveLength(4));
+    expect(posts().slice(2).map(call => JSON.parse(call[1].body).phase)).toEqual(["started", "failed"]);
+    expect(JSON.stringify(posts())).not.toContain("PRIVATE_SERVER_ERROR");
+
+    // Transport loss (AbortError, TimeoutError, TypeError network drop) -> uncertain (only started)
+    const abortErr = new DOMException("PRIVATE_ABORT", "AbortError");
+    await expect(f.observeSpecialistChatTurn("chat:agent_personal_information", async () => { throw abortErr; })).rejects.toBe(abortErr);
+    await vi.waitFor(() => expect(posts()).toHaveLength(5));
+    const netErr = new TypeError("Failed to fetch");
+    await expect(f.observeSpecialistChatTurn("chat:agent_email", async () => { throw netErr; })).rejects.toBe(netErr);
+    await vi.waitFor(() => expect(posts()).toHaveLength(6));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(posts().slice(4).map(call => JSON.parse(call[1].body).phase)).toEqual(["started", "started"]);
+  });
+
+  it("classifies chat-key and auth/lock refusals as blocked instead of failed", async () => {
+    const f = await fixture();
+    const { ApiError } = await import("@/lib/services/api-client");
+    const { ChatKeyUnavailableError, ChatKeyRefusalError } = await import("@/lib/vault/one-chat-key");
+
+    const cases: Error[] = [
+      new ChatKeyUnavailableError(),
+      new ChatKeyRefusalError("CHAT_KEY_REQUIRED", "unlock"),
+      new ApiError("Unauthorized", 401),
+      new ApiError("Forbidden", 403),
+      new ApiError("Locked", 423),
+      new ApiError("Refused", 400, { detail: { code: "CHAT_KEY_MISMATCH" } }),
+    ];
+
+    for (const err of cases) {
+      const before = posts().length;
+      await expect(f.observeSpecialistChatTurn("chat:agent_email", async () => { throw err; })).rejects.toBe(err);
+      await vi.waitFor(() => expect(posts()).toHaveLength(before + 2));
+      expect(posts().slice(before).map(call => JSON.parse(call[1].body).phase)).toEqual(["started", "blocked"]);
+    }
+  });
+
+  it("is a pure no-op when unauthenticated (null scope) or during SSR (window undefined)", async () => {
+    const identity = await import("@/lib/auth/session-owner");
+    identity.publishValidatedAuthSessionOwner(null);
+    const client = await import("@/lib/observability/product-activity-client");
+    const res = await client.observeSpecialistChatTurn("chat:agent_email", async () => "ok");
+    expect(res).toBe("ok");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mocks.token).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+
+    identity.publishValidatedAuthSessionOwner("owner-a");
+    vi.stubGlobal("window", undefined);
+    const attempt = client.captureScopedProductAttempt("chat:agent_location");
+    attempt.started();
+    attempt.settled("returned");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(mocks.token).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  it("drops terminal settlement when the authenticated owner switches mid-turn", async () => {
+    const f = await fixture();
+    let resolveTurn!: (value: string) => void;
+    const pendingTurn = f.observeSpecialistChatTurn(
+      "chat:agent_email",
+      () => new Promise<string>((resolve) => { resolveTurn = resolve; }),
+    );
+    await vi.waitFor(() => expect(posts()).toHaveLength(1));
+    expect(JSON.parse(posts()[0][1].body).phase).toBe("started");
+
+    f.publishValidatedAuthSessionOwner("owner-b");
+    resolveTurn("done");
+    expect(await pendingTurn).toBe("done");
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(posts()).toHaveLength(1);
+  });
+
+  it("derives chat-key headers before starting shared-custody observation and skips wrapper on private custody", async () => {
+    await fixture();
+    const privateState = { isPrivate: false };
+    const privSpy = vi.fn().mockResolvedValue({
+      conversationId: "c-priv",
+      response: "private answer",
+      isComplete: true,
+      stateChanged: false,
+    });
+    vi.doMock("@/lib/observability/location-events", () => ({
+      trackNearbyCheckOutCompleted: vi.fn(),
+    }));
+    vi.doMock("@/lib/one/connector-custody", () => ({
+      ownerUsesPrivateConnectorCustody: async () => privateState.isPrivate,
+    }));
+    vi.doMock("@/lib/services/private-agent-specialist-chat", () => ({
+      ownerContentIsPrivate: async () => privateState.isPrivate,
+      privateAgentSpecialistTurn: privSpy,
+    }));
+    const { EmailChatService } = await import("@/lib/services/email-chat-service");
+    const { OneLocationService } = await import("@/lib/one-location/service");
+    const { OneMarketplaceService } = await import("@/lib/one-marketplace/service");
+    const { ChatKeyUnavailableError } = await import("@/lib/vault/one-chat-key");
+
+    // Missing vaultKey on shared custody must reject before emitting started/failed.
+    await expect(
+      EmailChatService.chat({ vaultOwnerToken: "tok", vaultKey: null, message: "hi" }),
+    ).rejects.toBeInstanceOf(ChatKeyUnavailableError);
+    await expect(
+      OneLocationService.chat({ vaultOwnerToken: "tok", vaultKey: "", message: "hi" }),
+    ).rejects.toBeInstanceOf(ChatKeyUnavailableError);
+    await expect(
+      OneMarketplaceService.chat({ vaultOwnerToken: "tok", vaultKey: undefined, message: "hi" }),
+    ).rejects.toBeInstanceOf(ChatKeyUnavailableError);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(posts()).toHaveLength(0);
+
+    // Valid vaultKey on shared custody emits paired started/returned around the HTTP call.
+    mocks.fetch.mockImplementation(async (url, options) => {
+      if (url === "/api/one/email/chat") {
+        return new Response(
+          JSON.stringify({ conversationId: "c-shared", response: "shared answer", isComplete: true, stateChanged: false }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify(
+          options?.method === "POST"
+            ? { recorded: true }
+            : { enabled: true, generation: "12345678-1234-1234-1234-123456789012" },
+        ),
+      );
+    });
+    const sharedRes = await EmailChatService.chat({
+      vaultOwnerToken: "tok",
+      vaultKey: "a".repeat(64),
+      message: "hi",
+    });
+    expect(sharedRes.response).toBe("shared answer");
+    await vi.waitFor(() =>
+      expect(
+        mocks.fetch.mock.calls.filter(
+          (call) => call[0] === "/api/one/plg/activity" && call[1]?.method === "POST",
+        ),
+      ).toHaveLength(2),
+    );
+    const sharedPosts = mocks.fetch.mock.calls
+      .filter((call) => call[0] === "/api/one/plg/activity" && call[1]?.method === "POST")
+      .map((call) => JSON.parse(call[1].body));
+    expect(sharedPosts.map((b) => [b.actionId, b.phase])).toEqual([
+      ["chat:agent_email", "started"],
+      ["chat:agent_email", "returned"],
+    ]);
+
+    // Private custody routes directly to privateAgentSpecialistTurn without double-wrapping.
+    privateState.isPrivate = true;
+    const beforePrivate = mocks.fetch.mock.calls.filter(
+      (call) => call[0] === "/api/one/plg/activity" && call[1]?.method === "POST",
+    ).length;
+    const privRes = await EmailChatService.chat({
+      vaultOwnerToken: "tok",
+      vaultKey: "a".repeat(64),
+      message: "hi",
+    });
+    expect(privRes.response).toBe("private answer");
+    expect(privSpy).toHaveBeenCalledWith(expect.objectContaining({ focus: "email" }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(
+      mocks.fetch.mock.calls.filter(
+        (call) => call[0] === "/api/one/plg/activity" && call[1]?.method === "POST",
+      ),
+    ).toHaveLength(beforePrivate);
+  });
+
+  it("omits surface when server does not advertise surfaceVersion 1", async () => {
+    const f = await fixture();
+    const originalUrl = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/");
+      f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      await f.observeSpecialistChatTurn("chat:agent_email", async () => ({ ok: true }));
+      await vi.waitFor(() => expect(posts()).toHaveLength(3));
+      for (const call of posts()) {
+        expect(JSON.parse(call[1].body)).not.toHaveProperty("surface");
+      }
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
+  it("attributes canonical '/', Capacitor '/index.html', '/agent', explicit 'voice', and direct_ui with runtime allowlist", async () => {
+    mocks.fetch.mockImplementation(async (_url, options) => new Response(JSON.stringify(
+      options.method === "POST"
+        ? { recorded: true }
+        : { enabled: true, generation: "12345678-1234-1234-1234-123456789012", resultVersion: 1, surfaceVersion: 1 },
+    )));
+    const f = await fixture();
+    const originalUrl = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/one/calendar");
+      f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      window.history.replaceState(null, "", "/");
+      f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      window.history.replaceState(null, "", "/index.html");
+      f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      window.history.replaceState(null, "", "/agent/private-conversation-id");
+      f.observeProductEvent("one_calendar_action", "booking_create", "success");
+      // Explicit "voice" overrides route pathname; invalid explicit surface falls back safely.
+      window.history.replaceState(null, "", "/one/location");
+      f.observeProductAction("calendar.event.create", "started", undefined, "voice");
+      f.observeProductAction(
+        "calendar.event.create",
+        "started",
+        undefined,
+        "PRIVATE_SURFACE" as unknown as "chat",
+      );
+      await f.observeSpecialistChatTurn("chat:agent_email", async () => ({ ok: true }));
+      await vi.waitFor(() => expect(posts()).toHaveLength(8));
+      const bodies = posts().map(call => JSON.parse(call[1].body));
+      expect(bodies.map(b => b.surface)).toEqual([
+        "direct_ui",
+        "chat",
+        "chat",
+        "chat",
+        "voice",
+        "direct_ui",
+        "chat",
+        "chat",
+      ]);
+      expect(JSON.stringify(posts())).not.toMatch(/private-conversation-id|PRIVATE_SURFACE/);
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
+  it("pins original surface across mid-flight route transitions for observeDispatch and captureProductAttempt", async () => {
+    mocks.fetch.mockImplementation(async (_url, options) => new Response(JSON.stringify(
+      options.method === "POST"
+        ? { recorded: true }
+        : { enabled: true, generation: "12345678-1234-1234-1234-123456789012", resultVersion: 1, surfaceVersion: 1 },
+    )));
+    const f = await fixture();
+    const originalUrl = window.location.href;
+    try {
+      // 1. observeDispatch + settleProductDispatch started on '/' (chat), settled on '/one/location'
+      window.history.replaceState(null, "", "/");
+      const startedResult = { status: "started" as const };
+      await f.observeDispatch("route.one_location", Promise.resolve(startedResult));
+      await vi.waitFor(() => expect(posts()).toHaveLength(1));
+      window.history.replaceState(null, "", "/one/location");
+      f.settleProductDispatch(startedResult, { status: "succeeded" as const });
+      await vi.waitFor(() => expect(posts()).toHaveLength(2));
+      expect(posts().map(c => [JSON.parse(c[1].body).phase, JSON.parse(c[1].body).surface])).toEqual([
+        ["started", "chat"],
+        ["returned", "chat"],
+      ]);
+
+      // 2. captureProductAttempt started with explicit 'voice', settled after route change
+      const attempt = f.captureProductAttempt("calendar.event.create", "owner-a", undefined, "voice");
+      attempt.started();
+      window.history.replaceState(null, "", "/one/calendar");
+      attempt.settled("returned");
+      await vi.waitFor(() => expect(posts()).toHaveLength(4));
+      expect(posts().slice(2).map(c => [JSON.parse(c[1].body).phase, JSON.parse(c[1].body).surface])).toEqual([
+        ["started", "voice"],
+        ["returned", "voice"],
+      ]);
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
+  });
+
+  it("snapshots surface synchronously in trackEvent before dynamic import and route transition", async () => {
+    mocks.fetch.mockImplementation(async (_url, options) => new Response(JSON.stringify(
+      options.method === "POST"
+        ? { recorded: true }
+        : { enabled: true, generation: "12345678-1234-1234-1234-123456789012", resultVersion: 1, surfaceVersion: 1 },
+    )));
+    vi.doMock("@/lib/observability/adapters/native-firebase", () => ({
+      nativeFirebaseAdapter: { name: "native", isAvailable: () => false, track: vi.fn() },
+    }));
+    vi.doMock("@/lib/observability/adapters/web-gtm", () => ({
+      webGtmAdapter: { name: "gtm", isAvailable: () => false, track: vi.fn() },
+    }));
+    vi.doMock("@/lib/observability/env", () => ({
+      isObservabilityDebugEnabled: () => false,
+      isObservabilityEnabled: () => true,
+      resolveObservabilityEnvironment: () => "development",
+      resolveObservabilitySampleRate: () => 0,
+    }));
+    await fixture();
+    const { trackEvent } = await import("@/lib/observability/client");
+    const originalUrl = window.location.href;
+    try {
+      window.history.replaceState(null, "", "/");
+      trackEvent("one_memory_action", { action: "detail_edited", result: "success" });
+      // Immediate navigation before the dynamic import in trackEvent resolves:
+      window.history.replaceState(null, "", "/one/location");
+      await vi.waitFor(() => expect(posts()).toHaveLength(1));
+      expect(JSON.parse(posts()[0][1].body)).toMatchObject({
+        actionId: "observation:one_memory_action:detail_edited",
+        surface: "chat",
+      });
+    } finally {
+      window.history.replaceState(null, "", originalUrl);
+    }
   });
 });
