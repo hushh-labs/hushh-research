@@ -20,6 +20,7 @@ from hushh_mcp.services.pod_upgrade_admission import (
     PodUpgradeInProgress,
     pod_incarnation,
 )
+from hushh_mcp.services.sandbox_timing import pod_phase
 
 _FINISHED = b"event: done\ndata: {}\n\n"
 _BUSY = b'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n'
@@ -47,6 +48,7 @@ async def native_chat_frames(
     async def projected() -> AsyncGenerator[bytes, None]:
         await require_access()
         checked_at = time.monotonic()
+        opened = checked_at
         visible = False
         awaiting_review = False
         unfinished_work = False
@@ -86,6 +88,8 @@ async def native_chat_frames(
                 if frame := encode_native_chat_output(
                     event, location_chat_review=location_chat_review
                 ):
+                    if not visible:
+                        pod_phase("native_first_output", opened)
                     visible = True
                     yield frame
         if not awaiting_review and (not visible or unfinished_work):
@@ -94,6 +98,7 @@ async def native_chat_frames(
         await require_access()
         await settle()
         await require_access()
+        pod_phase("native_session_settled", opened)
         yield _REVIEW_REQUIRED if awaiting_review else _FINISHED
 
     async def admitted() -> AsyncGenerator[bytes, None]:

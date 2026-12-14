@@ -72,6 +72,7 @@ from hushh_mcp.services.pod_object_version import (
 )
 from hushh_mcp.services.pod_storage_transport import run_pod_storage_io
 from hushh_mcp.services.pod_workload_identity import google_metadata_access_endpoint
+from hushh_mcp.services.sandbox_timing import pod_phase
 
 try:
     import fcntl
@@ -1155,6 +1156,7 @@ class PodCommitLog:
         supply its observed sequence; a competing commit then requires the caller
         to reread and recompute rather than silently append stale state.
         """
+        started = time.monotonic()
         if expected_seq is not None and (type(expected_seq) is not int or expected_seq < 0):
             raise ValueError("expected sequence must be a nonnegative integer")
         for _ in range(self._max_retries):
@@ -1202,6 +1204,7 @@ class PodCommitLog:
             if await self._store.put_if_generation(self.HEAD, new_head, generation) is not None:
                 self._cache_sealed_blob(key, sealed)
                 self._record_open_verified()
+                pod_phase("append_committed", started)
                 return record
             # Lost the race: our record object is an orphan the chain never
             # references. Re-read the pointer and try again.
@@ -1209,6 +1212,7 @@ class PodCommitLog:
 
     async def replay(self) -> list[dict[str, Any]]:
         """Every record, oldest first, chain-verified. Raises on tampering."""
+        started = time.monotonic()
         head_bytes, _ = await self._store.get_with_generation(self.HEAD)
         head = self._read_head(head_bytes)
         self._record_open_verified()
@@ -1219,6 +1223,7 @@ class PodCommitLog:
             await self.require_open(force=True)
         for key, blob in reversed(newly_fetched):
             self._cache_sealed_blob(key, blob)
+        pod_phase("replay_verified", started, records=len(records))
         return records
 
     async def replay_since(
@@ -1234,6 +1239,7 @@ class PodCommitLog:
         applying the complete batch. A rolled-back or divergent head is refused.
         An unchanged head reads no record objects, but still checks erasure.
         """
+        started = time.monotonic()
         if type(max_records) is not int or max_records < 1:
             raise ValueError("max_records must be a positive integer")
         if type(max_bytes) is not int or max_bytes < 1:
@@ -1252,6 +1258,7 @@ class PodCommitLog:
         for key, blob in reversed(newly_fetched):
             self._cache_sealed_blob(key, blob)
         next_cursor = PodLogCursor(head["seq"], head["key"], head["sha"]) if head else None
+        pod_phase("replay_since_verified", started, records=len(records))
         return records, next_cursor
 
     async def fold_since(self, cursor, visit_reverse) -> PodLogCursor | None:
