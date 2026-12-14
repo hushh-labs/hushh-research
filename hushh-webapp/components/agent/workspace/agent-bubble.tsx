@@ -923,7 +923,9 @@ export const AgentBubble = memo(function AgentBubble({
       data-message-sent-at={safeIsoTimestamp(message.sentAtMs)}
       className={cn(
         "flex w-full items-start gap-2",
-        animateEntrance && !message.restoredFromHistory && "motion-step-enter",
+        // The status dots and streamed text animate inside one stable row.
+        // Translating their parent moves the first line during a fast reply.
+        isUser && animateEntrance && !message.restoredFromHistory && "motion-step-enter",
         isUser ? "justify-end" : "justify-start",
       )}
     >

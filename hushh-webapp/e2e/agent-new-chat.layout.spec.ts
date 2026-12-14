@@ -219,6 +219,7 @@ for (const width of [375, 1440]) {
         ? " A comet is a small body of ice and dust that travels around the Sun.".repeat(70)
         : " This is the complete fixture answer.";
       const pendingRow = transcript.locator('[data-message-role="assistant"]').last();
+      await expect(pendingRow).toHaveCSS("transform", "none");
       const pendingY = (await pendingRow.boundingBox())!.y;
       await emit(
         { type: "TEXT_MESSAGE_START", messageId: answerId, role: "assistant" },
