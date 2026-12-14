@@ -1,7 +1,7 @@
 "use client";
 
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
-import { CHAT_USER_BUBBLE_CLASSNAME, OneChatBubble } from "@/components/agent/chat-message-styles";
+import { chatMessageWidth, OneChatBubble } from "@/components/agent/chat-message-styles";
 import { PuppyThinkingTrail } from "@/components/agent/puppy-thinking-trail";
 import {
   puppyStageLabel,
@@ -9,7 +9,7 @@ import {
   type PuppyTurnStage,
 } from "@/lib/agent/puppy-turn-copy";
 import type { PuppyChatTurn } from "@/lib/agent/use-puppy-turn";
-import { cn } from "@/lib/utils";
+import { ChatCopyButton } from "@/components/agent/chat-copy-button";
 
 /** Three soft dots, the same "working" mark One's chat uses. */
 function WorkingDots() {
@@ -39,7 +39,7 @@ export function PuppyTurnStatus({ stage, elapsedSeconds, machine }: {
   );
 }
 
-/** One Puppy turn in One's chat grammar: accent bubble for you, soft bubble for Puppy. */
+/** One Puppy turn in One's chat grammar: local activity, copy and provenance only. */
 export function PuppyChatMessage({ turn, live, stage, elapsedSeconds, machine, onRetry }: {
   turn: PuppyChatTurn;
   /** This is the assistant turn currently streaming. */
@@ -49,40 +49,46 @@ export function PuppyChatMessage({ turn, live, stage, elapsedSeconds, machine, o
   machine: string;
   onRetry?: () => void;
 }) {
-  if (turn.role === "user") {
-    return (
-      <div className="flex w-full flex-col items-end gap-1">
-        <div className={cn(CHAT_USER_BUBBLE_CLASSNAME, "max-w-[90%] whitespace-pre-wrap break-words text-sm leading-6 sm:max-w-[min(76%,42rem)]")}>
-          {turn.text}
-        </div>
-        {turn.failure ? (
-          <p className="flex max-w-[90%] flex-wrap items-center justify-end gap-x-2 text-right text-xs leading-5 text-muted-foreground sm:max-w-[min(76%,42rem)]" role="alert">
-            <span>{turn.failure.message}</span>
-            {turn.failure.retryable && onRetry ? (
-              <button type="button" onClick={onRetry} className="min-h-8 font-medium text-[color:var(--app-accent)]">Try again</button>
-            ) : null}
-          </p>
-        ) : null}
-      </div>
-    );
-  }
+  const isUser = turn.role === "user";
   const waiting = live && !turn.text;
   return (
-    <div className="flex w-full flex-col items-start gap-1" data-agent-streaming={live ? "true" : undefined}>
-      <div className="min-w-0 max-w-[90%] sm:max-w-[min(82%,48rem)]">
-        {turn.thinking ? <PuppyThinkingTrail text={turn.thinking} thoughtMs={turn.thoughtMs} /> : null}
-        {waiting && stage !== "thinking" ? (
-          <OneChatBubble tone="assistant"><PuppyTurnStatus stage={stage} elapsedSeconds={elapsedSeconds} machine={machine} /></OneChatBubble>
-        ) : null}
-        {turn.text ? (
-          <OneChatBubble tone="assistant" aria-live={live ? "polite" : undefined}>
-            <AgentMarkdown text={turn.text} />
-          </OneChatBubble>
-        ) : null}
+    <div data-message-id={turn.id} data-message-role={turn.role}
+      data-message-status={live ? "streaming" : "done"} data-agent-settled-row={live ? undefined : "true"}
+      className={isUser ? "flex w-full justify-end" : "flex w-full justify-start"}>
+      <div className={chatMessageWidth(isUser)}>
+        {isUser ? (
+          <>
+            <OneChatBubble tone="user" className="whitespace-pre-wrap break-words">{turn.text}</OneChatBubble>
+            {turn.failure ? (
+              <p className="mt-1 flex flex-wrap items-center justify-end gap-x-2 text-right text-xs leading-5 text-muted-foreground" role="alert">
+                <span>{turn.failure.message}</span>
+                {turn.failure.retryable && onRetry ? (
+                  <button type="button" onClick={onRetry} className="min-h-8 font-medium text-[color:var(--app-accent)]">Try again</button>
+                ) : null}
+              </p>
+            ) : null}
+          </>
+        ) : (
+          <>
+            <OneChatBubble tone="assistant" aria-live={live ? "polite" : undefined} data-agent-streaming={live ? "true" : undefined}>
+              {turn.thinking ? <PuppyThinkingTrail text={turn.thinking} thoughtMs={turn.thoughtMs} /> : null}
+              {waiting && (stage !== "thinking" || !turn.thinking) ? (
+                <PuppyTurnStatus stage={stage} elapsedSeconds={elapsedSeconds} machine={machine} />
+              ) : null}
+              {turn.text ? <div data-agent-streaming-cursor={live ? "true" : undefined}><AgentMarkdown text={turn.text} /></div> : null}
+            </OneChatBubble>
+            {!live && turn.text ? (
+              <div data-agent-response-actions="inline" className="mt-1 flex min-w-0 items-center gap-2">
+                <ChatCopyButton text={turn.text} />
+                {turn.model ? (
+                  <span className="min-w-0 truncate text-[11px] text-[color:var(--one-chat-meta)]" data-testid="puppy-target"
+                    title={`${turn.model} on ${machine}`}>{turn.model} on {machine}</span>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
-      {turn.model && !live ? (
-        <p className="px-4 text-[11px] text-muted-foreground" data-testid="puppy-target">{turn.model} on {machine}</p>
-      ) : null}
     </div>
   );
 }

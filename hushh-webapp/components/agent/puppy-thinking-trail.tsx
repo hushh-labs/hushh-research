@@ -33,7 +33,7 @@ export function PuppyThinkingTrail({ text, thoughtMs }: { text: string; thoughtM
         aria-expanded={open}
         aria-controls={open ? regionId : undefined}
         onClick={() => setUserChoice(!open)}
-        className="inline-flex min-h-8 items-center gap-1.5 rounded-full px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
+        className="-ml-2 inline-flex min-h-8 items-center gap-1.5 rounded-full px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-foreground/[0.05] hover:text-foreground"
       >
         <Brain className={cn("size-4", live && "motion-safe:animate-pulse")} aria-hidden />
         {puppyThoughtLabel(live ? null : thoughtMs ?? 0)}
