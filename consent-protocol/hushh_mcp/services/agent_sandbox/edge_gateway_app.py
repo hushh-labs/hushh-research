@@ -16,7 +16,7 @@ import re
 import secrets
 import time
 import urllib.parse
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -33,6 +33,7 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
     ClaimedSandboxEndpoint,
     LiveK8sSandboxClaimClient,
+    SandboxClaimCleanupPending,
     SandboxClaimPort,
     SentinelControlClient,
 )
@@ -205,6 +206,31 @@ def _parse_allowed_origins(raw: Sequence[str] | str | None) -> tuple[str, ...]:
     return tuple(cleaned)
 
 
+async def _settle_operations(*operations: Awaitable[Any]) -> list[Any]:
+    """Cancellation cannot stop a worker thread. Join all writers before retiring its lease."""
+    pending = asyncio.gather(*operations, return_exceptions=True)
+    cancelled = False
+    while not pending.done():
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            cancelled = True
+    results = pending.result()
+    if cancelled:
+        raise asyncio.CancelledError
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    return results
+
+
+@dataclass
+class _Retirement:
+    # Cleared independently as each idempotent operation is acknowledged.
+    lease_id: str | None
+    claim_name: str | None
+
+
 class SandboxEdgeGatewayManager:
     """Coalesces concurrent owner requests onto 1 active sandbox and reaps idle leases."""
 
@@ -271,6 +297,7 @@ class SandboxEdgeGatewayManager:
         self.proxy_read_timeout_s = max(1.0, float(proxy_read_timeout_s))
         self._clock_s = clock_s or time.monotonic
         self._leases: dict[str, ActiveOwnerLease] = {}
+        self._retiring: dict[str, _Retirement] = {}
         self._owner_locks: dict[str, asyncio.Lock] = {}
         self._hub_http_client: httpx.AsyncClient | None = None
         self._hub_http_loop: asyncio.AbstractEventLoop | None = None
@@ -479,7 +506,7 @@ class SandboxEdgeGatewayManager:
                     )
                 )
             if sentinel_tasks:
-                sentinel_results = await asyncio.gather(*sentinel_tasks)
+                sentinel_results = await _settle_operations(*sentinel_tasks)
                 if has_surrogate:
                     surrogate = str(sentinel_results[-1])
                     payload["model_gateway_token"] = surrogate
@@ -595,6 +622,32 @@ class SandboxEdgeGatewayManager:
                 await asyncio.sleep(0.03)
         raise TimeoutError(f"Sandbox {endpoint.sandbox_name} /health did not turn Ready after bind")
 
+    async def _finish_retirement(self, owner: str) -> None:
+        """Called under the owner lock. A failed leg remains fenced from new admission."""
+        pending = self._retiring.get(owner)
+        if pending is None:
+            return
+        try:
+            if pending.lease_id and self.sentinel_control is not None:
+                control = self.sentinel_control
+                if hasattr(control, "delete_lease"):
+                    if await asyncio.to_thread(control.delete_lease, pending.lease_id) is False:
+                        raise RuntimeError("Sentinel retirement unconfirmed")
+                else:
+                    await asyncio.to_thread(control.revoke_lease, pending.lease_id)
+                pending.lease_id = None
+        finally:
+            if pending.claim_name:
+                await asyncio.to_thread(self.claim_client.delete_claim, pending.claim_name)
+                pending.claim_name = None
+        del self._retiring[owner]
+
+    async def _retire_locked(self, lease: ActiveOwnerLease) -> None:
+        owner = lease.hushh_id
+        del self._leases[owner]
+        self._retiring[owner] = _Retirement(lease.lease_id, lease.claim_name)
+        await self._finish_retirement(owner)
+
     async def invalidate_lease(self, hushh_id: str, expected_lease_id: str | None = None) -> None:
         clean_id = str(hushh_id or "").strip()
         async with self._lock_for(clean_id):
@@ -603,13 +656,7 @@ class SandboxEdgeGatewayManager:
                 return
             if expected_lease_id is not None and current.lease_id != expected_lease_id:
                 return
-            self._leases.pop(clean_id, None)
-            if self.sentinel_control is not None:
-                if hasattr(self.sentinel_control, "delete_lease"):
-                    await asyncio.to_thread(self.sentinel_control.delete_lease, current.lease_id)
-                else:
-                    await asyncio.to_thread(self.sentinel_control.revoke_lease, current.lease_id)
-            await asyncio.to_thread(self.claim_client.delete_claim, current.claim_name)
+            await self._retire_locked(current)
 
     async def ensure_owner_lease(self, hushh_id: str) -> ActiveOwnerLease:
         clean_id = str(hushh_id or "").strip()
@@ -619,6 +666,7 @@ class SandboxEdgeGatewayManager:
                 detail={"code": SANDBOX_OWNER_ID_INVALID, "message": "Invalid owner identifier"},
             )
         async with self._lock_for(clean_id):
+            await self._finish_retirement(clean_id)
             now_s = self._clock_s()
             existing = self._leases.get(clean_id)
             if existing is not None:
@@ -670,20 +718,7 @@ class SandboxEdgeGatewayManager:
                     and existing.active_ws_count <= 0
                 )
                 if should_rotate_claim or should_rotate_surrogate:
-                    self._leases.pop(clean_id, None)
-                    if self.sentinel_control is not None:
-                        if hasattr(self.sentinel_control, "delete_lease"):
-                            with contextlib.suppress(Exception):
-                                await asyncio.to_thread(
-                                    self.sentinel_control.delete_lease, existing.lease_id
-                                )
-                        else:
-                            with contextlib.suppress(Exception):
-                                await asyncio.to_thread(
-                                    self.sentinel_control.revoke_lease, existing.lease_id
-                                )
-                    with contextlib.suppress(Exception):
-                        await asyncio.to_thread(self.claim_client.delete_claim, existing.claim_name)
+                    await self._retire_locked(existing)
                 else:
                     if (
                         self.sentinel_control is not None
@@ -708,9 +743,11 @@ class SandboxEdgeGatewayManager:
                                 60, int(existing.surrogate_expires_at_s - now_s)
                             )
                         with contextlib.suppress(Exception):
-                            await asyncio.to_thread(
-                                self.sentinel_control.set_lease_policy_with_ip,
-                                **sync_kwargs,
+                            await _settle_operations(
+                                asyncio.to_thread(
+                                    self.sentinel_control.set_lease_policy_with_ip,
+                                    **sync_kwargs,
+                                )
                             )
                             existing.last_sentinel_sync_s = now_s
                     existing.last_activity_s = now_s
@@ -734,7 +771,7 @@ class SandboxEdgeGatewayManager:
                 claim_name = f"claim-{secrets.token_hex(6)}"
                 lease_id = f"lease_{secrets.token_hex(12)}"
                 claim_created_at_s = self._clock_s()
-                endpoint, placement_epoch = await asyncio.gather(
+                claim = asyncio.create_task(
                     asyncio.to_thread(
                         self.claim_client.create_and_wait_claim,
                         claim_name=claim_name,
@@ -743,9 +780,11 @@ class SandboxEdgeGatewayManager:
                         idle_shutdown_seconds=claim_shutdown_s,
                         timeout_s=self.claim_timeout_s,
                     ),
-                    self._resolve_owner_placement_epoch(clean_id),
                 )
                 try:
+                    endpoint, placement_epoch = await _settle_operations(
+                        claim, self._resolve_owner_placement_epoch(clean_id)
+                    )
                     pub_b64, pod_key_id = await self._activate_claimed_sandbox(
                         hushh_id=clean_id,
                         lease_id=lease_id,
@@ -753,13 +792,16 @@ class SandboxEdgeGatewayManager:
                         placement_epoch=placement_epoch,
                     )
                     break
-                except Exception as exc:
-                    if self.sentinel_control is not None and hasattr(
-                        self.sentinel_control, "delete_lease"
-                    ):
-                        with contextlib.suppress(Exception):
-                            await asyncio.to_thread(self.sentinel_control.delete_lease, lease_id)
-                    await asyncio.to_thread(self.claim_client.delete_claim, claim_name)
+                except (Exception, asyncio.CancelledError) as exc:
+                    # The allocation thread is settled, even if its caller was cancelled.
+                    # A failed POST (including 409) never authorizes deleting that name.
+                    if not claim.cancelled():
+                        error = claim.exception()
+                        if error is None:
+                            self._retiring[clean_id] = _Retirement(lease_id, claim_name)
+                            await self._finish_retirement(clean_id)
+                        elif isinstance(error, SandboxClaimCleanupPending):
+                            self._retiring[clean_id] = _Retirement(None, claim_name)
                     if claim_attempt == 0 and isinstance(exc, SandboxStandbyUnreachableError):
                         continue
                     raise
@@ -792,6 +834,7 @@ class SandboxEdgeGatewayManager:
     ) -> dict[str, Any] | None:
         clean_id = str(hushh_id or "").strip()
         async with self._lock_for(clean_id):
+            await self._finish_retirement(clean_id)
             lease = self._leases.get(clean_id)
             if lease is None:
                 return None
@@ -799,13 +842,7 @@ class SandboxEdgeGatewayManager:
                 deadline = time.monotonic() + float(drain_timeout_s)
                 while lease.active_http_count > 0 and time.monotonic() < deadline:
                     await asyncio.sleep(0.05)
-            self._leases.pop(clean_id, None)
-            if self.sentinel_control is not None:
-                if hasattr(self.sentinel_control, "delete_lease"):
-                    await asyncio.to_thread(self.sentinel_control.delete_lease, lease.lease_id)
-                else:
-                    await asyncio.to_thread(self.sentinel_control.revoke_lease, lease.lease_id)
-            await asyncio.to_thread(self.claim_client.delete_claim, lease.claim_name)
+            await self._retire_locked(lease)
             return {
                 "hushh_id": lease.hushh_id,
                 "lease_id": lease.lease_id,
@@ -814,20 +851,28 @@ class SandboxEdgeGatewayManager:
                 "released": True,
             }
 
+    def _idle(self, lease: ActiveOwnerLease) -> bool:
+        return (
+            lease.active_ws_count == 0
+            and lease.active_http_count == 0
+            and self._clock_s() - lease.last_activity_s >= self.idle_timeout_s
+        )
+
     async def reap_idle_leases(self) -> list[str]:
-        now = self._clock_s()
-        expired = [
-            hid
-            for hid, lease in list(self._leases.items())
-            if lease.active_ws_count <= 0
-            and lease.active_http_count <= 0
-            and (now - lease.last_activity_s) >= self.idle_timeout_s
-        ]
+        # Keep the observed object, never just a stale list of owner IDs.
+        candidates = {key: lease for key, lease in self._leases.items() if self._idle(lease)}
         reaped: list[str] = []
-        for hid in expired:
-            res = await self.release_owner_lease(hid)
-            if res is not None:
-                reaped.append(hid)
+        for owner in [*self._retiring, *candidates]:
+            try:
+                async with self._lock_for(owner):
+                    await self._finish_retirement(owner)
+                    lease = candidates.get(owner)
+                    if lease is not None and self._leases.get(owner) is lease and self._idle(lease):
+                        await self._retire_locked(lease)
+                        reaped.append(owner)
+            except Exception as exc:
+                # One failed dependency must not terminate the periodic sweep.
+                logger.warning("sandbox_edge.retirement_pending error_type=%s", type(exc).__name__)
         return reaped
 
 
