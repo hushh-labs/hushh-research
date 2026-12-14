@@ -50,6 +50,8 @@ Non-owned surfaces:
 
 ## Workflow
 
+For One, select checks from the [execution and recovery map](../../../docs/architecture/modules/one.md#review-a-change). Distinguish a passing component test, a live request and a verified owner outcome. Include the relevant negative control.
+
 1. Start from the contract or user-visible behavior that needs proof.
 2. Select the smallest authoritative checks across frontend, backend, route, data, and browser surfaces.
 3. Keep frontend and backend contract tests aligned with the same user-visible or policy-visible rule.
