@@ -33,12 +33,12 @@ Each bar has one owner. Read the owner before changing that surface.
 | Frame-1 `0ms` UI responsiveness, one tab and theme grammar, plain copy, crash-isolated rendering | [Render performance charter](docs/development/mobile/render-performance-charter.md) and [`frontend-design-system`](.agents/skills/frontend-design-system/SKILL.md) |
 | `One` runs only on Private Pods; 4-tier ADK; lean cached Tier 0 kernel; connectors stay thin and pluggable, never per-connector hacks | [Agent architecture doctrine](.agents/instructions.md#project-wide-agent-architecture-doctrine) and [semantic boundary](consent-protocol/docs/reference/backend-semantic-boundary.md) |
 | One concise current source for docs; `llms.txt` in sync; evidence in ignored artifacts, history in Git | [Documentation standard](docs/development/documentation.md) |
-| Before changing chat, tools, memory, browser, or scheduled work: name the state owner, authority check, and completion evidence | [`One` execution and recovery map](docs/architecture/modules/one.md) |
+| Before changing chat, tools, memory, browser, or scheduled work: name the state owner, authority check, and completion evidence | [`One` execution and recovery map](docs/architecture/modules/one.md) and its [review cases](docs/architecture/modules/one.md#review-a-change) for overlap, refusal and recovery |
 
 ## Work loop
 
 1. **Route:** `./bin/hushh agents route-task <workflow-id>` (product changes: `product-agent-development`).
-2. **Reproduce locally first:** run the [localhost stack](.agents/skills/repo-operations/references/branch-runtime-ops.md#runtime-terminals) for runtime, pod, or UI changes; run `./bin/hushh protocol floci` ([Tier-1.5 wire verification](docs/development/quality/floci-multicloud-wire-verification.md)) for storage, prefix-token, capability-broker, or pod wire contracts. Capture the failure, the fix, and a negative control before pushing to `dev`.
+2. **Reproduce locally first:** run the [localhost stack](.agents/skills/repo-operations/references/branch-runtime-ops.md#runtime-terminals) for runtime, pod, or UI changes; run `./bin/hushh protocol floci` ([Tier-1.5 wire verification](docs/development/quality/floci-multicloud-wire-verification.md)) for storage, prefix-token, capability-broker, or pod wire contracts.
 3. **Delegate** independent evidence under the [delegation contract](.agents/skills/agent-orchestration-governance/references/delegation-contract.md); the parent owns patches and release decisions.
 4. **Clean up:** bind every task worktree to `dev`, `uat`, or `main` and remove it only after merge verification, per the [resource lifecycle gate](.agents/instructions.md#project-wide-local-resource-and-process-lifecycle-gate). Completion is not proof of cleanup.
 
@@ -66,9 +66,4 @@ Ordinary feature and fix PRs target `dev`. `config/release-version.json` is the 
 | CI, merge queue, and deploy watching | `ci-watch-and-heal` / `release-readiness` workflows via [`repo-operations`](.agents/skills/repo-operations/SKILL.md) |
 | Changing any readiness check or live-graded text | [Readiness guardrails](.agents/skills/repo-operations/references/managed-provider-readiness.md#readiness-and-live-check-guardrails) |
 
-Four rules hold everywhere:
-
-- Verify the live operator identity and team memberships before calling anything blocked on access.
-- Never waive required CI or use raw `--admin` merges. A PR is landed only when a live `mergeQueueEntry` or `MERGED` state proves it; `gh pr merge --auto` is not a landing.
-- PR closures, team-ring changes, environment deployments, and native releases each need their own explicit approval.
-- Never put credentials or unquoted shell expansions in GitHub text: pass `gh` bodies with `--body-file` or a single-quoted heredoc.
+The merge-lane rules (live operator identity, no `--auto` or raw `--admin` landings, separate approval for each transition, `--body-file` for every `gh` body) live in the release funnel gate and the Admin Merge and Release SOP above.
