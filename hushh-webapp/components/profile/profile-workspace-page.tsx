@@ -137,6 +137,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { useSettings } from "@/lib/services/settings-service";
 import {
   Select,
   SelectContent,
@@ -3868,6 +3869,7 @@ function ProfilePageContent({
       </SettingsGroup>
       </>
       )}
+      <ChatSendPreference />
       <ExperimentalNativeInterface />
       <SettingsGroup title="Notifications">
         <p className="px-4 py-3 text-sm text-muted-foreground">
@@ -5469,6 +5471,35 @@ function ProfilePageContent({
       onClose: closeNativeProfile, onBack: () => backProfilePane(pathname, searchParams) }}>
     {page}
   </NativeProfilePresentation></>;
+}
+
+function ChatSendPreference() {
+  const [settings, updateSettings] = useSettings();
+  const [saving, setSaving] = useState(false);
+  const change = async (queueWhileReplying: boolean) => {
+    if (!settings || saving) return;
+    setSaving(true);
+    try {
+      await updateSettings({ queueWhileReplying });
+    } catch {
+      morphyToast.error("Couldn’t save the chat preference.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <SettingsGroup title="Chat">
+      <SettingsRow
+        title="Queue follow-up messages"
+        description="Let One finish before sending. Turn off to interrupt and send immediately on this device."
+        trailing={
+          <Switch size="ios" aria-label="Queue follow-up messages"
+            checked={settings?.queueWhileReplying === true} disabled={!settings || saving}
+            onCheckedChange={(next) => void change(next)} />
+        }
+      />
+    </SettingsGroup>
+  );
 }
 
 export function ProfilePage(props: ProfilePageProps) {

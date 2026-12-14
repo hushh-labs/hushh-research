@@ -6,7 +6,13 @@ import { useEffect } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { KaiFinancialResourceService } from "@/lib/kai/kai-financial-resource";
 import { setMarketCurrencyRate, setMarketCurrencyRegion } from "@/lib/kai/market-currency-store";
-import { readSelectedMarketRegion, resolveMarketRegion } from "@/lib/kai/market-region";
+import {
+  marketFromHoldings,
+  readRememberedPortfolioMarketRegion,
+  readSelectedMarketRegion,
+  resolveMarketRegion,
+  storeRememberedPortfolioMarketRegion,
+} from "@/lib/kai/market-region";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { ApiService, type KaiUsdInrRate } from "@/lib/services/api-service";
@@ -28,9 +34,16 @@ export function MarketCurrencyBridge() {
       setMarketCurrencyRegion(null, "US");
       return;
     }
+    const holdings = KaiFinancialResourceService.peek(userId)?.data?.activePortfolio?.holdings;
+    const livePortfolioRegion = marketFromHoldings(holdings);
+    if (livePortfolioRegion) {
+      storeRememberedPortfolioMarketRegion(userId, livePortfolioRegion);
+    }
+    const explicitSelected = readSelectedMarketRegion(userId);
+    const rememberedPortfolioRegion = readRememberedPortfolioMarketRegion(userId);
     const resolved = resolveMarketRegion({
-      selected: readSelectedMarketRegion(userId),
-      holdings: KaiFinancialResourceService.peek(userId)?.data?.activePortfolio?.holdings,
+      selected: explicitSelected ?? (!livePortfolioRegion ? rememberedPortfolioRegion : null),
+      holdings,
       phoneNumber,
       localeTag: typeof navigator === "undefined" ? null : navigator.language,
       timeZone:

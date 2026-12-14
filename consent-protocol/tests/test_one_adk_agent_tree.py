@@ -1360,9 +1360,9 @@ class TestGmailEmailDraftDirective:
             "Never guess",
             "possibly out of date",
             # The block gives a conflicting record no value, and only the
-            # verified name; the Soul name is already in Soul.md.
+            # verified name. The other name comes from the supplied memory.
             "say they conflict and no value is chosen",
-            "show both names, the one in Soul.md and the verified profile name",
+            "show both names, the one in the supplied memory and the verified profile name",
             "do not pick",
             # The block reports a cutoff only when history was trimmed.
             "mention a history cutoff only when the block reports one",
@@ -4861,7 +4861,8 @@ class TestReadMyPkmDomainSummary:
         with self._auth_patch(), self._pkm_patch(index) as service:
             result = await read_my_pkm_domain_summary("professional", _tool_context(state))
         assert result["status"] == "unavailable"
-        assert "Soul.md" in result["message"]
+        assert "memory.md" in result["message"]
+        assert "soul.md" not in result["message"].lower()
         assert "A legacy personal fact" not in str(result)
         service.return_value.get_index_v2.assert_not_awaited()
         assert f"{_STATE_PENDING_TOOL_TRACE}:read_my_pkm_domain_summary" not in state

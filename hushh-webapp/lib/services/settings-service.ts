@@ -30,6 +30,7 @@ export interface HushhSettings {
   hapticFeedback: boolean;
   experimentalNativeInterface: boolean;
   showAgentTrace: boolean;
+  queueWhileReplying: boolean;
 
   // Developer/Debug
   showDebugInfo: boolean;
@@ -54,6 +55,7 @@ export const DEFAULT_SETTINGS: HushhSettings = {
   hapticFeedback: true,
   experimentalNativeInterface: false,
   showAgentTrace: false,
+  queueWhileReplying: false,
 
   // Debug on for dev
   showDebugInfo: true,
@@ -71,6 +73,7 @@ export const PRODUCTION_SETTINGS: HushhSettings = {
   hapticFeedback: true,
   experimentalNativeInterface: false,
   showAgentTrace: false,
+  queueWhileReplying: false,
   showDebugInfo: false,
   verboseLogging: false,
 };
@@ -114,6 +117,7 @@ class SettingsServiceImpl {
 
     settings.experimentalNativeInterface = settings.experimentalNativeInterface === true;
     settings.showAgentTrace = settings.showAgentTrace === true;
+    settings.queueWhileReplying = settings.queueWhileReplying === true;
     if (usesNativeHapticPreference()) {
       settings.hapticFeedback = await readAppHapticPreference().catch(() => false);
     }

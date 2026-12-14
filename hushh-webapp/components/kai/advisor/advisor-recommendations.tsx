@@ -9,11 +9,14 @@ import { Input } from "@/components/ui/input";
 import { BarChart3, Landmark, FileText, Map as MapPinIcon, ScrollText } from "@/components/icons";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { KaiProfileService } from "@/lib/services/kai-profile-service";
+import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
+import { derivePortfolioRiskBucket, type RiskClassifiableHolding } from "@/lib/kai/portfolio-risk";
 import { requireFinanceSession, type FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import { advisorRequest } from "@/lib/advisor-review/service";
 import type { AdvisorCandidate } from "@/lib/advisor-review/contract";
 import {
   ADVISOR_SERVICES,
+  advisorServiceLabel,
   matchAdvisorServices,
   normalizeAdvisorService,
   type AdvisorService,
@@ -89,31 +92,13 @@ function matchesSearchFilter(person: AdvisorCandidate, rawQuery: string): boolea
     person.name,
     person.bio,
     person.crd ?? "",
+    person.locality ?? "",
+    person.feeSummary ?? "",
     ...(person.servicesOffered ?? []),
   ]
     .join(" ")
     .toLowerCase();
   return haystack.includes(needle);
-}
-
-function formatFallbackReason(
-  person: AdvisorCandidate,
-  inNetwork: boolean,
-  isNearby: boolean,
-): string {
-  const prefixes: string[] = [];
-  if (inNetwork) prefixes.push("In your network");
-  if (isNearby) prefixes.push("Nearby match");
-  const stated = (person.servicesOffered ?? [])
-    .map((item) => item.trim())
-    .filter(Boolean);
-  const serviceSummary = stated.length > 0 ? `Offers ${stated.join(", ")}` : null;
-  const details = [
-    ...prefixes,
-    serviceSummary,
-    person.bio?.trim() || (!serviceSummary ? "Verified advisor" : null),
-  ].filter(Boolean);
-  return details.join(" · ") || "Verified advisor";
 }
 
 type PooledCandidate = {
@@ -181,11 +166,153 @@ function dedupeAdvisorPool(
   return [...byIdentity.values()];
 }
 
+type InvestorContextSignals = {
+  personaRisk: "aggressive" | "balanced" | "conservative";
+  portfolioRisk: "aggressive" | "moderate" | "conservative" | "unknown";
+  hasLosers: boolean;
+  isConcentrated: boolean;
+  totalValue: number;
+};
+
+function readCachedPortfolioSignals(userId: string): Omit<InvestorContextSignals, "personaRisk"> {
+  const cache = CacheService.getInstance();
+  const cached =
+    cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
+    cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
+  const portfolioObj =
+    cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
+      ? (cached.portfolio as Record<string, unknown>)
+      : cached;
+  const holdings = (portfolioObj && Array.isArray(portfolioObj.holdings) ? portfolioObj.holdings : []) as Array<
+    Record<string, unknown>
+  >;
+  const cashBalance =
+    typeof portfolioObj?.cash_balance === "number" && Number.isFinite(portfolioObj.cash_balance)
+      ? portfolioObj.cash_balance
+      : 0;
+  const totalValue =
+    holdings.reduce((sum, h) => sum + (typeof h.market_value === "number" ? h.market_value : 0), 0) + cashBalance;
+  const maxVal = holdings.reduce(
+    (max, h) => Math.max(max, typeof h.market_value === "number" ? h.market_value : 0),
+    0,
+  );
+  const hasLosers = holdings.some(
+    (h) =>
+      (typeof h.unrealized_gain_loss_pct === "number" && h.unrealized_gain_loss_pct <= -5) ||
+      (typeof h.unrealized_gain_loss === "number" && h.unrealized_gain_loss <= -500),
+  );
+  const isConcentrated = totalValue > 0 && maxVal / totalValue >= 0.15;
+  const portfolioRisk = derivePortfolioRiskBucket(holdings as unknown as RiskClassifiableHolding[], cashBalance);
+  return { portfolioRisk, hasLosers, isConcentrated, totalValue };
+}
+
+function scoreAdvisorPersonalFit(
+  entry: PooledCandidate,
+  service: AdvisorService,
+  signals: InvestorContextSignals,
+  appliedLocation: AppliedAdvisorLocation | null,
+): { score: number; fitReason: string } {
+  const advisor = entry.advisor;
+  const servicesLower = (advisor.servicesOffered ?? []).map((s) => s.toLowerCase());
+  const text = `${advisor.name} ${advisor.bio || ""} ${advisor.locality || ""} ${advisor.feeSummary || ""} ${servicesLower.join(" ")}`.toLowerCase();
+  const directServiceMatch = matchAdvisorServices([advisor], service, "").length > 0;
+
+  let score = 0;
+  const reasons: string[] = [];
+
+  if (entry.inNetwork) {
+    score += 18;
+    reasons.push("In your network");
+  }
+  if (entry.isNearby) {
+    score += 14;
+    reasons.push("Nearby");
+  } else if (appliedLocation && advisor.locality) {
+    const loc = advisor.locality.toLowerCase();
+    if (
+      (appliedLocation.kind === "postal" && loc.includes(appliedLocation.postalCode.toLowerCase())) ||
+      (appliedLocation.country === "US" && /\b(us|usa|wa|ca|ny|tx|il|ma|fl|seattle|san francisco|new york|austin|chicago)\b/.test(loc)) ||
+      (appliedLocation.country === "IN" && /\b(in|india|bengaluru|bangalore|mumbai|delhi)\b/.test(loc))
+    ) {
+      score += 8;
+      reasons.push(`Serves ${advisor.locality}`);
+    }
+  }
+
+  // Genuine persona-driven differentiation: aggressive, conservative, and balanced
+  // users prioritize different advisor specialties and styles.
+  const effectiveStyle =
+    signals.personaRisk === "aggressive" || signals.portfolioRisk === "aggressive"
+      ? signals.personaRisk
+      : signals.personaRisk;
+
+  if (effectiveStyle === "aggressive") {
+    const growthFit =
+      /\b(growth|equity|tech|concentrated|tax|stock|active|portfolio management|wealth|cfa)\b/.test(text);
+    const conservativeOnly =
+      /\b(conservative|income only|fixed income|preservation only|annuit)\b/.test(text) && !growthFit;
+    if (growthFit) {
+      score += 22;
+      reasons.push("Fits your aggressive growth persona");
+    } else if (conservativeOnly) {
+      score -= 10;
+    }
+    if (servicesLower.some((s) => s.includes("portfolio management") || s.includes("tax"))) {
+      score += 10;
+    }
+  } else if (effectiveStyle === "conservative") {
+    const preservationFit =
+      /\b(conservative|preservation|income|dividend|retirement|estate|fiduciary|chfc|cfp|risk|steady)\b/.test(text);
+    const aggressiveOnly = /\b(high-growth|aggressive|options|venture|speculative)\b/.test(text) && !preservationFit;
+    if (preservationFit) {
+      score += 22;
+      reasons.push("Fits your conservative capital-preservation persona");
+    } else if (aggressiveOnly) {
+      score -= 10;
+    }
+    if (servicesLower.some((s) => s.includes("retirement") || s.includes("estate"))) {
+      score += 10;
+    }
+  } else {
+    const balancedFit =
+      /\b(balanced|holistic|comprehensive|diversif|financial planning|cfp|portfolio|retirement|tax)\b/.test(text);
+    if (balancedFit) {
+      score += 20;
+      reasons.push("Fits your balanced investing persona");
+    }
+    if (servicesLower.length >= 2) {
+      score += 8;
+    }
+  }
+
+  if (signals.hasLosers || signals.isConcentrated) {
+    if (/\b(tax|rebalanc|concentrat|portfolio management|risk|cfa)\b/.test(text)) {
+      score += 10;
+      reasons.push(signals.hasLosers ? "Can review losing holdings & tax impact" : "Experienced with concentrated holdings");
+    }
+  }
+
+  if (directServiceMatch) {
+    score += 14;
+    reasons.push(`Lists ${advisorServiceLabel(service)} among their services.`);
+  }
+  if (advisor.crd) score += 3;
+  if (advisor.ready) score += 2;
+
+  const uniqueReasons = [...new Set(reasons)];
+  const fitReason =
+    uniqueReasons.length > 0
+      ? uniqueReasons.join(" · ")
+      : advisor.bio?.trim() || "Verified financial advisor";
+  return { score, fitReason };
+}
+
 export function useAdvisorRecommendations(context: FinanceShareContext, query: string) {
   const pathname = usePathname();
   const [enabled, setEnabled] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const [service, setService] = useState<AdvisorService | null>(null);
+  const [personaRisk, setPersonaRisk] = useState<"aggressive" | "balanced" | "conservative">("balanced");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [matches, setMatches] = useState<EnrichedAdvisorMatch[]>([]);
@@ -339,6 +466,10 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
       const profile = await KaiProfileService.getProfile(context);
       requireFinanceSession(context);
       if (ticket !== sequence.current) return;
+      const rawRisk = String(profile.preferences.risk_profile || "balanced").trim().toLowerCase();
+      setPersonaRisk(
+        rawRisk === "aggressive" || rawRisk === "conservative" ? rawRisk : "balanced",
+      );
       const selected = normalizeAdvisorService(profile.preferences.advisor_service);
       setService(selected);
       setChoosing(!selected);
@@ -506,56 +637,89 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
         setNetworkCount(unifiedPool.filter((entry) => entry.inNetwork).length);
         setNearbyCount(unifiedPool.filter((entry) => entry.isNearby).length);
 
-        const poolByRef = new Map(unifiedPool.map((entry) => [entry.advisor.personRef, entry]));
         const queryFilteredPool = unifiedPool.filter((entry) =>
           matchesSearchFilter(entry.advisor, query),
         );
+        const portfolioSignals = readCachedPortfolioSignals(context.userId);
+        const investorSignals: InvestorContextSignals = {
+          personaRisk,
+          ...portfolioSignals,
+        };
+
         const directServiceMatches = matchAdvisorServices(
           queryFilteredPool.map((entry) => entry.advisor),
           service,
           context.userId,
         );
+        const directRefs = new Set(directServiceMatches.map((item) => item.advisor.personRef));
+        const poolByRef = new Map(queryFilteredPool.map((entry) => [entry.advisor.personRef, entry]));
+
         const enrichedPrimary: EnrichedAdvisorMatch[] = directServiceMatches
           .map((item) => {
-            const meta = poolByRef.get(item.advisor.personRef);
-            const inNetwork = Boolean(meta?.inNetwork);
-            const isNearby = Boolean(meta?.isNearby);
-            const tags: string[] = [];
-            if (inNetwork) tags.push("In your network");
-            if (isNearby) tags.push("Nearby match");
+            const entry = poolByRef.get(item.advisor.personRef) ?? {
+              advisor: item.advisor,
+              inNetwork: false,
+              isNearby: false,
+            };
+            const { score, fitReason } = scoreAdvisorPersonalFit(
+              entry,
+              service,
+              investorSignals,
+              appliedLocation,
+            );
+            const reasonParts = [
+              entry.inNetwork ? "In your network" : null,
+              entry.isNearby ? "Nearby match" : null,
+              item.reason,
+              fitReason
+                .split(" · ")
+                .filter(
+                  (part) =>
+                    part !== "In your network" &&
+                    part !== "Nearby" &&
+                    part !== item.reason,
+                )[0] ?? null,
+            ].filter(Boolean);
             return {
               advisor: item.advisor,
-              reason: tags.length > 0 ? `${tags.join(" · ")} · ${item.reason}` : item.reason,
-              inNetwork,
-              isNearby,
+              reason: reasonParts.join(" · "),
+              inNetwork: entry.inNetwork,
+              isNearby: entry.isNearby,
+              score,
             };
           })
-          .sort((a, b) => {
-            const scoreA = (a.inNetwork ? 2 : 0) + (a.isNearby ? 1 : 0);
-            const scoreB = (b.inNetwork ? 2 : 0) + (b.isNearby ? 1 : 0);
-            return scoreB - scoreA;
-          });
+          .sort((a, b) => b.score - a.score || a.advisor.name.localeCompare(b.advisor.name))
+          .map(({ advisor, reason, inNetwork, isNearby }) => ({
+            advisor,
+            reason,
+            inNetwork,
+            isNearby,
+          }));
 
-        const matchedRefs = new Set(enrichedPrimary.map((item) => item.advisor.personRef));
-        const secondary: EnrichedAdvisorMatch[] = [];
-
-        for (const entry of queryFilteredPool) {
-          if (matchedRefs.has(entry.advisor.personRef)) {
-            continue;
-          }
-          secondary.push({
-            advisor: entry.advisor,
-            reason: formatFallbackReason(entry.advisor, entry.inNetwork, entry.isNearby),
-            inNetwork: entry.inNetwork,
-            isNearby: entry.isNearby,
-          });
-        }
-
-        secondary.sort((a, b) => {
-          const scoreA = (a.inNetwork ? 4 : 0) + (a.isNearby ? 2 : 0) + (a.advisor.ready ? 1 : 0);
-          const scoreB = (b.inNetwork ? 4 : 0) + (b.isNearby ? 2 : 0) + (b.advisor.ready ? 1 : 0);
-          return scoreB - scoreA;
-        });
+        const secondary: EnrichedAdvisorMatch[] = queryFilteredPool
+          .filter((entry) => !directRefs.has(entry.advisor.personRef))
+          .map((entry) => {
+            const { score, fitReason } = scoreAdvisorPersonalFit(
+              entry,
+              service,
+              investorSignals,
+              appliedLocation,
+            );
+            return {
+              advisor: entry.advisor,
+              reason: fitReason,
+              inNetwork: entry.inNetwork,
+              isNearby: entry.isNearby,
+              score,
+            };
+          })
+          .sort((a, b) => b.score - a.score || a.advisor.name.localeCompare(b.advisor.name))
+          .map(({ advisor, reason, inNetwork, isNearby }) => ({
+            advisor,
+            reason,
+            inNetwork,
+            isNearby,
+          }));
 
         setMatches(enrichedPrimary);
         setFallbackMatches(secondary);
@@ -571,7 +735,7 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
     })();
 
     return () => controller.abort();
-  }, [context, enabled, service, choosing, query, appliedLocation, attempt]);
+  }, [context, enabled, service, choosing, query, appliedLocation, attempt, personaRisk]);
 
   const suggestedServices = useMemo(() => {
     if (matches.length > 0 || fallbackMatches.length === 0) return [];

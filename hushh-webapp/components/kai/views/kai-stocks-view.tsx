@@ -65,7 +65,7 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
         {busy ? "Retrying…" : "Retry"}
       </ShellActionSurface> : null}
     </div> : null}
-    {browseStocks && payload ? <RiaPicksList rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}
+    {browseStocks && payload ? <RiaPicksList userId={userId} rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}
       nativeStatus={nativeStatus} onHistory={history ? () => setHistoryOpen(true) : undefined} historyOpen={isHistoryOpen}
       activeSourceId={activePickSource} onSourceChange={handlePickSourceChange}
       controlMode="adaptive-surface" loadCompanyFacts={active ? loadCompanyFacts : undefined}

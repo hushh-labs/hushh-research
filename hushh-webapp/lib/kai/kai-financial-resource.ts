@@ -12,6 +12,12 @@ import {
   getStoredActiveSource,
 } from "@/lib/kai/brokerage/financial-sources";
 import { resolveFinancePortfolio } from "@/lib/kai/brokerage/resolve-portfolio-source";
+import { setMarketCurrencyRegion } from "@/lib/kai/market-currency-store";
+import {
+  marketFromHoldings,
+  readSelectedMarketRegion,
+  storeRememberedPortfolioMarketRegion,
+} from "@/lib/kai/market-region";
 import { buildVaultPlaidStatus } from "@/lib/kai/plaid-vault/vault-sync";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import {
@@ -200,6 +206,13 @@ function primePortfolioCaches(resource: KaiFinancialResource): void {
       resource.financialDomain,
       CACHE_TTL.SESSION
     );
+  }
+  const detectedRegion = marketFromHoldings(resource.activePortfolio?.holdings);
+  if (detectedRegion) {
+    storeRememberedPortfolioMarketRegion(resource.userId, detectedRegion);
+    if (!readSelectedMarketRegion(resource.userId)) {
+      setMarketCurrencyRegion(resource.userId, detectedRegion);
+    }
   }
 }
 

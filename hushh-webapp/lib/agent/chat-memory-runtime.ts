@@ -78,7 +78,7 @@ export function createChatMemoryRuntime(deps: {
     messages: readonly ChatMemoryMessage[];
     reason: ChatMemoryTrigger;
     signal?: AbortSignal;
-  }) => Promise<boolean>;
+  }) => Promise<boolean | "pending">;
   onConsolidated?: (input: {
     messages: readonly ChatMemoryMessage[];
     markdown: string;
@@ -352,7 +352,7 @@ export function createChatMemoryRuntime(deps: {
       rewriteAbort = currentAbort;
       inFlightConversations = new Set(snapshot.messages.map(message => message.conversationId));
       if (deps.consolidateDirect) {
-        let handledDirect = false;
+        let handledDirect: boolean | "pending" | undefined;
         try {
           handledDirect = await deps.consolidateDirect({
             messages: snapshot.messages,
@@ -360,11 +360,14 @@ export function createChatMemoryRuntime(deps: {
             signal: currentAbort.signal,
           });
         } finally {
-          if (handledDirect) {
+          if (handledDirect !== false) {
             rewriteAbort = null;
             inFlightConversations = new Set();
           }
         }
+        // False selects classic memory. An unsettled wiki write keeps its
+        // encrypted batch for the next trigger without falling back.
+        if (handledDirect === "pending") return false;
         if (handledDirect) {
           await assertCurrent();
           if (snapshot.messages.some(message => withdrawnConversations.has(message.conversationId))) {

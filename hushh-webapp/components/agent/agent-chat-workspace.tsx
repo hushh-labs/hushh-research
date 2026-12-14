@@ -2289,7 +2289,7 @@ export function AgentChatWorkspace({
   const queuedOfferChainRef = useRef<Promise<void>>(Promise.resolve());
   const queuedSettlementGateRef = useRef<{ promise: Promise<void>; release: () => void } | null>(null);
   const liveAssistantMessageIdRef = useRef<string | null>(null);
-  const stopActiveTurnRef = useRef<(() => Promise<void>) | null>(initialActiveSession?.stop ?? null);
+  const stopActiveTurnRef = useRef<ActiveAgentTurnSession["stop"]>(initialActiveSession?.stop ?? null);
   const calendarActionIdsRef = useRef<Set<string>>(new Set());
   const queuedMeetingRef = useRef<MeetingSelection | undefined>(undefined);
   const handoffPromptSubmitRef = useRef<
@@ -7513,7 +7513,7 @@ export function AgentChatWorkspace({
       } catch {
         if (!isCurrent()) return;
         appendMessage({ id: `meeting-request-${Date.now()}`, role: "user", text, calendarMeeting: options.calendarMeeting, ...stampNow(), status: "done" });
-        appendMessage({ id: `meeting-access-${Date.now()}`, role: "assistant", text: "Meeting access changed or could not be verified. Open Calendar and check the meeting again.", ...stampNow(), status: "done", renderAsPlainAssistantMessage: true });
+        appendMessage({ id: `meeting-access-${Date.now()}`, role: "assistant", text: "Meeting access changed or could not be verified. Open Calendar and check the meeting again.", ...stampNow(), status: "error", renderAsPlainAssistantMessage: true });
         return;
       } finally {
         pkmAbortControllersRef.current.delete(controller);
@@ -7592,7 +7592,7 @@ export function AgentChatWorkspace({
       isChatLoading?: boolean;
       isStreaming?: boolean;
       stoppableTurn?: boolean;
-      stop?: (() => Promise<void>) | null;
+      stop?: ActiveAgentTurnSession["stop"];
       abort?: ((reason?: string) => void) | null;
       nativeVisual?: ActiveAgentTurnSession["nativeVisual"];
     }) => {
@@ -7723,10 +7723,22 @@ export function AgentChatWorkspace({
       pendingThinkingDelta = "";
     };
 
+    // A replacement may retire only its own empty placeholder. Preserve any
+    // answer already delivered, including non-text and pending review surfaces.
+    let replacingReply = false;
+    const removeReplacedPlaceholder = () => {
+      applyTurnMessages((current) => current.filter((message) =>
+        message.id !== assistantMessageId || message.stopUnconfirmed ||
+        message.receiptRedacted || message.text.trim().length > 0 ||
+        message.structuredExperience || message.structuredExperiences?.length ||
+        nativeHasSurfaces || message.nativeSurfaces?.size,
+      ));
+    };
     const finishCanceledTurn = (reason: "stopped" | "detached" = "stopped") => {
       if (!isTurnSessionActive()) return;
       flushThinkingDelta(false);
       flushAssistantDelta();
+      if (replacingReply) removeReplacedPlaceholder();
       updateMessage(assistantMessageId, (message) => {
         const hasRenderedSurface = Boolean(
           message.structuredExperiences?.length ||
@@ -8913,8 +8925,9 @@ export function AgentChatWorkspace({
         settleWatchedAgentTurn(userId, finalConversationId, true);
       }
     };
-    const stopPreparing = async () => {
+    const stopPreparing = async (intent?: "replace") => {
       if (streamAbortControllerRef.current !== streamAbortController || streamAbortController.signal.aborted) return;
+      replacingReply = intent === "replace";
       streamAbortController.abort();
       finishCanceledTurn();
       patchTurnSessionState({ stoppableTurn: false, stop: null });
@@ -9101,7 +9114,7 @@ export function AgentChatWorkspace({
       // Disable Stop immediately. Only the server receipt can confirm a live
       // turn stopped. The queue also owns the IDs returned by that receipt.
       const requestStop = async () => {
-        const liveQueue = turnQueue?.liveConversationId ? turnQueue : null;
+        const liveQueue = turnQueue?.hasActiveTurn ? turnQueue : null;
         turnQueue?.stopAccepting();
         if (isTurnSessionActive()) {
           if (isWorkspaceMountedRef.current) slowNotice.finish("stopped");
@@ -9125,6 +9138,7 @@ export function AgentChatWorkspace({
           if (isWorkspaceMountedRef.current && outcome?.waiting.length) {
             setQueuedPlacement(outcome.waiting, "waiting");
           }
+          if (replacingReply && (!liveQueue || outcome?.stopped)) removeReplacedPlaceholder();
           updateMessage(assistantMessageId, (message) => {
             const settled = {
               ...message,
@@ -9140,22 +9154,23 @@ export function AgentChatWorkspace({
                 stopUnconfirmed: true,
               };
             }
-            return { ...settled, text: message.text || TURN_STOPPED_TEXT, status: "done" };
+            return { ...settled, text: message.text || (replacingReply ? "" : TURN_STOPPED_TEXT), status: "done" };
           });
           patchTurnSessionState({ isChatLoading: false, isStreaming: false, abort: null });
         }
-        // Let an acknowledged run drain its terminal event. Closing our reader
-        // must never submit a second conversation-scoped Stop.
+        // A replacement can release its local reader as soon as Stop is
+        // confirmed. Keep a plain Stop attached for its final receipt.
         const closeReader = () => {
           if (!streamAbortController.signal.aborted) {
             streamAbortController.abort(liveQueue ? AGENT_TURN_STOP_SENT_REASON : undefined);
           }
         };
-        if (outcome?.stopped) window.setTimeout(closeReader, 1500);
+        if (outcome?.stopped && !replacingReply) window.setTimeout(closeReader, 1500);
         else closeReader();
       };
-      const stopThisTurn = async () => {
+      const stopThisTurn = async (intent?: "replace") => {
         if (turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive()) return;
+        replacingReply = intent === "replace";
         turnStopped = true;
         stopSettlement = requestStop();
         await stopSettlement;
@@ -11024,11 +11039,9 @@ export function AgentChatWorkspace({
     !voiceActive,
   );
 
-  /**
-   * Stop One at its next step and immediately club any waiting queued updates
-   * plus the current composer draft into one updated turn in chronological order.
-   */
-  const sendImmediately = async (nativeText?: string) => {
+  // Admit the replacement before stopping. Existing queued messages retain
+  // their own receipts and FIFO order.
+  const sendImmediately = async (nativeText?: string, trustedComposer = false) => {
     if (sendingImmediatelyRef.current || !canInterruptAndSend) return;
     const stop = stopActiveTurnRef.current;
     if (!stop) return;
@@ -11041,7 +11054,7 @@ export function AgentChatWorkspace({
     const editorText = nativeText ?? input;
     const draftText = attachment?.isExpanded ? "" : editorText;
     const attachmentText = attachment?.isExpanded ? editorText : attachment?.text ?? "";
-    const hasDraft = Boolean(draftText.trim() || attachmentText.trim());
+    const hasDraft = Boolean(draftText.trim() || attachmentText.trim() || readyMediaAttachments.length);
     const hasPendingEdit = Boolean(editingQueuedPromptId && editingQueuedPromptText.trim());
     const hasQueued = operationQueueRef.current.snapshot().some((item) => Boolean(item.prompt));
     if (!hasDraft && !hasPendingEdit && !hasQueued) return;
@@ -11063,6 +11076,7 @@ export function AgentChatWorkspace({
       if (hasDraft) {
         let draftAccepted = false;
         await submitComposerText(nativeText, {
+          trustedComposer,
           awaitGuard: true,
           offerToLiveTurn: false,
           onSettled: (accepted) => {
@@ -11078,9 +11092,10 @@ export function AgentChatWorkspace({
       queue?.stopAccepting();
       await queuedOfferChainRef.current;
       if (!currentReply()) { release(); return; }
-      await stop();
+      await stop("replace");
     } catch {
       release();
+      if (currentChat()) toast.error("Couldn’t send immediately. Check the queue before resending.");
     }
   };
 
@@ -11906,9 +11921,15 @@ export function AgentChatWorkspace({
     return true;
   };
 
+  const queueWhileReplying = appSettings?.queueWhileReplying === true;
+  const sendComposer = (nativeText: string | undefined, trustedComposer: boolean) =>
+    canInterruptAndSend && !queueWhileReplying
+      ? sendImmediately(nativeText, trustedComposer)
+      : submitComposerText(nativeText, { trustedComposer });
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    await submitComposerText(undefined, { trustedComposer: event.nativeEvent.isTrusted });
+    await sendComposer(undefined, event.nativeEvent.isTrusted);
   };
 
   const captureComposerPaste = (pasted: string, selectionStart: number, selectionEnd: number) => {
@@ -12583,19 +12604,12 @@ export function AgentChatWorkspace({
         </AlertDialog>
       </div>
     ) : null;
-  const latestAssistantResponse =
-    [...visibleMessages]
-      .reverse()
-      .find(
-        (message) =>
-          message.role === "assistant" &&
-          !message.ephemeral &&
-          message.status !== "streaming" &&
-          message.text.trim().length > 0,
-      );
+  const latestTurnMessage = visibleMessages.findLast((message) => !message.ephemeral);
   const latestRetryableAssistantId =
-    latestAssistantResponse?.stopUnconfirmed ? null : latestAssistantResponse?.id ?? null;
-  const latestTranscriptMessageId = visibleMessages.findLast((message) => !message.ephemeral)?.id;
+    latestTurnMessage?.role === "assistant" && !latestTurnMessage.stopUnconfirmed &&
+    latestTurnMessage.status !== "streaming" && latestTurnMessage.text.trim()
+      ? latestTurnMessage.id : null;
+  const latestTranscriptMessageId = latestTurnMessage?.id;
   const latestFinanceMessageIdRef = useRef(latestTranscriptMessageId);
   latestFinanceMessageIdRef.current = latestTranscriptMessageId;
   const retryPresentationRef = useRef({
@@ -13780,7 +13794,7 @@ export function AgentChatWorkspace({
       editable: !recoveryInspectionPending && !isVoiceConnecting && !isHistoryDrawerOpen,
       attachEnabled: !(recoveryInspectionPending || isVoiceConnecting || voiceActive),
       sendEnabled: canSend,
-      sendNowEnabled: canInterruptAndSend && canSend && !sendingImmediately,
+      sendNowEnabled: queueWhileReplying && canInterruptAndSend && canSend && !sendingImmediately,
       micEnabled: canToggleVoice && !voiceActive,
       cancelEnabled: Boolean(stoppableTurn && (isStreaming || isChatLoading) && !canSend),
       recording: false, recordingReady: false, supportsHold: false, muted: false,
@@ -13834,8 +13848,8 @@ export function AgentChatWorkspace({
         }));
         return undefined;
       }
-      if (event.action === "send" && !recoveryInspectionPending && !isVoiceConnecting && !voiceActive) return submitComposerText(event.text, { trustedComposer: true });
-      else if (event.action === "send-now") return sendImmediately(event.text);
+      if (event.action === "send" && !recoveryInspectionPending && !isVoiceConnecting && !voiceActive) return sendComposer(event.text, true);
+      else if (event.action === "send-now") return sendImmediately(event.text, true);
       else if (event.action === "mic" && canToggleVoice) void handleComposerVoiceAction();
       else if (event.action === "cancel" && stoppableTurn) void (stopActiveTurnRef.current ?? peekActiveAgentTurnSession<AgentMessage>(isVaultUnlocked ? applicationOwnerId : null, vaultSessionEpoch)?.stop)?.();
       else if (event.action === "attachment-edit" && event.attachmentId === "paste" && longPromptAttachment) {
@@ -13911,8 +13925,8 @@ export function AgentChatWorkspace({
         </ShellActionSurface>
       ) : null}
       {composerShowsStop ? (
-        // While One works, an empty composer offers Stop in Send's place; any
-        // text offers both Queue (Send) and Send now (interrupt + club together).
+        // While One works, an empty composer offers Stop in Send's place.
+        // A draft uses the saved send behavior. Queue users can override it once.
         <ShellActionSurface
           variant="accent"
           type="button"
@@ -13930,7 +13944,7 @@ export function AgentChatWorkspace({
         </ShellActionSurface>
       ) : !compactRootComposer || composerHasDraft || !agentVoiceEnabled ? (
         <>
-          {canInterruptAndSend && canSend ? (
+          {queueWhileReplying && canInterruptAndSend && canSend ? (
             <button
               type="button"
               data-testid="agent-chat-send-immediately"
@@ -13939,11 +13953,11 @@ export function AgentChatWorkspace({
               aria-label="Send immediately"
               title={
                 queuedPrompts.length > 0
-                  ? `Stop current reply and send ${queuedPrompts.length + 1} messages together (⌘Enter)`
+                  ? `Stop current reply and send waiting messages in order (⌘Enter)`
                   : "Stop current reply and send immediately (⌘Enter)"
               }
-              onClick={() => {
-                void sendImmediately();
+              onClick={(event) => {
+                void sendImmediately(undefined, event.nativeEvent.isTrusted);
                 if (Capacitor.isNativePlatform()) composerTextareaRef.current?.blur();
               }}
               className="relative inline-flex h-8 shrink-0 items-center gap-1 overflow-hidden rounded-full bg-[color:var(--app-accent)]/12 px-2.5 text-[12px] font-semibold leading-4 text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent)]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/40 disabled:opacity-50"
@@ -13962,14 +13976,14 @@ export function AgentChatWorkspace({
             className="disabled:bg-black/[0.06] disabled:text-[rgba(0,0,0,0.36)] dark:disabled:bg-white/[0.08] dark:disabled:text-zinc-500"
             disabled={!canSend}
             aria-label="Send message"
-            title={canInterruptAndSend ? "Queue message (Enter)" : "Send message"}
+            title={canInterruptAndSend ? (queueWhileReplying ? "Queue message (Enter)" : "Send immediately (Enter)") : "Send message"}
             onClick={(event) => {
               // Keep the form path for keyboard/assistive submission, but do not
               // rely on the wrapped shell/ripple button's native submit default.
               // A real pointer click can otherwise release without dispatching
               // submit while the control is visibly enabled.
               event.preventDefault();
-              void submitComposerText(undefined, { trustedComposer: event.nativeEvent.isTrusted });
+              void sendComposer(undefined, event.nativeEvent.isTrusted);
             }}
           >
             <Send className="h-4 w-4" />
@@ -17010,7 +17024,7 @@ export function AgentChatWorkspace({
                           }
                           event.preventDefault();
                           if ((event.metaKey || event.ctrlKey) && canInterruptAndSend && canSend) {
-                            void sendImmediately();
+                            void sendImmediately(undefined, event.nativeEvent.isTrusted);
                             if (Capacitor.isNativePlatform()) event.currentTarget.blur();
                             return;
                           }
