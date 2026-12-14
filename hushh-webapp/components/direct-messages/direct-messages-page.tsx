@@ -20,6 +20,7 @@ import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
   FormEvent,
+  type ClipboardEvent,
   type ReactNode,
   useCallback,
   useContext,
@@ -354,6 +355,35 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
   </div>;
 }
 
+const MESSAGE_LIMIT_FEEDBACK = `${DIRECT_MESSAGE_MAX_LENGTH.toLocaleString()}-character limit. Your text wasn’t changed.`;
+
+function messageInsertionFits(input: HTMLTextAreaElement, text: string): boolean {
+  return input.value.length - (input.selectionEnd - input.selectionStart) + text.length <= DIRECT_MESSAGE_MAX_LENGTH;
+}
+
+function guardMessagePaste(event: ClipboardEvent<HTMLTextAreaElement>, reject: (message: string) => void) {
+  const text = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
+  if (!messageInsertionFits(event.currentTarget, text)) {
+    event.preventDefault();
+    reject(`Paste not added. ${MESSAGE_LIMIT_FEEDBACK}`);
+  }
+}
+
+function guardMessageTyping(event: FormEvent<HTMLTextAreaElement> & { data?: string | null }, reject: (message: string) => void) {
+  const native = event.nativeEvent as InputEvent;
+  // Let the native bounded editor own IME pre-edit; onChange still rejects any oversized committed value.
+  if (native.isComposing || native.type === "compositionend") return;
+  const text = event.data ?? native.data ?? (native.inputType === "insertLineBreak" ? "\n" : null);
+  if (text && !messageInsertionFits(event.currentTarget, text)) {
+    event.preventDefault();
+    reject(MESSAGE_LIMIT_FEEDBACK);
+  }
+}
+
+function messageLengthLabel(length: number): string {
+  return `${length.toLocaleString()}/${DIRECT_MESSAGE_MAX_LENGTH.toLocaleString()}${length >= DIRECT_MESSAGE_MAX_LENGTH ? " · Character limit reached" : ""}`;
+}
+
 function conversationLabel(conversation: DirectMessageConversation): string {
   return conversation.peerDisplayName || "Connection";
 }
@@ -526,6 +556,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
   const [editingContent, setEditingContent] = useState("");
+  const [editLimitError, setEditLimitError] = useState<string | null>(null);
   const [deleteRequest, setDeleteRequest] = useState<{
     message: DirectMessage;
     scope: "me" | "everyone";
@@ -619,6 +650,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setReplyingTo(null);
     setEditingMessage(null);
     setEditingContent("");
+    setEditLimitError(null);
     setDeleteRequest(null);
     setComposerError(null);
     setMessageActionError(null);
@@ -1510,6 +1542,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     event?.preventDefault();
     if (!user || !userId || sending || !canCompose) return;
     const content = recordedAttachment ? "" : unconfirmedDraft ?? draft;
+    if (content.length > DIRECT_MESSAGE_MAX_LENGTH) { setComposerError(MESSAGE_LIMIT_FEEDBACK); return; }
     const sendAttachment = recordedAttachment ?? attachment;
     if ((!content.trim() && !sendAttachment) || sendingSelections.current.has(draftScope)) return;
     if (recordedAttachment) {
@@ -1837,6 +1870,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
 
   const saveEdit = () => {
     if (!user || !isCurrentRead || !editingMessage || editingMessage.conversationId !== activeConversationId || !editingContent.trim()) return;
+    if (editingContent.length > DIRECT_MESSAGE_MAX_LENGTH) { setEditLimitError(MESSAGE_LIMIT_FEEDBACK); return; }
     const message = editingMessage;
     const content = editingContent;
     const draftGeneration = editDraftGeneration.current;
@@ -2090,9 +2124,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </div>
             <div className={styles.inboxHeaderActions}>
               {themeToggle}
-              <button type="button" className={cn(styles.refreshButton, styles.inboxComposeButton)} aria-label="Compose message" onClick={() => {
-                setNewChatQuery(""); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false); setNewChatOpen(true);
-              }}><Pencil className="h-5 w-5" aria-hidden="true" /></button>
               <button type="button" className={styles.refreshButton} aria-label="New chat" onClick={() => {
                 setNewChatQuery(""); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false); setNewChatOpen(true);
               }}><Plus className="h-5 w-5" aria-hidden="true" /></button>
@@ -2630,6 +2661,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         setMessageActionError(null);
                                         setEditingMessage(editMessage);
                                         setEditingContent(editMessage.content);
+                                        setEditLimitError(null);
                                         return;
                                       }
                                       if (replyFocus.current !== opening) return;
@@ -2830,15 +2862,23 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       ref={composerRef}
                       value={draft}
                       onChange={(event) => {
+                        if (event.target.value.length > DIRECT_MESSAGE_MAX_LENGTH) {
+                          event.currentTarget.value = drafts.current.get(draftScope) ?? draft;
+                          setComposerError(MESSAGE_LIMIT_FEEDBACK);
+                          return;
+                        }
                         setComposerError(null);
                         persistedDraft.update(event.target.value);
                       }}
+                      onPaste={(event) => guardMessagePaste(event, setComposerError)}
+                      onBeforeInput={(event) => guardMessageTyping(event, setComposerError)}
                       placeholder={hasRouteSelection ? `Message ${selectedLabel}...` : "Message"}
                       maxLength={DIRECT_MESSAGE_MAX_LENGTH}
                       disabled={!canCompose || recordingVoice}
                       readOnly={sending || hasUnconfirmedSend}
                       rows={1}
                       className={styles.composerInput}
+                      aria-describedby="direct-message-length-feedback"
                       data-direct-message-composer-input="true"
                       onFocus={(event) => {
                         const input = event.currentTarget;
@@ -2866,16 +2906,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       restoreTriggerFocusOnSelect={false}
                       disabled={sending || recordingVoice || !canCompose || hasUnconfirmedSend}
                       onEmojiSelect={(emoji) => {
+                        if (!canCompose || sending || recordingVoice || hasUnconfirmedSend || ownerRef.current !== userId || selectionRef.current !== routeSelection) return;
                         const input = composerRef.current;
-                        const start = input?.selectionStart ?? draft.length;
+                        const current = drafts.current.get(draftScope) ?? draft;
+                        const start = input?.selectionStart ?? current.length;
                         const end = input?.selectionEnd ?? start;
-                        persistedDraft.update((current) => {
-                          const next = `${current.slice(0, start)}${emoji}${current.slice(end)}`;
-                          drafts.current.set(draftScope, next);
-                          return next;
-                        });
+                        const next = `${current.slice(0, start)}${emoji}${current.slice(end)}`;
+                        const accepted = next.length <= DIRECT_MESSAGE_MAX_LENGTH;
+                        if (accepted) { setComposerError(null); persistedDraft.update(next); }
+                        else setComposerError(MESSAGE_LIMIT_FEEDBACK);
+                        const generation = selectionGeneration.current;
                         requestAnimationFrame(() => {
-                          input?.focus(); input?.setSelectionRange(start + emoji.length, start + emoji.length);
+                          if (generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection || composerRef.current !== input) return;
+                          input?.focus(); input?.setSelectionRange(accepted ? start + emoji.length : start, accepted ? start + emoji.length : end);
                         });
                       }}
                     />
@@ -2897,19 +2940,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         )}
                       </button>}
                     </div>
-                    <span className="sr-only" aria-live="polite">
-                      {draft.length}/{DIRECT_MESSAGE_MAX_LENGTH}
-                    </span>
+                    <p id="direct-message-length-feedback" className={composerError || draft.length >= DIRECT_MESSAGE_MAX_LENGTH ? styles.composerError : draft.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "col-span-full m-0 text-xs text-muted-foreground" : "sr-only"} role={composerError || draft.length >= DIRECT_MESSAGE_MAX_LENGTH ? "status" : undefined} aria-live="polite">
+                      {composerError ?? messageLengthLabel(draft.length)}
+                    </p>
                     {draft && persistedDraft.status ? <span className="sr-only" role="status">{persistedDraft.status}</span> : null}
-                    {composerError ? (
-                      <p className={styles.composerError} role="status">
-                        {composerError}
-                      </p>
-                    ) : null}
                   </form>
                   </AgentDockPortal> : null}
               <Dialog modal open={Boolean(editingMessage)} onOpenChange={(open) => {
-                if (!open) { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); }
+                if (!open) { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }
               }}>
                 <DialogContent className={styles.editDialog} data-messages-type-scale srDescription="Update the text of your message."
                   onOpenAutoFocus={(event) => {
@@ -2925,16 +2963,29 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   <textarea id="message-edit-text" ref={editingInputRef}
                     value={editingContent} maxLength={DIRECT_MESSAGE_MAX_LENGTH}
                     className={styles.messageEditInput}
-                    onChange={(event) => { editDraftGeneration.current += 1; setEditingContent(event.target.value); }}
+                    aria-describedby="message-edit-length-feedback"
+                    onChange={(event) => {
+                      if (event.target.value.length > DIRECT_MESSAGE_MAX_LENGTH) {
+                        event.currentTarget.value = editingContent;
+                        setEditLimitError(MESSAGE_LIMIT_FEEDBACK);
+                        return;
+                      }
+                      editDraftGeneration.current += 1; setEditLimitError(null); setEditingContent(event.target.value);
+                    }}
+                    onPaste={(event) => guardMessagePaste(event, setEditLimitError)}
+                    onBeforeInput={(event) => guardMessageTyping(event, setEditLimitError)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229 && !window.matchMedia("(pointer: coarse)").matches) {
                         event.preventDefault();
                         saveEdit();
                       }
                     }} />
+                  <p id="message-edit-length-feedback" className={editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH ? "m-0 text-xs text-destructive" : editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"} role={editLimitError || editingContent.length >= DIRECT_MESSAGE_MAX_LENGTH ? "status" : undefined} aria-live="polite">
+                    {editLimitError ?? messageLengthLabel(editingContent.length)}
+                  </p>
                   <div className={styles.messageEditActions}>
-                    <Button onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); }}>Cancel</Button>
-                    <Button variant="blue-gradient" disabled={!editingContent.trim()} onClick={saveEdit}>Save</Button>
+                    <Button onClick={() => { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }}>Cancel</Button>
+                    <Button variant="blue-gradient" disabled={!editingContent.trim() || editingContent.length > DIRECT_MESSAGE_MAX_LENGTH} onClick={saveEdit}>Save</Button>
                   </div>
                   </div>
                 </DialogContent>
