@@ -51,7 +51,7 @@ export default defineConfig({
   // failing legs ran a test three times before going red. The same budget
   // applies to the macOS editor-performance lane, which uses this config.
   retries: process.env.CI ? 1 : 0,
-  workers: process.env.CI ? ciWorkers() : undefined,
+  workers: process.env.GITHUB_ACTIONS === "true" ? ciWorkers() : Math.min(2, ciWorkers()),
   shard: parsePlaywrightShard(process.env.PLAYWRIGHT_SHARD),
   reporter: process.env.CI
     ? process.env.PLAYWRIGHT_LINE_REPORTER === "1"

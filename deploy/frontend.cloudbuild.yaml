@@ -336,6 +336,7 @@ steps:
           --build-arg NEXT_PUBLIC_APP_URL=$$APP_FRONTEND_ORIGIN_VAL \
           --build-arg NEXT_PUBLIC_PASSKEY_RP_ID=$$PASSKEY_RP_ID \
           --build-arg NEXT_PUBLIC_APP_ENV=${_APP_ENV} \
+          --build-arg NEXT_PUBLIC_PUPPY_ONE_ENABLED=${_PUPPY_ONE_ENABLED} \
           --build-arg NEXT_PUBLIC_OBSERVABILITY_ENABLED=${_OBSERVABILITY_ENABLED} \
           --build-arg NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED=${_ONE_WALLET_CARD_ENABLED} \
           --build-arg NEXT_PUBLIC_ONE_WALLET_ENABLED=${_ONE_WALLET_ENABLED} \
@@ -493,6 +494,7 @@ substitutions:
   _FRONTEND_RUNTIME_SERVICE_ACCOUNT: ""
   _REGION: us-central1
   _APP_ENV: production
+  _PUPPY_ONE_ENABLED: ""
   _SECRET_PREFIX: ""
   _OBSERVABILITY_ENABLED: "true"
   # The browser RP ID is derived from APP_FRONTEND_ORIGIN in the Cloud SDK

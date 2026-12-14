@@ -143,8 +143,8 @@ export function isByocSelectableOnBuild(): boolean {
 }
 
 /**
- * Whether Puppy One desktop loopback pairing is live on this build.
- * Live in Dev and local development; gracefully marked Coming soon on UAT and Production.
+ * All clients use the same build gate. An enabled build still needs private
+ * placement and a device grant. Release builds opt in separately per lane.
  */
 export function isPuppyLiveOnBuild(): boolean {
   if (process.env.NEXT_PUBLIC_PUPPY_ONE_ENABLED === "1") return true;

@@ -118,7 +118,7 @@ def test_image_build_steps_stay_identical_to_the_combined_build() -> None:
 
 
 def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract():
-    """Only the reviewed SDK and staging Location build arguments may differ."""
+    """Replay each reviewed change and reject any other recovery recipe drift."""
     source = "84b80bcab6b5b7a4de21a5a992d3c969dacba5b9"
     runtime = _steps(FRONTEND_IMAGE_BUILD)["resolve-google-contacts-client-config"]
     assert re.fullmatch(
@@ -144,6 +144,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
                 step["name"], step["env"] = runtime["name"], runtime["env"]
                 changed += 1
         historical["substitutions"]["_ONE_MAIN_CHAT_LOCATION_ENABLED"] = "false"
+        historical["substitutions"]["_PUPPY_ONE_ENABLED"] = ""
         build_step = next(
             step for step in historical["steps"] if step["id"] == "build-frontend-image"
         )
@@ -156,6 +157,10 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
         assert body.count(cache_note) == 1
         body = body.replace(cache_note, "")
         line_end = " " + chr(92) + "\n"
+        environment_arg = "  --build-arg NEXT_PUBLIC_APP_ENV=${_APP_ENV}" + line_end
+        puppy_arg = "  --build-arg NEXT_PUBLIC_PUPPY_ONE_ENABLED=${_PUPPY_ONE_ENABLED}" + line_end
+        assert body.count(environment_arg) == 1
+        body = body.replace(environment_arg, environment_arg + puppy_arg)
         check_in_arg = "  --build-arg NEXT_PUBLIC_ONE_LOCATION_NEARBY_CHECK_IN=${_ONE_LOCATION_NEARBY_CHECK_IN}"
         location_arg = "  --build-arg NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=${_ONE_MAIN_CHAT_LOCATION_ENABLED}"
         assert body.count(check_in_arg + line_end) == 1

@@ -84,6 +84,7 @@ kctl() {
         env={
             **os.environ,
             "DEPLOY_ENV": environment,
+            "PUPPY_ONE_ENABLED": "1" if environment == "uat" else "",
             "EDGE_SA": subject["name"],
             "WORK_DIR": str(tmp_path),
         },
@@ -136,6 +137,7 @@ kctl() {
         env={
             **os.environ,
             "DEPLOY_ENV": environment,
+            "PUPPY_ONE_ENABLED": "1" if environment == "uat" else "",
             "EDGE_SA": "edge@example.invalid",
             "IMAGE_REF": UAT_BACKEND_IMAGE,
             "SANDBOX_OAUTH_ENV": "",
@@ -158,6 +160,9 @@ kctl() {
     ]
     assert notice_settings == ([("sandbox", "true")] if notice_enabled else [])
     assert applied[-1]["spec"].get("updateStrategy") == {"type": "Recreate"}
+    sandbox = next(c for c in containers if c["name"] == "sandbox")
+    relay = [e["value"] for e in sandbox["env"] if e["name"] == "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED"]
+    assert relay == [{"dev": "1", "uat": "uat", "production": "0"}[environment]]
     calls = (tmp_path / "calls").read_text().splitlines()
     assert calls == ["apply"]
 
@@ -231,6 +236,20 @@ def test_ready_frontend_overlaps_providers_without_replacing_any_gate_or_backend
     assert config["substitutions"]["_WEB_IMAGE_REFERENCE"] == release["_IMAGE_REFERENCE"]
     assert config["substitutions"][module.LOCATION_CHAT_FLAG] == "false"
     assert "_WEB_" + module.LOCATION_CHAT_FLAG[1:] not in config["substitutions"]
+    assert "_WEB_" + module.PUPPY_FLAG[1:] not in config["substitutions"]
+    # A divergent connector must retain its own value even near the build limit.
+    alternate = module.frontend_parallel_config(
+        backend,
+        frontend,
+        backend_values | {module.PUPPY_FLAG: "1"},
+        release | {module.PUPPY_FLAG: "1", "_VPC_CONNECTOR": "fixture-connector"},
+    )
+    assert alternate["substitutions"]["_WEB_VPC_CONNECTOR"] == "fixture-connector"
+    assert alternate["substitutions"]["_VPC_CONNECTOR"] == ""
+    with pytest.raises(ValueError, match="Puppy"):
+        module.frontend_parallel_config(
+            backend, frontend, backend_values | {module.PUPPY_FLAG: "1"}, release
+        )
     assert len(config["substitutions"]) <= 200
     with pytest.raises(ValueError, match="matching frontend and backend flags"):
         module.frontend_parallel_config(
@@ -240,7 +259,15 @@ def test_ready_frontend_overlaps_providers_without_replacing_any_gate_or_backend
     # preserved. Only custom substitution names and explicit ordering change.
     remap = {
         key: key
-        if key in module.SHARED_SUBSTITUTIONS | {module.LOCATION_CHAT_FLAG, "_SECRET_PREFIX"}
+        if key
+        in module.SHARED_SUBSTITUTIONS
+        | {
+            module.LOCATION_CHAT_FLAG,
+            module.PUPPY_FLAG,
+            "_SECRET_PREFIX",
+            "_VPC_CONNECTOR",
+            "_RATE_LIMIT_STORAGE_URI_SECRET",
+        }
         else "_WEB_" + key[1:]
         for key in frontend["substitutions"]
     }
