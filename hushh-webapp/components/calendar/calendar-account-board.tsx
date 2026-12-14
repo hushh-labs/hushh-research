@@ -436,9 +436,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <AppPageContentRegion>
     <div className={styles.content} data-calendar-account-board data-calendar-presentation>
       {connectionNotice}
-      <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
       <div role="tabpanel" id={`top-shell-calendar-panel-${tab}`} aria-labelledby={`top-shell-calendar-tab-${tab}`}>
       {tab === "board" ? scheduleView : tab === "invitations" ? <section className={styles.secondary} aria-label="Invitations">
+        <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
+
         {/* The account is chosen in the top bar beside the profile, the one selector for this tab. */}
         {status.accounts?.find(account => account.account_id === invitationAccount)?.connected ? <CalendarInvitationsBoard key={invitationAccount} userId={userId} accountId={invitationAccount} onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} accountEmail={status.accounts.find(account => account.account_id === invitationAccount)?.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={invitationAccount === "default" ? onConnect : () => onReconnectAccount(invitationAccount)} onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({ start_at: startAt, end_at: endAt, accountId: invitationAccount, scope: "account", titleHint: request.title, timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision } })} /> : <p role="alert">Reconnect this account to see its invitations.</p>}
       </section> : <section className={styles.secondary} aria-label="Calendar insights">

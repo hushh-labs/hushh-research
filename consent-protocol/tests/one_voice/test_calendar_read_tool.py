@@ -340,13 +340,17 @@ async def test_missing_binding_uses_provider_state_for_recovery(context, status,
 @pytest.mark.parametrize(
     "utterance",
     [
+        "Show my working hours",
+        "Block Friday mornings in my availability schedule",
+        "List my booking links and requests",
+        "Give me a 30 minute booking link",
         "Show my pending invitations",
         "Accept tomorrow's client meeting",
         "Decline my 3 PM invitation",
         "I can't attend. Ask the organizer to choose another time",
     ],
 )
-async def test_invitation_voice_requests_handoff_without_provider_effects(context, utterance):
+async def test_calendar_voice_requests_handoff_without_provider_effects(context, utterance):
     ctx, service = context
     result = await ToolExecutor().call(ctx, "continue_calendar_in_chat", {"request": utterance})
     assert result.result.status == "chat_review_pending"

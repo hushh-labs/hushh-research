@@ -63,7 +63,7 @@ function ScheduleEditor({
           <>
             {!values.length && "Off"}
             {values.map((v, i) => (
-              <div key={i} className="flex items-center gap-1">
+              <div key={i} className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
                 {(["start", "end"] as const).map((k) => (
                   <input
                     key={k}
@@ -306,8 +306,8 @@ export function BookingWorkspace({
   }
   const schedule = review?.schedule || review?.schedule_preview;
   return (
-    <SurfaceCard className="my-3 space-y-3 p-4 text-sm">
-      <div className="flex items-center justify-between">
+    <SurfaceCard className="mx-auto my-3 w-full min-w-0 max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] space-y-3 p-4 text-sm [overflow-wrap:anywhere] [&_input]:min-w-0 [&_input]:max-w-full [&_select]:min-w-0 [&_button]:max-w-full">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <strong className="text-base font-semibold">
           {reviewId
             ? "Review Calendar settings"
@@ -500,7 +500,7 @@ export function BookingWorkspace({
                   <summary className="cursor-pointer font-medium">
                     Advanced Settings
                   </summary>
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {workspace && (
                       <label>
                         Schedule
