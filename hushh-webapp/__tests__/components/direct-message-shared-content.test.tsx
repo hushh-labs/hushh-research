@@ -70,6 +70,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     OneLocationStateResource.discardAll();
     CacheService.getInstance().clear();
   });
@@ -113,6 +114,57 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     );
     expect(screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`)).toBeTruthy();
     expect(screen.getByText("Live location")).toBeTruthy();
+  });
+
+  it("shows the server end time and ends a timed location card without another network read", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-14T12:00:00Z"));
+    mockAuthState.userId = "user-owner";
+    const expiresAt = "2026-12-14T12:00:02Z";
+    const getState = vi.spyOn(OneLocationService, "getState").mockResolvedValue({
+      ownerGrants: [{
+        id: SAMPLE_UUID, ownerUserId: "user-owner", recipientUserId: "user-peer",
+        recipientKeyId: "key", status: "active", consentScope: "location.live",
+        capabilityScopes: [], durationMode: "timed", durationHours: 1, expiresAt,
+      }],
+      receivedGrants: [],
+    } as Awaited<ReturnType<typeof OneLocationService.getState>>);
+    await act(async () => {
+      render(
+        <VaultContext.Provider value={createVaultContext()}>
+          <DirectMessageSharedLedgerProvider>
+            <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer />
+          </DirectMessageSharedLedgerProvider>
+        </VaultContext.Provider>,
+      );
+    });
+    const card = screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`);
+    expect(card.textContent).toContain("Active");
+    expect(card.textContent).toContain("Ends ");
+    expect(card.querySelector("time")?.dateTime).toBe(expiresAt);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(card.textContent).toContain("Ended");
+    expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    expect(getState).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an open-ended location share explicit without manufacturing an end time", async () => {
+    mockAuthState.userId = "user-owner";
+    vi.spyOn(OneLocationService, "getState").mockResolvedValue({
+      ownerGrants: [{
+        id: SAMPLE_UUID, ownerUserId: "user-owner", recipientUserId: "user-peer",
+        recipientKeyId: "key", status: "active", consentScope: "location.live",
+        capabilityScopes: [], durationMode: "until_stopped", durationHours: null,
+      }],
+      receivedGrants: [],
+    } as Awaited<ReturnType<typeof OneLocationService.getState>>);
+    render(
+      <VaultContext.Provider value={createVaultContext()}>
+        <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer />
+      </VaultContext.Provider>,
+    );
+    await screen.findByText("Shared until stopped");
+    expect(screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`).querySelector("time")).toBeNull();
   });
 
   it("coalesces N info-request cards onto one cached Consent Center read without force or focus storms", async () => {
