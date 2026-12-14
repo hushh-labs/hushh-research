@@ -2172,6 +2172,8 @@ article[data-message-role="peer"] .messageActionError { grid-row: 3; }
   background: var(--chat-surface); color: var(--chat-text);
   font-size: var(--messages-reaction-size); line-height: 18px;
 }
-.reactionChip { place-items: center; }
+/* Attach the badge to its bubble edge; keep the remaining 44px target below it. */
+.reactionChip { place-items: start; }
+article[data-message-role="user"] .reactionChip { justify-items: end; }
 .reactionChip[data-reacted-by-viewer="true"] .reactionBadge { border-color: var(--chat-accent); background: var(--chat-blue-tint); }
 .messageDeliveryState svg { width: var(--messages-receipt-icon-size); height: var(--messages-receipt-icon-size); }
