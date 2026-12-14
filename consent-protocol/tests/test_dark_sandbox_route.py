@@ -1,0 +1,242 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hussh
+"""Exercise production dark routing, including a public gateway coupled to stage."""
+
+import importlib.util
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts/deploy"
+TAG = "dark-112233-1"
+LIVE = "sandbox-edge-gateway-00041-rx8"
+HUB = "https://consent-protocol-fixture-uc.a.run.app"
+EDGE = "https://sandbox-edge-gateway-fixture-uc.a.run.app"
+DARK = EDGE.replace("https://", f"https://{TAG}---")
+STAGE = HUB.replace("https://", "https://stage---")
+IMAGE = "repo@sha256:" + "a" * 64
+
+
+def load_route():
+    spec = importlib.util.spec_from_file_location("route", SCRIPT / "dark_sandbox_route.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def revision(name, **settings):
+    return {
+        "metadata": {"name": name},
+        "spec": {
+            "containers": [
+                {"env": [{"name": k, "value": v} for k, v in settings.items()], "image": IMAGE}
+            ]
+        },
+        "status": {"conditions": [{"type": "Ready", "status": "True"}]},
+    }
+
+
+def test_route_is_bound_to_serving_revisions_and_public_baseline(monkeypatch):
+    route = load_route()
+    rows = [{"percent": 100, "revisionName": LIVE}]
+    candidate = f"{route.EDGE}-{TAG}"
+    docs = {
+        route.API: {"status": {"url": HUB}},
+        route.EDGE: {"status": {"url": EDGE, "traffic": rows}},
+        LIVE: revision(LIVE, HUSSH_HUB_URL=HUB, HUSSH_SANDBOX_POOL="hussh-one-warm-pool"),
+        candidate: revision(
+            candidate,
+            HUSSH_HUB_URL=STAGE,
+            HUSSH_SANDBOX_POOL=f"one-{TAG}",
+            HUSSH_SANDBOX_EDGE_PUBLIC_URL=DARK,
+        ),
+        "api-rev": revision(
+            "api-rev", HUSSH_HUB_BASE_URL=STAGE, HUSSH_SANDBOX_EDGE_PUBLIC_URL=DARK
+        ),
+    }
+    monkeypatch.setattr(route, "describe", lambda kind, name: docs[name])
+    assert route.verify(TAG) == LIVE
+    rows.append({"tag": TAG, "url": DARK, "revisionName": candidate})
+    with pytest.raises(SystemExit, match="already in use"):
+        route.verify(TAG)
+    assert route.verify(TAG, public=LIVE, image=IMAGE, candidate="api-rev") == DARK
+    with pytest.raises(SystemExit, match="public Edge revision changed"):
+        route.verify(TAG, public="other")
+    with pytest.raises(SystemExit, match="image mismatch"):
+        route.verify(TAG, public=LIVE, image="other")
+    for key, invalid in [("percent", 1), ("revisionName", LIVE), ("url", EDGE)]:
+        with monkeypatch.context() as patch:
+            patch.setitem(rows[1], key, invalid)
+            with pytest.raises(SystemExit):
+                route.verify(TAG, public=LIVE)
+    for name, key, invalid in [
+        (LIVE, "HUSSH_HUB_URL", STAGE),
+        (candidate, "HUSSH_SANDBOX_POOL", "hussh-one-warm-pool"),
+        (candidate, "HUSSH_HUB_URL", HUB),
+        ("api-rev", "HUSSH_SANDBOX_EDGE_PUBLIC_URL", EDGE),
+        ("api-rev", "HUSSH_HUB_BASE_URL", HUB),
+    ]:
+        env = docs[name]["spec"]["containers"][0]["env"]
+        with monkeypatch.context() as patch:
+            patch.setitem(next(x for x in env if x["name"] == key), "value", invalid)
+            with pytest.raises(SystemExit):
+                route.verify(TAG, public=LIVE, candidate="api-rev")
+
+
+def test_dark_reconcile_cannot_change_public_resources(tmp_path):
+    # Shell functions simulate cloud clients. The real reconciler renders and submits manifests.
+    stubs = r"""
+python3() {
+  case "$*" in
+    *dark_sandbox_route.py*--image*) echo "$DARK_URL" ;;
+    *dark_sandbox_route.py*) echo "$PUBLIC_EDGE_REVISION" ;;
+    *) command python3 "$@" ;;
+  esac
+}
+curl() { [[ "$*" == *"$DARK_URL/health" ]]; }
+gcloud() {
+  echo "$*" >> "$OUT/cloud"
+  case "$*" in
+    "secrets describe "*|"iam service-accounts describe "*) ;;
+    "container clusters describe "*clusterCaCertificate*) echo Y2E= ;;
+    "container clusters describe "*) echo 192.0.2.1 ;;
+    "artifacts docker images describe "*"$HUSSH_EXPECTED_POD_TAG"*) echo "$DIGEST" ;;
+    "run services describe consent-protocol "*) echo "$HUB_URL_STUB" ;;
+    "run services describe sandbox-edge-gateway "*) echo "$EDGE_URL_STUB" ;;
+    "run services describe hushh-webapp "*) echo https://frontend.invalid ;;
+    "run deploy sandbox-edge-gateway "*) cp "$ENV_FILE" "$OUT/edge.yaml" ;;
+    *) return 92 ;;
+  esac
+}
+kubectl() {
+  shift 3
+  echo "$*" >> "$OUT/kube"
+  case "$*" in
+    *"get role "*) cat "$OUT/role" ;;
+    *"get rolebinding "*) cat "$OUT/binding" ;;
+    *"get secret "*|*"rollout status "*) ;;
+    *"get svc "*) echo 192.0.2.2 ;;
+    "apply -f "*) cp "$3" "$OUT/rendered.yaml" ;;
+    *) return 93 ;;
+  esac
+}
+source scripts/deploy/reconcile-sandbox-cluster.sh
+"""
+    namespace = {"namespace": "hussh-agents"}
+    group = "rbac.authorization.k8s.io"
+    (tmp_path / "role").write_text(
+        json.dumps(
+            {
+                "metadata": namespace,
+                "rules": [
+                    {
+                        "apiGroups": ["", "extensions.agents.x-k8s.io"],
+                        "resources": ["sandboxclaims", "sandboxwarmpools", "pods"],
+                        "verbs": ["get", "patch", "create", "delete"],
+                    }
+                ],
+            }
+        )
+    )
+    (tmp_path / "binding").write_text(
+        json.dumps(
+            {
+                "metadata": namespace,
+                "roleRef": {"apiGroup": group, "kind": "Role", "name": "sandbox-edge-allocator"},
+                "subjects": [{"apiGroup": group, "kind": "User", "name": "edge@example.invalid"}],
+            }
+        )
+    )
+    env = {
+        "OUT": str(tmp_path),
+        "GCP_PROJECT_ID": "hushh-pda",
+        "HUSSH_SANDBOX_EDGE_SA": "edge@example.invalid",
+        "HUSSH_EXPECTED_POD_TAG": "prod-" + "b" * 40 + "-112233-1",
+        "DARK_URL": DARK,
+        "DARK_EDGE_TAG": TAG,
+        "PUBLIC_EDGE_REVISION": LIVE,
+        "HUSSH_SANDBOX_WARM_REPLICAS": "0",
+        "SANDBOX_HUB_TAG": "stage",
+        "DIGEST": IMAGE.split("@")[1],
+        "HUB_URL_STUB": HUB,
+        "EDGE_URL_STUB": EDGE,
+        "CLOUDSDK_AUTH_ACCESS_TOKEN": "fixture",
+    }
+
+    def reconcile(**changes):
+        return subprocess.run(  # noqa: S603
+            ["/bin/bash", "-euc", stubs],
+            cwd=ROOT,
+            env={**env, **changes},
+            text=True,
+            capture_output=True,
+            timeout=12,
+        )
+
+    assert reconcile(HUSSH_SANDBOX_WARM_REPLICAS="1").returncode
+    assert reconcile(DARK_EDGE_TAG="dark-456-1").returncode
+    assert reconcile(DIGEST="").returncode
+    assert not (tmp_path / "kube").exists()
+    result = reconcile()
+    assert result.returncode == 0, result.stderr
+    cloud = (tmp_path / "cloud").read_text()
+    assert "consent-protocol-pod:latest" not in cloud and "versions access" not in cloud
+    assert "--no-traffic" in cloud and "--min-instances=0" in cloud
+    assert "--allow-unauthenticated" not in cloud and "--tag=" + TAG in cloud
+    assert "services update" not in cloud and cloud.count("run deploy ") == 1
+    kube = (tmp_path / "kube").read_text()
+    assert kube.count("apply -f") == 1 and "delete" not in kube and "create " not in kube
+    template, pool = yaml.safe_load_all((tmp_path / "rendered.yaml").read_text())
+    edge = yaml.safe_load((tmp_path / "edge.yaml").read_text())
+    assert pool["metadata"]["name"] == edge["HUSSH_SANDBOX_POOL"] == "one-" + TAG
+    assert pool["spec"]["replicas"] == 0
+    assert (
+        pool["spec"]["sandboxTemplateRef"]["name"] == template["metadata"]["name"] == "pod-" + TAG
+    )
+    assert template["spec"]["podTemplate"]["spec"]["containers"][0]["image"].endswith(
+        "@" + env["DIGEST"]
+    )
+    assert edge["HUSSH_HUB_URL"] == STAGE and edge["HUSSH_SANDBOX_EDGE_PUBLIC_URL"] == DARK
+
+
+def test_primary_and_phone_fallback_do_not_share_dark_bindings():
+    run = r"""
+source scripts/deploy/backend-phone-rollback.sh
+stage_phone_rollback() { printf 'rollback %s\n' "$*"; }
+capture() { printf 'primary %s\n' "$*"; }
+_DARK_EDGE_ROUTE=fixture
+dark_candidate_env=route=isolated
+deploy_phone_phase standard fake fake production hushh-pda true capture '--set-env-vars=^|^route=live' --no-traffic
+"""
+    lines = subprocess.check_output(["/bin/bash", "-euc", run], cwd=ROOT, text=True).splitlines()  # noqa: S603
+    assert "route=live" in lines[0] and "route=isolated" not in lines[0]
+    assert lines[1] == "primary --set-env-vars=^|^route=isolated --no-traffic"
+
+
+@pytest.mark.parametrize("problem", [None, "missing", "wrong-tag", "traffic", "live", "empty"])
+def test_dark_stage_requires_unchanged_public_and_exact_candidate(problem):
+    route = load_route()
+    live = {"revisionName": "live", "percent": 100}
+    stage = {"tag": "stage", "revisionName": "candidate"}
+    rows = [live, stage]
+    if problem == "missing":
+        rows.pop()
+    elif problem == "wrong-tag":
+        stage["revisionName"] = "stale"
+    elif problem == "traffic":
+        stage["percent"] = 1
+    elif problem == "live":
+        live["revisionName"] = "changed"
+    elif problem == "empty":
+        rows.clear()
+    doc = {"status": {"traffic": rows}}
+    if problem:
+        with pytest.raises(SystemExit):
+            route.verify_stage(doc, "live", "candidate", True)
+    else:
+        route.verify_stage(doc, "live", "candidate", True)
+        route.verify_stage(doc, "live", "", False)

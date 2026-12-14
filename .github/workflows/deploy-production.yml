@@ -529,7 +529,7 @@ jobs:
           # The current YAML invokes extracted helpers even for an older image.
           mkdir -p "${RUNNER_TEMP}/release-tools/backend-deploy"
           for tool in backend-deploy.sh backend-phone-rollback.sh backend-app-surface-settings.sh backend-capacity-settings.sh backend-model-settings.sh backend-drive-search-settings.sh backend-drive-secret-settings.sh commerce-preview-bindings.sh \
-            verify-managed-vertex-runtime.sh scope-commerce-secrets.sh pod-release-env.sh preserve-pod-release.py reconcile-sandbox-cluster.sh reconcile-uat-sandbox-edge.sh; do
+            verify-managed-vertex-runtime.sh scope-commerce-secrets.sh pod-release-env.sh preserve-pod-release.py dark_sandbox_route.py reconcile-sandbox-cluster.sh reconcile-uat-sandbox-edge.sh; do
             cp "scripts/deploy/${tool}" "${RUNNER_TEMP}/release-tools/backend-deploy/${tool}"
           done
           mkdir -p "${RUNNER_TEMP}/release-tools/phone" "${RUNNER_TEMP}/release-tools/sso"
@@ -746,6 +746,17 @@ jobs:
             exit 1
           fi
 
+      - name: Verify public sandbox independence before dark deployment
+        id: sandbox-baseline
+        if: env.TRAFFIC_POSTURE == 'stage_dark' && inputs.scope != 'frontend'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="dark-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          public="$(python3 scripts/deploy/dark_sandbox_route.py --tag "$tag")"
+          echo "public=$public" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
       - name: Restore reviewed frontend recipes for recorded recovery
         if: inputs.sha == '84b80bcab6b5b7a4de21a5a992d3c969dacba5b9' && !inputs.frontend_auth_domain_refresh && inputs.restoration_validation_run == ''
         shell: bash
@@ -862,6 +873,12 @@ jobs:
             extra=(--no-candidates)
           elif [[ -n "$RESTORATION_RUN" || "$PHONE_DEPLOY_PHASE" == cold || "$STAGED_WORKER_LOADED" == true ]]; then
             extra=(--candidate-service consent-protocol)
+            if [[ "$PHONE_DEPLOY_PHASE" == standard && -n "$PHONE_ROLLBACK_SHA" ]]; then
+              extra+=(--additional-candidate-service consent-protocol)
+              if [[ "$TRAFFIC_POSTURE" == stage_dark && "$STAGED_WORKER_LOADED" == true && -z "$RESTORATION_RUN" ]]; then
+                extra+=(--dark-api-pair)
+              fi
+            fi
           elif [ -n "$PHONE_ROLLBACK_SHA" ]; then
             extra=(--additional-candidate-service consent-protocol)
           fi
@@ -1576,6 +1593,7 @@ jobs:
         env:
           PROD_CURATED_MCP_CONNECTORS: ${{ vars.CURATED_MCP_CONNECTORS_PROD || 'false' }}
           CONNECTOR_PRODUCTION_OWNER_COHORT: ${{ vars.CONNECTOR_PRODUCTION_OWNER_COHORT_PROD || '' }}
+          PRODUCTION_DRIVE_CANDIDATE_ONLY: ${{ env.TRAFFIC_POSTURE == 'stage_dark' && 'true' || 'false' }}
           PRODUCTION_DRIVE_ACTIVE: ${{ steps.drive-mode.outputs.active }}
           CONSENT_CENTER_SUMMARY_V2_ENABLED: ${{ vars.CONSENT_CENTER_SUMMARY_V2_ENABLED || 'true' }}
           HUSSH_TRUSTED_DEVICE_ENABLED: ${{ vars.HUSSH_TRUSTED_DEVICE_ENABLED || 'false' }}
@@ -1652,6 +1670,10 @@ jobs:
               exit 0
             fi
             echo "Unfenced database verification failed; retaining the release fence."
+          fi
+          if [[ "$TRAFFIC_POSTURE" == stage_dark ]]; then
+            echo "Dark staging cannot install a shared account deletion fence." >&2
+            exit 1
           fi
           echo "required=true" >> "$GITHUB_OUTPUT"
 
@@ -1783,7 +1805,9 @@ jobs:
               | tee /tmp/prod-account-deletion-fence-premigration.log
           fi
 
-          if [ -n "$RESTORATION_RUN" ]; then
+          if [[ "$TRAFFIC_POSTURE" == stage_dark ]]; then
+            (cd consent-protocol && "${{ env.PROTOCOL_PYTHON }}" db/migrate.py --release --release-environment production --migration-mode observe)
+          elif [ -n "$RESTORATION_RUN" ]; then
             "${{ env.PROTOCOL_PYTHON }}" deploy/account-deletion/restoration_database.py prepare \
               --sha "${{ inputs.sha }}" --run-id "$GITHUB_RUN_ID" \
               --output /tmp/prod-migration-release-manifest.json --github-output "$GITHUB_OUTPUT"
@@ -1815,7 +1839,9 @@ jobs:
             export GOOGLE_CLOUD_PROJECT="${{ env.GCP_PROJECT_ID }}"
             (
               cd consent-protocol
-              "${{ env.PROTOCOL_PYTHON }}" scripts/ops/reconcile_google_drive_prod_connector.py --activate
+              if [[ "$TRAFFIC_POSTURE" != stage_dark ]]; then
+                "${{ env.PROTOCOL_PYTHON }}" scripts/ops/reconcile_google_drive_prod_connector.py --activate
+              fi
               "${{ env.PROTOCOL_PYTHON }}" scripts/ops/reconcile_google_drive_prod_connector.py
             )
           fi
@@ -1973,6 +1999,10 @@ jobs:
             fi
           fi
           if [ ! -f consent-protocol/hushh_mcp/services/agent_sandbox/sentinel_proxy_server.py ]; then
+            if [[ "$TRAFFIC_POSTURE" == stage_dark ]]; then
+              echo "Missing dark sandbox runtime" >&2
+              exit 1
+            fi
             echo "Confidential Sandbox sentinel runtime is absent on target SHA ${TARGET_SHA}; skipping sandbox cluster reconciliation."
             exit 0
           fi
@@ -1980,11 +2010,12 @@ jobs:
           gcloud builds submit \
             --project="${{ env.GCP_PROJECT_ID }}" \
             --config=deploy/pod-image.cloudbuild.yaml \
-            "--substitutions=_DEPLOY_ENV=production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_IMAGE_TAG=${pod_tag},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
+            "--substitutions=_DEPLOY_ENV=production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_IMAGE_TAG=${pod_tag},_TRAFFIC_POSTURE=${TRAFFIC_POSTURE},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
           if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
             HUSSH_EXPECTED_POD_TAG="${pod_tag}" \
-              HUSSH_SANDBOX_WARM_REPLICAS="${{ vars.SANDBOX_DARK_WARM_REPLICAS_PROD || '1' }}" \
-              SANDBOX_HUB_TAG=stage \
+              HUSSH_SANDBOX_WARM_REPLICAS=0 SANDBOX_HUB_TAG=stage \
+              DARK_EDGE_TAG="${{ steps.sandbox-baseline.outputs.tag }}" \
+              PUBLIC_EDGE_REVISION="${{ steps.sandbox-baseline.outputs.public }}" \
               bash scripts/deploy/reconcile-sandbox-cluster.sh
           else
             HUSSH_EXPECTED_POD_TAG="${pod_tag}" bash scripts/deploy/reconcile-sandbox-cluster.sh
@@ -2039,7 +2070,7 @@ jobs:
             BACKEND_SUBSTITUTIONS="${BACKEND_SUBSTITUTIONS},_PUPPY_ONE_ENABLED=${PUPPY_ONE_ENABLED:-0}"
           fi
           if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
-            BACKEND_SUBSTITUTIONS="${BACKEND_SUBSTITUTIONS/_CLOUD_RUN_MIN_INSTANCES=2/_CLOUD_RUN_MIN_INSTANCES=2:1}"
+            BACKEND_SUBSTITUTIONS+=",_DARK_EDGE_ROUTE=${{ steps.sandbox-baseline.outputs.tag }}:${{ steps.sandbox-baseline.outputs.public }}"
           fi
           # Same sizing as UAT: two gunicorn workers plus the E5 query leaf
           # outgrow the 1Gi default, and an out-of-memory kill drops every
@@ -2389,7 +2420,7 @@ jobs:
           set -euo pipefail
           SUBSTITUTIONS="_FRONTEND_SERVICE=${{ env.FRONTEND_SERVICE }},_REGION=${{ env.GCP_REGION }},_CLOUD_RUN_NO_TRAFFIC=true,_CLOUD_RUN_MEMORY=1Gi,_CLOUD_RUN_CONCURRENCY=25,_CLOUD_RUN_MIN_INSTANCES=2,_CLOUD_RUN_MAX_INSTANCES=20,_CLOUD_RUN_TIMEOUT_SECONDS=300,_DEPLOY_SOURCE=deploy-production,_DEPLOY_SHA=${{ github.event.inputs.sha }},_GITHUB_RUN_ID=${{ github.run_id }},_GITHUB_RUN_ATTEMPT=${{ github.run_attempt }}"
           if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
-            SUBSTITUTIONS="${SUBSTITUTIONS/_CLOUD_RUN_MIN_INSTANCES=2/_CLOUD_RUN_MIN_INSTANCES=2:1}"
+            SUBSTITUTIONS+=",_TRAFFIC_POSTURE=stage_dark"
           fi
           if [ -z "${FRONTEND_BUILD_SUBSTITUTIONS}" ]; then
             echo "Refusing frontend deploy: the frontend build substitutions were not resolved." >&2
@@ -2693,87 +2724,24 @@ jobs:
           PROMOTE_DARK_TRAIN: ${{ inputs.promote_dark_train || 'false' }}
         run: |
           set -euo pipefail
-          retire_superseded_warm_stage_revisions() {
-            local service_name="$1"
-            local keep_extra="${2:-}"
-            local svc_json="/tmp/retire-warm-${service_name}-svc.json"
-            local revs_json="/tmp/retire-warm-${service_name}-revs.json"
-            gcloud run services describe "${service_name}" \
-              --project="${{ env.GCP_PROJECT_ID }}" \
-              --region="${{ env.GCP_REGION }}" \
-              --format=json > "${svc_json}"
-            gcloud run revisions list \
-              --service="${service_name}" \
-              --project="${{ env.GCP_PROJECT_ID }}" \
-              --region="${{ env.GCP_REGION }}" \
-              --format=json > "${revs_json}"
-            SVC_JSON="${svc_json}" REVS_JSON="${revs_json}" KEEP_EXTRA="${keep_extra}" python3 - <<'PY' | while IFS= read -r stale_rev; do
-          import json, os
-          from pathlib import Path
-
-          svc = json.loads(Path(os.environ["SVC_JSON"]).read_text(encoding="utf-8"))
-          revs = json.loads(Path(os.environ["REVS_JSON"]).read_text(encoding="utf-8"))
-          protected = {
-              x.strip()
-              for x in os.environ.get("KEEP_EXTRA", "").split(",")
-              if x.strip()
-          }
-          status = svc.get("status") or {}
-          for key in ("latestReadyRevisionName", "latestCreatedRevisionName"):
-              val = str(status.get(key) or "").strip()
-              if val:
-                  protected.add(val)
-          for entry in (status.get("traffic") or []):
-              if not isinstance(entry, dict):
-                  continue
-              rev = str(entry.get("revisionName") or "").strip()
-              pct = int(entry.get("percent") or 0)
-              tag = str(entry.get("tag") or "").strip()
-              if rev and (pct > 0 or tag):
-                  protected.add(rev)
-          for rev_obj in revs:
-              if not isinstance(rev_obj, dict):
-                  continue
-              meta = rev_obj.get("metadata") or {}
-              name = str(meta.get("name") or "").strip()
-              if not name or name in protected:
-                  continue
-              ann = meta.get("annotations") or {}
-              try:
-                  min_scale = int(str(ann.get("autoscaling.knative.dev/minScale") or "0"))
-              except ValueError:
-                  min_scale = 0
-              if min_scale > 0:
-                  print(name)
-          PY
-              if [ -n "${stale_rev}" ]; then
-                echo "Retiring superseded warm stage revision ${stale_rev} on ${service_name}..."
-                gcloud run revisions delete "${stale_rev}" \
-                  --project="${{ env.GCP_PROJECT_ID }}" \
-                  --region="${{ env.GCP_REGION }}" \
-                  --quiet || true
-              fi
-            done
-          }
-
+          # Only governed retention can prove that an idle revision is not a rollback.
           if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
             if [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ]; then
+              python3 scripts/deploy/dark_sandbox_route.py \
+                --tag "${{ steps.sandbox-baseline.outputs.tag }}" \
+                --public "${{ steps.sandbox-baseline.outputs.public }}" \
+                --candidate "${{ steps.candidate-state.outputs.backend_revision }}"
               gcloud run services update-traffic "${{ env.BACKEND_SERVICE }}" \
                 --project="${{ env.GCP_PROJECT_ID }}" \
                 --region="${{ env.GCP_REGION }}" \
                 --update-tags="stage=${{ steps.candidate-state.outputs.backend_revision }}"
-              retire_superseded_warm_stage_revisions "${{ env.BACKEND_SERVICE }}" "${{ steps.phone-rollback-qualified.outputs.revision }},${{ steps.predeploy-state.outputs.backend_revision }}"
               bash scripts/ci/cloudrun-http-health.sh "https://stage.api.hussh.ai" "/health" 3 30 5 200
-              if [ -x scripts/deploy/reconcile-sandbox-cluster.sh ]; then
-                HUSSH_SANDBOX_WARM_REPLICAS="${{ vars.SANDBOX_DARK_WARM_REPLICAS_PROD || '1' }}" SANDBOX_HUB_TAG=stage bash scripts/deploy/reconcile-sandbox-cluster.sh
-              fi
             fi
             if [ "${{ steps.scope.outputs.deploy_frontend }}" = "true" ]; then
               gcloud run services update-traffic "${{ env.FRONTEND_SERVICE }}" \
                 --project="${{ env.GCP_PROJECT_ID }}" \
                 --region="${{ env.GCP_REGION }}" \
                 --update-tags="stage=${{ steps.candidate-state.outputs.frontend_revision }}"
-              retire_superseded_warm_stage_revisions "${{ env.FRONTEND_SERVICE }}" "${{ steps.phone-rollback-plan.outputs.frontend_revision }},${{ steps.predeploy-state.outputs.frontend_revision }}"
               bash scripts/ci/cloudrun-http-health.sh "https://stage.one.hussh.ai" "/" 3 30 5 200
             fi
             exit 0
@@ -2789,7 +2757,6 @@ jobs:
                 --region="${{ env.GCP_REGION }}" \
                 --update-tags="stage=${{ steps.candidate-state.outputs.backend_revision }}" || true
             fi
-            retire_superseded_warm_stage_revisions "${{ env.BACKEND_SERVICE }}" "${{ steps.phone-rollback-qualified.outputs.revision }},${{ steps.predeploy-state.outputs.backend_revision }}"
           fi
           if [ "${{ steps.scope.outputs.deploy_frontend }}" = "true" ]; then
             gcloud run services update-traffic "${{ env.FRONTEND_SERVICE }}" \
@@ -2798,7 +2765,6 @@ jobs:
               --to-revisions="${{ steps.candidate-state.outputs.frontend_revision }}=100"
             # Never remove the frontend stage tag during live promotions: pre-prod
             # (stage.one.hussh.ai) must stay reachable on its stage_dark bundle.
-            retire_superseded_warm_stage_revisions "${{ env.FRONTEND_SERVICE }}" "${{ steps.phone-rollback-plan.outputs.frontend_revision }},${{ steps.predeploy-state.outputs.frontend_revision }}"
           fi
 
       - name: Quarantine production Drive jobs after disabling live Drive
@@ -3317,6 +3283,32 @@ jobs:
               --format='json(metadata)' > /tmp/prod-backend-origin-revision.json
           fi
 
+      - name: Prove dark stage routes and retained database capacity
+        id: dark-proof
+        if: always() && env.TRAFFIC_POSTURE == 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && steps.classify.outputs.release_failed == 'false' && steps.final-state.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from scripts.deploy.dark_sandbox_route import verify_stage
+
+          for name, baseline, candidate, deployed in (
+              ("backend", "${{ steps.predeploy-state.outputs.backend_revision }}", "${{ steps.candidate-state.outputs.backend_revision }}", "${{ steps.scope.outputs.deploy_backend }}"),
+              ("frontend", "${{ steps.predeploy-state.outputs.frontend_revision }}", "${{ steps.candidate-state.outputs.frontend_revision }}", "${{ steps.scope.outputs.deploy_frontend }}"),
+          ):
+              doc = json.loads(Path(f"/tmp/prod-{name}-final-service.json").read_bytes())
+              verify_stage(doc, baseline, candidate, deployed == "true")
+          PY
+          if [[ "${{ steps.scope.outputs.deploy_backend }}" == true ]]; then
+            python3 scripts/deploy/dark_sandbox_route.py \
+              --tag "${{ steps.sandbox-baseline.outputs.tag }}" \
+              --public "${{ steps.sandbox-baseline.outputs.public }}" \
+              --candidate "${{ steps.candidate-state.outputs.backend_revision }}"
+          fi
+          timeout --signal=TERM --kill-after=2s 295s python3 scripts/ci/runtime-capacity-budget.py --environment production --phase post-release
+
       - name: Write production release status artifact
         id: release-status
         if: env.PHONE_DEPLOY_PHASE != 'cold' && (always())
@@ -3326,6 +3318,9 @@ jobs:
           STATUS="blocked"
           if [ "${{ steps.classify.outputs.release_failed }}" = "false" ]; then
             STATUS="healthy"
+            if [[ "$TRAFFIC_POSTURE" == stage_dark && "${{ steps.dark-proof.outcome }}" != success ]]; then
+              STATUS="blocked"
+            fi
             if [ "${TRAFFIC_POSTURE:-live}" != "stage_dark" ] && [ "${{ steps.scope.outputs.deploy_backend }}" = "true" ] \
                && [ "${{ steps.final-state.outputs.backend_serving }}" != "${{ steps.candidate-state.outputs.backend_revision }}" ]; then
               STATUS="blocked"
@@ -3683,7 +3678,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "${TRAFFIC_POSTURE:-live}" = "stage_dark" ]; then
-            if [ "${{ steps.promote-traffic.outcome }}" != "success" ]; then
+            if [[ "${{ steps.promote-traffic.outcome }}" != success || "${{ steps.classify.outputs.release_failed }}" != false ||
+                  "${{ steps.dark-proof.outcome }}" != success || "${{ steps.release-status.outputs.status }}" != healthy ]]; then
               echo "Zero-traffic dark staging deploy did not pass stage tag promotion and health verification." >&2
               exit 1
             fi

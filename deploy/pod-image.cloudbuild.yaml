@@ -26,10 +26,14 @@ steps:
         docker buildx create --use --name hushh-pod-builder --driver docker-container \
           >/dev/null 2>&1 || docker buildx use hushh-pod-builder
         release_repo="us-central1-docker.pkg.dev/${PROJECT_ID}/one-pod-release/consent-protocol-pod"
+        extra_tags=()
+        if [[ "${_TRAFFIC_POSTURE}" != stage_dark ]]; then
+          extra_tags+=("--tag=${release_repo}:latest")
+        fi
         docker buildx build \
           --cache-from="type=registry,ref=${release_repo}:buildcache" \
           --cache-to="type=registry,ref=${release_repo}:buildcache,mode=max" \
-          --tag "${release_repo}:latest" \
+          "$${extra_tags[@]}" \
           --tag "${release_repo}:${_IMAGE_TAG}" \
           --build-arg "POD_IMAGE_TAG=${_IMAGE_TAG}" \
           --label "org.opencontainers.image.revision=${_DEPLOY_SHA}" \
@@ -70,6 +74,7 @@ steps:
 
 substitutions:
   _DEPLOY_ENV: "manual"
+  _TRAFFIC_POSTURE: "live"
   _DEPLOY_SHA: ""
   _IMAGE_TAG: ""
   _GITHUB_RUN_ID: "0"

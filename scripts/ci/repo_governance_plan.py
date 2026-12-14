@@ -230,6 +230,7 @@ RiskSnapshot.load(str(manifest))
         "uv", "run", "--frozen", "--project", "consent-protocol",
         "python", "-m", "pytest", "-q",
         "consent-protocol/tests/test_uat_deploy_parallelism.py",
+        "consent-protocol/tests/test_dark_sandbox_route.py",
         groups=("controller",),
     ),
     _check(
@@ -380,6 +381,7 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
         "consent-protocol/tests/test_ios_lane_path_filter_covers_native_test_surfaces.py",
         "consent-protocol/tests/test_production_emergency.py",
         "consent-protocol/tests/test_uat_deploy_parallelism.py",
+        "consent-protocol/tests/test_dark_sandbox_route.py",
         "consent-protocol/tests/helpers/document_delivery_ci.py",
         "consent-protocol/tests/test_account_deletion_release_workflow.py",
         *RESTORATION_FIXTURE_INPUTS,
