@@ -49,11 +49,12 @@ Non-owned surfaces:
 2. `docs/architecture/one/one-agent-hierarchy.md`
 3. `consent-protocol/docs/reference/kai-agents.md`
 4. `docs/architecture/ai/README.md`
+5. `docs/architecture/modules/one.md`
 
 ## Workflow
 
 1. Confirm whether the change is about orchestration, tool surface, or agent packaging before editing code.
-2. Keep orchestration docs and relevant tests aligned with the implementation.
+2. Use the [One review cases](../../../docs/architecture/modules/one.md#review-a-change) to locate the state owner. Pair a successful run with the relevant interruption, refusal or overlapping conversation. Keep orchestration docs and tests aligned.
 3. Route trust, consent, or scope-enforcement questions into `security-audit`.
 4. For pod support, follow `agent-development.md`'s "One authored fleet, explicit runtime dependencies" procedure: reuse the agent and inject dependencies; verify authority and fail-closed behavior through the existing pod ledger. Follow the dev pod runbook's [startup qualification](../../../docs/operations/hosting/dev-pod-first-light-runbook.md#qualifying-private-worker-startup) for provider-free rehearsal, incarnation recheck, the owned control socket and unchanged timeout deadlines.
 5. Separate portable control-plane or stateless task-endpoint corrections from Private Pod wiring before any ADK worktree transfer (`One` chat executes exclusively on Private Pods, never on a Shared Hub chat runtime). Registration or local synthetic tests alone do not establish pod completion. Private GCP placements share one image and `PrivateGcpDeployment`; follow `deployment-standard.md`'s hosting-authority contract. Hosted custody is not user-owned cloud; its explicit dev inference binding neither widens the BYOC bridge nor qualifies admission.
