@@ -53,13 +53,13 @@ def test_direct_request_auto_approves_with_owner_offline(location_plans, monkeyp
     monkeypatch.setattr(routes, "_service", lambda: service)
     delivered = []
 
-    def capture_notification(*, notification_type, user_id, data, **_):
+    def capture_notification(*, notification_type, user_id, data, show_alert=True, **_):
         # A separate connection sees the final decision before transport runs.
         status = db.execute_raw(
             "SELECT status FROM one_location_access_requests WHERE id=:id",
             {"id": data["request_id"]},
         ).data
-        delivered.append((notification_type, user_id, status))
+        delivered.append((notification_type, user_id, status, show_alert, data))
         return True
 
     monkeypatch.setattr(service, "_send_metadata_notification", capture_notification)
@@ -107,7 +107,23 @@ def test_direct_request_auto_approves_with_owner_offline(location_plans, monkeyp
         {"id": first["id"]},
     ).data
     assert [row["metadata"]["auto_approve_rule_version"] for row in audit] == [rule["ruleVersion"]]
-    assert delivered == [("location_access_approved", "other", [{"status": "approved"}])]
+    assert [(kind, user, status, alert) for kind, user, status, alert, _ in delivered] == [
+        ("location_access_approved", "other", [{"status": "approved"}], True),
+        ("location_publish_requested", "owner", [{"status": "approved"}], False),
+    ]
+    wake = delivered[1][-1]
+    assert wake["sync_only"] == "true"
+    assert wake["request_id"] == first["id"]
+    assert wake["grant_id"] == first["approvedGrantId"]
+    assert wake["recipient_user_id"] == "other"
+    assert set(wake) == {
+        "sync_only",
+        "grant_id",
+        "request_id",
+        "recipient_user_id",
+        "recipient_key_id",
+        "expires_at",
+    }
 
 
 @pytest.mark.parametrize(

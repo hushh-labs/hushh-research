@@ -4607,7 +4607,11 @@ export class ApiService {
     const key = JSON.stringify([owner.ownerId, owner.generation, epoch, hushhId, deviceId, !!vaultOwnerToken]);
     return activation.joinPuppyActivation(key, signal, shared => activation.activatePuppyWhenIdle(
       deviceId, vaultOwnerToken, shared,
-      { status: (id) => this.ownerDirectPuppyStatus(id, shared), hub: (url, init) => this.apiFetch(url, init) }));
+      {
+        isCurrent: () => isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch),
+        status: (id) => this.ownerDirectPuppyStatus(id, shared),
+        hub: (url, init) => this.apiFetch(url, init),
+      }));
   }
 
   static async issuePuppyInferenceGrant(deviceId: string): Promise<{
@@ -5078,18 +5082,30 @@ export class ApiService {
       }
     }
     if (pin.hushhId !== hushhId) throw new Error("POD_DIRECT_UNAVAILABLE:OWNER_MISMATCH");
-    // Wake the pod and the owner-approved Mac together; dispatch only after both finish.
-    const activation = puppy && ApiService.activatePuppyWhenIdle(
-      puppy.deviceId, puppy.vaultOwnerToken, signal, hushhId,
-    ).then(() => null, (error: unknown) => ({ error }));
+    signal?.throwIfAborted();
+    if (!ownerIsCurrent() || (savedOwner && !isVaultSessionEpochCurrent(savedOwner.epoch)))
+      throw new Error("POD_OWNER_CHANGED");
+    // Admission and activation run concurrently. A failed admission releases
+    // only this turn's share of the wake, even if the catalog is still waiting.
+    const wake = puppy && new AbortController();
+    if (stream) globalThis.performance?.mark?.("puppy.turn.admission-started");
+    const activation = puppy && wake && ApiService.activatePuppyWhenIdle(
+      puppy.deviceId, puppy.vaultOwnerToken, signal ? AbortSignal.any([signal, wake.signal]) : wake.signal, hushhId,
+    ).then(() => {
+      if (stream && !wake.signal.aborted && !signal?.aborted)
+        globalThis.performance?.mark?.("puppy.turn.relay-ready");
+      return null;
+    }, (error: unknown) => ({ error }));
     let session: import("./owner-pod-endpoint").PodSessionRecord;
     try {
       const connection = await ownerPod.currentPodConnection(uid, await ApiService.ownerPodTransport());
       if (connection.endpoint.hushhId !== hushhId || !ownerIsCurrent()) throw new Error("POD_OWNER_CHANGED");
       pin = connection.endpoint;
       session = connection.session;
+      signal?.throwIfAborted();
       if (stream) globalThis.performance?.mark?.("puppy.turn.session-admitted");
     } catch (error) {
+      wake?.abort();
       const code = error instanceof Error ? error.message : "unknown";
       throw new Error(`POD_DIRECT_UNAVAILABLE:${code}`);
     }
@@ -5097,7 +5113,6 @@ export class ApiService {
       const result = await activation;
       if (result) throw result.error;
       if (!ownerIsCurrent()) throw new Error("POD_OWNER_CHANGED");
-      if (stream) globalThis.performance?.mark?.("puppy.turn.activation-sent");
     }
     const url = `${pin.url}/api/one/pod/turn${stream ? "/stream" : ""}`;
     const chatHeaders = savedOwner ? await oneChatKeyHeaders(savedOwner.vaultKey) : {};

@@ -137,7 +137,7 @@ async def engine(monkeypatch):
             await conn.execute(f"CREATE SCHEMA {schema}")
             await conn.execute("CREATE TABLE actor_profiles(user_id text primary key)")
             await conn.execute("INSERT INTO actor_profiles VALUES($1)", owner)
-            await conn.execute((Path("db/migrations/489_calendar_booking_links.sql")).read_text())
+            await conn.execute((Path("db/migrations/492_calendar_booking_links.sql")).read_text())
         service = BookingLinks(BookingStore(pool), Fake())
         monkeypatch.setattr(routes, "BookingLinks", lambda: service)
         yield service

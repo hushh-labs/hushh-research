@@ -13,6 +13,11 @@ if (typingProof) {
   // Keep the app stream parser and history client behind its transport boundary.
   // eslint-disable-next-line no-restricted-syntax -- The fixture implements the browser transport stub.
   ApiService.agentChatRequest = (path, init) => fetch(path, init);
+  if (new URLSearchParams(location.search).has("native")) {
+    window.addEventListener("fixture-sign-out", () => publishValidatedAuthSessionPrincipal(null));
+    // eslint-disable-next-line no-restricted-syntax -- Synthetic pod transport, confined to the loopback fixture.
+    ApiService.ownerPodRequest = (path, init) => fetch("/fixture-pod/" + path, init);
+  }
 }
 
 publishValidatedAuthSessionPrincipal(location.search.includes("anonymous=1") ? null : {

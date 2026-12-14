@@ -16,8 +16,11 @@ from hushh_mcp.services import metrics_uat_authority, plg_outcomes, plg_reportin
 from hushh_mcp.services.metrics_adoption_sql import (
     FEATURE_CANDIDATES_SQL,
     FEATURE_OBSERVATIONS_SQL,
+    FEATURE_OBSERVATIONS_WITH_RESULTS_AND_SURFACES_SQL,
     FEATURE_OBSERVATIONS_WITH_RESULTS_SQL,
+    FEATURE_OBSERVATIONS_WITH_SURFACES_SQL,
     FEATURE_RESULT_COLUMN_SQL,
+    FEATURE_SURFACE_COLUMN_SQL,
     MAX_ADOPTION_CANDIDATES,
 )
 from hushh_mcp.services.plg_catalog import activity_catalog
@@ -29,6 +32,7 @@ MAX_CATALOG_ACTIONS = 4096
 MAX_RESPONSE_BYTES = 262_144
 PHASES = ("started", "returned", "failed", "cancelled", "blocked")
 RESULTS = ("success", "error", "expected_error", "unclassified")
+SURFACES = ("chat", "voice", "direct_ui", "unclassified")
 ATTEMPTS = (*PHASES, "possibleIncomplete", "inProgress")
 
 
@@ -180,7 +184,7 @@ def _groups(groups, keys, users):
     return result
 
 
-def _observations(raw, descriptors, eligible):
+def _observations(raw, descriptors, eligible, *, expect_surfaces: bool = False):
     if isinstance(raw, str):
         raw = json.loads(raw)
     if not isinstance(raw, dict) or set(raw) != {
@@ -206,22 +210,26 @@ def _observations(raw, descriptors, eligible):
     ):
         raise native.AggregateUnavailable("Metrics source bound exceeded")
     features, seen = [], set()
+    base_feature_keys = {
+        "action_id",
+        "all_source_accounts",
+        "agent_id",
+        "source",
+        "accounts",
+        "observations",
+        "uncorrelated",
+        "phases",
+        "results",
+        "correlated",
+        "attempts",
+    }
+    surface_feature_keys = base_feature_keys | {"surfaces"}
+    expected_feature_keys = surface_feature_keys if expect_surfaces else base_feature_keys
     for row in rows:
-        if not isinstance(row, dict) or set(row) != {
-            "action_id",
-            "all_source_accounts",
-            "agent_id",
-            "source",
-            "accounts",
-            "observations",
-            "uncorrelated",
-            "phases",
-            "results",
-            "correlated",
-            "attempts",
-        }:
+        if not isinstance(row, dict) or set(row) != expected_feature_keys:
             raise native.AggregateUnavailable("Invalid feature aggregate")
         descriptor = descriptors.get(row["action_id"])
+        has_surfaces = expect_surfaces
         if (
             not descriptor
             or descriptor["agentId"] != row["agent_id"]
@@ -231,6 +239,13 @@ def _observations(raw, descriptors, eligible):
             or not set(row["phases"]) <= set(PHASES)
             or not isinstance(row["results"], dict)
             or not set(row["results"]) <= set(RESULTS)
+            or (
+                has_surfaces
+                and (
+                    not isinstance(row["surfaces"], dict)
+                    or not set(row["surfaces"]) <= set(SURFACES)
+                )
+            )
             or not isinstance(row["attempts"], dict)
             or set(row["attempts"]) not in (set(), set(ATTEMPTS))
         ):
@@ -241,6 +256,7 @@ def _observations(raw, descriptors, eligible):
         uncorrelated, correlated = _count(row["uncorrelated"]), _count(row["correlated"])
         phases = _groups(row["phases"], PHASES, users)
         results = _groups(row["results"], RESULTS, users)
+        surfaces = _groups(row["surfaces"], SURFACES, users) if has_surfaces else None
         attempts = {key: _count(row["attempts"].get(key, 0)) for key in ATTEMPTS}
         if (
             not 0 < users <= all_source <= values["observedAccounts"]
@@ -250,6 +266,13 @@ def _observations(raw, descriptors, eligible):
             or sum(v["observations"] for v in phases.values()) != count
             or sum(v["observations"] for v in results.values()) != count
             or users > sum(v["accounts"] for v in results.values())
+            or (
+                surfaces is not None
+                and (
+                    sum(v["observations"] for v in surfaces.values()) != count
+                    or users > sum(v["accounts"] for v in surfaces.values())
+                )
+            )
             or uncorrelated > count
             or correlated > count - uncorrelated
             or any(v > correlated for v in attempts.values())
@@ -268,6 +291,7 @@ def _observations(raw, descriptors, eligible):
                 "observations": count,
                 "phases": phases,
                 "results": results,
+                **({"surfaces": surfaces} if surfaces is not None else {}),
                 "attempts": attempts,
                 "uncorrelatedObservations": uncorrelated,
             }
@@ -417,13 +441,28 @@ async def aggregate(request, binding, *, pool=None, now=None, environment="produ
             result_column = await data.fetchval(FEATURE_RESULT_COLUMN_SQL, timeout=5)
             if result_column not in {None, "text"}:
                 raise native.AggregateUnavailable("Metrics result schema unavailable")
-            query = (
-                FEATURE_OBSERVATIONS_WITH_RESULTS_SQL if result_column else FEATURE_OBSERVATIONS_SQL
+            export_surfaces = os.environ.get("ONE_METRICS_FEATURE_SURFACE_EXPORT") == "true"
+            surface_column = (
+                await data.fetchval(FEATURE_SURFACE_COLUMN_SQL, timeout=5)
+                if export_surfaces
+                else None
             )
+            if surface_column not in {None, "text"}:
+                raise native.AggregateUnavailable("Metrics surface schema unavailable")
+            if result_column and surface_column:
+                query = FEATURE_OBSERVATIONS_WITH_RESULTS_AND_SURFACES_SQL
+            elif surface_column:
+                query = FEATURE_OBSERVATIONS_WITH_SURFACES_SQL
+            elif result_column:
+                query = FEATURE_OBSERVATIONS_WITH_RESULTS_SQL
+            else:
+                query = FEATURE_OBSERVATIONS_SQL
             raw = await data.fetchval(
                 query, enabled, retained_from, through, now, reviewed, timeout=5
             )
-            features, values, by_agent = _observations(raw, descriptors, enabled)
+            features, values, by_agent = _observations(
+                raw, descriptors, enabled, expect_surfaces=bool(surface_column)
+            )
             confirmed = await _confirmed(data, eligible, since, through - timedelta(microseconds=1))
         after = await native._identity(ids, guard, environment)
         active_after = await native._active_projection_ids(guard, ids) if ids else set()

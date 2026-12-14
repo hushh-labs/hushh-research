@@ -825,7 +825,7 @@ async def test_fresh_ace_owner_parity_browser_terminal_pkm_and_goals(
             self.specialists = SimpleNamespace(owner_user_id="owner-ace")
             self.invocation = SimpleNamespace(bind=lambda: nullcontext())
             self.scope = SimpleNamespace()
-            self.owner = SimpleNamespace()
+            self.owner = SimpleNamespace(owner="owner-ace")
             self.storage = SimpleNamespace()
             self.pending = SimpleNamespace()
             self.credential = ""
@@ -857,8 +857,12 @@ async def test_fresh_ace_owner_parity_browser_terminal_pkm_and_goals(
         "finish_owned_cleanup",
         lambda coro: coro,
     )
-    fake_cap = SimpleNamespace()
-    fake_lease = SimpleNamespace()
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(
+        LocalObjectStore(str(tmp_path / "scheduled")), b"A" * 32, owner_id="ha1_ace_standby"
+    )
+    fake_lease = SimpleNamespace(journal=SimpleNamespace(log=log))
     fake_cap = SimpleNamespace(
         grants=SimpleNamespace(invocation=lambda _l: SimpleNamespace(bind=lambda: nullcontext()))
     )

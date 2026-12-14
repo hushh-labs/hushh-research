@@ -12,3 +12,10 @@ CREATE TABLE IF NOT EXISTS calendar_booking_records (
 );
 CREATE INDEX IF NOT EXISTS calendar_booking_retirement ON calendar_booking_records (retire_at)
     WHERE retire_at IS NOT NULL;
+
+DO $$
+BEGIN
+  IF to_regprocedure('install_account_deletion_write_guards()') IS NOT NULL THEN
+    PERFORM install_account_deletion_write_guards();
+  END IF;
+END $$;

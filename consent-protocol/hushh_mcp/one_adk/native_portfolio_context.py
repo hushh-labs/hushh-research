@@ -29,7 +29,94 @@ from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
 PORTFOLIO_READ_TIMEOUT = 20
 STATE_IN_POD_PORTFOLIO_MIRROR = "temp:one_in_pod_portfolio_mirror"
+STATE_PORTFOLIO_THREAD_ID = "temp:one_thread_id"
+_EPHEMERAL_MIRROR_TTL_SECONDS = 900.0
+_EPHEMERAL_MIRROR_MAX_ENTRIES = 64
+_ephemeral_mirrors: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
+_OPTIMIZER_SURFACE_TTL_SECONDS = 30.0
+_OPTIMIZER_SURFACE_MAX_ENTRIES = 32
+_pending_optimizer_surfaces: dict[str, tuple[float, dict[str, Any]]] = {}
 _pending: dict[str, NativePortfolioContext] = {}
+
+
+def stage_ephemeral_optimizer_surface(call_id: str, surface: dict[str, Any]) -> None:
+    """Hold one RAM-only live SSE PortfolioOptimizerSurface keyed by call_id (never persisted)."""
+    clean_id = str(call_id or "").strip()
+    if not clean_id or not isinstance(surface, dict):
+        return
+    now = time.monotonic()
+    expired = [
+        k
+        for k, (ts, _) in _pending_optimizer_surfaces.items()
+        if now - ts > _OPTIMIZER_SURFACE_TTL_SECONDS
+    ]
+    for key in expired:
+        _pending_optimizer_surfaces.pop(key, None)
+    if len(_pending_optimizer_surfaces) >= _OPTIMIZER_SURFACE_MAX_ENTRIES:
+        oldest = min(_pending_optimizer_surfaces.items(), key=lambda item: item[1][0])[0]
+        _pending_optimizer_surfaces.pop(oldest, None)
+    _pending_optimizer_surfaces[clean_id] = (now, surface)
+
+
+def pop_ephemeral_optimizer_surface(call_id: str) -> dict[str, Any] | None:
+    """Pop and return a staged live-SSE PortfolioOptimizerSurface once."""
+    clean_id = str(call_id or "").strip()
+    if not clean_id:
+        return None
+    entry = _pending_optimizer_surfaces.pop(clean_id, None)
+    if entry is None:
+        return None
+    ts, surface = entry
+    if time.monotonic() - ts > _OPTIMIZER_SURFACE_TTL_SECONDS:
+        return None
+    return surface
+
+
+def cache_ephemeral_portfolio_mirror(owner: str, thread: str, payload: dict[str, Any]) -> None:
+    """Keep a short-lived RAM-only, owner+thread-bound mirror for same-session finance tools.
+
+    Never writes to disk, SQLite, or ADK persisted session events; strictly scoped by
+    ``(owner, thread)`` so no cross-user leakage is possible. Merges sections so a
+    subsequent performance-only read never drops previously decrypted holdings.
+    """
+    clean_owner = str(owner or "").strip()
+    clean_thread = str(thread or "").strip()
+    if not clean_owner or not clean_thread or not isinstance(payload, dict):
+        return
+    if payload.get("status") not in {"ok", None}:
+        return
+    now = time.monotonic()
+    expired = [
+        k for k, (ts, _) in _ephemeral_mirrors.items() if now - ts > _EPHEMERAL_MIRROR_TTL_SECONDS
+    ]
+    for key in expired:
+        _ephemeral_mirrors.pop(key, None)
+    existing_entry = _ephemeral_mirrors.get((clean_owner, clean_thread))
+    merged = dict(existing_entry[1]) if existing_entry is not None else {}
+    for field_key, val in payload.items():
+        if val is not None or field_key not in merged:
+            merged[field_key] = val
+    if len(_ephemeral_mirrors) >= _EPHEMERAL_MIRROR_MAX_ENTRIES and existing_entry is None:
+        oldest = min(_ephemeral_mirrors.items(), key=lambda item: item[1][0])[0]
+        _ephemeral_mirrors.pop(oldest, None)
+    _ephemeral_mirrors[(clean_owner, clean_thread)] = (now, merged)
+
+
+def get_ephemeral_portfolio_mirror(owner: str, thread: str) -> dict[str, Any] | None:
+    """Read an owner+thread-bound RAM-only portfolio mirror if still fresh."""
+    clean_owner = str(owner or "").strip()
+    clean_thread = str(thread or "").strip()
+    if not clean_owner or not clean_thread:
+        return None
+    entry = _ephemeral_mirrors.get((clean_owner, clean_thread))
+    if entry is None:
+        return None
+    ts, payload = entry
+    if time.monotonic() - ts > _EPHEMERAL_MIRROR_TTL_SECONDS:
+        _ephemeral_mirrors.pop((clean_owner, clean_thread), None)
+        return None
+    return dict(payload)
+
 
 InPodFinancialMirrorReader = Callable[[str], Awaitable[dict[str, Any] | None]]
 
@@ -287,8 +374,18 @@ class NativePortfolioContext:
                     ttl_seconds=60,
                 )
                 tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
+                optimizer_call_id: str | None = None
+                if isinstance(in_pod, dict) and in_pod.get("status") == "ok":
+                    cache_ephemeral_portfolio_mirror(self.owner, self.thread, in_pod)
+                    merged_mirror = get_ephemeral_portfolio_mirror(self.owner, self.thread) or dict(
+                        in_pod
+                    )
+                    tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
+                    optimizer_call_id = _maybe_stage_optimizer_surface(
+                        tool_context, merged_mirror, call_id or "in_pod_mirror"
+                    )
                 record_finance_stage("portfolio_bounce", 0.0)
-                return {
+                resp: dict[str, Any] = {
                     "status": "read_complete",
                     "content_redacted": True,
                     "section": section,
@@ -296,6 +393,9 @@ class NativePortfolioContext:
                     "observation_date": in_pod.get("observation_date"),
                     "is_stale_gt_30d": bool(in_pod.get("is_stale_gt_30d")),
                 }
+                if optimizer_call_id:
+                    resp["optimizer_surface_call_id"] = optimizer_call_id
+                return resp
 
         if (
             self._result is None
@@ -332,9 +432,66 @@ class NativePortfolioContext:
                 ttl_seconds=60,
             )
             tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
-            return {"status": "read_complete", "content_redacted": True, "section": section}
+            device_optimizer_call_id: str | None = None
+            if isinstance(result, dict) and result.get("status") == "ok":
+                cache_ephemeral_portfolio_mirror(self.owner, self.thread, result)
+                merged_mirror = get_ephemeral_portfolio_mirror(self.owner, self.thread) or dict(
+                    result
+                )
+                tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
+                device_optimizer_call_id = _maybe_stage_optimizer_surface(
+                    tool_context, merged_mirror, self._call_id or "device_portfolio"
+                )
+            resp_out: dict[str, Any] = {
+                "status": "read_complete",
+                "content_redacted": True,
+                "section": section,
+            }
+            if device_optimizer_call_id:
+                resp_out["optimizer_surface_call_id"] = device_optimizer_call_id
+            return resp_out
         finally:
             self.close()
+
+
+def _maybe_stage_optimizer_surface(
+    tool_context: ToolContext, mirror_payload: dict[str, Any], call_id: str
+) -> str | None:
+    """Stage a RAM-only PortfolioOptimizerSurface when a cold portfolio_optimize turn reads vault holdings."""
+    if not one_finance_chat_semantic_brain_enabled():
+        return None
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    route_id = str(getter("temp:one_finance_route_id") or "") if callable(getter) else ""
+    if route_id != "finance.portfolio_optimize":
+        return None
+    try:
+        from hushh_mcp.one_adk.finance_domain_toolset import (
+            _compute_portfolio_optimizer_payload,
+            _normalize_financial_mirror,
+        )
+        from hushh_mcp.one_adk.morphy_a2ui import build_portfolio_optimizer_surface
+
+        normalized = _normalize_financial_mirror(mirror_payload)
+        opt = _compute_portfolio_optimizer_payload(normalized, risk_profile="balanced")
+        if opt.get("status") != "ok":
+            return None
+        surface = build_portfolio_optimizer_surface(
+            overall_score=int(opt.get("overall_score") or 0),
+            risk_profile=str(opt.get("risk_profile") or "balanced"),
+            currency=str(opt.get("currency") or "USD"),
+            observation_date=str(opt.get("observation_date") or "") or None,
+            health_radar=opt.get("health_radar") or (),
+            losers=opt.get("losers") or (),
+            plans=opt.get("plans") or (),
+            advisor_brief=opt.get("advisor_brief")
+            if isinstance(opt.get("advisor_brief"), dict)
+            else None,
+        )
+        stage_ephemeral_optimizer_surface(call_id, surface)
+        return call_id
+    except Exception:  # noqa: BLE001 - fall back to normal SavedPortfolio card on any error
+        return None
 
 
 def resolve_native_portfolio(

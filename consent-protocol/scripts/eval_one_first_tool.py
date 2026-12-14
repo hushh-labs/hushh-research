@@ -213,13 +213,13 @@ def _canonical_roster() -> list[Any]:
     The model string is a dummy so
     nothing here consults the model registry or credentials.
     """
+    from ag_ui_adk import AGUIToolset
     from google.adk.tools import BaseTool, FunctionTool
     from google.adk.tools.base_toolset import BaseToolset
 
     agent = _agent_tree().build_one_text_agent(
         model="eval-first-tool-dummy-model", allow_workspace_tools=True
     )
-    from hushh_mcp.one_adk.receipt_client_tools import RECEIPT_TOOL_NAMES
     from hushh_mcp.one_adk.workspace_toolsets import WorkspaceDomainToolset
 
     roster: list[Any] = []
@@ -232,7 +232,8 @@ def _canonical_roster() -> list[Any]:
             # authenticated owner's connections; they have no static
             # declarations for an offline first-tool eval to score. Typed
             # chat's device receipt toolset is the exception: it is static.
-            if set(getattr(entry, "tool_filter", None) or ()) & RECEIPT_TOOL_NAMES:
+            # ADK domain filters can be predicates, not device tool names.
+            if isinstance(entry, AGUIToolset):
                 roster.append(entry)
             continue
         if isinstance(entry, BaseTool):
@@ -255,9 +256,7 @@ def build_roster_declarations() -> list[Any]:
     for tool in _canonical_roster():
         if not hasattr(tool, "_get_declaration"):
             declarations.extend(
-                receipt_declarations(
-                    set(getattr(tool, "tool_filter", None) or ()) & RECEIPT_TOOL_NAMES, types
-                )
+                receipt_declarations(RECEIPT_TOOL_NAMES.intersection(tool.tool_filter), types)
             )
             continue
         declared = tool._get_declaration()

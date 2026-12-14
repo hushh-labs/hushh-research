@@ -37,7 +37,6 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_finance_portfolio_surface,
     build_finance_share_surface,
     build_goal_plan_surface,
-    build_location_proposal_surface,
     build_mail_brief_surface,
     build_mail_draft_review_surface,
     build_market_movers_surface,
@@ -51,6 +50,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_stock_decision_surface,
     build_stock_preview_surface,
     build_vault_blob_release_surface,
+    build_verified_advisors_surface,
     validate_surface_message,
 )
 from hushh_mcp.one_adk.pod_schedule_proposal import (
@@ -492,6 +492,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             conn_state = (
                 "owner_cloud_required"
                 if status in {"owner_cloud_required", "unsupported_custody"}
+                else status
+                if status in {"unavailable", "permission_required"}
                 else "reconnect_required"
                 if status in {"reconnect_required", "reconnect_needed"}
                 else "connected"
@@ -878,28 +880,7 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     )
                 ]
 
-        if tool_name == TOOL_NAME:
-            loc = location_chat_proposal_from_result(payload)
-            if loc:
-                recipients_raw = loc.get("recipients") or loc.get("people") or []
-                recipients = [
-                    str(r.get("displayName") if isinstance(r, dict) else r)
-                    for r in (recipients_raw if isinstance(recipients_raw, list) else [])
-                    if str(r.get("displayName") if isinstance(r, dict) else r).strip()
-                ] or ["Trusted contact"]
-                return [
-                    build_location_proposal_surface(
-                        action_label=str(
-                            loc.get("title") or loc.get("action") or "Share temporary location"
-                        ),
-                        recipients=recipients,
-                        duration_label=str(loc.get("durationLabel") or loc.get("duration") or "")
-                        or None,
-                        note=str(loc.get("note") or loc.get("summary") or "") or None,
-                    )
-                ]
-
-        if tool_name in {"start_browser_task", "inspect_browser_task", "resume_browser_task"}:
+        if tool_name in {"inspect_browser_task", "resume_browser_task"}:
             raw_binding = payload.get("binding")
             binding: dict[str, Any] = raw_binding if isinstance(raw_binding, dict) else {}
             task_id = str(payload.get("task_id") or binding.get("task_id") or "").strip()
@@ -1106,9 +1087,17 @@ def _finance_tool_a2ui_surfaces(
     surfaces: list[dict[str, Any]] = []
 
     if tool_name in _FINANCE_PORTFOLIO_TOOLS and status in {"ok", "read_complete", "ready"}:
-        raw_section = str(payload.get("section") or "holdings").strip().lower()
-        section: Any = raw_section if raw_section in _VALID_PORTFOLIO_SECTIONS else "holdings"
-        surfaces.append(build_finance_portfolio_surface(section=section))
+        opt_call_id = payload.get("optimizer_surface_call_id")
+        if isinstance(opt_call_id, str) and opt_call_id.strip():
+            from hushh_mcp.one_adk.native_portfolio_context import pop_ephemeral_optimizer_surface
+
+            staged_opt = pop_ephemeral_optimizer_surface(opt_call_id)
+            if staged_opt is not None:
+                surfaces.append(staged_opt)
+        if not surfaces:
+            raw_section = str(payload.get("section") or "holdings").strip().lower()
+            section: Any = raw_section if raw_section in _VALID_PORTFOLIO_SECTIONS else "holdings"
+            surfaces.append(build_finance_portfolio_surface(section=section))
         raw_picker = str(payload.get("picker_mode") or "").strip().lower()
         if raw_picker in {"switch", "delete"}:
             surfaces.append(build_portfolio_picker_surface(mode=raw_picker))  # type: ignore[arg-type]
@@ -1122,13 +1111,34 @@ def _finance_tool_a2ui_surfaces(
             if len(valid) == 1:
                 row = valid[0]
                 as_of = str(row.get("as_of") or "").strip()[:19]
+                raw_price = row.get("price")
+                raw_chg = row.get("change_percent_today")
+                price_points: list[dict[str, Any]] | None = None
+                if (
+                    isinstance(raw_price, (int, float))
+                    and not isinstance(raw_price, bool)
+                    and math.isfinite(raw_price)
+                    and float(raw_price) > 0
+                    and isinstance(raw_chg, (int, float))
+                    and not isinstance(raw_chg, bool)
+                    and math.isfinite(raw_chg)
+                    and (1.0 + float(raw_chg) / 100.0) > 0.0
+                ):
+                    latest_val = round(float(raw_price), 2)
+                    prior_val = round(latest_val / (1.0 + float(raw_chg) / 100.0), 2)
+                    if prior_val > 0:
+                        price_points = [
+                            {"label": "Prior close", "value": prior_val},
+                            {"label": "Latest", "value": latest_val},
+                        ]
                 surfaces.append(
                     build_stock_preview_surface(
                         ticker=str(row["ticker"]),
                         company_name=str(row.get("name") or "") or None,
-                        price_label=_format_spot_price(row.get("price")),
-                        change_label=_format_change_pct(row.get("change_percent_today")),
+                        price_label=_format_spot_price(raw_price),
+                        change_label=_format_change_pct(raw_chg),
                         as_of_label=f"As of {as_of}" if as_of else None,
+                        price_points=price_points,
                     )
                 )
             elif len(valid) > 1:
@@ -1226,7 +1236,26 @@ def _finance_tool_a2ui_surfaces(
         surfaces.append(build_portfolio_upload_surface())
 
     elif tool_name in _FINANCE_ADVISOR_TOOLS and status in {"ok", "draft_ready"}:
-        surfaces.append(build_finance_share_surface(audience="verified_advisor"))
+        raw_advisors = payload.get("advisors")
+        named_advisors = (
+            [
+                adv
+                for adv in raw_advisors
+                if isinstance(adv, dict)
+                and str(adv.get("name") or adv.get("displayName") or "").strip()
+            ]
+            if isinstance(raw_advisors, list)
+            else []
+        )
+        if tool_name in {"search_verified_advisors", "list_verified_advisors"} and named_advisors:
+            surfaces.append(
+                build_verified_advisors_surface(
+                    advisors=named_advisors,
+                    query=str(payload.get("query") or ""),
+                )
+            )
+        else:
+            surfaces.append(build_finance_share_surface(audience="verified_advisor"))
 
     elif tool_name == "read_plaid_financial_posture" and status in {"ok", "synced", "ready"}:
         inst_count = int(payload.get("institution_count") or len(payload.get("institutions") or ()))
@@ -1334,21 +1363,12 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                     + json.dumps(receipt, allow_nan=False, separators=(",", ":"))
                     + "\n\n"
                 )
-            browser_surfaces = _enriched_tool_a2ui_surfaces(response.name, response.response)
-            if browser_surfaces:
-                parts.append(
-                    {
-                        "functionResponse": {
-                            "name": A2UI_TOOL_NAME,
-                            "response": {"validated_a2ui_json": browser_surfaces},
-                        }
-                    }
-                )
             continue
-        if location_chat_review and response.name == TOOL_NAME:
-            proposal = location_chat_proposal_from_result(response.response)
-            if proposal:
-                parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
+        if response.name == TOOL_NAME:
+            if location_chat_review:
+                proposal = location_chat_proposal_from_result(response.response)
+                if proposal:
+                    parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
             continue
         if response.name in (GOAL_PLAN_TOOL, SAVED_GOALS_TOOL):
             proposal = goal_plan_proposal_from_result(

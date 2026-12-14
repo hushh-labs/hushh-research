@@ -11,7 +11,7 @@ describe("Puppy activation after owner grant restoration", () => {
       .mockResolvedValueOnce({ inference_ready: false, state: "revoked" })
       .mockResolvedValueOnce({ inference_ready: true, state: "ready" });
     const hub = vi.fn().mockResolvedValue(new Response(null, { status: 200 }));
-    const activation = activatePuppyWhenIdle("tdv_mac_1", "synthetic-owner", undefined, { status, hub });
+    const activation = activatePuppyWhenIdle("tdv_mac_1", "synthetic-owner", undefined, { status, hub, isCurrent: () => true });
     await vi.advanceTimersByTimeAsync(4_000);
     await expect(activation).resolves.toBeUndefined();
     expect(hub).toHaveBeenCalledTimes(1);
@@ -23,7 +23,7 @@ describe("Puppy activation after owner grant restoration", () => {
     const hub = vi.fn().mockResolvedValue(Response.json({
       detail: { code: "PUPPY_OWNER_APPROVAL_REQUIRED" },
     }, { status: 403 }));
-    await expect(activatePuppyWhenIdle("tdv_mac_1", "synthetic-owner", undefined, { status, hub }))
+    await expect(activatePuppyWhenIdle("tdv_mac_1", "synthetic-owner", undefined, { status, hub, isCurrent: () => true }))
       .rejects.toThrow("PUPPY_OWNER_APPROVAL_REQUIRED");
     expect(status).toHaveBeenCalledTimes(1);
   });
@@ -31,7 +31,7 @@ describe("Puppy activation after owner grant restoration", () => {
   it("still refuses when the hub rejects the owner grant", async () => {
     const status = vi.fn().mockResolvedValue({ inference_ready: false, state: "revoked" });
     const hub = vi.fn().mockResolvedValue(new Response(null, { status: 403 }));
-    await expect(activatePuppyWhenIdle("tdv_mac_1", "synthetic-owner", undefined, { status, hub }))
+    await expect(activatePuppyWhenIdle("tdv_mac_1", "synthetic-owner", undefined, { status, hub, isCurrent: () => true }))
       .rejects.toThrow("PUPPY_ACTIVATION_UNAVAILABLE:403");
     expect(status).toHaveBeenCalledTimes(1);
   });
@@ -53,4 +53,51 @@ it("shares one device wake while allowing a catalog request to leave independent
   expect(start.mock.calls[0][0].aborted).toBe(false);
   finish();
   await second;
+});
+
+it.each(["retired", "aborted"])("never posts an obsolete wake after status resolves (%s)", async (reason) => {
+  const controller = new AbortController();
+  const hub = vi.fn();
+  let current = true;
+  const status = vi.fn(async () => {
+    if (reason === "aborted") controller.abort();
+    else current = false;
+    return { inference_ready: false, state: "offline" };
+  });
+  const pending = activatePuppyWhenIdle("device", "synthetic", controller.signal, {
+    status, hub, isCurrent: () => current,
+  });
+  if (reason === "aborted") await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  else await expect(pending).rejects.toThrow("POD_OWNER_CHANGED");
+  expect(hub).not.toHaveBeenCalled();
+});
+
+it("rejects a late ready observation from a different vault epoch", async () => {
+  let current = true;
+  const status = vi.fn(async () => {
+    current = false;
+    return { inference_ready: true, state: "ready" };
+  });
+  await expect(activatePuppyWhenIdle("device", "synthetic", undefined, {
+    status, hub: vi.fn(), isCurrent: () => current,
+  })).rejects.toThrow("POD_OWNER_CHANGED");
+});
+
+it("records only real wake requests and keeps busy distinct from ready", async () => {
+  const mark = vi.spyOn(performance, "mark");
+  const hub = vi.fn(async () => new Response(null, { status: 403 }));
+  try {
+    for (const state of ["ready", "busy", "offline"]) {
+      const status = async () => ({ state, inference_ready: state !== "offline" });
+      const task = activatePuppyWhenIdle("device", "synthetic", undefined, {
+        status, hub, isCurrent: () => true,
+      });
+      if (state === "ready") await task;
+      else await expect(task).rejects.toThrow(state === "busy" ? "LOCAL_MODEL_OVERLOADED" : "PUPPY_ACTIVATION_UNAVAILABLE:403");
+    }
+    expect(mark.mock.calls.map(([name]) => name)).toEqual(["puppy.activation.requested", "puppy.activation.responded"]);
+    expect(hub).toHaveBeenCalledOnce();
+  } finally {
+    mark.mockRestore();
+  }
 });

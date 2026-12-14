@@ -131,7 +131,11 @@ test.beforeAll(async () => {
       },
     },
   );
-  css = stripAppFontFaces(compiler.build([...candidates])) + productFontStyle() +
+  const { transform } = await import("lightningcss");
+  const optimized = transform({
+    filename: "globals.css", code: Buffer.from(compiler.build([...candidates])), minify: true,
+  }).code.toString();
+  css = stripAppFontFaces(optimized) + productFontStyle() +
     fs.readdirSync(outDir).filter(name => name.endsWith(".css"))
       .map(name => fs.readFileSync(path.join(outDir, name), "utf8")).join("\n");
 });
@@ -336,6 +340,8 @@ async function profileFrame(page: import("@playwright/test").Page, safeSidePane 
       x: bounds.x, y: bounds.y,
       width: bounds.width, height: bounds.height,
       radius: style.borderTopLeftRadius,
+      mirroredCorners: [style.borderTopRightRadius, style.borderTopLeftRadius,
+        style.borderBottomLeftRadius, style.borderBottomRightRadius],
       card: { background: getComputedStyle(card).backgroundColor,
         radius: getComputedStyle(card).borderTopLeftRadius, shadow: getComputedStyle(card).boxShadow },
       material: {
@@ -652,6 +658,7 @@ for (const { width, safeLeft } of [
 ])
   test(`body swipe reveals the realtime drawer without shifting chat or bottom chrome at ${width}px (safe left ${safeLeft}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
+    if (width === 1440) await page.evaluate(() => document.documentElement.classList.add("dark"));
     if (safeLeft) await page.addStyleTag({ content: `[data-agent-history-drawer] { --app-side-pane-left-inset: ${safeLeft}px; }` });
     await mountAppChrome(page, 64);
     await expect(page.locator("[data-agent-history-drawer]")).toBeAttached();
@@ -826,7 +833,12 @@ for (const width of [390, 768, 1440])
     expect(surface.y).toBeCloseTo(box.y + border, 0);
     expect(surface.height).toBeCloseTo(box.height - 2 * border, 0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
-    expect(await chats.evaluate(element => getComputedStyle(element).borderTopLeftRadius)).toBe(reference.radius);
+    // The two panes attach to opposite edges. Compare all four mirrored corners.
+    expect(await chats.evaluate(element => {
+      const style = getComputedStyle(element);
+      return [style.borderTopLeftRadius, style.borderTopRightRadius,
+        style.borderBottomRightRadius, style.borderBottomLeftRadius];
+    })).toEqual(reference.mirroredCorners);
 
     // The gaps around the card still belong to the modal scrim; underlying
     // navigation cannot become active while the drawer is open.
@@ -835,8 +847,12 @@ for (const width of [390, 768, 1440])
     if (bounded) {
       expect(await hitAt(page, beside, 20)).toBe("scrim");
       expect(await hitAt(page, beside, height - barHeight / 2)).toBe("scrim");
-      expect(await hitAt(page, box.x + box.width / 2, 2)).toBe("scrim");
-      expect(await hitAt(page, box.x + box.width / 2, height - 2)).toBe("scrim");
+      // A flush edge belongs to the drawer. Only a real safe-area gap belongs to the scrim.
+      const middle = box.x + box.width / 2;
+      expect(await hitAt(page, middle, 2)).toBe(reference.y > 2 ? "scrim" : "panel");
+      expect(await hitAt(page, middle, height - 2)).toBe(
+        reference.y + reference.height <= height - 2 ? "scrim" : "panel",
+      );
     }
     expect(await hitAt(page, box.x + 40, box.y + 40)).toBe("panel");
     expect(await hitAt(page, box.x + 40, box.y + box.height - 40)).toBe("panel");

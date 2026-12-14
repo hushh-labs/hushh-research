@@ -351,10 +351,12 @@ async def test_commands_run_a_gemini_selection_on_its_sealed_key(monkeypatch):
     assert {key for _, key in keys} == {SECRET}, "never the per-turn key, never a fleet path"
 
 
-async def test_agent_chat_builds_one_and_its_specialists_on_the_selection(monkeypatch):
+async def test_agent_chat_builds_one_and_its_specialists_on_the_selection(monkeypatch, tmp_path):
     from hushh_mcp.one_adk import agent_tree, agui_factory, text_runtime
+    from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
     from hushh_mcp.services import pod_specialist_runtime
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 
     seen: dict[str, Any] = {}
     monkeypatch.setattr(
@@ -383,6 +385,12 @@ async def test_agent_chat_builds_one_and_its_specialists_on_the_selection(monkey
         epoch=1, local_token=lambda _c: "local-token", local_verifier=lambda _c: None
     )
     context.sessions = object()
+    context.log = PodCommitLog(
+        LocalObjectStore(str(tmp_path)), b"A" * 32, owner_id=context.hushh_id
+    )
+    await PodCommitLogCoreFilesStore(context.log).put_override(
+        context.owner, "style", "Use concise dates."
+    )
 
     async def _access() -> None:
         return None
@@ -390,6 +398,7 @@ async def test_agent_chat_builds_one_and_its_specialists_on_the_selection(monkey
     context.require_access = _access
     await context.build_agent(PodTurnRequest(message="hi", runtimeCredential=PER_TURN))
 
+    assert context._core_files.cached_overrides(context.owner) == {"style.md": "Use concise dates."}
     specialists = seen["specialists"]
     assert (specialists["provider"], specialists["model"], specialists["runtime_mode"]) == (
         "openai",

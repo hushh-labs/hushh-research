@@ -20,7 +20,7 @@ import {
   type A2uiComponent,
   type A2uiSurfaces,
 } from "@/lib/a2ui/surface-store";
-import { PRIVATE_GOOGLE_CONNECTOR_CHANGED } from "@/lib/services/private-google-connections";
+import { PRIVATE_GOOGLE_CONNECTOR_CHANGED, notifyPrivateGoogleConnectorChanged } from "@/lib/services/private-google-connections";
 
 function buildConnectorSurface({
   provider = "gmail",
@@ -206,6 +206,123 @@ describe("A2uiConnectorSurfaceCard", () => {
     });
     expect(screen.getByText("kushaltrivedi1711@gmail.com")).toBeVisible();
     expect(screen.getByText("Reading only")).toBeVisible();
+  });
+
+  const linked = {
+    accountId: "first",
+    email: "first@example.test",
+    isDefault: true,
+    status: "connected",
+    capabilities: { read: true, manage: true },
+  };
+
+  it.each([false, true])("never implies read access from manage=%s", async (manage) => {
+    mocks.privateGoogleAccounts.mockResolvedValue([
+      { ...linked, capabilities: { read: false, manage } },
+    ]);
+    const { surface, root } = buildConnectorSurface();
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+    expect(await screen.findByText(/Read access not granted/)).toBeVisible();
+    expect(screen.queryByText(/Reading|^Connected$/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add another account" })).toBeNull();
+  });
+
+  it.each(["connect_required", "permission_required", "unavailable"])(
+    "distinguishes linked accounts from a failed request (%s)",
+    async (status) => {
+      mocks.privateGoogleAccounts.mockResolvedValue([
+        linked,
+        { ...linked, accountId: "second", email: "second@example.test", isDefault: false },
+      ]);
+      const { surface, root } = buildConnectorSurface({ status });
+      const onTrigger = vi.fn();
+      render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={onTrigger} />);
+      expect(await screen.findByText("second@example.test")).toBeVisible();
+      expect(screen.getByText("Access unverified")).toBeVisible();
+      expect(screen.getByText(/Accounts checked/)).toBeVisible();
+      expect(screen.queryByText("2 connected")).toBeNull();
+      expect(screen.queryByText("Add another account")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Review access" }));
+      expect(onTrigger).toHaveBeenCalledWith("connector.open_hub:gmail");
+    },
+  );
+
+  it("discards an old success on lookup failure and checks again without sending a turn", async () => {
+    mocks.privateGoogleAccounts.mockResolvedValueOnce([linked]).mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce([]);
+    const { surface, root } = buildConnectorSurface();
+    const onTrigger = vi.fn();
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={onTrigger} />);
+    expect(await screen.findByText("Connected")).toBeVisible();
+    await act(async () => { window.dispatchEvent(new Event(PRIVATE_GOOGLE_CONNECTOR_CHANGED)); });
+    expect(await screen.findByText("Check failed")).toBeVisible();
+    expect(screen.queryByText(/connected|Reading|Accounts checked|example.test/i)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Not connected")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeVisible();
+    expect(onTrigger).not.toHaveBeenCalled();
+  });
+
+  it("does not let a late account response replace a newer revocation", async () => {
+    let finish!: (accounts: typeof linked[]) => void;
+    mocks.privateGoogleAccounts.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValueOnce([{ ...linked, status: "needs_reauth" }]);
+    const { surface, root } = buildConnectorSurface();
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+    await waitFor(() => expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText("Connected")).toBeNull();
+    await act(async () => { window.dispatchEvent(new Event(PRIVATE_GOOGLE_CONNECTOR_CHANGED)); });
+    await act(async () => { finish([linked]); });
+    expect(screen.getByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
+    expect(screen.queryByText("Connected")).toBeNull();
+  });
+
+  it("requires evidence before clearing a request to reconnect", async () => {
+    mocks.privateGoogleAccounts.mockResolvedValueOnce([linked]).mockRejectedValueOnce(new Error("offline"));
+    const { surface, root } = buildConnectorSurface({ status: "reconnect_required" });
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
+    await act(async () => { window.dispatchEvent(new Event(PRIVATE_GOOGLE_CONNECTOR_CHANGED)); });
+    expect(screen.queryByText("Connected")).toBeNull();
+    expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
+  });
+
+  it("treats a recheck as a read, and deduplicates both Gmail grant notifications", async () => {
+    mocks.privateGoogleAccounts.mockResolvedValue([linked]);
+    const { surface, root } = buildConnectorSurface({ status: "reconnect_required" });
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+    expect(await screen.findByText("first@example.test")).toBeVisible();
+    await act(async () => { notifyPrivateGoogleConnectorChanged("gmail", "recheck"); });
+    expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
+    await act(async () => { notifyPrivateGoogleConnectorChanged("gmail", "changed"); });
+    expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
+    expect(screen.getByText("Connected")).toBeVisible();
+  });
+
+  it("routes a revoked secondary account through the account picker", async () => {
+    mocks.privateGoogleAccounts.mockResolvedValue([
+      linked,
+      { ...linked, accountId: "second", email: "second@example.test", isDefault: false, status: "needs_reauth" },
+    ]);
+    const { surface, root } = buildConnectorSurface();
+    const onTrigger = vi.fn();
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={onTrigger} />);
+    expect(await screen.findByText("Sign in again")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Reconnect Gmail" }));
+    expect(onTrigger).toHaveBeenCalledWith("connector.open_hub:gmail");
+  });
+
+  it("preserves custody restrictions without querying or offering local sign-in", async () => {
+    const { surface, root } = buildConnectorSurface({
+      provider: "contacts",
+      status: "owner_cloud_required",
+      actions: [{ label: "Deployment settings", intent: "connector.open_hub:contacts" }],
+    });
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+    expect(screen.getByText("Owner cloud required")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Deployment settings" })).toBeVisible();
+    expect(mocks.privateGoogleAccounts).not.toHaveBeenCalled();
   });
 
   it("shows Signing in state and invokes onCancelPendingAction when Cancel is clicked", async () => {

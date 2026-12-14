@@ -508,9 +508,14 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     state[STATE_DEV_FINANCE_VISUALS] = finance_only
     await owner.require_access()
     in_pod_financial_mirror = None
-    from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        STATE_IN_POD_PORTFOLIO_MIRROR,
+        STATE_PORTFOLIO_THREAD_ID,
+    )
     from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
+    state[STATE_PORTFOLIO_THREAD_ID] = input.thread_id
+    state["temp:one_authenticated_pod_owner"] = owner.owner
     if one_finance_chat_semantic_brain_enabled() and (
         input.portfolio_context or input.plaid_context
     ):
@@ -534,7 +539,7 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
         if in_pod_financial_mirror is not None and in_pod_financial_mirror.get(
             "portfolio_snapshot"
         ):
-            state[STATE_IN_POD_PORTFOLIO_MIRROR] = True
+            state[STATE_IN_POD_PORTFOLIO_MIRROR] = in_pod_financial_mirror
         portfolio = NativePortfolioContext(
             owner.owner,
             input.thread_id,

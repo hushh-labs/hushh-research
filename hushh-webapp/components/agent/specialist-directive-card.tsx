@@ -74,7 +74,7 @@ export function SpecialistDirectiveCard({
           {details.map((line) => (
             <div key={line.label} className="flex gap-2">
               <dt className="shrink-0 text-foreground/55">{line.label}</dt>
-              <dd className={`min-w-0 break-words text-foreground/90 ${brand === "calendar" ? calendarPresentation.windowPrimary : "font-medium"}`}>
+              <dd className={`min-w-0 whitespace-pre-wrap break-words text-foreground/90 ${brand === "calendar" ? calendarPresentation.windowPrimary : "font-medium"}`}>
                 {line.value}
               </dd>
             </div>

@@ -29,6 +29,7 @@ REVIEWED_SYSTEM_FEATURE_EVENTS = frozenset(
         "import_save_completed",
         "consent_action_submitted",
         "consent_action_result",
+        "agent_pkm_save_confirmation_completed",
     }
 )
 
