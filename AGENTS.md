@@ -32,7 +32,8 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 
 - **Bounded parallel lanes:** Run independent work under the [delegation contract](.agents/skills/agent-orchestration-governance/references/delegation-contract.md), verify owned-process and temporary-resource cleanup after handoff, and close child sessions when supported.
 - **Worktree lifecycle:** Bind every task-created worktree to an explicit canonical base branch (`dev`, `uat`, or `main`), merge unique changes into `origin/<base>` through the governed PR flow, fast-forward local base refs before teardown, and permanently remove task-created temporary worktrees after base-branch merge verification, peer-worktree process/dirty-tree/symlink audit, and handoff under the [local resource and process lifecycle gate](.agents/instructions.md#project-wide-local-resource-and-process-lifecycle-gate); completion alone is not proof of cleanup.
-- **Measure locally before pushing to `dev`:** Route the task via `./bin/hushh agents route-task <workflow-id>`. For storage, prefix-token, capability-broker, or pod wire contracts, run Tier-1.5 [Floci loopback wire verification](docs/development/quality/floci-multicloud-wire-verification.md) (`./bin/hushh protocol floci`). For runtime, pod, or UI changes, run the [localhost component stack](.agents/skills/repo-operations/references/branch-runtime-ops.md#runtime-terminals) (`proxy`, `backend --mode local --reload`, and `web --mode local` in agent-owned background terminals, plus connected LAN/physical-device checks when available) to inspect logs, latencies, errors, and `?perf=1` frame pacing in fast local loops.
+- **Start on localhost.** Route via `./bin/hushh agents route-task <workflow-id>`. For runtime, pod or interface changes, [reproduce on the local stack first](.agents/skills/repo-operations/references/branch-runtime-ops.md#runtime-terminals). Keep the reproducer running while you fix the owning layer. Capture the failure, the corrected behavior and a negative control on the candidate before pushing to `dev`. Use hosted checks for broad coverage. Record any unavailable local dependency and the unproven behavior.
+- For storage, prefix-token, capability-broker or pod wire contracts, run Tier-1.5 [Floci loopback wire verification](docs/development/quality/floci-multicloud-wire-verification.md) with `./bin/hushh protocol floci`. Check `?perf=1`, connected LAN and physical devices where available.
 
 | Task | Canonical command or skill |
 | --- | --- |
@@ -56,6 +57,7 @@ Use the [change tracking commands](docs/operations/releases/release-control-and-
 | Question | Source of truth |
 | --- | --- |
 | Who has local or pending work? | Match the worktree path and HEAD to the pushed branch, PR head, target, checks and queue entry. Keep unique local changes safe. |
+| Did the base move? | Compare the last verified commit with the fetched tip. Check ancestry and overlapping files, then rerun affected local checks on the combined tree. Investigate divergent history before promotion. |
 | Where did it land? | Trace the merge commit through freshly fetched `origin/dev`, `origin/uat` and `origin/main`. Back-sync upstream first. |
 | What runs on Dev and UAT? | Compare each branch to the web and API revisions receiving traffic. Verify schema receipts and capability switches independently. |
 | What runs on production? | Record the `stage` tag and its percentage separately from the revisions serving public traffic. Check the Edge and Private Pod image digests and routing for shared dependencies before staging. |
