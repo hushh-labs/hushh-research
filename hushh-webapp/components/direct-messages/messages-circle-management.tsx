@@ -193,7 +193,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         <DialogTitle>{circle ? "Circle members" : "Create circle"}</DialogTitle>
         <DialogDescription className="sr-only">{circle ? "Manage members without leaving this conversation." : "Create a circle and choose its members."}</DialogDescription>
       </DialogHeader>
-      {circle ? <Button type="button" variant="text" className="min-h-11 w-fit" disabled={busy} onClick={close}>
+      {circle ? <Button type="button" variant="plain" className="min-h-11 w-fit" disabled={busy} onClick={close}>
         <ArrowLeft className="size-4" aria-hidden="true" /> Back to chat
       </Button> : null}
       {circle ? <CircleDetailFlow circleId={circle.id} initialCircleSummary={circle} sessionScope={scope}
@@ -208,7 +208,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
       {finishing ? <p role="status" className="text-sm text-muted-foreground">Opening circle…</p> : null}
       {completionError && creation.savedCircle ? <div>
         <p role="alert" className="text-sm text-destructive">{completionError}</p>
-        <Button type="button" variant="text" className="min-h-11" disabled={busy || finishing}
+        <Button type="button" variant="plain" className="min-h-11" disabled={busy || finishing}
           onClick={() => { if (creation.savedCircle) void complete(creation.savedCircle.id); }}>Open circle</Button>
       </div> : null}
     </DialogContent>
