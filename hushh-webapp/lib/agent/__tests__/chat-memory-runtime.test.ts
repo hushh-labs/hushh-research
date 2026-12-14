@@ -221,6 +221,34 @@ describe("incremental owner chat memory", () => {
     expect(durable).toMatchObject({ messages: [{ id: "a" }], requests: [{ requestId: "r1", inputTokens: 50 }] });
   });
 
+  it.each([
+    { captureOptIn: false, reason: "switch", save: false },
+    { captureOptIn: true, reason: "switch", save: true },
+    { captureOptIn: false, reason: "remember", save: true },
+  ] as const)("keeps Wiki auto-save $captureOptIn on $reason without writing the preference", async ({ captureOptIn, reason, save }) => {
+    const custody = await import("@/lib/services/private-agent-specialist-chat");
+    const { ApiService } = await import("@/lib/services/api-service");
+    const privateMode = vi.spyOn(custody, "ownerContentIsPrivate").mockResolvedValue(true);
+    const pod = vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async () =>
+      Response.json({ captureOptIn, pages: [] }),
+    );
+    try {
+      mocks.rewrite.mockResolvedValueOnce({ markdown: "- Consolidated in chat" });
+      const runtime = ownerChatMemory({
+        ...session, vaultEpoch: snapshotVaultSessionEpoch(), token: session.vaultOwnerToken,
+        readToken: () => session.vaultOwnerToken,
+      });
+      await runtime.registerSnapshot({ conversationId: "chat", messages: [source("turn-1")] });
+      expect(await runtime.trigger(reason)).toBe(true);
+      expect(pod.mock.calls[0]?.[0]).toBe("files/wiki/overview");
+      const writes = pod.mock.calls.filter(([, init]) => init?.method !== "GET");
+      expect(writes.map(([path]) => path)).toEqual(save ? ["files/wiki/migrate"] : []);
+    } finally {
+      pod.mockRestore();
+      privateMode.mockRestore();
+    }
+  });
+
   it("survives vaultOwnerToken renewal on the same unlock epoch and commits with the fresh token", async () => {
     mocks.rewrite.mockResolvedValueOnce({ markdown: "- Consolidated after token renewal\n" });
     let liveToken = "token-initial";
