@@ -856,6 +856,7 @@ def test_same_lane_replacement_emits_revoked_event_allows_new_recipient_read_and
     assert revoked_events[0]["metadata"]["reason"] == "replaced"
     assert revoked_events[0]["metadata"]["replaced_by_grant_id"] == new_live_id
     assert revoked_events[0]["metadata"]["share_kind"] == "standard"
+    assert revoked_events[0]["metadata"]["counterpart_label"]
 
     sos_row = db.execute_raw(
         "SELECT status FROM one_location_share_grants WHERE id = CAST(:gid AS UUID)",
@@ -885,8 +886,9 @@ def test_same_lane_replacement_emits_revoked_event_allows_new_recipient_read_and
     after_elapsed_id = after_elapsed["grant"]["id"]
     assert after_elapsed_id != new_live_id
     assert (
-        service()
-        .view_latest_envelope(recipient_user_id="other", grant_id=after_elapsed_id)["grant"]["id"]
+        service().view_latest_envelope(recipient_user_id="other", grant_id=after_elapsed_id)[
+            "grant"
+        ]["id"]
         == after_elapsed_id
     )
     elapsed_status = db.execute_raw(
