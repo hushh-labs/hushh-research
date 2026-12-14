@@ -29,6 +29,13 @@ const DEFENSIVE_DIVIDEND_ETFS = new Set([
   "SCHD", "VYM", "VIG", "DGRO", "HDV", "DVY", "SDY", "VTV", "USMV", "SPLV", "JEPI", "NOBL",
 ]);
 
+const DEFENSIVE_DIVIDEND_STOCKS = new Set([
+  "JNJ", "PG", "KO", "PEP", "VZ", "T", "O", "DUK", "SO", "NEE", "MCD", "WMT", "CL", "KMB",
+  "GIS", "MO", "PM", "ED", "XEL", "AEP", "ABBV", "MRK", "BMY", "PFE", "CVS", "CVX", "XOM",
+  "GPC", "MMM", "CLX", "SYY", "K", "HSY", "WEC", "D", "EXC", "SRE", "PCG", "AWK", "PSA",
+  "AMT", "SPG", "VICI", "IBM", "CSCO", "TMUS", "CMCSA",
+]);
+
 const HIGH_BETA_GROWTH_SYMBOLS = new Set([
   "TSLA", "NVDA", "AMD", "PLTR", "META", "AMZN", "NFLX", "SHOP", "SNOW", "CRWD", "PANW", "DDOG", "NET", "COIN", "HOOD", "SOFI", "RIVN", "LCID", "NIO", "MARA", "RIOT", "MSTR", "SMCI", "ARM", "APP", "UBER", "ABNB", "SQ", "XYZ", "ROKU", "ARKK", "QQQ", "QQQM", "VUG", "SMH", "SOXX", "IGV", "XBI", "TQQQ", "SOXL", "CCL", "RCL", "NCLH",
 ]);
@@ -130,7 +137,11 @@ export function derivePortfolioRiskBucket(
       largestSingleStockValue = val;
     }
 
-    if (DEFENSIVE_DIVIDEND_ETFS.has(sym) || DEFENSIVE_SECTORS.has(sector)) {
+    if (
+      DEFENSIVE_DIVIDEND_ETFS.has(sym) ||
+      DEFENSIVE_DIVIDEND_STOCKS.has(sym) ||
+      DEFENSIVE_SECTORS.has(sector)
+    ) {
       defensiveEquityValue += val;
     } else if (HIGH_BETA_GROWTH_SYMBOLS.has(sym) || GROWTH_CYCLICAL_SECTORS.has(sector)) {
       growthEquityValue += val;
