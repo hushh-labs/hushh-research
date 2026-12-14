@@ -316,6 +316,38 @@ def test_schedule_review_delivers_terms_without_a_second_card(monkeypatch, lane)
     assert "ends_at" not in propose_pod_schedule(*recurring, "Invalid/Zone", "2026-12-22")
 
 
+@pytest.mark.parametrize("environment", ["dev", "uat", "prod"])
+def test_schedule_controls_project_only_valid_terms_in_every_environment(monkeypatch, environment):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+    control = review_pod_schedule_control(
+        "resume",
+        refer_to_last=True,
+        tool_context=SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"}),
+    )
+    event = SimpleNamespace(
+        id="evt_1",
+        invocation_id="inv_1",
+        author="one",
+        partial=False,
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="review_pod_schedule_control", response=control
+                ),
+                types.Part.from_function_response(
+                    name="propose_pod_schedule", response={"status": "proposal_ready"}
+                ),
+            ],
+        ),
+    )
+    raw = encode_native_chat_output(event)
+    decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
+    assert decoded["content"]["parts"] == [
+        {"functionResponse": {"name": "review_pod_schedule_control", "response": control}}
+    ]
+
+
 def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions(
     monkeypatch,
 ) -> None:

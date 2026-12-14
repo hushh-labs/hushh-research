@@ -211,7 +211,12 @@ def propose_goal_plan(
     except (OverflowError, ValueError):
         return {"status": "invalid_proposal"}
     if direct_save:
-        if clarification is not None or approaches or tool_context is None:
+        if (
+            clarification is not None
+            or approaches
+            or tool_context is None
+            or tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat"
+        ):
             return {"status": "invalid_proposal"}
         invocation = getattr(tool_context, "invocation_id", None)
         content = getattr(tool_context, "user_content", None)
@@ -220,7 +225,6 @@ def propose_goal_plan(
         # Imported material, background jobs and tool handbacks stay review-only.
         if (
             not invocation
-            or tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat"
             or external_read_active(tool_context)
             or tool_context.state.get(STATE_RECEIPT_HANDBACK) == invocation
             or getattr(content, "role", None) != "user"

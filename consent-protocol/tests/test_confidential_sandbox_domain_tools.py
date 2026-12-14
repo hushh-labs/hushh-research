@@ -1028,6 +1028,11 @@ def test_explicit_private_goal_requests_one_owner_write_without_claiming_success
             goal_plan_proposal.goal_plan_proposal_from_result({**pending, "draft_id": "raw"})
             is None
         )
+    background = _typed_ctx(surface="scheduled_task")
+    assert (
+        goal_plan_proposal.propose_goal_plan(**{**args, "tool_context": background})["status"]
+        == "invalid_proposal"
+    )
     ctx.invocation_id = "new-turn"
     assert goal_plan_proposal.propose_goal_plan(**args)["draft_id"] != pending["draft_id"]
     assert (

@@ -373,8 +373,18 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
 
 ### Declared: Saved goals and tasks in Chat
 
+- In Dev, UAT and production, only an explicit request to create a private
+  goal on the current plain owner turn can request a direct save. Planning,
+  external reads and tool handbacks never grant write authority. Background
+  runs cannot save a goal. The tool returns a request with a stable draft
+  ID for this invocation. It cannot report success.
+- The active owner client uses the encrypted workspace writer, then reads
+  the goal and its steps back before reporting success or offering Undo.
+  A lost acknowledgement reconciles against that ID. Undo checks revisions
+  and preserves changed or shared work.
+
 - The private agent identifies an explicit request to view, edit, or complete
-  a saved item. Its Dev typed Chat tool returns a review intent and a short
+  a saved item. Its typed Chat tool returns a review intent and a short
   search phrase supplied by the owner. The tool never returns record IDs or
   reads or writes an item.
 - The Chat review loads a fresh encrypted-workspace snapshot for the active
@@ -383,10 +393,18 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
 - The existing Goals and Tasks writers check the reviewed revision during each
   merge attempt. The active session must still own the review at effect time.
   An uncertain response requires a fresh read before another change.
-- Dev acceptance covers duplicate titles, editing a saved goal without
+- Acceptance in Dev, UAT and production covers duplicate titles, editing a saved goal without
   creating a second one, and explicit completion of a goal and linked task.
 
-### Declared: Scheduled private-agent runs in Dev Chat
+### Declared: Scheduled private-agent runs in Chat
+
+- Dev, UAT and production use the same typed review for new and saved
+  schedules. Display times in the proposed IANA zone. The client checks
+  the owner, vault session and current message before showing controls.
+- A generic visual preview carries no approval. Never convert a schedule
+  confirmation, dismissal or goal save into a new user message. A stale
+  preview needs a fresh bound review. A schedule is confirmed only by the
+  scheduler's response for that request.
 
 - The private agent decides what the owner wants to run and which details are
   missing. It returns typed terms through `propose_pod_schedule` and can ask
