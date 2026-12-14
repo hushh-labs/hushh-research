@@ -304,6 +304,7 @@ function useCommandController(enabled = true) {
             slots,
             executionContext: authority,
             signal,
+            surface: "voice",
             userId: value.userId || "",
             router,
             appRuntimeState: current.appRuntimeState,
