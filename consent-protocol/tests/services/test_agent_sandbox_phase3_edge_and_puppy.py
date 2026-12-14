@@ -567,6 +567,7 @@ async def test_edge_gateway_cors_sse_sentinel_storage_activation_and_waking(
     )
     sentinel_runtime.start_background()
     ctrl = SentinelControlClient(
+        expected_replicas=1,
         base_url=f"http://127.0.0.1:{sentinel_runtime.control_port}",
         control_token=ctrl_token,
     )

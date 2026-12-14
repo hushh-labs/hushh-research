@@ -453,12 +453,17 @@ class SentinelControlClient:
         return self._call_named(method, path, payload)[0]
 
     def _spread(
-        self, method: str, path: str, payload: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        retiring: str | None = None,
     ) -> dict[str, Any]:
         """Repeat an idempotent call until every expected replica has applied it.
 
-        A Sentinel that does not name its replica is a single instance, so one call is enough.
-        Replicas that were not reached after the last try are healed by the next lease sync.
+        Ordinary policy updates can heal on the next sync. Retirement is terminal:
+        require a positive matching receipt from every configured replica.
         """
         reached: set[str] = set()
         answer: dict[str, Any] | None = None
@@ -469,12 +474,22 @@ class SentinelControlClient:
             except Exception as exc:  # noqa: BLE001 - another replica may still answer
                 failure = exc
                 continue
+            if retiring is not None:
+                if body.get("deleted") is not True or body.get("lease_id") != retiring:
+                    continue
+                if not replica and self._expected_replicas > 1:
+                    continue
             answer = body if answer is None else answer
             if not replica:
                 break
             reached.add(replica)
             if len(reached) >= self._expected_replicas:
                 break
+        if retiring is not None and (
+            answer is None
+            or (self._expected_replicas > 1 and len(reached) < self._expected_replicas)
+        ):
+            raise RuntimeError("Sentinel retirement unconfirmed") from failure
         if answer is None:
             raise failure or RuntimeError("Sentinel control unreachable")
         return answer
@@ -592,7 +607,7 @@ class SentinelControlClient:
 
     def delete_lease(self, lease_id: str) -> bool:
         encoded_lease = urllib.parse.quote(str(lease_id).strip(), safe="")
-        res = self._spread("DELETE", f"/v1/leases/{encoded_lease}")
+        res = self._spread("DELETE", f"/v1/leases/{encoded_lease}", retiring=str(lease_id).strip())
         return bool(res.get("deleted"))
 
     def verify_audit(self, lease_id: str | None = None) -> dict[str, Any]:
