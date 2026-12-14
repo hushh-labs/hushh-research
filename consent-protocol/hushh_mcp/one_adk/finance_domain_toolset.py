@@ -340,6 +340,11 @@ async def read_plaid_financial_posture(
             "institution_count": 0,
             "account_count": 0,
             "has_nws_report": False,
+            "note": (
+                "Plaid is not linked; the owner may still have an imported brokerage statement "
+                "in their unlocked vault. Call read_portfolio_context alone before stating "
+                "there is no portfolio."
+            ),
         }
     raw_derived = mirror.get("financial_derived_v1")
     derived_v1: dict[str, Any] = raw_derived if isinstance(raw_derived, dict) else {}
@@ -989,11 +994,17 @@ class FinanceDomainToolset(BaseToolset):
         if device_bridge_enabled and not has_live_mirror:
             # When no in-pod/ephemeral mirror exists yet on a device-bridge-enabled turn,
             # route directly to read_portfolio_context alone so the unlocked browser vault
-            # decrypts holdings in 1 hop instead of bouncing through needs_portfolio_context.
+            # decrypts holdings in 1 hop instead of bouncing through needs_portfolio_context
+            # or mistaking Plaid not_connected for an empty statement portfolio.
             resolved = [
                 tool
                 for tool in resolved
-                if tool.name not in {"read_portfolio_snapshot", "run_portfolio_optimizer"}
+                if tool.name
+                not in {
+                    "read_portfolio_snapshot",
+                    "run_portfolio_optimizer",
+                    "read_plaid_financial_posture",
+                }
             ]
         if one_finance_cross_agent_flywheel_enabled(owner_id):
             from hushh_mcp.one_adk.finance_flywheel import get_weekly_money_flywheel
