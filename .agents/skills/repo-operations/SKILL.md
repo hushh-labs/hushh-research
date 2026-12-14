@@ -56,7 +56,7 @@ Non-owned surfaces:
 
 ## Workflow
 
-Follow [Main-owned release control](../../../docs/operations/releases/ci.md#main-owned-release-control), [the Dev pod runbook](../../../docs/operations/hosting/dev-pod-first-light-runbook.md), and [release and pod authority](references/release-and-pod-authority.md) for live-team review, CI timing, WIF provenance, queue owner-merge, and private pod hosting.
+Follow [Main-owned release control](../../../docs/operations/releases/ci.md#main-owned-release-control), [the Dev pod runbook](../../../docs/operations/hosting/dev-pod-first-light-runbook.md), [release and pod authority](references/release-and-pod-authority.md), and [safe infra and credential change preflight](references/safe-infra-change-preflight.md) for live-team review, CI timing, WIF provenance, queue owner-merge, additive IAM/secret ordering, and private pod hosting.
 
 1. Keep the root checkout on the active base branch (`dev`, or `uat` when working UAT) so local servers run cleanly against fresh base state; execute agent edits in an ephemeral registered task worktree branched from fresh `origin/<base>` (or on the named developer branch when explicitly active) and remove it cleanly after integration per `branch-runtime-ops.md`.
 2. Prefer live verification over assumptions for GitHub, CI, ruleset, and runtime state using `./bin/hushh`, `gh`, and verified local `kushal@hushh.ai` ADC under `.agents/skills/repo-operations/references/admin-release-sop.md`.
