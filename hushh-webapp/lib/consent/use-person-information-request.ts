@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { REQUEST_DURATION_OPTIONS } from "@/lib/agent/action-directive-summary";
-import { PersonProfileService, type InformationRequestBundle } from "@/lib/services/person-profile-service";
+import { PersonProfileService, InformationRequestAlreadyPendingError, type InformationRequestBundle } from "@/lib/services/person-profile-service";
 import { OneKycClientZkService } from "@/lib/services/one-kyc-client-zk-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
@@ -29,6 +29,7 @@ export function usePersonInformationRequest(personRef: string) {
   const inFlight = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const retry = useRef<{ fingerprint: string; key: string } | null>(null);
+  const duplicate = useRef<string | null>(null);
   const available = Boolean(user && personRef && isVaultUnlocked && vaultKey && vaultOwnerToken);
 
   useEffect(() => {
@@ -36,6 +37,7 @@ export function usePersonInformationRequest(personRef: string) {
     abortRef.current?.abort();
     inFlight.current = false;
     retry.current = null;
+    duplicate.current = null;
     setPending(false);
     setError(null);
     return () => {
@@ -43,6 +45,27 @@ export function usePersonInformationRequest(personRef: string) {
       abortRef.current?.abort();
     };
   }, [personRef, userId, vaultKey, isVaultUnlocked]);
+
+  function fingerprintOf(draft: PersonInformationDraft): string {
+    return JSON.stringify([
+      userId,
+      personRef,
+      [...new Set(draft.scopeRefs)].sort(),
+      draft.purpose.trim(),
+      draft.durationHours,
+    ]);
+  }
+
+  function isAlreadyRequested(draft: PersonInformationDraft): boolean {
+    return duplicate.current === fingerprintOf(draft);
+  }
+
+  const resetDuplicate = useCallback((): void => {
+    if (duplicate.current) {
+      duplicate.current = null;
+      setError(null);
+    }
+  }, []);
 
   async function submitWithReceipt(draft: PersonInformationDraft): Promise<{
     bundle: InformationRequestBundle;
@@ -61,7 +84,7 @@ export function usePersonInformationRequest(personRef: string) {
       return null;
     }
     const run = generation.current;
-    const fingerprint = JSON.stringify([userId, personRef, scopeRefs, purpose, draft.durationHours]);
+    const fingerprint = fingerprintOf(draft);
     if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() };
     const idempotencyKey = retry.current.key;
     inFlight.current = true;
@@ -102,14 +125,25 @@ export function usePersonInformationRequest(personRef: string) {
       });
       if (stale()) return null;
       retry.current = null;
+      duplicate.current = null;
       return { bundle: created, idempotencyKey };
     } catch (reason) {
       if (run === generation.current) {
-        setError(controller.signal.aborted
-          ? "We could not confirm the request yet. Retry to check the same request."
-          : reason instanceof Error && /^(The price changed\.|Add coins before)/.test(reason.message)
-            ? reason.message
-            : "The request could not be confirmed. Your choices are kept; please try again.");
+        if (reason instanceof InformationRequestAlreadyPendingError) {
+          // Refusal did not accept or reserve this operation. Do not bind its
+          // retry key to an unrelated request that may later be cancelled.
+          retry.current = null;
+          duplicate.current = fingerprint;
+          setError(reason.message);
+        } else
+          setError(
+            controller.signal.aborted
+              ? "We could not confirm the request yet. Retry to check the same request."
+              : reason instanceof Error &&
+                  /^(The price changed\.|Add coins before)/.test(reason.message)
+                ? reason.message
+                : "The request could not be confirmed. Your choices are kept; please try again.",
+          );
       }
       return null;
     } finally {
@@ -126,5 +160,5 @@ export function usePersonInformationRequest(personRef: string) {
     return (await submitWithResult(draft)) !== null;
   }
 
-  return { available, pending, error, submit, submitWithResult, submitWithReceipt };
+  return { available, pending, error, submit, submitWithResult, submitWithReceipt, isAlreadyRequested, resetDuplicate };
 }

@@ -36,6 +36,11 @@ def _service() -> InformationRequestService:
 
 def _http(exc: Exception) -> HTTPException:
     if isinstance(exc, InformationRequestError):
+        if exc.code == "INFORMATION_REQUEST_ALREADY_PENDING":
+            return HTTPException(
+                status_code=409,
+                detail={"code": exc.code, "message": str(exc)},
+            )
         return HTTPException(status_code=exc.status_code, detail=str(exc))
     if (
         isinstance(exc, CommerceProviderError)

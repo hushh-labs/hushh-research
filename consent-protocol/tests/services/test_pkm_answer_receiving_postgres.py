@@ -20,12 +20,12 @@ from tests.services.test_pkm_answer_requests_postgres import (  # noqa: F401
 )
 
 
-async def _approve_for(service, requester):
+async def _approve_for(service, requester, *, question="What are your travel preferences?"):
     request_id = (
         await service.create(
             requester_user_id=requester,
             owner_user_id=OWNER,
-            question="What are your travel preferences?",
+            question=question,
         )
     )["requestId"]
     await service.resolve_pending(request_id=request_id)
@@ -46,7 +46,12 @@ async def test_keyless_requests_are_visible_and_cannot_starve_ready_work(answer_
         catalog_reader=_fixture_catalog(answer_engine),
     )
 
-    blocked = [await _approve_for(service, REQUESTER) for _ in range(6)]
+    blocked = [
+        await _approve_for(
+            service, REQUESTER, question=f"What are your travel preferences for trip {index + 1}?"
+        )
+        for index in range(6)
+    ]
     ready_requester = "ready-requester"
     with answer_engine.begin() as connection:
         connection.execute(
@@ -89,8 +94,10 @@ async def test_rotated_empty_stages_cannot_starve_later_ready_work(answer_engine
         resolver=StubResolver(["attr.travel.trips"]),
         catalog_reader=_fixture_catalog(answer_engine),
     )
-    for _ in range(5):
-        request = await _approve_for(service, REQUESTER)
+    for index in range(5):
+        request = await _approve_for(
+            service, REQUESTER, question=f"What are your travel preferences for trip {index + 1}?"
+        )
         assert await service.deliver(
             owner_user_id=OWNER,
             request_id=request,

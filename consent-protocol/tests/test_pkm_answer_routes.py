@@ -39,6 +39,31 @@ def env(monkeypatch):
     monkeypatch.setenv("PKM_ANSWER_COMPOSER_ENABLED", "true")
 
 
+async def test_duplicate_question_has_a_recoverable_conflict_instead_of_a_retryable_server_error(
+    monkeypatch,
+):
+    service = Mock(
+        create=AsyncMock(side_effect=routes.AnswerRequestError("request_already_pending"))
+    )
+    monkeypatch.setattr(routes, "_requests", lambda: service)
+    with pytest.raises(HTTPException) as error:
+        await _create_answer_request(
+            Response(),
+            {
+                "ownerUserId": "owner",
+                "question": "Please share the signed agreement.",
+                "clientRequestId": str(uuid4()),
+            },
+            "requester",
+        )
+    assert error.value.status_code == 409
+    assert error.value.detail == {
+        "code": "ANSWER_REQUEST_ALREADY_PENDING",
+        "message": "This request is already waiting for a response.",
+    }
+    assert service.create.await_count == 1
+
+
 async def test_unapproved_composer_blocks_the_paid_lane_only(monkeypatch):
     """An unreviewed composer closes checkout. It does not close intake.
 
