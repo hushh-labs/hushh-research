@@ -124,12 +124,12 @@ export function ChatAgentScheduleReview({
     }
   }
 
-  return <section aria-label="Scheduled run proposal" className="my-3 max-w-xl space-y-2 text-sm">
+  return <section aria-label="Scheduled run proposal" className="my-3 max-w-xl space-y-2 break-words text-sm">
     <p className="font-medium">{proposal.title}</p>
     <p>{proposal.instruction}</p>
     <p className="text-muted-foreground">
-      {firstLabel ? `${firstLabel} · ${proposal.timezone} · ` : ""}
-      {proposal.repeat.charAt(0).toUpperCase() + proposal.repeat.slice(1)}
+      {firstLabel}
+      <span className="block">{proposal.timezone} · {proposal.repeat.charAt(0).toUpperCase() + proposal.repeat.slice(1)}</span>
       {repeating && !timeMissing ? ` · Runs before ${lastLabel}` : ""}
     </p>
     {timeMissing && <p>{!firstLabel ? "When should it start?" : "When should the repeating run end?"}</p>}
@@ -139,18 +139,18 @@ export function ChatAgentScheduleReview({
         : matchingGoals?.length ? "Which saved goal should this run use?"
         : "I couldn’t find that active goal. Check its name or ask to schedule this without a goal."}</p>
       <div className="flex flex-wrap gap-2">
-        {matchingGoals?.map(item => <Button key={item.id} type="button" variant="plain" disabled={disabled}
+        {matchingGoals?.map(item => <Button className="h-auto min-h-11 whitespace-normal" key={item.id} type="button" variant="plain" disabled={disabled}
           onClick={() => setSelectedGoalId(item.id)}>{item.title} · {item.outcome}</Button>)}
       </div>
     </div>}
     {notice && <p role="status">{notice}</p>}
-    <div className="flex flex-wrap gap-2">
-      {!timeMissing && !goalMissing && <Button type="button" disabled={disabled || acting} onClick={() => void confirm()}>
+    <div className="flex flex-wrap gap-x-2 sm:gap-2">
+      {!timeMissing && !goalMissing && <Button className="min-h-11 w-full sm:w-auto" type="button" disabled={disabled || acting} onClick={() => void confirm()}>
         {acting ? "Scheduling…" : approved.current ? "Retry scheduling" : "Confirm schedule"}
       </Button>}
-      {!timeMissing && !approved.current && <Button type="button" variant="plain" disabled={disabled || acting}
+      {!timeMissing && !approved.current && <Button className="min-h-11 flex-1 sm:flex-none" type="button" variant="plain" disabled={disabled || acting}
         onClick={() => onReply("I'd like to change when this run starts. Ask me for the new time.")}>Change time</Button>}
-      <Button type="button" variant="plain" disabled={disabled || acting} onClick={onDismiss}>Dismiss</Button>
+      <Button className="min-h-11 flex-1 sm:flex-none" type="button" variant="plain" disabled={disabled || acting} onClick={onDismiss}>Dismiss</Button>
     </div>
   </section>;
 }

@@ -23,7 +23,9 @@ function isGoal(item: SavedItem): item is Goal {
 }
 
 function itemDetail(item: SavedItem): string | null {
-  const status = item.status === "completed" || item.status === "done" ? "Completed" : isGoal(item) ? item.status === "active" ? "Active" : "Archived" : null;
+  const status = isGoal(item)
+    ? { active: "Active", completed: "Completed", archived: "Archived", deleted: null }[item.status]
+    : item.status === "done" ? "Completed" : null;
   return [status, isGoal(item) ? item.targetDate : item.date].filter(Boolean).join(" · ") || null;
 }
 
@@ -77,6 +79,7 @@ export function ChatSavedGoalsCard({
 
   const [query, setQuery] = useState(offer.query);
   const [workspace, setWorkspace] = useState<Workspace | null>(null);
+  const [searching, setSearching] = useState(!offer.query);
   const [selectedId, setSelectedId] = useState("");
   const [editor, setEditor] = useState<{ goal: Goal; matchReview: GoalTaskReview | null } | null>(null);
   const [status, setStatus] = useState<"loading" | "ready" | "reload">("loading");
@@ -190,11 +193,11 @@ export function ChatSavedGoalsCard({
 
   return (
     <section aria-label={heading} className="my-3 max-w-xl space-y-3">
-      <h3 className="text-base font-semibold">{heading}</h3>
+      <h3 className="break-words text-base font-semibold">{selected && status === "ready" && !editor ? selected.title : heading}</h3>
       {message && <p role="status" className="text-sm">{message}</p>}
       {status === "loading" && <p role="status" className="text-sm text-muted-foreground">Loading saved items…</p>}
       {status === "reload" && (
-        <Button type="button" variant="plain" onClick={() => {
+        <Button className="min-h-11" type="button" variant="plain" onClick={() => {
           setMessage("");
           void reload();
         }}>Refresh saved items</Button>
@@ -205,18 +208,18 @@ export function ChatSavedGoalsCard({
           onSave={saveEdit} onCancel={closeEditor} />
       ) : (
         <>
-          <input type="search" aria-label={offer.target === "goal" ? "Find a saved goal" : "Find a saved task"}
+          {(!selected || searching) && <input type="search" aria-label={offer.target === "goal" ? "Find a saved goal" : "Find a saved task"}
             placeholder={offer.target === "goal" ? "Find a saved goal" : "Find a saved task"}
             value={query} maxLength={160} disabled={saving}
             onChange={event => {
+              setSearching(true);
               setQuery(event.target.value);
               setSelectedId("");
               setMessage("");
             }}
-            className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />
+            className="min-h-11 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm" />}
           {selected ? (
             <div className="space-y-2 break-words">
-              <p className="font-medium">{selected.title}</p>
               {itemDetail(selected) && <p className="text-sm text-muted-foreground">{itemDetail(selected)}</p>}
               {isGoal(selected) && (
                 <>
@@ -226,7 +229,7 @@ export function ChatSavedGoalsCard({
               )}
               <div className="flex flex-wrap gap-2">
                 {isGoal(selected) && offer.intent !== "complete" && (
-                  <Button type="button" variant="plain" disabled={controlsDisabled}
+                  <Button className="min-h-11" type="button" variant="plain" disabled={controlsDisabled}
                     onClick={() => {
                       if (isCurrent()) {
                         setEditor({ goal: selected, matchReview: beginGoalTaskReview(credentials.userId) });
@@ -234,12 +237,12 @@ export function ChatSavedGoalsCard({
                     }}>Edit goal</Button>
                 )}
                 {(selected.status === "active" || selected.status === "pending") && (
-                  <Button type="button" disabled={controlsDisabled}
+                  <Button className="min-h-11" type="button" disabled={controlsDisabled}
                     onClick={() => complete(selected)}>{saving ? "Saving…" : completeLabel}</Button>
                 )}
-                {matches.length > 1 && (
-                  <Button type="button" variant="plain" disabled={saving}
-                    onClick={() => setSelectedId("")}>Choose another item</Button>
+                {(matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
+                  <Button className="min-h-11" type="button" variant="plain" disabled={saving}
+                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}>Choose another item</Button>
                 )}
               </div>
             </div>
@@ -248,7 +251,7 @@ export function ChatSavedGoalsCard({
               {matches.map(item => (
                 <Button key={item.id} type="button" variant="plain" disabled={controlsDisabled}
                   className="h-auto min-h-11 w-full justify-start whitespace-normal break-words text-left"
-                  onClick={() => setSelectedId(item.id)}>
+                  onClick={() => { setSelectedId(item.id); setSearching(false); }}>
                   <span>{item.title}</span>
                   {itemDetail(item) && <span className="text-muted-foreground">{itemDetail(item)}</span>}
                 </Button>
