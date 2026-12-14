@@ -104,6 +104,46 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     expect(screen.getByText(/Information request sent/i)).toBeTruthy();
   });
 
+  it.each(["requester", "owner"])("shows the canonical information cancellation time for the %s", async role => {
+    const requestedAt = "2026-12-13T09:00:00Z";
+    const cancelledAt = "2026-12-14T12:34:00Z";
+    mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
+    mockAuthState.userId = "user-recipient";
+    vi.spyOn(PersonProfileService, "getInformationRequest").mockResolvedValue({
+      bundleId: SAMPLE_UUID, personRef: "peer", purpose: "Verify work email", durationSeconds: 3600,
+      cancelled: true, items: [{ requestId: "r1", scopeRef: "work-email", label: "Work email", sensitivity: null, status: "cancelled" }],
+      progress: { requested_at: requestedAt, outcome: "cancelled", decided_at: cancelledAt, fields: [] },
+    });
+    vi.spyOn(ConsentCenterService, "getCenter").mockImplementation(async params => ({
+      actor: "investor", summary: { pending: 0, active: 0, previous: 1 },
+      incoming_requests: [], active_grants: [], history: params.view === "history" ? [{
+        id: "cancelled", kind: "history", status: "cancelled", action: "CANCELLED",
+        bundle_id: SAMPLE_UUID, bundle_label: "Work email", issued_at: Date.parse(cancelledAt),
+      }] : [],
+    } as Awaited<ReturnType<typeof ConsentCenterService.getCenter>>));
+    render(<VaultContext.Provider value={createVaultContext()}>
+      <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer={role === "requester"} />
+    </VaultContext.Provider>);
+    await waitFor(() => expect(screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelector("time")).not.toBeNull());
+    const time = screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelector("time");
+    expect(time?.dateTime).toBe("2026-12-14T12:34:00.000Z");
+    expect(time?.dateTime).not.toBe(requestedAt);
+  });
+
+  it("never substitutes the original request time for a missing cancellation event", async () => {
+    mockAuthState.userId = "user-recipient";
+    vi.spyOn(PersonProfileService, "getInformationRequest").mockResolvedValue({
+      bundleId: SAMPLE_UUID, personRef: "peer", purpose: "Verify work email", durationSeconds: 3600,
+      cancelled: true, items: [{ requestId: "r1", scopeRef: "work-email", label: "Work email", sensitivity: null, status: "cancelled" }],
+      progress: { requested_at: "2026-12-13T09:00:00Z", outcome: "cancelled", decided_at: "invalid", fields: [] },
+    });
+    render(<VaultContext.Provider value={createVaultContext()}>
+      <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer />
+    </VaultContext.Provider>);
+    await screen.findByText("Cancelled", { exact: true });
+    expect(screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelector("time")).toBeNull();
+  });
+
   it("renders live location share card for [location-share:<uuid>]", () => {
     render(
       <DirectMessageSharedContent
