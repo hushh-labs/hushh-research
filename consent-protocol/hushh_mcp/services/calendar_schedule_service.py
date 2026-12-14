@@ -603,9 +603,19 @@ class CalendarScheduleService:
         busy = await self._busy_intervals(
             user_id=user_id, start=start, end=end, calendar_ids=ids, binding=binding
         )
+        from hushh_mcp.services.calendar_booking_store import internal_schedule
         from hushh_mcp.services.calendar_opening_selection import opening_options
 
-        options = opening_options(self._free_gaps(start, end, busy), duration_minutes, limit)
+        schedule = await internal_schedule(self.calendar, user_id)
+        gaps = self._free_gaps(start, end, busy)
+        if schedule:
+            gaps = [
+                (max(a, left), min(b, right))
+                for left, right in schedule.windows(start, end)
+                for a, b in gaps
+                if a < right and b > left
+            ]
+        options = opening_options(gaps, duration_minutes, limit)
         await self.calendar._check_read_binding(user_id, binding)
         return {
             "time_min": start_at,

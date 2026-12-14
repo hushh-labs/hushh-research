@@ -1,3 +1,4 @@
+import { MAX_CALENDAR_ACCOUNTS, calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import { reviewBoardBooking, type CalendarBoardBookingInput, type CalendarBoardBookingReview, type CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 export type { CalendarBoardBookingInput, CalendarBoardBookingReview, CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 import {
@@ -33,6 +34,9 @@ export type GoogleCalendarAccount = {
 export type GoogleCalendarStatus = GoogleConnectionStatus & {
   accounts?: GoogleCalendarAccount[];
   account_limit?: number;
+  over_limit?: boolean;
+  reason_code?: "account_cap_exceeded" | "calendar_account_unavailable";
+  unsupported_account_count?: number;
   /** The hub holds no Calendar credential for this owner: their Google custody is the private agent. */
   private_agent_required?: boolean;
 };
@@ -86,6 +90,7 @@ export type CalendarBoardConflict = {
   end_at: string;
 };
 export type CalendarBoardDay = {
+  over_limit?: boolean; reason_code?: "account_cap_exceeded" | "calendar_account_unavailable";
   date: string; time_zone: string; duration_minutes: 15 | 30 | 60;
   accounts: CalendarBoardAccount[]; people?: CalendarInvitationsResponse["people"]; complete: boolean; conflicts_complete: boolean;
   conflicts: CalendarBoardConflict[]; shared_free_windows: CalendarOpening[]; checked_at: string;
@@ -95,7 +100,7 @@ export type CalendarBoardRangeAccount = {
   account_id: string; google_email: string; connection_status: string; status: "complete" | "incomplete" | "needs_reauth";
   events: CalendarEventSummary[]; unreadable_calendars: CalendarSource[]; error?: string; reason_code?: string;
 };
-export type CalendarBoardRange = { start_date: string; end_date: string; time_zone: string; accounts: CalendarBoardRangeAccount[]; complete: boolean; checked_at: string };
+export type CalendarBoardRange = { over_limit?: boolean; reason_code?: "account_cap_exceeded"; start_date: string; end_date: string; time_zone: string; accounts: CalendarBoardRangeAccount[]; complete: boolean; checked_at: string };
 export type CalendarEventRef = { account_id: string; calendar_id: string; event_id: string };
 export type CalendarConflictPreview = {
   kind: "keep" | "decline"; ref: CalendarEventRef; title: string;
@@ -161,7 +166,12 @@ async function privateCalendarStatus(): Promise<GoogleCalendarStatus> {
     scope_csv: '',
     calendar_list_access: calendarListAccess,
     ...(value.accountEmail ? { google_email: value.accountEmail } : {}),
-    account_limit: 20,
+    account_limit: 1,
+    ...(value.unsupportedAccountCount ? {
+      unsupported_account_count: value.unsupportedAccountCount,
+      over_limit: mappedAccounts.length + value.unsupportedAccountCount > MAX_CALENDAR_ACCOUNTS,
+      reason_code: mappedAccounts.length + value.unsupportedAccountCount > MAX_CALENDAR_ACCOUNTS ? "account_cap_exceeded" as const : "calendar_account_unavailable" as const,
+    } : {}),
     accounts: mappedAccounts,
   };
 }
@@ -196,7 +206,11 @@ export class GoogleCalendarService {
     if (!response.ok)
       throw await calendarError(response, "Unable to load Calendar connection.");
     const shared = await response.json() as GoogleCalendarStatus;
-    if (shared.private_agent_required !== true) return shared;
+    if (shared.private_agent_required !== true) {
+      const limit = calendarAccountLimit(shared);
+      return { ...shared, account_limit: limit, ...((shared.accounts?.length ?? 0) > limit
+        ? { over_limit: true, reason_code: "account_cap_exceeded" as const } : {}) };
+    }
     rememberPrivateConnectorCustody(userId);
     return { ...(await privateCalendarStatus()), private_agent_required: true };
   }
@@ -338,6 +352,7 @@ export class GoogleCalendarService {
     accountId = "default",
   ): Promise<GoogleCalendarStatus> {
     if (await ownerUsesPrivateConnectorCustody(userId)) {
+      if (accountId !== "default") throw new GoogleCalendarError("This Calendar account is unavailable here.", "calendar_account_unavailable", 422);
       await disconnectPrivateGoogle('calendar');
       return this.status(idToken, userId);
     }
@@ -376,7 +391,7 @@ export class GoogleCalendarService {
       throw new DOMException("The Calendar account changed.", "AbortError");
     }
     if (privateOwner) {
-      const value = await confirmPrivateGoogleAction(params.proposalId, 'calendar', params.reviewContract);
+      const value = await confirmPrivateGoogleAction(params.proposalId, 'calendar', params.reviewContract, params.accountId);
       if (!['create', 'reschedule', 'cancel'].includes(String(value.action)) || !value.event || typeof value.event !== 'object') throw new Error('Your agent could not confirm the Calendar outcome.');
       return value as CalendarExecution;
     }
@@ -496,7 +511,7 @@ export class GoogleCalendarService {
     return scheduleRequest("attendance/workspace/review", null, this.attendanceReviewBody(params), params);
   }
 
-  static reviewRsvp(params: { firebaseIdToken: string; eventId: string; calendarId: string; accountId?: string; expectedAccountEmail?: string; responseStatus: "accepted" | "declined"; timeZone: string; isEffectCurrent?: () => boolean }): Promise<CalendarAttendanceReview> {
+  static reviewRsvp(params: { firebaseIdToken: string; eventId: string; calendarId: string; accountId?: string; expectedAccountEmail?: string; responseStatus: "accepted" | "declined" | "tentative"; timeZone: string; isEffectCurrent?: () => boolean }): Promise<CalendarAttendanceReview> {
     return scheduleRequest("attendance/rsvp/review", null, {
       event_id: params.eventId, calendar_id: params.calendarId,
       ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}),
@@ -535,8 +550,10 @@ export class GoogleCalendarService {
 
   /** Bring one account's change feed up to date and name what changed after `sinceSeq`. `run: false` only reads. */
   static async sync(params: { firebaseIdToken: string; accountId?: string; sinceSeq: number; run?: boolean; signal?: AbortSignal; isEffectCurrent?: () => boolean }): Promise<CalendarSyncResult> {
-    // A private agent keeps one Google login and its own feed; the hub holds neither.
-    const result = await sessionUsesPrivateConnectorCustody()
+    const privateOwner = await sessionUsesPrivateConnectorCustody();
+    if (privateOwner && params.accountId !== undefined && params.accountId !== "default")
+      throw new GoogleCalendarError("Only the default Calendar feed is available here.", "calendar_account_unavailable", 422);
+    const result = privateOwner
       ? await privateScheduleRead<CalendarSyncResult>("calendar/sync", { since_seq: params.sinceSeq, run: params.run !== false }, params)
       : await scheduleRequest<CalendarSyncResult>("sync", null, { since_seq: params.sinceSeq, run: params.run !== false, ...(params.accountId && params.accountId !== "default" ? { account_id: params.accountId } : {}) }, params);
     const valid = result && Number.isSafeInteger(result.change_seq) && result.change_seq >= 0 && Array.isArray(result.changes) && typeof result.complete === "boolean"
@@ -561,10 +578,18 @@ export class GoogleCalendarService {
     if (await sessionUsesPrivateConnectorCustody()) throw new PrivateGoogleUnsupportedError("The account board");
     const result = await scheduleRead<CalendarBoardDay>("board/day", { date: params.date, time_zone: params.timeZone, duration_minutes: params.durationMinutes, ...(params.calendarOverridesByAccount ? { calendar_overrides_by_account: params.calendarOverridesByAccount } : {}) }, params);
     if (!result || result.date !== params.date || result.time_zone !== params.timeZone ||
-        !Array.isArray(result.accounts) || result.accounts.length < 1 || result.accounts.length > 3 ||
+        !Array.isArray(result.accounts) || result.accounts.length < 1 ||
         !Array.isArray(result.conflicts) || !Array.isArray(result.shared_free_windows) ||
         result.accounts.some(account => !account.account_id || !Array.isArray(account.events) || !Array.isArray(account.free_windows))) {
       throw new GoogleCalendarError("Calendar board could not be checked.", "calendar_invalid_response", 502);
+    }
+    if (result.accounts.length > MAX_CALENDAR_ACCOUNTS || result.over_limit) {
+      return { ...result, complete: false, conflicts_complete: false, over_limit: true, reason_code: "account_cap_exceeded",
+        accounts: result.accounts.map(account => ({ ...account, free_windows: [] })), shared_free_windows: [] };
+    }
+    if (!result.complete || new Set(result.accounts.map(account => account.account_id)).size !== result.accounts.length ||
+        result.accounts.some(account => account.status !== "complete" || account.connection_status !== "connected" || account.unreadable_calendars?.length)) {
+      return { ...result, complete: false, conflicts_complete: false, shared_free_windows: [] };
     }
     return result;
   }

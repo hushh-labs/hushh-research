@@ -294,7 +294,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "12592bfef59c28f185cb312928e410e2e3735d52dfb83372496188831dab5fbe",
+      "system_instruction_sha256": "955667bcdc67c1e399f09ee2f504a910f6e9a9c58b177af279eb55977f36cccc",
       "telemetry_namespace": "agent.calendar",
       "tools": [
         {
@@ -304,7 +304,7 @@
           "required_scope": "cap.one.invoke"
         },
         {
-          "description": "Open a previously listed invitation by ordinal for view, accepted, declined or offer_times review inside this conversation. Client-only; never executes an RSVP or sends Mail.",
+          "description": "Open a previously listed invitation by ordinal for view, accepted, tentative (Maybe), declined or offer_times review inside this conversation. Client-only; never executes an RSVP or sends Mail.",
           "name": "open_calendar_invitation",
           "py_func": "hushh_mcp.agents.calendar.tools.open_calendar_invitation",
           "required_scope": "cap.one.invoke"
@@ -361,6 +361,30 @@
           "description": "Return busy intervals in an exact time interval.",
           "name": "calendar_availability",
           "py_func": "hushh_mcp.agents.calendar.tools.calendar_availability",
+          "required_scope": "cap.one.invoke"
+        },
+        {
+          "description": "Inspect working schedules and overrides.",
+          "name": "calendar_schedules",
+          "py_func": "hushh_mcp.agents.calendar.booking_tools.calendar_schedules",
+          "required_scope": "cap.one.invoke"
+        },
+        {
+          "description": "Read share links and untrusted guest requests.",
+          "name": "calendar_booking_links",
+          "py_func": "hushh_mcp.agents.calendar.booking_tools.calendar_booking_links",
+          "required_scope": "cap.one.invoke"
+        },
+        {
+          "description": "Review schedule updates.",
+          "name": "propose_calendar_schedule",
+          "py_func": "hushh_mcp.agents.calendar.booking_tools.propose_calendar_schedule",
+          "required_scope": "cap.one.invoke"
+        },
+        {
+          "description": "Immediately propose a default booking link or review an edit.",
+          "name": "propose_calendar_booking_link",
+          "py_func": "hushh_mcp.agents.calendar.booking_tools.propose_calendar_booking_link",
           "required_scope": "cap.one.invoke"
         },
         {

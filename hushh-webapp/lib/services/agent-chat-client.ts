@@ -1150,6 +1150,26 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Preparing a cancellation for your confirmation.",
     activity: "Preparing a cancellation",
   },
+  calendar_schedules: {
+    label: "Google Calendar",
+    message: "Reading your availability schedules.",
+    activity: "Reading your schedules",
+  },
+  calendar_booking_links: {
+    label: "Google Calendar",
+    message: "Reading your booking links.",
+    activity: "Reading booking links",
+  },
+  propose_calendar_schedule: {
+    label: "Google Calendar",
+    message: "Preparing an availability schedule for your confirmation.",
+    activity: "Preparing a schedule",
+  },
+  propose_calendar_booking_link: {
+    label: "Google Calendar",
+    message: "Preparing a booking link for your confirmation.",
+    activity: "Preparing a booking link",
+  },
   files: {
     label: "Private Files",
     message: "Working with your private files.",
