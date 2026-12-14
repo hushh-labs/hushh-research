@@ -328,6 +328,7 @@ DELETE,GET,POST /api/one/calendar/booking/public
 POST /api/one/calendar/rescheduling/options
 GET /api/one/source-snapshots/document-request-payments
 [CIPHERTEXT]
+GET,POST /api/one/messages/encryption/keys
 GET,POST /api/one/finance/advisor-reviews
 GET /api/one/finance/advisor-reviews/{request_id}
 GET,POST /api/one/finance/shares

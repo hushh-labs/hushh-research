@@ -1130,6 +1130,16 @@
     {
       "data_class": "personal_encrypted",
       "exact_tables": [
+        "direct_message_recipient_keys"
+      ],
+      "id": "direct_message_client_keys",
+      "lifecycle_status": "current",
+      "owner": "iam-consent-governance",
+      "primary_access_path": "Vault-owner-authenticated People key bootstrap and compare-and-swap rotation. The feature is disabled by default; this directory exposes only the authenticated owner's recovery record and does not publish peer rosters."
+    },
+    {
+      "data_class": "personal_encrypted",
+      "exact_tables": [
         "direct_message_attachments",
         "messages"
       ],
@@ -2461,7 +2471,7 @@
       "id": "trusted_connections_graph",
       "lifecycle_status": "current",
       "owner": "iam-consent-governance",
-      "primary_access_path": "Generalized directional trusted-connection graph. Written only via Agent One (add/remove/list intents delegated to the agent_connections lane) and via circle-invite claim (one-way claimer\u00e2\u2020\u2019inviter edge); read in-process by any backend agent (e.g. Location, Email) through TrustedConnectionsService for SOS recipient resolution and check-in targeting. People are resolved read-only through the One Location verified-recipient directory. Supersedes the former one_location_network_connections table; its forward-only removal is pending live row-count, retention, and backup preflight."
+      "primary_access_path": "Generalized directional trusted-connection graph. Written only via Agent One (add/remove/list intents delegated to the agent_connections lane) and via circle-invite claim (one-way claimer\u00c3\u00a2\u00e2\u20ac\u00a0\u00e2\u20ac\u2122inviter edge); read in-process by any backend agent (e.g. Location, Email) through TrustedConnectionsService for SOS recipient resolution and check-in targeting. People are resolved read-only through the One Location verified-recipient directory. Supersedes the former one_location_network_connections table; its forward-only removal is pending live row-count, retention, and backup preflight."
     },
     {
       "data_class": "audit_regulated",
@@ -7712,11 +7722,11 @@
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "077bcc6aed9a7a20be76596566f0802272e7030f4efa1b24affcbe47edfde10a",
-    "agent_registry": "8ca376c3370f5559df3fc6e6440e392d2782ada806003a53beb2a0169455b1b3",
+    "agent_registry": "cee884420c9281071ded3b6f5fcbc63bd8ba25e640cb81b6b5d529202f8eff57",
     "cache_manifest": "2e8085f0a31f8d18f58876870730f0653495be82aee656ab4ffb64b6451387bf",
-    "data_plane": "541b4eee178fb89c2a9131f6a56917090282e69363013ef402b3d4d1b02c8e56",
+    "data_plane": "f62bebb79d483ee894aa3fb930e2eb2b26eba1dbfdbe7d2cf491ed7e2eb1e0e8",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "b20ad03f47ab580f59d2fc86dab58f983abbb563c22b3e06bd5fed55bf1f5289",
+    "one_specialist_tools": "e41dd31083cc58d8863f60862d3dae7a934b7a31bdce2a2600f21cf6fa8192e2",
     "route_index": "071d4654fef6adb5ab526099b62404bb58042b9314f6194f5e1661348c689442",
     "route_layout": "9793fee4bf223d1145b4db46ebe060dd463b4f1bd2cf7cbd2a52fe8db50118c2",
     "surface_map": "61714bdead0fba442d42b0be5f2062f39d34c43493334d939d627a970e714076",
@@ -7733,6 +7743,6 @@
     "one_specialist_tools": 6,
     "physical_routes": 170,
     "semantic_routes": 17,
-    "table_families": 153
+    "table_families": 154
   }
 }

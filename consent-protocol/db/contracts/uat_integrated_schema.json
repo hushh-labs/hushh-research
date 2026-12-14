@@ -1,7 +1,7 @@
 {
   "contract_name": "uat_integrated_schema",
-  "expected_migration_version": 492,
-  "expected_schema_head": 492,
+  "expected_migration_version": 493,
+  "expected_schema_head": 493,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -361,6 +361,7 @@
     "verify_erasure_mail_preflight",
     "verify_erasure_owner_access_preflight",
     "verify_erasure_secret_preflight",
+    "guard_direct_message_recipient_key_write",
     "scope_commerce_immutable",
     "scope_commerce_balanced",
     "scope_commerce_posting_admission",
@@ -1490,6 +1491,15 @@
       "message_id",
       "updated_at",
       "user_id"
+    ],
+    "direct_message_recipient_keys": [
+      "user_id",
+      "key_id",
+      "public_key_jwk",
+      "encrypted_private_key",
+      "status",
+      "created_at",
+      "rotated_at"
     ],
     "directory_listing_claims": [
       "created_at",

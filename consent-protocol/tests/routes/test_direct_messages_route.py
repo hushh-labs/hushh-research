@@ -4,7 +4,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api.middleware import require_firebase_auth
+from api.middleware import require_firebase_auth, require_vault_owner_token
 from api.routes.one.messages import _direct_message_event, router
 from hushh_mcp.services.direct_messages_service import DirectMessagesError
 
@@ -14,6 +14,71 @@ def _client():
     app.include_router(router)
     app.dependency_overrides[require_firebase_auth] = lambda: "viewer-user"
     return TestClient(app)
+
+
+def test_people_key_bootstrap_requires_vault_authority_and_never_accepts_an_owner_from_input():
+    path = "/api/one/messages/encryption/keys"
+    assert _client().get(path).status_code == 401
+    client = _client()
+    client.app.dependency_overrides[require_vault_owner_token] = lambda: {
+        "user_id": "canonical-owner"
+    }
+    record = {
+        "keyId": "11111111-1111-4111-8111-111111111111",
+        "publicKeyJwk": {"kty": "EC", "crv": "P-256", "x": "A" * 43, "y": "B" * 43},
+        "encryptedPrivateKey": {
+            "algorithm": "aes-256-gcm",
+            "encoding": "base64",
+            "ciphertext": "c2VjcmV0",
+            "iv": "a" * 16,
+            "tag": "b" * 22 + "==",
+        },
+    }
+    service = MagicMock()
+    service.state.return_value = {"enabled": True, "key": None}
+    service.register.return_value = {"key": record}
+    with patch("api.routes.one.messages_encryption.PeopleMessageKeys", return_value=service):
+        state = client.get(path + "?userId=forged")
+        assert state.status_code == 200
+        assert state.headers["cache-control"] == "private, no-store"
+        service.state.assert_called_once_with("canonical-owner")
+        enrolled = client.post(
+            path + "?userId=forged", json={**record, "expectedActiveKeyId": None}
+        )
+        assert enrolled.status_code == 200
+        service.register.assert_called_once_with("canonical-owner", record, None)
+        for changed in (
+            {**record, "expectedActiveKeyId": None, "userId": "forged"},
+            {
+                **record,
+                "expectedActiveKeyId": None,
+                "publicKeyJwk": {**record["publicKeyJwk"], "d": "private-key-must-not-echo"},
+            },
+            record,  # An absent CAS expectation must not mean rotate.
+        ):
+            invalid = client.post(path, json=changed)
+            assert invalid.status_code == 422
+            assert invalid.json() == {"detail": "Invalid message request."}
+            assert invalid.headers["cache-control"] == "private, no-store"
+        assert service.register.call_count == 1
+
+
+def test_people_key_transport_bounds_input_and_sanitizes_database_failures(caplog):
+    client = _client()
+    client.app.dependency_overrides[require_vault_owner_token] = lambda: {
+        "user_id": "canonical-owner"
+    }
+    path = "/api/one/messages/encryption/keys"
+    with patch("api.routes.one.messages_encryption.PeopleMessageKeys") as factory:
+        oversized = client.post(path, content=b"synthetic-private-backup" * 2000)
+        assert oversized.status_code == 413
+        assert oversized.headers["cache-control"] == "private, no-store"
+        factory.assert_not_called()
+        factory.return_value.state.side_effect = RuntimeError("private-key-and-sql-arguments")
+        failed = client.get(path)
+        assert failed.status_code == 503
+        assert failed.headers["cache-control"] == "private, no-store"
+        assert "private-key-and-sql-arguments" not in failed.text + caplog.text
 
 
 def test_inbox_continuation_is_private_bounded_and_owner_scoped():

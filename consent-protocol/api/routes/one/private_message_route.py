@@ -16,10 +16,17 @@ class PrivateMessageRoute(APIRoute):
         async def bounded(request: Request):
             try:
                 is_call = request.url.path.startswith("/api/one/messages/calls/")
+                is_key = request.url.path.rstrip("/") == "/api/one/messages/encryption/keys"
                 if request.method == "POST" and (
-                    is_call or request.url.path.rstrip("/") == "/api/one/messages"
+                    is_call or is_key or request.url.path.rstrip("/") == "/api/one/messages"
                 ):
-                    maximum = 650_000 if is_call else MAX_DIRECT_ATTACHMENT_BASE64_LENGTH + 64_000
+                    maximum = (
+                        32_000
+                        if is_key
+                        else 650_000
+                        if is_call
+                        else MAX_DIRECT_ATTACHMENT_BASE64_LENGTH + 64_000
+                    )
                     declared = request.headers.get("content-length")
                     if declared and declared.isdigit() and int(declared) > maximum:
                         raise HTTPException(413, "Message request is too large.")
