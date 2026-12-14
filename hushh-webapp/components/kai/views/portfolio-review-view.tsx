@@ -53,6 +53,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import { VaultService } from "@/lib/services/vault-service";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { EditHoldingModal } from "@/components/kai/modals/edit-holding-modal";
+import { derivePortfolioRiskBucket } from "@/lib/kai/portfolio-risk";
 import { findHoldingValidationIssue, holdingValueIssue, isCashEquivalentHolding, type HoldingValidationIssue } from "@/lib/kai/holding-validation";
 import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import { toInvestorMessage } from "@/lib/copy/investor-language";
@@ -256,25 +257,8 @@ function compareHoldingsByNameAsc<T extends { name?: string; symbol?: string }>(
   });
 }
 
-function deriveRiskBucket(holdings: Holding[]): string {
-  if (!holdings || holdings.length === 0) return "unknown";
-
-  const totalValue = holdings.reduce(
-    (sum, h) => sum + (h.market_value || 0),
-    0
-  );
-  if (totalValue === 0) return "unknown";
-
-  // Sort by value descending
-  const sorted = [...holdings].sort(
-    (a, b) => (b.market_value || 0) - (a.market_value || 0)
-  );
-  const topHoldingPct =
-    sorted.length > 0 ? ((sorted[0]?.market_value || 0) / totalValue) * 100 : 0;
-
-  if (topHoldingPct > 30) return "aggressive";
-  if (topHoldingPct > 15) return "moderate";
-  return "conservative";
+function deriveRiskBucket(holdings: Holding[], extraCashBalance = 0): string {
+  return derivePortfolioRiskBucket(holdings, extraCashBalance);
 }
 
 function inferHoldingIdentifierType(holding: Holding): "ticker" | "cusip" | "derived" {
@@ -720,6 +704,7 @@ export function PortfolioReviewView({
   );
 
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [isBackgroundSaveRunning, setIsBackgroundSaveRunning] = useState(false);
   const setBusyOperation = useKaiSession((s) => s.setBusyOperation);
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
@@ -928,7 +913,20 @@ export function PortfolioReviewView({
     );
   }, [activeHoldings]);
 
-  const riskBucket = useMemo(() => deriveRiskBucket(activeHoldings), [activeHoldings]);
+  const riskBucket = useMemo(
+    () => deriveRiskBucket(activeHoldings, statementCash ?? 0),
+    [activeHoldings, statementCash],
+  );
+  const unitemizedStatementGap = useMemo(() => {
+    if (!canDeriveStatementAmounts || typeof totalValue !== "number" || !Number.isFinite(totalValue)) {
+      return null;
+    }
+    const holdingsTotal = activeHoldings.reduce((sum, h) => sum + (h.market_value || 0), 0);
+    const cashAlreadyInRows = deriveCashFromHoldings(activeHoldings) !== undefined;
+    const unallocatedCash = cashAlreadyInRows ? 0 : liveCashBalance;
+    const gap = totalValue - (holdingsTotal + unallocatedCash);
+    return Number.isFinite(gap) && Math.abs(gap) >= 1 ? gap : null;
+  }, [activeHoldings, canDeriveStatementAmounts, liveCashBalance, totalValue]);
 
   const displayAssetAllocation = useMemo(() => {
     if (multipleUnits) return assetAllocation;
@@ -1031,17 +1029,44 @@ export function PortfolioReviewView({
     [declaredCurrency, holdings]
   );
 
-  const holdingTables = useMemo(
-    () => ({
+  const holdingTables = useMemo(() => {
+    const explicitCash = tableHoldingRows.filter((holding) => isCashEquivalentHolding(holding));
+    const cashSweep =
+      explicitCash.length > 0
+        ? explicitCash
+        : liveCashBalance > 0
+          ? groupHoldingPositions(
+              [
+                {
+                  symbol: "CASH",
+                  name: "Cash & Money Market Sweep",
+                  quantity: liveCashBalance,
+                  price: 1,
+                  market_value: liveCashBalance,
+                  cost_basis: liveCashBalance,
+                  unrealized_gain_loss: 0,
+                  unrealized_gain_loss_pct: 0,
+                  is_cash_equivalent: true,
+                  asset_type: "Cash & Cash Equivalents",
+                  sector: "Cash & Cash Equivalents",
+                  currency: declaredCurrency ?? reportCurrency,
+                  pending_delete: false,
+                  originalIndex: -1,
+                  client_id: "statement-cash-balance",
+                },
+              ],
+              declaredCurrency ?? "",
+            )
+          : [];
+    return {
       all: tableHoldingRows,
       analyzeEligible: tableHoldingRows.filter((holding) => isHoldingAnalyzeEligible(holding)),
       nonAnalyzable: tableHoldingRows.filter(
         (holding) => !isHoldingAnalyzeEligible(holding) && !isCashEquivalentHolding(holding)
       ),
-      cashSweep: tableHoldingRows.filter((holding) => isCashEquivalentHolding(holding)),
-    }),
-    [tableHoldingRows]
-  );
+      cashSweep,
+    };
+  }, [declaredCurrency, liveCashBalance, reportCurrency, tableHoldingRows]);
 
   const managedPosition = useMemo(
     () => tableHoldingRows.find((position) => position.client_id === managedPositionId) ?? null,
@@ -1216,6 +1241,7 @@ export function PortfolioReviewView({
 
     saveInFlightRef.current = true;
     setIsSaving(true);
+    setSaveError(null);
     let saveTaskId: string | null = null;
 
     try {
@@ -1740,14 +1766,18 @@ export function PortfolioReviewView({
           })
         );
       }
+      const friendlySaveError = extractSaveErrorMessage(error, "Failed to save portfolio. Your reviewed holdings are still here so you can retry.");
+      if (isMountedRef.current) {
+        setSaveError(friendlySaveError);
+      }
       if (saveTaskId) {
         AppBackgroundTaskService.failTask(
           saveTaskId,
-          extractSaveErrorMessage(error, "Failed to save portfolio"),
-          "Portfolio save failed. Reopen review and try again."
+          friendlySaveError,
+          "Portfolio save failed. Review stayed open so you can try again."
         );
       }
-      toast.error(extractSaveErrorMessage(error, "Failed to save portfolio"));
+      toast.error(friendlySaveError);
     } finally {
       if (isMountedRef.current) {
         setIsSaving(false);
@@ -1800,6 +1830,26 @@ export function PortfolioReviewView({
       status={<ImportProgressStatus stage="complete" fileName={importFileName} />}
       actions={<ShellActionSurface variant="pill" className="min-h-11 ui-text-compact-button-label motion-step-enter" onClick={handleReimportAttempt}>Start over</ShellActionSurface>}
     >
+      {saveError ? (
+        <div
+          role="alert"
+          data-testid="portfolio-review-save-error"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <p className="min-w-0 flex-1 leading-snug">
+            <strong>Save did not finish:</strong> {saveError} Your reviewed holdings are still open below.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            disabled={isSaving}
+            onClick={() => void handleSave()}
+          >
+            Retry save
+          </Button>
+        </div>
+      ) : null}
       {hasCountMismatch || hasValueMismatch ? (
         <p role="status" className="ui-text-row-description text-muted-foreground">
           {hasCountMismatch ? `Found ${extractedCount} of ${statementCount} securities listed on the statement. ` : null}
@@ -1817,6 +1867,13 @@ export function PortfolioReviewView({
         riskBucket={multipleUnits ? "Unavailable" : riskBucket}
         cashBalance={displayAmount(liveCashBalance, reportedCash)}
       />
+      {unitemizedStatementGap !== null ? (
+        <p className="ui-text-helper-text" data-testid="portfolio-review-unitemized-gap">
+          Statement total includes{" "}
+          <strong>{formatReviewMoney(unitemizedStatementGap, reportCurrency || holdingCurrency)}</strong>{" "}
+          in pending receivables, accrued income, or unitemized account balances not listed as individual holdings.
+        </p>
+      ) : null}
       {!canDeriveStatementAmounts ? <p className="ui-text-helper-text">A common currency is unavailable for some holding totals.</p>
         : !reportCurrency ? <p className="ui-text-helper-text">Currency not supplied in this statement.</p> : null}
       <Accordion type="multiple" className="w-full min-w-0 space-y-3">

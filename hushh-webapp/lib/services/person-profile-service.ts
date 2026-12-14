@@ -3,11 +3,24 @@ import { ApiService } from "@/lib/services/api-service";
 import { CacheService, CACHE_TTL } from "@/lib/services/cache-service";
 import type { KycScopedExportPackage } from "@/lib/services/one-kyc-client-zk-service";
 
+export type PublicAdvisorDetails = {
+  crd?: string | null;
+  regulator?: string | null;
+  firmName?: string | null;
+  locality?: string | null;
+  feeSummary?: string | null;
+  servicesOffered?: string[];
+  bio?: string | null;
+  rating?: number | null;
+  reviewCount?: number | null;
+};
+
 export type PublicPersonProfile = {
   personRef: string;
   displayName: string;
   photoUrl: string | null;
   verifiedRole: string | null;
+  advisorDetails?: PublicAdvisorDetails | null;
 };
 
 export type PersonRelationship = {
