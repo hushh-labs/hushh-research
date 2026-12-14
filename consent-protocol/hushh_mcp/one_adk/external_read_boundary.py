@@ -288,7 +288,7 @@ def calendar_review_admitted(context: Any) -> bool:
     invocation = getattr(context, "invocation_id", None)
     if not external_read_active(context):
         return not calendar_untrusted_read(context)
-    return (
+    return bool(
         context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
         and context.state.get(STATE_EXTERNAL_READ_CONTINUATION) == invocation
         and context.state.get(STATE_PROBE_UNTRUSTED) != invocation
