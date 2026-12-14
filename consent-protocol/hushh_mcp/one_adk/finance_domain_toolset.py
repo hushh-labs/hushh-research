@@ -44,6 +44,7 @@ from hushh_mcp.one_adk.native_portfolio_context import (
     get_ephemeral_portfolio_mirror,
 )
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
+from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
 from hushh_mcp.runtime_settings import (
     one_finance_chat_semantic_brain_enabled,
     pod_mode,
@@ -55,7 +56,6 @@ _TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$")
 _WALLET_ACTIONS = frozenset({"list", "add", "reveal"})
 _STATE_USER_ID = "hussh:user_id"
 _STATE_AUTHENTICATED_POD_OWNER = "temp:one_authenticated_pod_owner"
-_STATE_PENDING_DIRECTIVE = "temp:one_pending_directive"
 _STATE_EXECUTION_SURFACE = "temp:one_execution_surface"
 
 
@@ -897,7 +897,16 @@ async def propose_wallet_card_action(
 
     state_obj: Any = getattr(tool_context, "state", None)
     if isinstance(state_obj, dict) or hasattr(state_obj, "__setitem__"):
-        state_obj[f"{_STATE_PENDING_DIRECTIVE}:wallet"] = directive
+        canonical_payload: dict[str, Any] = {
+            "actionId": action_id,
+            "slots": {"card_ref": clean_ref} if clean_ref else {},
+            "needsConfirmation": False,
+            "trustedActivationRequired": False,
+        }
+        state_obj[f"{_STATE_PENDING_DIRECTIVE}:{action_id}"] = {
+            "kind": "action",
+            "payload": canonical_payload,
+        }
     return {
         "status": "directive_ready",
         "action_id": action_id,
@@ -958,13 +967,34 @@ class FinanceDomainToolset(BaseToolset):
         from hushh_mcp.runtime_settings import one_finance_cross_agent_flywheel_enabled
 
         owner_id = ""
+        thread_id = ""
+        device_bridge_enabled = False
+        has_live_mirror = False
         if readonly_context is not None:
             state = getattr(readonly_context, "state", None)
             getter = getattr(state, "get", None)
             if callable(getter):
-                owner_id = str(getter(_STATE_USER_ID) or "").strip()
+                owner_id = str(
+                    getter(_STATE_AUTHENTICATED_POD_OWNER) or getter(_STATE_USER_ID) or ""
+                ).strip()
+                thread_id = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip()
+                device_bridge_enabled = bool(getter(STATE_PORTFOLIO_CONTEXT_ENABLED))
+                has_live_mirror = isinstance(getter(STATE_IN_POD_PORTFOLIO_MIRROR), dict)
         if not owner_id:
-            owner_id = (os.getenv("HUSSH_ID") or "").strip()
+            env_owner = (os.getenv("HUSSH_ID") or "").strip()
+            if env_owner and not env_owner.startswith("ha1_"):
+                owner_id = env_owner
+        if not has_live_mirror and owner_id and thread_id:
+            has_live_mirror = isinstance(get_ephemeral_portfolio_mirror(owner_id, thread_id), dict)
+        if device_bridge_enabled and not has_live_mirror:
+            # When no in-pod/ephemeral mirror exists yet on a device-bridge-enabled turn,
+            # route directly to read_portfolio_context alone so the unlocked browser vault
+            # decrypts holdings in 1 hop instead of bouncing through needs_portfolio_context.
+            resolved = [
+                tool
+                for tool in resolved
+                if tool.name not in {"read_portfolio_snapshot", "run_portfolio_optimizer"}
+            ]
         if one_finance_cross_agent_flywheel_enabled(owner_id):
             from hushh_mcp.one_adk.finance_flywheel import get_weekly_money_flywheel
 
