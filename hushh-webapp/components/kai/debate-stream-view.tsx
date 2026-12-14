@@ -519,9 +519,11 @@ export function DebateStreamView({
     }
     const r1ActiveCount = AGENTS.filter((a) => round1States[a]?.stage === "active").length;
     if (activeRound === 1 && r1ActiveCount > 0) {
-      return "Checking company health, market trend, and fair value in parallel…";
+      return "Round 1 · Checking company health, market trend, and fair value in parallel...";
     }
-    return "Refining specialist findings…";
+    return activeRound === 1
+      ? "Round 1 · Starting parallel specialist checks..."
+      : "Round 2 · Refining specialist findings...";
   }, [round1States, round2States, activeRound, decision, kaiThinking]);
 
   const [currentRunId, setCurrentRunId] = useState<string | null>(runId ?? null);
