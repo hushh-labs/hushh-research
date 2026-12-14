@@ -1554,6 +1554,18 @@ async def test_gmail_todo_card_uses_opaque_ids_and_keeps_email_details_out_of_mo
     assert "Project plan" not in json.dumps(result)
     assert "gmail-message-id" not in json.dumps(payload)
 
+    # Only the private, owner-bound state delta can deliver this proposal to the app.
+    from google.adk.events import Event, EventActions
+
+    from hushh_mcp.one_adk.native_chat_output import _client_directive_frames
+
+    key = "hussh:pending_directive:gmail_mailbox:todo"
+    event = Event(author="one", actions=EventActions(state_delta={key: state[key]}))
+    (frame,) = _client_directive_frames(event)
+    assert json.loads(frame.split("data: ", 1)[1])["payload"] == payload
+    event.actions.state_delta = {"hussh:pending_directive": state[key]}
+    assert not _client_directive_frames(event)
+
 
 @pytest.mark.parametrize("scope", ["", "https://www.googleapis.com/auth/gmail.send"])
 async def test_missing_read_permission_refuses_before_token_refresh(scope):

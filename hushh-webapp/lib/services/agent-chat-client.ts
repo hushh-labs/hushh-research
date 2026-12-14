@@ -2330,6 +2330,11 @@ async function streamAgentChatAttempt(input: {
     // Fixed names only: no prompt, owner, conversation, key or connector detail.
     performance.mark(`hushh:agent-chat:${phase}`);
   };
+  const markFirstText = (text: string, partial?: string) => {
+    if (!recordedTimings.has("first-text") && (/\S/.test(text) || (partial && /\S/.test(partial)))) {
+      markTiming("first-text");
+    }
+  };
   const timezone = chatTurnTimeZone(input.timeZoneOverride);
   // Closed to the server's schema here, so a stale branch never refuses the turn.
   const communicationPreferences = ownerStyleRequestField(input.communicationPreferences);
@@ -2521,6 +2526,7 @@ async function streamAgentChatAttempt(input: {
       const current = () => turnSessionCurrent() && !transportAbort.signal.aborted;
       try {
         const output = await streamNativeCloudChat({
+          markTiming,
           request: { method: "POST", headers, body, signal: transportAbort.signal },
           conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid,
           handlers: {
@@ -2530,6 +2536,7 @@ async function streamAgentChatAttempt(input: {
               handlers.onStart?.(start);
             },
             onNativeOutput(output) {
+              markFirstText(output.settledText, output.partialText);
               // A review is recoverable until its approval card reaches the owner.
               terminal = output.status === "complete" || output.status === "error";
               handlers.onNativeOutput?.(output);
@@ -3368,7 +3375,7 @@ async function streamAgentChatAttempt(input: {
     onTextMessageContentEvent: ({ event }) => {
       if (event.delta.length > 0) {
         attemptProducedOutput = true;
-        markTiming("first-text");
+        markFirstText(event.delta);
       }
       text += event.delta;
       handlers.onToken?.(event.delta);
