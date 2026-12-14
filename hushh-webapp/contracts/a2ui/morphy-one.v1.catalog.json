@@ -3722,6 +3722,51 @@
         "label",
         "secretRef"
       ]
+    },
+    "PortfolioOptimizerSurface": {
+      "type": "object",
+      "description": "Render inline portfolio health radar, concentration diagnostics, losing holdings, and 1-tap verified advisor review handoff.",
+      "allowedParents": [
+        "Surface"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "riskProfile": {
+          "enum": [
+            "conservative",
+            "balanced",
+            "growth"
+          ]
+        }
+      },
+      "required": [
+        "riskProfile"
+      ]
+    },
+    "FinanceStockDecision": {
+      "type": "object",
+      "description": "Render inline 3-specialist stock committee decision card (Fundamental, Sentiment, Valuation) with full dossier drawer.",
+      "allowedParents": [
+        "Surface"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "ticker": {
+          "type": "string",
+          "pattern": "^[A-Z0-9][A-Z0-9.-]{0,15}$"
+        },
+        "decision": {
+          "enum": [
+            "BUY",
+            "HOLD",
+            "REDUCE"
+          ]
+        }
+      },
+      "required": [
+        "ticker",
+        "decision"
+      ]
     }
   },
   "functions": {}

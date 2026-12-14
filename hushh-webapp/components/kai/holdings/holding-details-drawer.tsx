@@ -1,11 +1,15 @@
 "use client";
 
+import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
-import { XIcon } from "@/components/icons";
+import { ArrowRight, BarChart3, Scale, ShieldCheck, TrendingDown, TrendingUp, XIcon } from "@/components/icons";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
+import { buildHoldingPlainVerdict } from "@/lib/kai/holding-verdict";
+import { buildKaiAnalysisPreviewRoute, ROUTES } from "@/lib/navigation/routes";
 import { cn } from "@/lib/utils";
 import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
@@ -13,9 +17,8 @@ import { StockHistoryPanel, type StockHistoryLoader } from "@/components/kai/cha
 import { HoldingEntryList } from "./holding-entry-list";
 import { HoldingGainLoss } from "./holding-gain-loss";
 
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 function money(value: number | null, currency?: string): string {
-  return value === null || !Number.isFinite(value) ? "—" : formatCurrency(value, currency);
+  return value === null || !Number.isFinite(value) ? "—" : formatSavedPortfolioMoney(value, currency);
 }
 
 function formatShares(value: number): string {
@@ -40,6 +43,8 @@ interface HoldingDetailsDrawerProps {
   onToggleDeleteEntry?: (id: string) => void;
   onAddEntry?: () => void;
   onManageEntries?: () => void;
+  onAnalyze?: (symbol: string) => void;
+  onFindAdvisor?: (symbol: string) => void;
 }
 
 function DetailRow({ label, value, valueClassName }: { label: string; value: string; valueClassName?: string }) {
@@ -64,10 +69,65 @@ export function HoldingDetailsDrawer({
   onToggleDeleteEntry,
   onAddEntry,
   onManageEntries,
+  onAnalyze,
+  onFindAdvisor,
 }: HoldingDetailsDrawerProps) {
-  useMarketCurrency();
+  const router = useRouter();
+  const [latestMarketPoint, setLatestMarketPoint] = useState<{
+    price: number;
+    date: string;
+    isLive: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    setLatestMarketPoint(null);
+  }, [holding?.symbol, open]);
+
   const hasHistory = Boolean(holding && !holding.isCash && holding.identifierType !== "cusip"
     && /^[A-Z][A-Z0-9.-]{0,15}$/.test(holding.symbol));
+
+  const plainVerdict = useMemo(() => {
+    if (!holding || holding.isCash) return null;
+    return buildHoldingPlainVerdict(holding);
+  }, [holding]);
+
+  const showPriceReconciliation = Boolean(
+    holding &&
+    !holding.isCash &&
+    latestMarketPoint &&
+    holding.currentPrice !== null &&
+    holding.currentPrice > 0 &&
+    Math.abs(latestMarketPoint.price - holding.currentPrice) / holding.currentPrice >= 0.015,
+  );
+
+  const statementDateLabel = formatObservationDate(holding?.quoteAsOf || holding?.statementAsOf);
+  const marketDateLabel = latestMarketPoint ? formatObservationDate(latestMarketPoint.date) : null;
+
+  const handleAnalyzeClick = () => {
+    if (!holding || holding.isCash) return;
+    onOpenChange(false);
+    if (onAnalyze) {
+      onAnalyze(holding.symbol);
+      return;
+    }
+    router.push(buildKaiAnalysisPreviewRoute({ ticker: holding.symbol }));
+  };
+
+  const handleFindAdvisorClick = () => {
+    if (!holding) return;
+    onOpenChange(false);
+    if (onFindAdvisor) {
+      onFindAdvisor(holding.symbol);
+      return;
+    }
+    router.push(`${ROUTES.KAI_PORTFOLIO_ANALYSIS}?focus=advisors&ticker=${encodeURIComponent(holding.symbol)}`);
+  };
+
+  const VerdictIcon = plainVerdict?.tone === "positive"
+    ? TrendingUp
+    : plainVerdict?.tone === "negative"
+      ? TrendingDown
+      : Scale;
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
@@ -90,33 +150,150 @@ export function HoldingDetailsDrawer({
             </DrawerClose>
           </DrawerHeader>
 
+          {/* Plain-English Verdict directly on the Holding Screen */}
+          {plainVerdict && holding ? (
+            <section
+              aria-label="Holding insight and verdict"
+              data-testid="holding-plain-verdict-card"
+              className="mx-5 mt-2 space-y-3 rounded-2xl border border-border/70 bg-[color:var(--app-card-surface-compact)] p-4"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Where you stand
+                  </p>
+                  <p className="text-base font-semibold leading-snug text-foreground">
+                    {plainVerdict.headline}
+                  </p>
+                </div>
+                <span
+                  data-testid="holding-verdict-badge"
+                  className={cn(
+                    "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold tracking-wide",
+                    plainVerdict.tone === "positive" && "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                    plainVerdict.tone === "negative" && "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                    plainVerdict.tone === "neutral" && "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
+                  )}
+                >
+                  <VerdictIcon className="size-3.5" aria-hidden="true" />
+                  {plainVerdict.label}
+                </span>
+              </div>
+              <p className="text-sm leading-relaxed text-foreground/90">{plainVerdict.reason}</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                <span className="font-semibold text-foreground">What to watch: </span>
+                {plainVerdict.whatToWatch}
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                {hasHistory ? (
+                  <ShellActionSurface
+                    variant="pill"
+                    className="min-h-10 text-xs font-semibold"
+                    data-testid="holding-run-full-analysis"
+                    onClick={handleAnalyzeClick}
+                  >
+                    <BarChart3 className="size-3.5" aria-hidden="true" />
+                    Run full AI analysis
+                  </ShellActionSurface>
+                ) : null}
+                <ShellActionSurface
+                  variant="pill"
+                  className="min-h-10 text-xs"
+                  data-testid="holding-review-advisor-cta"
+                  onClick={handleFindAdvisorClick}
+                >
+                  <ShieldCheck className="size-3.5" aria-hidden="true" />
+                  Talk to a human advisor
+                  <ArrowRight className="size-3.5" aria-hidden="true" />
+                </ShellActionSurface>
+              </div>
+            </section>
+          ) : null}
+
+          {/* Proactive Human Advisor Prompt for Losing or Oversized Holdings */}
+          {plainVerdict?.needsAdvisorReview && holding ? (
+            <section
+              aria-label="Human advisor suggestion"
+              data-testid="holding-advisor-prompt"
+              className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-accent-border bg-accent-surface px-4 py-3"
+            >
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-xs font-semibold text-foreground">Human advisor review available</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">{plainVerdict.advisorPrompt}</p>
+              </div>
+              <ShellActionSurface
+                variant="pill"
+                className="min-h-10 shrink-0 text-xs font-semibold"
+                onClick={handleFindAdvisorClick}
+              >
+                See matched advisors
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </ShellActionSurface>
+            </section>
+          ) : null}
+
           <div className={cn(financeStyles.holdingLayout, hasHistory && financeStyles.holdingWithHistory)}>
             <div className="min-w-0">
               <div className="px-5 py-4">
-                <p className={financeStyles.description}>Market value</p>
+                <p className={financeStyles.description}>
+                  {holding?.valuationKind === "statement"
+                    ? `Statement value (${statementDateLabel})`
+                    : "Market value"}
+                </p>
                 <p className={financeStyles.value}>{money(holding?.marketValue ?? null, holding?.currency)}</p>
                 {holding ? <p className="ui-text-row-description mt-2 tabular-nums">
                   Unrealized gain / loss · <HoldingGainLoss holding={holding} showPercentage />
                 </p> : null}
+                {showPriceReconciliation && holding && latestMarketPoint ? (
+                  <p
+                    data-testid="holding-price-date-reconciliation"
+                    className="mt-2 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+                  >
+                    <span className="font-semibold text-foreground">Two dates shown: </span>
+                    Your holding uses your {holding.valuationKind === "statement" ? "statement" : "reported"} price of{" "}
+                    <strong className="text-foreground">{money(holding.currentPrice, holding.currency)}</strong> ({statementDateLabel}).
+                    The market chart below shows{" "}
+                    <strong className="text-foreground">{money(latestMarketPoint.price, holding.currency)}</strong>{" "}
+                    ({latestMarketPoint.isLive ? "live today" : `as of ${marketDateLabel}`}).
+                  </p>
+                ) : null}
               </div>
 
               {hasHistory && holding ? <div className="px-5 pb-4">
-                <StockHistoryPanel symbol={holding.symbol} loadHistory={loadHistory} active={open} />
+                <StockHistoryPanel
+                  symbol={holding.symbol}
+                  loadHistory={loadHistory}
+                  active={open}
+                  onLatestPoint={setLatestMarketPoint}
+                />
               </div> : null}
             </div>
             <div className={financeStyles.holdingDetails}>
               <dl aria-label="Holding details" className={cn(financeStyles.facts, "px-5 pb-3")}>
                 <DetailRow label="Shares" value={holding ? formatShares(holding.shares) : "—"} />
-                <DetailRow label="Average Price" value={money(holding?.averagePrice ?? null, holding?.currency)} />
-                <DetailRow label={holding?.valuationKind === "statement" ? "Statement price" : "Reported price"} value={money(holding?.currentPrice ?? null, holding?.currency)} />
+                <DetailRow label="Average price" value={money(holding?.averagePrice ?? null, holding?.currency)} />
+                <DetailRow
+                  label={
+                    holding?.valuationKind === "statement"
+                      ? `Statement price (${statementDateLabel})`
+                      : "Reported price"
+                  }
+                  value={money(holding?.currentPrice ?? null, holding?.currency)}
+                />
+                {latestMarketPoint && holding && !holding.isCash ? (
+                  <DetailRow
+                    label={latestMarketPoint.isLive ? "Live market price (today)" : `Latest market price (${marketDateLabel})`}
+                    value={money(latestMarketPoint.price, holding.currency)}
+                  />
+                ) : null}
                 <DetailRow label="Cost basis" value={money(holding?.costBasis ?? null, holding?.currency)} />
                 <DetailRow
-                  label="Portfolio Weight"
+                  label="Portfolio weight"
                   value={holding ? `${holding.portfolioWeightPct.toFixed(2)}%` : "—"}
                 />
                 <DetailRow label="Sector" value={holding?.sector || "Unclassified"} />
                 <DetailRow label="Valuation source" value={holding?.source || "Not supplied by source"} />
-                <DetailRow label={holding?.valuationKind === "statement" ? "Statement as of" : "Price as of"} value={formatObservationDate(holding?.quoteAsOf || holding?.statementAsOf)} />
+                <DetailRow label={holding?.valuationKind === "statement" ? "Statement as of" : "Price as of"} value={statementDateLabel} />
               </dl>
               {entries ? <>
                 <HoldingEntryList entries={entries} compact={Boolean(onManageEntries)} editable={canManageHoldings && !onManageEntries}

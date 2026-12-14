@@ -14,7 +14,7 @@ flowchart TB
     vo["VAULT_OWNER Token, 24h<br/>POST /api/consent/vault-owner-token"]
     devtok["Developer Token<br/>Authorization Bearer"]
     hct["Consent Token HCT<br/>app-bound scoped grant"]
-    maint["Pub/Sub OIDC or<br/>X-Hushh-Maintenance-Token"]
+    maint["Cloud Scheduler / Pub/Sub OIDC<br/>(scheduler_identity.py)"]
     anon["No auth<br/>public reads"]
   end
 
@@ -29,7 +29,7 @@ flowchart TB
     pkm["pkm.py and pkm_routes_shared.py<br/>/api/pkm"]
     vault["db_proxy.py<br/>/db/vault wrappers"]
     kai["kai/ package<br/>chat, analyze, portfolio, plaid, agent chat"]
-    one["one/ package<br/>email KYC, location, a2a, adk live, feed"]
+    one["one/ package<br/>pod_agent_chat.py, location, a2a, voice, feed"]
     fabric["pwm.py and fabric.py<br/>/api/pwm and /api/fabric"]
     ria["ria.py and account.py<br/>/api/ria and /api/account"]
     dev["developer.py<br/>/api/v1 and /api/developer"]
@@ -76,14 +76,17 @@ This overview page holds the core token hierarchy, Kai Market Insights v2 additi
 
 `/api/auth/email/*` uses browser-bound public authentication challenges, separately
 from vault/consent access. Thin Next proxies preserve the same paths and no-store
-responses. See [Independent Email Authentication](../../architecture/identity/independent-email-auth.md).
+responses for `capabilities`, `request`, `verify`, and `enroll` (backend `email_auth.py`
+also accepts `/resend` as an alias for `/request` with a fresh `request_key`).
+See [Independent Email Authentication](../../architecture/identity/independent-email-auth.md).
 
 | Endpoint | Request and result |
 | --- | --- |
 | `GET /api/auth/email/capabilities` | Runtime availability; no credentials or private policy evidence. |
 | `POST /api/auth/email/request` | `email`, memory-held `browser_binding`, idempotent `request_key`; current domain approval creates an opaque challenge and encrypted outbox. |
-| `POST /api/auth/email/resend` | Same bounded request shape with a new request key after cooldown; aggregate budgets remain. |
-| `POST /api/auth/email/verify` | `challenge_id`, six-digit `code`, `browser_binding`; atomic proof returns a Firebase custom token for the same verified primary-email UID; no second provider login. |
+| `POST /api/auth/email/resend` | Backend alias for `/request` with a new `request_key` after cooldown; web clients call `POST /api/auth/email/request` directly; aggregate budgets remain. |
+| `POST /api/auth/email/verify` | `challenge_id`, six-digit `code`, `browser_binding`; atomic proof returns a Firebase custom token for the same verified primary-email UID (or enrollment ticket when account creation review is required). |
+| `POST /api/auth/email/enroll` | `challenge_id`, `browser_binding`, `enrollment_ticket`, `accepted_review_digest`, `confirmed: true`; completes explicit first-time independent email enrollment. |
 
 Pending domain review returns `202` with no sendable challenge, a denied domain `403`,
 rate limits `429` and unavailable dependencies `503`. No response before mailbox proof
@@ -218,6 +221,18 @@ Stock facts load separately through
 authentication must match the path owner. At most eight validated symbols are
 accepted per request, with four provider calls in flight; the existing
 `ApiService` splits visible stock pages into bounded batches on web/native.
+Opening a Market mover requests facts for the selected stock. For an Indian
+mover, pass its display ticker and `market=IN`, for example
+`?symbols=SBILIFE,ETERNAL&market=IN`. Unqualified tickers default to US
+listings. Existing callers that supply a qualified ticker without a market
+keep that listing. The server resolves the NSE provider symbol and returns
+facts keyed by the display ticker. Each result identifies the listing and
+the observed `currency` of its market cap. A missing ratio can coexist with
+a reported market cap, financial period or company profile.
+When the provider returns quote fields alone, the API serves the last complete
+profile within its retention window with its original retrieval time. On a
+cold read, it returns the observed fields with `partial: true` and makes a new
+provider read eligible after ten minutes.
 Public company facts use a separate six-hour fresh/24-hour stale cache, so a
 price-only quote cache cannot suppress market cap, P/E (TTM), P/B, total
 debt/equity, or the provider company description. Unknown ratios are null.
@@ -227,19 +242,28 @@ Provider retrieval time and financial period end remain separate.
 Stock detail reads `GET /api/kai/market/history/{user_id}?symbol=AAPL`
 through the existing Kai catch-all proxy and platform-aware `ApiService`.
 Firebase authentication must match the path owner before any cache/provider
-work. One uppercase symbol (at most 16 characters) and a recognized US exchange
-in the symbol master are required; unsupported listings return 422.
-The response contains `symbol`, `currency: "USD"`, `interval: "1d"`,
-`points: [{t, p}]` (Unix seconds and observed closes), `retrieved_at`, `stale`,
-and `unavailable`. At most 32 observations are returned from the existing
-month history fetcher. This is daily history, independent of the spot quote;
-it does not supply intraday candles or an earnings calendar.
-The shared L1/L2 owner uses `stock_history:v1:{symbol}:1mo`, a two-minute
-fresh window and seven-day stale-on-error window. The fetch closure refuses
-provider work outside the existing regular-session policy, including cold
-misses. A closed cold miss returns an empty unavailable result. The frontend
-preserves retrieval/cache status, aborts a dismissed selection, and offers only
-ranges containing at least two observations. No new provider or scraper is added.
+work. The default US market admits recognized master listings. When the master
+lacks exchange metadata, a bounded US symbol or A/B share class requires an
+exact USD equity on a supported US exchange in the historical provider response.
+A verified rejection returns 422. Missing provider evidence or a timeout yields
+`provider_unavailable` and can be retried. A cold verification that exceeds the
+owner's request budget returns 429. India uses `market=IN` and the NSE roster.
+
+The response contains `symbol`, `currency` (USD or INR), `interval: "1d"`,
+up to 32 `points: [{t, p}]` (Unix seconds and observed closes), `source`,
+`retrieved_at`, `stale`, `cached`, `unavailable`, and `unavailable_reason`.
+Two distinct observations are required for a chart. With a single observed
+close the API returns that point with its provenance and
+`unavailable_reason: "insufficient_observations"`. A provider failure returns
+a previously valid cached chart when available.
+
+`history_basis: "current_listing"` identifies a series bounded by a verified
+listing transition. `listing_start_date` and `listing_start_source` give its
+effective date and public source. Otherwise the basis is `provider_continuity`,
+which may include predecessor trading, and the two listing fields are null.
+On-demand daily backfills may run while the exchange is closed. US caches share
+concurrent reads, fence verified listings and transition dates, and follow the
+exchange calendar for freshness without initiating spot-price polling.
 
 Sector rows now include `change_1w_pct`, `period_start_1d`, `period_start_1w`,
 `period_end` and `basis`. Both periods use observed sector ETF closes; one
@@ -381,6 +405,19 @@ history restoration, with no Browser launch, live historical controller, idle
 polling, model call or GET-triggered write. Receipt metadata grants no execution
 or information authority.
 
+## Puppy conversations
+
+The private pod admits the owner app session with the vault chat key. The Puppy
+application namespace is separate from Cloud history. Device credentials cannot
+read or write conversations.
+
+- `GET /api/one/pod/puppy/conversations` returns the owner's saved Puppy sidebar.
+- `GET /api/one/pod/puppy/conversations/{thread}` returns up to 50 messages. Pass the returned `before` cursor for an older page. The thread identifier is a UUID.
+- `PATCH` on that item accepts a title. `DELETE` records a logical deletion.
+- `POST /api/one/pod/turn/stream` with `runtimeProvider=puppy` and `puppyThreadRevision` uses the pod transcript. Send revision zero for a new thread and omit browser history. A successful terminal event carries the saved `conversation`. Reopen on `PUPPY_THREAD_CHANGED`. Omitting the revision preserves the temporary protocol.
+
+See [Puppy conversation context](../../architecture/modules/puppy.md#conversation-context) for model residency and idle release.
+
 ## Private-agent scheduled tasks
 
 `POST /api/one/pod/tasks` accepts `once`, `daily`, `weekly`, and `monthly` in
@@ -423,6 +460,91 @@ receipt. Both schedule requests require `pod.act` and `pkm.read`.
 Session-only lockdown pauses a due offline occurrence before its claim. An
 interrupted active claim requires review. The owner can explicitly resume a
 paused schedule after turning off lockdown.
+
+Sequence recurrence changes so every serving worker can read and honor the
+new sealed journal fields before the create and control endpoints can write
+them. The compatible reader is the rollback floor once the first new-format
+row is written. Clearing an exception later still leaves it in journal history.
+The reader preserves existing schedules' behavior when the fields are absent.
+
+The qualified Dev Sandbox advertises `monthly_last_day_available`. Eligible
+private-agent and Files schedules may confirm `repeat: monthly` with
+`monthly_rule: last_day`. The first run must fall on the last day in the
+schedule timezone. Each following run falls on its month's last day at the
+approved local time. The confirmed rule is sealed and returned in Tasks.
+Verify compatible readers are serving and available for rollback before
+deploying this writer.
+
+For schedules with an explicit missed-run policy, a delivery that is at least
+five minutes late counts as missed. Skip advances to the next eligible slot.
+Run latest once delivers only the newest eligible missed slot within 24 hours.
+Both enforce the existing authorization end time and never replay a backlog.
+An explicitly paused series still skips elapsed slots on resume.
+
+Dev and UAT Confidential Sandbox environments advertise `recurrence_controls_available`
+when scheduled background delivery is enabled (`HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED`
+defaults on in Dev and UAT and off in Production until native cross-device sign-off).
+Unattended scheduled private-agent runs hydrate the owner's Core Files, Personal Wiki
+hot digest, Pod Memory digest, Pod-local PKM grounding, and Agent-Custody active Goals
+and Tasks projection ephemerally in memory after verifying `session_only_lockdown` is off.
+
+`GET /api/one/pod/goals-plan`, `PUT /api/one/pod/goals-plan`, and
+`DELETE /api/one/pod/goals-plan` open strictly through the owner-local app-role Pod
+session (`pkm.read` for reads, `pod.config` with a held incarnation for writes and
+clears, refusing hub-relayed consent tokens). They project bounded active Goals and
+Tasks planning records into `pod_goals_projection_v1` inside the Pod's encrypted commit
+log, reject Plane C secret markers and card numbers fail-closed, and suppress background
+reads immediately whenever `session_only_lockdown` is enabled or `background_prep_enabled`
+is off.
+
+`POST /api/one/pod/tasks/review` and `POST /api/one/pod/tasks/continue` support both
+external private MCP approvals (`directiveId` with `mcp_*` tools) and first-party
+Private Pod action proposals (`proposalId` with `gcal_*` Calendar, `gmod_*` Gmail
+mailbox, `gdrv_*` Drive, and non-production `gsbx_*` verification proposals). First-party
+proposals mint an epoch-bound one-time receipt inside the Pod's AEAD-sealed schedule
+checkpoint on `/review`, transition the checkpoint to `dispatching` before executing
+the side effect on `/continue`, and claim the `PodActionProposalStore` entry once with
+zero central Hub database dependency. Unattended scheduled claims and offline `/pod/tick`
+preparation wakes share the Pod's durable daily wakeup budget (`background_daily_wake_cap`),
+pausing excess unattended wakes cleanly when the daily cap is reached.
+Recurring Files and private-agent schedules accept `missed_run_policy`
+(`skip` or `run_latest_once`) on creation. The accepted value is returned with
+the schedule and is part of the immutable confirmation. Existing schedules
+without a value retain their original behavior.
+
+`occurrence_options_available` also requires the caller's `pkm.read` scope.
+`GET /api/one/pod/tasks?occurrences_for=<schedule_id>` returns the current
+revision and bounded upcoming slots with original and effective timestamps.
+The owner can confirm `skip_occurrence` or `reschedule_occurrence` via the
+existing control endpoint. Both take `original_run_at` and the reviewed
+revision. A move takes `run_at`, must leave at least one minute of lead time,
+and must stay between adjacent runs and within the authorized horizon. An edit
+to a later slot leaves the current queued delivery in place. A change to the
+next slot fences the old delivery before issuing its replacement.
+
+### Dev scheduled-run notices
+
+An admitted primary Dev Sandbox can publish an opaque transition to
+`POST /api/one/pod/schedule-delivery/notice`. The Hub derives the recipient
+from the signed placement and commits the intent in the existing system-push
+outbox. Its receipt acknowledges durable enqueue. Device provider acceptance
+is recorded separately by the system-push worker.
+
+The Pod publishes from sealed history. A lost enqueue response retries the
+same notice. Before an owner-approved continuation can consume its receipt,
+the scheduler arms a repair-only delivery in the qualified Dev queue. That
+wake reads the original occurrence without acquiring a new execution claim.
+Web notifications carry opaque schedule and occurrence IDs and open the
+exact retained occurrence after unlock. Expired results and stale approvals
+are shown as unavailable in Tasks.
+Cold notification repair uses the qualified Dev Cloud Tasks delivery. The
+resident fallback surfaces its run result through Tasks.
+
+Enable the Dev Pod switch `HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED` only
+after the compatible Hub route, outbox migration and web destination have
+been verified. Safe rollback begins by disabling the switch. The outbox
+constraint can be rolled back after its scheduled-run rows have expired and
+the normal retention worker has removed them.
 
 An activated Dev Confidential Sandbox can advertise `files_via_schedule`
 when its schedule worker is configured and the owner has a current action grant.
@@ -713,3 +835,25 @@ or outcome-unknown state. It reads the existing sealed proposal ledger and never
 contacts Google, dispatches an action or falls back to the hub. Executing or failed
 settlement remains uncertain; only durable executed settlement proves delivery.
 Unknown, foreign and non-send proposals are unavailable.
+
+
+## UAT Feed attention preview
+
+`GET /api/one/feed/attention/capabilities` is authenticated and owner-specific,
+with `Cache-Control: private, no-store`. Preview requires an unambiguous UAT
+runtime identity, all required columns of the four migration 489 tables, the
+operator's global `attention_v1.enabled=true`, and the authenticated Firebase UID
+in `feed_attention_activations`. The global switch defaults false and the
+activation list defaults empty. There is no public activation endpoint.
+
+Page, detail, presentation feedback and `attention_proof=true` search enforce the
+same admission on every request. Missing/partial schema, including a schema race,
+returns disabled (`FEED_ATTENTION_DISABLED` for preview operations); the client
+uses ordinary legacy Feed and search without an error notice. Capabilities
+returns `enabled=false`. Other operational failures retain their error contract.
+Legacy endpoints and the default `attention_proof=false` search remain unchanged.
+
+Remove an activation to return that account to legacy on its next request. Set
+`feed_attention_runtime.enabled=false` for one-switch rollback for all accounts;
+retain activation, case, preference, source and proof records. No preview tap or
+presentation feedback grants access, sends a message, or initiates payment.

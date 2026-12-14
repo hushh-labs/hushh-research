@@ -477,6 +477,11 @@ class PodSessionAuthority:
         status = self._store.subject(_clean(claims.get("subject_id")))
         if status.state != "trusted" or status.trust is None:
             raise PodSessionRefused("revoked", "this subject is no longer trusted")
+        if role == ROLE_DEVICE and SCOPE_PUPPY_INFERENCE in (claims.get("scopes") or []):
+            from hushh_mcp.services.puppy_placement import puppy_runtime_matches
+
+            if not puppy_runtime_matches(status.trust.binding):
+                raise PodSessionRefused("foreign_hosting", "Puppy is unavailable on this pod")
         if int(claims.get("version") or 0) < status.trust.version:
             raise PodSessionRefused("stale_version", "a newer binding superseded this session")
         return claims

@@ -15,10 +15,10 @@ what moves. Do not optimise around the current implementation.
 ```mermaid
 flowchart TB
   U0["Unplaced owner<br/>choose a placement"]
-  subgraph LEGACY["Legacy Shared runtime (retired on Dev cutover lanes)"]
-    S1["Shared compute (UAT/Prod fallback)"] --> S2["Owner-scoped sessions and<br/>consented information"]
+  subgraph LEGACY["Legacy Shared continuity (pre-cutover migration source only)"]
+    S1["Legacy continuity records"] --> S2["Migrated into Confidential Sandbox<br/>or BYOC on active lanes"]
   end
-  U0 -->|"legacy UAT/Prod Shared"| S1
+  U0 -->|"cutover migration"| S1
   subgraph IS["The end state: Unified Single-Owner Private Agent One"]
     P1["One isolated namespace &amp; runtime per person"] --> P2["Persistent memory<br/>that survives restarts"]
     P1 --> P3["Orchestration + sub-agents<br/>running inside the boundary"]
@@ -31,9 +31,9 @@ flowchart TB
   end
   LEGACY -->|"cutover"| IS
   IS --- HOW
-  HOW --> D1["Hussh Confidential Sandbox<br/>(Google Cloud default, Dev Preview)"]
+  HOW --> D1["Hussh Confidential Sandbox<br/>(GKE Autopilot, active Dev &amp; UAT)"]
   HOW --> D2["Bring Your Own Cloud<br/>(owner GCP or Azure)"]
-  HOW --> D3["Local Puppy<br/>(owner silicon)"]
+  HOW --> D3["Local Puppy<br/>(owner silicon model relay)"]
   D1 -->|"lossless verified cutover<br/>with owner approval"| D2
 ```
 
@@ -131,13 +131,14 @@ does not preserve their cohort. Production reader/schema graduation remains sepa
 Shared is a managed runtime, not a dedicated private pod; source checks do not prove that
 migration or placement behavior is deployed.
 
-**Cutover Update (2026-11-23):** On Dev cutover lanes, `Hussh Shared` and legacy hosted-pod
-GCP-to-Azure migration UI are retired in favor of one unified single-owner runtime across
-**Hussh Confidential Sandbox** (Google Cloud `gVisor` warm pool, `$0` idle compute, `<2s`
-Edge Gateway termination self-heal, compacted shutdown checkpoints, and 12-hour `pst1.`
-browser sessions), **Bring Your Own Cloud** (`user_gcp`, `user_azure`), and **Local Puppy**
-(owner silicon). UAT and Production retain existing Shared/BYOC separation until Phase 4
-acceptance ([#9744](https://github.com/hushh-labs/hushh-research/issues/9744)).
+**Cutover Update (2026-12-11):** Across Dev and UAT (with cold dark-staged Production warm-pool
+readiness), `Hussh Shared` chat and legacy hosted-pod GCP-to-Azure migration UI are retired in
+favor of one unified single-owner Private-Pod runtime across **Hussh Confidential Sandbox**
+(Google Cloud `gVisor` warm pool, `$0` idle compute, `<2s` Edge Gateway termination self-heal,
+compacted shutdown checkpoints, scheduled background autonomy, and 12-hour `pst1.` browser
+sessions) and **Bring Your Own Cloud** (`user_gcp`, `user_azure`), paired with **Local Puppy**
+(owner-silicon model relay over Edge Gateway WebSocket; see
+[#9744](https://github.com/hushh-labs/hushh-research/issues/9744)).
 
 The October 26 hosted pilot decision uses the same immutable runtime image as BYOC,
 with explicit hosting adapters and project-local custody. It supersedes the earlier

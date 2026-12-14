@@ -14,14 +14,15 @@ Read alongside `docs/operations/mobile/release-ios-appstore.md` (the full runboo
   default `MANUAL` release still needs publication after approval. The additional authorized
   `--release-after-approval` flag chooses automatic publication only after Apple approval.
 - **Backend is selected per build.** `backend_target=production` is the default; explicit UAT is a legacy diagnostic option.
-  `backend_target=production` binds the binary to `one.hushh.ai` and the production API.
+  `backend_target=production` binds `NEXT_PUBLIC_APP_URL` to `https://one.hussh.ai` (while preserving `NEXT_PUBLIC_PASSKEY_RP_ID=one.hushh.ai` for passkey RP continuity) and the production API.
   The workflow reads production routing through production workload identity and refuses a
   mismatch against the selected target's Firebase identity. Apple signing retains `hushh-pda-uat` Secret Manager custody; a production-backed binary reads its native Firebase configuration from production. Both targets archive with **production APNs**
   entitlements. Record the selected backend and its serving SHA; never infer one from the
   workflow's name or the Firebase secret project.
 - **Bundle** `com.hushh.app`; App Store Connect app id `6757718917`; team `WVDK9JW99C`;
-  marketing version defaults to `MARKETING_VERSION` in
-  `hushh-webapp/ios/App/App.xcodeproj/project.pbxproj` (App target, Debug + Release).
+  marketing version defaults to the uniform `YY.M.N` version in `config/release-version.json`
+  (synchronized into `MARKETING_VERSION` in `hushh-webapp/ios/App/App.xcodeproj/project.pbxproj`
+  via `./bin/hushh release bump` on the `UTC` release clock).
   An explicit `--marketing-version` overrides only packaging metadata while preserving the
   exact source SHA and backend provenance. The workflow verifies app and extension versions
   from the archive and uses the effective version in Apple preparation and both receipts.

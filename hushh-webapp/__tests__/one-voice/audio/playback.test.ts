@@ -348,6 +348,46 @@ describe("LivePlaybackScheduler", () => {
     expect(context.sources).toHaveLength(0);
     expect(s.speaking).toBe(false);
   });
+
+  it("resumes a suspended AudioContext and never holds speaking locked while suspended", () => {
+    vi.useFakeTimers();
+    const { context, scheduler: s } = scheduler();
+    // Simulate iOS WKWebView refusing automatic resume until user activation.
+    context.state = "suspended";
+    context.resume = vi.fn(async () => {
+      context.resumed += 1;
+    });
+    const speakingHistory: boolean[] = [];
+    s.onSpeakingChanged((speaking) => speakingHistory.push(speaking));
+
+    expect(s.enqueue(chunk(2400, 0.5), "turn-ios")).toBe(true);
+    expect(context.resumed).toBeGreaterThanOrEqual(1);
+    expect(s.speaking).toBe(false);
+    expect(speakingHistory).toEqual([]);
+
+    // Once WebKit unlocks the context, speaking flips active on the next tick.
+    context.state = "running";
+    vi.advanceTimersByTime(50);
+    expect(s.speaking).toBe(true);
+    expect(speakingHistory).toEqual([true]);
+
+    // If a context stays permanently suspended past the 1.8s guard, stuck chunks flush.
+    context.state = "suspended";
+    vi.advanceTimersByTime(1900);
+    expect(s.speaking).toBe(false);
+    expect(s.activeChunks).toBe(0);
+    s.close();
+  });
+
+  it("primes a suspended AudioContext with a silent 1-sample unlock buffer", () => {
+    const { context, scheduler: s } = scheduler();
+    context.state = "suspended";
+    s.prime();
+    expect(context.resumed).toBe(1);
+    expect(context.sources).toHaveLength(1);
+    expect(context.sources[0]!.buffer?.length).toBe(1);
+    s.close();
+  });
 });
 
 describe("provider playback acknowledgement", () => {

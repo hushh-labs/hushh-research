@@ -10,13 +10,13 @@ This document defines the canonical brand, primary `.si` domain family, and comp
 
 In brand and product prose, spell the company name lowercase **`hussh`** (preserving the structural `ssh` and glossy shushing mark) and always capitalize the product **`One`** (`One`, `Agent One`, `Kai`, `Nav`). Title-case `Hussh` remains accepted in legacy headings and technical diagram labels where sentence-start or historical prose requires it; never spell the public brand `Hushh` or lowercase `one` when naming the product.
 
-**Information, not Information (Vocabulary Standard):** Use **`information`** instead of **`data`** across all product, architecture, and founder prose (`Personal Information Agent`, `personal information`, `your information`, `owner information`). Preserve literal technical and compatibility identifiers (`hushh-pda`, `database`, `metadata`, API field names, SQL identifiers, and DOM attributes) unchanged so runtime and storage contracts never break.
+**Information, not `data` (Vocabulary Standard):** Use **`information`** instead of `data` across all product, architecture, and founder prose (`Personal Information Agent`, `personal information`, `your information`, `owner information`). Preserve literal technical and compatibility identifiers (`hushh-pda`, `database`, `metadata`, API field names, SQL identifiers, and DOM attributes) unchanged so runtime and storage contracts never break.
 
 **Visual Brand Assets:** Flagship documentation visuals pair the official pure-vector glossy golden shushing mark (`hushh-webapp/assets/brand/hushh-mark-source.svg`) with the canonical SF Pro pure-vector `hu` (adaptive ink) and `ssh` (Molten Gold foil or iOS Blue accent) wordmark (`hushh-webapp/components/brand/hussh-one-lockup.tsx`), rendered as compact mobile-first (`800px` logical, 2x Retina) dark/light hero banners on root `README.md` and `docs/README.md` while keeping structured explanations and architecture diagrams in native Markdown and vertical Mermaid for crisp phone and desktop legibility.
 
-**`.si` (`hussh.si`) is the primary canonical domain** across public and internal surfaces (`https://www.hussh.si`, `https://one.hussh.si`, `https://api.hussh.si`, `https://mcp.hussh.si`, `https://wiki.hussh.si`, `https://metrics.hussh.si`), paired with the centralized Identity Platform OAuth broker (`id.hussh.si` / `id.hussh.ai`). Alias domains (`hushh.si`, `hussh.ai`, `hushh.ai`) serve solely as compatibility or `301`-redirect aliases once OAuth callbacks and mobile origins are verified on `.si`.
+**`.si` (`hussh.si`) is the primary canonical domain** across public and internal surfaces (`https://www.hussh.si`, `https://one.hussh.si`, `https://api.hussh.si`, `https://mcp.hussh.si`, `https://wiki.hussh.si`, `https://metrics.hussh.si`), paired with the centralized Identity Platform OAuth broker (`id.hussh.ai`, with `uat.id.hussh.ai` for Staging and `dev.id.hussh.ai` for Development). Alias domains (`hushh.si`, `hussh.ai`, `hushh.ai`) serve solely as compatibility or `301`-redirect aliases once OAuth callbacks and mobile origins are verified on `.si`.
 
-The architecture meaning is defined in [../architecture/architecture.md](../architecture/system.md): `hussh` is the governed host where human authority, private information, AI agents, apps, and consented access connect through scoped, auditable infrastructure.
+The architecture meaning is defined in [System Architecture](../architecture/system.md): `hussh` is the governed host where human authority, private information, AI agents, apps, and consented access connect through scoped, auditable infrastructure.
 
 Founder-facing copy may also use `hu_ssh` or `SSH for humans` as a metaphor for the same trust handshake: ask for a named scope, approve it explicitly, and audit what happened. That metaphor does not replace `Human Secure Socket Host` as the canonical expansion.
 
@@ -24,12 +24,12 @@ This contract does **not** rename code, package names, CLI commands, repo slugs,
 
 ## Public Brand Rule
 
-Use `Hussh` in:
+Use lowercase **`hussh`** in brand and product prose (or title-case `Hussh` at sentence starts, headings, diagram labels, and notification `proseTargets` where capitalization is required; never `Hushh`) across:
 
 1. root docs
 2. `docs/` architecture, operations, vision, and guide prose
-3. maintained package-local docs when they are speaking in product or architecture language
-4. Codex skills, workflow packs, and contributor-facing automation prose
+3. maintained package-local docs when speaking in product or architecture language
+4. `.agents/` skills, subagents, workflow packs, and contributor-facing automation prose
 5. shared founder, board, or partner-facing technical artifacts unless the user requests a different one-off treatment
 
 ## Compatibility Rule
@@ -69,7 +69,7 @@ Classify remaining `hushh` / `Hushh` occurrences using these buckets:
 
 Default handling:
 
-1. rewrite `public-brand prose` to `Hussh`
+1. rewrite `public-brand prose` to `hussh` (or `Hussh` at sentence starts, headings, diagram labels, and notification `proseTargets`)
 2. preserve `compatibility identifier` exactly
 3. preserve `copy-sensitive runtime string` unless a dedicated migration or alias plan exists
 4. rewrite `internal safe rename` only when the change is clearly non-breaking
@@ -79,14 +79,14 @@ Default handling:
 
 Branding and reference hygiene must stay aligned:
 
-1. canonical docs use `Hussh` in headings, captions, and explanatory prose
+1. canonical docs use `hussh` in brand/product prose (and `Hussh` where title-case headings, sentence starts, or diagram labels require it)
 2. shared artifacts must use shareable GitHub `blob/main` links for canonical references
 3. local filesystem paths, `file://` links, and machine-specific absolute paths must not appear in shareable HTML/PDF artifacts
-4. diagram labels should use `Hussh` unless they are quoting a literal runtime identifier
+4. diagram labels should use `hussh` or `Hussh` unless they are quoting a literal runtime identifier
 
 ## Rebrand Note
 
-The repository was originally documented under the `Hushh` public name. Maintained docs, skills, and workflows now use `Hussh` as the public architecture brand.
+The repository was originally documented under the `Hushh` public name. Maintained docs, skills, subagents, and workflows now use `hussh` (`Hussh` in title-case contexts) and never `Hushh` outside literal compatibility identifiers.
 
 Compatibility identifiers are intentionally preserved so the docs stay operationally correct while the broader engineering rebrand remains separate.
 
@@ -94,13 +94,12 @@ Compatibility identifiers are intentionally preserved so the docs stay operation
 
 This contract is enforced through:
 
-1. [docs-governance.md](../development/documentation.md)
+1. [Documentation Standard](../development/documentation.md)
 2. `node scripts/verify-doc-brand.cjs`
 3. `node scripts/verify-shareable-links.cjs`
 
 ## Related References
 
-1. [documentation-architecture-map.md](../development/documentation.md)
-2. [docs-governance.md](../development/documentation.md)
-3. [hussh-rebrand-classification.md](./hussh-rebrand-classification.md)
-4. [../architecture/founder-language-matrix.md](../product/terminology.md)
+1. [Documentation Standard](../development/documentation.md)
+2. [Brand Rebrand Classification](./hussh-rebrand-classification.md)
+3. [Product Terminology](../product/terminology.md)

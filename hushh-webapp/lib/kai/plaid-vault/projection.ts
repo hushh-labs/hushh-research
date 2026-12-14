@@ -261,6 +261,11 @@ function markDuplicates(
   return out;
 }
 
+/** Compute the same account selection as the portfolio view from the original linked records. */
+export function projectedLinkedAccounts(financial: FinancialInput): Map<string, AccountRecord> {
+  return markDuplicates(mapOf(financial, "accounts_v1"), mapOf(financial, "connections_v1"));
+}
+
 /** account_ids (Plaid's, item-scoped) belonging to accounts marked as duplicates. */
 function duplicateAccountIds(accounts: Map<string, AccountRecord>): Set<string> {
   const ids = new Set<string>();

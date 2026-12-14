@@ -186,7 +186,9 @@ export type A2uiComponent =
   | { id: string; component: "FinanceTopGainers" }
   | { id: string; component: "FinancePlaidConnection" }
   | { id: string; component: "FinancePortfolioPicker"; mode: "switch" | "delete" }
-  | { id: string; component: "FinanceShareProposal"; audience: "connection" | "verified_advisor" | "received" };
+  | { id: string; component: "FinanceShareProposal"; audience: "connection" | "verified_advisor" | "received" }
+  | { id: string; component: "PortfolioOptimizerSurface"; riskProfile: "conservative" | "balanced" | "growth" }
+  | { id: string; component: "FinanceStockDecision"; ticker: string; decision: "BUY" | "HOLD" | "REDUCE" };
 
 export type A2uiSurface = Readonly<{
   components: ReadonlyMap<string, A2uiComponent>;
@@ -197,7 +199,8 @@ export type A2uiSurfaces = ReadonlyMap<string, A2uiSurface>;
 const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_COMPONENTS = 64;
 const MAX_SURFACES = 12;
-const INTENT_RE = /^[a-z][a-z0-9_.:-]{1,79}$/;
+// Keep action names lowercase. Identifiers after the separator are case-sensitive.
+const INTENT_RE = /^(?=.{2,160}$)[a-z][a-z0-9_.-]{0,79}(?::[A-Za-z0-9_.:-]+)?$/;
 const SECRET_REF_RE = /^[a-zA-Z0-9._:-]{3,64}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -343,6 +346,8 @@ function parseActionList(value: unknown, min: number, max: number): A2uiActionIt
   return out;
 }
 
+import { coerceA2uiDateObjectToString } from "./humanize-a2ui";
+
 export function readA2uiBinding(surface: A2uiSurface, value: A2uiJson | A2uiBinding): A2uiJson | undefined {
   if (!binding(value)) return value;
   let node: A2uiJson | undefined = surface.dataModel;
@@ -357,7 +362,9 @@ export function readA2uiBinding(surface: A2uiSurface, value: A2uiJson | A2uiBind
 export function readA2uiString(surface: A2uiSurface, value: A2uiDynamicString | undefined): string | null {
   if (value === undefined) return null;
   const resolved = readA2uiBinding(surface, value);
-  return typeof resolved === "string" ? resolved : null;
+  if (typeof resolved === "string") return resolved;
+  const coercedDate = coerceA2uiDateObjectToString(resolved);
+  return coercedDate;
 }
 
 export function a2uiTableRows(value: unknown, columnCount: number): A2uiTableCell[][] | null {
@@ -367,10 +374,17 @@ export function a2uiTableRows(value: unknown, columnCount: number): A2uiTableCel
     if (!Array.isArray(row) || row.length !== columnCount) return null;
     const cells: A2uiTableCell[] = [];
     for (const cell of row) {
-      if (cell === null || (typeof cell === "number" && Number.isFinite(cell)) || (typeof cell === "string" && cell.length <= 200)) {
+      if (cell === null || (typeof cell === "number" && Number.isFinite(cell))) {
         cells.push(cell);
+      } else if (typeof cell === "string") {
+        cells.push(cell.length <= 200 ? cell : `${cell.slice(0, 197)}…`);
       } else {
-        return null;
+        const coercedDate = coerceA2uiDateObjectToString(cell);
+        if (coercedDate !== null) {
+          cells.push(coercedDate.slice(0, 200));
+        } else {
+          return null;
+        }
       }
     }
     rows.push(cells);
@@ -1150,6 +1164,21 @@ function parseComponent(value: unknown): A2uiComponent | null {
       return id === "root" && keys(value, ["id", "component", "section"]) &&
         (section === "holdings" || section === "allocation" || section === "performance" || section === "sources")
         ? { id, component, section }
+        : null;
+    }
+    case "PortfolioOptimizerSurface": {
+      const { riskProfile } = value;
+      return id === "root" && keys(value, ["id", "component", "riskProfile"]) &&
+        (riskProfile === "conservative" || riskProfile === "balanced" || riskProfile === "growth")
+        ? { id, component, riskProfile }
+        : null;
+    }
+    case "FinanceStockDecision": {
+      const { ticker, decision } = value;
+      return id === "root" && keys(value, ["id", "component", "ticker", "decision"]) &&
+        typeof ticker === "string" && /^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(ticker) &&
+        (decision === "BUY" || decision === "HOLD" || decision === "REDUCE")
+        ? { id, component, ticker, decision }
         : null;
     }
     default:

@@ -71,6 +71,7 @@ from api.routes.one.pod_commands import router as pod_commands_router
 from api.routes.one.pod_connectors import router as pod_connectors_router
 from api.routes.one.pod_files import router as pod_files_router
 from api.routes.one.pod_gmail_push import router as pod_gmail_push_router
+from api.routes.one.pod_goals_plan import router as pod_goals_plan_router
 from api.routes.one.pod_information_exchange import router as pod_information_exchange_router
 from api.routes.one.pod_live_direct import router as pod_live_direct_router
 from api.routes.one.pod_mail_followups import router as pod_mail_followups_router
@@ -201,6 +202,7 @@ _POD_ROUTERS = (
     # turn no longer needs the hub in the path. See api/routes/one/pod_session.py.
     pod_session_router,
     pod_circle_rules_router,
+    pod_goals_plan_router,
     pod_files_router,
     pod_scheduled_tasks_router,
     pod_commands_router,

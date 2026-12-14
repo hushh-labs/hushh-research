@@ -62,6 +62,45 @@ def test_schedule_worker_requires_owner_bound_oidc_before_lease_claim(monkeypatc
         wake.assert_awaited_once_with("owner-a")
 
 
+def test_signed_schedule_worker_keeps_delivery_deadline(monkeypatch):
+    from hushh_mcp.services import scheduler_identity
+
+    manager = SandboxEdgeGatewayManager(
+        claim_client=_StubClaimClient(),
+        master_seed=b"m" * 32,
+        deploy_env="dev",
+        pod_url_base="https://sandbox-edge.example.test",
+        schedule_worker_email="schedule@example.test",
+    )
+    owner = "owner-a"
+    manager._leases[owner] = ActiveOwnerLease(
+        hushh_id=owner,
+        lease_id="lease_a",
+        claim_name="claim_a",
+        sandbox_name="sandbox_a",
+        pod_ip="127.0.0.1",
+        port=8000,
+        pod_key_id="podk_a",
+        pod_public_key="synthetic",
+        last_activity_s=manager._clock_s(),
+    )
+
+    async def send(_client, request, **_kwargs):
+        timeout = request.extensions["timeout"]
+        expected = (
+            1000 if request.url.path.endswith("/tasks/worker") else manager.proxy_read_timeout_s
+        )
+        assert timeout["read"] == expected
+        assert timeout["connect"] == manager.proxy_connect_timeout_s
+        return httpx.Response(204, request=request)
+
+    monkeypatch.setattr(scheduler_identity, "verify_scheduler_request", lambda **_kwargs: None)
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    with TestClient(create_sandbox_edge_gateway_app(manager, enable_reaper=False)) as client:
+        assert client.post("/u/owner-a/api/one/pod/tasks/worker").status_code == 204
+        assert client.get("/u/owner-a/health").status_code == 204
+
+
 def test_edge_gateway_deduplicates_upstream_lowercase_cors_headers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

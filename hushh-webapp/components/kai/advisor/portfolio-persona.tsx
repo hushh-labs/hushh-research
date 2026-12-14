@@ -4,9 +4,13 @@ import { useRef, useState } from "react";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { ChevronRight } from "@/components/icons";
-import { DetailedPersonaForm } from "@/components/kai/onboarding/detailed-persona-form";
 import { FinancePersonaBadge } from "@/components/kai/onboarding/finance-persona-form";
-import { portfolioPlanningSignals } from "@/lib/kai/investing-persona";
+import { QuickPersonaForm } from "@/components/kai/onboarding/quick-persona-form";
+import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import {
+  inferPortfolioBehaviorPersona,
+  portfolioPlanningSignals,
+} from "@/lib/kai/investing-persona";
 import { KaiProfileService, type KaiPreferences } from "@/lib/services/kai-profile-service";
 import {
   requireFinanceSession,
@@ -17,33 +21,52 @@ import styles from "./advisor-review.module.css";
 export function PortfolioPersona({
   context,
   preferences,
+  model,
+  open: controlledOpen,
+  onOpenChange,
   onSaved,
 }: {
   context: FinanceShareContext;
   preferences: KaiPreferences;
+  model?: DashboardViewModel;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onSaved: (preferences: KaiPreferences) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const open = controlledOpen ?? uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
   const { horizon, lossCapacity } = portfolioPlanningSignals(preferences);
+  const inferred = inferPortfolioBehaviorPersona(model);
   const action = horizon && lossCapacity ? "Refine persona" : "Complete persona";
 
   return (
-    <div className={styles.row}>
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="ui-text-section-label">Investing persona</h3>
-        <FinancePersonaBadge preferences={preferences} />
+    <div className="space-y-1.5">
+      <div className={styles.row}>
+        <div className="flex flex-wrap items-center gap-2">
+          <h3 className="ui-text-section-label">Investing persona</h3>
+          <FinancePersonaBadge preferences={preferences} model={model} />
+        </div>
+        <ShellActionSurface ref={trigger} variant="pill" className="min-h-11 ui-text-compact-button-label" onClick={() => setOpen(true)}>
+          {action}
+          <ChevronRight className="size-4" aria-hidden="true" />
+        </ShellActionSurface>
       </div>
-      <ShellActionSurface ref={trigger} variant="pill" className="min-h-11 ui-text-compact-button-label" onClick={() => setOpen(true)}>
-        {action}
-        <ChevronRight className="size-4" aria-hidden="true" />
-      </ShellActionSurface>
+      {inferred ? (
+        <p className="ui-text-helper-text text-muted-foreground" data-testid="portfolio-behavior-summary">
+          Portfolio behavior: {inferred.summary}
+        </p>
+      ) : null}
       <AdaptiveDetailSurface
         open={open}
         onOpenChange={(next) => { if (!saving) setOpen(next); }}
         title={<span className="ui-text-section-label">{action}</span>}
-        description={<span className="sr-only">13 questions about risk, cash needs and timing.</span>}
+        description={<span className="sr-only">3 quick questions paired with your portfolio holdings.</span>}
         surfaceClassName={styles.reviewSheet}
         bodyClassName="px-4"
         mobilePresentation="sheet"
@@ -55,16 +78,17 @@ export function PortfolioPersona({
         }}
       >
         {open ? (
-          <DetailedPersonaForm
+          <QuickPersonaForm
             initial={preferences}
+            model={model}
             onSavingChange={setSaving}
             onDone={() => setOpen(false)}
-            onSave={async (answers) => {
+            onSave={async (updates) => {
               requireFinanceSession(context);
               const profile = await KaiProfileService.savePreferences({
                 ...context,
                 mode: "edit",
-                updates: { detailed_assessment_v1: answers },
+                updates,
                 beforeEffect: async () => requireFinanceSession(context),
               });
               requireFinanceSession(context);

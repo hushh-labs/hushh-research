@@ -9,7 +9,12 @@ from hushh_mcp.services import one_portfolio_review
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "error_name", ["SingleTurnInvalidJsonError", "SingleTurnEmptyResponseError"]
+    "error_name",
+    [
+        "SingleTurnInvalidJsonError",
+        "SingleTurnEmptyResponseError",
+        "SingleTurnSchemaMismatchError",
+    ],
 )
 async def test_review_retries_invalid_model_response_once(monkeypatch, error_name):
     from hushh_mcp.hushh_adk import single_turn
@@ -103,6 +108,24 @@ def test_portfolio_review_rejects_out_of_range_scores():
     assert one_portfolio_review.PortfolioReview.model_validate(result).score == 75
     with pytest.raises(ValidationError):
         one_portfolio_review.PortfolioReview.model_validate({**result, "score": 101})
+
+
+def test_portfolio_review_normalizes_overlong_model_strings_and_empty_optionals():
+    result = {
+        "score": 74.0,
+        "takeaway": "Your portfolio is concentrated in large-cap technology leaders. " * 4,
+        "reason": "Holding mostly equities matches a long horizon, though sector concentration raises drawdown risk. "
+        * 4,
+        "next_step": "Consider rebalancing gradually toward broad index exposure over the next quarter. "
+        * 4,
+        "advisor_reason": "   ",
+    }
+    parsed = one_portfolio_review.PortfolioReview.model_validate(result)
+    assert parsed.score == 74
+    assert 1 <= len(parsed.takeaway) <= 160
+    assert 1 <= len(parsed.reason) <= 240
+    assert parsed.next_step is not None and 1 <= len(parsed.next_step) <= 200
+    assert parsed.advisor_reason is None
 
 
 @pytest.mark.asyncio

@@ -311,6 +311,7 @@ class CacheService {
       CACHE_KEYS.VAULT_STATUS(userId),
       CACHE_KEYS.VAULT_CHECK(userId),
       CACHE_KEYS.ACCOUNT_IDENTITY(userId),
+      CACHE_KEYS.IDENTITY_VERIFICATION(userId),
       CACHE_KEYS.TRUSTED_DEVICES(userId),
       CACHE_KEYS.PRE_VAULT_BOOTSTRAP(userId),
       CACHE_KEYS.ACTIVE_CONSENTS(userId),
@@ -349,9 +350,11 @@ class CacheService {
         key.startsWith(`domain_manifest_${userId}_`) ||
         key.startsWith(`domain_data_${userId}_`) ||
         key.startsWith(`domain_blob_${userId}_`) ||
+        key.startsWith(`kai_stock_history_${userId}_`) ||
         key.startsWith(`stock_context_${userId}_`) ||
         key.startsWith(`kai_market_home_${userId}_`) ||
         key.startsWith(`kai_market_news_${userId}_`) ||
+        key.startsWith(`kai_market_company_facts_${userId}_`) ||
         key.startsWith(`consent_center_${userId}_`) ||
         key.startsWith(`consent_center_summary_${userId}_`) ||
         key.startsWith(`consent_center_preview_${userId}_`) ||
@@ -460,6 +463,7 @@ export const CACHE_KEYS = {
   VAULT_STATUS: (userId: string) => `vault_status_${userId}`,
   VAULT_CHECK: (userId: string) => `vault_check_${userId}`,
   ACCOUNT_IDENTITY: (userId: string) => `account_identity_${userId}`,
+  IDENTITY_VERIFICATION: (userId: string) => `identity_verification_${userId}`,
   TRUSTED_DEVICES: (userId: string) => `trusted_devices_${userId}`,
   PRE_VAULT_BOOTSTRAP: (userId: string) => `pre_vault_bootstrap_${userId}`,
   DEVELOPER_ACCESS: (userId: string) => `developer_access_${userId}`,
@@ -468,7 +472,11 @@ export const CACHE_KEYS = {
   KAI_FINANCIAL_RESOURCE: (userId: string) => `kai_financial_resource_${userId}`,
   KAI_MARKET_HOME_BASELINE: (userId: string, daysBack: number) =>
     `kai_market_home_${userId}_baseline_v6_${daysBack}`,
+  KAI_STOCK_HISTORY: (userId: string, market: "US" | "IN", symbol: string) =>
+    `kai_stock_history_${userId}_${market}_${symbol}_1mo`,
   KAI_MARKET_FX_USD_INR: (userId: string) => `kai_market_fx_usd_inr_${userId}_v1`,
+  KAI_MARKET_COMPANY_FACTS: (userId: string, market: "US" | "IN", symbol: string) =>
+    `kai_market_company_facts_${userId}_${market}_${symbol}`,
   KAI_MARKET_HOME_INDIA: (userId: string, daysBack: number) =>
     `kai_market_home_${userId}_india_v1_${daysBack}`,
   KAI_MARKET_NEWS: (

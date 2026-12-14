@@ -13,13 +13,14 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { subscribeAuthSessionGeneration, getAuthSessionGeneration } from "@/lib/auth/session-owner";
 
 type Props = { ownerId: string; getIdToken: () => Promise<string>; conversationId: string | null;
-  peerName: string; personRef?: string | null; canCall: boolean; className: string; buttonTarget?: HTMLElement | null };
+  peerName: string; personRef?: string | null; canCall: boolean; className: string; buttonTarget?: HTMLElement | null; backOwner?: string };
 
 /** Browser transport and OS-owned iOS calling share the same presentation. */
 export function DirectCallControl(props: Props) {
   const authGeneration = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, () => null);
   const token = useRef(props.getIdToken);
   const trigger = useRef<HTMLButtonElement>(null);
+  const priorFocus = useRef<{ element: HTMLElement; route: string } | null>(null);
   useLayoutEffect(() => { token.current = props.getIdToken; }, [props.getIdToken]);
   const session = useRef<DirectCallSession | NativeCallSession | null>(null);
   const epoch = useRef(0);
@@ -30,8 +31,9 @@ export function DirectCallControl(props: Props) {
   const pending = useRef<((accepted: boolean) => void) | null>(null);
   const verified = useRef(new Map<string, string>());
   const closeVerification = () => { pending.current?.(false); pending.current = null; setVerification(null); };
-  useBackLayer("/one/messages", verification ? 5 : 0, () => { closeVerification(); return true; });
-  useBackLayer("/one/messages", view.call ? 4 : 0, () => { void session.current?.end(false, view.call?.id); return true; });
+  const backOwner = props.backOwner ?? "/one/messages";
+  useBackLayer(backOwner, verification ? 5 : 0, () => { closeVerification(); return true; });
+  useBackLayer(backOwner, view.call ? 4 : 0, () => { void session.current?.end(false, view.call?.id); return true; });
 
   useEffect(() => {
     let current = true;
@@ -89,7 +91,7 @@ export function DirectCallControl(props: Props) {
     };
   }, [props.ownerId, authGeneration]);
 
-  const button = <button ref={trigger} type="button" className={props.className} aria-label="Start voice call"
+  const button = <button ref={trigger} type="button" className={props.className} aria-label="Start voice call" data-voice-control-id="messages-start-voice-call"
       title={available ? "Start voice call" : "Calls are not available yet"}
       disabled={!available || !props.canCall || (!props.conversationId && !props.personRef) || busy || Boolean(view.call)}
       onClick={() => {
@@ -106,11 +108,28 @@ export function DirectCallControl(props: Props) {
       else if (view.call) void session.current?.end(false, view.call.id);
       else setView(previous => ({ ...previous, error: null }));
     }}>
-      <DialogContent aria-modal="true" onCloseAutoFocus={event => {
-        event.preventDefault();
+      <DialogContent aria-modal="true" onOpenAutoFocus={() => {
+        const element = document.activeElement;
+        priorFocus.current = element instanceof HTMLElement && element !== document.body
+          ? { element, route: backOwner } : null;
+      }} onCloseAutoFocus={event => {
         const target = trigger.current;
-        if (target?.isConnected && !target.disabled) target.focus();
-        else document.querySelector<HTMLElement>("[data-message-call-focus-anchor]")?.focus();
+        const anchor = document.querySelector<HTMLElement>("[data-message-call-focus-anchor]");
+        const previous = priorFocus.current?.route === backOwner ? priorFocus.current.element : null;
+        priorFocus.current = null;
+        const restore = target?.isConnected && !target.disabled && target.getClientRects().length ? target
+          : previous?.isConnected && previous.getClientRects().length ? previous
+          : anchor?.isConnected && anchor.getClientRects().length ? anchor : null;
+        event.preventDefault();
+        if (restore) restore.focus();
+        else {
+          const main = [...document.querySelectorAll<HTMLElement>("main")].find(element => element.getClientRects().length);
+          if (main) {
+            const tabIndex = main.getAttribute("tabindex");
+            main.setAttribute("tabindex", "-1"); main.focus();
+            if (tabIndex === null) main.removeAttribute("tabindex"); else main.setAttribute("tabindex", tabIndex);
+          }
+        }
       }}>
         {verification ? <>
           <DialogHeader><DialogTitle>Verify this conversation</DialogTitle>

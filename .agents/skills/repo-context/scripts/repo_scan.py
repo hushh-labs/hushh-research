@@ -101,7 +101,6 @@ REQUIRED_WORKFLOWS = [
 ]
 PATH_PREFIXES = (
     ".agents/",
-    ".codex/",
     "README.md",
     "docs/",
     "bin/",
@@ -127,9 +126,12 @@ COMMAND_PATTERNS = [
     r"^cd consent-protocol && uv run (python|pytest) ",
     r"^cd hushh-webapp && npx vitest run ",
     r"^cd packages/hushh-mcp && npm run ",
+    r"^npm --prefix hushh-webapp run ",
+    r"^cd hushh-webapp && node scripts/",
+    r"^node \.agents/",
+    r"^consent-protocol/\.venv/bin/python \.agents/",
+    r"^CI_VALIDATION_LEVEL=(focused|release|diagnostic)(\s+CI_CHANGED_FILES_FILE=\S+)?\s+scripts/ci/repo-governance-check\.sh$",
     r"^python3 \.agents/",
-    r"^python3 \.codex/",
-    r"^python3 \.claude/skills/",
     r"^python3 scripts/ops/",
     r"^python3 -m py_compile ",
     # Native build lanes: the only two shapes the mobile parity audit runs.

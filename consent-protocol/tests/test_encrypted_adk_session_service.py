@@ -1660,3 +1660,70 @@ async def test_keyed_search_traverses_old_sessions_and_old_message_pages_without
     for path in tmp_path.rglob("*"):
         if path.is_file():
             assert b"needle private phrase" not in path.read_bytes()
+
+
+@pytest.mark.asyncio
+async def test_puppy_completed_pairs_reopen_on_another_device_and_never_rebase(tmp_path):
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from fastapi import HTTPException
+
+    from api.routes.one import puppy_conversations as puppy
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"b" * 32, owner_id="ha1_puppy")
+
+    def device():
+        access = AsyncMock()
+        return SimpleNamespace(
+            owner="owner",
+            require_access=access,
+            sessions=EncryptedAdkSessionService(
+                static_chat_cipher(),
+                repository=PodAdkSessionRepository(
+                    projection=PodAdkSessionProjection(
+                        owner_id="owner", hushh_id="ha1_puppy", log=log
+                    ),
+                    require_access=access,
+                ),
+            ),
+        )
+
+    a, b = device(), device()
+    key = uuid4()
+    cloud = dict(app_name="hussh_one", user_id="owner", session_id=str(key))
+    await a.sessions.create_session(**cloud, state={"cloud": "private"})
+    first = await puppy.SavedTurn.prepare(a, str(key), 0, "first")
+    assert first.history() == []
+    assert await puppy.conversations(b) == {"conversations": []}
+    await first.commit("remember apricot", "OK", "qwen", "v1")
+    page = await puppy.history(key, before=None, owner=b)
+    assert page["conversation"]["model"] == "qwen"
+    assert [m["text"] for m in page["turns"]] == ["remember apricot", "OK"]
+    assert "apricot" not in str(await a.sessions._repository._snapshot("owner"))
+    with pytest.raises(HTTPException) as duplicate:
+        await puppy.SavedTurn.prepare(a, str(key), 1, "first")
+    assert duplicate.value.status_code == 409
+    stale = await puppy.SavedTurn.prepare(a, str(key), 1, "stale")
+    next_turn = await puppy.SavedTurn.prepare(b, str(key), 1, "next")
+    assert next_turn.history() == [
+        {"role": "user", "content": "remember apricot"},
+        {"role": "assistant", "content": "OK"},
+    ]
+    await next_turn.commit("which fruit?", "apricot", "qwen", "v1")
+    with pytest.raises(HTTPException) as conflict:
+        await stale.commit("wrong branch", "discard", "qwen", "v1")
+    assert conflict.value.status_code == 409
+    await puppy.rename(key, puppy.Rename(title="Shopping"), a)
+    assert (await puppy.conversations(b))["conversations"][0]["title"] == "Shopping"
+    late = await puppy.SavedTurn.prepare(a, str(key), 2, "late")
+    await puppy.delete(key, b)
+    with pytest.raises(HTTPException):
+        await late.commit("late", "discard", "qwen", "v1")
+    assert (await puppy.conversations(a))["conversations"] == []
+    assert (await b.sessions.get_session(**cloud)).state == {"cloud": "private"}

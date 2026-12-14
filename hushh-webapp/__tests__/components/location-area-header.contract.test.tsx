@@ -49,7 +49,9 @@ const FILES = listSourceFiles(LOCATION_ROOT);
 
 describe("Location area header contract (components/location/**)", () => {
   it("scans at least the area router and the screens", () => {
-    const names = FILES.map((file) => path.relative(LOCATION_ROOT, file));
+    const names = FILES.map((file) =>
+      path.relative(LOCATION_ROOT, file).replace(/\\/g, "/"),
+    );
     expect(names).toContain("location-area.tsx");
     expect(names).toContain("location-home.tsx");
     expect(names).toContain("settings/location-settings.tsx");
@@ -58,7 +60,10 @@ describe("Location area header contract (components/location/**)", () => {
   });
 
   describe.each(
-    FILES.map((file) => [path.relative(LOCATION_ROOT, file), file] as const),
+    FILES.map(
+      (file) =>
+        [path.relative(LOCATION_ROOT, file).replace(/\\/g, "/"), file] as const,
+    ),
   )("%s", (_name, file) => {
     const raw = fs.readFileSync(file, "utf8");
     const source = stripComments(raw);
@@ -126,7 +131,7 @@ describe("Location area header contract (components/location/**)", () => {
         const title = match[1];
         if (exempt.has(title) || labels.has(title)) continue;
         expect.fail(
-          `${path.relative(LOCATION_ROOT, file)}: TaskFlowHeader title "${title}" is not a breadcrumb label in oneLocationActionLabel()`,
+          `${path.relative(LOCATION_ROOT, file).replace(/\\/g, "/")}: TaskFlowHeader title "${title}" is not a breadcrumb label in oneLocationActionLabel()`,
         );
       }
     }

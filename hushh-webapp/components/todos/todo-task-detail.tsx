@@ -1,15 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import { ScheduledRunActions, ScheduledRunInformation, type useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
+import { ScheduledRunActions, ScheduledRunInformation, runSummary, type useScheduledTasksModel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
+import { AgentRunResult } from "@/components/scheduled-tasks/agent-run-result";
 import { ScheduledRunApprovalDialog } from "@/components/scheduled-tasks/scheduled-run-approval-dialog";
 import { CalendarClock, CalendarDays, ChevronLeft, ClipboardList, RefreshCw } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
-import { ONE_TASK_TEMPLATE, type PodScheduledTasksClient, type ScheduledRun, type ScheduledRunResult, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { ONE_TASK_TEMPLATE, areScheduledTasksAvailable, type ScheduledRun, type ScheduledTask } from "@/lib/services/pod-scheduled-tasks";
 import { normalizeTodoDate, TODO_SOURCE_LABELS, type TodoItem } from "@/lib/todos/todo-list-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { groupByDate } from "./todo-list-presentation";
@@ -54,8 +54,9 @@ export function TodoTaskDetail({ task, busy, error, onBack, onToggle, onRemove, 
   </section>;
 }
 
-export function TodoScheduledRunDetail({ task, model, vaultOwnerToken, onBack }: {
+export function TodoScheduledRunDetail({ task, occurrenceId, model, vaultOwnerToken, onBack }: {
   task: ScheduledTask | undefined;
+  occurrenceId?: string | null;
   model: ReturnType<typeof useScheduledTasksModel>;
   vaultOwnerToken: string | null;
   onBack: () => void;
@@ -68,12 +69,16 @@ export function TodoScheduledRunDetail({ task, model, vaultOwnerToken, onBack }:
   }, [busy, onBack]);
   useBackLayer(ROUTES.ONE_TASKS, 2, back);
   const client = model.client;
+  const linkedRun = occurrenceId
+    ? task?.last_run?.id === occurrenceId ? task.last_run : task?.recent_runs?.find(run => run.id === occurrenceId)
+    : null;
   const canReview = task?.capability === ONE_TASK_TEMPLATE && task.state === "needs_review" &&
     task.last_run?.state === "needs_review" && task.review_available &&
-    resolveAppEnvironment() === "development";
-  const renderResult = task?.capability === ONE_TASK_TEMPLATE && client && resolveAppEnvironment() === "development"
+    (!occurrenceId || occurrenceId === task.last_run.id) &&
+    areScheduledTasksAvailable();
+  const renderResult = task?.capability === ONE_TASK_TEMPLATE && client && areScheduledTasksAvailable()
     ? (run: ScheduledRun) => run.id && (run.state === "completed" || run.state === "failed") && (
-      <AgentRunResult key={run.id} client={client} task={task} occurrenceId={run.id} />
+      <AgentRunResult key={run.id} client={client} task={task} occurrenceId={run.id} className={styles.information} />
     ) : undefined;
 
   return (
@@ -100,7 +105,15 @@ export function TodoScheduledRunDetail({ task, model, vaultOwnerToken, onBack }:
           <>
             <div className={styles.sourceLabels}><span><CalendarClock aria-hidden /> Scheduled run</span></div>
             <div className={styles.divider} />
-            <div className={styles.detailMeta}><ScheduledRunInformation task={task} renderResult={renderResult} /></div>
+            <div className={styles.detailMeta}>
+              {occurrenceId ? linkedRun ? (
+                <>
+                  <p>{runSummary(linkedRun)}</p>
+                  {renderResult?.(linkedRun)}
+                </>
+              ) : <p role="status">This run is no longer available.</p>
+                : <ScheduledRunInformation task={task} renderResult={renderResult} />}
+            </div>
           </>
         ) : (
           <p role="status" className={styles.detailMeta}>
@@ -110,13 +123,13 @@ export function TodoScheduledRunDetail({ task, model, vaultOwnerToken, onBack }:
       </div>
       {task && (
         <footer className={styles.detailFooter}>
-          {canReview && client && vaultOwnerToken && (
+          {canReview && client && (
             <Button disabled={busy || model.checking} onClick={() => setReviewOpen(true)}>Review action</Button>
           )}
-          <ScheduledRunActions task={task} model={model} />
+          {!occurrenceId && <ScheduledRunActions task={task} model={model} />}
         </footer>
       )}
-      {reviewOpen && canReview && task && client && vaultOwnerToken && (
+      {reviewOpen && canReview && task && client && (
         <ScheduledRunApprovalDialog
           key={`${task.id}:${task.revision}`}
           task={task}
@@ -126,48 +139,5 @@ export function TodoScheduledRunDetail({ task, model, vaultOwnerToken, onBack }:
         />
       )}
     </section>
-  );
-}
-
-function AgentRunResult({ client, task, occurrenceId }: {
-  client: PodScheduledTasksClient;
-  task: ScheduledTask;
-  occurrenceId: string;
-}) {
-  const [result, setResult] = useState<ScheduledRunResult | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
-
-  async function read() {
-    if (request.current) return;
-    const active = new AbortController();
-    request.current = active;
-    setLoading(true);
-    setFailed(false);
-    try {
-      const value = await client.readRunResult(task, active.signal, occurrenceId);
-      if (!active.signal.aborted) setResult(value);
-    } catch {
-      if (!active.signal.aborted) setFailed(true);
-    } finally {
-      request.current = null;
-      if (!active.signal.aborted) setLoading(false);
-    }
-  }
-
-  return (
-    <div className={styles.information}>
-      <h4>Run result</h4>
-      {result ? <p>{result.summary}</p> : (
-        <>
-          {failed && <p role="status">The saved result couldn’t load.</p>}
-          <Button variant="outline" size="compact" disabled={loading} onClick={() => void read()}>
-            {loading ? "Loading result…" : failed ? "Try again" : "View result"}
-          </Button>
-        </>
-      )}
-    </div>
   );
 }

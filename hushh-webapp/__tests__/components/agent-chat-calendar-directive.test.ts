@@ -84,20 +84,25 @@ describe("getCalendarDirectiveFromToolEvent", () => {
     expect(runner).toContain('"one_calendar_action"');
   });
 
-  it("keeps generic Calendar recovery in chat instead of routing to the page", () => {
+  it("keeps inline connector recovery in chat via the unified connector adapter registry", () => {
     const source = readFileSync(join(process.cwd(), "components/agent/agent-chat-workspace.tsx"), "utf8");
     const start = source.indexOf("const openConnectorSurface = useCallback(");
     const block = source.slice(start, source.indexOf("const [recoveryCheckedForUid", start));
     expect(block).not.toContain("router.push(ROUTES.CALENDAR)");
-    expect(block).toContain("calendarChatRecoveryRef.current()");
+    expect(block).toContain("getConnectorAdapter(provider)");
+    expect(block).toContain("adapter?.supportsInlineDirectiveConnect");
+    expect(block).toContain("connectorContinueRef.current(adapter.provider)");
+    expect(block).toContain("connectorInlineConnectRef.current(adapter.provider)");
+    expect(block).toContain('trigger?.dataset.connectorAction === "continue"');
   });
 
-  it("resumes Calendar through the full tool/directive handler path in an existing conversation", () => {
+  it("resumes connectors silently via typed hidden continuation metadata through the full tool/directive path", () => {
     const source = readFileSync(join(process.cwd(), "components/agent/agent-chat-workspace.tsx"), "utf8");
-    const start = source.indexOf("calendarChatRecoveryRef.current = () => {");
+    const start = source.indexOf("connectorContinueRef.current = (provider: ConnectorContinuationProvider) => {");
     const recovery = source.slice(start, source.indexOf("const submitComposerText", start));
     expect(recovery).toContain("!conversationIdRef.current");
-    expect(recovery).toContain("runAgentTurn(");
+    expect(recovery).toContain("runAgentTurn(spec.prompt, {");
+    expect(recovery).toContain("connectorContinuation: { provider: spec.provider, hidden: true }");
     expect(recovery).not.toContain("sendFollowUpTurn(");
     const handlerStart = source.indexOf("const runAgentTurn = async");
     const fullTurn = source.slice(handlerStart, source.indexOf("const sendFollowUpTurn = async", handlerStart));

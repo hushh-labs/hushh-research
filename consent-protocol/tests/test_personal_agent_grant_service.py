@@ -234,3 +234,95 @@ async def test_unavailable_ledger_never_mints_replacement_authority(scope):
     with pytest.raises(PermissionError, match="consent lookup unavailable"):
         await issuer(_UID, lookup=unavailable, ledger=ledger)
     assert ledger.events == []
+
+
+async def test_reapprove_standing_pkm_read_writes_owner_approved_non_automatic_event():
+    ledger = FakeLedger()
+    result = await PersonalAgentGrantService().reapprove_standing_pkm_read(_UID, ledger=ledger)
+
+    assert result["scope"] == "pkm.read"
+    assert result["agentId"] == PERSONAL_AGENT_ID
+    assert result["token"].startswith("HCT:")
+    assert result["expiresAt"] > 0
+
+    is_valid, reason, payload = validate_token(result["token"], ConsentScope.PKM_READ)
+    assert is_valid, reason
+    assert payload is not None
+    assert payload.user_id == _UID
+    assert payload.agent_id == PERSONAL_AGENT_ID
+
+    assert len(ledger.events) == 1
+    event = ledger.events[0]
+    assert event["action"] == "CONSENT_GRANTED"
+    assert event["scope"] == "pkm.read"
+    assert event["metadata"]["grant_kind"] == "owner_approved_standing_read"
+    assert event["metadata"]["automatic_renewal"] is False
+
+
+async def test_reapprove_standing_read_route_enforces_empty_body_and_active_pod(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from api.routes.one import personal_agent as route_mod
+
+    class _FakeRequest:
+        def __init__(self, chunks: list[bytes]):
+            self._chunks = chunks
+
+        async def stream(self):
+            for chunk in self._chunks:
+                yield chunk
+
+    class _FakeRegistry:
+        def __init__(self, row):
+            self._row = row
+
+        async def get(self, _user_id: str):
+            return self._row
+
+    # 1. Body-less door rejects any payload bytes.
+    with pytest.raises(HTTPException) as body_err:
+        await route_mod.reapprove_personal_agent_standing_read(
+            _FakeRequest([b"{}"]),
+            user_id=_UID,
+        )
+    assert body_err.value.status_code == 400
+    assert body_err.value.detail["code"] == "STANDING_READ_REAPPROVE_BODY_REFUSED"
+
+    # 2. Missing or non-provisioned pod is refused with 409.
+    monkeypatch.setattr(route_mod, "PersonalAgentRegistryRepo", lambda: _FakeRegistry(None))
+    with pytest.raises(HTTPException) as not_ready_err:
+        await route_mod.reapprove_personal_agent_standing_read(
+            _FakeRequest([]),
+            user_id=_UID,
+        )
+    assert not_ready_err.value.status_code == 409
+    assert not_ready_err.value.detail["code"] == "POD_NOT_READY"
+
+    # 3. Active provisioned pod invokes explicit owner re-approval and returns no-store JSON.
+    monkeypatch.setattr(
+        route_mod,
+        "PersonalAgentRegistryRepo",
+        lambda: _FakeRegistry({"status": "provisioned", "hushh_id": "ha1_owner_1"}),
+    )
+    reapprove_mock = AsyncMock(
+        return_value={
+            "token": "HCT:synthetic",
+            "expiresAt": 1234567890,
+            "scope": "pkm.read",
+            "agentId": PERSONAL_AGENT_ID,
+        }
+    )
+    monkeypatch.setattr(
+        PersonalAgentGrantService,
+        "reapprove_standing_pkm_read",
+        reapprove_mock,
+    )
+    response = await route_mod.reapprove_personal_agent_standing_read(
+        _FakeRequest([]),
+        user_id=_UID,
+    )
+    assert response.status_code == 200
+    assert response.headers.get("cache-control") == "no-store"
+    reapprove_mock.assert_awaited_once_with(_UID)

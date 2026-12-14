@@ -196,6 +196,16 @@ function classifyAssetBucket({
   isCashEquivalent?: boolean;
 }): DashboardAssetBucket {
   if (isCashEquivalent) return "cash_equivalent";
+  const explicitAssetType = String(assetType || "").trim().toLowerCase();
+  if (
+    explicitAssetType === "equity" ||
+    explicitAssetType === "fixed_income" ||
+    explicitAssetType === "cash_equivalent" ||
+    explicitAssetType === "real_asset" ||
+    explicitAssetType === "other"
+  ) {
+    return explicitAssetType;
+  }
   const normalizedKind = String(instrumentKind || "").trim().toLowerCase();
   const normalizedListingStatus = String(securityListingStatus || "")
     .trim()

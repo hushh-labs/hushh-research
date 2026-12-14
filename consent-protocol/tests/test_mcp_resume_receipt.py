@@ -144,7 +144,7 @@ async def test_chat_admission_scrubs_receipt_and_requires_vault_authority(
         vault.side_effect = HTTPException(status_code=403)
     monkeypatch.setattr(agent_chat, "require_vault_owner_token", vault)
     monkeypatch.setattr(agent_chat, "verify_firebase_bearer", lambda _: "owner")
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
     request = Request(
         {
             "type": "http",
@@ -187,7 +187,7 @@ async def test_chat_state_keeps_owner_name_as_an_expiring_reference(
     # This branch admits the owner through Firebase identity plus the vault consent
     # header on shared hosting, the same shape as the admission tests above.
     monkeypatch.setattr(agent_chat, "verify_firebase_bearer", lambda _: "owner")
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
     request = Request(
         {
             "type": "http",
@@ -227,7 +227,7 @@ async def test_chat_configuration_admission_requires_unlock_and_scrubs_input(
         vault.side_effect = HTTPException(status_code=403)
     monkeypatch.setattr(agent_chat, "require_vault_owner_token", vault)
     monkeypatch.setattr(agent_chat, "verify_firebase_bearer", lambda _: "owner")
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
     request = Request(
         {
             "type": "http",

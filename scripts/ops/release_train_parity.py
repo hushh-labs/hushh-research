@@ -91,10 +91,11 @@ DEFAULT_CLOUD_LANES: dict[str, dict[str, str]] = {
     "production": {"project": "hushh-pda", "region": "us-central1"},
 }
 
-# Historical asymmetric back-sync merges explicitly audited and remediated in train/2026.11.42.
+# Historical asymmetric back-sync merges explicitly audited and remediated via full train convergence.
 REMEDIATED_ASYMMETRIC_MERGES: frozenset[str] = frozenset(
     {
         "e5632061bf0082605c89c8a000a0c262d836fa5d",
+        "02068e8520bb55696aab3965463e99ed5e65eb9c",  # 26.12.4 dev superset of cherry-picked main slice, converged at e45f2316ab
     }
 )
 
@@ -203,7 +204,15 @@ def _git(repo_root: Path, args: list[str], *, check: bool = True) -> str:
 
 def _rev_exists(repo_root: Path, ref: str) -> bool:
     proc = subprocess.run(  # noqa: S603 - repository-controlled git inspection
-        ["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", ref],
+        [
+            "git",
+            "-C",
+            str(repo_root),
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            f"{ref}^{{commit}}",
+        ],
         text=True,
         capture_output=True,
         check=False,
@@ -267,6 +276,31 @@ def _is_ancestor(repo_root: Path, ancestor: str, descendant: str) -> bool:
     return proc.returncode == 0
 
 
+def _ort_symmetric_merge_blobs(
+    repo_root: Path, p1: str, p2: str
+) -> tuple[dict[str, str], set[str]]:
+    """Compute git's true symmetric `ort` merge tree (handling criss-cross merge bases)."""
+    proc = subprocess.run(  # noqa: S603 - repository-controlled git merge-tree check
+        ["git", "-C", str(repo_root), "merge-tree", "--write-tree", p1, p2],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    lines = (proc.stdout or "").splitlines()
+    if not lines:
+        return {}, set()
+    tree_sha = lines[0].strip()
+    if len(tree_sha) != 40 or any(ch not in "0123456789abcdef" for ch in tree_sha):
+        return {}, set()
+    conflicted: set[str] = set()
+    for line in lines[1:]:
+        if not line.strip():
+            break
+        if "\t" in line:
+            conflicted.add(line.split("\t", 1)[1].strip())
+    return _tree_blobs(repo_root, tree_sha), conflicted
+
+
 def compute_merge_fidelity(
     repo_root: Path,
     *,
@@ -305,6 +339,7 @@ def compute_merge_fidelity(
         t_p1 = _tree_blobs(repo_root, p1)
         t_p2 = _tree_blobs(repo_root, p2)
         t_m = _tree_blobs(repo_root, merge_sha)
+        t_ort, ort_conflicted = _ort_symmetric_merge_blobs(repo_root, p1, p2)
 
         only_upstream_dropped: list[str] = []
         dual_runtime_touched = 0
@@ -322,6 +357,8 @@ def compute_merge_fidelity(
                 and bp1 != bp2
                 and any(path.startswith(pfx) for pfx in RUNTIME_SOURCE_PREFIXES)
             ):
+                if bm == bp1 and path not in ort_conflicted and t_ort.get(path) == bp1:
+                    continue
                 dual_runtime_touched += 1
                 if bm == bp1:
                     dual_runtime_kept_ours += 1
@@ -539,7 +576,9 @@ def compute_calendar_trains(
     # Combine git tags with any same-month legacy or canonical pod-release floor.
     synthetic_tags = list(tags)
     legacy_pod_re = re.compile(r"^20(\d{2})\.(0?[1-9]|1[0-2])-[a-z]+\.(\d+)$")
-    canonical_pod_re = re.compile(r"^([1-9][0-9]\.(?:[1-9]|1[0-2])\.[1-9][0-9]{0,3})(?:-dev\.[1-9][0-9]*)?$")
+    canonical_pod_re = re.compile(
+        r"^([1-9][0-9]\.(?:[1-9]|1[0-2])\.[1-9][0-9]{0,3})(?:-dev\.[1-9][0-9]*)?$"
+    )
     for version in pod_versions.values():
         m_legacy = legacy_pod_re.match(version)
         if m_legacy:
@@ -612,20 +651,21 @@ def _resolve_gcloud_bin(env: dict[str, str]) -> str:
     return "gcloud"
 
 
-def _describe_cloud_run_service(
+def _describe_cloud_run_resource(
     *,
     project: str,
     region: str,
-    service: str,
+    kind: str,
+    name: str,
     env: dict[str, str],
 ) -> dict[str, Any] | None:
     proc = subprocess.run(  # noqa: S603 - read-only gcloud describe
         [
             _resolve_gcloud_bin(env),
             "run",
-            "services",
+            kind,
             "describe",
-            service,
+            name,
             f"--project={project}",
             f"--region={region}",
             "--format=json",
@@ -643,6 +683,56 @@ def _describe_cloud_run_service(
         return None
 
 
+def _describe_cloud_run_service(
+    *, project: str, region: str, service: str, env: dict[str, str]
+) -> dict[str, Any] | None:
+    """Resolve immutable revision specs. The service template can be a zero-traffic deploy."""
+
+    def describe(kind: str, name: str) -> dict[str, Any] | None:
+        return _describe_cloud_run_resource(
+            project=project, region=region, env=env, kind=kind, name=name
+        )
+
+    doc = describe("services", service)
+    if not doc:
+        return None
+    status = doc.get("status") or {}
+    traffic = status.get("traffic") or []
+    active = [entry for entry in traffic if entry.get("percent", 0)]
+    staged = [entry for entry in traffic if entry.get("tag") == "stage"]
+    if len(active) != 1 or active[0]["percent"] != 100 or len(staged) > 1:
+        targets = ", ".join(
+            f"{t.get('revisionName', '?')}={t.get('percent', 0)}%" for t in traffic
+        )
+        raise ValueError(f"unresolved or split traffic ({targets or 'no targets'})")
+
+    def revision(target: dict[str, Any]) -> dict[str, Any]:
+        name = target.get("revisionName")
+        frozen = describe("revisions", name) if name else None
+        if not frozen or (frozen.get("metadata") or {}).get("name") != name:
+            raise ValueError(f"cannot resolve revision {name or 'unknown'}")
+        return frozen
+
+    live = revision(active[0])
+    resolved = {
+        "url": status.get("url"),
+        "servingRevisionName": active[0]["revisionName"],
+    }
+    if staged:
+        stage = live if staged[0] == active[0] else revision(staged[0])
+        resolved["stage"] = {
+            "revision": staged[0]["revisionName"],
+            "commit_sha": _deploy_sha(stage),
+            "percent": staged[0].get("percent", 0),
+        }
+    return {"status": resolved, "spec": {"template": live}}
+
+
+def _deploy_sha(revision: dict[str, Any]) -> str:
+    labels = (revision.get("metadata") or {}).get("labels") or {}
+    return str(labels.get("deploy-sha") or labels.get("commit-sha") or "")
+
+
 def parse_cloud_run_capabilities(service_doc: dict[str, Any] | None) -> dict[str, Any]:
     if not service_doc:
         return {
@@ -652,10 +742,8 @@ def parse_cloud_run_capabilities(service_doc: dict[str, Any] | None) -> dict[str
             "flags": {key: "absent" for key in TRACKED_CAPABILITY_KEYS},
         }
     status = service_doc.get("status") or {}
-    spec = ((service_doc.get("spec") or {}).get("template") or {}).get("spec") or {}
-    labels = (
-        ((service_doc.get("spec") or {}).get("template") or {}).get("metadata") or {}
-    ).get("labels") or {}
+    template = (service_doc.get("spec") or {}).get("template") or {}
+    spec = template.get("spec") or {}
     containers = spec.get("containers") or [{}]
     env_list = containers[0].get("env") or []
     env_map: dict[str, str] = {}
@@ -670,8 +758,9 @@ def parse_cloud_run_capabilities(service_doc: dict[str, Any] | None) -> dict[str
     flags = {key: env_map.get(key, "absent") for key in TRACKED_CAPABILITY_KEYS}
     return {
         "present": True,
-        "revision": str(status.get("latestReadyRevisionName") or ""),
-        "commit_sha": str(labels.get("deploy-sha") or labels.get("commit-sha") or ""),
+        "revision": str(status.get("servingRevisionName") or ""),
+        "commit_sha": _deploy_sha(template),
+        "stage": status.get("stage"),
         "flags": flags,
     }
 
@@ -851,9 +940,17 @@ def collect_live_cloud_parity(
     for lane_name, cfg in lane_cfg.items():
         project = cfg["project"]
         region = cfg["region"]
-        backend_doc = describe(project, region, "consent-protocol")
-        webapp_doc = describe(project, region, "hushh-webapp")
-        edge_doc = describe(project, region, "sandbox-edge-gateway")
+        errors: list[str] = []
+        docs: dict[str, dict[str, Any] | None] = {}
+        for name in ("consent-protocol", "hushh-webapp", "sandbox-edge-gateway"):
+            try:
+                docs[name] = describe(project, region, name)
+            except ValueError as exc:
+                errors.append(f"Cloud Run on {lane_name}: {name} {exc}")
+                docs[name] = None
+        backend_doc = docs["consent-protocol"]
+        webapp_doc = docs["hushh-webapp"]
+        edge_doc = docs["sandbox-edge-gateway"]
         backend_caps = parse_cloud_run_capabilities(backend_doc)
         webapp_caps = parse_cloud_run_capabilities(webapp_doc)
         edge_present = bool(edge_doc)
@@ -864,10 +961,28 @@ def collect_live_cloud_parity(
             backend_flags=backend_caps["flags"],
             http_prober=http_prober,
         )
+        for name, caps in (
+            ("consent-protocol", backend_caps),
+            ("hushh-webapp", webapp_caps),
+        ):
+            if not caps["revision"]:
+                errors.append(
+                    f"Cloud Run on {lane_name}: {name} serving revision unknown"
+                )
+            elif not re.fullmatch(r"[0-9a-f]{40}", caps["commit_sha"]):
+                errors.append(f"Cloud Run on {lane_name}: {name} missing deploy SHA")
+            stage = caps.get("stage")
+            if stage and not re.fullmatch(r"[0-9a-f]{40}", stage["commit_sha"]):
+                errors.append(
+                    f"Cloud Run on {lane_name}: {name} stage missing deploy SHA"
+                )
+        lane_violations.extend(errors)
         lane_summary = {
             "project": project,
+            "backend_stage": backend_caps.get("stage"),
             "backend_revision": backend_caps["revision"],
             "backend_commit_sha": backend_caps["commit_sha"],
+            "webapp_stage": webapp_caps.get("stage"),
             "webapp_revision": webapp_caps["revision"],
             "webapp_commit_sha": webapp_caps["commit_sha"],
             "sandbox_edge_gateway_present": edge_present,
@@ -956,23 +1071,27 @@ def build_parity_report(
         lane_refs = {"dev": dev_ref, "uat": uat_ref, "production": main_ref}
         for lane_name, info in live_cloud["lanes"].items():
             branch_ref = lane_refs.get(lane_name)
-            serving_sha = str(
-                info.get("backend_commit_sha") or info.get("webapp_commit_sha") or ""
-            ).strip()
+            api_sha = info["backend_commit_sha"]
+            web_sha = info["webapp_commit_sha"]
+            serving_sha = api_sha if api_sha == web_sha else ""
             ahead_count: int | None = None
-            if branch_ref and serving_sha and _rev_exists(repo_root, serving_sha):
+            if (
+                branch_ref
+                and re.fullmatch(r"[0-9a-f]{40}", serving_sha)
+                and _rev_exists(repo_root, serving_sha)
+            ):
                 ahead_count = _commits_between(repo_root, serving_sha, branch_ref)[
                     "count"
                 ]
             info["branch_ahead_of_serving"] = ahead_count
             if require_serving_parity and lane_name in ("dev", "uat"):
-                if not serving_sha:
+                if ahead_count is None:
                     blockers.append(
-                        f"Serving parity on {lane_name}: missing deploy-sha label on Cloud Run"
+                        f"Serving parity on {lane_name}: missing, unverified or different backend and webapp deploy SHAs"
                     )
-                elif ahead_count is not None and ahead_count > 0:
+                elif serving_sha != _git(repo_root, ["rev-parse", branch_ref]).strip():
                     blockers.append(
-                        f"Serving parity on {lane_name}: branch {branch_ref} is {ahead_count} commit(s) ahead of live serving {serving_sha[:10]}"
+                        f"Serving parity on {lane_name}: branch {branch_ref} differs from live serving {serving_sha[:10]} ({ahead_count} ahead)"
                     )
         blockers.extend(live_cloud["safety_violations"])
 
@@ -1024,7 +1143,9 @@ def format_text_report(report: dict[str, Any]) -> str:
 
     trains = report["calendar_trains"]
     lines.append("")
-    lines.append(f"3. Uniform Release Trains (YY.M.N · Clock: {trains.get('release_timezone', RELEASE_TIMEZONE)})")
+    lines.append(
+        f"3. Uniform Release Trains (YY.M.N · Clock: {trains.get('release_timezone', RELEASE_TIMEZONE)})"
+    )
     lines.append(f"   Latest train tag: {trains['latest_train_tag'] or '(none yet)'}")
     lines.append(
         f"   Recommended next train: {trains['recommended_next_train']} "
@@ -1044,7 +1165,9 @@ def format_text_report(report: dict[str, Any]) -> str:
             if not vinfo.get("canonical_present"):
                 lane_bits.append(f"{lane_name}=legacy(no config/release-version.json)")
             else:
-                state = "ok" if vinfo.get("ok") else f"DRIFT({vinfo.get('error_count')})"
+                state = (
+                    "ok" if vinfo.get("ok") else f"DRIFT({vinfo.get('error_count')})"
+                )
                 lane_bits.append(
                     f"{lane_name}={vinfo.get('canonical_version')}[{vinfo.get('release_timezone')}:{state}]"
                 )
@@ -1055,22 +1178,27 @@ def format_text_report(report: dict[str, Any]) -> str:
         lines.append("4. Runtime Capability Flags & Live Cloud Provenance")
         for lane_name, info in report["live_cloud"]["lanes"].items():
             flags = info["flags"]
-            serving_sha = (
-                info.get("backend_commit_sha")
-                or info.get("webapp_commit_sha")
-                or "unknown"
-            )[:10]
             drift = info.get("branch_ahead_of_serving")
             drift_label = f"{drift}" if drift is not None else "unknown"
             lines.append(
                 f"   [{lane_name}] backend={info['backend_revision'] or 'none'} "
                 f"webapp={info['webapp_revision'] or 'none'} "
-                f"serving_sha={serving_sha} branch_ahead={drift_label} "
+                f"backend_sha={info['backend_commit_sha'][:10] or 'unknown'} "
+                f"webapp_sha={info['webapp_commit_sha'][:10] or 'unknown'} "
+                f"branch_ahead={drift_label} "
                 f"edge_gateway={'present' if info['sandbox_edge_gateway_present'] else 'absent'} "
                 f"sandbox_cutover={flags['HUSSH_AGENT_SANDBOX_CUTOVER_ENABLED']} "
                 f"byoc_live={flags['HUSSH_USER_GCP_LIVE']} "
                 f"dev_sim={flags['HUSHH_DEV_SIMULATION_ENABLED']}"
             )
+
+            for name in ("backend", "webapp"):
+                stage = info.get(f"{name}_stage")
+                if stage:
+                    lines.append(
+                        f"      {name} tag=stage revision={stage['revision']} "
+                        f"sha={stage['commit_sha'][:10] or 'unknown'} traffic={stage['percent']}%"
+                    )
 
     manifest = report.get("release_manifest") or {}
     lines.append("")
@@ -1120,7 +1248,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--require-serving-parity",
         action="store_true",
-        help="With --live-cloud, exit non-zero if Dev or UAT branch head is ahead of live Cloud Run serving SHA.",
+        help="Require both serving web and backend SHAs to match each Dev and UAT branch head exactly.",
     )
     group = parser.add_mutually_exclusive_group()
     group.add_argument(
@@ -1130,6 +1258,8 @@ def main(argv: list[str] | None = None) -> int:
         "--text", action="store_true", dest="as_text", help="Emit human text output."
     )
     args = parser.parse_args(argv)
+    if args.require_serving_parity and not args.live_cloud:
+        parser.error("--require-serving-parity requires --live-cloud")
 
     repo_root = (
         Path(args.repo_root).resolve()

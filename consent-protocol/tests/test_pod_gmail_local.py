@@ -306,3 +306,129 @@ async def test_pod_local_email_preflight_checks_connection_without_llm_or_networ
     hub_port = PodLocalEmailReadPort(h.OWNER_UID, owner_session=False)
     with pytest.raises(PermissionError):
         await hub_port.preflight_mail_read_status(user_id=h.OWNER_UID)
+
+
+def test_gmail_singletons_bind_pod_connection_in_personal_sandbox_and_project_modify_scopes(
+    agent, monkeypatch
+):
+    from hushh_mcp.services.gmail_labels_drafts_settings_service import (
+        get_gmail_labels_drafts_settings_service,
+    )
+    from hushh_mcp.services.gmail_receipts_service import (
+        GmailReceiptsService,
+        get_gmail_receipts_service,
+    )
+
+    # Personal Sandbox / owner-cloud runtime uses PodGmailConnection (no hub Cloud SQL).
+    svc = get_gmail_receipts_service()
+    assert isinstance(svc, PodGmailConnection)
+    labels_svc = get_gmail_labels_drafts_settings_service()
+    assert isinstance(labels_svc._gmail, PodGmailConnection)
+
+    # gmail.modify projects readonly, compose, and send for draft/send/modify tools.
+    store.set_active_connector_credentials(
+        {"gmail": h.credential("gmail", ("https://www.googleapis.com/auth/gmail.modify",))}
+    )
+    row = svc._fetch_connection_row(user_id=h.OWNER_UID)
+    assert row is not None
+    scopes = set(row["scope_csv"].split())
+    assert "https://www.googleapis.com/auth/gmail.readonly" in scopes
+    assert "https://www.googleapis.com/auth/gmail.compose" in scopes
+    assert "https://www.googleapis.com/auth/gmail.send" in scopes
+
+    # Negative control: gmail.readonly does NOT project compose or send.
+    store.set_active_connector_credentials(
+        {"gmail": h.credential("gmail", ("https://www.googleapis.com/auth/gmail.readonly",))}
+    )
+    ro_row = svc._fetch_connection_row(user_id=h.OWNER_UID)
+    assert ro_row is not None
+    ro_scopes = set(ro_row["scope_csv"].split())
+    assert "https://www.googleapis.com/auth/gmail.readonly" in ro_scopes
+    assert "https://www.googleapis.com/auth/gmail.compose" not in ro_scopes
+    assert "https://www.googleapis.com/auth/gmail.send" not in ro_scopes
+
+    # Negative control: outside pod mode, hub singletons stay standard hub services.
+    monkeypatch.delenv("HUSSH_POD_MODE", raising=False)
+    monkeypatch.delenv("HUSSH_POD_KMS_KEY", raising=False)
+    monkeypatch.delenv("HUSSH_SANDBOX_PROFILE", raising=False)
+    assert type(get_gmail_receipts_service()) is GmailReceiptsService
+    assert type(get_gmail_labels_drafts_settings_service()._gmail) is GmailReceiptsService
+
+
+async def test_labels_drafts_service_requests_manage_token_for_pod_writes(agent):
+    from hushh_mcp.services.gmail_labels_drafts_settings_service import (
+        _GMAIL_COMPOSE_SCOPE,
+        _GMAIL_MODIFY_SCOPE,
+        _GMAIL_READONLY_SCOPE,
+        GmailLabelsDraftsSettingsService,
+    )
+
+    _log, tokens, _google = agent
+    store.set_active_connector_credentials(
+        {
+            "gmail": h.credential(
+                "gmail",
+                (_GMAIL_READONLY_SCOPE, _GMAIL_MODIFY_SCOPE),
+            )
+        }
+    )
+    svc = GmailLabelsDraftsSettingsService(
+        gmail=PodGmailConnection(h.OWNER_UID, token_source=tokens)
+    )
+    await svc._token_for_scope(user_id=h.OWNER_UID, required_scope=_GMAIL_COMPOSE_SCOPE)
+    assert tokens.asks[-1][:2] == ("gmail", "manage")
+    await svc._token_for_scope(user_id=h.OWNER_UID, required_scope=_GMAIL_READONLY_SCOPE)
+    assert tokens.asks[-1][:2] == ("gmail", "read")
+
+
+async def test_pod_gmail_modify_grant_enables_send_grant_identity(agent):
+    from hushh_mcp.services.gmail_receipts_service import GmailApiError
+
+    _log, tokens, _google = agent
+    store.set_active_connector_credentials(
+        {
+            "gmail": h.credential(
+                "gmail",
+                (
+                    "https://www.googleapis.com/auth/gmail.readonly",
+                    "https://www.googleapis.com/auth/gmail.modify",
+                ),
+            )
+        }
+    )
+    conn = PodGmailConnection(h.OWNER_UID, token_source=tokens)
+    conn._email = "owner@example.com"
+    identity = await conn.send_grant_identity(user_id=h.OWNER_UID)
+    assert identity["account_label"] == "owner@example.com"
+    assert identity["grant_generation"] >= 1
+
+    # Combined readonly + modify grant must mint manage-level tokens for send and compose,
+    # never narrow to gmail.readonly.
+    send_tok = await conn.get_send_access_token(user_id=h.OWNER_UID, expected_sender=identity)
+    assert send_tok == "ya29.gmail.manage"
+    assert tokens.asks[-1][:2] == ("gmail", "manage")
+
+    compose_identity = await conn.compose_grant_identity(user_id=h.OWNER_UID)
+    compose_tok = await conn.get_compose_access_token(
+        user_id=h.OWNER_UID, expected_sender=compose_identity
+    )
+    assert compose_tok == "ya29.gmail.manage"
+    assert tokens.asks[-1][:2] == ("gmail", "manage")
+
+    # Negative control: readonly-only grant is refused before requesting a manage token.
+    asks_before = len(tokens.asks)
+    store.set_active_connector_credentials(
+        {
+            "gmail": h.credential(
+                "gmail",
+                ("https://www.googleapis.com/auth/gmail.readonly",),
+            )
+        }
+    )
+    with pytest.raises(GmailApiError) as send_err:
+        await conn.get_send_access_token(user_id=h.OWNER_UID)
+    assert send_err.value.code == "GMAIL_SEND_PERMISSION_REQUIRED"
+    with pytest.raises(GmailApiError) as compose_err:
+        await conn.get_compose_access_token(user_id=h.OWNER_UID)
+    assert compose_err.value.code == "GMAIL_COMPOSE_PERMISSION_REQUIRED"
+    assert len(tokens.asks) == asks_before

@@ -416,7 +416,8 @@ def test_one_conversation_with_several_requests_is_one_card_that_keeps_every_obl
         "Confirm the Birch quote",
         "Share the site photos",
     ]
-    assert card["title"] == "Send the signed NDA"
+    # The card names every open request, in the order its rows show them; it is led by the one due first.
+    assert card["title"] == "Send signed NDA, confirm Birch quote and share site photos"
     assert card["due"]["label"] == "Needed by 24 November"
     # Each obligation carries its own proof, and none shares another's.
     assert [o["evidence"][0]["quote"] for o in card["obligations"]] == [
@@ -439,8 +440,8 @@ def test_settling_one_obligation_never_removes_the_others():
         "Confirm the Birch quote": "open",
         "Share the site photos": "open",
     }
-    # The card leads with an open one, and the settled one keeps the message that settled it.
-    assert card["title"] in {"Confirm the Birch quote", "Share the site photos"}
+    # The card names the open ones only, and the settled one keeps the message that settled it.
+    assert card["title"] == "Confirm Birch quote and share site photos"
     nda = next(o for o in card["obligations"] if o["status"] == "resolved")
     assert nda["resolution"]["quote"] == "The signed NDA is attached"
     assert nda["resolution"]["direction"] == "sent"
@@ -486,6 +487,7 @@ def test_the_nearest_due_date_comes_first_and_a_repeated_obligation_is_not_added
     later = _follow_up(
         thread=refs["g-b"][1],
         title="Get the signed document",
+        reason="Sam said he would send it by 24 Nov and nothing has arrived.",
         evidence=[{"ref": refs["g-b"][0], "quote": "I will send the signed document by 24 Nov"}],
         due={"date": "2026-11-24", "date_text": "24 Nov", "role": "promised"},
     )
@@ -523,6 +525,7 @@ def test_no_count_cuts_what_the_owner_is_told():
             "kind": "reply",
             "thread": m.thread,
             "title": f"Send report {m.message_id}",
+            "reason": "Maya asked for it and nothing has arrived.",
             "evidence": [{"ref": m.ref, "quote": m.text.rstrip(".")}],
             "due": None,
         }
@@ -657,6 +660,77 @@ def test_a_suggested_draft_cannot_introduce_a_link_or_a_new_number():
     ):
         _packet, result = _verify(_raw([_follow_up(draft=text)]), _promise_rows())
         assert (result["attention"][0]["action"]["draft"] == text) is kept
+
+
+def test_a_suggested_reply_that_only_thanks_is_not_offered_but_the_card_stays():
+    generic = "Thank you for reaching out about the brand assets."
+    _packet, generic_result = _verify(_raw([_follow_up(draft=generic)]), _promise_rows())
+    [card] = generic_result["attention"]
+    # Nothing is better than a reply that answers nothing: the owner asks One to write it from the thread.
+    assert card["action"]["draft"] is None
+    assert card["title"] == "Get the final brand assets"
+    assert generic_result["repaired"]["draft_without_next_step"] == 1
+
+    asks = "Could you send the final brand assets when you can? Thank you."
+    _packet, asked_result = _verify(_raw([_follow_up(draft=asks)]), _promise_rows())
+    assert asked_result["attention"][0]["action"]["draft"] == asks
+    assert "draft_without_next_step" not in asked_result["repaired"]
+
+
+_THREAD = "Hi, I will send the final brand assets by 21 Nov. Thanks, Maya"
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        # What the prompt asks for is kept as written.
+        (
+            "Could you send the assets when you can? Thank you.",
+            "Could you send the assets when you can? Thank you.",
+        ),
+        ("Thank you, Priya.", "Thank you, Priya."),
+        ("May I ask when it will arrive?", "May I ask when it will arrive?"),
+        ("Could you send them by 21 Nov?", "Could you send them by 21 Nov?"),
+        # A greeting line and a signature are not part of the message: they are taken off.
+        (
+            "Hi Maya,\nCould you send the assets when you can?",
+            "Could you send the assets when you can?",
+        ),
+        ("Dear Maya:\nCould you send the assets?", "Could you send the assets?"),
+        ("Could you send the assets?\nThanks,\nAlex", "Could you send the assets?"),
+        ("Could you send the assets?\nBest regards\nAlex Morgan", "Could you send the assets?"),
+        ("Hello,\nCould you send the assets?\nKind regards,", "Could you send the assets?"),
+    ],
+)
+def test_a_draft_follows_the_prompts_rules_in_code_not_by_the_models_good_behaviour(written, shown):
+    assert mail_overview_brief._safe_draft(written, _THREAD) == shown
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "One. Two. Three. Four.",  # more than three sentences
+        "Could you send them? Thanks. I will wait. Please confirm.",
+        "Could you send them by Friday?",  # a day the thread never says
+        "I will check back tomorrow.",
+        "Could you confirm by May 5?",
+        "Let us settle this in December.",
+        "Hi Maya,",  # nothing is left once the greeting is off
+        "Could you send them? https://example.com",
+        "Could you send them for 9,000?",  # an amount the thread never says
+    ],
+)
+def test_a_draft_that_breaks_a_rule_is_dropped_not_shown(written):
+    assert mail_overview_brief._safe_draft(written, _THREAD) is None
+
+
+def test_a_date_the_thread_already_says_may_be_used_in_a_draft():
+    thread = "Please reply by Friday. The offer ends in March."
+    assert (
+        mail_overview_brief._safe_draft("I will reply by Friday.", thread)
+        == "I will reply by Friday."
+    )
+    assert mail_overview_brief._safe_draft("I will reply by Monday.", thread) is None
 
 
 def test_copy_carrying_a_link_or_an_address_is_refused():
@@ -1072,6 +1146,267 @@ async def test_the_same_mail_is_not_sent_to_the_model_twice_in_a_row():
     assert len(calls) == 1
 
 
+class _MovingMailbox(FakeGmail):
+    """A mailbox that also answers Gmail's profile, whose historyId moves when the mailbox changes."""
+
+    def __init__(self, history: str | None = "1001", **kwargs):
+        super().__init__(**kwargs)
+        self.history = history
+
+    def handler(self, request):
+        if request.url.path.endswith("/profile"):
+            self.requests.append(request)
+            if self.history is None:
+                return _response({"error": {"code": 500}}, status=500)
+            return _response({"emailAddress": "owner@example.com", "historyId": self.history})
+        return super().handler(request)
+
+    @property
+    def mailbox_reads(self):
+        """Listings and message fetches: everything except the one small profile request."""
+        return [r for r in self.requests if not r.url.path.endswith("/profile")]
+
+
+def _moving(history: str | None = "1001"):
+    base = _mailbox()
+    return _MovingMailbox(
+        history=history, listing=base.listing, messages=base.messages, missing=base.missing
+    )
+
+
+async def test_an_unchanged_mailbox_is_not_read_again_and_the_model_is_not_asked_again():
+    fake = _moving()
+    calls = []
+
+    async def answer(prompt):
+        calls.append(prompt)
+        return _raw()
+
+    first, _ = await _brief(fake, answer)
+    reads_after_first = len(fake.mailbox_reads)
+    assert reads_after_first > 0 and len(calls) == 1
+
+    second, _ = await _brief(fake, answer)
+    # Same historyId, window and mailbox: only the profile was asked, nothing else was read.
+    assert len(fake.mailbox_reads) == reads_after_first
+    assert len(calls) == 1
+    assert second == first
+
+
+async def test_a_mailbox_that_changed_is_read_and_assessed_again():
+    fake = _moving("1001")
+    calls = []
+
+    async def answer(prompt):
+        calls.append(prompt)
+        return _raw()
+
+    await _brief(fake, answer)
+    reads = len(fake.mailbox_reads)
+    fake.history = "1002"  # new mail, a send, a label or a delete
+    await _brief(fake, answer)
+    assert len(fake.mailbox_reads) > reads
+    # The text is unchanged, so the digest cache still spares the model call.
+    assert len(calls) == 1
+
+
+async def test_a_different_look_back_is_not_answered_from_another_windows_brief():
+    fake = _moving()
+    windows = _Windows()
+
+    async def answer(prompt):
+        return _raw()
+
+    await _brief(fake, answer, scan_window_days=7, windows=windows)
+    reads = len(fake.mailbox_reads)
+    other = _Windows()
+    other.saved[(OWNER, ACCOUNT)] = 30
+    await _brief(fake, answer, windows=other)
+    assert len(fake.mailbox_reads) > reads
+    assert _queried_days(fake) == ["7d", "30d"]
+
+
+async def test_when_gmail_cannot_say_where_the_mailbox_stands_the_brief_is_built_the_ordinary_way():
+    fake = _moving(history=None)
+    calls = []
+
+    async def answer(prompt):
+        calls.append(prompt)
+        return _raw()
+
+    await _brief(fake, answer)
+    reads = len(fake.mailbox_reads)
+    await _brief(fake, answer)
+    assert len(fake.mailbox_reads) > reads  # never skipped on a guess
+    assert len(calls) == 1  # the digest cache still spares the model
+
+
+def _queried_days(fake):
+    """The look-back each listing asked Gmail for, as `newer_than:Nd`."""
+    return [
+        request.url.params["q"].split("newer_than:")[1].split()[0]
+        for request in fake.requests
+        if request.url.path.endswith("/messages") and "q" in request.url.params
+    ]
+
+
+class _Windows:
+    """The owner's saved look-back by account, with the rules of the real store: the first choice only."""
+
+    def __init__(self, **saved):
+        self.saved = dict(saved)
+        self.asked = []
+
+    async def load(self, user_id, account):
+        return self.saved.get((user_id, account))
+
+    async def choose(self, user_id, account, days):
+        self.asked.append((user_id, account, days))
+        return self.saved.setdefault((user_id, account), days)
+
+
+async def _answer_nothing(_prompt):
+    return _raw()
+
+
+@pytest.mark.parametrize("chosen", [1, 7, 30, 90])
+async def test_a_fresh_shared_mailbox_is_read_over_exactly_the_window_the_owner_chose(chosen):
+    fake = _mailbox()
+    windows = _Windows()
+
+    result, _ = await _brief(fake, _answer_nothing, scan_window_days=chosen, windows=windows)
+
+    assert _queried_days(fake) == [f"{chosen}d"]
+    assert result["coverage"]["window_days"] == chosen
+    assert result["window"] == {"days": chosen, "needed": False, "choices": [1, 7, 30, 90]}
+    assert windows.saved == {(OWNER, result["account"]): chosen}
+
+
+@pytest.mark.parametrize("answer", [None, 0, 2, 21, 91, True, "7"])
+async def test_a_fresh_shared_mailbox_reads_nothing_until_the_owner_chooses_an_offered_window(
+    answer,
+):
+    fake = _mailbox()
+    windows = _Windows()
+    runs = []
+
+    async def run(prompt):
+        runs.append(prompt)
+        return _raw()
+
+    result, _ = await _brief(fake, run, scan_window_days=answer, windows=windows)
+
+    assert result["window"] == {"days": None, "needed": True, "choices": [1, 7, 30, 90]}
+    assert result["attention"] == [] and result["updates"] == []
+    assert fake.requests == [] and runs == [] and windows.asked == []
+
+
+async def test_only_the_first_choice_counts_and_the_saved_window_is_read_whatever_is_asked_later():
+    fake = _mailbox()
+    windows = _Windows()
+    first, _ = await _brief(fake, _answer_nothing, scan_window_days=7, windows=windows)
+    windows.saved[(OWNER, first["account"])] = 7
+
+    second, _ = await _brief(fake, _answer_nothing, scan_window_days=90, windows=windows)
+
+    assert _queried_days(fake) == ["7d", "7d"]
+    assert second["coverage"]["window_days"] == 7
+    assert windows.asked == [(OWNER, first["account"], 7)]
+
+
+async def test_a_mailbox_read_before_the_choice_existed_keeps_21_days_and_is_never_asked():
+    legacy = mail_overview.BRIEF_WINDOW_DAYS
+    fake = _mailbox()
+    windows = _Windows()
+    probe, _ = await _brief(fake, _answer_nothing, scan_window_days=1, windows=_Windows())
+    windows.saved[(OWNER, probe["account"])] = legacy
+    fake.requests.clear()
+
+    result, _ = await _brief(fake, _answer_nothing, windows=windows)
+
+    assert _queried_days(fake) == [f"{legacy}d"]
+    assert result["window"]["needed"] is False and result["window"]["days"] == legacy
+    assert windows.asked == []
+
+
+class _ConnectionRows:
+    """A Gmail service with one connection row, as the real store reads and writes it."""
+
+    def __init__(self, row):
+        self.row = row
+        self.writes = []
+        self.db = self
+
+    def _fetch_connection_row(self, *, user_id):
+        return dict(self.row) if self.row and self.row["user_id"] == user_id else None
+
+    def execute_raw(self, sql, params):
+        self.writes.append((" ".join(sql.split()), params))
+        if self.row.get("overview_scan_window_days") is None or (
+            self.row.get("overview_scan_window_account") != params["account"]
+        ):
+            self.row.update(
+                overview_scan_window_days=params["days"],
+                overview_scan_window_account=params["account"],
+            )
+
+
+def _connection(**over):
+    return {"user_id": OWNER, "google_sub": "acct-1", **over}
+
+
+async def test_the_connection_row_store_asks_for_a_mailbox_with_no_saved_window():
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    store = ConnectionRowStore(_ConnectionRows(_connection(overview_scan_window_days=None)))
+    assert await store.load(OWNER, "acct-1") is None
+
+
+async def test_the_connection_row_store_keeps_a_window_per_account():
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    row = _connection(overview_scan_window_days=30, overview_scan_window_account="acct-1")
+    store = ConnectionRowStore(_ConnectionRows(row))
+    assert await store.load(OWNER, "acct-1") == 30
+    # Connecting another Google account is another mailbox: asked again.
+    assert await store.load(OWNER, "acct-2") is None
+
+
+async def test_the_connection_row_store_reads_the_default_where_the_database_has_no_columns_yet():
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    store = ConnectionRowStore(_ConnectionRows(_connection()))
+    assert await store.load(OWNER, "acct-1") == mail_overview.BRIEF_WINDOW_DAYS
+    assert await ConnectionRowStore(_ConnectionRows(_connection())).load("someone-else", "a") == (
+        mail_overview.BRIEF_WINDOW_DAYS
+    )
+
+
+async def test_the_connection_row_store_writes_only_an_offered_window_to_the_owners_own_row():
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    rows = _ConnectionRows(_connection(overview_scan_window_days=None))
+    store = ConnectionRowStore(rows)
+
+    assert await store.choose(OWNER, "acct-1", 7) == 7
+    # A later answer, from another tab or device, never replaces the first.
+    assert await store.choose(OWNER, "acct-1", 90) == 7
+    for bad in (0, 21, 91, True, "7"):
+        with pytest.raises(ValueError):
+            await store.choose(OWNER, "acct-1", bad)
+    sql, params = rows.writes[0]
+    assert "WHERE user_id = :user_id AND google_sub = :account" in sql
+    assert "overview_scan_window_days IS NULL" in sql
+    assert params == {"user_id": OWNER, "account": "acct-1", "days": 7}
+
+
+def test_the_shared_and_private_scans_offer_the_same_windows():
+    from hushh_mcp.services.pod_mail_sync_state import WINDOW_CHOICES
+
+    assert tuple(mail_overview.BRIEF_WINDOW_CHOICES) == tuple(WINDOW_CHOICES)
+    assert mail_overview.BRIEF_WINDOW_MAX_DAYS == max(WINDOW_CHOICES)
+
+
 async def test_an_empty_window_asks_the_model_nothing():
     fake = FakeGmail(listing={"messages": []})
     calls = []
@@ -1383,3 +1718,41 @@ def test_the_repeat_prompt_says_what_code_rejected_and_the_first_prompt_says_not
     assert "corrections" not in json.loads(
         model_prompt(packet, None, {alias: ["not_a_known_code"]})
     )
+
+
+async def test_the_brief_reports_which_step_it_is_on_and_never_any_mail_content():
+    fake = _mailbox()
+    seen: list[tuple[str, dict]] = []
+
+    async def stage(name, detail):
+        seen.append((name, detail))
+
+    async def answer(prompt):
+        return _raw()
+
+    await _brief(fake, answer, on_stage=stage)
+
+    assert [name for name, _ in seen] == ["reading", "assessing"]
+    # A step and at most a count: no subject, sender, quote or address can be in a stage.
+    assert seen[0][1] == {}
+    assert set(seen[1][1]) == {"messages"} and seen[1][1]["messages"] > 0
+
+
+async def test_a_progress_report_that_fails_never_fails_the_brief():
+    fake = _mailbox()
+
+    async def stage(name, detail):
+        raise RuntimeError("the socket closed")
+
+    async def answer(prompt):
+        return _raw()
+
+    result, _ = await _brief(fake, answer, on_stage=stage)
+
+    assert result["attention"] == [] and "coverage" in result
+
+
+def test_brief_gives_the_writer_a_clock_for_events_earlier_the_same_day():
+    instant = datetime.fromisoformat("2026-12-15T18:45:00+05:30")
+    packet = build_packet([], now=instant)
+    assert json.loads(model_prompt(packet))["as_of"] == "2026-12-15T13:15+00:00"

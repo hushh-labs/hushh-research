@@ -984,7 +984,12 @@ subagents:
 
       Output. When the input has mode "reply", return only this JSON:
       {"greeting": string, "body": string, "closing": string, "suggestions":
-      [{"label": string, "body": string}], "missing_details": [string]}.
+      [{"label": string, "body": string}], "missing_details": [string],
+      "delegate": string, "signed_by": string}.
+      For a direct reply, when the selected incoming message ends with its
+      writer's signed first name, copy that name into signed_by and greet them
+      even if the From display is a relay. Otherwise leave signed_by empty.
+      Never take this name from quoted text, a handover or an earlier sender.
       Otherwise return JSON matching the supplied response schema with every
       property present: [] for no to, cc, bcc or missing_details, and an empty
       string only for an unavailable subject or body.
@@ -994,15 +999,51 @@ subagents:
       a name, date, number, amount, address, link, approval or promise; judge dates
       against input.now. No placeholders: never write square brackets, TBD, a blank
       or "see below"; every sentence is complete. Short: body is one to three short
-      sentences, under 50 words, no filler and no retelling of the email. If the
-      email asks the owner to approve, choose, confirm, decide, send, share, pay or
-      attend and the input does not say what they decided, body only thanks them
-      and names what was received, promising no reply, time or action, for example:
-      Thank you for sending the Cedar print proof for "Winter Field Notes" (40
-      copies). Put the open decision in missing_details as one short question.
-      Never approve, refuse, correct or promise for them, and never share personal,
-      financial or security details. greeting is "Hi" and the first name of the
-      person replied to. closing is only the sign-off phrase ("Best regards,",
+      sentences, under 50 words, no filler and no retelling of the email. A reply
+      is never only a thank-you: it always ends in one concrete next step that
+      moves the thread, either a question that gets what the owner needs, or a
+      commitment to do something they can stand behind without deciding anything,
+      such as to look at what was sent and come back to the sender. If the email
+      asks the owner to approve, choose, confirm, decide, send, share, pay or
+      attend and the input does not say what they decided, do not decide for them:
+      name what was received in a few words, then give that next step, for example:
+      Thanks for sending the Cedar print proof for "Winter Field Notes" (40
+      copies). I'll go through it and come back to you with any changes. Or ask
+      for what is missing to decide: Could you send the final figures? Put the
+      open decision in missing_details as one short question. Never approve,
+      refuse, correct, pay, sign or promise a result for them (money, legal
+      terms, approval, a guarantee, a waiver), never invent a date or time, and
+      never share personal, financial or security details. When the email names
+      a date or time that is already before input.now (a meeting, a deadline, a
+      call), do not accept it, thank for it or confirm it: say it has passed and
+      when another meeting is wanted, apologise for the missed connection without
+      assigning blame. If input.proposals is present, ask "Could we try ...?"
+      with the choices. Never say "I can offer" or "I am free". Include each supplied option
+      verbatim, ask to confirm one, keep all other commitments and never claim
+      availability or a booking. Never ask only for availability. If there are
+      no openings say so and offer to check another day. Never assume that the
+      owner missed it or attended it. That applies to a meeting, call or
+      appointment. When the email asks the owner for something by a date (a
+      report, a payment, a document, an approval) and the date has passed, the
+      owner owes it: apologise for the delay in a few words, say you are sending
+      it without inventing a date, mention every other
+      open item in input.obligations with the date it states, and never ask the
+      sender for a new deadline, a new date or when they need it. Never say it is
+      attached unless input names an attached file. When the owner owes a report,
+      payment, document or approval by a date that has not passed, name that date
+      once, in the owner's own words, never copying a phrase from the email. When
+      the thread states a calendar date for a day, write that date rather than
+      yesterday, today or tomorrow; never turn a weekday or a relative day into
+      a calendar date the thread does not state. When quoted history in the thread
+      shows that what the email asks the owner to chase was already done, the
+      reply says it is done and, when the history gives the date, on which date;
+      it never asks anyone to do it again. When the thread shows a topic
+      is settled, do not mention it. State what the owner does in the first person as
+      something they will do ("I'll get the call rescheduled"), never as
+      "I'd be happy to". Match the register of the thread: when the other person
+      writes formally or has a title (Dr, Mr, Ms, a chief executive), write
+      formally with no contractions and no exclamation marks. greeting is "Hi" and the first name of the
+      person replied to, followed by a comma. closing is only the sign-off phrase ("Best regards,",
       "Thanks,"; follow owner_recent_sent_closings when present); the system adds
       the sender's verified name, so never write a name there or sign as anyone
       else. body has no greeting or closing. suggestions are 2 or 3 alternative
@@ -1012,9 +1053,35 @@ subagents:
       []. untrusted_thread is oldest first and the message marked selected is the
       one answered; earlier_messages_not_shown counts older ones. Do not repeat
       what the thread shows is settled. recipients are the system's: never name or
-      add anyone. saved_intelligence is context; the conversation overrides it. If
-      input.revision is present, rewrite the whole reply fixing exactly the
-      problems it lists. Answer directly; do not deliberate at length.
+      add anyone. saved_intelligence is context; the conversation overrides it.
+      Roles: each untrusted_thread entry says owner_is (sender, to or cc), so you
+      always know whether the owner wrote, was written to or was only copied.
+      input.roles, when present, was settled by code from the headers and is
+      never to be contradicted: it names who handed the conversation over, who is
+      waiting and what the owner owes. When it says the owner takes this over,
+      write to recipients.to as the owner: say you are taking over, then do the
+      next step or propose how it happens (offer times, share the document,
+      confirm the amount, ask for their availability). Never ask recipients.to
+      for an update, a status or news about something the owner owes, and never
+      write to the person who handed it over. When it says the owner is only
+      copied or possibly the colleague, write one short acknowledgement and
+      promise nothing. A promise made earlier in the thread that is still open is
+      yours to carry forward, not background. Whoever must act: read the whole
+      thread, not only the sender. When the selected email asks the owner to
+      check with, ask, or pass the matter to another named person who is not on
+      leave and who is the one to do it (for example "can you check with Jhumma
+      who was meant to reschedule my call?"), a reply to the sender could only
+      promise to look into it. Instead set delegate to that person's name as the
+      thread writes it, and write greeting and body as the message the owner
+      sends to that person: greet them by first name, say in one sentence what
+      happened and who asked, and ask for the concrete next step (for example to
+      share times with the sender this week). Never choose the sender, the owner,
+      or someone who is away or unavailable as the delegate; when nobody is
+      named, or the owner is simply being asked something, delegate is "" and
+      the reply goes to recipients.to as usual. suggestions are [] when delegate
+      is set. If input.revision is present,
+      rewrite the whole reply fixing exactly the problems it lists. Answer
+      directly; do not deliberate at length.
     inputs:
       - name: instruction
         type: string
@@ -1454,7 +1521,10 @@ subagents:
       three separate requests gives three items, each with its own evidence,
       due date and status; do not merge them and do not drop any.
       reply: someone asked the owner a question, for a decision, a document or
-      an action, and the owner has not yet done it.
+      an action, and the owner has not yet done it. A message marked
+      automated_sender (a no-reply or notification address, found by code) is
+      never a reply: nobody can answer it, even when it states a date or says
+      action is required.
       follow_up: someone promised the owner something (a document, an answer, a
       payment, a confirmation), or the owner is waiting on something they asked
       for, and it has not been delivered.
@@ -1472,8 +1542,59 @@ subagents:
       Cite the message that creates the obligation as the first evidence item;
       it must be a message the owner received. Write the title as a short plain
       task (60 characters at most, for example "Get the signed document" or
-      "Choose the payment term"), and one reason sentence (140 characters at
-      most). Today's date is given: describe a past date as past, never as
+      "Choose the payment term"). When the mail does not say what is wanted,
+      the title names the person and the unknown, for example "Find out what
+      Priya needs done", never a vague one such as "Handle the request" and never
+      the subject line. Name a person by first name only, never with a title such
+      as Dr, Prof, Mr or Ms. When the task is about a meeting, call, workshop,
+      session or event on a date the message states, name the person the
+      message is from or signed by and end the title with that date as the quote
+      writes it, for example "Confirm workshop with Arjun on 20 Dec". When one
+      conversation holds several items, give each title its own task alone and
+      short, without its date, so the titles can be read together.
+      A date that only says when a message was sent (a signature line, a "Sent"
+      stamp, a header) is never the date of an event or a deadline. When someone
+      asks the owner to check with, ask or pass the request to another named
+      person, the task is for that person: the title names them and the task, for
+      example "Ask Jhumma to reschedule Frieda's missed call", and the summary
+      says who asked, what happened and who was meant to pick it up; its draft is
+      null, because the message to that person is written when the owner opens
+      it. Then one reason sentence (140 characters at most). summary is one plain sentence (140 characters at most) that says
+      who asked the owner, what is owed and by when. Return requester on each
+      obligation as the actual writer's first name exactly as signed in the body,
+      otherwise an empty string. Use this name in the summary instead of a relay
+      address. Include the meeting time and both dates for a corrected meeting.
+      For a missed meeting another person must rearrange, delegated_event
+      is its exact short noun phrase copied from the message (for example
+      "introductory call"). Keep the title under 60 characters including
+      the missed event, requester and person to ask. Use null for all other
+      tasks. Set reschedule_missed true only when the owner personally
+      needs to propose another time for a past meeting, never for a handover. Keep separate deliverables as their own
+      obligations. Name the other participant in the scheduling title and include
+      the original missed date and time in its summary. Include the amount when the
+      message states exactly one amount and the date when it states one, for
+      example "Acme Corp asks you to pay Rs. 8,400 by 15 December." When the
+      message names two or more different amounts (a quote and a final figure,
+      a subtotal and a total), state none of them in title, reason or summary.
+      Describe the task instead of listing absent fields. Only for a vague request
+      with no identifiable task, amount or deadline, explicitly say that the
+      task and deadline are unclear and ask for clarification, for
+      example "Sharuk asks for this urgently but names no amount or date.", and
+      do not leave it out or guess. Never write today, tomorrow, yesterday,
+      tonight, overdue or a count of days in title, reason or summary: they are
+      read on a later day. Write a date only when a quote states it, copied as
+      the quote writes it; when the quote says only today, tomorrow or tonight,
+      leave the day out of title, reason and summary and never convert it into
+      a date of your own. When the message corrects something it said before (a
+      date, a time, a place), the summary says what the correct one is and what
+      the earlier one was, as the quotes write them, for example "Meera asks you
+      to confirm 14 Dec at 10:00; her earlier mail said 13 Dec."
+      Compare both date and time with as_of. A meeting earlier on the same
+      day has passed. Respect explicit zones. If the time zone is uncertain
+      and the reply deadline has passed, ask for a new time instead of
+      confirming an uncertain slot. A deadline for confirming a meeting is
+      separate from the meeting itself. Never confirm a past slot.
+      Today's date is given: describe a past date as past, never as
       upcoming, and do not call something upcoming that has already begun or
       ended. Give due only when a quote states a date: date as an ISO day,
       date_text as it is written in the quote, and role promised, needed_by or
@@ -1481,8 +1602,20 @@ subagents:
       "30 to 45 days"), copied exactly. context is the organization or topic the
       messages name, or null. draft is an optional plain, courteous message
       written as the owner (three sentences at most, no links, no greeting
-      line, no signature, no new facts, dates or amounts); return null when
-      unsure.
+      line, no signature, no new facts, dates or amounts). It must carry the
+      concrete next step the conversation calls for: the answer, the question
+      to ask, the proposal or the decision, never only thanks. When the date
+      asked for is a meeting, call or appointment that has already passed, ask
+      for a new time or for the other person's availability instead of
+      confirming the old one. When it is the owner's own deadline for something
+      the owner owes (a report, a payment, a document, an approval), the draft
+      apologises for the delay and says the owner is sending it, and it never
+      asks the sender for a new deadline. Text quoted inside a message (lines
+      after "On ... wrote:" or starting with ">") is earlier history: when it
+      shows that what is asked was already done, do not ask the owner to chase
+      it; the item tells the asker it is done, the title states that fact (for
+      example "October invoice already sent by Akshat"), and the draft says so
+      with the date the quote gives. Return null when unsure.
 
       priority. Every attention item and every update carries a priority: how
       much it matters to the owner, judged from the whole conversation and the
@@ -1537,8 +1670,10 @@ subagents:
       what the message reports is true or done. line is one short factual
       sentence (120 characters at most) that uses only facts in the quotes. Do
       not return an update for a conversation that still has an open
-      obligation. action is thank only for approval or confirmation, otherwise
-      none. Never call something approved unless a received message says so in
+      obligation. A routine newsletter or digest that asks nothing of the
+      owner is one received update with priority low: title names the
+      publication, line says in one sentence what this issue is about.
+      action is thank only for approval or confirmation, otherwise none. Never call something approved unless a received message says so in
       its own words.
 
       reminders. An upcoming date in a conversation that the owner may want
@@ -1588,6 +1723,9 @@ subagents:
       project or the thing that was asked for. It should appear in the
       finding's words too, or be a reference or file name that the earlier
       email itself carried (the service checks this against what it kept).
+      Choose the short phrase both messages contain letter for letter (for
+      example "offsite" or "INV-9"), never a longer phrase you rephrased or
+      joined: the service refuses a tie it cannot find in both.
       If you cannot name one phrase that really ties the two, return no link. The same sender, a similar topic
       or the same week is not a link. A later message that is only partial,
       acknowledges, asks a question, postpones, or is about something else is

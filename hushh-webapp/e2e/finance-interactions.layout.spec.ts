@@ -57,7 +57,7 @@ test.beforeAll(async () => {
         ...["@/lib/finance-sharing/use-finance-share-context", "@/lib/finance-sharing/saved-source", "@/lib/services/finance-sharing-service", "@/lib/finance-sharing/portfolio-review-cache", "@/lib/finance-sharing/portfolio-review-authorization"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-sharing-boundaries.ts") })),
         { find: /^@\/lib\/kai\/ticker-universe-cache$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
         { find: /^@\/lib\/kai\/kai-market-home-resource$/, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") },
-        ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") })),
+        ...["@/hooks/use-auth", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/lib/services/api-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/finance-market-boundaries.ts") })),
         { find: /^next\/navigation$/, replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts") },
         { find: "@", replacement: root },
       ],
@@ -219,9 +219,40 @@ for (const width of [320, 360, 375, 393, 430, 768, 1024, 1440]) {
       const moverRows = movers.locator("button[data-market-mover-rank]");
       await expect(moverRows).toHaveCount(6);
       const expandMovers = movers.getByRole("button", { name: "Show more movers" });
+      await expect(expandMovers).toHaveAttribute("aria-expanded", "false");
       await expandMovers.click();
-      await expect(moverRows).not.toHaveCount(6);
-      await movers.getByRole("button", { name: "Show top 3" }).click();
+      const collapseMovers = movers.getByRole("button", { name: "Show top 3" });
+      await expect(collapseMovers).toHaveAttribute("aria-expanded", "true");
+      const collapseTop = (await collapseMovers.boundingBox())!.y;
+      const expandedGroups = await movers.locator("[data-market-mover-group]").evaluateAll(groups =>
+        groups.map(group => Array.from(group.children, child => {
+          const { top, bottom } = child.getBoundingClientRect();
+          return { top, bottom };
+        })),
+      );
+      expect(expandedGroups).toHaveLength(2);
+      for (const tracks of expandedGroups) {
+        expect(tracks.length).toBeGreaterThan(4); // Heading and more than three ranks.
+        let lastBottom = -Infinity;
+        for (const track of tracks) {
+          expect(track.top).toBeGreaterThanOrEqual(lastBottom - 1);
+          expect(track.bottom).toBeGreaterThan(track.top);
+          lastBottom = track.bottom;
+        }
+        expect(lastBottom).toBeLessThanOrEqual(collapseTop + 1);
+      }
+      const expandedGainers = expandedGroups[0]!;
+      const expandedLosers = expandedGroups[1]!;
+      if (width < 640) {
+        expect(expandedLosers[0]!.top).toBeGreaterThanOrEqual(expandedGainers.at(-1)!.bottom);
+      } else {
+        expect(expandedGainers).toHaveLength(expandedLosers.length);
+        expandedGainers.forEach((track, rank) => {
+          expect(Math.abs(track.top - expandedLosers[rank]!.top)).toBeLessThanOrEqual(1);
+          expect(Math.abs(track.bottom - expandedLosers[rank]!.bottom)).toBeLessThanOrEqual(1);
+        });
+      }
+      await collapseMovers.click();
       await expect(moverRows).toHaveCount(6);
       await expect(movers.locator("[data-market-mover-empty]")).toHaveCount(0);
       if (width >= 1024) {
@@ -334,7 +365,7 @@ async function mount(page: Page, width = 393, onboarding = false, advisorOnly = 
   if (onboarding) await page.evaluate(() => { document.body.dataset.financeOnboarding = "true"; });
   if (advisorOnly) await page.evaluate(() => { document.body.dataset.advisorOnly = "true"; });
   await page.addScriptTag({ content: script });
-  await page.waitForFunction(() => Boolean(document.querySelector("#root > main")), undefined, { timeout: 5000 }).catch(error => {
+  await page.locator("#root > main").waitFor({ state: "visible", timeout: 15000 }).catch(error => {
     throw new Error(runtimeErrors.join("\n") || String(error));
   });
   expect(runtimeErrors).toEqual([]);

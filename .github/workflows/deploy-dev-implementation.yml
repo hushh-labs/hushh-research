@@ -1002,6 +1002,7 @@ jobs:
         shell: bash
         env:
           HUSSH_EXPECTED_POD_TAG: dev-${{ steps.resolve-sha.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED: ${{ vars.HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED || 'false' }}
         run: |
           set -euo pipefail
           bash scripts/deploy/reconcile-sandbox-cluster.sh
@@ -1937,6 +1938,24 @@ jobs:
             --cloudsql-instance "${{ env.DEV_CLOUDSQL_INSTANCE }}" --db-name "${DEV_DB_NAME}" \
             --fence-required true --evidence-prefix /tmp/dev-account-deletion
           echo "activated=true" >> "$GITHUB_OUTPUT"
+
+      - name: Reconcile account deletion fence after non-activated v201 settlement
+        id: reconcile-account-deletion-fence
+        if: always() && env.DEV_TARGET == 'shared-dev' && steps.scope.outputs.deploy_backend == 'true' && steps.activate-account-deletion.outcome != 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 deploy/account-deletion/activate_release.py \
+            --reconcile-stranded-fence \
+            --project "${{ env.GCP_PROJECT_ID }}" --region "${{ env.GCP_REGION }}" \
+            --backend-service "${{ env.BACKEND_SERVICE }}" \
+            --backend-url https://consent-protocol-621416509462.us-central1.run.app \
+            --oidc-audience https://consent-protocol-621416509462.us-central1.run.app \
+            --scheduler-job account-deletion-cleanup-dev --scheduler-service-account account-deletion-cleanup \
+            --expected-sha "${{ steps.resolve-sha.outputs.sha }}" --expected-run-id "${{ github.run_id }}" \
+            --cloudsql-instance "${{ env.DEV_CLOUDSQL_INSTANCE }}" --db-name "${DEV_DB_NAME}" \
+            --fence-required true --evidence-prefix /tmp/dev-account-deletion-reconcile
 
       - name: Write dev release status artifact
         if: always()

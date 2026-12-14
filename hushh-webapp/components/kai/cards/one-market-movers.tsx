@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { type CSSProperties, useId, useState } from "react";
 import { Activity, ChevronDown, ChevronUp, TrendingDown, TrendingUp } from "@/components/icons";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
@@ -8,6 +8,8 @@ import financeStyles from "@/components/kai/shared/finance-workspace.module.css"
 import marketBriefingStyles from "@/components/kai/shared/market-briefing.module.css";
 import type { OneMarketDisplayRow, OneMarketMoverTab } from "@/lib/kai/market-mover-rows";
 import { formatMarketQuoteTime, formatOverviewAsOf } from "@/lib/kai/market-quote-time";
+import { historyRowIntent, useVisibleHistoryPreview, type StockHistoryLoader } from "@/lib/kai/stock-history-resource";
+import type { TickFlashDirection } from "@/lib/kai/use-live-market-quotes";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { buildKaiMarketRoute } from "@/lib/navigation/routes";
 import { openExternalUrl, requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
@@ -23,8 +25,10 @@ export function openOneMarketHref(href: string) {
 
 function formatOneMarketPercent(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "N/A";
-  const sign = value >= 0 ? "+" : "";
-  return `${sign}${value.toFixed(2)}%`;
+  const normalized = Math.abs(value) < 0.005 ? 0 : value;
+  if (normalized === 0) return "0.00%";
+  const sign = normalized > 0 ? "+" : "";
+  return `${sign}${normalized.toFixed(2)}%`;
 }
 
 function formatMoverPrice(value: number | null | undefined, linkable: boolean): string | null {
@@ -102,7 +106,11 @@ export function OneMarketMovers({
   direction,
   showControls = false,
   controls,
+  historyLoader,
+  flashBySymbol,
 }: {
+  historyLoader?: StockHistoryLoader;
+  flashBySymbol?: Record<string, TickFlashDirection>;
   groups: Record<OneMarketMoverTab, OneMarketDisplayRow[]>;
   /** False for markets whose stocks have no analysis screen (India). */
   linkable?: boolean;
@@ -117,6 +125,7 @@ export function OneMarketMovers({
   controls?: { mode: MoverViewMode; expanded: boolean; setMode: (mode: MoverViewMode) => void; toggleExpanded: () => void };
 }) {
   const id = useId();
+  const visibleHistory = useVisibleHistoryPreview(historyLoader);
   const [localMode, setLocalMode] = useState<MoverViewMode>("directional");
   const [localExpanded, setLocalExpanded] = useState(false);
   const viewMode = controls?.mode ?? localMode;
@@ -216,11 +225,8 @@ export function OneMarketMovers({
       ) : null}
 
       {showEmpty ? emptyMessage : <div
-        className={
-          singleDirection || effectiveMode === "active"
-            ? undefined
-            : marketBriefingStyles.moverGroups
-        }
+        className={columns.length === 2 ? marketBriefingStyles.moverGroups : undefined}
+        style={columns.length === 2 ? { "--market-mover-tracks": slots + 1 } as CSSProperties : undefined}
       >
         {columns.map(({ key, title, rows }) => {
           const Direction =
@@ -268,12 +274,21 @@ export function OneMarketMovers({
                   );
 
                 const priceLabel = formatMoverPrice(row.price, linkable);
+                const flash =
+                  flashBySymbol?.[row.symbol] ||
+                  flashBySymbol?.[`${row.symbol}.NS`];
                 const volumeLabel = formatMoverVolume(row.volume);
-                const isPositive = typeof row.changePct === "number" ? row.changePct >= 0 : key === "gain";
+                const normalizedChangePct =
+                  typeof row.changePct === "number" && Number.isFinite(row.changePct)
+                    ? Math.abs(row.changePct) < 0.005
+                      ? 0
+                      : row.changePct
+                    : null;
+                const isPositive = normalizedChangePct !== null ? normalizedChangePct >= 0 : key === "gain";
                 const changeBadgeTone =
-                  typeof row.changePct !== "number"
+                  normalizedChangePct === null || normalizedChangePct === 0
                     ? "text-muted-foreground"
-                    : row.changePct >= 0
+                    : normalizedChangePct > 0
                       ? "text-[color:var(--one-up)]"
                       : "text-[color:var(--one-down)]";
 
@@ -287,7 +302,13 @@ export function OneMarketMovers({
                         <MiniMoverSparkline series={row.sparkline} positive={isPositive} />
                         <span className="flex flex-col items-end leading-tight">
                           {priceLabel ? (
-                            <span className="text-xs font-medium tabular-nums text-foreground">
+                            <span
+                              className={cn(
+                                "rounded px-1 -mx-1 text-xs font-medium tabular-nums text-foreground transition-colors duration-500",
+                                flash === "up" && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                                flash === "down" && "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                              )}
+                            >
                               {priceLabel}
                             </span>
                           ) : null}
@@ -341,7 +362,10 @@ export function OneMarketMovers({
                 );
                 return linkable || onSelect ? (
                   <button
-                    key={rank}
+                    key={row.symbol}
+                    ref={rank === 0 ? visibleHistory : undefined}
+                    data-history-symbol={row.symbol}
+                    {...historyRowIntent(historyLoader, row.symbol)}
                     type="button"
                     data-market-mover-rank={rank}
                     aria-describedby={id + "-" + key}
@@ -353,7 +377,7 @@ export function OneMarketMovers({
                     }
                     className={cn(
                       financeStyles.interactiveRow,
-                      "relative isolate flex min-h-12 min-w-0 w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
+                      "relative isolate flex min-h-[3.75rem] min-w-0 w-full flex-col items-stretch gap-1 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary",
                     )}
                   >
                     {body}
@@ -364,7 +388,7 @@ export function OneMarketMovers({
                     key={rank}
                     data-market-mover-rank={rank}
                     aria-describedby={id + "-" + key}
-                    className="relative isolate flex min-h-12 min-w-0 w-full flex-col items-stretch gap-0.5 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2 text-left"
+                    className="relative isolate flex min-h-[3.75rem] min-w-0 w-full flex-col items-stretch gap-1 overflow-hidden rounded-lg border-t border-border/50 px-2 py-2.5 text-left"
                   >
                     {body}
                   </div>
@@ -380,6 +404,7 @@ export function OneMarketMovers({
           <button
             type="button"
             onClick={toggleExpanded}
+            aria-expanded={expanded}
             className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
           >
             {expanded ? (

@@ -48,4 +48,49 @@ describe("owner net worth score projection", () => {
     expect(withCd?.netWorth).toBe(100_110);
     expect(withCd?.coverageReasons).not.toContain("cash_only_coverage");
   });
+
+  it("preserves verbatim nws_report and stale-date flags inside buildInPodPortfolioMirrorSummary without token leakage", async () => {
+    const { buildInPodPortfolioMirrorSummary } = await import("@/lib/kai/portfolio-chat-context");
+    const { financial } = linkedFirstPlatypus();
+    const report = readFinancialNws(financial);
+    expect(report).not.toBeNull();
+
+    const mirror = buildInPodPortfolioMirrorSummary(
+      {
+        userId: "owner-1",
+        activeSource: "statement",
+        activeStatementSnapshotId: "snap-2021",
+        statementSnapshots: [
+          {
+            id: "snap-2021",
+            fileName: "schwab-2021.pdf",
+            label: "Schwab 2021",
+            statementPeriodEnd: "2021-10-31",
+          },
+        ],
+        activePortfolio: {
+          account_info: { currency: "USD", statement_period_end: "2021-10-31" },
+          account_summary: { ending_value: 410018.75, cash_balance: 18450 },
+          holdings: [
+            {
+              symbol: "NVDA",
+              name: "NVIDIA Corp",
+              quantity: 250,
+              price: 139.0,
+              market_value: 34750.0,
+              identifier_type: "ticker",
+              currency: "USD",
+            },
+          ],
+        },
+      } as never,
+      report as unknown as Record<string, unknown>,
+    );
+
+    expect(mirror.observation_date).toBe("2021-10-31");
+    expect(mirror.is_stale_gt_30d).toBe(true);
+    expect(mirror.currency).toBe("USD");
+    expect(mirror.nws_report).toEqual(report);
+    expect(JSON.stringify(mirror)).not.toContain("access-sandbox");
+  });
 });

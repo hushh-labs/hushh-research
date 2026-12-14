@@ -21,9 +21,9 @@ import {
   agentToolEventToVisibleStreamEvent,
 } from "@/components/agent/agent-turn-stream-panel";
 import {
-  GOOGLE_APPS_CLEARANCE_NOTE,
   isProductionProfileLegalSubsurface,
   isProductionVoiceBarSuppressedRoute,
+  resolveProductionTurnGoogleNote,
   turnInvolvesGoogleApps,
 } from "@/lib/agent/production-visitor-posture";
 import type { AgentChatToolEvent } from "@/lib/services/agent-chat-client";
@@ -44,9 +44,17 @@ function makeMailStep() {
 }
 
 describe("production visitor posture", () => {
-  it("shows the concise Google Apps clearance note only on finished Production Google turns", () => {
+  it("never spams the Google Apps clearance footer under chat replies in Production or UAT", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     const mailStep = makeMailStep();
+
+    expect(
+      resolveProductionTurnGoogleNote({
+        isStreaming: false,
+        streamEvents: [mailStep],
+        responseText: "Connect Gmail to continue.",
+      }),
+    ).toBeUndefined();
 
     const view = render(
       <AgentTurnStreamPanel
@@ -64,25 +72,12 @@ describe("production visitor posture", () => {
         isStreaming={false}
       />,
     );
-    expect(screen.getByTestId("agui-google-clearance-note")).toHaveTextContent(
-      GOOGLE_APPS_CLEARANCE_NOTE,
-    );
+    expect(screen.queryByTestId("agui-google-clearance-note")).not.toBeInTheDocument();
 
     view.rerender(
       <AgentTurnStreamPanel
         sources={[{ agentId: "agent_email", label: "Mail", reason: "Read inbox" }]}
         responseText="Here are your latest threads."
-        isStreaming={false}
-      />,
-    );
-    expect(screen.getByTestId("agui-google-clearance-note")).toHaveTextContent(
-      GOOGLE_APPS_CLEARANCE_NOTE,
-    );
-
-    view.rerender(
-      <AgentTurnStreamPanel
-        streamEvents={[]}
-        responseText="It is 52 °F and partly sunny in Kirkland."
         isStreaming={false}
       />,
     );

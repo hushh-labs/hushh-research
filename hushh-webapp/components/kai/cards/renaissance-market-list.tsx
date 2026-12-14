@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { NativeFinanceLayer, useNativeFinancePaneActive } from "@/components/kai/native-finance-workspace";
 import type { NativeWorkspaceSurfaceSection, NativeWorkspaceSurfaceRow } from "@/lib/capacitor/native-workspace-surface";
 import { KaiControlSurface } from "@/components/app-ui/kai-control-surface";
+import { historyRowIntent, useVisibleHistoryPreview } from "@/lib/kai/stock-history-resource";
 import { StockDetailContent, type StockHistoryLoader } from "@/components/kai/cards/stock-detail-content";
 import styles from "@/components/kai/shared/finance-workspace.module.css";
 import { StockListToolbar } from "@/components/kai/cards/stock-list-toolbar";
@@ -21,15 +22,51 @@ import type {
   KaiMarketCompanyFacts,
 } from "@/lib/services/api-service";
 import { cn } from "@/lib/utils";
-import { formatCurrency, formatCompactNumber } from "@/lib/kai/market-value-format";
+import {
+  formatNativeCompactNumber,
+  formatNativeCurrency,
+  inferListingCurrency,
+} from "@/lib/kai/market-value-format";
+import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
+import { isMarketSessionOpen, useLiveMarketQuotes } from "@/lib/kai/use-live-market-quotes";
 import type { StockQuoteLoader } from "@/lib/services/public-stock-quote";
+import { getTickerUniverseSnapshot, preloadTickerUniverse } from "@/lib/kai/ticker-universe-cache";
+import { resolveEquitySector } from "@/lib/kai/sector-classification";
 
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 const ALL_FILTER = "all";
-// One continuous list: this many companies show first, and the next batch is
-// added as the end of the list nears the screen. Company facts load for the
-// rows shown, so a long list never asks the data provider for everything at once.
 const PICKS_BATCH_SIZE = 24;
+const DIRECT_US_SYMBOL_RE = /^[A-Z]{1,5}(?:[.-][AB])?$/;
+
+const POPULAR_SEARCHABLE_SECURITIES: ReadonlyArray<{
+  symbol: string;
+  company_name: string;
+  sector: string;
+}> = [
+  { symbol: "TSLA", company_name: "Tesla, Inc.", sector: "Consumer Discretionary" },
+  { symbol: "SPY", company_name: "SPDR S&P 500 ETF Trust", sector: "Broad Market ETF" },
+  { symbol: "VOO", company_name: "Vanguard S&P 500 ETF", sector: "Broad Market ETF" },
+  { symbol: "VTI", company_name: "Vanguard Total Stock Market ETF", sector: "Broad Market ETF" },
+  { symbol: "QQQ", company_name: "Invesco QQQ Trust (NASDAQ-100 ETF)", sector: "Broad Market ETF" },
+  { symbol: "IVV", company_name: "iShares Core S&P 500 ETF", sector: "Broad Market ETF" },
+  { symbol: "SCHD", company_name: "Schwab U.S. Dividend Equity ETF", sector: "Dividend Equity ETF" },
+  { symbol: "DIA", company_name: "SPDR Dow Jones Industrial Average ETF", sector: "Broad Market ETF" },
+  { symbol: "IWM", company_name: "iShares Russell 2000 ETF", sector: "Broad Market ETF" },
+  { symbol: "BND", company_name: "Vanguard Total Bond Market ETF", sector: "Fixed Income ETF" },
+  { symbol: "META", company_name: "Meta Platforms, Inc.", sector: "Communication Services" },
+  { symbol: "KO", company_name: "The Coca-Cola Company", sector: "Consumer Staples" },
+  { symbol: "CCL", company_name: "Carnival Corporation & plc", sector: "Consumer Discretionary" },
+  { symbol: "PLTR", company_name: "Palantir Technologies Inc.", sector: "Technology" },
+  { symbol: "AMD", company_name: "Advanced Micro Devices, Inc.", sector: "Technology" },
+  { symbol: "NFLX", company_name: "Netflix, Inc.", sector: "Communication Services" },
+  { symbol: "DIS", company_name: "The Walt Disney Company", sector: "Communication Services" },
+  { symbol: "UBER", company_name: "Uber Technologies, Inc.", sector: "Technology" },
+  { symbol: "JNJ", company_name: "Johnson & Johnson", sector: "Health Care" },
+  { symbol: "XOM", company_name: "Exxon Mobil Corporation", sector: "Energy" },
+  { symbol: "JPM", company_name: "JPMorgan Chase & Co.", sector: "Financials" },
+  { symbol: "V", company_name: "Visa Inc.", sector: "Financials" },
+  { symbol: "MA", company_name: "Mastercard Incorporated", sector: "Financials" },
+  { symbol: "COST", company_name: "Costco Wholesale Corporation", sector: "Consumer Staples" },
+];
 
 function rowSearchText(row: KaiHomeRenaissanceItem): string {
   const symbolAliases = [row.symbol, row.quote_symbol]
@@ -80,7 +117,9 @@ export function RiaPicksList({
   onHistory,
   historyOpen = false,
   loadCompanyNews,
+  userId,
 }: {
+  userId?: string | null;
   nativeStatus?: NativeWorkspaceSurfaceRow[];
   onHistory?: () => void;
   historyOpen?: boolean;
@@ -99,7 +138,6 @@ export function RiaPicksList({
   loadCompanyNews?: (symbol: string, signal: AbortSignal) => Promise<KaiHomeNewsItem[]>;
 }) {
   const nativeActive = useNativeFinancePaneActive("analysis");
-  useMarketCurrency();
   const isMobile = useIsMobile();
   void controlMode;
   const [selectedSeed, setSelectedRow] = useState<KaiHomeRenaissanceItem | null>(
@@ -153,9 +191,51 @@ export function RiaPicksList({
     [rows],
   );
 
+  const [tickerUniverse, setTickerUniverse] = useState(() => getTickerUniverseSnapshot() ?? []);
+  useEffect(() => {
+    let active = true;
+    void preloadTickerUniverse().then(() => {
+      if (active) setTickerUniverse(getTickerUniverseSnapshot() ?? []);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
+  const portfolioSearchRows = useMemo(() => {
+    if (!userId) return [] as Array<{ symbol: string; company_name: string; sector: string }>;
+    const cache = CacheService.getInstance();
+    const cached =
+      cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
+      cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
+    const portfolioObj =
+      cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
+        ? (cached.portfolio as Record<string, unknown>)
+        : cached;
+    const rawHoldings = portfolioObj && Array.isArray(portfolioObj.holdings) ? portfolioObj.holdings : [];
+    const seen = new Set<string>();
+    const out: Array<{ symbol: string; company_name: string; sector: string }> = [];
+    for (const item of rawHoldings) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as Record<string, unknown>;
+      if (rec.is_cash_equivalent === true) continue;
+      const sym = String(rec.symbol || "").trim().toUpperCase();
+      if (!sym || sym === "CASH" || seen.has(sym)) continue;
+      seen.add(sym);
+      const name = String(rec.name || sym).trim();
+      const sector =
+        resolveEquitySector({
+          symbol: sym,
+          name,
+          holdingSector: typeof rec.sector === "string" ? rec.sector : null,
+          assetType: typeof rec.asset_type === "string" ? rec.asset_type : null,
+        }) || "In your portfolio";
+      out.push({ symbol: sym, company_name: name, sector });
+    }
+    return out;
+  }, [userId]);
+
   const filteredRows = useMemo(() => {
     const normalizedQuery = query.trim().toLowerCase();
-    return rows.filter((row) => {
+    const baseMatches = rows.filter((row) => {
       const matchesTier =
         tierFilter === ALL_FILTER ||
         String(row.tier || "")
@@ -168,7 +248,63 @@ export function RiaPicksList({
         !normalizedQuery || rowSearchText(row).includes(normalizedQuery);
       return matchesTier && matchesSector && matchesQuery;
     });
-  }, [query, rows, sectorFilter, tierFilter]);
+
+    if (!normalizedQuery) return baseMatches;
+
+    // Include ALL user portfolio holdings, popular stocks/ETFs (TSLA, SPY, VOO, CCL, etc.),
+    // full ticker universe (equities, ETFs, mutual funds, REITs, ADRs), and direct ticker lookup.
+    const existingSymbols = new Set(
+      baseMatches.map((row) => String(row.quote_symbol || row.symbol || "").trim().toUpperCase()),
+    );
+    const extras: KaiHomeRenaissanceItem[] = [];
+    const pushExtra = (symbol: string, companyName: string, sector?: string | null) => {
+      const cleanSym = symbol.trim().toUpperCase();
+      if (!cleanSym || existingSymbols.has(cleanSym)) return;
+      existingSymbols.add(cleanSym);
+      extras.push({
+        symbol: cleanSym,
+        quote_symbol: cleanSym,
+        company_name: companyName || cleanSym,
+        sector: sector || resolveEquitySector({ symbol: cleanSym, name: companyName }) || "US Market",
+        tier: "",
+      } as KaiHomeRenaissanceItem);
+    };
+
+    for (const entry of portfolioSearchRows) {
+      const hay = `${entry.symbol} ${entry.company_name} ${entry.sector}`.toLowerCase();
+      if (hay.includes(normalizedQuery)) {
+        pushExtra(entry.symbol, entry.company_name, entry.sector);
+      }
+    }
+
+    for (const entry of POPULAR_SEARCHABLE_SECURITIES) {
+      const hay = `${entry.symbol} ${entry.company_name} ${entry.sector}`.toLowerCase();
+      if (hay.includes(normalizedQuery)) {
+        pushExtra(entry.symbol, entry.company_name, entry.sector);
+      }
+    }
+
+    for (const item of tickerUniverse) {
+      if (extras.length >= 25) break;
+      const ticker = String(item.ticker || "").trim().toUpperCase();
+      const title = String(item.title || "").trim();
+      const hay = `${ticker} ${title} ${item.sector || ""}`.toLowerCase();
+      if (ticker && hay.includes(normalizedQuery)) {
+        pushExtra(ticker, title || ticker, item.sector);
+      }
+    }
+
+    const upperQuery = query.trim().toUpperCase();
+    if (
+      baseMatches.length === 0 &&
+      extras.length === 0 &&
+      DIRECT_US_SYMBOL_RE.test(upperQuery)
+    ) {
+      pushExtra(upperQuery, `${upperQuery} (Listed security)`, resolveEquitySector({ symbol: upperQuery }));
+    }
+
+    return [...baseMatches, ...extras];
+  }, [portfolioSearchRows, query, rows, sectorFilter, tickerUniverse, tierFilter]);
 
   useEffect(() => {
     setVisibleCount(PICKS_BATCH_SIZE);
@@ -195,7 +331,38 @@ export function RiaPicksList({
     () => filteredRows.slice(0, visibleCount),
     [filteredRows, visibleCount],
   );
-  const visibleSymbolsKey = currentPageRows.map((row) => row.quote_symbol || row.symbol).join(",");
+  const visibleSymbols = useMemo(
+    () => currentPageRows.map((row) => row.quote_symbol || row.symbol).filter(Boolean),
+    [currentPageRows],
+  );
+  const visibleSymbolsKey = visibleSymbols.join(",");
+  const { quotes: liveQuotes, flashBySymbol } = useLiveMarketQuotes({
+    symbols: visibleSymbols,
+    enabled: Boolean(loadQuote?.live) && isMarketSessionOpen("US") && !selectedRow,
+    intervalMs: 3000,
+  });
+  const liveRowsBySymbol = useMemo(() => {
+    if (Object.keys(liveQuotes).length === 0) return null;
+    const map: Record<string, KaiHomeRenaissanceItem> = {};
+    for (const row of rows) {
+      const key = String(row.quote_symbol || row.symbol || "").trim().toUpperCase();
+      const live = key ? liveQuotes[key] : undefined;
+      if (live && !live.stale) {
+        map[key] = {
+          ...row,
+          price: live.price,
+          change_pct:
+            typeof live.changePct === "number" && Number.isFinite(live.changePct)
+              ? live.changePct
+              : row.change_pct,
+          as_of: live.quotedAt || row.as_of,
+          quoted_at: live.quotedAt || row.quoted_at,
+          degraded: false,
+        };
+      }
+    }
+    return map;
+  }, [liveQuotes, rows]);
   useEffect(() => {
     if (!loadCompanyFacts || !visibleSymbolsKey) return;
     let cancelled = false;
@@ -209,6 +376,7 @@ export function RiaPicksList({
   }, [loadCompanyFacts, visibleSymbolsKey, rows]);
   const selectedFacts = selectedRow ? factsBySymbol[selectedRow.quote_symbol || selectedRow.symbol] || selectedRow.company_facts : undefined;
 
+  const visibleHistory = useVisibleHistoryPreview(loadHistory);
   const content = (
     <div className={cn(styles.detail, "space-y-4")}>
       <StockListToolbar query={query} setQuery={setQuery} tier={tierFilter} setTier={setTierFilter}
@@ -225,20 +393,30 @@ export function RiaPicksList({
             className={cn(styles.stockRows, "touch-pan-y")}
             data-no-route-swipe
           >
-            {currentPageRows.map((row) => {
+            {currentPageRows.map((baseRow, index) => {
+              const symKey = String(baseRow.quote_symbol || baseRow.symbol || "").trim().toUpperCase();
+              const row = (symKey && liveRowsBySymbol?.[symKey]) || baseRow;
+              const flash = symKey ? flashBySymbol[symKey] : undefined;
               const changePct =
                 typeof row.change_pct === "number" &&
                 Number.isFinite(row.change_pct)
                   ? row.change_pct
                   : null;
+              const rowCurrency = inferListingCurrency(
+                row.quote_symbol || row.symbol,
+                (row as { currency?: string | null }).currency ?? factsBySymbol[row.quote_symbol || row.symbol]?.currency,
+              );
               const cap = factsBySymbol[row.quote_symbol || row.symbol]?.market_cap ?? row.company_facts?.market_cap ?? row.market_cap;
-              const capLabel = typeof cap === "number" && cap > 0 ? `${formatCompactNumber(cap)} cap` : "Cap unavailable";
+              const capLabel = typeof cap === "number" && cap > 0 ? `${formatNativeCompactNumber(cap, rowCurrency)} cap` : null;
 
               const selected = selectedRow?.symbol === row.symbol && selectedRow?.tier === row.tier;
               return (
                 <button
                   key={`${row.symbol}-${row.tier || "tierless"}`}
                   type="button"
+                  ref={index === 0 ? visibleHistory : undefined}
+                  data-history-symbol={row.quote_symbol || row.symbol}
+                  {...historyRowIntent(loadHistory, row.quote_symbol || row.symbol)}
                   data-testid="market-pick-row"
                   data-finance-selected={selected || undefined}
                   aria-haspopup="dialog"
@@ -262,7 +440,7 @@ export function RiaPicksList({
                     <p data-stock-meta className="mt-1 text-xs leading-[18px] text-muted-foreground">{row.company_name || row.symbol}</p>
                     <p data-stock-meta className="mt-1 flex flex-wrap gap-x-2 text-xs leading-[18px] text-muted-foreground">
                       {row.sector ? <span>{row.sector}</span> : null}
-                      <span>{row.tier || "CORE"}</span><span>{capLabel}</span>
+                      {capLabel ? <span>{capLabel}</span> : null}
                       {row.degraded ? <span>Delayed</span> : null}
                     </p>
                   </div>
@@ -272,8 +450,14 @@ export function RiaPicksList({
                       isMobile ? "min-w-[5.25rem]" : "",
                     )}
                   >
-                    <p className="text-sm font-semibold tabular-nums text-foreground">
-                      {formatCurrency(row.price)}
+                    <p
+                      className={cn(
+                        "inline-block rounded px-1 -mx-1 text-sm font-semibold tabular-nums text-foreground transition-colors duration-500",
+                        flash === "up" && "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                        flash === "down" && "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                      )}
+                    >
+                      {formatNativeCurrency(row.price, rowCurrency)}
                     </p>
                     <p
                       className={cn(
@@ -368,10 +552,14 @@ export function RiaPicksList({
   filters.push({ key: "tier", label: "Tier", choices: ["all", "ACE", "KING", "QUEEN", "JACK"].map(value => ({ key: value, label: value === "all" ? "All tiers" : value, selected: tierFilter === value, run: () => setTierFilter(value) })) });
   if (sectors.length) filters.push({ key: "sector", label: "Sector", choices: ["all", ...sectors].map(value => ({ key: value, label: value === "all" ? "All sectors" : value, selected: sectorFilter === value, run: () => setSectorFilter(value) })) });
   const companies: NativeWorkspaceSurfaceRow[] = currentPageRows.map((row, index) => {
+    const rowCurrency = inferListingCurrency(
+      row.quote_symbol || row.symbol,
+      (row as { currency?: string | null }).currency ?? factsBySymbol[row.quote_symbol || row.symbol]?.currency,
+    );
     const cap = factsBySymbol[row.quote_symbol || row.symbol]?.market_cap ?? row.company_facts?.market_cap ?? row.market_cap;
     const change = typeof row.change_pct === "number" && Number.isFinite(row.change_pct) ? row.change_pct : undefined;
     return { key: `company:${row.quote_symbol || row.symbol}:${index}`, label: row.symbol, finance: { kind: "security", symbol: row.quote_symbol || row.symbol, artwork: symbolAvatarFallback(row.quote_symbol || row.symbol),
-      price: formatCurrency(row.price), ...(change === undefined ? {} : { change }), metadata: [row.company_name || row.symbol, row.sector, row.tier || "CORE", typeof cap === "number" && cap > 0 ? `${formatCompactNumber(cap)} cap` : "Cap unavailable", row.degraded ? "Delayed" : null].filter(Boolean).join(" · "),
+      price: formatNativeCurrency(row.price, rowCurrency), ...(change === undefined ? {} : { change }), metadata: [row.company_name || row.symbol, row.sector, row.tier || "CORE", typeof cap === "number" && cap > 0 ? `${formatNativeCompactNumber(cap, rowCurrency)} cap` : null, row.degraded ? "Delayed" : null].filter(Boolean).join(" · "),
       ...(change === undefined ? { note: "Change unavailable" } : {}) }, web: true, run: () => setSelectedRow(row) };
   });
   if (!companies.length) companies.push({ key: "no-stocks", label: rows.length ? "No stocks match the current filters." : `No stocks are available in ${activeSource?.label || "this list"}.` });

@@ -7,27 +7,32 @@ import {
   CheckCircle2,
   ChevronRight,
   FileText,
+  Layers,
   Loader2,
   MoreHorizontal,
   PenLine,
-  Star,
   TrendingUp,
   Workflow,
 } from "@/components/icons";
-import type { ReactNode } from "react";
+import type { PointerEvent, ReactNode } from "react";
+
+import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
 
 import type {
   AttentionItem,
   BriefEvidence,
-  BriefPriority,
-  BriefSignals,
+  BriefStage,
   MailBrief,
   Obligation,
   ScanWindowDays,
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
+import { cardBadge, cardNotes, firstName } from "@/lib/mail/mail-card-badge";
+import { askedLine, whyLines } from "@/lib/mail/mail-why-lines";
 import type { ReminderRow } from "@/lib/mail/mail-reminder-model";
+import { foldAttentionRepeats, foldUpdateRepeats } from "@/lib/mail/mail-repeats";
 import {
+  briefStageLine,
   mailBriefFailureCopy,
   type MailFailureCopy,
 } from "@/lib/mail/mail-overview-copy";
@@ -57,29 +62,6 @@ function initials(name: string): string {
   return (letters || "?").toUpperCase();
 }
 
-function firstName(name: string): string {
-  const head = (name.split(/[,<]/)[0] ?? "").trim().split(/\s+/)[0] ?? "";
-  return head || "them";
-}
-
-/** What the owner's own mailbox says about the conversation, as short lines. Only ever a hint. */
-function signalLines(signals: BriefSignals | undefined): { key: string; star: boolean; text: string }[] {
-  if (!signals) return [];
-  const lines: { key: string; star: boolean; text: string }[] = [];
-  if (signals.starred) lines.push({ key: "starred", star: true, text: "Starred" });
-  else if (signals.important) lines.push({ key: "important", star: false, text: "Marked important" });
-  if (signals.reaction) lines.push({ key: "reaction", star: false, text: `${firstName(signals.reaction.by)} reacted ${signals.reaction.emoji}` });
-  return lines;
-}
-
-/** Only what the product justified is marked: urgent and important, each with the reason it gave. */
-function markedPriority(priority: BriefPriority | undefined): { level: "urgent" | "important"; label: string; why: string } | null {
-  if (!priority || !priority.why) return null;
-  if (priority.level === "urgent") return { level: "urgent", label: "Urgent", why: priority.why };
-  if (priority.level === "important") return { level: "important", label: "Important", why: priority.why };
-  return null;
-}
-
 const DRAFT_LABEL = { draft_reply: "Draft reply", draft_followup: "Draft follow-up" } as const;
 
 /** The proof behind some obligations, each message and quote once. A settled one adds what settled it. */
@@ -93,6 +75,33 @@ function obligationEvidence(obligations: Obligation[]): BriefEvidence[] {
     });
 }
 
+/**
+ * Hint handlers for a draft button: the owner is about to press it. A mouse hovering, the keyboard
+ * focusing it and a finger going down all say so before the click lands.
+ */
+function draftIntent(hint: ((request: DraftRequest) => void) | undefined, request: DraftRequest) {
+  if (!hint) return {};
+  return {
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType === "mouse") hint(request);
+    },
+    onPointerDown: () => hint(request),
+    onFocus: () => hint(request),
+  };
+}
+
+/** Same hint for opening a card's email: the pointer arrives, the key focus lands, a finger goes down. */
+function openIntent(hint: ((sourceId: string) => void) | undefined, sourceId: string) {
+  if (!hint) return {};
+  return {
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType === "mouse") hint(sourceId);
+    },
+    onPointerDown: () => hint(sourceId),
+    onFocus: () => hint(sourceId),
+  };
+}
+
 export function AttentionCard({
   scope,
   item,
@@ -102,6 +111,8 @@ export function AttentionCard({
   failure,
   onWhy,
   onDraft,
+  onDraftIntent,
+  onOpenIntent,
   onMore,
 }: {
   /** Which surface this card is on, so the same item on two retained panes never shares an id. */
@@ -113,6 +124,10 @@ export function AttentionCard({
   failure: string | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  /** The owner is reaching for the draft button (hover, focus, the start of a tap). Only a hint. */
+  onDraftIntent?: (request: DraftRequest) => void;
+  /** The owner is reaching for the card's email. Only a hint, so it can be read ahead. */
+  onOpenIntent?: (sourceId: string) => void;
   /** Opens the card's "…" menu. Surfaces that offer none leave it out and the card is unchanged. */
   onMore?: (item: AttentionItem) => void;
 }) {
@@ -128,13 +143,16 @@ export function AttentionCard({
     const source = item.evidence.find(row => row.sourceId === item.action.sourceId);
     onWhy(source ? { title: item.title, evidence: [source], openFirst: true } : { title: item.title, evidence: item.evidence });
   };
-  const mark = markedPriority(item.priority);
+  // One badge in the top corner states the strongest thing about the card; "Why this?" has all of it.
+  const badge = cardBadge(item.priority, item.signals);
   const why = () =>
     onWhy({
       title: item.title,
       reason: [
         several ? `${open.length} of ${item.obligations.length} requests in this conversation still need you.` : item.reason,
-        mark ? `${mark.label}: ${mark.why}` : null,
+        // Who asked whom, what is owed and why that date, counted from today when this opens.
+        ...(several ? [askedLine(item)] : whyLines(item, new Date())),
+        ...cardNotes(item.priority, item.signals),
       ]
         .filter(Boolean)
         .join(" "),
@@ -143,12 +161,31 @@ export function AttentionCard({
   return (
     <li className={styles.cardItem}>
       <article className={styles.card} aria-labelledby={titleId} data-testid="attention-card">
-        <p className={styles.cardLabel}>{label}</p>
+        <div className={styles.cardTop}>
+          <p className={styles.cardLabel}>{label}</p>
+          {badge ? (
+            <button
+              type="button"
+              className={styles.badge}
+              onClick={why}
+              aria-label={`${badge.label}. Why this?`}
+              data-testid="attention-badge"
+              data-badge={badge.kind}
+            >
+              {badge.label}
+            </button>
+          ) : null}
+        </div>
         <MailOriginTag origin={item.origin} />
         <h3 id={titleId} className={styles.cardTitle}>
           {item.title}
-          <button type="button" className={styles.cardOpen} aria-label={`Open email: ${item.title}`} onClick={openMail} />
+          <button type="button" className={styles.cardOpen} aria-label={`Open email: ${item.title}`} onClick={openMail} {...openIntent(onOpenIntent, item.action.sourceId)} />
         </h3>
+        {item.summary ? (
+          <p className={styles.cardSummary} data-testid="attention-summary">
+            {item.summary}
+          </p>
+        ) : null}
         <hr className={styles.rule} />
         {several ? (
           <ul className={styles.obligations} data-testid="attention-obligations" aria-label="Requests in this conversation">
@@ -199,18 +236,12 @@ export function AttentionCard({
                 <span>{item.term}</span>
               </span>
             ) : null}
-            {mark ? (
-              <span className={styles.fact} data-testid="attention-priority" data-level={mark.level}>
-                <span className={styles.priorityDot} aria-hidden="true" />
-                <span>{mark.label}</span>
+            {item.repeatCount ? (
+              <span className={styles.fact} data-testid="attention-repeat">
+                <Layers aria-hidden="true" className="size-4 shrink-0" />
+                <span>Repeated {item.repeatCount} times</span>
               </span>
             ) : null}
-            {signalLines(item.signals).map(line => (
-              <span key={line.key} className={styles.fact} data-testid="attention-signal" data-signal={line.key}>
-                {line.star ? <Star aria-hidden="true" className="size-4 shrink-0" weight="fill" /> : <span className={styles.signalDot} aria-hidden="true" />}
-                <span>{line.text}</span>
-              </span>
-            ))}
           </div>
           <div className={styles.metaFoot}>
             <div className={styles.people} aria-hidden="true" data-testid="attention-people">
@@ -232,6 +263,7 @@ export function AttentionCard({
             onClick={() =>
               onDraft({ key: item.id, sourceId: item.action.sourceId, draft: item.action.draft })
             }
+            {...draftIntent(onDraftIntent, { key: item.id, sourceId: item.action.sourceId, draft: item.action.draft })}
             data-testid="attention-action"
           >
             {busy ? (
@@ -309,40 +341,58 @@ function UpdateRow({
   failure,
   onWhy,
   onDraft,
+  onDraftIntent,
+  onRemove,
 }: {
   item: UpdateItem;
   busy: boolean;
   failure: string | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  onDraftIntent?: (request: DraftRequest) => void;
+  /** Takes the update off the Overview. Given, the row can be held and moved, like a row of the Feed. */
+  onRemove?: (item: UpdateItem) => Promise<void>;
 }) {
   const Icon = UPDATE_ICON[item.kind];
-  const mark = markedPriority(item.priority);
+  // Informational notices have no reply action, even if Gmail marked them important.
+  const badge = item.action.kind === "thank" ? cardBadge(item.priority, item.signals) : null;
   const thank = item.action.kind === "thank" ? item.action : null;
   // The message the update is about, shown as the owner's own mail. The line above already says why.
   const source = item.evidence[0];
-  return (
-    <li className={styles.row} data-testid="update-row">
+  const reason = [item.line, ...cardNotes(item.priority, item.signals)].join(" ");
+  const body = (
+    <>
       <span className={styles.rowIcon} data-kind={item.kind} aria-hidden="true">
         <Icon className="size-5" />
       </span>
       <div className={styles.rowText}>
-        <h3 className={styles.rowTitle}>{item.title}</h3>
+        <div className={styles.rowHead}>
+          <h3 className={styles.rowTitle}>{item.title}</h3>
+          {badge ? (
+            <button
+              type="button"
+              className={styles.badge}
+              onClick={() => onWhy({ title: item.title, reason, evidence: item.evidence })}
+              aria-label={`${badge.label}. Why this?`}
+              data-testid="update-badge"
+              data-badge={badge.kind}
+            >
+              {badge.label}
+            </button>
+          ) : null}
+        </div>
         <p className={styles.rowLine}>{item.line}</p>
-        <MailOriginTag origin={item.origin} />
-        {mark ? (
-          <p className={styles.priorityNote} data-testid="update-priority" data-level={mark.level}>
-            <span className={styles.priorityDot} aria-hidden="true" />
-            <span>
-              {mark.label} · {mark.why}
-            </span>
+        {item.repeatCount ? (
+          <p className={styles.rowStamp} data-testid="update-repeat">
+            Repeated {item.repeatCount} times
           </p>
         ) : null}
+        <MailOriginTag origin={item.origin} />
         {source ? (
           <button
             type="button"
             className={styles.link}
-            onClick={() => onWhy({ title: item.title, reason: item.line, evidence: [source], openFirst: true })}
+            onClick={() => onWhy({ title: item.title, reason, evidence: [source], openFirst: true })}
             data-testid="update-view-email"
           >
             View email
@@ -362,6 +412,7 @@ function UpdateRow({
             disabled={busy}
             aria-busy={busy}
             onClick={() => onDraft({ key: item.id, sourceId: thank.sourceId, draft: thank.draft })}
+            {...draftIntent(onDraftIntent, { key: item.id, sourceId: thank.sourceId, draft: thank.draft })}
             data-testid="update-action"
           >
             {busy ? (
@@ -373,7 +424,28 @@ function UpdateRow({
           </button>
         </div>
       ) : null}
-    </li>
+    </>
+  );
+  if (!onRemove) {
+    return (
+      <li className={styles.row} data-testid="update-row">
+        {body}
+      </li>
+    );
+  }
+  // Swipe one way to remove, the other to keep, or hold to confirm: the Feed's gesture. The buttons on the row keep their taps.
+  return (
+    <SwipeKeepRemoveRow
+      region
+      label={item.title}
+      confirmTitle="Remove this update?"
+      className={styles.rowShell}
+      surfaceClassName={styles.row}
+      testId="update-row"
+      onRemove={() => onRemove(item)}
+    >
+      {body}
+    </SwipeKeepRemoveRow>
   );
 }
 
@@ -418,6 +490,10 @@ export type MailBriefSectionsProps = {
   draftFailure: { key: string; message: string } | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  /** The owner is reaching for a draft button; the shared path uses it to have the reply ready. */
+  onDraftIntent?: (request: DraftRequest) => void;
+  /** The owner is reaching for a card's email; the private path reads it ahead. */
+  onOpenIntent?: (sourceId: string) => void;
   onOpenReceipt: (findingId: string) => void;
   onOpenFollowups: () => void;
   onRetry: () => void;
@@ -428,6 +504,15 @@ export type MailBriefSectionsProps = {
    * it every card in the brief is shown.
    */
   attention?: AttentionItem[];
+  /**
+   * The Recent updates to show, already folded, with what the owner removed taken out. Without it every update in the
+   * brief is shown, a notice that came several times as one row.
+   */
+  updates?: UpdateItem[];
+  /** Removing a Recent update. Without it the rows cannot be held and moved. */
+  updateActions?: { remove: (item: UpdateItem) => Promise<void> };
+  /** The step the hub is on while the brief loads, so the wait says what is happening. */
+  stage?: BriefStage | null;
   /** The owner's "…" menu on each card. Without it a card has none. */
   cardActions?: CardActions;
   /** Reminders and what can be done with them. Without it there is no Reminders section. */
@@ -455,8 +540,9 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const failureOf = (part: BriefPart<unknown>) =>
     part.error ? mailBriefFailureCopy(part.error, { kept: Boolean(part.data) }) : null;
   const briefFailure = failureOf(brief);
-  const attention = props.attention ?? brief.data?.attention ?? [];
-  const updates = brief.data?.updates ?? [];
+  // The same ask or notice that came more than once is one row that says how many times.
+  const attention = props.attention ?? foldAttentionRepeats(brief.data?.attention ?? []);
+  const updates = props.updates ?? foldUpdateRepeats(brief.data?.updates ?? []);
   const [expanded, setExpanded] = useState(false);
   const [updatesShown, setUpdatesShown] = useState(UPDATES_PAGE_SIZE);
   const [menuCard, setMenuCard] = useState<AttentionItem | null>(null);
@@ -505,7 +591,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
         </div>
         {brief.data?.scanInProgress && !briefFailure && !attention.length ? <p className={styles.state} role="status">{scanLine(brief.data)}</p> : null}
         {briefLoading ? (
-          <p className={styles.state} role="status" aria-label="Checking recent mail">Checking recent mail…</p>
+          <p className={styles.state} role="status" aria-label="Checking recent mail">{briefStageLine(props.stage ?? null)}</p>
         ) : null}
         {briefFailure && !brief.data ? <SectionState failure={briefFailure} {...state} /> : null}
         {briefFailure && brief.data ? (
@@ -531,6 +617,8 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                 failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                 onWhy={props.onWhy}
                 onDraft={props.onDraft}
+                onDraftIntent={props.onDraftIntent}
+                onOpenIntent={props.onOpenIntent}
                 {...(props.cardActions ? { onMore: setMenuCard } : {})}
               />
             ))}
@@ -580,6 +668,8 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                   failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}
                   onWhy={props.onWhy}
                   onDraft={props.onDraft}
+                  onDraftIntent={props.onDraftIntent}
+                  {...(props.updateActions ? { onRemove: props.updateActions.remove } : {})}
                 />
               ))}
               {receiptUpdates.slice(0, Math.max(0, updatesVisible - updates.length)).map((update) => (

@@ -471,7 +471,7 @@ async def test_refused_owner_cannot_cancel_other_owner_discovery(reusable, monke
     monkeypatch.setenv("CONNECTOR_INTERNAL_OWNER_COHORT", "blocked,healthy")
     monkeypatch.setattr(
         "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode",
-        AsyncMock(return_value="shared"),
+        AsyncMock(return_value="hussh_pods"),
     )
     monkeypatch.setattr(
         "hushh_mcp.services.drive_financial_packet_tagging.FinancialPacketTagger.run_one",

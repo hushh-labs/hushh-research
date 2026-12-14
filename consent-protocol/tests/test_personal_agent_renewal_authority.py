@@ -2461,3 +2461,110 @@ def test_erasure_stage_predicates_preserve_rejection_and_null_semantics(pg):
                         values + values,
                     )[0]
                     assert new is old, (family, stage, old, new)
+
+
+@pytest.mark.asyncio
+async def test_reapprove_standing_pkm_read_reopens_lineage_through_real_postgres_guard(
+    pg, monkeypatch
+):
+    from sqlalchemy import create_engine
+
+    from db.db_client import DatabaseClient
+    from hushh_mcp.services import consent_audit_chain_service
+    from hushh_mcp.services import personal_agent_grant_service as grants
+    from hushh_mcp.services.consent_db import ConsentDBService
+
+    expiry = int(time.time() * 1000) + 86_400_000
+    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    ledger = ConsentDBService()
+    monkeypatch.setattr(ledger, "_get_db", lambda: DatabaseClient(engine))
+    monkeypatch.setattr(consent_audit_chain_service, "append_consent_receipt_safe", AsyncMock())
+    monkeypatch.setattr(grants, "personal_agent_enabled", lambda: True)
+    issued_counter = {"n": 0}
+
+    def _issue(**_kwargs):
+        issued_counter["n"] += 1
+        return SimpleNamespace(
+            token=f"HCT:synthetic-{issued_counter['n']}",
+            expires_at=expiry,
+        )
+
+    monkeypatch.setattr(grants, "issue_token", _issue)
+    validator = AsyncMock(return_value=(True, None, object()))
+    service = grants.PersonalAgentGrantService()
+    try:
+        # 1. Initial standing grant succeeds.
+        initial = await service.issue_standing_pkm_read("synthetic-owner", ledger=ledger)
+        assert initial["token"] == "HCT:synthetic-1"
+
+        # 2. Pod deprovision / owner revocation closes automatic renewal.
+        await service.revoke_standing_pkm_read("synthetic-owner", ledger=ledger)
+        with pytest.raises(PermissionError, match="renewal authority unavailable"):
+            await service.issue_or_reuse_standing_pkm_read(
+                "synthetic-owner",
+                ledger=ledger,
+                lookup=ledger.get_active_tokens,
+                validator=validator,
+            )
+
+        # 3. Explicit owner re-approval succeeds through the real Postgres guard.
+        reapproved = await service.reapprove_standing_pkm_read("synthetic-owner", ledger=ledger)
+        assert reapproved["token"] == "HCT:synthetic-3"
+
+        # 4. Subsequent standing-read reuse succeeds cleanly on the fresh owner-approved grant.
+        reused = await service.issue_or_reuse_standing_pkm_read(
+            "synthetic-owner",
+            ledger=ledger,
+            lookup=ledger.get_active_tokens,
+            validator=validator,
+        )
+        assert reused["reused"] is True
+        assert reused["token"] == reapproved["token"]
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup_unavailable", [False, True])
+async def test_pooled_status_cannot_reapprove_a_revoked_read(pg, monkeypatch, lookup_unavailable):
+    from sqlalchemy import create_engine
+
+    from api.routes.one import personal_agent
+    from db.db_client import DatabaseClient
+    from hushh_mcp.services import consent_audit_chain_service, personal_agent_grant_service
+    from hushh_mcp.services.byoc_setup_job_service import ByocSetupJobRepo
+    from hushh_mcp.services.consent_db import ConsentDBService
+    from tests.test_pooled_sandbox_cutover import _enable_cutover, _FakeRegistry
+
+    _enable_cutover(monkeypatch)
+    owner = "synthetic-owner"
+    with connect(pg) as conn:
+        insert(conn, event("REVOKED", token="denial"))
+    engine = create_engine(f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}")
+    monkeypatch.setattr(ConsentDBService, "_get_db", lambda self: DatabaseClient(engine))
+    monkeypatch.setattr(consent_audit_chain_service, "append_consent_receipt_safe", AsyncMock())
+    monkeypatch.setattr(personal_agent_grant_service, "personal_agent_enabled", lambda: True)
+    monkeypatch.setattr(
+        personal_agent_grant_service,
+        "issue_token",
+        lambda **_: SimpleNamespace(
+            token="synthetic-only", expires_at=int(time.time() * 1000) + 86400000
+        ),
+    )
+    lookup = AsyncMock(side_effect=OSError()) if lookup_unavailable else AsyncMock(return_value=[])
+    monkeypatch.setattr(ConsentDBService, "get_active_tokens", lookup)
+    monkeypatch.setattr(ByocSetupJobRepo, "_current", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        personal_agent.ActorIdentityService,
+        "get_many",
+        AsyncMock(return_value={owner: {"phone_verified": True}}),
+    )
+    registry = _FakeRegistry()
+    try:
+        for _ in range(2):
+            await personal_agent.resolve_personal_agent_status(user_id=owner, registry=registry)
+        assert pg.execute("SELECT action FROM consent_audit") == [("REVOKED",)]
+        assert registry.upserts == []
+        assert lookup.await_count == 2
+    finally:
+        engine.dispose()

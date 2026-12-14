@@ -41,7 +41,7 @@
         }
       ],
       "kind": "root",
-      "reason": "Chat entry is an application root."
+      "reason": "Chat entry is an application root. In-chat advisor overlays (AdvisorRequestFlow and AdvisorWorkspace) register local Back layers without mutating / query parameters; preview returns to advisor selection before closing and in-flight mutations consume Back."
     }
   },
   {
@@ -751,6 +751,30 @@
         },
         {
           "href": "/one/location?action=settings&view=links",
+          "expected": {
+            "href": "/one/location?view=links",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
+          "href": "/one/location?action=places-visited&view=now",
+          "expected": {
+            "href": "/one/location?view=now",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
+          "href": "/one/location?action=places-visited&view=people",
+          "expected": {
+            "href": "/one/location?view=people",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
+          "href": "/one/location?action=places-visited&view=links",
           "expected": {
             "href": "/one/location?view=links",
             "mode": "replace",
@@ -1707,6 +1731,63 @@
       "cases": [
         {
           "href": "/one/kyc",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        }
+      ],
+      "kind": "parent"
+    }
+  },
+  {
+    "route": "/one/identity-verification",
+    "mode": "standard",
+    "shellVerification": {
+      "file": "app/one/identity-verification/identity-verification-page-client.tsx",
+      "includes": [
+        "AppPageShell",
+        "AppPageHeaderRegion",
+        "AppPageContentRegion",
+        "PageHeader",
+        "SurfaceStack"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.identity_verification",
+      "purpose": "Explain optional U.S. identity verification and show the signed-in owner's verification status.",
+      "screen": "identity_verification",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain that the identity verification screen is available in enabled builds for signed-in owners.",
+        "cancelled": "Respect the owner's choice to leave the verification screen.",
+        "failed": "Point to the visible status or retry control and keep provider input on Stripe.",
+        "timeout": "The owner can check status again or return later.",
+        "callbackError": "Check the signed-in owner's status using the visible status control.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Only a verified result from the authenticated status endpoint confirms identity verification.",
+      "nextRoute": "/one",
+      "returnPolicy": "external_callback",
+      "outOfScopeBehavior": "Keep government ID, selfie and Social Security number collection on Stripe. Do not request these in One."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/one/identity-verification",
+          "expected": {
+            "href": "/one",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/identity-verification?stripe_return=1",
           "expected": {
             "href": "/one",
             "mode": "push",
@@ -3091,6 +3172,14 @@
         },
         {
           "href": "/one/feed?analysis_id=run%3Aqa-report",
+          "expected": {
+            "href": "/one/feed",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
+          "href": "/one/feed?attention_case=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "expected": {
             "href": "/one/feed",
             "mode": "replace",
@@ -8309,6 +8398,44 @@
       "kind": "surface-owned",
       "reason": "Public invitation owns its navigation; verified claiming continues through the protected recipient flow."
     }
+  },
+  {
+    "route": "/calendar/book",
+    "mode": "hidden",
+    "exemptionReason": "Standalone guest booking with a scoped capability.",
+    "voicePlaybook": {
+      "playbookId": "route.calendar.book",
+      "purpose": "Reserve an available time without signing in.",
+      "screen": "app",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain that the offered availability could not be checked.",
+        "cancelled": "Keep the meeting unchanged.",
+        "failed": "Ask the sender for another link without claiming any free time.",
+        "timeout": "Offer to check the same reviewed alternatives again.",
+        "callbackError": "No sign-in callback is required; ask the sender for a valid link.",
+        "routeMismatch": "Use only this capability reader; never open the logged-in Calendar homepage."
+      },
+      "completionBoundary": "Only a successful provider receipt confirms a meeting.",
+      "nextRoute": null,
+      "returnPolicy": "stay",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/calendar/book",
+          "expected": null
+        }
+      ],
+      "kind": "surface-owned",
+      "reason": "External recipient browser entry owns its own return path."
+    },
+    "persistentChrome": "none"
   },
   {
     "route": "/calendar/reschedule",

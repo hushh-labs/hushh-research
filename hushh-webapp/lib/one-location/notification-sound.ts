@@ -143,3 +143,42 @@ export function playOneLocationNotificationSound(
   }, 1500);
   return emergencySounded;
 }
+
+// --- an unacknowledged reminder rings until it is answered ---------------------------------------------------
+//
+// The same context and the same tone as above, repeated on a gentle interval for as long as a reminder is
+// waiting on screen, and no longer than MAIL_ALARM_MAX_RINGS. A tone that could not sound because the browser
+// still holds audio suspended is simply tried again on the next beat, so it rings as soon as the owner's next
+// tap unlocks audio. Ringing is best effort: the persistent prompt on screen is the reminder, the sound is
+// added to it.
+const MAIL_ALARM_PERIOD_MS = 2500;
+const MAIL_ALARM_MAX_RINGS = 12;
+const mailAlarms = new Map<string, ReturnType<typeof setInterval>>();
+
+/** Starts one alarm for a reminder. A second start for the same key does nothing: one sound per reminder. */
+export function startMailReminderAlarm(key: string): void {
+  if (typeof window === "undefined" || mailAlarms.has(key)) return;
+  let rings = 0;
+  const ring = () => {
+    rings += 1;
+    playTone(null);
+    if (rings >= MAIL_ALARM_MAX_RINGS) stopMailReminderAlarm(key);
+  };
+  mailAlarms.set(key, setInterval(ring, MAIL_ALARM_PERIOD_MS));
+  ring();
+}
+
+/** Stops one reminder's alarm, or every alarm when no key is given. */
+export function stopMailReminderAlarm(key?: string): void {
+  for (const [held, timer] of mailAlarms) {
+    if (key === undefined || held === key) {
+      clearInterval(timer);
+      mailAlarms.delete(held);
+    }
+  }
+}
+
+/** The reminders that are ringing now. */
+export function ringingMailReminders(): string[] {
+  return [...mailAlarms.keys()];
+}

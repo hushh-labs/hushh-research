@@ -22,6 +22,7 @@ FEATURES = {
     "gmail_chat_reads": "GMAIL_CHAT_READS",
     "google_drive_chat_reads": "GOOGLE_DRIVE_CHAT_READS",
     "curated_mcp_connectors": "CURATED_MCP_CONNECTORS",
+    "one_finance_cross_agent_flywheel": "ONE_FINANCE_CROSS_AGENT_FLYWHEEL",
 }
 
 # These are ordinary owner-initiated capabilities, not UAT rollout effects.
@@ -88,7 +89,7 @@ def connector_feature_enabled(feature: str, user_id: str) -> bool:
             and user_id.strip() == user_id
             and len(user_id) <= 128
             and os.getenv("ENVIRONMENT", "").strip().lower()
-            in {"uat", "production", "test", "local", "development"}
+            in {"uat", "production", "test", "local", "dev", "development"}
             and os.getenv("PROTECTED_DOCUMENT_DELIVERY_ENABLED", "").strip().lower() == "true"
         )
     if (
@@ -111,7 +112,7 @@ def connector_feature_enabled(feature: str, user_id: str) -> bool:
             and os.getenv(env_name, "").strip().lower() == "true"
             and _production_owner_admitted(user_id)
         )
-    if environment not in {"uat", "test", "local", "development"}:
+    if environment not in {"uat", "test", "local", "dev", "development"}:
         return False
     env_name = FEATURES.get(feature)
     if not env_name or os.getenv(env_name, "").strip().lower() != "true":

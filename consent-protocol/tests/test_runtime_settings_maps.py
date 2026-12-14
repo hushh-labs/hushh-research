@@ -688,3 +688,42 @@ def test_text_descriptor_and_qualification_are_one_policy(monkeypatch, tmp_path,
     legacy["managed_runtime_uat"]["required_capabilities"].remove(capability)
     path.write_text(json.dumps(legacy))
     assert capability not in load_managed_runtime_policy(path, environment="uat")["azure"]
+
+
+def test_finance_chat_semantic_brain_switch_defaults_hydration_and_kill_switch(monkeypatch):
+    monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
+    monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+
+    # Default OFF when environment is unset, production, test, or local.
+    assert runtime_settings.one_finance_chat_semantic_brain_enabled() is False
+    for closed_env in ("production", "test", "local"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", closed_env)
+        assert runtime_settings.one_finance_chat_semantic_brain_enabled() is False
+
+    # Default ON in Dev and UAT.
+    for open_env in ("dev", "development", "uat"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", open_env)
+        assert runtime_settings.one_finance_chat_semantic_brain_enabled() is True
+
+    # Instant zero-downtime kill-switch overrides Dev and UAT defaults.
+    for open_env in ("dev", "uat"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", open_env)
+        monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
+        assert runtime_settings.one_finance_chat_semantic_brain_enabled() is False
+
+    # Structured runtime config hydration works for Production promotion toggles.
+    monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    monkeypatch.setenv(
+        "BACKEND_RUNTIME_CONFIG_JSON",
+        json.dumps({"one_finance_chat_semantic_brain": "true"}),
+    )
+    runtime_settings.hydrate_runtime_environment()
+    assert os.environ["ONE_FINANCE_CHAT_SEMANTIC_BRAIN"] == "true"
+    assert runtime_settings.one_finance_chat_semantic_brain_enabled() is True
+
+    # Companion Phase 4 flywheel switch remains fail-closed until explicitly admitted.
+    monkeypatch.delenv("ONE_FINANCE_CROSS_AGENT_FLYWHEEL", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    assert runtime_settings.one_finance_cross_agent_flywheel_enabled("owner-1") is False

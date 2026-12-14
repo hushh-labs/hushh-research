@@ -99,6 +99,66 @@ class CredentialUseRequest(StrictContract):
         return self
 
 
+@dataclass(repr=False)
+class PaymentCardLease:
+    """Short-lived payment-card fill lease; owned buffers zero immediately after fill."""
+
+    cardholder_name: bytearray
+    pan: bytearray
+    expiry_month: bytearray
+    expiry_year: bytearray
+    recheck: Callable[[], Awaitable[None]] = field(repr=False)
+    cvv: bytearray | None = field(default=None, repr=False)
+    expected_target: dict | None = field(default=None, repr=False)
+    envelope: dict | None = field(default=None, repr=False)
+
+    def clear(self) -> None:
+        for value in (
+            self.cardholder_name,
+            self.pan,
+            self.expiry_month,
+            self.expiry_year,
+            self.cvv,
+        ):
+            if isinstance(value, bytearray):
+                value[:] = b"\0" * len(value)
+        self.expected_target = self.envelope = None
+
+
+class PaymentCardTargets(StrictContract):
+    """Checkout input coordinates only. Intentionally omits submit/pay so checkout never auto-submits."""
+
+    cardholder_name: CredentialTarget
+    pan: CredentialTarget
+    expiry_month: CredentialTarget
+    expiry_year: CredentialTarget
+    cvv: CredentialTarget | None = None
+
+
+class PaymentCardUseRequest(StrictContract):
+    operation_id: str = Field(pattern=r"^[A-Za-z0-9_-]{8,128}$")
+    handle: str = Field(pattern=r"^(?:card_[A-Za-z0-9_-]{8,128}|owner_selection)$")
+    origin: str = Field(min_length=1, max_length=4096)
+    control_epoch: int = Field(ge=1)
+    targets: PaymentCardTargets
+
+    @model_validator(mode="after")
+    def exact_origin(self):
+        if public_origin(self.origin) != self.origin:
+            raise ValueError("Exact checkout origin required")
+        points = [
+            self.targets.cardholder_name,
+            self.targets.pan,
+            self.targets.expiry_month,
+            self.targets.expiry_year,
+        ]
+        if self.targets.cvv:
+            points.append(self.targets.cvv)
+        if len({(point.x, point.y) for point in points}) != len(points):
+            raise ValueError("Distinct payment card targets required")
+        return self
+
+
 def require_credential_execution(readiness) -> None:
     readiness.require_ready()
     if not (

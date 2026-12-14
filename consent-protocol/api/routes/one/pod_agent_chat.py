@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import uuid
 from typing import Annotated, Any, Literal
 
 from ag_ui.core import RunAgentInput
@@ -40,6 +41,10 @@ from hushh_mcp.one_adk.account_context_contract import (
 )
 from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
 from hushh_mcp.one_adk.agui_factory import _authenticated_capabilities
+from hushh_mcp.one_adk.connector_continuation import (
+    STATE_CONNECTOR_CONTINUATION,
+    admit_connector_continuation,
+)
 from hushh_mcp.one_adk.conversation_search import (
     ConversationSearchRequest,
     InvalidSearchCursor,
@@ -97,7 +102,9 @@ from hushh_mcp.one_adk.pod_chat_tool_admission import (
     admit_pod_chat_tools,
 )
 from hushh_mcp.one_adk.pod_chat_transport import (
+    attach_pod_chat_frames,
     stop_preparing_turn,
+    subscribe_owner_run_events,
     turn_is_preparing,
 )
 from hushh_mcp.one_adk.portfolio_context_contract import (
@@ -160,6 +167,7 @@ async def context(request: Request) -> PodChatContext:
                 pod_id=result.hushh_id,
                 incarnation=result._browser_incarnation,
                 expires_at=int(result.claims["exp"]),
+                environment="uat" if result.authority.environment == "uat" else "development",
                 check=result._browser_access,
             ),
         )
@@ -238,27 +246,27 @@ async def import_migration_sessions(
 @router.get("/capabilities")
 async def capabilities(owner: PodChatContext = Depends(context)):
     # Discovery performs no model construction, turn admission or history write.
+    from hushh_mcp.one_adk.morphy_a2ui import ONE_A2UI_CATALOG_ID
+    from hushh_mcp.one_adk.morphy_a2ui_toolset import is_morphy_a2ui_available
     from hushh_mcp.services.action_gateway import list_action_gateway_actions
 
-    try:
-        from a2ui.adk import SendA2uiToClientToolset  # noqa: F401
-        from a2ui.inference_formats import DirectJsonFormatFactory  # noqa: F401
-        from a2ui.processor import A2uiRequestProcessor, CatalogConfig  # noqa: F401
-    except ImportError:
-        native = {}
-    else:
+    if is_morphy_a2ui_available():
         location_enabled = pod_location_chat_enabled(getattr(owner.authority, "environment", None))
-        native = {
+        native: dict[str, object] = {
             "nativeAdkChatVersion": 1,
+            "nativeA2uiVersion": 1,
+            "nativeA2uiCatalogId": ONE_A2UI_CATALOG_ID,
+            "nativeFinanceVisualVersion": 2,
             "nativeLocationChatReview": location_enabled,
             "nativeLocationChatConversation": location_enabled,
         }
-    if dev_finance_presentation_enabled():
-        native.update(
-            nativeFinanceVisualVersion=2,
-            nativeLocationChatReview=True,
-            nativeLocationChatConversation=True,
-        )
+        if dev_finance_presentation_enabled():
+            native.update(
+                nativeLocationChatReview=True,
+                nativeLocationChatConversation=True,
+            )
+    else:
+        native = {}
 
     from hushh_mcp.services.pod_files.chat_staging import (
         CHAT_STAGING_RETENTION_DAYS,
@@ -449,7 +457,13 @@ def _trusted_turn_state(
         STATE_PLAID_POSTURE: plaid_posture,
         STATE_PLAID_CLIENT_READY: plaid_client_ready,
         STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
-        **({"hussh:thread_title": "One"} if forwarded.get("mainChat") is True else {}),
+        STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
+        "temp:hussh:is_main_chat": forwarded.get("mainChat") is True,
+        **(
+            {"hussh:thread_title": "One", "hussh:is_main_chat": True}
+            if forwarded.get("mainChat") is True
+            else {}
+        ),
     }
     return state, options
 
@@ -484,22 +498,89 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     )
     if bool(state[STATE_MCP_APPROVAL]) != bool(decision and decision.confirmed):
         raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"})
+    from hushh_mcp.one_adk.morphy_a2ui_toolset import is_morphy_a2ui_available
+
     finance_only = input.visual_mode == "finance-dev"
-    if finance_only and not dev_finance_presentation_enabled():
+    if not is_morphy_a2ui_available():
         raise HTTPException(409, detail={"code": "POD_CHAT_FINANCE_VISUALS_UNAVAILABLE"})
     state["temp:hussh:split_dynamic_context"] = True
     state[_STATE_NATIVE_ADK_CHAT] = True
     state[STATE_DEV_FINANCE_VISUALS] = finance_only
     await owner.require_access()
+    in_pod_financial_mirror = None
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        STATE_IN_POD_PORTFOLIO_MIRROR,
+        STATE_PORTFOLIO_THREAD_ID,
+    )
+    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+    state[STATE_PORTFOLIO_THREAD_ID] = input.thread_id
+    state["temp:one_authenticated_pod_owner"] = owner.owner
+    if one_finance_chat_semantic_brain_enabled() and (
+        input.portfolio_context or input.plaid_context
+    ):
+        try:
+            from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
+
+            pod_store = await resolve_pod_pkm_store(owner.owner)
+            if pod_store is not None:
+                in_pod_financial_mirror = await pod_store.read_financial_mirror(
+                    owner.owner, expected_owner_id=owner.owner
+                )
+        except PermissionError:
+            raise HTTPException(403, detail={"code": "POD_CHAT_PORTFOLIO_OWNER_REQUIRED"}) from None
+        except Exception:  # noqa: BLE001 - ordinary mirror absence falls back cleanly to device bridge
+            in_pod_financial_mirror = None
+
+    portfolio_snapshot_obj = (
+        in_pod_financial_mirror.get("portfolio_snapshot")
+        if isinstance(in_pod_financial_mirror, dict)
+        else None
+    )
+    portfolio_holdings_obj = (
+        portfolio_snapshot_obj.get("holdings") if isinstance(portfolio_snapshot_obj, dict) else None
+    )
+    has_in_pod_portfolio_positions = isinstance(portfolio_holdings_obj, dict) and bool(
+        portfolio_holdings_obj.get("positions")
+    )
+    portfolio_mirror = in_pod_financial_mirror if has_in_pod_portfolio_positions else None
+    plaid_mirror = (
+        in_pod_financial_mirror
+        if isinstance(in_pod_financial_mirror, dict)
+        and (
+            isinstance(in_pod_financial_mirror.get("financial.derived_v1"), dict)
+            or isinstance(in_pod_financial_mirror.get("nws_report"), dict)
+        )
+        else None
+    )
+
     portfolio = None
     if input.portfolio_context:
         state[STATE_PORTFOLIO_CONTEXT_ENABLED] = 2
         state[STATE_NATIVE_PORTFOLIO_READ] = True
+        if portfolio_mirror is not None:
+            state[STATE_IN_POD_PORTFOLIO_MIRROR] = portfolio_mirror
         portfolio = NativePortfolioContext(
-            owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
+            owner.owner,
+            input.thread_id,
+            input.run_id,
+            _portfolio_binding(owner),
+            prefetched_mirror=portfolio_mirror,
+        )
+    plaid = None
+    if input.plaid_context:
+        from hushh_mcp.one_adk.native_plaid_context import NativePlaidContext
+
+        state[STATE_PLAID_CLIENT_READY] = True
+        plaid = NativePlaidContext(
+            owner.owner,
+            input.thread_id,
+            input.run_id,
+            _portfolio_binding(owner),
+            prefetched_mirror=plaid_mirror,
         )
     turn = AdmittedNativePodTurn(
-        input.thread_id, input.run_id, state, input.message, decision, portfolio
+        input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid
     )
     return _stream_response(owner.stream_native(options, turn))
 
@@ -554,6 +635,46 @@ async def finish_native_portfolio_read(
     return Response(status_code=204)
 
 
+@router.post("/plaid-context", status_code=204)
+async def finish_native_plaid_read(
+    request: Request, owner: PodChatContext = Depends(context)
+) -> Response:
+    from json import loads
+
+    from hushh_mcp.one_adk.native_plaid_context import resolve_native_plaid
+
+    await owner.require_access()
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(15):
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > 131_072:
+                    raise HTTPException(413, detail={"code": "POD_CHAT_PLAID_RESULT_TOO_LARGE"})
+                raw.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, detail={"code": "POD_CHAT_PLAID_REQUEST_EXPIRED"}) from None
+    try:
+        body = loads(raw)
+        if not isinstance(body, dict) or set(body) != {"threadId", "runId", "requestId", "result"}:
+            raise ValueError
+        if any(not isinstance(body[key], str) for key in ("threadId", "runId", "requestId")):
+            raise ValueError
+        await owner.require_access()
+        accepted = resolve_native_plaid(
+            owner=owner.owner,
+            thread=body["threadId"],
+            run=body["runId"],
+            request_id=body["requestId"],
+            binding=_portfolio_binding(owner),
+            result=body["result"],
+        )
+    except (ValueError, RecursionError):
+        raise HTTPException(400, detail={"code": "POD_CHAT_PLAID_RESULT_INVALID"}) from None
+    if not accepted:
+        raise HTTPException(409, detail={"code": "POD_CHAT_PLAID_REQUEST_EXPIRED"})
+    return Response(status_code=204)
+
+
 def _turn_transport(value: Any) -> str:
     if isinstance(value, NativePodChatRequest):
         return value.transport
@@ -581,7 +702,7 @@ async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSour
 
         input = await restore_resume(owner, input)
         state, options = trusted_state(input, owner)
-    except (ValidationError, owner_style.OwnerStyleError):
+    except (ValidationError, ValueError, owner_style.OwnerStyleError):
         raise HTTPException(400, detail={"code": "POD_CHAT_REQUEST_INVALID"}) from None
     except ActionDirectiveAuthorityError:
         raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"}) from None
@@ -946,6 +1067,31 @@ async def queued_input_status(
     return {"receipts": [_receipt(receipt) for receipt in receipts]}
 
 
+@router.get("/events")
+async def stream_owner_run_events(owner: PodChatContext = Depends(owner_context)):
+    """Lightweight per-owner turn lifecycle events for live cross-device mirroring."""
+    return _stream_response(subscribe_owner_run_events(owner.owner))
+
+
+@router.get("/runs/{conversation_id}/stream")
+async def attach_agent_turn_stream(
+    conversation_id: str, owner: PodChatContext = Depends(owner_context)
+):
+    """Attach a live mirror observer to an in-flight turn (replays frames + live tail)."""
+    attached = attach_pod_chat_frames(owner.owner, conversation_id)
+    if attached is None:
+        return Response(status_code=204)
+    transport, frames = attached
+    return EventSourceResponse(
+        frames,
+        headers={
+            "Cache-Control": "no-cache, no-store, no-transform",
+            "X-Accel-Buffering": "no",
+            "X-One-Chat-Transport": transport,
+        },
+    )
+
+
 @router.post("/runs/{conversation_id}/stop")
 async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(owner_context)):
     """End the running turn at its next step; queued messages come back unsent."""
@@ -1027,3 +1173,13 @@ async def record_information_request_submission(
     from api.routes.one.pod_consent_chat import record_request
 
     return await record_request(conversation_id, payload, owner, ONE_APP_NAME)
+
+
+@router.get("/information-requests/{bundle_id}/conversation")
+async def information_request_conversation(
+    bundle_id: uuid.UUID,
+    owner: PodChatContext = Depends(context),
+):
+    from api.routes.one.pod_consent_chat import find_request_conversation
+
+    return await find_request_conversation(bundle_id, owner, ONE_APP_NAME)

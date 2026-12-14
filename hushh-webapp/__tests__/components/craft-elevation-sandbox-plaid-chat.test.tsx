@@ -1,27 +1,38 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import {
-  SILENT_LOCATION_CONTINUATION_PROMPT,
-  isSilentConnectorContinuationPrompt,
-} from "@/components/agent/connector-read-receipt";
+  getConnectorAdapter,
+  isHiddenContinuationMessage,
+  listConnectorAdapters,
+} from "@/lib/connections/connector-adapter-registry";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { summarizePlaidVaultProjection } from "@/lib/kai/plaid-vault/projection-summary";
 
-describe("Craft elevation: silent chat continuations, brokerage tables, and Plaid metrics", () => {
-  it("suppresses synthetic Location and Plaid continuation prompts without hiding real user turns", () => {
-    expect(isSilentConnectorContinuationPrompt(SILENT_LOCATION_CONTINUATION_PROMPT)).toBe(true);
-    expect(
-      isSilentConnectorContinuationPrompt(
-        "I just connected Charles Schwab with Plaid. Summarize my connected accounts, balances, and updated financial scopes.",
-      ),
-    ).toBe(true);
-    expect(
-      isSilentConnectorContinuationPrompt(
-        "I just refreshed my Plaid bank accounts. Summarize my updated balances and confirm my shared scopes updated.",
-      ),
-    ).toBe(true);
-    expect(isSilentConnectorContinuationPrompt("what is the weather today")).toBe(false);
-    expect(isSilentConnectorContinuationPrompt("Ask Kushal for his investment portfolio")).toBe(false);
+describe("Craft elevation: typed connector continuations, brokerage tables, and Plaid metrics", () => {
+  it("suppresses hidden connector continuation turns strictly via typed metadata across every connector", () => {
+    for (const adapter of listConnectorAdapters()) {
+      const spec = adapter.buildContinuation();
+      expect(spec.provider).toBe(adapter.provider);
+      expect(spec.hidden).toBe(true);
+      expect(spec.prompt.length).toBeGreaterThan(20);
+      expect(isHiddenContinuationMessage({ role: "user", hiddenContinuation: true })).toBe(true);
+      expect(
+        isHiddenContinuationMessage({ role: "user", metadata: { hiddenContinuation: true } }),
+      ).toBe(true);
+    }
+    const plaidConnect = getConnectorAdapter("plaid").buildContinuation({
+      institutionName: "Charles Schwab",
+      action: "connected",
+    });
+    expect(plaidConnect).toMatchObject({
+      provider: "plaid",
+      hidden: true,
+      prompt: expect.stringContaining("Charles Schwab"),
+    });
+    // Negative control: plain user text without typed hiddenContinuation metadata is never hidden,
+    // even if a user types words resembling a continuation prompt.
+    expect(isHiddenContinuationMessage({ role: "user" })).toBe(false);
+    expect(isHiddenContinuationMessage({ role: "assistant", hiddenContinuation: true })).toBe(false);
   });
 
   it("formats brokerage holdings tables with right-aligned tabular numeric columns", () => {

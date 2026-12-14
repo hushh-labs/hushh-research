@@ -2,12 +2,51 @@ import AVFoundation
 import Foundation
 import WebRTC
 
+@MainActor
+protocol CallingAudioSessionAdapter: AnyObject {
+    func prepare()
+    func setEnabled(_ enabled: Bool)
+    func didActivate(_ session: AVAudioSession)
+    func didDeactivate(_ session: AVAudioSession)
+}
+
+@MainActor
+private final class CallingRTCAudioSessionAdapter: CallingAudioSessionAdapter {
+    func prepare() {
+        RTCAudioSession.sharedInstance().useManualAudio = true
+        RTCAudioSession.sharedInstance().isAudioEnabled = false
+    }
+    func setEnabled(_ enabled: Bool) { RTCAudioSession.sharedInstance().isAudioEnabled = enabled }
+    func didActivate(_ session: AVAudioSession) { RTCAudioSession.sharedInstance().audioSessionDidActivate(session) }
+    func didDeactivate(_ session: AVAudioSession) { RTCAudioSession.sharedInstance().audioSessionDidDeactivate(session) }
+}
+
+struct CallingMediaLease: Equatable {
+    let callID: UUID
+    let generation: UUID
+}
+
 struct CallingAudioGate {
+    private(set) var lease: CallingMediaLease?
     var activated = false
-    var verified = false
-    var muted = false
-    var enabled: Bool { activated && verified }
+    private(set) var verified = false
+    private(set) var muted = false
+    var enabled: Bool { lease != nil && activated && verified }
     var microphoneEnabled: Bool { enabled && !muted }
+
+    mutating func begin(_ lease: CallingMediaLease, osActivated: Bool) {
+        self = CallingAudioGate()
+        self.lease = lease
+        activated = osActivated
+    }
+    mutating func verify(_ lease: CallingMediaLease) {
+        guard self.lease == lease else { return }
+        verified = true
+    }
+    mutating func setMuted(_ muted: Bool, lease: CallingMediaLease) {
+        guard self.lease == lease else { return }
+        self.muted = muted
+    }
 }
 
 /// Native relay-only transport. CallKit activation and verified peer identity
@@ -23,23 +62,38 @@ final class CallingMedia: NSObject, RTCPeerConnectionDelegate {
     private var gathering: CheckedContinuation<Void, Error>?
     private var audioGate = CallingAudioGate()
     private var ownsAudio = false
+    private let audio: any CallingAudioSessionAdapter
+    // CallKit activation belongs to this provider's process audio session. Its
+    // callbacks have no call UUID; never manufacture one from the current call.
+    private var osAudioActivated = false
+    private var osAudioSession: AVAudioSession?
+    private var rtcActivationForwarded = false
     var connected: (() -> Void)?
     var failed: (() -> Void)?
 
-    func reserve() throws {
-        guard NativeAudioOwnership.claim(self, kind: .callKit) else { throw CallingError.microphoneBusy }
-        ownsAudio = true
-        RTCAudioSession.sharedInstance().useManualAudio = true
-        RTCAudioSession.sharedInstance().isAudioEnabled = false
+    init(audio: (any CallingAudioSessionAdapter)? = nil) {
+        self.audio = audio ?? CallingRTCAudioSessionAdapter()
+        super.init()
     }
 
-    func open(_ relay: [String: Any]) throws {
-        guard let factory, connection == nil, relay["iceTransportPolicy"] as? String == "relay",
+    func reserve(callID: UUID) throws -> CallingMediaLease {
+        if let lease = audioGate.lease {
+            guard ownsAudio, lease.callID == callID else { throw CallingError.microphoneBusy }
+            return lease
+        }
+        guard NativeAudioOwnership.claim(self, kind: .callKit) else { throw CallingError.microphoneBusy }
+        ownsAudio = true
+        let lease = CallingMediaLease(callID: callID, generation: UUID())
+        audioGate.begin(lease, osActivated: osAudioActivated)
+        audio.prepare()
+        synchronizeAudioActivation()
+        return lease
+    }
+
+    func open(_ relay: [String: Any], lease: CallingMediaLease) throws {
+        guard ownsAudio, audioGate.lease == lease, let factory, connection == nil, relay["iceTransportPolicy"] as? String == "relay",
               let servers = relay["iceServers"] as? [[String: Any]], !servers.isEmpty else { throw CallingError.invalid }
-        try reserve()
-        let audio = RTCAudioSession.sharedInstance()
-        audio.useManualAudio = true
-        audio.isAudioEnabled = false
+        audio.setEnabled(false)
         let config = RTCConfiguration()
         config.iceTransportPolicy = .relay
         config.sdpSemantics = .unifiedPlan
@@ -51,7 +105,7 @@ final class CallingMedia: NSObject, RTCPeerConnectionDelegate {
         }
         guard config.iceServers.count == servers.count,
               let peer = factory.peerConnection(with: config, constraints: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil), delegate: self)
-        else { NativeAudioOwnership.release(self); ownsAudio = false; throw CallingError.invalid }
+        else { stop(); throw CallingError.invalid }
         connection = peer
         Task { @MainActor [weak self, weak peer] in
             try? await Task.sleep(nanoseconds: 90_000_000_000)
@@ -112,29 +166,55 @@ final class CallingMedia: NSObject, RTCPeerConnectionDelegate {
         guard peer === connection else { throw CallingError.cancelled }
     }
     func audioActivated(_ session: AVAudioSession) {
-        guard ownsAudio, NativeAudioOwnership.setCallKitActivated(true, for: self) else { return }
-        RTCAudioSession.sharedInstance().audioSessionDidActivate(session)
+        osAudioSession = session
+        osAudioActivated = true
         audioGate.activated = true; updateAudio()
     }
     func audioDeactivated(_ session: AVAudioSession) {
-        guard ownsAudio, NativeAudioOwnership.setCallKitActivated(false, for: self) else { return }
+        osAudioSession = session
+        osAudioActivated = false
         audioGate.activated = false; updateAudio()
-        RTCAudioSession.sharedInstance().audioSessionDidDeactivate(session)
     }
-    func allowVerifiedAudio() { audioGate.verified = true; updateAudio() }
-    func mute(_ value: Bool) { audioGate.muted = value; updateAudio() }
+    func audioReset() {
+        osAudioActivated = false
+        audioGate.activated = false
+        stop()
+    }
+    func allowVerifiedAudio(_ lease: CallingMediaLease) { audioGate.verify(lease); updateAudio() }
+    func mute(_ value: Bool, lease: CallingMediaLease) { audioGate.setMuted(value, lease: lease); updateAudio() }
+    private func synchronizeAudioActivation() {
+        guard ownsAudio, audioGate.lease != nil,
+              NativeAudioOwnership.setCallKitActivated(osAudioActivated, for: self) else { return }
+        let session = osAudioSession ?? AVAudioSession.sharedInstance()
+        if osAudioActivated && !rtcActivationForwarded {
+            audio.didActivate(session)
+            rtcActivationForwarded = true
+        } else if !osAudioActivated && rtcActivationForwarded {
+            audio.didDeactivate(session)
+            rtcActivationForwarded = false
+        }
+    }
     private func updateAudio() {
         guard ownsAudio else { return }
+        synchronizeAudioActivation()
         let admitted = NativeAudioOwnership.allowsCallKitAudio(for: self)
-        RTCAudioSession.sharedInstance().isAudioEnabled = admitted && audioGate.enabled && connection != nil
+        audio.setEnabled(admitted && audioGate.enabled && connection != nil)
         track?.isEnabled = admitted && audioGate.microphoneEnabled
     }
     func stop() {
         audioGate = CallingAudioGate()
-        if ownsAudio { updateAudio() }
+        if ownsAudio { audio.setEnabled(false) }
         gathering?.resume(throwing: CallingError.cancelled); gathering = nil
         track?.isEnabled = false; track = nil
         connection?.close(); connection = nil
+        // Balance the SDK's external-activation registration before handing the
+        // audio owner back. This detaches WebRTC; it does not invent a CallKit
+        // callback or change the independently observed provider-global state.
+        if rtcActivationForwarded, ownsAudio,
+           NativeAudioOwnership.setCallKitActivated(false, for: self) {
+            audio.didDeactivate(osAudioSession ?? AVAudioSession.sharedInstance())
+        }
+        rtcActivationForwarded = false
         NativeAudioOwnership.release(self)
         ownsAudio = false
     }

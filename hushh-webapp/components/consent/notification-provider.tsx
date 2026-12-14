@@ -35,6 +35,7 @@ import {
   useState,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { scheduledRunNotificationTarget } from "@/lib/navigation/scheduled-run-link";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { Capacitor } from "@capacitor/core";
 import { useVault } from "@/lib/vault/vault-context";
@@ -1814,6 +1815,21 @@ export function ConsentNotificationProvider({
         return;
       }
 
+      if (msgType === "scheduled_run_update") {
+        const target = scheduledRunNotificationTarget(data);
+        const deliveryId = notificationEventDedupKey(msgType, data);
+        if (!target || !deliveryId || !applicationOwnerId ||
+            data.user_id !== applicationOwnerId || Capacitor.isNativePlatform()) return;
+        detail.accepted = true;
+        if (ingestedMessageIdsRef.current.has(deliveryId)) return;
+        ingestedMessageIdsRef.current.add(deliveryId);
+        toast.info("Scheduled run updated", {
+          id: `scheduled-run:${data.occurrence_id}`,
+          action: { label: "Open Tasks", onClick: () => router.push(target) },
+        });
+        return;
+      }
+
       if (msgType === "answer_request_changed") {
         if (
           !applicationOwnerId ||
@@ -2356,6 +2372,7 @@ export function ConsentNotificationProvider({
     isVaultUnlocked,
     showOneLocationWorkflowNotification,
     applicationOwnerId,
+    router,
   ]);
 
   useEmergencySmsDeliveryRecovery({

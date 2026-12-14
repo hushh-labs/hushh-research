@@ -44,6 +44,7 @@ text again.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -67,6 +68,7 @@ CONSENT_ACCESS_ENDED_PREFIX = "hussh:consent_access_ended:"
 # Per-invocation: {bundle_id: neutral note} for bundles to redact this turn.
 STATE_ENDED_CONSENT = "temp:hussh:ended_consent_access"
 MAX_TAGGED_INVOCATIONS = 200
+CONSENT_ACCESS_LOOKUP_TIMEOUT_SECONDS = 5.0
 # The answer turn's instruction fences the shared text between these markers
 # (``consent_continuation_instruction``); no other turn may carry one.
 _FENCE_MARKER = "BEGIN SHARED-"
@@ -160,11 +162,19 @@ def _answered_in_another_turn(state: Any, bundle_id: str, invocation_id: str) ->
     return isinstance(tagged, list) and bool(tagged) and invocation_id not in tagged
 
 
-async def track_consent_access(callback_context: Any, *, lookup: BundleLookup) -> None:
+async def track_consent_access(
+    callback_context: Any,
+    *,
+    lookup: BundleLookup,
+    lookup_timeout_seconds: float = CONSENT_ACCESS_LOOKUP_TIMEOUT_SECONDS,
+) -> None:
     """Before-agent: tag this invocation while shared access is live, latch its end.
 
     Pure over its inputs apart from the injected ``lookup(owner_id, bundle_id)``,
     which must be requester-bound (a bundle the owner did not send is absent).
+    Active bundle lookups run concurrently with a bounded per-call timeout so
+    multi-bundle conversations pay one parallel RTT instead of N serial RTTs,
+    failing closed (redacting for this turn) on any lookup error or timeout.
     """
     state = getattr(callback_context, "state", None)
     if state is None:
@@ -191,33 +201,54 @@ async def track_consent_access(callback_context: Any, *, lookup: BundleLookup) -
             state[consent_access_ended_state_key(bundle_id)] = current_outcome
 
     ended: dict[str, str] = {}
+    bundles_to_check: list[str] = []
     for bundle_id in tagged_bundles(state):
         if _state_get(state, consent_access_ended_state_key(bundle_id)):
             ended[bundle_id] = _note_for(state, bundle_id)
             continue
-        try:
-            bundle = await lookup(owner_id, bundle_id)
-            if not isinstance(bundle, Mapping) or any(
-                item.get("status") == "granted" and item.get("accessReady") is False
-                for item in bundle.get("items") or []
-                if isinstance(item, Mapping)
-            ):
-                raise ValueError("consent_access_not_ready")
-            outcome = access_ended_outcome(bundle)
-            if bundle_id == current_bundle and outcome:
-                state[STATE_CONSENT_CONTINUATION] = None
-        except Exception as exc:  # noqa: BLE001 - unknown means redact, this turn only
-            logger.warning("one.consent_access_check_failed error=%s", type(exc).__name__)
-            ended[bundle_id] = _note_for(state, bundle_id)
-            if bundle_id == current_bundle:
-                state[STATE_CONSENT_CONTINUATION] = None
-            continue
-        if outcome:
-            state[consent_access_ended_state_key(bundle_id)] = outcome
-            logger.info("one.consent_access_ended bundle=%s outcome=%s", bundle_id, outcome)
-            ended[bundle_id] = _note_for(state, bundle_id)
-        else:
-            _append_invocation(state, bundle_id, invocation_id)
+        bundles_to_check.append(bundle_id)
+
+    if bundles_to_check:
+
+        async def _bounded_lookup(target_bundle_id: str) -> Mapping[str, Any] | None:
+            return await asyncio.wait_for(
+                lookup(owner_id, target_bundle_id),
+                timeout=lookup_timeout_seconds,
+            )
+
+        lookup_results = await asyncio.gather(
+            *(_bounded_lookup(target_id) for target_id in bundles_to_check),
+            return_exceptions=True,
+        )
+
+        for bundle_id, raw_result in zip(bundles_to_check, lookup_results, strict=True):
+            if isinstance(raw_result, asyncio.CancelledError):
+                raise raw_result
+            try:
+                if isinstance(raw_result, BaseException):
+                    raise raw_result
+                bundle = raw_result
+                if not isinstance(bundle, Mapping) or any(
+                    item.get("status") == "granted" and item.get("accessReady") is False
+                    for item in bundle.get("items") or []
+                    if isinstance(item, Mapping)
+                ):
+                    raise ValueError("consent_access_not_ready")
+                outcome = access_ended_outcome(bundle)
+                if bundle_id == current_bundle and outcome:
+                    state[STATE_CONSENT_CONTINUATION] = None
+            except Exception as exc:  # noqa: BLE001 - unknown means redact, this turn only
+                logger.warning("one.consent_access_check_failed error=%s", type(exc).__name__)
+                ended[bundle_id] = _note_for(state, bundle_id)
+                if bundle_id == current_bundle:
+                    state[STATE_CONSENT_CONTINUATION] = None
+                continue
+            if outcome:
+                state[consent_access_ended_state_key(bundle_id)] = outcome
+                logger.info("one.consent_access_ended bundle=%s outcome=%s", bundle_id, outcome)
+                ended[bundle_id] = _note_for(state, bundle_id)
+            else:
+                _append_invocation(state, bundle_id, invocation_id)
     if ended:
         state[STATE_ENDED_CONSENT] = ended
 

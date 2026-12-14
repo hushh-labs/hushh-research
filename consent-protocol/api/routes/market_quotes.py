@@ -28,7 +28,7 @@ import hashlib
 import logging
 import math
 from datetime import datetime, timezone
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -60,6 +60,7 @@ PUBLIC_AUDIENCE = UserID("public-market-quotes")
 # module cache. Stale is generous on purpose — serving a quote a few minutes old beats serving a
 # blank strip when a provider is in cooldown.
 FRESH_TTL_SECONDS = 120
+LIVE_FRESH_TTL_SECONDS = 2
 STALE_TTL_SECONDS = 3_600
 
 
@@ -90,14 +91,15 @@ def normalize_symbols(raw: str) -> list[str]:
     return list(seen)[:MAX_SYMBOLS]
 
 
-def quotes_cache_key(symbols: list[str]) -> str:
+def quotes_cache_key(symbols: list[str], *, live: bool = False) -> str:
     """A stable key for a symbol set, under the price-sensitive `quotes:` prefix.
 
     Hashed rather than joined: the raw list would make a key hundreds of characters long, and the
     cache key is a Postgres primary key.
     """
     digest = hashlib.sha256(",".join(sorted(symbols)).encode("utf-8")).hexdigest()[:32]
-    return f"quotes:public:batch:{digest}"
+    tier = "live" if live else "batch"
+    return f"quotes:public:{tier}:{digest}"
 
 
 @router.get("/quotes")
@@ -105,10 +107,15 @@ async def public_market_quotes(
     symbols: str = Query(
         ..., min_length=1, max_length=1_024, description="Comma-separated tickers"
     ),
+    live: Annotated[
+        bool,
+        Query(description="Tighten open-session freshness for active live views"),
+    ] = False,
 ) -> dict[str, Any]:
     requested = normalize_symbols(symbols)
     if not requested:
         raise HTTPException(status_code=400, detail="No valid ticker symbols were provided.")
+    is_live = live is True
 
     async def load() -> dict[str, Any]:
         quotes = await fetch_market_data_batch(requested, PUBLIC_AUDIENCE, None)
@@ -121,7 +128,8 @@ async def public_market_quotes(
             raise RuntimeError("public_quotes_unavailable")
         return {"quotes": quotes if isinstance(quotes, dict) else {}}
 
-    cache_key = quotes_cache_key(requested)
+    cache_key = quotes_cache_key(requested, live=is_live)
+    fresh_ttl = LIVE_FRESH_TTL_SECONDS if is_live else FRESH_TTL_SECONDS
     try:
         (
             payload,
@@ -131,10 +139,10 @@ async def public_market_quotes(
             cache_hit,
         ) = await _get_or_refresh_public_module(
             key=cache_key,
-            fresh_ttl_seconds=FRESH_TTL_SECONDS,
+            fresh_ttl_seconds=fresh_ttl,
             stale_ttl_seconds=STALE_TTL_SECONDS,
             fetcher=load,
-            warm_source="public_quotes",
+            warm_source="public_quotes_live" if is_live else "public_quotes",
         )
     except MarketPriceRefreshPaused:
         # When US markets are closed and this exact batch hash has never been cached,
@@ -175,6 +183,18 @@ async def public_market_quotes(
             **quote_observation_fields(resolved[symbol], stale=stale),
             "company_name": resolved[symbol].get("company_name") or symbol,
             "source": resolved[symbol].get("source") or "Unknown",
+            **(
+                {"sparkline": resolved[symbol]["sparkline"]}
+                if isinstance(resolved[symbol].get("sparkline"), list)
+                and len(resolved[symbol]["sparkline"]) >= 2
+                else {}
+            ),
+            **(
+                {"sparkline_points": resolved[symbol]["sparkline_points"]}
+                if isinstance(resolved[symbol].get("sparkline_points"), list)
+                and len(resolved[symbol]["sparkline_points"]) >= 2
+                else {}
+            ),
         }
         for symbol in requested
         if isinstance(resolved.get(symbol), dict)

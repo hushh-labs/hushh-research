@@ -48,8 +48,8 @@ export function useMarketingPreference(userId: string | null, surface: "setup" |
     }
   }, [current, scope, empty, userId]);
   useEffect(() => { void refresh(); }, [refresh]);
-  const save = async (enabled: boolean, frequency: EmailFrequency) => {
-    if (!canAct() || action !== scope.action || !visible.value || visible.loading || scope.saving) return;
+  const save = async (enabled: boolean, frequency: EmailFrequency): Promise<boolean> => {
+    if (!canAct() || action !== scope.action || !visible.value || visible.loading || scope.saving) return false;
     const attempt = scope.sequence;
     const isCurrent = () => current() && scope.sequence === attempt;
     const native = Capacitor.isNativePlatform(), privacy = nativePrivacyObservation();
@@ -67,6 +67,7 @@ export function useMarketingPreference(userId: string | null, surface: "setup" |
         error: "Couldn’t confirm the email preference. Review the form before trying again." });
       const value = await operation;
       if (isCurrent()) setSnapshot((s) => ({ ...s, value, enabledDraft: value.enabled, frequencyDraft: value.frequency, busy: false, saved: true }));
+      return true;
     } catch (error) {
       if (isCurrent()) {
         const verificationRequired = error instanceof EmailVerificationRequired;
@@ -74,6 +75,7 @@ export function useMarketingPreference(userId: string | null, surface: "setup" |
           error: verificationRequired ? "Verify your account email before subscribing. You can still save an opt-out." :
             "Email preference was not confirmed. Refresh before choosing again." }));
       }
+      return false;
     } finally {
       if (isCurrent()) scope.saving = false;
     }

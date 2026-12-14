@@ -268,6 +268,22 @@ describe("VaultFlow create validation", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("recovers cleanly into vault creation when cached checkVault disagrees with 404 getVaultState", async () => {
+    checkVaultMock.mockResolvedValue(true);
+    getVaultStateMock.mockRejectedValueOnce(
+      Object.assign(new Error("Vault not found"), {
+        name: "VaultNotFoundError",
+        code: "VAULT_NOT_FOUND",
+        status: 404,
+      }),
+    );
+
+    render(<VaultFlow user={user} onSuccess={vi.fn()} />);
+
+    expect(await screen.findByLabelText("Password")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
   it("does not retry metadata after sign-out starts", async () => {
     vi.useFakeTimers();
     try {

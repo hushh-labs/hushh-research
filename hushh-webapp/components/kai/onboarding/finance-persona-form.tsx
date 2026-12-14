@@ -4,8 +4,9 @@ import { useId, useRef, useState, type FormEvent } from "react";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Check } from "@/components/icons";
 import { KAI_PREFERENCE_QUESTIONS } from "@/lib/kai/preference-questions";
+import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
 import {
-  getInvestingPersona,
+  getEffectiveInvestingPersona,
   personaPlanningNote,
   type PersonaPreferences,
 } from "@/lib/kai/investing-persona";
@@ -65,26 +66,33 @@ function answer<T extends string>(
 
 export function FinancePersonaBadge({
   preferences,
+  model,
 }: {
   preferences: PersonaPreferences;
+  model?: DashboardViewModel;
 }) {
-  const persona = getInvestingPersona(preferences);
+  const persona = getEffectiveInvestingPersona(preferences, model);
   return (
     <span className={styles.badge} data-persona={persona.kind}>
-      {persona.label}
+      {persona.source === "portfolio"
+        ? `${persona.label} · From holdings`
+        : persona.label}
     </span>
   );
 }
 
 export function FinancePersonaReveal({
   preferences,
+  model,
   onDone,
   actionLabel,
 }: {
   preferences: PersonaPreferences;
+  model?: DashboardViewModel;
   onDone: () => void;
   actionLabel: string;
 }) {
+  const persona = getEffectiveInvestingPersona(preferences, model);
   return (
     <section className={styles.reveal} aria-label="Your investing persona">
       <h2
@@ -94,8 +102,8 @@ export function FinancePersonaReveal({
       >
         Your investing persona
       </h2>
-      <FinancePersonaBadge preferences={preferences} />
-      <p>{getInvestingPersona(preferences).description}</p>
+      <FinancePersonaBadge preferences={preferences} model={model} />
+      <p>{persona.description}</p>
       <p className="ui-text-helper-text">{personaPlanningNote(preferences)}</p>
       <ShellActionSurface
         variant="pill"

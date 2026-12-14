@@ -169,7 +169,12 @@ function browserPermission(): BrowserPermission {
 export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
   const { deliveryMode, deliveryDetail, retryPushRegistration, isRetryingPushRegistration } =
     useConsentNotificationState();
-  const [permission, setPermission] = useState<BrowserPermission>("unsupported");
+  const [permission, setPermission] = useState<BrowserPermission>(() => {
+    if (Capacitor.isNativePlatform()) {
+      return deliveryMode === "push_blocked" ? "denied" : "default";
+    }
+    return browserPermission();
+  });
   const [isRequestingPermission, setIsRequestingPermission] = useState(false);
   const alarmPermissionNeeded =
     Capacitor.isNativePlatform() && deliveryDetail === "native_emergency_alarm_not_authorized";
@@ -183,16 +188,11 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
 
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
-      if (deliveryMode === "push_blocked" || quietNative) {
-        setPermission("denied");
-      } else if (deliveryMode === "push_failed_fallback_active") {
-        setPermission("granted");
-      } else {
-        setPermission("default");
-      }
-    } else {
-      setPermission(browserPermission());
+      setPermission(deliveryMode === "push_blocked" || quietNative ? "denied" : "default");
+      return undefined;
     }
+    setPermission(browserPermission());
+    return undefined;
   }, [deliveryMode, quietNative]);
 
   if (deliveryDetail && UNSUPPORTED_DELIVERY_DETAILS.has(deliveryDetail)) {
@@ -214,7 +214,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
           retryPushRegistration();
           return;
         }
-        if (permission === "denied") {
+        if (permission === "denied" || quietNative) {
           const { NotificationSettingsService } = await import("@/lib/services/notification-settings-service");
           await NotificationSettingsService.open();
           return;
@@ -272,7 +272,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
           : "Notifications are off.";
 
   const actionLabel =
-    permission === "denied"
+    permission === "denied" || quietNative
       ? "Open settings"
       : alarmPermissionNeeded
         ? "Allow alarms"

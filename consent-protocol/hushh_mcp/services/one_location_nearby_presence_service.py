@@ -1564,6 +1564,12 @@ class OneLocationNearbyPresenceService:
         presence_version: int = 0,
     ) -> dict[str, Any]:
         owner_user_id = self._require_user(user_id)
+        from hushh_mcp.services.product_value_receipts import (
+            capture_value_epoch_sync,
+            record_location_effect_sync,
+        )
+
+        value_epoch = capture_value_epoch_sync(owner_user_id) if not command_operation_id else None
         result = self._store.checkout(
             owner_user_id,
             **(
@@ -1598,6 +1604,16 @@ class OneLocationNearbyPresenceService:
             if isinstance(result, dict)
             else False
         )
+        if not command_operation_id and checkout_transitioned and isinstance(result, dict):
+            presence_ref = str(result.get("presence_id") or "")
+            presence_ver = result.get("version")
+            if presence_ref and presence_ver is not None:
+                record_location_effect_sync(
+                    user_id=owner_user_id,
+                    kind="nearby_check_out",
+                    source_id=f"{presence_ref}:{presence_ver}",
+                    generation=value_epoch,
+                )
         return {
             **current,
             "checkedOut": bool(result.get("checked_out"))

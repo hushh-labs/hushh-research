@@ -6,18 +6,29 @@ const USER_ID = "user-synthetic-1";
 
 const nav = vi.hoisted(() => {
   let search = "";
+  let deferStageDrop = false;
   const listeners = new Set<() => void>();
   const hrefs: string[] = [];
   const navigate = (href: string) => {
     hrefs.push(href);
     const [path, query = ""] = href.split("?");
     if (path !== "/one/setup/finance/import") return;
+    if (deferStageDrop && !query.includes("stage=")) {
+      queueMicrotask(() => {
+        search = query;
+        listeners.forEach((listener) => listener());
+      });
+      return;
+    }
     search = query;
     listeners.forEach((listener) => listener());
   };
   return {
     hrefs,
     navigate,
+    setDeferStageDrop: (value: boolean) => {
+      deferStageDrop = value;
+    },
     getSearch: () => search,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -25,6 +36,7 @@ const nav = vi.hoisted(() => {
     },
     reset: () => {
       search = "";
+      deferStageDrop = false;
       hrefs.length = 0;
     },
   };
@@ -167,10 +179,21 @@ vi.mock("@/components/vault/vault-unlock-dialog", () => ({
 }));
 
 vi.mock("@/components/kai/views/portfolio-review-view", () => ({
-  PortfolioReviewView: ({ portfolioData, onReimport }: { portfolioData: { holdings?: unknown[] }; onReimport: () => void }) => (
+  PortfolioReviewView: ({
+    portfolioData,
+    onReimport,
+    onSaveComplete,
+  }: {
+    portfolioData: { holdings?: unknown[] };
+    onReimport: () => void;
+    onSaveComplete?: (saved: { holdings?: unknown[] }) => void;
+  }) => (
     <div data-testid="portfolio-review">
       review holdings: {portfolioData.holdings?.length ?? 0}
       <button type="button" onClick={onReimport}>Start over</button>
+      <button type="button" onClick={() => onSaveComplete?.(portfolioData)}>
+        Save to Vault
+      </button>
     </div>
   ),
 }));
@@ -202,7 +225,7 @@ vi.mock("@/lib/services/demo-mode-template-service", () => ({
 }));
 
 vi.mock("@/components/kai/views/dashboard-master-view", () => ({
-  DashboardMasterView: () => null,
+  DashboardMasterView: () => <div data-testid="dashboard-master-view" />,
 }));
 
 vi.mock("@/components/kai/views/analysis-view", () => ({
@@ -680,6 +703,27 @@ describe.each<Platform>(["web", "native"])(
       });
       expect(screen.getByTestId("portfolio-review")).toBeTruthy();
       expect(nav.getSearch()).toBe("stage=reviewing");
+    });
+
+    it("leaves review cleanly after Save to Vault without sticking on Checking holdings when router.replace drops stage=reviewing asynchronously", async () => {
+      seedCompletedImport(platform, "import_run_save_done");
+      nav.navigate(`${SETUP_PATH}?stage=reviewing`);
+      nav.setDeferStageDrop(true);
+
+      renderSetupImportFlow("synthetic-vault-key");
+
+      expect(await screen.findByTestId("portfolio-review")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Save to Vault" }));
+
+      await waitFor(() => expect(screen.queryByTestId("portfolio-review")).toBeNull());
+      expect(screen.queryByText(/Checking holdings/i)).toBeNull();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+      await waitFor(() => expect(nav.getSearch()).toBe(""));
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+      expect(screen.queryByText(/Checking holdings/i)).toBeNull();
+      expect(screen.queryByRole("progressbar")).toBeNull();
     });
   },
 );

@@ -333,6 +333,39 @@
       }
     },
     {
+      "id": "agent_identity_verification",
+      "parent": "agent_one",
+      "rollout": {
+        "kill_switch": null,
+        "rollback": "Disable the Identity integration and hide its KYC roster entry.",
+        "strategy": "internal"
+      },
+      "runtime": {
+        "adk_mode": "single_turn",
+        "factory": null,
+        "kind": "deterministic",
+        "transport": [
+          "in_process"
+        ]
+      },
+      "status": "experimental",
+      "surfaces": {
+        "a2a": false,
+        "android": true,
+        "chat": false,
+        "ios": true,
+        "mcp": false,
+        "not_applicable_reason": "Owner-initiated screen only. No chat, voice, A2A or MCP invocation.",
+        "voice": false,
+        "web": true
+      },
+      "wiring": {
+        "a2a_scope": null,
+        "in_process_dispatch": false,
+        "one_specialist_tool": null
+      }
+    },
+    {
       "id": "agent_kai",
       "parent": "agent_one",
       "rollout": {
@@ -747,7 +780,7 @@
       },
       "runtime": {
         "adk_mode": "task",
-        "factory": "hushh_mcp.one_adk.agent_tree._build_wallet_agent",
+        "factory": null,
         "kind": "adk",
         "transport": [
           "in_process",
@@ -894,6 +927,16 @@
       "lifecycle_status": "dev_only",
       "owner": "backend-agents-operons",
       "primary_access_path": "agent prompt-sync read path (GET /api/one/agent-prompt), flag-off"
+    },
+    {
+      "data_class": "personal_encrypted",
+      "exact_tables": [
+        "calendar_booking_records"
+      ],
+      "id": "calendar_booking_records",
+      "lifecycle_status": "current",
+      "owner": "backend-runtime-governance",
+      "primary_access_path": "Owner Calendar booking routes and the public guest booker. A guest reaches one record only through a sealed capability, and every owner read and write is scoped to the owner. Competing writes for one owner are serialized with a transaction advisory lock."
     },
     {
       "data_class": "personal_encrypted",
@@ -1355,6 +1398,28 @@
       "lifecycle_status": "customer0",
       "owner": "iam-consent-governance",
       "primary_access_path": "Per-user connect/disconnect status and encrypted credential envelope for one external MCP connector, via external_connector_credentials_service.py"
+    },
+    {
+      "data_class": "personal_metadata",
+      "exact_tables": [
+        "feed_attention_activations",
+        "feed_attention_case_state",
+        "feed_attention_preferences"
+      ],
+      "id": "feed_attention_owner_presentation",
+      "lifecycle_status": "uat_synthetic",
+      "owner": "backend-runtime-governance",
+      "primary_access_path": "Opt-in owner-authenticated Feed attention read and explicit presentation feedback; never source action authority."
+    },
+    {
+      "data_class": "reference",
+      "exact_tables": [
+        "feed_attention_runtime"
+      ],
+      "id": "feed_attention_runtime_switch",
+      "lifecycle_status": "uat_synthetic",
+      "owner": "repo-operations",
+      "primary_access_path": "Request-time server read of a single operator-controlled UAT presentation kill switch; no public write endpoint."
     },
     {
       "data_class": "workflow_state",
@@ -1911,11 +1976,13 @@
       "exact_tables": [
         "one_agent_engagement_sessions",
         "one_referral_activity_days",
+        "one_referral_activity_receipts",
         "one_referral_attributions",
         "one_referral_circle_contributions",
         "one_referral_circle_selections",
         "one_referral_circle_teams",
         "one_referral_codes",
+        "one_referral_completions",
         "one_referral_display_handles",
         "one_referral_events",
         "one_referral_fulfillment_records",
@@ -1925,19 +1992,21 @@
         "one_referral_network_circles",
         "one_referral_network_members",
         "one_referral_policies",
+        "one_referral_presence_progress",
         "one_referral_program_settings",
         "one_referral_relationships",
         "one_referral_reward_rounds",
         "one_referral_risk_reviews",
         "one_referral_score_events",
         "one_referral_scoring_jobs",
+        "one_referral_scoring_periods",
         "one_referral_streak_state",
         "one_referral_weekly_awards"
       ],
       "id": "one_referral_program",
       "lifecycle_status": "current",
       "owner": "iam-consent-governance",
-      "primary_access_path": "One referral program: server-minted public attribution slugs, pre-authentication attribution records bound to a canonical user only after sign-in, one referrer-to-referred relationship per referred user, server-calculated agent engagement sessions, an append-only idempotent event ledger, versioned qualification policy, and the human risk-review queue. Read by the Profile Referrals tab as aggregate counts and status words only. Migration 270 adds the gamification layer built on top of this graph: versioned program settings (points, milestones, streaks, flash windows, weekly schedule, prize catalogue) and the weekly reward round schedule slots. Migration 271 adds cumulative scoring: an append-only points ledger (one_referral_score_events), a durable worker queue enqueued atomically alongside each qualification transition (one_referral_scoring_jobs), a per-referrer streak-award watermark (one_referral_streak_state, recomputed from relationship qualification dates rather than stored incrementally), and published cumulative-ranking snapshots (one_referral_leaderboard_snapshots / _entries) the dashboard reads instead of a live aggregate query. Migration 272 adds circles and milestones: an interval history of each user's single active referral-contest team (one_referral_circle_selections, new and referral-owned -- it never writes to one_location_circles or one_location_circle_memberships), an append-only settled-once record of which team gets credit for each qualified relationship resolved at event time (one_referral_circle_contributions, COUNT(*) per circle_id is the team's raw cumulative score), lifetime once-only milestone entitlements (one_referral_milestone_entitlements), and a staff review/fulfillment foundation with no shipping or purchase capability (one_referral_fulfillment_records). Migration 273 adds one_referral_display_handles: an opt-in, self-chosen public alias distinct from actor_identity_cache.display_name, so a referrer who has not set one has no public leaderboard identity and is rendered as an anonymous placeholder rather than their real/account name. Migration 274 adds one_referral_weekly_awards: finalized weekly rank-1/2/3 prize awards, unique on (reward_round_id, award_slot) only -- deliberately never on user_id, because the program is cumulative with no weekly reset and a previous winner is expected to win again in a later round without earning anything new that week. cumulative_points_at_cutoff is a frozen snapshot written once at finalization; winning never writes back to one_referral_score_events, so a prize is never itself a point award, and re-running finalization for an already-finalized round is a no-op via ON CONFLICT DO NOTHING on that same unique pair. Migration 347 separates referral points and loyalty coins, replaces the historical referral-date streak interpretation with atomic per-owner calendar-day app attendance, adds immutable inherited referral-network membership with late-parent subtree reconciliation, records real completed One ADK replies as content-free transactional usage events, and exposes owner-scoped direct-member display names plus reward claim state. Published individual rank uses coins; referral-network circle rank uses qualified descendant counts independently of Location Circle permissions. Migration 348 credits the current atomic Memory save through confirmed pkm_events content_write provenance, excluding upgrade, projection and maintenance events and sharing the legacy once-per-owner/day reward key."
+      "primary_access_path": "One referral program: server-minted public attribution slugs, pre-authentication attribution records bound to a canonical user only after sign-in, one referrer-to-referred relationship per referred user, server-calculated agent engagement sessions, an append-only idempotent event ledger, versioned qualification policy, and the human risk-review queue. Read by the Profile Referrals tab as aggregate counts and status words only. Migration 270 adds the gamification layer built on top of this graph: versioned program settings (points, milestones, streaks, flash windows, weekly schedule, prize catalogue) and the weekly reward round schedule slots. Migration 271 adds cumulative scoring: an append-only points ledger (one_referral_score_events), a durable worker queue enqueued atomically alongside each qualification transition (one_referral_scoring_jobs), a per-referrer streak-award watermark (one_referral_streak_state, recomputed from relationship qualification dates rather than stored incrementally), and published cumulative-ranking snapshots (one_referral_leaderboard_snapshots / _entries) the dashboard reads instead of a live aggregate query. Migration 272 adds circles and milestones: an interval history of each user's single active referral-contest team (one_referral_circle_selections, new and referral-owned -- it never writes to one_location_circles or one_location_circle_memberships), an append-only settled-once record of which team gets credit for each qualified relationship resolved at event time (one_referral_circle_contributions, COUNT(*) per circle_id is the team's raw cumulative score), lifetime once-only milestone entitlements (one_referral_milestone_entitlements), and a staff review/fulfillment foundation with no shipping or purchase capability (one_referral_fulfillment_records). Migration 273 adds one_referral_display_handles: an opt-in, self-chosen public alias distinct from actor_identity_cache.display_name, so a referrer who has not set one has no public leaderboard identity and is rendered as an anonymous placeholder rather than their real/account name. Migration 274 adds one_referral_weekly_awards: finalized weekly rank-1/2/3 prize awards, unique on (reward_round_id, award_slot) only -- deliberately never on user_id, because the program is cumulative with no weekly reset and a previous winner is expected to win again in a later round without earning anything new that week. cumulative_points_at_cutoff is a frozen snapshot written once at finalization; winning never writes back to one_referral_score_events, so a prize is never itself a point award, and re-running finalization for an already-finalized round is a no-op via ON CONFLICT DO NOTHING on that same unique pair. Migration 347 separates referral points and loyalty coins, replaces the historical referral-date streak interpretation with atomic per-owner calendar-day app attendance, adds immutable inherited referral-network membership with late-parent subtree reconciliation, records real completed One ADK replies as content-free transactional usage events, and exposes owner-scoped direct-member display names plus reward claim state. Published individual rank uses coins; referral-network circle rank uses qualified descendant counts independently of Location Circle permissions. Migration 348 credits the current atomic Memory save through confirmed pkm_events content_write provenance, excluding upgrade, projection and maintenance events and sharing the legacy once-per-owner/day reward key. Migration 480 installs inert, owner-bound completion receipts and immutable scoring periods. Hosted provider-confirmed email, executed Calendar proposals and canonical owner-confirmed PKM commits deduplicate by physical effect. Active projections bind awards, direct referrals and snapshots to one scoring period; activation remains unavailable until all required receipt, qualification and Matrix capabilities exist. Migration 481 adds owner-period presence progress with unioned server-bounded intervals. First beats, replay, background and idle gaps do not earn time or points; current-period referral setup and identity prerequisites remain enforced. A completed verified action or 900 active seconds satisfies qualification; clients never submit a duration or award amount. Migration 482 admits command-backed Location effects, approved CRM mutations with successful readback, and approved succeeded Drive grants through deferred authoritative settlement triggers. No optional observation or client success report becomes reward authority. Source identity and original occurrence time prevent replay credit."
     },
     {
       "data_class": "workflow_state",
@@ -2803,6 +2872,29 @@
         "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.wallet.card.public.token"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "unknown"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": null,
+      "page_file": "app/calendar/book/page.tsx",
+      "pathname": "/calendar/book",
+      "route_mode": "hidden",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.calendar.book"
       }
     },
     {
@@ -4076,6 +4168,31 @@
         "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.goals"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "Forced read on entry, Stripe return and explicit retry; bounded polling for pending verification",
+        "resource_classes": [
+          "user_metadata"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-identity-verification",
+      "page_file": "app/one/identity-verification/page.tsx",
+      "pathname": "/one/identity-verification",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "identity_verification.leave"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.identity_verification"
       }
     },
     {
@@ -7594,28 +7711,28 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "7e64b273731d9b35429996539cb321ab17431df9d6b21d5bf7f2eeafa775cf0c",
-    "agent_registry": "867a865fb635b808d083a41c4a06c5665579b872dc01f1dcafd41b1406d9262c",
-    "cache_manifest": "516007b6fb7780078f954de203d5788928cfcabd730ff2e4eb286dbde8cbc982",
-    "data_plane": "d5afeaee9e2373c0e3351f393824399e567da595ee24b793b1a3328a734ddd9c",
+    "action_gateway": "077bcc6aed9a7a20be76596566f0802272e7030f4efa1b24affcbe47edfde10a",
+    "agent_registry": "8ca376c3370f5559df3fc6e6440e392d2782ada806003a53beb2a0169455b1b3",
+    "cache_manifest": "2e8085f0a31f8d18f58876870730f0653495be82aee656ab4ffb64b6451387bf",
+    "data_plane": "541b4eee178fb89c2a9131f6a56917090282e69363013ef402b3d4d1b02c8e56",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "9c091fc28aa1035f2a529fc5ab93011bd6e71346fdae68e704f83cb1e55bca1c",
-    "route_index": "a6a286221a8823e417d06477d1df777f47b37709ce5b15d500e5275ee1df6db0",
-    "route_layout": "d03e7f793c484e508e3d3bf84dcac0a40b0c6f233cd6c0d46115f4b333c9e7e0",
-    "surface_map": "0fc8d7244b38f1f8d0aadb951ceb911b7b3c1640bbd38784eb304ef62df1c375",
+    "one_specialist_tools": "b20ad03f47ab580f59d2fc86dab58f983abbb563c22b3e06bd5fed55bf1f5289",
+    "route_index": "071d4654fef6adb5ab526099b62404bb58042b9314f6194f5e1661348c689442",
+    "route_layout": "9793fee4bf223d1145b4db46ebe060dd463b4f1bd2cf7cbd2a52fe8db50118c2",
+    "surface_map": "61714bdead0fba442d42b0be5f2062f39d34c43493334d939d627a970e714076",
     "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 359,
-    "agents": 23,
+    "actions": 366,
+    "agents": 24,
     "aliases": 4,
     "decision_required": 2,
     "in_process_specialists": 7,
     "one_specialist_tools": 6,
-    "physical_routes": 168,
+    "physical_routes": 170,
     "semantic_routes": 17,
-    "table_families": 150
+    "table_families": 153
   }
 }

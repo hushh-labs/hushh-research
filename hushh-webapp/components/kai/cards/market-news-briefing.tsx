@@ -72,7 +72,9 @@ export function marketNewsImageUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
     const url = new URL(value);
-    if (url.hostname === "s.yimg.com" && url.pathname === "/rz/stage/p/yahoo_finance_en-US_h_p_finance_2.png") return null;
+    const host = url.hostname.toLowerCase();
+    if (host === "s.yimg.com" && url.pathname === "/rz/stage/p/yahoo_finance_en-US_h_p_finance_2.png") return null;
+    if (host === "chartmill.com" || host.endsWith(".chartmill.com")) return null;
     return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 }
@@ -150,7 +152,7 @@ export function OneMarketNewsRow({ row, showSummary = false, className }: {
             <span className="mt-1 line-clamp-2 text-xs leading-4 text-muted-foreground">{row.summary}</span>
           ) : null}
         </span>
-        <OneMarketNewsCover row={row} index={0} thumbnail className="h-14 w-14 shrink-0 rounded-lg [&_img]:!h-full [&_img]:!w-full [&_img]:object-cover [&_img[data-publisher-logo]]:!object-contain [&_img[data-publisher-logo]]:!p-3 sm:h-16 sm:w-16" />
+        <OneMarketNewsCover row={row} index={0} thumbnail className="h-14 w-14 shrink-0 rounded-lg [&_img]:!h-full [&_img]:!w-full [&_img]:object-cover [&_img[data-publisher-logo]]:!object-contain [&_img[data-publisher-logo]]:!p-3 sm:h-16 sm:w-16 sm:self-start" />
         <MaterialRipple variant="none" effect="fade" className="z-10" />
       </button>
     </article>

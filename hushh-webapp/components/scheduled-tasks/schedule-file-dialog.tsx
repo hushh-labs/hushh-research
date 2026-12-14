@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { isLastDayOfMonth } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -20,6 +21,8 @@ import {
   SCHEDULE_WEEKDAYS,
   PodScheduledTasksClient,
   scheduledTaskHref,
+  type MissedRunPolicy,
+  type MonthlyRule,
   type ScheduleFileSelection,
   type ScheduleRecurrence,
   type ScheduleRepeat,
@@ -30,6 +33,7 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { MissedRunField } from "./missed-run-field";
 
 export function ScheduleFileDialog({
   file,
@@ -38,6 +42,7 @@ export function ScheduleFileDialog({
   route = ROUTES.ONE_FILES,
   initialTime = "",
   initialRepeat,
+  initialMonthlyRule,
   reviewedClient,
   beforeConfirm,
   onScheduled,
@@ -48,16 +53,19 @@ export function ScheduleFileDialog({
   route?: string;
   initialTime?: string;
   initialRepeat?: FileScheduleRepeat;
+  initialMonthlyRule?: MonthlyRule;
   reviewedClient?: PodScheduledTasksClient;
   beforeConfirm?: (signal: AbortSignal) => Promise<void>;
   onScheduled?: (task: ScheduledTask) => void;
 }) {
   const [when, setWhen] = useState(initialTime);
   const repeatId = useId();
-  const [repeat, setRepeat] = useState<ScheduleRepeat | "selected-weekdays">(
-    initialRepeat === "weekdays" ? "selected-weekdays" : initialRepeat ?? "once",
+  const [repeat, setRepeat] = useState<ScheduleRepeat | "selected-weekdays" | "last-day-of-month">(
+    initialMonthlyRule === "last_day" ? "last-day-of-month" :
+      initialRepeat === "weekdays" ? "selected-weekdays" : initialRepeat ?? "once",
   );
   const [weekdays, setWeekdays] = useState([0, 1, 2, 3, 4]);
+  const [missedRunPolicy, setMissedRunPolicy] = useState<MissedRunPolicy>("skip");
   const [ends, setEnds] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -97,7 +105,10 @@ export function ScheduleFileDialog({
   useBackLayer(route, open ? 3 : 0, close);
   const available = status?.available && status.templates.includes(FILE_ORGANIZATION_TEMPLATE);
   const recurrenceAvailable = status?.repeat_modes?.includes("monthly") === true;
-  const canConfirm = available && (repeat === "once" || recurrenceAvailable);
+  const lastDay = repeat === "last-day-of-month";
+  const monthEndAvailable = recurrenceAvailable && status?.monthly_last_day_available === true;
+  const canConfirm = available && (repeat === "once" || recurrenceAvailable) &&
+    (!lastDay || monthEndAvailable);
 
   const schedule = async () => {
     const owner = snapshotValidatedAuthSessionOwner();
@@ -106,8 +117,10 @@ export function ScheduleFileDialog({
     const runAt = approved.current?.runAt ?? Math.floor(start.getTime() / 1000);
     const timezone = approved.current?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
     const recurrence = approved.current ? approved.current.recurrence : repeat === "once" ? undefined : {
-      repeat: repeat === "selected-weekdays" ? "weekly" as const : repeat,
+      repeat: repeat === "selected-weekdays" ? "weekly" as const : lastDay ? "monthly" as const : repeat,
       ...(repeat === "selected-weekdays" ? { weekdays } : {}),
+      ...(lastDay ? { monthlyRule: "last_day" as const } : {}),
+      ...(status?.recurrence_controls_available ? { missedRunPolicy } : {}),
       endsAt: Math.floor(new Date(ends).getTime() / 1000),
     };
     if (pending.current) return;
@@ -121,6 +134,10 @@ export function ScheduleFileDialog({
     }
     if (recurrence?.weekdays && !recurrence.weekdays.includes((start.getDay() + 6) % 7)) {
       setMessage("Choose a first run that falls on one of the selected days.");
+      return;
+    }
+    if (!approved.current && recurrence?.monthlyRule && !isLastDayOfMonth(start)) {
+      setMessage("Choose the last day of a month for the first run.");
       return;
     }
     const expiresAt = recurrence?.endsAt ?? runAt + 86_400;
@@ -216,6 +233,8 @@ export function ScheduleFileDialog({
                   <SelectItem value="weekly">Weekly</SelectItem>
                   <SelectItem value="selected-weekdays">Selected days</SelectItem>
                   <SelectItem value="monthly">Monthly</SelectItem>
+                  {(monthEndAvailable || lastDay) &&
+                    <SelectItem value="last-day-of-month">Last day of each month</SelectItem>}
                 </SelectContent>
               </Select>
             </div>
@@ -243,10 +262,19 @@ export function ScheduleFileDialog({
               </label>
             )}
             {repeat === "monthly" && <p className="text-xs text-muted-foreground">Months without the selected date are skipped.</p>}
+            {lastDay && monthEndAvailable && (
+              <p className="text-xs text-muted-foreground">Choose the last day of a month for the first run.</p>
+            )}
+            {repeat !== "once" && status?.recurrence_controls_available && (
+              <MissedRunField value={missedRunPolicy} onChange={setMissedRunPolicy} disabled={busy || unconfirmed} />
+            )}
           </div>
         )}
         {available && repeat !== "once" && !recurrenceAvailable && (
           <p role="status" className="text-sm text-muted-foreground">This private agent supports one-time schedules. Update it to repeat work.</p>
+        )}
+        {available && recurrenceAvailable && lastDay && !monthEndAvailable && (
+          <p role="status" className="text-sm text-muted-foreground">Month-end scheduling isn’t available on this private agent. Choose another repeat option.</p>
         )}
         <p className="text-xs text-muted-foreground">
           {available && status.authorization_limit_at

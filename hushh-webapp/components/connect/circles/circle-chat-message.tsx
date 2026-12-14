@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useRef, useState, type RefObject } from "react";
-import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, Pencil, Smile, Trash2 } from "@/components/icons";
+import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, FileText, Pencil, Smile, Trash2 } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
@@ -137,7 +137,18 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
               </button> : <div className={styles.quote}>Original message unavailable</div> : null}
               {image ? <ChatImage session={session} message={confirmed ? message : undefined} type={image.type} localImage={message.localImage} thumbnail={image.thumbnail} messagesLane={messagesLane}
                 visible={visible} layoutBlocked={layoutBlocked} scrollRoot={scrollRoot} onError={onMediaError} onViewerChange={(open) => onViewerChange(viewerId, open)} /> : null}
-              {file && confirmed && visible ? <ChatSharedFile session={session} message={message} type={file.type} name={file.name} onError={onMediaError} /> : null}
+              {file && visible ? (
+                confirmed ? (
+                  <ChatSharedFile session={session} message={message} type={file.type} name={file.name} onError={onMediaError} />
+                ) : (
+                  <div className="max-w-full rounded-xl bg-muted/70 p-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <FileText aria-hidden="true" className="size-5 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate text-sm">{file.name}</span>
+                    </div>
+                  </div>
+                )
+              ) : null}
               {message.content?.text ? <p data-location-type-role="body" dir="auto" className={`${styles.text} ${image || file ? styles.caption : ""}`}>{message.content.text}</p> : null}
             </>}
             <div data-connect-role="description" className={styles.meta}>

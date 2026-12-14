@@ -48,6 +48,8 @@ export type EmailUnsubscribeConfirmResult =
       state: "unavailable";
     };
 
+import { resolveAppEnvironment } from "@/lib/app-env";
+
 const PREVIEW_TOKENS = new Set([
   "uat-preview",
   "email-unsubscribe-probe",
@@ -64,11 +66,7 @@ const WELCOME_TOKEN_PATTERN =
   /^welcome\.[0-9a-f]{64}\.(?:[1-9][0-9]{0,9}|[1-9][0-9]{6,15}\.(?:0|[0-9a-f]{32})\.(?:0|[0-9a-f]{32}))\.[0-9a-f]{64}$/;
 
 export function isProductionEmailUnsubscribeEnv(): boolean {
-  return (
-    String(process.env.NEXT_PUBLIC_APP_ENV || "")
-      .trim()
-      .toLowerCase() === "production"
-  );
+  return resolveAppEnvironment() === "production";
 }
 
 export function classifyEmailUnsubscribeToken(

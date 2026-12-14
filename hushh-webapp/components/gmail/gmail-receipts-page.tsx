@@ -61,7 +61,9 @@ import { MailFollowups } from "@/components/gmail/mail-followups";
 import { MailHeader } from "@/components/gmail/mail-header";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import briefStyles from "@/components/gmail/mail-brief.module.css";
-import { MailOverviewError, prepareMailReply } from "@/lib/mail/mail-overview-client";
+import { MailOverviewError } from "@/lib/mail/mail-overview-client";
+import { prepareMessageAhead } from "@/lib/mail/prepared-message";
+import { prepareReply, prepareReplyAhead } from "@/lib/mail/prepared-reply";
 import { mailReplyFailureCopy } from "@/lib/mail/mail-overview-copy";
 import { useMailBrief } from "@/lib/mail/use-mail-brief";
 import { SetupCompletionFooter } from "@/components/onboarding/setup/setup-completion-footer";
@@ -216,7 +218,13 @@ export type GmailReceiptsPageProps = {
 
 export default function GmailReceiptsPage(props: GmailReceiptsPageProps) {
   const mail = usePrivateMailSession();
-  return <MailPageContent key={mail?.private && props.surface !== "kyc" ? mail.selected?.credentialId ?? "private" : "default"} {...props} />;
+  const stableModeKey =
+    props.surface === "kyc"
+      ? "kyc"
+      : mail?.private
+        ? "private"
+        : "default";
+  return <MailPageContent key={stableModeKey} {...props} />;
 }
 
 function MailPageContent({
@@ -1539,7 +1547,7 @@ function MailPageContent({
     setDraftBusy(request.key);
     setDraftFailure(null);
     try {
-      const { reply } = await prepareMailReply({ vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId: request.sourceId });
+      const { reply } = await prepareReply({ ownerKey: userId ?? "", vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId: request.sourceId });
       handleReplyToMail(reply, request.sourceId, request.draft);
     } catch (raw) {
       const error = raw instanceof MailOverviewError ? raw : new MailOverviewError("unknown", { cause: raw });
@@ -1548,7 +1556,18 @@ function MailPageContent({
       draftInFlight.current = false;
       setDraftBusy(null);
     }
-  }, [gmail.status?.google_sub, handleReplyToMail, vaultOwnerToken]);
+  }, [gmail.status?.google_sub, handleReplyToMail, userId, vaultOwnerToken]);
+  // The owner reaching for a Draft button gets its reply reference ready before the click lands.
+  const prepareDraftAhead = useCallback((request: DraftRequest) => {
+    if (!vaultOwnerToken || !userId) return;
+    prepareReplyAhead({ ownerKey: userId, vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId: request.sourceId });
+  }, [gmail.status?.google_sub, userId, vaultOwnerToken]);
+
+  // The owner reaching for a card's email gets it read before the click lands.
+  const prepareOpenAhead = useCallback((sourceId: string) => {
+    if (!vaultOwnerToken) return;
+    prepareMessageAhead({ vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId });
+  }, [gmail.status?.google_sub, vaultOwnerToken]);
 
   const openReceiptFinding = useCallback((id: string) => {
     setReceiptsView("all");
@@ -1626,7 +1645,7 @@ function MailPageContent({
           })(),
           {
             loading: "Disconnecting Mail...",
-            success: (savedReceiptsRemain) => savedReceiptsRemain ? "Mail disconnected. Saved receipts remain available; reconnect to open their original emails." : "Mail disconnected and Mail receipt data was deleted.",
+            success: (savedReceiptsRemain) => savedReceiptsRemain ? "Mail disconnected. Saved receipts stay; reconnect to open the originals." : "Mail disconnected. Receipts deleted.",
             error: (error) =>
               sanitizeGmailUserMessage(error, {
                 fallback:
@@ -2420,16 +2439,24 @@ function MailPageContent({
   }] });
   const briefProps = {
     brief: mailBrief.brief,
+    stage: mailBrief.stage,
     ownerInitial: (gmail.status?.google_email ?? "").trim().charAt(0).toUpperCase() || "Y",
     draftBusy,
     draftFailure,
     onWhy: setWhyTarget,
     onDraft: (request: DraftRequest) => void startDraft(request),
+    onDraftIntent: prepareDraftAhead,
+    onOpenIntent: prepareOpenAhead,
     onOpenReceipt: openReceiptFinding,
     onOpenFollowups: () => setWorkspace("followups"),
     onRetry: mailBrief.refresh,
     onReconnect: () => void handleConnectGmail(),
     onUnlock: () => setShowVaultUnlock(true),
+    // How far back to look is asked once per mailbox, here as on the private path.
+    scanWindow: {
+      onChoose: mailBrief.chooseScanWindow,
+      updating: mailBrief.brief.status === "loading" || mailBrief.brief.refreshing,
+    },
   };
   // The KYC screen: the existing request-and-review flow, unchanged. The panel
   // is keyed by owner and vault state so another person's drafts never carry over.
@@ -2668,9 +2695,13 @@ function MailPageContent({
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}
                         onDraft={briefProps.onDraft}
+                        onDraftIntent={briefProps.onDraftIntent}
+                        onOpenIntent={briefProps.onOpenIntent}
+                        stage={briefProps.stage}
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
+                        scanWindow={briefProps.scanWindow}
                       />} /> :
                         <MailFollowups
                         brief={mailBrief.brief}
@@ -2679,9 +2710,13 @@ function MailPageContent({
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}
                         onDraft={briefProps.onDraft}
+                        onDraftIntent={briefProps.onDraftIntent}
+                        onOpenIntent={briefProps.onOpenIntent}
+                        stage={briefProps.stage}
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
+                        scanWindow={briefProps.scanWindow}
                       />
                     ) : null}
                   </>

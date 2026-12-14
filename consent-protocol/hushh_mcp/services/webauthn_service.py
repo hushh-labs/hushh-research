@@ -258,7 +258,17 @@ def get_webauthn_settings() -> WebAuthnSettings:
     if origins_env:
         origins = tuple(o.strip() for o in origins_env.split(",") if o.strip())
     else:
-        origins = tuple(f"https://{host}" for host in (rp_id, f"uat.{rp_id}", f"dev.{rp_id}"))
+        default_hosts = [rp_id, f"uat.{rp_id}", f"dev.{rp_id}"]
+        if rp_id == "one.hushh.ai":
+            default_hosts.extend(
+                [
+                    "one.hussh.ai",
+                    "one.hussh.si",
+                    "stage.one.hussh.ai",
+                    "stage.one.hussh.si",
+                ]
+            )
+        origins = tuple(f"https://{host}" for host in dict.fromkeys(default_hosts))
     return WebAuthnSettings(rp_id=rp_id, rp_name=rp_name, origins=origins)
 
 

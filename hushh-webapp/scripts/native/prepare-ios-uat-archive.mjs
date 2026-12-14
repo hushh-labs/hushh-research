@@ -178,7 +178,13 @@ export function buildIosUatRuntimeEnv({
     NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED: firstConfiguredValue(
       "NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED",
       publicSources,
-      "false",
+      "true",
+    ),
+    NEXT_PUBLIC_PUPPY_ONE_ENABLED: firstConfiguredValue("NEXT_PUBLIC_PUPPY_ONE_ENABLED", publicSources, "0"),
+    NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED: firstConfiguredValue(
+      "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED",
+      publicSources,
+      "true",
     ),
   };
 }

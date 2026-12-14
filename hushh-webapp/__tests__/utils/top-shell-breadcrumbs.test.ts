@@ -37,7 +37,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(
       visibleTopShellBreadcrumbItems([
-        { label: "One", href: "/one" },
+        { label: "Dashboard", href: "/one" },
         { label: "Location", href: "/one/location" },
         { label: "Settings" },
       ]),
@@ -92,7 +92,7 @@ describe("top shell breadcrumbs", () => {
       width: "profile",
       align: "center",
       hideBack: false,
-      items: [{ label: "One", href: "/one" }, { label: "Connect" }],
+      items: [{ label: "Dashboard", href: "/one" }, { label: "Connect" }],
     };
     expect(resolveTopShellBreadcrumb("/one/connect")).toEqual(expected);
     expect(
@@ -135,7 +135,7 @@ describe("top shell breadcrumbs", () => {
       backHref: "/one",
       width: "profile",
       align: "center",
-      items: [{ label: "One", href: "/one" }, { label: "Calendar" }],
+      items: [{ label: "Dashboard", href: "/one" }, { label: "Calendar" }],
     });
   });
 
@@ -150,7 +150,7 @@ describe("top shell breadcrumbs", () => {
       width: "profile",
       align: "center",
       items: [
-        { label: "One", href: "/one" },
+        { label: "Dashboard", href: "/one" },
         { label: "Connected Systems", href: "/one/connected-systems" },
         { label: "CRM" },
       ],
@@ -164,7 +164,7 @@ describe("top shell breadcrumbs", () => {
       }),
     ).toMatchObject({
       items: [
-        { label: "One", href: "/one" },
+        { label: "Dashboard", href: "/one" },
         { label: "Connected Systems", href: "/one/connected-systems" },
         { label: "Chase" },
       ],
@@ -176,7 +176,7 @@ describe("top shell breadcrumbs", () => {
       backHref: "/one",
       width: "profile",
       align: "center",
-      items: [{ label: "One", href: "/one" }, { label: "Consent Center" }],
+      items: [{ label: "Dashboard", href: "/one" }, { label: "Consent Center" }],
     });
   });
 
@@ -188,7 +188,7 @@ describe("top shell breadcrumbs", () => {
       backHref: "/one/kai/analysis?tab=history",
       width: "profile",
       align: "center",
-      items: [{ label: "One", href: "/one" }, { label: "Consent Center" }],
+      items: [{ label: "Dashboard", href: "/one" }, { label: "Consent Center" }],
     });
   });
 
@@ -198,7 +198,7 @@ describe("top shell breadcrumbs", () => {
       width: "content",
       align: "center",
       suppressFallbackTitle: true,
-      items: [{ label: "One", href: "/one" }, { label: "Wallet" }],
+      items: [{ label: "Dashboard", href: "/one" }, { label: "Wallet" }],
     });
   });
 
@@ -225,7 +225,7 @@ describe("top shell breadcrumbs", () => {
       align: "center",
       hideBack: false,
       items: [
-        { label: "One", href: "/one" },
+        { label: "Dashboard", href: "/one" },
         { label: "Setup", href: "/one/setup" },
       ],
     });
@@ -370,7 +370,7 @@ describe("top shell breadcrumbs", () => {
       align: "center",
       hideBack: false,
       items: [
-        { label: "One", href: "/one" },
+        { label: "Dashboard", href: "/one" },
         { label: "Setup", href: "/one/setup" },
         {
           label:
@@ -415,7 +415,7 @@ describe("top shell breadcrumbs", () => {
       align: "center",
       hideBack: false,
       items: [
-        { label: "One", href: "/one" },
+        { label: "Dashboard", href: "/one" },
         { label: "Setup", href: "/one" },
         { label: "Mail" },
       ],
@@ -440,7 +440,7 @@ describe("top shell breadcrumbs", () => {
       backHref: "/one",
       width: "content",
       align: "center",
-      items: [{ label: "One", href: "/one" }, { label: "Setup" }],
+      items: [{ label: "Dashboard", href: "/one" }, { label: "Setup" }],
     });
 
     const fromSetup = new URLSearchParams("from=/one/setup");
@@ -459,7 +459,7 @@ describe("top shell breadcrumbs", () => {
       align: "center",
       hideBack: false,
       items: [
-        { label: "One", href: "/one" },
+        { label: "Dashboard", href: "/one" },
         { label: "Setup", href: "/one/setup" },
         { label: "Portfolio" },
       ],
@@ -471,7 +471,7 @@ describe("top shell breadcrumbs", () => {
       align: "center",
       hideBack: false,
       items: [
-        { label: "One", href: "/one" },
+        { label: "Dashboard", href: "/one" },
         { label: "Setup", href: "/one/setup" },
         { label: "Portfolio" },
       ],
@@ -526,7 +526,7 @@ describe("top shell breadcrumbs", () => {
       backHref: "/one",
       width: "profile",
       align: "center",
-      items: [{ label: "One", href: "/one" }],
+      items: [{ label: "Dashboard", href: "/one" }],
     });
 
     // Unsafe / protocol-relative origins are rejected → One dashboard fallback.
@@ -686,7 +686,7 @@ describe("top shell breadcrumbs", () => {
       width: "profile",
       align: "center",
       items: [
-        { label: "One", href: "/one" },
+        { label: "Dashboard", href: "/one" },
         { label: "Mail", href: "/one/gmail" },
         { label: "Legacy receipts" },
       ],
@@ -705,11 +705,11 @@ describe("top shell breadcrumbs", () => {
     for (const { path, label } of surfaces) {
       const expectedItems = path === "/one/location"
         ? [{ label: "Location" }]
-        : [{ label: "One", href: "/one" }, { label }];
+        : [{ label: "Dashboard", href: "/one" }, { label }];
       // No origin → Agents dashboard.
       expect(resolveTopShellBreadcrumb(path)).toEqual({
         backHref: "/one",
-        width: "profile",
+        width: path === "/one/location" ? "agent" : "profile",
         align: "center",
         items: expectedItems,
       });
@@ -720,7 +720,7 @@ describe("top shell breadcrumbs", () => {
         const fromOne = new URLSearchParams({ from: origin });
         expect(resolveTopShellBreadcrumb(path, fromOne)).toEqual({
           backHref: origin,
-          width: "profile",
+          width: path === "/one/location" ? "agent" : "profile",
           align: "center",
           items: expectedItems,
         });
@@ -784,10 +784,10 @@ describe("top shell breadcrumbs", () => {
       params.set("action", action);
       expect(resolveTopShellBreadcrumb("/one/location", params)).toEqual({
         backHref: "/one/location?view=now",
-        width: "profile",
+        width: "agent",
         align: "center",
         items: [
-          { label: "One", href: "/one" },
+          { label: "Dashboard", href: "/one" },
           { label: "Location", href: "/one/location" },
           { label },
         ],
@@ -805,10 +805,10 @@ describe("top shell breadcrumbs", () => {
       resolveTopShellBreadcrumb("/one/location", fromNearbyCheckIn),
     ).toEqual({
       backHref: "/one/location/check-in",
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [
-        { label: "One", href: "/one" },
+        { label: "Dashboard", href: "/one" },
         { label: "Location", href: "/one/location" },
         { label: "Private Check-In" },
       ],
@@ -830,7 +830,7 @@ describe("top shell breadcrumbs", () => {
     fromProfile.set("action", "check-in");
     expect(resolveTopShellBreadcrumb("/one/location", fromProfile)).toEqual({
       backHref: "/one/location?view=now",
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [
         { label: "Profile", href: "/one/profile" },
@@ -875,7 +875,7 @@ describe("top shell breadcrumbs", () => {
     );
     expect(settingsTrail?.backHref).toBe("/one/location?action=settings");
     expect(settingsTrail?.items.map((item) => item.label)).toEqual([
-      "One",
+      "Dashboard",
       "Location",
       "Emergency contacts",
     ]);
@@ -889,7 +889,7 @@ describe("top shell breadcrumbs", () => {
     const sosTrail = resolveTopShellBreadcrumb("/one/location", fromSos);
     expect(sosTrail?.backHref).toBe("/one/location?action=sos");
     expect(sosTrail?.items.map((item) => item.label)).toEqual([
-      "One",
+      "Dashboard",
       "Location",
       "Save My Soul",
       "Emergency contacts",
@@ -905,7 +905,7 @@ describe("top shell breadcrumbs", () => {
     );
     expect(unknownTrail?.backHref).toBe("/one/location?action=settings");
     expect(unknownTrail?.items.map((item) => item.label)).toEqual([
-      "One",
+      "Dashboard",
       "Location",
       "Emergency contacts",
     ]);
@@ -927,7 +927,7 @@ describe("top shell breadcrumbs", () => {
     );
     expect(sosRedirectedTrail?.backHref).toBe("/one/location?action=sos");
     expect(sosRedirectedTrail?.items.map((item) => item.label)).toEqual([
-      "One",
+      "Dashboard",
       "Location",
       "Save My Soul",
       "Emergency contacts",
@@ -942,6 +942,17 @@ describe("top shell breadcrumbs", () => {
     expect(
       resolveTopShellBreadcrumb("/one/location", fromPeopleCircle)?.backHref,
     ).toBe("/one/location?view=people");
+
+    // Unknown or stale ?action= slugs must never leak humanized placeholder
+    // labels like "Nonexistent Retired Slug" into the top-bar breadcrumb.
+    const unknownAction = new URLSearchParams();
+    unknownAction.set("action", "nonexistent-retired-slug");
+    expect(resolveTopShellBreadcrumb("/one/location", unknownAction)).toEqual({
+      backHref: "/one",
+      width: "agent",
+      align: "center",
+      items: [{ label: "Location" }],
+    });
   });
   it("retraces setup-hub-opened capabilities through their terminal acknowledgement", () => {
     // From the Set up One hub, capability handoffs carry ?from=/one/setup so the
@@ -1003,7 +1014,7 @@ describe("top shell breadcrumbs", () => {
         width: "content",
         align: "center",
         items: [
-          { label: "One", href: "/one" },
+          { label: "Dashboard", href: "/one" },
           { label: "Portfolio", href: "/one/kai?tab=portfolio" },
           { label },
         ],
@@ -1196,7 +1207,7 @@ it("labels the KYC screen KYC, with One (or where it was opened from) as its par
   expect(ROUTES.ONE_KYC).toBe("/one/kyc");
   expect(ROUTES.ONE_KYC).not.toBe(ROUTES.EMAIL_AGENT);
   const crumb = resolveTopShellBreadcrumb(ROUTES.ONE_KYC, new URLSearchParams());
-  expect(crumb?.items?.map(item => item.label)).toEqual(["One", "KYC"]);
+  expect(crumb?.items?.map(item => item.label)).toEqual(["Dashboard", "KYC"]);
   expect(crumb?.backHref).toBe(ROUTES.ONE_HOME);
   const profile = resolveTopShellBreadcrumb(ROUTES.ONE_KYC, new URLSearchParams({ from: ROUTES.PROFILE }));
   expect(profile?.items?.map(item => item.label)).toEqual(["Profile", "KYC"]);

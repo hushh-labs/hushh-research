@@ -13,6 +13,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from api.middleware import require_firebase_auth_read_only
 from api.routes.account import _require_account_deletion_cleanup_auth
 from api.utils.firebase_admin import get_firebase_auth_app
+from hushh_mcp.services.marketing_preferences import (
+    PreferenceConflict,
+    VerifiedEmailRequired,
+)
 from hushh_mcp.services.one_lifecycle_reminder_service import (
     drain_lifecycle_reminders,
     get_lifecycle_email_preference,
@@ -31,10 +35,13 @@ NO_STORE = {"Cache-Control": "private, no-store, max-age=0", "Pragma": "no-cache
 
 class LifecycleEmailPreferencePatch(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    enabled: bool
-    quietHoursEnabled: bool = False
+    enabled: bool | None = None
+    actionRemindersEnabled: bool | None = None
+    nudgesAndGuidesEnabled: bool | None = None
+    quietHoursEnabled: bool | None = None
     timeZone: str | None = Field(default=None, max_length=64)
     mutedSubagents: list[str] | None = Field(default=None, max_length=12)
+    expectedRevision: int | None = Field(default=None, ge=0)
 
 
 class WorkflowCheckpointAction(BaseModel):
@@ -75,12 +82,28 @@ async def patch_lifecycle_email_preferences(
             update_lifecycle_email_preference(
                 uid,
                 enabled=body.enabled,
+                action_reminders_enabled=body.actionRemindersEnabled,
+                nudges_and_guides_enabled=body.nudgesAndGuidesEnabled,
                 quiet_hours_enabled=body.quietHoursEnabled,
                 time_zone=body.timeZone,
+                time_zone_provided="timeZone" in body.model_fields_set,
                 muted_subagents=body.mutedSubagents,
+                expected_revision=body.expectedRevision,
             ),
             timeout=15,
         )
+    except VerifiedEmailRequired as exc:
+        raise HTTPException(
+            409,
+            {"code": "verified_email_required", "message": str(exc)},
+            headers=NO_STORE,
+        ) from None
+    except PreferenceConflict as exc:
+        raise HTTPException(
+            409,
+            {"code": "preference_conflict", "message": str(exc)},
+            headers=NO_STORE,
+        ) from None
     except ValueError as exc:
         raise HTTPException(400, str(exc), headers=NO_STORE) from None
     except PermissionError as exc:

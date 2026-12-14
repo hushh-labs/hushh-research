@@ -6,6 +6,7 @@ import {
   AppPageShell,
 } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
+import { isPuppyLiveOnBuild } from "@/lib/one/owner-cloud";
 import { PuppyOneSurface } from "@/components/agent/puppy-one-surface";
 
 /**
@@ -54,7 +55,11 @@ export default function PuppyOnePage() {
           stay one tap away on the strip; a broken link to Hussh One is the
           exception and stays on it unasked. */}
       <AppPageContentRegion className="flex min-h-0 flex-1 flex-col">
-        <PuppyOneSurface className="px-0 pt-0 sm:px-0" />
+        {isPuppyLiveOnBuild() ? (
+          <PuppyOneSurface className="px-0 pt-0 sm:px-0" />
+        ) : (
+          <p role="status" className="py-6 text-center text-muted-foreground">Puppy One is coming soon</p>
+        )}
       </AppPageContentRegion>
     </AppPageShell>
   );

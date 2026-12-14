@@ -103,7 +103,7 @@ def feed_attention_push(item_id: str) -> dict[str, Any]:
     }
 
 
-MUSE_BACKGROUND_NOTIFICATION_TYPES: frozenset[str] = frozenset(
+BACKGROUND_AGENCY_NOTIFICATION_TYPES: frozenset[str] = frozenset(
     {
         "pod_drafts_ready",
         "circle_rule_fulfilled",
@@ -124,7 +124,7 @@ def _bounded_count_label(count: int, singular: str, plural: str) -> str:
     return f"{count} {plural}"
 
 
-def build_muse_background_push(
+def build_background_agency_push(
     kind: str,
     *,
     ref_id: str,
@@ -138,8 +138,8 @@ def build_muse_background_push(
     * Deep-links straight to the Review Bar or Circle receipt surface.
     """
     clean_kind = str(kind or "").strip()
-    if clean_kind not in MUSE_BACKGROUND_NOTIFICATION_TYPES:
-        raise ValueError(f"Unsupported Muse notification kind: {kind!r}")
+    if clean_kind not in BACKGROUND_AGENCY_NOTIFICATION_TYPES:
+        raise ValueError(f"Unsupported background notification kind: {kind!r}")
     clean_ref = str(ref_id or "").strip()
     if not _OPAQUE_REF_RE.fullmatch(clean_ref):
         raise ValueError("ref_id must be an opaque identifier")
@@ -400,18 +400,18 @@ def start_feed_attention_loop(
 
 
 __all__ = [
+    "BACKGROUND_AGENCY_NOTIFICATION_TYPES",
     "DAILY_CAP",
     "ENABLE_ENV",
     "FEED_ATTENTION_BODY",
     "FEED_ATTENTION_NOTIFICATION_TYPE",
     "FEED_ATTENTION_PLATFORMS",
     "FEED_ATTENTION_TITLE",
-    "MUSE_BACKGROUND_NOTIFICATION_TYPES",
     "NOTABLE_EVENT_TYPES",
     "FeedCandidate",
     "FeedAttentionStore",
     "PostgresFeedAttentionStore",
-    "build_muse_background_push",
+    "build_background_agency_push",
     "feed_attention_enabled",
     "feed_attention_push",
     "get_offered_feed_item",

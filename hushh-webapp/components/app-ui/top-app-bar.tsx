@@ -226,7 +226,7 @@ function resolveCommonRouteBreadcrumb(
 ): TopShellBreadcrumbConfig | null {
   const section = getAgentSection(lastAgentSectionId);
   const backHref = section?.href ?? ROUTES.ONE_HOME;
-  const parentLabel = section?.label ?? "One";
+  const parentLabel = section?.label ?? "Dashboard";
 
   if (pathname === ROUTES.PROFILE) {
     return {
@@ -257,9 +257,16 @@ function getScrolledRouteTitle(pathname: string): {
   if (pathname === ROUTES.DEVELOPERS) {
     return { label: "Developers", icon: Code2, interactive: false as const };
   }
-  if (pathname === ROUTES.HOME || pathname === ROUTES.ONE_HOME) {
+  if (pathname === ROUTES.HOME) {
     return {
       label: "One",
+      icon: LayoutDashboard,
+      interactive: false as const,
+    };
+  }
+  if (pathname === ROUTES.ONE_HOME) {
+    return {
+      label: "Dashboard",
       icon: LayoutDashboard,
       interactive: false as const,
     };
@@ -1040,11 +1047,13 @@ const MemoizedAppTopShell = memo(function AppTopShellInner({ className, model }:
             "pointer-events-none relative flex w-full flex-col",
           )}
           style={
-            topShellBreadcrumb?.width === "profile"
-              ? APP_MEASURE_STYLES.reading
-              : topShellBreadcrumb?.width === "mutuals"
-                ? { maxWidth: "70rem" }
-                : { ...APP_SHELL_FRAME_STYLE, maxWidth: "80rem" }
+            topShellBreadcrumb?.width === "agent"
+              ? APP_MEASURE_STYLES.agent
+              : topShellBreadcrumb?.width === "profile"
+                ? APP_MEASURE_STYLES.reading
+                : topShellBreadcrumb?.width === "mutuals"
+                  ? { maxWidth: "70rem" }
+                  : { ...APP_SHELL_FRAME_STYLE, maxWidth: "80rem" }
           }
         >
           <div

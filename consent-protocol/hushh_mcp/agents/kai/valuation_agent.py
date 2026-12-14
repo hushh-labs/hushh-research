@@ -16,8 +16,8 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from hushh_mcp.agents.base_agent import HushhAgent
 from hushh_mcp.constants import GEMINI_MODEL
+from hushh_mcp.services.market_refresh_policy import MarketPriceRefreshPaused
 
 logger = logging.getLogger(__name__)
 
@@ -39,12 +39,11 @@ class ValuationInsight:
     price_target_consensus: Dict[str, Any] | None = None
 
 
-class ValuationAgent(HushhAgent):
+class ValuationAgent:
     """
     Valuation Agent - Performs quantitative valuation analysis.
 
-    ADK-compliant implementation that uses tools with proper consent validation.
-
+    Lightweight orchestrator backing Kai's native ADK 2.15 stock committee.
     Calculates financial metrics, compares to peers, and determines
     whether the stock is overvalued, fairly valued, or undervalued.
     """
@@ -53,17 +52,13 @@ class ValuationAgent(HushhAgent):
         self.agent_id = "valuation"
         self.processing_mode = processing_mode
         self.color = "#10b981"
-
-        # Initialize with proper ADK parameters
-        super().__init__(
-            name="Valuation Agent",
-            model=GEMINI_MODEL,  # Standardized model
-            system_prompt="""
-            You are a Valuation Expert focused on fair value, multiples, and DCF analysis.
-            Your job is to calculate financial metrics, compare with peers, and determine if a stock is overvalued or undervalued.
-            """,
-            required_scopes=["agent.kai.valuation"],
+        self.name = "Valuation Agent"
+        self.model = GEMINI_MODEL
+        self.system_prompt = (
+            "You are a Valuation Expert focused on fair value, multiples, and DCF analysis. "
+            "Your job is to calculate financial metrics, compare with peers, and determine if a stock is overvalued or undervalued."
         )
+        self.required_scopes = ["agent.kai.valuation"]
 
     async def analyze(
         self,
@@ -291,7 +286,7 @@ async def _valuation_measurements(
     async def fetch_optional_quote():
         try:
             return await fetch_market_data(ticker, user_id, consent_token)
-        except unavailable_error:
+        except (unavailable_error, MarketPriceRefreshPaused):
             return {"quote_unavailable": True}
 
     async def fetch_optional_consensus():
@@ -363,6 +358,41 @@ async def _valuation_measurements(
     return market_data, consensus, peer_data
 
 
+def _valuation_inputs_degraded(
+    market_data: dict[str, Any], gemini_analysis: dict[str, Any]
+) -> bool:
+    """Return True only when Valuation genuinely lacked price or valuation anchors.
+
+    Prior-close quotes (``is_stale`` outside market hours) and optional peer-group
+    multiples (``peer_coverage == 'unavailable'``) must not downgrade a complete
+    valuation when a real quote plus analyst targets or multiples are present.
+    """
+    if market_data.get("quote_unavailable"):
+        return True
+    price = market_data.get("price") or market_data.get("current_price")
+    if not isinstance(price, (int, float)) or price <= 0:
+        return True
+    consensus = market_data.get("target_consensus") or {}
+    targets = gemini_analysis.get("price_targets") or {}
+    has_targets = any(
+        isinstance(val, (int, float)) and val > 0
+        for val in (
+            consensus.get("target_mean"),
+            consensus.get("target_median"),
+            consensus.get("target_high"),
+            consensus.get("target_low"),
+            targets.get("base_case"),
+            targets.get("conservative"),
+            targets.get("optimistic"),
+        )
+    )
+    has_multiples = any(
+        isinstance(market_data.get(key), (int, float)) and market_data.get(key) > 0
+        for key in ("pe_ratio", "forward_pe", "pb_ratio", "ps_ratio", "ev_ebitda")
+    )
+    return not (has_targets or has_multiples)
+
+
 def _deep_valuation_insight(ticker, gemini_analysis, market_data):
     return ValuationInsight(
         summary=gemini_analysis.get("summary", f"Valuation analysis for {ticker}"),
@@ -375,9 +405,7 @@ def _deep_valuation_insight(ticker, gemini_analysis, market_data):
         confidence=gemini_analysis.get("confidence", 0.5),
         recommendation=gemini_analysis.get("recommendation", "fair"),
         market_snapshot=_provider_snapshot(market_data),
-        analysis_degraded=bool(
-            market_data.get("is_stale") or market_data.get("peer_coverage") == "unavailable"
-        ),
+        analysis_degraded=_valuation_inputs_degraded(market_data, gemini_analysis),
     )
 
 

@@ -1,6 +1,6 @@
 """Stage 2a verification: Unified Zero-Content Wake Coalescer, 6-surface prompt-injection
 quarantine, non-aggressive memory/wiki curation, Sentinel connector egress allowlist,
-and zero-PII Muse notifications across Personal Sandbox (ace), GCP BYOC, and Azure BYOC.
+and zero-PII background agency notifications across Personal Sandbox (ace), GCP BYOC, and Azure BYOC.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from hushh_mcp.operons.background_quarantine import (
     evaluate_background_curation_candidate,
     quarantine_tools_for_background_turn,
 )
-from hushh_mcp.services.feed_attention_push import build_muse_background_push
+from hushh_mcp.services.feed_attention_push import build_background_agency_push
 from hushh_mcp.services.pod_background_prep import run_pod_background_prep
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 from hushh_mcp.services.pod_config import PodConfig, apply_changes
@@ -238,7 +238,7 @@ async def test_pod_background_prep_enforces_lockdown_toggles_and_daily_cap(
     assert res1["blockedOwnerOverrides"] == 1
     assert res1["usedToday"] == 1
 
-    # 3. Second wake succeeds; third wake hits daily cap = 2:
+    # A signal without a candidate is idle. The daily budget counts actual wakes.
     res2 = await run_pod_background_prep(
         config=cfg,
         log=log,
@@ -246,7 +246,8 @@ async def test_pod_background_prep_enforces_lockdown_toggles_and_daily_cap(
         clock=lambda: 1_795_200_060.0,
         wake_payload={"signals": [{"surface": "calendar"}]},
     )
-    assert res2["status"] == "completed"
+    assert res2["status"] == "idle"
+    assert res2["draftsPrepared"] == res2["memoryFactsCurated"] == 0
     assert res2["usedToday"] == 2
 
     res3 = await run_pod_background_prep(
@@ -258,6 +259,89 @@ async def test_pod_background_prep_enforces_lockdown_toggles_and_daily_cap(
     )
     assert res3["status"] == "budget_exhausted"
     assert res3["dailyCap"] == 2
+
+
+@pytest.mark.asyncio
+async def test_waking_pod_is_not_an_ack_and_retries_the_coalesced_signal():
+    now = [1000000.0]
+    bodies = []
+
+    class Registry:
+        async def get(self, _uid):
+            return {
+                "deployment_target": "user_gcp",
+                "backend_metadata": {"url": "https://one-pod-gcp.a.run.app"},
+            }
+
+    def respond(url, *, json, **kwargs):
+        bodies.append(json)
+        if len(bodies) < 3:
+            return SimpleNamespace(status_code=503, json=lambda: {})
+        return SimpleNamespace(
+            status_code=200, json=lambda: {"backgroundPrep": {"status": "completed"}}
+        )
+
+    async def dispatch(owner, body):
+        return await dispatch_authenticated_pod_tick(
+            owner,
+            body,
+            registry=Registry(),
+            http_post=respond,
+            token_mint=lambda _: "test-token",
+        )
+
+    queue = ZeroContentWakeCoalescer(
+        dispatcher=dispatch, clock=lambda: now[0], batch_debounce_seconds=900, daily_wake_cap=3
+    )
+    signal = {"trigger_kind": "circle_request", "signal_id": "cir_1"}
+    first = await queue.ingest_signal(owner_user_id=OWNER_UID, signal=signal)
+    assert first["outcome"] == "dispatch_deferred"
+    assert first["backgroundStatus"] == "waking"
+    assert queue.pending_owner_count() == 1
+    assert (await queue.ingest_signal(owner_user_id=OWNER_UID, signal=signal))[
+        "outcome"
+    ] == "deduplicated"
+    assert (await queue.drain_due())["dispatched"] == 0
+    now[0] += 901
+    assert (await queue.drain_due())["failed"] == 1
+    assert queue.pending_owner_count() == 1
+    now[0] += 901
+    assert (await queue.drain_due())["dispatched"] == 1
+    assert queue.pending_owner_count() == 0
+    assert queue.daily_dispatches(OWNER_UID) == 3
+    assert [b["coalescedCount"] for b in bodies] == [1, 1, 1]
+
+
+@pytest.mark.asyncio
+async def test_signal_arriving_during_cold_start_survives_retry():
+    now = [1000000.0]
+    received = []
+
+    async def dispatch(owner, body):
+        received.append(body)
+        if len(received) == 1:
+            await queue.ingest_signal(
+                owner_user_id=owner, signal={"trigger_kind": "gmail", "signal_id": "gm2"}
+            )
+            return {"dispatched": False, "podStatus": 503}
+        return {"dispatched": True, "podStatus": 200}
+
+    queue = ZeroContentWakeCoalescer(
+        dispatcher=dispatch, clock=lambda: now[0], batch_debounce_seconds=900, daily_wake_cap=2
+    )
+    await queue.ingest_signal(
+        owner_user_id=OWNER_UID, signal={"trigger_kind": "calendar", "signal_id": "cal"}
+    )
+    now[0] += 901
+    assert (await queue.drain_due())["failed"] == 1
+    await queue.ingest_signal(
+        owner_user_id=OWNER_UID, signal={"trigger_kind": "drive", "signal_id": "d1"}
+    )
+    now[0] += 901
+    assert (await queue.drain_due())["dispatched"] == 1
+    assert received[-1]["triggers"] == ["calendar", "gmail", "drive"]
+    assert received[-1]["coalescedCount"] == 3
+    assert queue.pending_owner_count() == 0
 
 
 @pytest.mark.asyncio
@@ -382,25 +466,25 @@ async def test_wake_coalescer_zero_content_15m_batching_fast_sweep_and_multiclou
     ]
 
 
-def test_muse_background_notifications_carry_zero_pii_and_exact_deep_links() -> None:
-    drafts = build_muse_background_push("pod_drafts_ready", ref_id="wake_01", count=2)
+def test_background_agency_notifications_carry_zero_pii_and_exact_deep_links() -> None:
+    drafts = build_background_agency_push("pod_drafts_ready", ref_id="wake_01", count=2)
     assert drafts["title"] == "Hussh One"
     assert drafts["body"] == "One prepared 2 drafts for review"
     assert drafts["deep_link"] == "/?review=drafts"
     assert drafts["include_user_id"] is False
 
-    capped = build_muse_background_push("pod_drafts_ready", ref_id="wake_02", count=14)
+    capped = build_background_agency_push("pod_drafts_ready", ref_id="wake_02", count=14)
     assert capped["body"] == "One prepared 9+ drafts for review"
 
-    circle = build_muse_background_push("circle_rule_fulfilled", ref_id="rcpt_99", count=1)
+    circle = build_background_agency_push("circle_rule_fulfilled", ref_id="rcpt_99", count=1)
     assert circle["body"] == "Trusted circle rule fulfilled · 1 receipt"
     assert circle["deep_link"] == "/consents?tab=receipts"
 
-    req = build_muse_background_push("information_request_ready", ref_id="req_77")
+    req = build_background_agency_push("information_request_ready", ref_id="req_77")
     assert req["body"] == "Document request ready to allow"
     assert req["deep_link"] == "/consents?tab=requests"
 
-    brief = build_muse_background_push("pod_brief_updated", ref_id="brf_11")
+    brief = build_background_agency_push("pod_brief_updated", ref_id="brf_11")
     assert brief["body"] == "One updated your workspace brief"
     assert brief["deep_link"] == "/"
 
@@ -409,7 +493,7 @@ def test_muse_background_notifications_carry_zero_pii_and_exact_deep_links() -> 
         assert forbidden not in serialized
 
     with pytest.raises(ValueError):
-        build_muse_background_push("pod_drafts_ready", ref_id="secret subject line!")
+        build_background_agency_push("pod_drafts_ready", ref_id="secret subject line!")
 
 
 def test_pod_wake_signal_route_and_pod_tick_background_wiring(

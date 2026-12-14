@@ -85,18 +85,28 @@ async def _pod_provider_connected(provider: WorkspaceDomain, state: Any) -> bool
     except Exception:  # noqa: BLE001 - fail closed when credential log is unreadable
         return False
     if states is None:
-        return False
-    if states.get(provider) == credentials.STATUS_CONNECTED:
-        return True
-    if provider == "gmail":
         try:
-            if any(
-                cred.status == credentials.STATUS_CONNECTED
-                for cred in credentials.mail_account_credentials()
-            ):
-                return True
+            loaded = await credentials.ensure_loaded()
+        except Exception:  # noqa: BLE001
+            loaded = False
+        if not loaded:
+            return False
+        try:
+            states = credentials.connector_states()
         except Exception:  # noqa: BLE001
             return False
+        if states is None:
+            return False
+    if states.get(provider) == credentials.STATUS_CONNECTED:
+        return True
+    try:
+        if any(
+            cred.status == credentials.STATUS_CONNECTED
+            for cred in credentials.connector_account_credentials(provider)
+        ):
+            return True
+    except Exception:  # noqa: BLE001
+        return False
 
     if not hosted_ace_runtime() or owner_cloud_agent() or not _is_verified_live_pod_turn(state):
         return False
@@ -147,8 +157,16 @@ class WorkspaceDomainToolset(BaseToolset):
                 return []
             return list(self._tools) if await _pod_provider_connected(self.provider, state) else []
 
-        # Shared Hub turns without an explicit connected-provider set retain the
-        # existing roster so legacy hub tests and callers stay unaffected.
+        # Live chat and scheduled-task turns outside pod_mode without explicit
+        # workspace chat admission or a connected-provider allowlist fail closed so
+        # disconnected turns never leak unreachable Workspace schemas.
+        getter = getattr(state, "get", None)
+        if (
+            callable(getter)
+            and getter("temp:one_execution_surface") in _LIVE_SURFACES
+            and getter("temp:hussh:workspace_chat_admission") is not True
+        ):
+            return []
         return list(self._tools)
 
 
@@ -158,12 +176,45 @@ class CalendarToolset(WorkspaceDomainToolset):
     def __init__(self, tools: Sequence[Any]) -> None:
         super().__init__("calendar", tools)
 
+    async def get_tools(self, readonly_context: ReadonlyContext | None = None) -> list[BaseTool]:
+        tools = await super().get_tools(readonly_context)
+        if (getattr(readonly_context, "state", None) or {}).get(
+            "temp:one_execution_surface"
+        ) == "typed_chat":
+            return tools
+        return [
+            tool
+            for tool in tools
+            if tool.name
+            not in {
+                "calendar_schedules",
+                "calendar_booking_links",
+                "propose_calendar_schedule",
+                "propose_calendar_booking_link",
+            }
+        ]
+
 
 class GmailToolset(WorkspaceDomainToolset):
     """Connection-gated direct Gmail read, draft, and mailbox-change tools."""
 
     def __init__(self, tools: Sequence[Any]) -> None:
         super().__init__("gmail", tools)
+
+    async def get_tools(self, readonly_context: ReadonlyContext | None = None) -> list[BaseTool]:
+        tools = await super().get_tools(readonly_context)
+        state = getattr(readonly_context, "state", None)
+        if state is None or state.get("temp:one_execution_surface") != "scheduled_task":
+            return tools
+        # These tools only open an editor on a connected Chat client. They
+        # cannot persist a background draft or park a scheduled send for review.
+        interactive = {
+            "open_gmail_email_draft",
+            "open_gmail_information_request_reply",
+            "open_gmail_reply_draft",
+            "open_gmail_forward_draft",
+        }
+        return [tool for tool in tools if tool.name not in interactive]
 
 
 class DriveToolset(WorkspaceDomainToolset):
@@ -181,11 +232,16 @@ class ContactsToolset(WorkspaceDomainToolset):
 
 
 def expand_declared_tool_names(tools: Iterable[Any]) -> set[str]:
-    """Return every declared tool name across flat tools and ``WorkspaceDomainToolset``s."""
+    """Return every declared tool name across flat tools and domain ``BaseToolset``s."""
     names: set[str] = set()
     for tool in tools:
-        if isinstance(tool, WorkspaceDomainToolset):
-            names.update(tool.declared_names)
+        declared = getattr(tool, "declared_names", None)
+        if isinstance(declared, (tuple, list, set, frozenset)):
+            names.update(str(item) for item in declared if item)
+            continue
+        exposed = getattr(tool, "exposed_tool_names", None)
+        if isinstance(exposed, (tuple, list, set, frozenset)):
+            names.update(str(item) for item in exposed if item)
             continue
         name = _tool_name(tool) or type(tool).__name__
         names.add(name)

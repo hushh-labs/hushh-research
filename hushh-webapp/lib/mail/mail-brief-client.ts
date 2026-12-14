@@ -13,11 +13,16 @@
 import {
   accountField,
   malformed,
+  MailOverviewError,
+  mailOverviewReason,
   nullableText,
   overviewPost,
   record,
   type Auth,
 } from "@/lib/mail/mail-overview-client";
+import { ApiService } from "@/lib/services/api-service";
+import { nativeStreamFetch } from "@/lib/services/native-sse-fetch";
+import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 
 /** The brief waits on a model; the server's own limit is 40 seconds. */
 const BRIEF_TIMEOUT_MS = 60_000;
@@ -62,10 +67,13 @@ export type DueRole = "promised" | "needed_by" | "due";
 
 /** One independent request or promise inside a conversation. A card holds all of its conversation's. */
 export type Obligation = {
+  rescheduleMissed?: boolean;
   id: string;
   kind: AttentionKind;
   title: string;
   reason: string;
+  /** One line: who asked, what is owed, the stated amount and date. Absent on a finding saved before it existed. */
+  summary?: string;
   due: { date: string; role: DueRole; label: string; revisedFrom?: string } | null;
   term: string | null;
   /** `resolved` only when a later message that really does the thing is quoted in `resolution`. */
@@ -85,11 +93,19 @@ export type Obligation = {
 export type PriorityLevel = "urgent" | "important" | "routine" | "low";
 export type BriefPriority = { level: PriorityLevel; why: string | null };
 
+/** The owner's part in the message that made the card, read from its headers by the product, never guessed. */
+export type AskedRole = "direct" | "cc_only";
+
 export type AttentionItem = {
+  repeatsVerified?: boolean;
   id: string;
   kind: AttentionKind;
   title: string;
   reason: string;
+  /** One line: who asked, what is owed, the stated amount and date. Absent on a finding saved before it existed. */
+  summary?: string;
+  /** Whether the owner was written to or only copied. Absent when the headers do not say. */
+  askedRole?: AskedRole;
   /** Absent on a finding saved before levels existed: it counts as routine. */
   priority?: BriefPriority;
   context: string | null;
@@ -109,6 +125,8 @@ export type AttentionItem = {
   /** Every obligation of this conversation, open ones first. At least the one this card leads with. */
   obligations: Obligation[];
   signals?: BriefSignals;
+  /** How many times the same ask came (a resend, a forwarded copy, a new conversation). Only set when it is more than once. */
+  repeatCount?: number;
   origin?: MailOrigin;
 };
 
@@ -127,6 +145,8 @@ export type UpdateItem = {
     | { kind: "thank"; sourceId: string; draft: string | null };
   evidence: BriefEvidence[];
   signals?: BriefSignals;
+  /** How many times the same notice came. Only set when it is more than once. */
+  repeatCount?: number;
   origin?: MailOrigin;
 };
 
@@ -299,8 +319,10 @@ function parseObligation(value: unknown): Obligation {
     due: parseDue(item.due),
     term,
     status: item.status,
+    ...(item.reschedule_missed === true && { rescheduleMissed: true }),
     evidence: parseEvidenceList(item.evidence),
     resolution,
+    ...summaryOf(item),
     ...(closedBy && { closedBy }),
   };
 }
@@ -365,9 +387,29 @@ function parseAttention(value: unknown): AttentionItem {
     action: { kind: action.kind, sourceId, draft },
     evidence,
     obligations,
+    ...(item.repeats_verified === true && { repeatsVerified: true }),
+    ...summaryOf(item),
+    ...askedRoleOf(item),
     ...priorityOf(item),
     ...signalsOf(item),
+    ...repeatOf(item),
   };
+}
+
+/** The finishing line, when the product sent one. A missing or unusable line is left out, never an error. */
+function summaryOf(item: Record<string, unknown>): { summary?: string } {
+  const summary = text(item.summary, 200);
+  return summary ? { summary } : {};
+}
+
+function askedRoleOf(item: Record<string, unknown>): { askedRole?: AskedRole } {
+  return item.asked_role === "direct" || item.asked_role === "cc_only" ? { askedRole: item.asked_role } : {};
+}
+
+/** A count the product sent only when the same ask came more than once. Anything else is left out, never an error. */
+function repeatOf(item: Record<string, unknown>): { repeatCount?: number } {
+  const count = item.repeat_count;
+  return typeof count === "number" && Number.isInteger(count) && count >= 2 && count <= 99 ? { repeatCount: count } : {};
 }
 
 function parseUpdate(value: unknown): UpdateItem {
@@ -410,6 +452,7 @@ function parseUpdate(value: unknown): UpdateItem {
     evidence: parseEvidenceList(item.evidence),
     ...priorityOf(item),
     ...signalsOf(item),
+    ...repeatOf(item),
   };
 }
 
@@ -613,11 +656,147 @@ export function parseMailCompleted(body: unknown): MailCompleted {
   return { account, items: unique(items) };
 }
 
-/** What needs the owner and what changed. Reads mail; changes nothing. */
-export async function fetchMailBrief(input: Auth): Promise<MailBrief> {
-  return parseMailBrief(
-    await overviewPost("/brief", { ...accountField(input) }, { ...input, timeoutMs: BRIEF_TIMEOUT_MS }),
-  );
+/** The step the hub is on while it builds the brief: a name and at most a count, never mail content. */
+export type BriefStage = { stage: "connecting" | "reading" | "assessing"; messages: number | null };
+
+const BRIEF_STAGES: ReadonlySet<string> = new Set(["connecting", "reading", "assessing"]);
+
+/**
+ * What needs the owner and what changed. Reads mail; changes nothing.
+ *
+ * With `onStage`, the hub narrates the wait (connecting, reading, assessing N messages) over its stream
+ * route and the answer is the same verified brief. A hub without the stream, or an answer that is not
+ * a stream, falls back to the plain read; a stream that breaks after it began is a failure, never a
+ * second model run.
+ */
+export async function fetchMailBrief(
+  input: Auth & { scanWindowDays?: ScanWindowDays | null; onStage?: (stage: BriefStage) => void },
+): Promise<MailBrief> {
+  // The owner's first answer, sent only until the hub confirms it saved it. The hub keeps the first
+  // answer and ignores any later one, so a repeat is harmless.
+  const choice = input.scanWindowDays && SCAN_WINDOW_CHOICES.includes(input.scanWindowDays) ? { scan_window_days: input.scanWindowDays } : {};
+  const body = { ...accountField(input), ...choice };
+  if (input.onStage) {
+    const streamed = await streamBrief(body, input, input.onStage);
+    if (streamed) return streamed;
+  }
+  return parseMailBrief(await overviewPost("/brief", body, { ...input, timeoutMs: BRIEF_TIMEOUT_MS }));
+}
+
+/** The brief over the hub's stream, or `null` when this hub has none (the caller then reads it plainly). */
+async function streamBrief(
+  body: Record<string, unknown>,
+  input: Auth,
+  onStage: (stage: BriefStage) => void,
+): Promise<MailBrief | null> {
+  const vaultOwnerToken = String(input.vaultOwnerToken || "").trim();
+  if (!vaultOwnerToken) throw new MailOverviewError("auth_missing");
+  // The plain read gives up after BRIEF_TIMEOUT_MS; a stream that keeps its heartbeat but never answers must too.
+  const controller = new AbortController();
+  const leave = () => controller.abort();
+  input.signal?.addEventListener("abort", leave, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, BRIEF_TIMEOUT_MS);
+  const stop = () => {
+    clearTimeout(timer);
+    input.signal?.removeEventListener("abort", leave);
+  };
+  // The owner leaving is "aborted"; the deadline passing is a failure to read.
+  const aborted = () => !timedOut && (input.signal?.aborted || false);
+  const failed = (error: unknown) =>
+    aborted() || (!timedOut && (error as Error)?.name === "AbortError")
+      ? new MailOverviewError("aborted", { cause: error })
+      : new MailOverviewError("network", { cause: error });
+  let response: Response;
+  try {
+    response = await nativeStreamFetch("/api/one/mail/overview/brief/stream", {
+      method: "POST",
+      headers: { ...ApiService.getAuthHeaders(vaultOwnerToken), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (error) {
+    stop();
+    throw failed(error);
+  }
+  // A hub without the route answers 404 or 405; a proxy that does not stream answers something that is not one.
+  if (response.status === 404 || response.status === 405) {
+    stop();
+    return null;
+  }
+  if (!response.ok) {
+    stop();
+    const parsed = await response.json().catch(() => null);
+    const detail = record(record(parsed)?.detail);
+    const code = typeof detail?.code === "string" ? detail.code : null;
+    throw new MailOverviewError(mailOverviewReason(response.status, code), {
+      status: response.status,
+      code,
+      serverMessage: nullableText(detail?.message) ?? null,
+    });
+  }
+  if (!(response.headers.get("content-type") || "").includes("text/event-stream") || !response.body) {
+    stop();
+    return null;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  // Held in an object: the closure below assigns it, which control-flow analysis does not follow.
+  const got: { brief: MailBrief | null } = { brief: null };
+  const dispatch = (frame: { event: string; data: string }) => {
+    let payload: Record<string, unknown> | null;
+    try {
+      payload = record(JSON.parse(frame.data));
+    } catch {
+      return;
+    }
+    if (!payload || payload.event !== frame.event) return;
+    if (frame.event === "stage") {
+      const stage = typeof payload.stage === "string" ? payload.stage : "";
+      if (!BRIEF_STAGES.has(stage)) return;
+      const count = payload.messages;
+      onStage({
+        stage: stage as BriefStage["stage"],
+        messages: typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : null,
+      });
+    } else if (frame.event === "result") {
+      got.brief = parseMailBrief(payload.brief);
+    } else if (frame.event === "error") {
+      const code = typeof payload.code === "string" ? payload.code : null;
+      const status = typeof payload.status === "number" ? payload.status : 0;
+      throw new MailOverviewError(mailOverviewReason(status, code), {
+        status,
+        code,
+        serverMessage: nullableText(payload.message) ?? null,
+      });
+    }
+  };
+  try {
+    while (!got.brief) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const parsed = parseSSEBlocks(decoder.decode(value, { stream: true }), buffer);
+      buffer = parsed.remainder;
+      for (const frame of parsed.events) dispatch(frame);
+    }
+    if (!got.brief && buffer.trim()) {
+      for (const frame of parseSSEBlocks("\n\n", buffer).events) dispatch(frame);
+    }
+  } catch (error) {
+    if (error instanceof MailOverviewError) throw error;
+    throw failed(error);
+  } finally {
+    stop();
+    // Done reading: release the connection (a no-op once the stream has ended).
+    void reader.cancel().catch(() => undefined);
+  }
+  if (!got.brief) throw aborted() ? new MailOverviewError("aborted") : new MailOverviewError("network");
+  return got.brief;
 }
 
 /** Confirmed sends only. */

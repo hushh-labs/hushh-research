@@ -15,6 +15,8 @@ import threading
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import pytest
+
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
     SENTINEL_REPLICA_HEADER,
     SentinelControlClient,
@@ -174,3 +176,83 @@ def test_a_single_replica_deployment_needs_no_extra_calls_when_told_so() -> None
     finally:
         balancer.close()
         only.stop()
+
+
+def test_retirement_requires_all_replicas_and_can_retry_after_a_partial_response():
+    first, second = _replica("a"), _replica("b")
+    balancer = _Balancer([first.control_port, second.control_port], lambda n: 0 if n < 8 else n % 2)
+    try:
+        for server in (first, second):
+            server.set_lease_policy("old", {}, owner_id="owner", pod_ip=POD_IP)
+        client = _client(balancer)
+        with pytest.raises(RuntimeError, match="retirement unconfirmed"):
+            client.delete_lease("old")
+        assert balancer.requests == 8
+        assert first.lease_for_ip(POD_IP) is None
+        assert second.lease_for_ip(POD_IP) == ("old", "owner")
+        first.set_lease_policy("new", {}, owner_id="owner", pod_ip=POD_IP)
+        assert client.delete_lease("old")
+        assert first.lease_for_ip(POD_IP) == ("new", "owner")
+        assert second.lease_for_ip(POD_IP) is None
+    finally:
+        balancer.close()
+        first.stop()
+        second.stop()
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        {"deleted": True, "lease_id": "other"},
+        {"deleted": "yes", "lease_id": "old"},
+        {"deleted": False, "lease_id": "old"},
+        {"deleted": True},
+    ],
+)
+def test_retirement_checks_each_receipt(monkeypatch, receipt):
+    client = SentinelControlClient(
+        base_url="https://example.invalid", control_token=_control_secret(), expected_replicas=1
+    )
+    monkeypatch.setattr(client, "_call_named", lambda *_: (receipt, "a"))
+    with pytest.raises(RuntimeError, match="retirement unconfirmed"):
+        client.delete_lease("old")
+
+
+@pytest.mark.parametrize("operation", ["policy", "mint"])
+def test_retirement_rejects_late_policy_and_grant_writes(operation):
+    server = _replica("named")
+    client = SentinelControlClient(
+        base_url=f"http://127.0.0.1:{server.control_port}",
+        control_token=_control_secret(),
+        expected_replicas=1,
+    )
+    try:
+        server.delete_lease("old")
+        server.set_lease_policy("new", {}, owner_id="owner", pod_ip=POD_IP)
+        with pytest.raises(RuntimeError, match="409"):
+            if operation == "policy":
+                client.set_lease_policy_with_ip(
+                    lease_id="old", owner_id="owner", pod_ip=POD_IP, domain_rules={}
+                )
+            else:
+                client.mint_model_surrogate(lease_id="old", owner_id="owner", pod_ip=POD_IP)
+        assert server.lease_for_ip(POD_IP) == ("new", "owner")
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize("replicas", [1, 2])
+def test_unnamed_receipt_cannot_prove_multi_replica_retirement(monkeypatch, replicas):
+    client = SentinelControlClient(
+        base_url="https://example.invalid",
+        control_token=_control_secret(),
+        expected_replicas=replicas,
+    )
+    monkeypatch.setattr(
+        client, "_call_named", lambda *_: ({"deleted": True, "lease_id": "old"}, "")
+    )
+    if replicas == 1:
+        assert client.delete_lease("old")
+    else:
+        with pytest.raises(RuntimeError, match="retirement unconfirmed"):
+            client.delete_lease("old")

@@ -1,6 +1,7 @@
 "use client";
 
 import { openPersonProfilePreview } from "@/lib/connections/person-profile-preview";
+import { SegmentedTabs } from "@/lib/morphy-ux/ui";
 import { cn } from "@/lib/utils";
 
 export type ShareMode = "share" | "request";
@@ -66,28 +67,15 @@ export function SegmentedModeControl({
   onChange: (value: ShareMode) => void;
 }) {
   return (
-    <div
-      aria-label="Choose location sharing mode"
-      className="flex h-9 w-full min-w-0 max-w-full items-center overflow-hidden rounded-[9px] bg-[#efeff0] p-[3px] dark:bg-white/10"
-      role="tablist"
-    >
-      {(["share", "request"] as const).map((mode) => (
-        <button
-          key={mode}
-          aria-selected={value === mode}
-          role="tab"
-          type="button"
-          onClick={() => onChange(mode)}
-          className={cn(
-            "ui-text-agent-tab-label h-full flex-1 rounded-[7px] capitalize transition-[background-color,color,box-shadow] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            value === mode
-              ? "bg-white font-semibold text-[#1c1c1e] shadow-[0_1px_3px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.04)] dark:bg-[#2c2c2e] dark:text-white"
-              : "font-medium text-[#8e8e93] hover:text-[#1c1c1e] dark:text-white/50 dark:hover:text-white",
-          )}
-        >
-          {mode}
-        </button>
-      ))}
-    </div>
+    <SegmentedTabs
+      ariaLabel="Choose location sharing mode"
+      value={value}
+      onValueChange={(next) => onChange(next as ShareMode)}
+      options={[
+        { value: "share", label: "Share" },
+        { value: "request", label: "Request" },
+      ]}
+      className="w-full"
+    />
   );
 }

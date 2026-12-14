@@ -28,16 +28,16 @@ export function CalendarVoiceChatBridge() {
   useLocalOnboardingActionHandler("calendar.invitation.review", (slots, context) => {
     if (context?.signal?.aborted) return { status: "blocked", summary: "Calendar review was cancelled." };
     const opened = continueRequest(slots.request, context?.operationId || crypto.randomUUID());
-    return { status: opened ? "started" : "blocked", summary: opened ? "Continue this invitation review in One Chat. Nothing has been changed or sent." : "Sign in, unlock and state the invitation request again." };
+    return { status: opened ? "started" : "blocked", summary: opened ? "Continue this Calendar review in One Chat. Nothing has been changed or sent." : "Sign in, unlock and state the invitation request again." };
   }, { prepare: slots => {
     if (!userId || !isVaultUnlocked || !vaultOwnerToken) return { status: "blocked", gate: "permission", summary: "Sign in and unlock to continue this invitation review." };
-    if (typeof slots.request !== "string" || !slots.request.trim() || slots.request.length > 2000) return { status: "blocked", gate: "input", summary: "State the invitation request again." };
-    return { status: "ready", binding: { ownerId: userId, request: slots.request }, summary: "Continue this invitation review in the existing One Chat conversation." };
+    if (typeof slots.request !== "string" || !slots.request.trim() || slots.request.length > 2000) return { status: "blocked", gate: "input", summary: "State the Calendar request again." };
+    return { status: "ready", binding: { ownerId: userId, request: slots.request }, summary: "Continue this Calendar review in the existing One Chat conversation." };
   } });
   useVoiceToolEffects({ onClientStep: (step, report) => {
     if (step.kind !== "continue_calendar_in_chat") return;
     const raw = step.payload.invitation as Record<string, unknown> | undefined;
-    const valid = raw && (raw.accountId === undefined || (typeof raw.accountId === "string" && raw.accountId.length > 0)) && ["ownerId", "accountEmail", "calendarId", "eventId"].every(key => typeof raw[key] === "string") && ["view", "accepted", "declined", "offer_times"].includes(String(raw.decision));
+    const valid = raw && (raw.accountId === undefined || (typeof raw.accountId === "string" && raw.accountId.length > 0)) && ["ownerId", "accountEmail", "calendarId", "eventId"].every(key => typeof raw[key] === "string") && ["view", "accepted", "declined", "tentative", "offer_times"].includes(String(raw.decision));
     if (step.payload.owner_id !== userId || (raw && !valid)) { report("failed", { reason: "owner_or_selection_changed" }); return; }
     const opened = continueRequest(step.payload.request, step.stepId, valid ? raw as CalendarInvitationHandoff : undefined);
     report(opened ? "ok" : "failed", { review_queued: opened });

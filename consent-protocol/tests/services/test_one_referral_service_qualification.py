@@ -89,6 +89,8 @@ def _harness(
 
     def execute(query, params=None):
         sql = str(query)
+        if sql.strip() == "SELECT * FROM one_referral_active_period":
+            return _Result([])
         params = params or {}
         if "one_referral_policies" in sql:
             return _Result([_policy_row()])

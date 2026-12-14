@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from datetime import datetime
@@ -89,9 +90,8 @@ class ClientConnectorService:
             "revoked_at": _iso(row.get("revoked_at")),
         }
 
-    async def get(self, *, user_id: str) -> dict[str, Any]:
-        user = _text(user_id)
-        rows = (
+    def _get_sync(self, user: str) -> list[Any]:
+        return (
             self.db.execute_raw(
                 """SELECT * FROM one_kyc_client_connectors
                WHERE user_id = :user_id AND status = 'active'
@@ -100,35 +100,28 @@ class ClientConnectorService:
             ).data
             or []
         )
+
+    async def get(self, *, user_id: str) -> dict[str, Any]:
+        user = _text(user_id)
+        rows = await asyncio.to_thread(self._get_sync, user)
         connector = self._public(dict(rows[0])) if rows else None
         return {"configured": connector is not None, "connector": connector}
 
-    async def register(
+    def _register_sync(
         self,
         *,
-        user_id: str,
-        connector_public_key: str,
-        connector_key_id: str,
-        connector_wrapping_alg: str = _WRAPPING_ALGORITHM,
-        public_key_fingerprint: str | None = None,
-    ) -> dict[str, Any]:
-        user = _text(user_id)
-        if not user:
-            raise ClientConnectorError(
-                "Client connector user id is required.", code="CLIENT_CONNECTOR_USER_REQUIRED"
-            )
-        key = _public_key(connector_public_key)
-        key_id = _connector_key_id(connector_key_id)
-        algorithm = _wrapping_algorithm(connector_wrapping_alg)
-        fingerprint = (
-            _text(public_key_fingerprint) or hashlib.sha256(key.encode("utf-8")).hexdigest()
-        )
+        user: str,
+        key: str,
+        key_id: str,
+        algorithm: str,
+        fingerprint: str,
+    ) -> list[Any]:
         self.db.execute_raw(
             """UPDATE one_kyc_client_connectors SET status = 'rotated', rotated_at = NOW(), updated_at = NOW()
                WHERE user_id = :user_id AND connector_key_id <> :connector_key_id AND status = 'active'""",
             {"user_id": user, "connector_key_id": key_id},
         )
-        rows = (
+        return (
             self.db.execute_raw(
                 """INSERT INTO one_kyc_client_connectors (
                    user_id, connector_key_id, connector_public_key, connector_wrapping_alg,
@@ -150,6 +143,35 @@ class ClientConnectorService:
                 },
             ).data
             or []
+        )
+
+    async def register(
+        self,
+        *,
+        user_id: str,
+        connector_public_key: str,
+        connector_key_id: str,
+        connector_wrapping_alg: str = _WRAPPING_ALGORITHM,
+        public_key_fingerprint: str | None = None,
+    ) -> dict[str, Any]:
+        user = _text(user_id)
+        if not user:
+            raise ClientConnectorError(
+                "Client connector user id is required.", code="CLIENT_CONNECTOR_USER_REQUIRED"
+            )
+        key = _public_key(connector_public_key)
+        key_id = _connector_key_id(connector_key_id)
+        algorithm = _wrapping_algorithm(connector_wrapping_alg)
+        fingerprint = (
+            _text(public_key_fingerprint) or hashlib.sha256(key.encode("utf-8")).hexdigest()
+        )
+        rows = await asyncio.to_thread(
+            self._register_sync,
+            user=user,
+            key=key,
+            key_id=key_id,
+            algorithm=algorithm,
+            fingerprint=fingerprint,
         )
         connector = self._public(dict(rows[0])) if rows else None
         return {"configured": connector is not None, "connector": connector}

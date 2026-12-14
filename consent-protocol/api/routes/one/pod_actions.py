@@ -48,6 +48,8 @@ class GmailReplySelection(BaseModel):
     )
     source: str = Field(pattern=r"^ms1\.[A-Za-z0-9_-]{16,2044}$")
     reply_all: bool = False
+    # The owner answers the person waiting after someone handed the conversation over to them.
+    hand_over: bool = False
 
 
 class GmailProposalRequest(BaseModel):
@@ -78,6 +80,7 @@ class ActionConfirmation(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     review_contract: StrictInt | None = Field(default=None, ge=1, le=1)
+    account_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class CalendarCreateProposal(BaseModel):
@@ -405,6 +408,7 @@ async def _run(
     ports: dict[str, Any],
     client_review_contract: int | None = None,
     require_access: Callable[[], Awaitable[None]] | None = None,
+    account_id: str | None = None,
 ) -> Any:
     if kind == "calendar":
         from hushh_mcp.services.pod_google_connections import pod_calendar_service
@@ -413,6 +417,7 @@ async def _run(
         return await calendar.execute(
             user_id=owner,
             proposal_id=proposal_id,
+            **({"account_id": account_id} if account_id is not None else {}),
             **(
                 {"client_review_contract": client_review_contract}
                 if client_review_contract is not None
@@ -449,6 +454,11 @@ def _explain(exc: Exception) -> HTTPException:
         return _refused(503, "ACTION_STORE_UNAVAILABLE")
     if isinstance(exc, GoogleConnectionError):
         status = exc.status_code if exc.status_code in {401, 403, 404, 409, 422} else 502
+        if status == 409 and exc.reason_code in {
+            "calendar_cancelled_requires_review",
+            "calendar_diverged_requires_review",
+        }:
+            return _refused(status, exc.reason_code)
         return _refused(status, "CALENDAR_ACTION_REFUSED" if status != 502 else "PROVIDER_FAILED")
     if isinstance(exc, GmailDeliveryError):
         return _refused(422, str(exc.code))
@@ -473,6 +483,7 @@ async def run_action_confirm(
     session: Optional[dict] = None,
     ports: Optional[dict[str, Any]] = None,
     client_review_contract: int | None = None,
+    account_id: str | None = None,
 ) -> dict:
     """Admit the owner's own session, then claim and run the one prepared change."""
     from hushh_mcp.services.pod_action_proposals import kind_of
@@ -508,7 +519,13 @@ async def run_action_confirm(
 
     try:
         result = await _run(
-            kind, owner, proposal_id, ports or {}, client_review_contract, require_access
+            kind,
+            owner,
+            proposal_id,
+            ports or {},
+            client_review_contract,
+            require_access,
+            account_id,
         )
     except HTTPException:
         raise
@@ -637,7 +654,10 @@ async def pod_action_confirm_route(
     except ValidationError:
         raise _refused(422, "ACTION_CONFIRMATION_INVALID") from None
     return await run_action_confirm(
-        proposal_id, client_review_contract=payload.review_contract, **door
+        proposal_id,
+        client_review_contract=payload.review_contract,
+        account_id=payload.account_id,
+        **door,
     )
 
 

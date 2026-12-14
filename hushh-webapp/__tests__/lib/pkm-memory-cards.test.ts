@@ -118,6 +118,34 @@ describe("Location memory read projection", () => {
     expect(resolveLocationMemoryField(buildLocationMemoryPresentation({ data: { saved_places: { locations: [a, a] } } }), selector)).toBeNull();
     expect(resolveLocationMemoryField(reordered, "Home/Same address")).toBeNull();
   });
+
+  it("hides internal source_receipts/revision bookkeeping and formats ISO timestamps and noisy GPS floats", () => {
+    const data = {
+      saved_places: {
+        locations: [
+          {
+            id: "home",
+            label: "Home",
+            address: "100 Main St",
+            latitude: 37.4275123456789,
+            longitude: -122.1697987654321,
+            savedAt: "2026-12-13T10:15:00.000Z",
+          },
+        ],
+      },
+      source_receipts: {
+        home: { revision: 3 },
+      },
+    };
+    const presentation = buildLocationMemoryPresentation({ data });
+    expect(presentation.sections.map((section) => section.title)).toEqual(["Home"]);
+    const fields = presentation.sections[0]!.fields;
+    expect(fields.find((f) => f.label === "Latitude")?.value).toBe("37.42751");
+    expect(fields.find((f) => f.label === "Longitude")?.value).toBe("-122.16980");
+    const savedValue = fields.find((f) => f.label === "Saved")?.value ?? "";
+    expect(savedValue).not.toContain("T10:15:00.000Z");
+    expect(savedValue).toMatch(/2026/);
+  });
 });
 
 const metadata: PersonalKnowledgeModelMetadata = {

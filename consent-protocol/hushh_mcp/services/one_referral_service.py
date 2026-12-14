@@ -229,7 +229,11 @@ def get_referral_summary(user_id: str, *, offset: int = 0, limit: int = 50) -> d
     required_minutes = 0
 
     with get_db_connection() as connection:
+        from hushh_mcp.services.one_referral_period_service import active_period
         from hushh_mcp.services.one_referral_rewards_service import lifetime_joined_count
+
+        period = active_period(connection)
+        required_minutes = period.required_active_seconds // 60 if period else 0
 
         joined = lifetime_joined_count(connection, user_id)
         opens = connection.execute(
@@ -239,6 +243,8 @@ def get_referral_summary(user_id: str, *, offset: int = 0, limit: int = 50) -> d
                   FROM one_referral_attributions
                  WHERE referrer_user_id = :uid
                    AND referral_code_id = CAST(:code_id AS UUID)
+                   AND (NOT EXISTS(SELECT 1 FROM one_referral_active_period)
+                     OR first_seen_at >= (SELECT starts_at FROM one_referral_active_period))
                 """
             ),
             {"uid": user_id, "code_id": code["id"]},
@@ -247,7 +253,7 @@ def get_referral_summary(user_id: str, *, offset: int = 0, limit: int = 50) -> d
             text(
                 """
                 SELECT r.status, COUNT(*) AS total
-                  FROM one_referral_relationships r
+                  FROM one_referral_visible_relationships r
                  WHERE r.referrer_user_id = :uid GROUP BY r.status
                 """
             ),
@@ -262,14 +268,22 @@ def get_referral_summary(user_id: str, *, offset: int = 0, limit: int = 50) -> d
                        r.qualified_at,
                        COALESCE(e.credited_seconds, 0)  AS credited_seconds,
                        COALESCE(e.meaningful_events, 0) AS meaningful_events
-                  FROM one_referral_relationships r
+                  FROM one_referral_visible_relationships r
                   LEFT JOIN actor_identity_cache i ON i.user_id = r.referred_user_id
                   LEFT JOIN one_referral_display_handles h ON h.user_id = r.referred_user_id
                   LEFT JOIN LATERAL (
-                        SELECT 0 AS credited_seconds, COUNT(*) AS meaningful_events
-                          FROM one_referral_events s
-                         WHERE s.user_id = r.referred_user_id AND s.event_type='product_usage'
-                           AND s.server_timestamp >= r.created_at
+                        SELECT COALESCE((SELECT credited_active_seconds FROM one_referral_presence_progress p
+                          WHERE p.user_id=r.referred_user_id AND p.period_id=r.scoring_period_id
+                            AND p.relationship_id=r.id),0) AS credited_seconds,
+                        CASE WHEN r.scoring_period_id IS NULL THEN
+                          (SELECT COUNT(*) FROM one_referral_events s
+                            WHERE s.user_id=r.referred_user_id AND s.event_type='product_usage'
+                              AND s.server_timestamp>=r.created_at)
+                        ELSE (SELECT COUNT(*) FROM one_referral_completions c
+                          JOIN one_referral_scoring_periods p ON p.period_id=r.scoring_period_id
+                          WHERE c.user_id=r.referred_user_id AND c.id>p.completion_floor
+                            AND c.completed_at>=r.created_at AND c.completed_at>=p.starts_at
+                            AND c.completed_at<=c.recorded_at) END AS meaningful_events
                   ) e ON TRUE
                  WHERE r.referrer_user_id = :uid
                  ORDER BY r.created_at DESC, r.id DESC
@@ -460,7 +474,7 @@ def bind_attribution(attribution_id: str, user_id: str) -> dict:
         attribution = connection.execute(
             text(
                 """
-                SELECT id, referrer_user_id, policy_version, status, expires_at
+                SELECT id, referrer_user_id, policy_version, status, expires_at,first_seen_at
                   FROM one_referral_attributions
                  WHERE id = CAST(:aid AS UUID)
                  LIMIT 1 FOR UPDATE
@@ -474,6 +488,11 @@ def bind_attribution(attribution_id: str, user_id: str) -> dict:
         if attribution.status != "pending":
             return {"status": "already_used"}
         if attribution.expires_at <= _now():
+            return {"status": "expired"}
+        from hushh_mcp.services.one_referral_period_service import active_period
+
+        period = active_period(connection)
+        if period and attribution.first_seen_at < period.starts_at:
             return {"status": "expired"}
         if attribution.referrer_user_id == user_id:
             # Opening your own link is not fraud, it is curiosity. Say nothing
@@ -530,10 +549,10 @@ def bind_attribution(attribution_id: str, user_id: str) -> dict:
                 """
                 INSERT INTO one_referral_relationships
                   (attribution_id, referrer_user_id, referred_user_id,
-                   policy_version, status, signed_up_at)
+                   policy_version, status, signed_up_at,scoring_period_id)
                 VALUES
                   (CAST(:aid AS UUID), :referrer, :uid, :version,
-                   'signed_up', NOW())
+                   'signed_up', NOW(),:period)
                 ON CONFLICT DO NOTHING
                 RETURNING id
                 """
@@ -543,6 +562,7 @@ def bind_attribution(attribution_id: str, user_id: str) -> dict:
                 "referrer": attribution.referrer_user_id,
                 "uid": user_id,
                 "version": attribution.policy_version,
+                "period": period.period_id if period else None,
             },
         ).fetchone()
         if inserted is not None:
@@ -624,7 +644,7 @@ def sync_referral_qualification_from_onboarding(referred_user_id: str) -> dict:
         relationship = connection.execute(
             text(
                 """
-                SELECT id, status, referrer_user_id, created_at, internal_reason_code, policy_version
+                SELECT id, status, referrer_user_id, created_at, internal_reason_code, policy_version,scoring_period_id
                   FROM one_referral_relationships
                  WHERE referred_user_id = :uid
                  LIMIT 1
@@ -637,6 +657,11 @@ def sync_referral_qualification_from_onboarding(referred_user_id: str) -> dict:
             return {"status": "not_referred"}
         if relationship.status in TERMINAL_STATES or relationship.status == QUALIFIED:
             return {"status": "no_change", "relationship_status": relationship.status}
+        from hushh_mcp.services.one_referral_period_service import active_period
+
+        period = active_period(connection)
+        if period and relationship.scoring_period_id != period.period_id:
+            return {"status": "outside_scoring_period"}
         pinned = connection.execute(
             text("SELECT * FROM one_referral_policies WHERE version=:version"),
             {"version": relationship.policy_version},
@@ -678,6 +703,27 @@ def sync_referral_qualification_from_onboarding(referred_user_id: str) -> dict:
             },
         ).fetchone()
 
+        if period:
+            from hushh_mcp.services.one_referral_presence_service import get_presence_progress
+
+            progress = get_presence_progress(
+                connection,
+                user_id=referred_user_id,
+                relationship_id=str(relationship.id),
+                period_id=period.period_id,
+                eligible_since=max(
+                    period.starts_at, relationship.created_at, onboarded_at or _now()
+                ),
+                deadline=relationship.created_at + timedelta(days=policy.qualification_window_days),
+            )
+            # In this immutable period a completed activity OR bounded active
+            # time is sufficient; generic replies never stand in for a task.
+            verified_usage = bool(
+                progress["verified_completed_actions"] or progress["qualified_by_presence"]
+            )
+        else:
+            verified_usage = bool(usage)
+
         decision = evaluate(
             QualificationInput(
                 status=relationship.status,
@@ -688,7 +734,7 @@ def sync_referral_qualification_from_onboarding(referred_user_id: str) -> dict:
                 else "medium"
                 if relationship.internal_reason_code == "risk_medium"
                 else "low",
-                verified_product_usage=bool(usage),
+                verified_product_usage=verified_usage,
             ),
             policy,
         )

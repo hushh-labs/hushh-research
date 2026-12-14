@@ -30,6 +30,10 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { useProfilePanePresentation } from "@/lib/navigation/use-profile-pane-presentation";
 import type { WebsiteLoginInput, WebsiteLoginSummary } from "@/lib/pkm/website-credential";
+import { SecretsVaultService } from "@/lib/pkm/secrets-vault-service";
+import { normalizeVaultGovernance, type VaultItemGovernance } from "@/lib/pkm/vault-governance";
+import { useAuth } from "@/hooks/use-auth";
+import { useVault } from "@/lib/vault/vault-context";
 import { useWebsiteLogins } from "./use-website-logins";
 import { WebsiteLoginEditor } from "./website-login-editor";
 import { WebsiteLoginSharing } from "./website-login-sharing";
@@ -43,8 +47,10 @@ function summarizeOrigins(origins: string[]): string {
   return `${primary} +${origins.length - 1} more`;
 }
 
-export function WebsiteLoginsWorkspace() {
+export function WebsiteLoginsWorkspace({ searchQuery = "" }: { searchQuery?: string } = {}) {
   const model = useWebsiteLogins();
+  const { userId } = useAuth();
+  const { vaultKey, vaultOwnerToken } = useVault();
   const route = normalizeStaticExportPathname(usePathname() ?? ROUTES.PKM);
   const pane = useProfilePanePresentation();
   const [editor, setEditor] = useOwnerPresentationState<Editor>(model.owner, null);
@@ -249,81 +255,138 @@ export function WebsiteLoginsWorkspace() {
             </p>
           </div>
         ) : (
-          model.items.map((item) => (
-            <SettingsRow
-              key={item.id}
-              title={item.label}
-              description={summarizeOrigins(item.boundOrigins)}
-              onClick={() => {
-                if (actionsDisabled) return;
-                void model.reveal(item).then((input) => {
-                  if (input && model.current()) setEditor({ item, input });
-                });
-              }}
-              trailing={
-                <div
-                  className="flex items-center gap-1"
-                  onClick={(event) => event.stopPropagation()}
-                >
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="compact"
-                    disabled={actionsDisabled}
-                    onClick={() => setSharing(item)}
-                    data-voice-control-id="website-login-share"
-                  >
-                    Share
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
+          model.items
+            .filter((item) => {
+              const q = searchQuery.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                item.label.toLowerCase().includes(q) ||
+                (item.username ?? "").toLowerCase().includes(q) ||
+                item.boundOrigins.some((origin) => origin.toLowerCase().includes(q))
+              );
+            })
+            .map((item) => {
+              const gov = normalizeVaultGovernance(item.governance, "login");
+              const accessTag =
+                gov.agentAccess === "never" ? "Vault-only" : "Blind Broker";
+              const sharingTag = gov.shareable ? "Sharing opt-in" : null;
+              const updateLoginGovernance = async (patch: Partial<VaultItemGovernance>) => {
+                if (!userId || !vaultKey || !vaultOwnerToken) return;
+                const ok = await SecretsVaultService.updateSecretGovernance(
+                  { userId, vaultKey, vaultOwnerToken },
+                  item.id,
+                  patch,
+                );
+                if (ok) {
+                  morphyToast.info("Login access policy updated.");
+                  void model.refresh();
+                } else {
+                  morphyToast.error("Could not update login access policy.");
+                }
+              };
+              return (
+                <SettingsRow
+                  key={item.id}
+                  title={item.label}
+                  description={[
+                    summarizeOrigins(item.boundOrigins),
+                    accessTag,
+                    ...(sharingTag ? [sharingTag] : []),
+                  ].join(" · ")}
+                  onClick={() => {
+                    if (actionsDisabled) return;
+                    void model.reveal(item).then((input) => {
+                      if (input && model.current()) setEditor({ item, input });
+                    });
+                  }}
+                  trailing={
+                    <div
+                      className="flex items-center gap-1"
+                      onClick={(event) => event.stopPropagation()}
+                    >
                       <Button
                         type="button"
                         variant="ghost"
                         size="compact"
-                        className="px-2"
-                        aria-label={`Actions for ${item.label}`}
                         disabled={actionsDisabled}
+                        onClick={() => setSharing(item)}
+                        data-voice-control-id="website-login-share"
                       >
-                        <MoreHorizontal className="size-4" aria-hidden="true" />
+                        Share
                       </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem
-                        disabled={actionsDisabled}
-                        data-voice-control-id="website-login-edit"
-                        onSelect={() => {
-                          void model.reveal(item).then((input) => {
-                            if (input && model.current()) setEditor({ item, input });
-                          });
-                        }}
-                      >
-                        Edit privately
-                      </DropdownMenuItem>
-                      <DropdownMenuItem
-                        disabled={actionsDisabled}
-                        data-voice-control-id="website-login-forget-browser"
-                        onSelect={() => {
-                          void model.forgetBrowserSignIn(item);
-                        }}
-                      >
-                        Forget browser sign-in
-                      </DropdownMenuItem>
-                      <DropdownMenuSeparator />
-                      <DropdownMenuItem
-                        disabled={actionsDisabled}
-                        data-voice-control-id="website-login-remove"
-                        className="text-destructive focus:text-destructive"
-                        onSelect={() => setRemoving(item)}
-                      >
-                        Remove
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              }
-            />
-          ))
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="compact"
+                            className="px-2"
+                            aria-label={`Actions for ${item.label}`}
+                            disabled={actionsDisabled}
+                          >
+                            <MoreHorizontal className="size-4" aria-hidden="true" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            disabled={actionsDisabled}
+                            data-voice-control-id="website-login-edit"
+                            onSelect={() => {
+                              void model.reveal(item).then((input) => {
+                                if (input && model.current()) setEditor({ item, input });
+                              });
+                            }}
+                          >
+                            Edit privately
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={actionsDisabled}
+                            onSelect={() => {
+                              void updateLoginGovernance({
+                                agentAccess:
+                                  gov.agentAccess === "never" ? "blind_broker_only" : "never",
+                              });
+                            }}
+                          >
+                            {gov.agentAccess === "never"
+                              ? "Allow Blind Broker sign-in"
+                              : "Set to Vault-only (block agent sign-in)"}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={actionsDisabled}
+                            onSelect={() => {
+                              void updateLoginGovernance({ shareable: !gov.shareable });
+                            }}
+                          >
+                            {gov.shareable
+                              ? "Turn off Consent sharing"
+                              : "Allow revocable Consent sharing"}
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={actionsDisabled}
+                            data-voice-control-id="website-login-forget-browser"
+                            onSelect={() => {
+                              void model.forgetBrowserSignIn(item);
+                            }}
+                          >
+                            Forget browser sign-in
+                          </DropdownMenuItem>
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem
+                            disabled={actionsDisabled}
+                            data-voice-control-id="website-login-remove"
+                            className="text-destructive focus:text-destructive"
+                            onSelect={() => setRemoving(item)}
+                          >
+                            Remove
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </div>
+                  }
+                />
+              );
+            })
         )}
       </SettingsGroup>
 

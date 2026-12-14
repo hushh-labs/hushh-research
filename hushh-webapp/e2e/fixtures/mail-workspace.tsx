@@ -193,12 +193,23 @@ void captureReceiptSnapshot(syntheticReceipts, 'synthetic-account', {
  MailReceiptResourceService.prime(snapshot);
  if (document.documentElement.dataset.briefRise === '1') await seedPriceRise();
  const root = createRoot(document.getElementById('root')!);
+ if (document.documentElement.dataset.mailView) {
+   // The Akshat timesheet mail: two links, quoted history under an attribution line, two attachments.
+   root.render(<MailWhySheet target={{ title: "Timesheet and Invoice for October 2026", openFirst: true, evidence: [{ sourceId: "fixture", from: "Akshat", on: "", direction: "received", quote: "" }] }}
+     expectedAccount="synthetic-account" vaultOwnerToken={null} onClose={() => {}} onReconnect={() => {}} onUnlock={() => {}}
+     readMessage={async (sourceId) => ({
+       sourceId, subject: "Timesheet and Invoice for October 2026", sender: "Akshat", receivedAt: null, unread: false, bodyTruncated: false,
+       body: "Hi Sharuk,\n\nPlease find the timesheet https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz/view?usp=sharing and the invoice https://docs.google.com/spreadsheets/d/1ZyXwVuTsRqPoNmLkJiHgFeDcBa/edit for October.\n\nThanks,\nAkshat\n\nOn Thu, 6 Nov 2026 at 10:00, Sharuk <sharuk@example.com> wrote:\n> Please send the October timesheet and the invoice.\n> Thanks.",
+       files: [{ name: "Timesheet-October-2026.pdf", size: 52224 }, { name: "Invoice-October-2026.xlsx", size: 1572864 }],
+     })} />);
+   return;
+ }
  if (document.documentElement.dataset.summaryReader) {
    root.render(<MailWhySheet target={{ title: "Review", openFirst: true, evidence: [{ sourceId: "fixture", from: "Reviewer", on: "", direction: "received", quote: "" }] }}
      expectedAccount="synthetic-account" vaultOwnerToken={null} onClose={() => {}} onReconnect={() => {}} onUnlock={() => {}}
      readMessage={async (sourceId) => ({
        sourceId, subject: "Review", sender: "Reviewer", receivedAt: null, unread: false, bodyTruncated: true,
-       body: "Original excerpt with the review requirements.",
+       body: `Original excerpt with the review requirements.\n\n${"The review needs the signed forms and the supporting schedules from the team. ".repeat(14)}`,
      })}
      readSummary={async () => "Review is blocked.\n• Upload A by June 2.\n• Ask Sam for B."} />);
    return;

@@ -141,7 +141,7 @@ describe("ApiService.getPersonalAgentStatus", () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: async () => ({ hostingMode: "shared", state: "idle" }),
+        json: async () => ({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active", hushhId: "ha1_2" }),
       } as unknown as Response);
 
     const unsettled = await ApiService.getPersonalAgentStatusForRouting();
@@ -159,7 +159,7 @@ describe("ApiService.getPersonalAgentStatus", () => {
       accountGeneration: 2,
     });
     const switched = await ApiService.getPersonalAgentStatusForRouting();
-    expect(switched.hostingMode).toBe("shared");
+    expect(switched.hostingMode).toBe("hussh_pods");
     expect(spy).toHaveBeenCalledTimes(3);
   });
 
@@ -172,16 +172,16 @@ describe("ApiService.getPersonalAgentStatus", () => {
     let settle!: (response: Response) => void;
     const spy = vi.spyOn(ApiService, "apiFetch")
       .mockImplementationOnce(() => new Promise<Response>(resolve => { settle = resolve; }))
-      .mockResolvedValueOnce(Response.json({ hostingMode: "shared", state: "active" }));
+      .mockResolvedValueOnce(Response.json({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" }));
     const retired = ApiService.getPersonalAgentStatusForRouting();
     const rejected = expect(retired).rejects.toThrow("POD_OWNER_CHANGED");
     await vi.waitFor(() => expect(spy).toHaveBeenCalledOnce());
     publishValidatedAuthSessionPrincipal(null);
     publishValidatedAuthSessionPrincipal(principal);
-    await expect(ApiService.getPersonalAgentStatusForRouting()).resolves.toMatchObject({ hostingMode: "shared" });
+    await expect(ApiService.getPersonalAgentStatusForRouting()).resolves.toMatchObject({ hostingMode: "hussh_pods" });
     settle(Response.json({ hostingMode: "byoc", state: "active" }));
     await rejected;
-    await expect(ApiService.getPersonalAgentStatusForRouting()).resolves.toMatchObject({ hostingMode: "shared" });
+    await expect(ApiService.getPersonalAgentStatusForRouting()).resolves.toMatchObject({ hostingMode: "hussh_pods" });
     expect(spy).toHaveBeenCalledTimes(2);
     expect(new Headers(spy.mock.calls[1]?.[1]?.headers).get("Authorization")).toBe(`Bearer ${token}`);
   });
@@ -192,7 +192,7 @@ describe("ApiService.getPersonalAgentStatus", () => {
     authState.nativeToken.mockResolvedValue({
       idToken: `header.${btoa(JSON.stringify({ sub: "other-user" }))}.signature`,
     });
-    const spy = mockFetchOnce({ hostingMode: "shared" });
+    const spy = mockFetchOnce({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" });
     await expect(ApiService.getPersonalAgentStatusForRouting()).rejects.toThrow("PRIVATE_AGENT_SIGN_IN_REQUIRED");
     expect(spy).not.toHaveBeenCalled();
   });

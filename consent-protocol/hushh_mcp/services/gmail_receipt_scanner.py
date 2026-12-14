@@ -10,12 +10,21 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from itertools import combinations
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from hushh_mcp.services.email_authentication_results import (
+    GMAIL_TRUSTED_AUTHSERV_IDS,
+    GMAIL_TRUSTED_RECEIVER_SUFFIXES,
+    count_trusted_tls_hops,
+    domains_align,
+    read_auth_details,
+    topmost_header,
+)
 
 # ---------------------------------------------------------------------------
 # Timezone formatting
@@ -1011,7 +1020,6 @@ def aggregate_receipt_scan(
 # Security, Auth & Encryption header analysis (SPF / DKIM / DMARC / S/MIME / TLS)
 # ---------------------------------------------------------------------------
 
-_AUTH_VERDICT_RE = re.compile(r"\b(spf|dkim|dmarc)\s*=\s*([a-z0-9_-]+)", re.IGNORECASE)
 _EMAIL_ADDR_RE = re.compile(r"([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})")
 
 
@@ -1026,48 +1034,98 @@ def parse_auth_and_security_headers(
     headers: Mapping[str, str],
     *,
     received_headers: Sequence[str] = (),
+    raw_headers: Sequence[Mapping[str, Any]] = (),
+    trusted_authserv_ids: Collection[str] | None = GMAIL_TRUSTED_AUTHSERV_IDS,
+    trusted_receiver_suffixes: Sequence[str] | None = GMAIL_TRUSTED_RECEIVER_SUFFIXES,
 ) -> dict[str, Any]:
-    """Parse SPF/DKIM/DMARC, Reply-To/Return-Path mismatches, TLS & S/MIME signals."""
-    lower = {k.lower(): v for k, v in headers.items()}
-    auth_raw = lower.get("authentication-results", "") or lower.get(
-        "arc-authentication-results", ""
-    )
-    verdicts: dict[str, str] = {}
-    for proto, status in _AUTH_VERDICT_RE.findall(auth_raw):
-        verdicts.setdefault(proto.lower(), status.lower())
-    if "spf" not in verdicts and lower.get("received-spf"):
-        first_word = lower["received-spf"].strip().split()[0].lower()
-        verdicts["spf"] = first_word
+    """Parse SPF/DKIM/DMARC, Reply-To/Return-Path mismatches, TLS & S/MIME signals.
 
-    from_domain = _domain_of(lower.get("from", ""))
-    reply_to_domain = _domain_of(lower.get("reply-to", ""))
-    return_path_domain = _domain_of(lower.get("return-path", ""))
+    Pass the provider's ordered ``raw_headers`` so verdicts come from the
+    receiving server's own topmost results, not a copy the sender wrote.
+    By default, Gmail verifier pinning and receiving-boundary TLS hop bounds
+    are enforced so untrusted upstream headers fail closed.
+    """
+    lower = {k.lower(): v for k, v in headers.items()}
+    details = read_auth_details(
+        headers,
+        raw_headers,
+        trusted_authserv_ids=trusted_authserv_ids,
+    )
+    authserv_id = details.authserv_id
+    verdicts = details.verdicts
+
+    def _first_header(name: str) -> str:
+        if raw_headers:
+            top = topmost_header(raw_headers, name)
+            if top:
+                return top
+        return str(lower.get(name, "") or "")
+
+    from_domain = _domain_of(_first_header("from"))
+    reply_to_domain = _domain_of(_first_header("reply-to"))
+    return_path_domain = _domain_of(_first_header("return-path"))
+
+    passing_dkim_domains = sorted(
+        {
+            item.signing_domain
+            for item in details.dkim_results
+            if item.result == "pass" and item.signing_domain
+        }
+    )
+    dkim_aligned: bool | None = None
+    if passing_dkim_domains and from_domain:
+        dkim_aligned = any(domains_align(sig, from_domain) for sig in passing_dkim_domains)
 
     warnings: list[str] = []
+    if details.untrusted_verifier_reason:
+        warnings.append(details.untrusted_verifier_reason)
     for proto in ("spf", "dkim", "dmarc"):
         if verdicts.get(proto) in {"fail", "softfail", "permerror", "temperror"}:
             warnings.append(f"{proto.upper()} check returned '{verdicts[proto]}'")
+    if dkim_aligned is False:
+        warnings.append(
+            f"DKIM passed for third-party domain ({', '.join(passing_dkim_domains)}) "
+            f"rather than From domain ({from_domain})"
+        )
     if reply_to_domain and from_domain and reply_to_domain != from_domain:
         warnings.append(
             f"Reply-To domain ({reply_to_domain}) differs from From domain ({from_domain})"
         )
 
-    content_type = lower.get("content-type", "").lower()
+    content_type = _first_header("content-type").lower()
     smime_signed = "multipart/signed" in content_type or "pkcs7-signature" in content_type
     smime_encrypted = "pkcs7-mime" in content_type or "application/x-pkcs7-mime" in content_type
-    tls_hops = sum(1 for hop in received_headers if "tls" in hop.lower() or "esmtps" in hop.lower())
+
+    effective_received = list(received_headers)
+    if not effective_received and raw_headers:
+        effective_received = [
+            str(entry.get("value") or "")
+            for entry in raw_headers
+            if isinstance(entry, Mapping) and str(entry.get("name") or "").lower() == "received"
+        ]
+    tls_hops, trusted_received_hops = count_trusted_tls_hops(
+        effective_received,
+        trusted_receiver_suffixes=trusted_receiver_suffixes,
+    )
+
+    list_unsubscribe = _first_header("list-unsubscribe")
 
     return {
         "spf": verdicts.get("spf", "unknown"),
         "dkim": verdicts.get("dkim", "unknown"),
         "dmarc": verdicts.get("dmarc", "unknown"),
+        "authserv_id": authserv_id,
+        "authserv_trusted": details.authserv_trusted,
+        "dkim_signing_domains": passing_dkim_domains,
+        "dkim_aligned": dkim_aligned,
         "from_domain": from_domain or None,
         "reply_to_domain": reply_to_domain or None,
         "return_path_domain": return_path_domain or None,
         "tls_encrypted_hops": tls_hops,
+        "trusted_received_hops": trusted_received_hops,
         "smime_signed": smime_signed,
         "smime_encrypted": smime_encrypted,
-        "has_list_unsubscribe": bool(lower.get("list-unsubscribe")),
-        "list_unsubscribe": (lower.get("list-unsubscribe") or "")[:300] or None,
+        "has_list_unsubscribe": bool(list_unsubscribe),
+        "list_unsubscribe": list_unsubscribe[:300] or None,
         "risk_warnings": warnings,
     }

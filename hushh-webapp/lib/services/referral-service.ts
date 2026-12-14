@@ -61,6 +61,11 @@ export type BindResult = {
 };
 
 export type ReferralPolicy = {
+  scoring_period?: {
+    period_id: string; starts_at: string; points_per_completion: 10;
+    required_active_seconds: 900; qualification_rule: "completed_activity_or_active_time";
+    coverage_scope?: "all_features" | "verified_sources";
+  };
   flash_bonus_enabled?: boolean;
   version: number;
   points: { qualified_referral_points: number; flash_window_total_points: number; streak_three_day_bonus_points: number; referral_in_progress_points?: number; referral_qualified_activity_total_points?: number; agent_usage_points?: number; pkm_daily_points?: number; connection_created_points?: number };
@@ -159,6 +164,16 @@ export type CircleSelection = {
 };
 
 export const ReferralService = {
+  async recordPresence(opts: {
+    idToken: string; client_session_id: string; sequence: number;
+    foreground: boolean; recent_interaction: boolean;
+  }): Promise<{ status: string; credited_seconds: number; required_seconds: number; qualified_by_presence: boolean }> {
+    const { idToken, ...body } = opts;
+    return apiJson("/api/one/referrals/presence", {
+      method: "POST", headers: { Authorization: `Bearer ${idToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  },
   async recordAppOpen(opts: { idToken: string }): Promise<{ activity_date: string; timezone: string; server_now: string; next_day_at: string }> {
     return apiJson("/api/one/referrals/app-open", { method: "POST", headers: { Authorization: `Bearer ${opts.idToken}`, "Content-Type": "application/json" }, body: JSON.stringify({surface:"referral_dashboard"}) });
   },

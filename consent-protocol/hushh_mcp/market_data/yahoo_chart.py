@@ -1,8 +1,14 @@
 """Pure chart measurements; transport and provider fallback remain with the caller."""
 
 import math
+import re
 from datetime import datetime, timezone, tzinfo
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+
+def yahoo_listing_symbol(symbol: str) -> str:
+    """Map US A/B share classes without altering exchange suffixes like .NS."""
+    return re.sub(r"^([A-Z]{1,5})\.([AB])$", r"\1-\2", symbol)
 
 
 def add_chart_history(row: dict, chart: dict, range_period: str) -> None:

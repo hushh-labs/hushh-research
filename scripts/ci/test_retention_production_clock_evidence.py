@@ -1118,6 +1118,89 @@ class DynamicProductionProfileEvidenceTest(unittest.TestCase):
                     with self.assertRaises(_UnsafeProfileState):
                         self._qualify_static(case, anchor)
 
+    def test_reviewed_queued_static_refusal_verifies_descendant_and_actual_blobs(self):
+        source = "1c5e37c2b0f649e9858b4b59479b274090bcfd33"
+        run_id = 47707070054
+        head_sha, checkout_sha = profile_evidence.STATIC_GUARD_QUEUED_CHECKOUTS[run_id]
+        case, anchor = self._static_refusal(source)
+        owner, _, run, job, log, blobs, _ = case
+        old_sha = run["head_sha"]
+        run["id"] = run_id
+        run["head_sha"] = head_sha
+        job["run_id"] = run_id
+        job["head_sha"] = head_sha
+        case[4] = log.replace(old_sha, checkout_sha)
+        proof = self._qualify_static(case, anchor)
+        self.assertEqual(
+            proof,
+            {
+                "run_id": run_id,
+                "attempt": 1,
+                "job_id": job["id"],
+                "checkout_sha": checkout_sha,
+                "qualification": "no_provider_mutation",
+            },
+        )
+        # Unlisted run ID or wrong checkout SHA fails closed.
+        wrong_run = copy.deepcopy(case)
+        wrong_run[2]["id"] = run_id + 1
+        wrong_run[3]["run_id"] = run_id + 1
+        with self.assertRaises(_UnsafeProfileState):
+            self._qualify_static(wrong_run, anchor)
+
+        wrong_checkout = copy.deepcopy(case)
+        wrong_checkout[4] = wrong_checkout[4].replace(checkout_sha, "f" * 40)
+        with self.assertRaises(_UnsafeProfileState):
+            self._qualify_static(wrong_checkout, anchor)
+
+        # Non-ancestor descendant fails closed.
+        profile_evidence._is_ancestor.cache_clear()
+        owner.compare_results[(head_sha, checkout_sha)] = {
+            "status": "diverged",
+            "ahead_by": 1,
+            "behind_by": 1,
+            "total_commits": 2,
+            "base_sha": head_sha,
+            "merge_base_sha": "0" * 40,
+        }
+        with self.assertRaises(_UnsafeProfileState):
+            self._qualify_static(case, anchor)
+        owner.compare_results.pop((head_sha, checkout_sha))
+        profile_evidence._is_ancestor.cache_clear()
+
+        # Changed guard blob on the checked-out commit fails closed even when
+        # head_sha matches the approved immutable tuple.
+        drifted_anchor = {
+            **anchor,
+            checkout_sha: {
+                **blobs,
+                records.PASS_DIAGNOSTICS: {"sha": "f" * 40, "size": 1},
+            },
+        }
+        with self.assertRaises(_UnsafeProfileState):
+            self._qualify_static(case, drifted_anchor)
+
+        for queued_run_id, (queued_head, queued_checkout) in profile_evidence.STATIC_GUARD_QUEUED_CHECKOUTS.items():
+            with self.subTest(queued_run_id=queued_run_id):
+                queued_case, queued_anchor = self._static_refusal("9194104246e90869623d85041a932c64aa55b575")
+                _, _, q_run, q_job, q_log, _, _ = queued_case
+                orig_sha = q_run["head_sha"]
+                q_run["id"] = queued_run_id
+                q_run["head_sha"] = queued_head
+                q_job["run_id"] = queued_run_id
+                q_job["head_sha"] = queued_head
+                queued_case[4] = q_log.replace(orig_sha, queued_checkout)
+                self.assertEqual(
+                    self._qualify_static(queued_case, queued_anchor),
+                    {
+                        "run_id": queued_run_id,
+                        "attempt": 1,
+                        "job_id": q_job["id"],
+                        "checkout_sha": queued_checkout,
+                        "qualification": "no_provider_mutation",
+                    },
+                )
+
     def test_static_refusal_rejects_source_and_execution_changes(self):
         for source, mutation in product(profile_evidence.STATIC_GUARD_SOURCES,
                 (*profile_evidence.STATIC_GUARD_PATHS, "mode", "extra_step", "number",
@@ -1465,6 +1548,14 @@ class PublicationSourceReaderTest(unittest.TestCase):
         self.assertGreater(max_active, 1)
         self.assertEqual(
             observed_deadlines, ["active-pass-deadline"] * len(paths)
+        )
+
+    def test_dark_stage_tag_retention_commit_is_pinned_as_static_guard_source(self):
+        sha = "9194104246e90869623d85041a932c64aa55b575"
+        self.assertIn(sha, profile_evidence.STATIC_GUARD_SOURCES)
+        self.assertEqual(
+            profile_evidence.STATIC_GUARD_PREPARE_COMMANDS[sha],
+            profile_evidence._RESTORE_TEMPLATE_PREPARE_COMMAND,
         )
 
 

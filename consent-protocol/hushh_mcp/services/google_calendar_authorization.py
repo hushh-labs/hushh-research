@@ -61,16 +61,14 @@ class MailGrant:
 
 
 def meeting_file_scopes_enabled() -> bool:
-    """Gate optional Meet and Drive-metadata scopes until verified in Console."""
+    """Gate optional Meet and Drive-metadata scopes until verified in Console.
+
+    Default OFF across all environments (including UAT/staging and production)
+    so undeclared Phase-2 scopes are never emitted during OAuth verification
+    unless explicitly opted in via ``CALENDAR_MEETING_FILE_SCOPES_ENABLED=true``.
+    """
     explicit = str(os.getenv("CALENDAR_MEETING_FILE_SCOPES_ENABLED") or "").strip().lower()
-    if explicit in {"1", "true", "yes", "on"}:
-        return True
-    if explicit in {"0", "false", "no", "off"}:
-        return False
-    deploy_env = (
-        str(os.getenv("ENVIRONMENT") or os.getenv("HUSHH_DEPLOY_ENV") or "").strip().lower()
-    )
-    return deploy_env != "production"
+    return explicit in {"1", "true", "yes", "on"}
 
 
 def optional_scopes(

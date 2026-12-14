@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import time
 from collections.abc import Awaitable, Callable
 from typing import Literal
@@ -62,10 +63,40 @@ class BrowserControl:
         self._outcome_uncertain = False
         self._viewport = BrowserViewport()
         self._secret_entry = False
+        self._live_screencast: tuple[int, int, int, bytes] | None = None
+        self._screencast_observers: set[asyncio.Event] = set()
         self.credentials = None
         bind_scope = getattr(executor, "bind_scope_validator", None)
         if bind_scope is not None:
             bind_scope(self.require_execution_scope)
+        bind_sc = getattr(executor, "bind_screencast_sink", None)
+        if callable(bind_sc):
+            bind_sc(self._on_screencast_frame)
+
+    def _on_screencast_frame(self, seq: int, width: int, height: int, payload: bytes | str) -> None:
+        if (
+            self._secret_entry
+            or self._mode in {"stopped", "uncertain"}
+            or (width, height) != (self._viewport.width, self._viewport.height)
+        ):
+            return
+        try:
+            jpeg = (
+                base64.b64decode(payload, validate=True)
+                if isinstance(payload, str)
+                else bytes(payload)
+            )
+        except Exception:
+            return
+        if not (8 <= len(jpeg) <= 2 * 1024 * 1024) or not jpeg.startswith(b"\xff\xd8\xff"):
+            return
+        self._live_screencast = (int(seq), int(width), int(height), jpeg)
+        for ev in tuple(self._screencast_observers):
+            ev.set()
+
+    @property
+    def latest_screencast(self) -> tuple[int, int, int, bytes] | None:
+        return None if self._secret_entry else self._live_screencast
 
     def require_execution_scope(self, scope: BrowserExecutionScope) -> None:
         scope.remaining(self._wall_clock)
@@ -132,6 +163,24 @@ class BrowserControl:
     def latest_frame(self) -> BrowserFrame | None:
         """Memory-only owner preview; never a model observation grant."""
         return None if self._secret_entry else self._frame
+
+    async def probe_cursor(self, x: int, y: int):
+        """Non-mutating owner hover cursor probe; never blocks active execution."""
+        if (
+            self._secret_entry
+            or self._mode != "owner"
+            or not self._initialized
+            or self._lock.locked()
+            or not (0 <= x <= 1919 and 0 <= y <= 1079)
+        ):
+            return None
+        probe_fn = getattr(self._executor, "probe_hover_cursor", None)
+        if not callable(probe_fn):
+            return None
+        try:
+            return await probe_fn(x, y)
+        except Exception:
+            return None
 
     @property
     def visited_origins(self) -> tuple[str, ...]:
@@ -245,6 +294,7 @@ class BrowserControl:
                 # Fence old coordinates and decoded frames before any layout effect.
                 self._epoch += 1
                 self._frame = None
+                self._live_screencast = None
                 self._viewport = expected
                 self._revision += 1
                 # The reviewed owner command used the previous viewport epoch.
@@ -342,6 +392,7 @@ class BrowserControl:
         self._epoch += 1
         self._revision += 1
         self._frame = None
+        self._live_screencast = None
         self._notify()
         if interrupt is not None:
             try:
@@ -467,6 +518,7 @@ class BrowserControl:
         self._epoch += 1
         self._revision += 1
         self._frame = None
+        self._live_screencast = None
         self._notify()
         await self._executor.close()
         async with self._lock:

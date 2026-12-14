@@ -1,5 +1,6 @@
 """Disposable PostgreSQL and Location schema fixture shared by authority tests."""
 
+import hashlib
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -8,6 +9,8 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
+
+from tests.helpers.isolated_postgres import cloned_test_database
 
 
 @pytest.fixture(autouse=True)
@@ -41,13 +44,8 @@ def db():
     # The deletion migration owns public-schema guards and a database-wide DDL
     # trigger. Install it in a disposable database while keeping the command
     # fixtures in their original isolated schema.
-    suffix = uuid4().hex
-    name = f"location_command_test_{suffix}"
-    schema = f"command_test_{suffix}"
+    schema = "command_test_location"
     migrations = Path(__file__).resolve().parents[2] / "db/migrations"
-    admin = create_engine(url, isolation_level="AUTOCOMMIT", hide_parameters=True)
-    scoped = None
-    created = False
 
     class Database:
         def __init__(self, engine):
@@ -60,63 +58,81 @@ def db():
                     data=[dict(row) for row in result.mappings()] if result.returns_rows else []
                 )
 
-    try:
-        with admin.connect() as conn:
-            conn.exec_driver_sql(f'CREATE DATABASE "{name}"')
-        created = True
-        scoped = create_engine(
-            url.set(database=name),
+    recipe = (
+        "114_one_action_directive_ledger.sql",
+        "184_encrypted_one_adk_sessions.sql",
+        "212_location_command_runtime.sql",
+        "212_location_command_runtime.sql",
+        "213_location_command_workflow_binding.sql",
+        "213_location_command_workflow_binding.sql",
+        "215_location_command_resource_receipt.sql",
+        "215_location_command_resource_receipt.sql",
+        "216_location_command_membership_receipts.sql",
+        "217_location_command_effect_receipts.sql",
+        "218_location_command_audience_receipts.sql",
+        "216_location_command_membership_receipts.sql",
+        "217_location_command_effect_receipts.sql",
+        "218_location_command_audience_receipts.sql",
+        # The ledger store writes adk_app_name; keep the fixture at the real schema.
+        "248_adk_chat_action_authority.sql",
+    )
+    ddl = {
+        name: (migrations / name).read_text(encoding="utf-8")
+        for name in ("201_account_deletion_tombstones.sql", *recipe)
+    }
+    digest = hashlib.sha256(Path(__file__).read_bytes())
+    for sql in ddl.values():
+        digest.update(sql.encode())
+
+    def connect(target):
+        return create_engine(
+            target,
             hide_parameters=True,
             connect_args={"options": f"-csearch_path={schema},public"},
         )
-        with scoped.begin() as conn:
-            conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
-            conn.exec_driver_sql("SET LOCAL search_path TO public")
-            conn.exec_driver_sql("""
-                CREATE TABLE actor_profiles(user_id TEXT PRIMARY KEY);
-                CREATE TABLE vault_keys(user_id TEXT PRIMARY KEY);
-            """)
-            conn.exec_driver_sql(
-                (migrations / "201_account_deletion_tombstones.sql").read_text(encoding="utf-8"),
-                execution_options={"no_parameters": True},
-            )
-        database = Database(scoped)
-        database.execute_raw("""
-            CREATE TABLE actor_profiles(user_id TEXT PRIMARY KEY);
-            INSERT INTO actor_profiles VALUES('owner'),('other');
-            CREATE TABLE agent_chat_conversations(id UUID PRIMARY KEY);
-        """)
-        for migration in (
-            "114_one_action_directive_ledger.sql",
-            "184_encrypted_one_adk_sessions.sql",
-            "212_location_command_runtime.sql",
-            "212_location_command_runtime.sql",
-            "213_location_command_workflow_binding.sql",
-            "213_location_command_workflow_binding.sql",
-            "215_location_command_resource_receipt.sql",
-            "215_location_command_resource_receipt.sql",
-            "216_location_command_membership_receipts.sql",
-            "217_location_command_effect_receipts.sql",
-            "218_location_command_audience_receipts.sql",
-            "216_location_command_membership_receipts.sql",
-            "217_location_command_effect_receipts.sql",
-            "218_location_command_audience_receipts.sql",
-            # The ledger store writes adk_app_name; keep the fixture at the real schema.
-            "248_adk_chat_action_authority.sql",
-        ):
+
+    def populate(target):
+        scoped = connect(target)
+        try:
             with scoped.begin() as conn:
+                conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+                conn.exec_driver_sql("SET LOCAL search_path TO public")
+                conn.exec_driver_sql("""
+                    CREATE TABLE actor_profiles(user_id TEXT PRIMARY KEY);
+                    CREATE TABLE vault_keys(user_id TEXT PRIMARY KEY);
+                """)
                 conn.exec_driver_sql(
-                    (migrations / migration).read_text(encoding="utf-8"),
+                    ddl["201_account_deletion_tombstones.sql"],
                     execution_options={"no_parameters": True},
                 )
-        yield database
-    finally:
-        if scoped is not None:
+            database = Database(scoped)
+            database.execute_raw("""
+                CREATE TABLE actor_profiles(user_id TEXT PRIMARY KEY);
+                INSERT INTO actor_profiles VALUES('owner'),('other');
+                CREATE TABLE agent_chat_conversations(id UUID PRIMARY KEY);
+            """)
+            for migration in recipe:
+                with scoped.begin() as conn:
+                    conn.exec_driver_sql(
+                        ddl[migration],
+                        execution_options={"no_parameters": True},
+                    )
+        finally:
             scoped.dispose()
-        if created:
-            with admin.connect() as conn:
-                conn.exec_driver_sql(f'DROP DATABASE "{name}" WITH (FORCE)')
-        admin.dispose()
+
+    # One immutable schema per recipe. Each test gets its own database, even
+    # when multiple workers use the same synthetic owner at the same time.
+    with cloned_test_database(
+        url,
+        template_name="location_tpl_" + digest.hexdigest()[:24],
+        clone_name="location_command_test_" + uuid4().hex,
+        populate_template=populate,
+    ) as clone:
+        scoped = connect(clone)
+        try:
+            yield Database(scoped)
+        finally:
+            scoped.dispose()
 
 
 def audience_writer_schema(db, monkeypatch):
@@ -136,10 +152,14 @@ def audience_writer_schema(db, monkeypatch):
         CREATE TABLE feed_events(user_id TEXT,source_domain TEXT,event_type TEXT,metadata JSONB,source_row_id TEXT);
     """)
     migrations = Path(__file__).resolve().parents[2] / "db/migrations"
-    for prefix in (61, 115, 116, 134, 135, 150, 154, 160, 163, 191):
+    for prefix in (61, 115, 116, 134, 135, 150, 154, 160, 163, 169, 191, 199, 221, 466, 467):
         with db.engine.begin() as connection:
+            sql = next(migrations.glob(f"{prefix:03d}_*.sql")).read_text(encoding="utf-8")
+            if prefix == 467:
+                # Install the production Location tables in this test's isolated schema.
+                sql = sql.replace("public.one_location_", "one_location_")
             connection.exec_driver_sql(
-                next(migrations.glob(f"{prefix:03d}_*.sql")).read_text(),
+                sql,
                 execution_options={"no_parameters": True},
             )
     db.execute_raw("""INSERT INTO one_location_recipient_keys(user_id,key_id,public_key_jwk)

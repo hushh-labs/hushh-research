@@ -4,7 +4,7 @@ import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatReviewMoney } from "@/lib/kai/import/review-currency";
 import { HoldingEntryList } from "./holding-entry-list";
 import type { HoldingMobileCardViewModel } from "./holding-mobile-card";
 
@@ -38,17 +38,23 @@ export function ReviewEntriesSheet({
   return (
     <AdaptiveDetailSurface open={open} onOpenChange={onOpenChange}
       title="Manage entries" description={position ? `${position.name} · ${position.symbol}` : "Holding"}
-      leading={position ? <SymbolAvatar symbol={position.symbol} name={position.name} isCash={position.isCash} size="lg" /> : undefined}
-      surfaceClassName={financeStyles.detail} mobilePresentation="sheet" showMobileCloseButton
+      leading={position ? <SymbolAvatar symbol={position.symbol} name={position.name} isCash={position.isCash}
+        logo={position.showCompanyLogo} loading="eager" size="lg" /> : undefined}
+      surfaceClassName={financeStyles.detail}
+      bodyClassName="px-0 pb-6"
+      mobilePresentation="sheet" showMobileCloseButton
       desktopMaxWidthClassName="sm:!max-w-[32.5rem]"
-      footer={<div className="flex w-full justify-end">
-        <ShellActionSurface variant="pill" className="min-h-11" onClick={() => onOpenChange(false)}>Done</ShellActionSurface>
+      footer={<div className="flex w-full items-center justify-between gap-3">
+        <p className="ui-text-helper-text text-muted-foreground">
+          Changes stay staged until you save holdings.
+        </p>
+        <ShellActionSurface variant="pill" className="min-h-11 shrink-0" onClick={() => onOpenChange(false)}>Done</ShellActionSurface>
       </div>}>
       <div className="px-5 pb-2">
-        <p className={financeStyles.value}>{position ? formatCurrency(position.marketValue, position.currency) : "—"}</p>
+        <p className={financeStyles.value}>{position ? formatReviewMoney(position.marketValue, position.currency) : "—"}</p>
         <p className="ui-text-row-description mt-1 text-muted-foreground">{summary}</p>
       </div>
-      <HoldingEntryList entries={entries} editable onEdit={onEditEntry} onToggleDelete={onToggleDeleteEntry} onAdd={onAddEntry} />
+      <HoldingEntryList entries={entries} editable formatAmount={formatReviewMoney} onEdit={onEditEntry} onToggleDelete={onToggleDeleteEntry} onAdd={onAddEntry} />
     </AdaptiveDetailSurface>
   );
 }

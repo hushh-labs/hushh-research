@@ -32,7 +32,18 @@ function Label({ holding }: PreviewRow) {
 
 // Source rows remain separate, even when two entries refer to the same security.
 const columns: ColumnDef<PreviewRow>[] = [
-  { id: "entries", header: "Entries", cell: () => <span className="flex min-h-11 items-center"><Bar className="w-14" /></span> },
+  {
+    id: "entries",
+    header: "Status",
+    cell: ({ row }) =>
+      row.original.holding ? (
+        <span className="inline-flex min-h-8 items-center rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+          Read
+        </span>
+      ) : (
+        <span className="flex min-h-8 items-center text-xs text-muted-foreground">Reading…</span>
+      ),
+  },
   { id: "holding", header: "Holding", cell: ({ row }) => <Label {...row.original} /> },
   { id: "shares", header: "Shares @ Price", cell: ({ row }) => <span className="ui-text-row-description tabular-nums">{number(row.original.holding?.quantity) ?? <Bar className="w-14" />}<span className="block text-muted-foreground">{formatImportNumber(row.original.holding?.price, row.original.currency)}</span></span> },
   { id: "value", header: () => <span className="block text-right">Market value</span>, cell: ({ row }) => <span className="block text-right ui-text-row-label tabular-nums">{formatImportNumber(row.original.holding?.market_value, row.original.currency) ?? <Bar className="ml-auto w-16" />}</span> },
@@ -54,10 +65,10 @@ export function ImportReviewPlaceholder({ rows = [], total, extraction }: { rows
   const account = facts?.statement_details;
   const summary = facts?.portfolio_summary;
   const data: PreviewRow[] = sourceRows.map(holding => ({ id: holding.source_id, holding, currency: holding.currency || currency }));
-  const remaining = sourceRows.length === 0 ? 4 : typeof total === "number" ? Math.max(0, Math.min(2, total - sourceRows.length)) : 2;
+  const remaining = sourceRows.length === 0 ? 3 : typeof total === "number" ? Math.max(0, Math.min(1, total - sourceRows.length)) : 1;
   for (let index = 0; index < remaining; index++) data.push({ id: `pending-${index}` });
   return <div aria-busy="true" className="space-y-4">
-    <PortfolioReviewSummary loading totalValue={0} unrealizedGainLoss={0} holdingCount={0} riskBucket="" cashBalance={0} preview={extraction ? {
+    <PortfolioReviewSummary loading holdingCount={sourceRows.length} riskBucket="" preview={extraction ? {
       totalValue: facts?.total_value ?? summary?.ending_value, cashBalance: facts?.cash_balance,
       positionsFound: extraction.foundCount, currency,
     } : undefined} />
@@ -66,11 +77,22 @@ export function ImportReviewPlaceholder({ rows = [], total, extraction }: { rows
       <PortfolioReviewSection pending value="allocation" title="Asset Allocation" icon={<PieChart className="size-4" aria-hidden="true" />} />
       <PortfolioReviewSection pending value="income" title="Income Summary" icon={<Wallet className="size-4" aria-hidden="true" />} pendingContent={<ReadOnlyFacts facts={{ Income: formatImportNumber(summary?.income, currency), Fees: formatImportNumber(summary?.fees, currency) }} />} />
     </Accordion>
-    <PortfolioReviewHoldingsPanel actions={<span aria-hidden="true" className="flex min-h-11 w-28 items-center"><Bar className="w-full" /></span>}>
+    <PortfolioReviewHoldingsPanel
+      actions={
+        <span className="text-xs font-medium text-muted-foreground">
+          {sourceRows.length > 0
+            ? `${sourceRows.length} ${sourceRows.length === 1 ? "holding" : "holdings"} loaded`
+            : "Reading holdings…"}
+        </span>
+      }
+    >
       <div className="flex flex-col gap-3">
-        <Bar className="h-11 w-full" />
         <section aria-label={sourceRows.length ? "Holdings found so far" : "Finding holdings"}>
-          <Bar className="mb-3 h-10 w-full" />
+          <p className="mb-2 text-xs text-muted-foreground">
+            {sourceRows.length > 0
+              ? "Holdings appear below as each section is read. You will be able to edit and confirm before saving."
+              : "Reading your statement and extracting holdings…"}
+          </p>
           {extraction && extraction.foundCount > extraction.retainedCount ? <p className="ui-text-row-description text-muted-foreground">Showing the first {extraction.retainedCount.toLocaleString()} of {extraction.foundCount.toLocaleString()} entries found. All entries will be available when checking finishes.</p> : null}
           <DataTable columns={columns} data={data} enableSearch={false} tableClassName={financeStyles.reviewTable}
             paginate={data.length > 10} density="compact" renderMobileCard={row => (

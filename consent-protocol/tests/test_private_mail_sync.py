@@ -215,6 +215,13 @@ class Mailbox:
                     thread_id=box.messages[mid]["thread"],
                     direction="sent" if box.messages[mid]["sent"] else "received",
                     subject="Fixture",
+                    # One person per conversation, so a count of conversations is a count of cards:
+                    # the same person asking the same thing in two conversations is one card. The
+                    # name is built from the thread without containing its id (ids never reach the model).
+                    from_name="Sender "
+                    + box.messages[mid]["thread"].translate(
+                        str.maketrans("0123456789", "abcdefghij")
+                    ),
                     received_at=datetime.fromtimestamp(
                         box.messages[mid]["at"], timezone.utc
                     ).isoformat(),
@@ -598,6 +605,44 @@ async def test_a_run_that_uses_its_time_pauses_and_the_next_one_carries_on(monke
     done = (await sync(box, store))[-1]
     assert done["scan"]["complete"] and len(done["attention"]) == 60
     assert model.messages == 60
+
+
+@pytest.mark.asyncio
+async def test_a_run_paused_in_the_middle_of_a_page_does_not_read_that_page_from_gmail_again(
+    monkeypatch,
+):
+    # One Gmail page of 100 conversations needs several model calls, so a run can use its time in the
+    # middle of it. The request asked for at once carries on from that page without listing it and
+    # reading its conversations again, and every conversation is still assessed exactly once.
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(page=100), pod()
+    questions(box, 100)
+    ticks = iter(range(10, 10_000, 10))
+    paused = await sync(box, store, clock=lambda: next(ticks), budget=15)
+    assert paused[-1]["scan"]["paused"] and paused[-1]["scan"]["mode"] == "first"
+    assert 0 < model.messages < 100
+    assert box.calls["scan_page"] == 1
+
+    done = (await sync(box, store))[-1]
+    assert done["scan"]["complete"] and len(done["attention"]) == 100
+    assert box.calls["scan_page"] == 1
+    assert model.messages == 100
+
+
+@pytest.mark.asyncio
+async def test_a_page_left_by_a_paused_run_is_not_used_after_the_runtime_forgets(monkeypatch):
+    model = Model(monkeypatch)
+    box, (_log, store) = Mailbox(page=100), pod()
+    questions(box, 100)
+    ticks = iter(range(10, 10_000, 10))
+    paused = await sync(box, store, clock=lambda: next(ticks), budget=15)
+    assert paused[-1]["scan"]["mode"] == "first" and 0 < model.messages < 100
+    assert box.calls["scan_page"] == 1
+
+    batches.forget_assessments()
+    await sync(box, store)
+    assert box.calls["scan_page"] == 2
+    assert model.messages == 100
 
 
 @pytest.mark.asyncio
@@ -1281,7 +1326,7 @@ def _several_requests_answer(settled):
                     "thread": thread,
                     "kind": "reply",
                     "title": title,
-                    "reason": "Maya asked for it.",
+                    "reason": "They asked for it.",
                     "evidence": [{"ref": source["ref"], "quote": quote}],
                     "status": "resolved" if done else "open",
                     "resolution": {"ref": owner[0]["ref"], "quote": "NDA attached"}
@@ -1596,6 +1641,39 @@ async def test_the_choice_is_saved_before_anything_is_read_and_is_never_asked_ag
         "choices": [1, 7, 30, 90],
     }
     assert model.messages == 5
+
+
+@pytest.mark.asyncio
+async def test_the_screen_is_told_the_check_has_begun_before_anything_is_read(
+    monkeypatch, real_choices
+):
+    # Choosing how far back to look must leave the question at once. The first frame says the window
+    # is set and the check is under way, and it is sent before Gmail is asked for anything.
+    Model(monkeypatch)
+    box, (_log, store) = Mailbox(), pod()
+    questions(box, 5)
+    frames = []
+    stream = batches.brief_batches(
+        box.reader,
+        AsyncMock(),
+        "owner",
+        "slot",
+        "grant",
+        KEY,
+        "consent",
+        object,
+        subject="subject",
+        store=store,
+        window_days=7,
+    )
+    async for frame in stream:
+        frames.append(frame)
+        if len(frames) == 1:
+            assert box.calls["scan_page"] == 0
+            assert frame["window"] == {"days": 7, "needed": False, "choices": [1, 7, 30, 90]}
+            assert frame["scan"]["complete"] is False and not frame["scan"]["paused"]
+            assert frame["scan"]["checked"] == 0 and frame["attention"] == []
+    assert frames[-1]["scan"]["complete"]
 
 
 @pytest.mark.asyncio
@@ -1977,7 +2055,7 @@ def _reverse_order_answer(closing_reference):
                         "thread": thread,
                         "kind": "reply",
                         "title": "Send the signed vendor agreement",
-                        "reason": "Dana asked for it.",
+                        "reason": "They asked for it.",
                         "evidence": [
                             {
                                 "ref": message["ref"],
@@ -2066,3 +2144,19 @@ async def test_what_a_closing_email_said_is_kept_sealed_and_never_shown(monkeypa
     sealed = json.dumps(log._store.data, default=str)
     assert "I have sent the signed vendor agreement ORCH-4412" in sealed
     assert "as promised" not in sealed and BODY_MARKER not in sealed
+
+
+def test_transient_attention_rejection_does_not_publish_half_the_tasks():
+    ledger = state.MailboxLedger("box", "subject", "rules")
+    fragment = {
+        "id": "a",
+        "title": "Arrange demo",
+        "kind": "reply",
+        "person": "Lee",
+        "evidence": [],
+    }
+    ledger.put("t", "sig", 10, [fragment], [], unverified=("attention",), why=("copy",))
+    assert ledger.view(11)[0] == []
+    ledger.put("t", "sig", 60, [{**fragment, "title": "Arrange demo and share notes"}], [])
+    [complete] = ledger.view(61)[0]
+    assert complete["id"] == "a" and complete["title"] == "Arrange demo and share notes"

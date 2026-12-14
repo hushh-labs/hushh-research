@@ -33,7 +33,7 @@ def _shared_legacy_monitor_owner(monkeypatch, active_account_lifecycle):
     from hushh_mcp.services import owner_placement_guard
 
     async def resolve(owner):
-        return "shared" if owner == "owner" else "unknown"
+        return "hussh_pods" if owner == "owner" else "unknown"
 
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
     monkeypatch.setattr(owner_placement_guard, "get_owner_hosting_mode", resolve)
@@ -85,12 +85,12 @@ async def test_scheduled_monitor_admits_each_owner_before_reading_content(monkey
     monkeypatch.setattr(service, "_finish_scan_lease", finish)
     monkeypatch.setattr(service, "_purge_expired_metadata", purge)
     result = await service.scan_enabled_users()
-    admitted = {"shared-owner", "hosted-owner"}
-    assert scanned == ["shared-owner", "hosted-owner"], (
-        "external BYOC or unknown placement must never read content"
+    admitted = {"hosted-owner"}
+    assert scanned == ["hosted-owner"], (
+        "retired shared, external BYOC, or unknown placement must never read content"
     )
     assert finished == {owner: owner in admitted for owner in [*modes, ""]}
-    assert result["completed_users"] == 2 and result["failed_users"] == len(modes) - 1
+    assert result["completed_users"] == 1 and result["failed_users"] == len(modes)
 
 
 def _message(*, body: str = "Please provide your passport number.") -> dict[str, object]:
@@ -116,7 +116,7 @@ def _message(*, body: str = "Please provide your passport number.") -> dict[str,
 async def test_monitor_discards_provider_response_after_placement_changes(monkeypatch):
     from hushh_mcp.services import owner_placement_guard
 
-    mode, calls = "shared", []
+    mode, calls = "hussh_pods", []
 
     async def resolve(_owner):
         return mode

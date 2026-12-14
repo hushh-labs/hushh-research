@@ -3940,6 +3940,19 @@ class CommandLifecycleTest(unittest.TestCase):
                 process.communicate.assert_called_once_with(timeout=5)
                 job.close.assert_called_once_with()
 
+    def test_production_dark_stage_hold_preserves_stage_tag_in_capacity_maintenance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            hold = pathlib.Path(directory) / "production-dark-stage-hold.json"
+            self.assertEqual(MAINTENANCE._active_production_dark_stage_tags(hold), [])
+            hold.write_text(json.dumps({"active": False, "dark_stage_tag": "stage"}))
+            self.assertEqual(MAINTENANCE._active_production_dark_stage_tags(hold), [])
+            hold.write_text(json.dumps({"active": True, "dark_stage_tag": "stage"}))
+            self.assertEqual(MAINTENANCE._active_production_dark_stage_tags(hold), ["stage"])
+            hold.write_text(json.dumps({"active": True}))
+            self.assertEqual(MAINTENANCE._active_production_dark_stage_tags(hold), ["stage"])
+            hold.write_text(json.dumps({"active": True, "dark_stage_tag": "INVALID TAG!"}))
+            self.assertEqual(MAINTENANCE._active_production_dark_stage_tags(hold), [])
+
 
 if __name__ == "__main__":
     unittest.main()

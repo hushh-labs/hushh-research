@@ -71,6 +71,8 @@ test("two authenticated owners exchange relay-only audio and stop capture on han
   const contexts = await Promise.all([browser.newContext({ permissions: ["microphone"] }), browser.newContext({ permissions: ["microphone"] })]);
   try {
     const [alice, bob] = await Promise.all([participant(contexts[0]!, "alice"), participant(contexts[1]!, "bob")]);
+    await bob.getByRole("button", { name: "Open profile", exact: true }).click();
+    await expect(bob.getByRole("button", { name: "Start voice call", exact: true })).toHaveCount(0);
     await alice.getByRole("button", { name: "Start voice call", exact: true }).click();
     console.log("rehearsal: caller pressed start");
     try { await expect(bob.getByText("Incoming voice call", { exact: true })).toBeVisible({ timeout: 20_000 }); }
@@ -96,6 +98,8 @@ test("two authenticated owners exchange relay-only audio and stop capture on han
           && view.callingTracks.length > 0 && view.callingTracks.every(track => track.readyState === "ended");
       })).toBe(true);
     }
+    await bob.getByRole("button", { name: "Open messages", exact: true }).click();
+    await expect(bob.getByRole("button", { name: "Start voice call", exact: true })).toBeEnabled();
   } finally { await Promise.allSettled(contexts.map(context => context.close())); }
 });
 
@@ -103,15 +107,17 @@ test("recipient declines a ringing call without opening their microphone", async
   const contexts = await Promise.all([browser.newContext({ permissions: ["microphone"] }), browser.newContext({ permissions: ["microphone"] })]);
   try {
     const [alice, bob] = await Promise.all([participant(contexts[0]!, "alice"), participant(contexts[1]!, "bob")]);
-    await alice.getByRole("button", { name: "Start voice call", exact: true }).click();
-    await expect(bob.getByText("Incoming voice call", { exact: true })).toBeVisible({ timeout: 20_000 });
-    expect(await bob.evaluate(() => (window as ObservedWindow).callingTracks.length)).toBe(0);
-    await bob.getByRole("button", { name: "Decline", exact: true }).click();
+    await alice.getByRole("button", { name: "Open profile", exact: true }).click();
+    await bob.getByRole("button", { name: "Start voice call", exact: true }).click();
+    await expect(alice.getByText("Incoming voice call", { exact: true })).toBeVisible({ timeout: 20_000 });
+    expect(await alice.evaluate(() => (window as ObservedWindow).callingTracks.length)).toBe(0);
+    await alice.getByRole("button", { name: "Decline", exact: true }).click();
     for (const page of [alice, bob]) {
       await expect(page.getByRole("dialog")).toHaveCount(0);
+      await page.getByRole("button", { name: "Open messages", exact: true }).click();
       await expect(page.getByRole("button", { name: "Start voice call", exact: true })).toBeEnabled();
     }
-    await expect.poll(() => alice.evaluate(() => (window as ObservedWindow).callingTracks.every(track => track.readyState === "ended"))).toBe(true);
-    expect(await bob.evaluate(() => (window as ObservedWindow).callingTracks.length)).toBe(0);
+    await expect.poll(() => bob.evaluate(() => (window as ObservedWindow).callingTracks.every(track => track.readyState === "ended"))).toBe(true);
+    expect(await alice.evaluate(() => (window as ObservedWindow).callingTracks.length)).toBe(0);
   } finally { await Promise.allSettled(contexts.map(context => context.close())); }
 });

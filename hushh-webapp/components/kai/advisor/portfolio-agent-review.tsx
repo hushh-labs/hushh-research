@@ -1,16 +1,16 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { TrendingDown, TrendingUp } from "@/components/icons";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
 import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 import { cn } from "@/lib/utils";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { PortfolioAnalysis } from "@/components/kai/views/portfolio-briefing";
 import type { PortfolioReviewController } from "@/lib/finance-sharing/use-portfolio-review";
+import { PORTFOLIO_REVIEW_DISCLOSURE } from "@/lib/finance-sharing/portfolio-review-authorization";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import type { KaiPreferences } from "@/lib/services/kai-profile-service";
 import { PortfolioPersona } from "./portfolio-persona";
@@ -31,7 +31,7 @@ function scoreBand(score: number): {
   if (score >= 60) {
     return {
       label: "Balanced",
-      stroke: "#3b82f6",
+      stroke: "var(--app-accent)",
       badgeClass: "bg-blue-500/12 text-blue-700 dark:text-blue-400",
     };
   }
@@ -80,7 +80,7 @@ function PortfolioScoreGauge({ score }: { score: number }) {
             strokeLinecap="round"
             strokeDasharray={circumference}
             strokeDashoffset={dashOffset}
-            className="transition-all duration-500"
+            className="transition-[stroke-dashoffset] duration-500"
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center">
@@ -98,7 +98,8 @@ function PortfolioScoreGauge({ score }: { score: number }) {
 }
 
 function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
-  useMarketCurrency();
+  const portfolioCurrency = model.canonicalModel.positions.find((p) => p.currency)?.currency || "USD";
+  const money = (amount: number) => formatSavedPortfolioMoney(amount, portfolioCurrency);
   const totalValue = model.hero.totalValue;
   const positions = model.canonicalModel.positions.filter((p) => p.marketValue > 0);
   const nonCashPositions = positions.filter((p) => !p.isCashEquivalent);
@@ -138,7 +139,7 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
         <SurfaceCardContent className="space-y-1 p-3.5">
           <p className="text-[11px] font-medium text-muted-foreground">Portfolio value</p>
           <p className="text-base font-semibold tabular-nums text-foreground">
-            {totalValue > 0 ? formatCurrency(totalValue) : "—"}
+            {totalValue > 0 ? money(totalValue) : "—"}
           </p>
           <p className="text-[11px] text-muted-foreground">
             {nonCashPositions.length} holding{nonCashPositions.length === 1 ? "" : "s"}
@@ -175,7 +176,7 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
             {cashShare !== null ? `${cashShare.toFixed(1)}%` : "—"}
           </p>
           <p className="text-[11px] tabular-nums text-muted-foreground">
-            {cashValue > 0 ? formatCurrency(cashValue) : "Fully invested"}
+            {cashValue > 0 ? money(cashValue) : "Fully invested"}
           </p>
         </SurfaceCardContent>
       </SurfaceCard>
@@ -184,7 +185,6 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
 }
 
 function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
-  useMarketCurrency();
   const totalValue = model.hero.totalValue;
   const topPositions = useMemo(() => {
     if (totalValue <= 0) return [];
@@ -247,7 +247,7 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                 <div
                   className={cn(
-                    "h-full rounded-full transition-all duration-300",
+                    "h-full rounded-full",
                     row.weightPct >= 25
                       ? "bg-rose-500"
                       : row.weightPct >= 15
@@ -277,11 +277,11 @@ export function PortfolioAgentReview({
   onConnectAdvisor: () => void;
 }) {
   const { state, input, review, refresh } = controller;
+  const disclosureId = useId();
   const activeModel = input?.model ?? initialModel;
-  const [recentPreferences, setRecentPreferences] = useState<{ digest: string; value: KaiPreferences } | null>(null);
-  const preferences = recentPreferences && recentPreferences.digest === input?.digest
-    ? recentPreferences.value
-    : input?.preferences;
+  const [personaOpen, setPersonaOpen] = useState(false);
+  const [savedPreferences, setSavedPreferences] = useState<KaiPreferences | null>(null);
+  const preferences = savedPreferences ?? input?.preferences;
   const missing = input && [
     input.payload.horizon === null ? "withdrawal timing" : null,
     input.payload.loss_capacity === null ? "ability to absorb losses" : null,
@@ -309,9 +309,27 @@ export function PortfolioAgentReview({
               <details className="ui-text-row-description">
                 <summary className="w-fit cursor-pointer">Why this matters</summary>
                 <p>{review.reason}</p>
-                {review.advisor_reason ? <p>{review.advisor_reason}</p> : null}
+                {review.advisor_reason ? (
+                  <div className="mt-1.5 space-y-1.5">
+                    <p>{review.advisor_reason}</p>
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-primary underline-offset-4 hover:underline"
+                      onClick={onConnectAdvisor}
+                    >
+                      Browse verified advisors →
+                    </button>
+                  </div>
+                ) : null}
               </details>
             </>
+          ) : state.status === "unselected" ? (
+            <div className="space-y-2">
+              <p id={disclosureId} className="ui-text-helper-text">{PORTFOLIO_REVIEW_DISCLOSURE}</p>
+              <ShellActionSurface variant="pill" aria-describedby={disclosureId} onClick={state.confirm}>
+                Review this portfolio
+              </ShellActionSurface>
+            </div>
           ) : state.status === "failed" ? (
             <div className={styles.row}>
               <p role="status" className="ui-text-helper-text">{state.error}</p>
@@ -320,7 +338,7 @@ export function PortfolioAgentReview({
           ) : (
             <p role="status" className="ui-text-helper-text">
               {state.status === "reviewing" ? "Reviewing your saved portfolio…"
-                : state.status === "unselected" ? "Select or save a portfolio to get a review."
+                : state.status === "authorizing" ? "Confirming your portfolio…"
                   : "Opening your saved review…"}
             </p>
           )}
@@ -342,16 +360,36 @@ export function PortfolioAgentReview({
         <SurfaceCard>
           <SurfaceCardContent className="space-y-2 px-4 py-2">
             {preferences ? (
-              <PortfolioPersona context={context} preferences={preferences} onSaved={(value) => {
-                if (input) setRecentPreferences({ digest: input.digest, value });
-              }} />
+              <PortfolioPersona
+                context={context}
+                preferences={preferences}
+                model={activeModel}
+                open={personaOpen}
+                onOpenChange={setPersonaOpen}
+                onSaved={(value) => {
+                  setSavedPreferences(value);
+                }}
+              />
             ) : null}
             {review ? (
               <div className={styles.row}>
                 <h3 className="ui-text-section-label">Portfolio score</h3>
                 {review.score !== null ? (
                   <PortfolioScoreGauge score={review.score} />
-                ) : <p className="ui-text-helper-text">{missing ? `Add ${missing}` : "Unavailable"}</p>}
+                ) : missing && preferences ? (
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <p className="ui-text-helper-text">Add {missing}</p>
+                    <ShellActionSurface
+                      variant="pill"
+                      className="min-h-10 ui-text-compact-button-label"
+                      onClick={() => setPersonaOpen(true)}
+                    >
+                      Complete 3-step profile
+                    </ShellActionSurface>
+                  </div>
+                ) : (
+                  <p className="ui-text-helper-text">{missing ? `Add ${missing}` : "Unavailable"}</p>
+                )}
               </div>
             ) : null}
           </SurfaceCardContent>

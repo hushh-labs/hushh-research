@@ -28,11 +28,30 @@ export async function privateCalendarEvents(input: { startAt: string; endAt: str
   return value;
 }
 
+export class PrivateMailConnectionRequiredError extends Error {
+  readonly code = "MAIL_CONNECTION_REQUIRED";
+
+  constructor() {
+    super("MAIL_CONNECTION_REQUIRED");
+    this.name = "PrivateMailConnectionRequiredError";
+  }
+}
+
 export async function privateMailTasks(input: { signal?: AbortSignal; isCurrent: () => boolean }) {
   const response = await ApiService.ownerPodRequest("gmail/todos", {
     method: "GET", cache: "no-store", signal: input.signal,
   }, false, undefined, undefined, input.isCurrent);
-  if (!response.ok) throw new Error("Email tasks couldn’t load.");
+  if (!response.ok) {
+    if (response.status === 409) {
+      const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
+      const detail = (payload?.detail && typeof payload.detail === "object" ? payload.detail : payload) as Record<string, unknown> | null;
+      const code = String(detail?.code ?? detail?.reason_code ?? "");
+      if (code === "MAIL_CONNECTION_REQUIRED" || code === "mail_connection_required") {
+        throw new PrivateMailConnectionRequiredError();
+      }
+    }
+    throw new Error("Email tasks couldn’t load.");
+  }
   const result = mailSchema.parse(await response.json());
   if (!input.isCurrent()) throw new DOMException("Session changed", "AbortError");
   return result;

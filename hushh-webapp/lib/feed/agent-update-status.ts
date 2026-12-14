@@ -1,5 +1,4 @@
 import type { PersonalAgentStatus } from "@/lib/services/personal-agent-status";
-import { isPooledSandboxSwitchAvailable } from "@/lib/one/owner-cloud";
 /** Server-observed software update status. Missing evidence stays unknown. */
 export type AgentUpdateStatus = {
   available: boolean | null;
@@ -129,10 +128,6 @@ export function canInstallUpdate(
 export function updateCheckMessage(
   status: PersonalAgentStatus,
 ) {
-  if (status.hostingMode === "shared")
-    return isPooledSandboxSwitchAvailable()
-      ? "Confidential Sandbox updates automatically."
-      : "Hussh Shared updates automatically.";
   if (status.hostingMode === "hussh_pods" && status.deploymentTarget === "ace")
     return "Confidential Sandbox updates automatically.";
   if (status.hostingMode === "pending")

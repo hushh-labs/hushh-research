@@ -1,0 +1,129 @@
+{
+  "schema_version": 1,
+  "description": "Canonical public inventory of hosted web OAuth origins and owning Google Cloud OAuth 2.0 Web Clients across Production, Dark Production (stage), UAT, and Dev. Contains public client IDs and origins only (zero client secrets).",
+  "hosted_web_oauth_origins": [
+    "https://one.hussh.si",
+    "https://one.hushh.si",
+    "https://one.hussh.ai",
+    "https://one.hushh.ai",
+    "https://stage.one.hussh.si",
+    "https://stage.one.hussh.ai",
+    "https://stage.one.hushh.si",
+    "https://stage.one.hushh.ai",
+    "https://uat.one.hussh.si",
+    "https://uat.one.hushh.si",
+    "https://uat.one.hussh.ai",
+    "https://uat.one.hushh.ai",
+    "https://dev.one.hussh.si",
+    "https://dev.one.hushh.si",
+    "https://dev.one.hussh.ai",
+    "https://dev.one.hushh.ai"
+  ],
+  "clients": {
+    "prod_and_uat_primary_web": {
+      "gcp_project": "hushh-pda",
+      "client_id": "1006304528804-3dnrnqrga1nrv9p823bos2itrg5bra1c.apps.googleusercontent.com",
+      "required_javascript_origins": [
+        "https://one.hussh.si",
+        "https://one.hushh.si",
+        "https://one.hussh.ai",
+        "https://one.hushh.ai",
+        "https://stage.one.hussh.si",
+        "https://stage.one.hussh.ai",
+        "https://stage.one.hushh.si",
+        "https://stage.one.hushh.ai",
+        "https://uat.one.hussh.si",
+        "https://uat.one.hushh.si",
+        "https://uat.one.hussh.ai",
+        "https://uat.one.hushh.ai",
+        "https://dev.one.hussh.si",
+        "https://dev.one.hushh.si",
+        "https://dev.one.hussh.ai"
+      ],
+      "required_redirect_uris": [
+        "https://one.hussh.si/one/profile/gmail/oauth/return",
+        "https://one.hussh.si/one/profile/google/oauth/return",
+        "https://one.hussh.si/one/profile/connectors/oauth/return",
+        "https://one.hushh.si/one/profile/gmail/oauth/return",
+        "https://one.hushh.si/one/profile/google/oauth/return",
+        "https://one.hushh.si/one/profile/connectors/oauth/return",
+        "https://one.hussh.ai/one/profile/gmail/oauth/return",
+        "https://one.hussh.ai/one/profile/google/oauth/return",
+        "https://one.hussh.ai/one/profile/connectors/oauth/return",
+        "https://one.hushh.ai/one/profile/gmail/oauth/return",
+        "https://one.hushh.ai/one/profile/google/oauth/return",
+        "https://one.hushh.ai/one/profile/connectors/oauth/return",
+        "https://stage.one.hussh.si/one/profile/gmail/oauth/return",
+        "https://stage.one.hussh.si/one/profile/google/oauth/return",
+        "https://stage.one.hussh.si/one/profile/connectors/oauth/return",
+        "https://stage.one.hussh.ai/one/profile/gmail/oauth/return",
+        "https://stage.one.hussh.ai/one/profile/google/oauth/return",
+        "https://stage.one.hussh.ai/one/profile/connectors/oauth/return",
+        "https://stage.api.hussh.si/api/connectors/oauth/native/callback",
+        "https://stage.api.hussh.si/api/connectors/google_drive/picker/native/callback",
+        "https://stage.api.hussh.ai/api/connectors/oauth/native/callback",
+        "https://stage.api.hussh.ai/api/connectors/google_drive/picker/native/callback",
+        "https://uat.one.hussh.si/one/profile/gmail/oauth/return",
+        "https://uat.one.hussh.si/one/profile/google/oauth/return",
+        "https://uat.one.hussh.si/one/profile/connectors/oauth/return",
+        "https://uat.one.hushh.si/one/profile/gmail/oauth/return",
+        "https://uat.one.hushh.si/one/profile/google/oauth/return",
+        "https://uat.one.hushh.si/one/profile/connectors/oauth/return",
+        "https://uat.one.hussh.ai/one/profile/gmail/oauth/return",
+        "https://uat.one.hussh.ai/one/profile/google/oauth/return",
+        "https://uat.one.hussh.ai/one/profile/connectors/oauth/return",
+        "https://uat.one.hushh.ai/one/profile/gmail/oauth/return",
+        "https://uat.one.hushh.ai/one/profile/google/oauth/return",
+        "https://uat.one.hushh.ai/one/profile/connectors/oauth/return"
+      ]
+    },
+    "prod_contacts_web": {
+      "gcp_project": "hushh-pda",
+      "client_id": "1006304528804-0ebdd0p7n0qea1m330dqk7hsc7eo28f4.apps.googleusercontent.com",
+      "required_javascript_origins": [
+        "https://one.hussh.si",
+        "https://one.hushh.si",
+        "https://one.hussh.ai",
+        "https://one.hushh.ai",
+        "https://stage.one.hussh.si",
+        "https://stage.one.hussh.ai",
+        "https://stage.one.hushh.si",
+        "https://stage.one.hushh.ai"
+      ]
+    },
+    "uat_contacts_web": {
+      "gcp_project": "hushh-pda-uat",
+      "client_id": "745506018753-a537qpn2j37gh8j6vqr09lqgj50jp85p.apps.googleusercontent.com",
+      "required_javascript_origins": [
+        "https://uat.one.hussh.si",
+        "https://uat.one.hushh.si",
+        "https://uat.one.hussh.ai",
+        "https://uat.one.hushh.ai"
+      ]
+    },
+    "dev_shared_web": {
+      "gcp_project": "hushh-pda-uat",
+      "client_id": "745506018753-1atkhotpstno2b0dnpm6mr4ttlfndp86.apps.googleusercontent.com",
+      "required_javascript_origins": [
+        "https://dev.one.hussh.si",
+        "https://dev.one.hushh.si",
+        "https://dev.one.hussh.ai",
+        "https://dev.one.hushh.ai"
+      ],
+      "required_redirect_uris": [
+        "https://dev.one.hussh.si/one/profile/gmail/oauth/return",
+        "https://dev.one.hussh.si/one/profile/google/oauth/return",
+        "https://dev.one.hussh.si/one/profile/connectors/oauth/return",
+        "https://dev.one.hushh.si/one/profile/gmail/oauth/return",
+        "https://dev.one.hushh.si/one/profile/google/oauth/return",
+        "https://dev.one.hushh.si/one/profile/connectors/oauth/return",
+        "https://dev.one.hussh.ai/one/profile/gmail/oauth/return",
+        "https://dev.one.hussh.ai/one/profile/google/oauth/return",
+        "https://dev.one.hussh.ai/one/profile/connectors/oauth/return",
+        "https://dev.one.hushh.ai/one/profile/gmail/oauth/return",
+        "https://dev.one.hushh.ai/one/profile/google/oauth/return",
+        "https://dev.one.hushh.ai/one/profile/connectors/oauth/return"
+      ]
+    }
+  }
+}

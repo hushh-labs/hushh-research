@@ -29,6 +29,8 @@ import {
   useState,
 } from "react";
 import { AuthProvider } from "@/lib/firebase";
+import { useReferralPresence } from "@/lib/referral/use-referral-presence";
+import { reconcileRuntimeEnvironmentBoundary } from "@/lib/runtime/environment-boundary";
 import { ContactInvitationSessionProvider } from "@/components/connections/contact-invitation-session-provider";
 import { AzureReturnBootRecovery } from "@/components/connections/azure-return-boot-recovery";
 
@@ -37,6 +39,7 @@ import { ReceiptDeviceSyncBridge } from "@/lib/mail/receipt-device-sync-bridge";
 import { MailFollowupsVaultBridge } from "@/lib/mail/mail-followups-vault-bridge";
 import { VaultProvider, useVault } from "@/lib/vault/vault-context";
 import { PrivateMailSessionProvider } from "@/lib/mail/private-mail-session";
+import { DirectCallingProvider } from "@/components/direct-messages/direct-calling-provider";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import {
@@ -197,6 +200,7 @@ const AppDomainProviders = memo(function AppDomainProviders({
       <PersonaProvider>
         <RiaSurfaceScopeSync />
         <VaultProvider>
+          <DirectCallingProvider>
           {/* Mail's mailbox check lives above every route, as it did before the tab deck:
               the Mail screens, the receipt sync and the header all read it. Without it
               every owner is shown the shared layout. */}
@@ -259,6 +263,7 @@ const AppDomainProviders = memo(function AppDomainProviders({
             </AgentRuntimeStateProvider>
           </OneLocationInteractionSurfaceProvider>
           </PrivateMailSessionProvider>
+          </DirectCallingProvider>
         </VaultProvider>
       </PersonaProvider>
     </CacheProvider>
@@ -270,7 +275,8 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { isAuthenticated, loading: authLoading, sessionVerificationRequired, userId } = useAuth();
+  const { user, isAuthenticated, loading: authLoading, sessionVerificationRequired, userId } = useAuth();
+  useReferralPresence(isAuthenticated && !authLoading && !sessionVerificationRequired ? user : null);
   const { isVaultUnlocked } = useVault();
   const profileReturnFocus = useRef<{ owner: string | null; target: HTMLElement } | null>(null);
   const [profilePaneResume, setProfilePaneResume] = useState<{
@@ -1051,6 +1057,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       {!hidesPersistentChrome ? <AgentVoiceEdgeGlow /> : null}
       {!hidesPersistentChrome ? <AppEdgeBackGesture /> : null}
       <AppProfileEdgeGesture enabled={profilePaneEnabled} />
+      <ConsentNotificationProvider>
       <Fragment key={interfaceRevision}>
         <AppBottomShell model={bottomShellModel} />
         {profilePaneEnabled ? (
@@ -1092,7 +1099,16 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               fallback={
                 <>
                   {/* Flex container for proper scroll behavior */}
-                  <div className="flex flex-col flex-1 min-h-0">
+                  <div
+                    className="flex flex-col flex-1 min-h-0"
+                    data-infinity-scroll-stage={
+                      !isCanonicalChatRoute &&
+                      !hideGlobalChrome &&
+                      !shouldLockFullscreenRoot
+                        ? "route"
+                        : undefined
+                    }
+                  >
                     <div
                       data-app-scroll-root="true"
                       data-app-scroll-mode={
@@ -1138,7 +1154,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                 </>
               }
             >
-              <ConsentNotificationProvider>
                 <ConsentSheetProvider>
                   <RetainedPrimaryTabDeck
                     key={`${userId ?? "anon"}:${interfaceRevision}`}
@@ -1149,7 +1164,16 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                   />
                   {activeRetainedSlot === null ? (
                     /* Flex container for proper scroll behavior */
-                    <div className="flex flex-col flex-1 min-h-0">
+                    <div
+                      className="flex flex-col flex-1 min-h-0"
+                      data-infinity-scroll-stage={
+                        !isCanonicalChatRoute &&
+                        !hideGlobalChrome &&
+                        !shouldLockFullscreenRoot
+                          ? "route"
+                          : undefined
+                      }
+                    >
                       {/* Main scroll container: extends under fixed bar so content can scroll behind it; padding clears bar height */}
                       <div
                         data-app-scroll-root="true"
@@ -1202,16 +1226,22 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     </div>
                   ) : null}
                 </ConsentSheetProvider>
-              </ConsentNotificationProvider>
             </Suspense>
           </div>
         </ContactInvitationSessionProvider>
       </WorldModelProvider>
+      </ConsentNotificationProvider>
     </>
   );
 }
 
 export function Providers({ children, enableRetainedPrimaryTabs = false }: ProvidersProps) {
+  // Enforce environment-boundary storage isolation synchronously before
+  // AuthProvider/VaultProvider read any persisted session, onboarding, or
+  // vault cache after an in-place UAT -> Dark Production upgrade.
+  if (typeof window !== "undefined") {
+    reconcileRuntimeEnvironmentBoundary();
+  }
   return (
     <>
       <ProvidersRootNavigationEffects />
@@ -1252,31 +1282,20 @@ export function Providers({ children, enableRetainedPrimaryTabs = false }: Provi
   );
 }
 
+/**
+ * Every notice drops in at the top centre, on a phone and on a desktop alike, just under the header.
+ * It used to sit in the bottom right corner on a desktop, away from where the owner was looking.
+ */
+const TOAST_TOP_OFFSET = "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)";
+
 function ResponsiveToaster() {
-  const [compactPhone, setCompactPhone] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const mql = window.matchMedia("(max-width: 639px)");
-    const update = () => setCompactPhone(mql.matches);
-    update();
-    mql.addEventListener("change", update);
-    return () => mql.removeEventListener("change", update);
-  }, []);
   return (
     <Toaster
-      position={compactPhone ? "top-center" : "bottom-right"}
+      position="top-center"
       visibleToasts={2}
       closeButton
-      offset={
-        compactPhone
-          ? { top: "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)" }
-          : { bottom: "96px", right: "16px" }
-      }
-      mobileOffset={{
-        top: "calc(var(--top-inset, 0px) + var(--agent-chat-header-row-height, 64px) + 12px)",
-        left: "1rem",
-        right: "1rem",
-      }}
+      offset={{ top: TOAST_TOP_OFFSET }}
+      mobileOffset={{ top: TOAST_TOP_OFFSET, left: "1rem", right: "1rem" }}
     />
   );
 }

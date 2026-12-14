@@ -7,8 +7,10 @@ import json
 import time
 from uuid import uuid4
 
-from hushh_mcp.services.compute_backend import owner_cloud_bind
+from fastapi import HTTPException
+
 from hushh_mcp.services.pod_binding_service import PodBindingError, PodBindingService
+from hushh_mcp.services.puppy_placement import puppy_placement_bind
 
 ACTIVATION_SECONDS = 120
 
@@ -51,7 +53,7 @@ async def request_activation(user_id: str, device_id: str) -> dict:
         or not PodBindingService.puppy_access_approved(row, device_id)
     ):
         raise PodBindingError(
-            "PUPPY_OWNER_APPROVAL_REQUIRED", "Enable Puppy on your BYOC pod first.", status=403
+            "PUPPY_OWNER_APPROVAL_REQUIRED", "Enable Puppy on your private pod first.", status=403
         )
     metadata = row["backend_metadata"]
     hint = {
@@ -69,19 +71,30 @@ async def request_activation(user_id: str, device_id: str) -> dict:
             backend_metadata, '{puppyActivation}',
             coalesce(backend_metadata->'puppyActivation','{}'::jsonb) || CAST(:hint AS jsonb), true)
         WHERE user_id=:owner AND hushh_id=:hushh_id AND status='provisioned'
-          AND deployment_target = ANY(:owner_cloud_targets) AND pod_key_id=:pod_key
+          AND NOT (backend_metadata ? 'erasure')
+          AND EXISTS (SELECT 1 FROM trusted_devices d
+              WHERE d.user_id = personal_agent_registry.user_id AND d.device_id = :device_id
+              AND d.status = 'active' AND d.platform = 'macos')
+          AND ((deployment_target = ANY(:owner_cloud_targets) AND CAST(:sandbox AS jsonb) IS NULL)
+            OR (deployment_target = 'ace' AND backend = 'ace'
+                AND backend_metadata->>'tenancy' = 'hussh-hosted'
+                AND backend_metadata->'hostedAceAdmission' = CAST(:sandbox AS jsonb)
+                AND backend_metadata->>'url' = (CAST(:sandbox AS jsonb)->>'url')))
+          AND pod_key_id=:pod_key
           AND backend_metadata->>'ingress'='direct'
           AND backend_metadata->>'serviceUid'=:service
-          AND backend_metadata->'puppyAccess'->:device=CAST(:choice AS jsonb)
+          AND backend_metadata->'puppyAccess'->:device_id=CAST(:choice AS jsonb)
           AND backend_metadata->'directReadiness'=CAST(:ready AS jsonb)
-        RETURNING user_id""",
+        RETURNING user_id, pg_notify('one_user_state_changed',
+            json_build_object('type', 'puppy_activation_changed', 'user_id', user_id,
+                              'device_id', CAST(:device_id AS text))::text)""",
         {
-            **owner_cloud_bind(),
+            **puppy_placement_bind(metadata["puppyAccess"][device_id]),
             "owner": user_id,
             "hushh_id": row["hushh_id"],
             "pod_key": row["pod_key_id"],
             "service": metadata["serviceUid"],
-            "device": device_id,
+            "device_id": device_id,
             "choice": json.dumps(metadata["puppyAccess"][device_id]),
             "ready": json.dumps(metadata["directReadiness"]),
             "hint": json.dumps({device_id: hint}),
@@ -92,3 +105,42 @@ async def request_activation(user_id: str, device_id: str) -> dict:
             "POD_ASSIGNMENT_CHANGED", "Your pod changed. Reconnect and try again.", status=409
         )
     return hint
+
+
+# Listener delivery and waiters share the serving event loop. The notification
+# only shortens the wait. Every decision is based on a fresh authorized read.
+_waiters: dict[tuple[str, str], set[asyncio.Event]] = {}
+
+
+def signal_activation(owner: str, device: str) -> None:
+    for signal in _waiters.get((owner, device), ()):
+        signal.set()
+
+
+async def wait_for_activation(owner: str, device: str, previous: str, read_status):
+    key = (owner, device)
+    signals = _waiters.setdefault(key, set())
+    if len(signals) >= 2:
+        raise HTTPException(429, "Device status already pending.")
+    signal = asyncio.Event()
+    signals.add(signal)
+    try:
+        status = await read_status(device, owner)
+        hint = status.get("puppyActivation")
+        if (
+            status["status"] != "active"
+            or status.get("puppyModelSelection")
+            or (hint and hint.get("id") != previous)
+        ):
+            return status
+        try:
+            await asyncio.wait_for(signal.wait(), timeout=15)
+        except TimeoutError:
+            # An unchanged response lets the device start the next bounded
+            # wait with a fresh read. No second idle delay or extra DB read.
+            return {**status, "puppyActivation": None}
+        return await read_status(device, owner)
+    finally:
+        signals.discard(signal)
+        if not signals:
+            del _waiters[key]

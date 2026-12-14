@@ -11,7 +11,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { Icon } from "@/lib/morphy-ux/ui";
 import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
 import {
@@ -50,11 +49,15 @@ function readPersistedThemeOption(): ThemeOption | null {
  */
 export function useStableThemeSelection() {
   const { theme, setTheme, resolvedTheme } = useTheme();
-  const [activeTheme, setActiveTheme] = useState<ThemeOption | null>(null);
+  const [activeTheme, setActiveTheme] = useState<ThemeOption | null>(() =>
+    typeof window !== "undefined"
+      ? (resolveThemePreference(theme) ?? readPersistedThemeOption() ?? "system")
+      : null,
+  );
 
   useLayoutEffect(() => {
     const contextTheme = resolveThemePreference(theme);
-    setActiveTheme(contextTheme ?? readPersistedThemeOption());
+    setActiveTheme(contextTheme ?? readPersistedThemeOption() ?? "system");
   }, [theme]);
 
   const selectTheme = useCallback(
@@ -73,61 +76,16 @@ export function useStableThemeSelection() {
 }
 
 /**
- * Main Segmented Control Toggle
+ * Main Segmented Control Toggle — delegates directly to the canonical
+ * 0ms GPU spring ThemeToggleLean so zero duplicate non-sliding pills exist.
  */
 export function ThemeToggle({ className }: { className?: string }) {
-  const { activeTheme, isDark, selectTheme } = useStableThemeSelection();
-
-  // Efficient: Returns null or a placeholder to prevent hydration mismatch
-  if (!activeTheme) return <div className={cn("h-12 w-full sm:w-[216px]", className)} />;
-
   return (
-    <div
-      data-theme-control
-      role="radiogroup"
-      aria-label="Theme selector"
-      className={cn(
-        "relative grid w-full min-w-0 grid-cols-3 items-center rounded-full p-1 backdrop-blur-xl sm:w-[216px]",
-        isDark
-          ? "border border-white/6 bg-black"
-          : "border border-slate-200 bg-white",
-        className
-      )}
-    >
-      {THEME_OPTIONS.map((option) => {
-        const isActive = option.value === activeTheme;
-        return (
-          <button
-            key={option.value}
-            type="button"
-            role="radio"
-            aria-checked={isActive}
-            onClick={() => {
-              if (option.value === activeTheme) return;
-              selectTheme(option.value);
-            }}
-            className={cn(
-              "relative flex min-h-10 min-w-0 items-center justify-center gap-1.5 overflow-hidden rounded-full border px-2 py-2 text-center transition-[background-color,border-color,color,box-shadow,transform] duration-150",
-              isDark
-                ? isActive
-                  ? "border-white/8 bg-neutral-900 text-white"
-                  : "border-transparent bg-transparent text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-100"
-                : isActive
-                  ? "border-slate-200/90 bg-white text-slate-950"
-                  : "border-transparent bg-transparent text-slate-500 hover:bg-white/72 hover:text-slate-900"
-            )}
-          >
-            <span className="relative z-10 inline-flex items-center gap-1.5">
-              <Icon icon={option.icon} size="sm" aria-hidden="true" className="text-current" />
-              <span className="text-[11px] font-medium leading-none sm:text-xs">
-                {option.label}
-              </span>
-            </span>
-            <MaterialRipple variant="none" effect="fade" className="z-0" />
-          </button>
-        );
-      })}
-    </div>
+    <ThemeToggleLean
+      size="expanded"
+      showLabels
+      className={cn("w-full sm:w-[228px]", className)}
+    />
   );
 }
 
@@ -184,20 +142,20 @@ export function ThemeToggleLean({
   if (!activeTheme) {
     return (
       <div
-        className={cn("h-11 min-w-[138px]", sizeIntent.width, className)}
+        className={cn("h-10 min-w-[138px]", sizeIntent.width, className)}
         aria-hidden="true"
       />
     );
   }
 
   const control = (
-    <div data-theme-control className={cn("h-11 min-w-[138px]", sizeIntent.width, className)}>
+    <div data-theme-control className={cn("h-10 min-w-[138px]", sizeIntent.width, className)}>
       <SegmentedControl ariaLabel="Theme" variant="sliding" value={activeTheme}
         onValueChange={value => selectTheme(value as ThemeOption)}
         selectedButtonRef={selectedRef}
         options={THEME_OPTIONS.map(option => ({ ...option, accessibleLabel: option.label }))}
         labelClassName={resolvedShowLabels ? cn("text-xs font-medium leading-none", showLabels === true ? "inline" : "hidden sm:inline") : "sr-only"}
-        className="w-full" />
+        className="h-full w-full" />
     </div>
   );
   if (!nativeContext) return control;

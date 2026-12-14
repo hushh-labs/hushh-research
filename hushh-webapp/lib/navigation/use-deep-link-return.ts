@@ -29,6 +29,7 @@ import { isNativePlaidLinkOpen } from "@/lib/kai/brokerage/native-plaid-session"
 import { ROUTES } from "@/lib/navigation/routes";
 import { markDriveChatRecoveryReturned } from "@/lib/agent/drive-oauth-chat-recovery";
 import { buildOneInviteLandingPath } from "@/lib/one-location/circle-join-url";
+import { IDENTITY_VERIFICATION_RETURN_EVENT } from "@/lib/services/identity-verification-service";
 
 export const NATIVE_CONNECTOR_RETURN_EVENT = "hushh:native-connector-return";
 export const NATIVE_DRIVE_PICKER_RETURN_EVENT =
@@ -48,6 +49,10 @@ export type NativeDrivePickerReturn = NativeConnectorReturn;
 
 function followDeepLink(path: string, router: { replace: (path: string) => void }): void {
   announceCommerceReturn(path);
+  if (path === `${ROUTES.ONE_IDENTITY_VERIFICATION}?stripe_return=1`) {
+    void import("@capacitor/browser").then(({ Browser }) => Browser.close()).catch(() => undefined);
+    window.dispatchEvent(new Event(IDENTITY_VERIFICATION_RETURN_EVENT));
+  }
   router.replace(path);
 }
 
@@ -57,10 +62,20 @@ function knownOrigins(): string[] {
     .replace(/\/+$/, "");
   const origins = [
     configured,
+    "https://one.hussh.si",
+    "https://stage.one.hussh.si",
+    "https://uat.one.hussh.si",
+    "https://dev.one.hussh.si",
+    "https://one.hushh.si",
+    "https://stage.one.hushh.si",
+    "https://uat.one.hushh.si",
+    "https://dev.one.hushh.si",
     "https://one.hushh.ai",
+    "https://stage.one.hushh.ai",
     "https://uat.one.hushh.ai",
     "https://dev.one.hushh.ai",
     "https://one.hussh.ai",
+    "https://stage.one.hussh.ai",
     "https://uat.one.hussh.ai",
     "https://dev.one.hussh.ai",
   ];

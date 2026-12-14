@@ -129,13 +129,13 @@ cd hushh-webapp
 npm run build:voice-gateway
 npm run build:route-orchestration-index
 cd ..
-consent-protocol/.venv/Scripts/python.exe scripts/ops/generate_runtime_topology_index.py
+uv run --project consent-protocol python scripts/ops/generate_runtime_topology_index.py
 ```
 
 The topology index depends on the gateway and route index, so it must run last
-or it will regenerate against stale inputs and need a second pass. (Windows:
-use the venv's own `python.exe` directly — a bare `python3` on PATH can resolve
-to the broken Microsoft Store alias instead.)
+or it will regenerate against stale inputs and need a second pass. (Running via
+`uv run --project consent-protocol python` resolves the workspace virtualenv
+consistently across macOS, Linux, and Windows.)
 
 ## Step 4 — verify
 
@@ -145,7 +145,7 @@ npm run verify:voice-gateway
 npm run verify:surface-map
 npx vitest run __tests__/voice/kai-action-gateway.test.ts
 cd ..
-consent-protocol/.venv/Scripts/python.exe -m pytest consent-protocol/tests/test_one_adk_agent_tree.py -q
+uv run --project consent-protocol pytest consent-protocol/tests/test_one_adk_agent_tree.py -q
 ```
 
 The pytest run is the one that actually catches a broken navigation action: it

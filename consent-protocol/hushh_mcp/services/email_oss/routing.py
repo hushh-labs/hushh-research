@@ -15,7 +15,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from semantic_router.encoders import DenseEncoder
@@ -105,6 +105,8 @@ MODEL_FILES = {
 }
 _router: IndexedRouter | None = None
 _router_lock = threading.Lock()
+_shared_encoder: Any | None = None
+_encoder_lock = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -151,6 +153,19 @@ def _offline_encoder():
     return FastEmbedEncoder(name=MODEL_NAME, cache_dir=str(cache), max_length=512, threads=1)
 
 
+def get_shared_offline_bge_encoder():
+    """Return the process-singleton offline BAAI/bge-small-en-v1.5 FastEmbed encoder.
+
+    Shared between Email routing and Finance semantic pre-routing so a Private Pod
+    loads one pinned ONNX model into memory with zero duplicate weights or downloads.
+    """
+    global _shared_encoder
+    with _encoder_lock:
+        if _shared_encoder is None:
+            _shared_encoder = _offline_encoder()
+        return _shared_encoder
+
+
 def create_email_router(
     *, encoder: DenseEncoder | None = None, index: BaseIndex | None = None
 ) -> IndexedRouter:
@@ -164,7 +179,7 @@ def create_email_router(
     from semantic_router.routers import IndexedRouter
 
     return IndexedRouter(
-        encoder=encoder if encoder is not None else _offline_encoder(),
+        encoder=encoder if encoder is not None else get_shared_offline_bge_encoder(),
         index=index if index is not None else LocalIndex(),
         routes=[Route(name=name, utterances=list(_EXAMPLES[name])) for name in ROUTE_TOOLS],
         # Include every example so a frequently matched route cannot crowd a

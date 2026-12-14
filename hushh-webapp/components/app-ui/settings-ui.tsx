@@ -1191,7 +1191,12 @@ export function AdaptiveDetailSurface({
         }}
       >
         <DialogHeader className="morphy-theme-content">
-          <div className="flex min-w-0 items-center gap-3 text-left">
+          <div
+            className={cn(
+              "flex min-w-0 items-center gap-3 text-left",
+              showCloseButton && "pr-12",
+            )}
+          >
             {leading ? <div className="shrink-0">{leading}</div> : null}
             <div className="min-w-0 text-left">
               {eyebrow ? <SectionLabel as="p">{eyebrow}</SectionLabel> : null}

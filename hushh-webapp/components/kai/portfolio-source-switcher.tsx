@@ -45,6 +45,8 @@ interface PortfolioSourceSwitcherProps {
   isChangingSource?: boolean;
   isChangingStatementSnapshot?: boolean;
   isRefreshing?: boolean;
+  isLinkingPlaid?: boolean;
+  plaidError?: string | null;
   isDeletingPortfolio?: boolean;
   isDeletingStatementSnapshot?: boolean;
 }
@@ -87,6 +89,8 @@ export function PortfolioSourceSwitcher({
   isChangingSource = false,
   isChangingStatementSnapshot = false,
   isRefreshing = false,
+  isLinkingPlaid = false,
+  plaidError = null,
   isDeletingPortfolio = false,
   isDeletingStatementSnapshot = false,
 }: PortfolioSourceSwitcherProps) {
@@ -225,15 +229,34 @@ export function PortfolioSourceSwitcher({
       {/* Every way in, on this screen, whatever is active. */}
       {onManageConnections || onImportStatement ? (
         <SettingsGroup title="Add a source" rowSizing="uniform" separatorInset testId="portfolio-source-add-group">
+          {plaidError ? (
+            <div
+              role="alert"
+              data-testid="portfolio-source-plaid-error"
+              className="border-b border-destructive/20 bg-destructive/10 px-4 py-3 text-xs leading-relaxed text-destructive"
+            >
+              <strong>Plaid connection could not open:</strong> {plaidError}
+            </div>
+          ) : null}
           {onManageConnections ? (
             <SettingsRow
               icon={Building2}
               iconTone="blue"
-              title={hasPlaidSource ? "Manage connections" : "Connect a bank or brokerage"}
-              description="Read-only sync through Plaid."
+              title={
+                isLinkingPlaid
+                  ? "Opening Plaid…"
+                  : hasPlaidSource
+                    ? "Manage connections"
+                    : "Connect a bank or brokerage"
+              }
+              description={
+                isLinkingPlaid
+                  ? "Starting secure Plaid Link. You can still upload a statement below."
+                  : "Read-only sync through Plaid."
+              }
               onClick={onManageConnections}
-              disabled={interactionBusy}
-              chevron
+              disabled={interactionBusy || isLinkingPlaid}
+              chevron={!isLinkingPlaid}
               testId="portfolio-source-manage-connections"
             />
           ) : null}

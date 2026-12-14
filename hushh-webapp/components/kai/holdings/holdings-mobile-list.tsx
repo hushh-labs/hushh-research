@@ -229,7 +229,7 @@ export function HoldingsMobileList({
           </>
         ) : (
           <div className="rounded-xl border border-dashed border-border/60 bg-background/50 px-4 py-6 text-center text-sm text-muted-foreground">
-            No holdings match this filter.
+            No results found
           </div>
         )}
       </div>

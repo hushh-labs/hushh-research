@@ -90,6 +90,22 @@ export class VaultAuthSessionNotReadyError extends Error {
   }
 }
 
+/**
+ * Explicit signal that the active environment has no vault for this account
+ * (HTTP 404 from /db/vault/get or native `{ vault: null }`). Distinct from
+ * transport/backend unavailability so VaultFlow can invalidate stale caches
+ * and transition cleanly into vault creation instead of trapping on error.
+ */
+export class VaultNotFoundError extends Error {
+  readonly code = "VAULT_NOT_FOUND";
+  readonly status = 404;
+
+  constructor(message = "Vault not found") {
+    super(message);
+    this.name = "VaultNotFoundError";
+  }
+}
+
 export class VaultService {
   private static readonly VAULT_STATE_CACHE_TTL_MS = 3 * 60 * 1000;
   private static readonly VAULT_CHECK_SESSION_TTL_MS = 30 * 60 * 1000;
@@ -1175,15 +1191,25 @@ export class VaultService {
           const authToken = await this.getFirebaseToken();
           if (!authToken) throw new VaultAuthSessionNotReadyError();
           const result = await HushhVault.getVault({ userId, authToken });
-          const wrapperProbe = (result as { wrappers?: unknown }).wrappers;
+          const rawRecord = result as Record<string, unknown> | null | undefined;
+          const nativeReturnedMissingVault =
+            !rawRecord ||
+            ("vault" in rawRecord && rawRecord.vault === null);
+          const wrapperProbe = (result as { wrappers?: unknown } | null | undefined)?.wrappers;
           const extractedCount = this.extractWrappers(wrapperProbe).length;
           const wrapperShape = this.describeWrapperPayload(wrapperProbe);
           let hasVaultCheckResult: boolean | "error" | "unknown" = "unknown";
+          if (nativeReturnedMissingVault) {
+            throw new VaultNotFoundError();
+          }
           if (!extractedCount) {
             try {
-              hasVaultCheckResult = await this.checkVault(userId);
+              hasVaultCheckResult = await this.refreshVaultPresence(userId);
             } catch {
               hasVaultCheckResult = "error";
+            }
+            if (hasVaultCheckResult === false) {
+              throw new VaultNotFoundError();
             }
             console.warn(
               "[VaultService] Native getVault returned wrapper payload with zero extractable wrappers",
@@ -1238,6 +1264,9 @@ export class VaultService {
         signal: AbortSignal.timeout(resolveSlowRequestTimeoutMs(20_000)),
       });
       if (!response.ok) {
+        if (response.status === 404) {
+          throw new VaultNotFoundError();
+        }
         const error = await this.buildApiError(response, "Failed to get vault");
         this.handleTerminalAccountFailure({
           error,

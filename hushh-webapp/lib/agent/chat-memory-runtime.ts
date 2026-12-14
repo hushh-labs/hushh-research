@@ -36,6 +36,25 @@ const key = (message: Pick<ChatMemoryMessage, "conversationId" | "id">) => JSON.
 const emptyCheckpoint = (): ChatMemoryCheckpoint => ({ version: 1, editGeneration: 0, conversations: {}, requests: [] });
 const emptyPending = (): Pending => ({ version: 1, editGeneration: 0, messages: [], requests: [], withdrawn: [] });
 
+const PURE_EPHEMERAL_ACK_RE =
+  /^(?:hi|hello|hey|yo|ok|okay|k|thanks|thank you|thx|ty|got it|sounds good|cool|great|nice|awesome|continue|go ahead|yes|yep|yeah|no|nope|stop|cancel|retry|try again)[.!?]*$/i;
+
+const TRANSIENT_CONNECTOR_OR_BROWSER_QUERY_RE =
+  /^(?:what(?:'s|\s+is)\s+on\s+my\s+calendar|check\s+my\s+(?:calendar|mail|email|gmail|drive|schedule|inbox)|show\s+(?:me\s+)?my\s+(?:calendar|schedule|emails?|inbox)|is\s+(?:my\s+|our\s+)?(?:gmail|calendar|drive|plaid|stripe)\s+connected|can\s+i\s+add\s+(?:one\s+more|another)\s+account|(?:let'?s\s+)?connect\s+(?:to\s+)?(?:gmail|calendar|drive|plaid|stripe)|(?:let'?s\s+)?(?:open|go\s+to)\s+[a-z0-9.-]+\.[a-z]{2,})[?.!\s]*$/i;
+
+function isEphemeralZeroFactBatch(messages: readonly ChatMemoryMessage[]): boolean {
+  const userMessages = messages.filter((m) => m.role === "user");
+  if (userMessages.length === 0) return true;
+  return userMessages.every((msg) => {
+    const text = msg.content.trim();
+    if (!text) return true;
+    if (hasExplicitMemoryAsk(text)) return false;
+    if (PURE_EPHEMERAL_ACK_RE.test(text)) return true;
+    if (text.length <= 96 && TRANSIENT_CONNECTOR_OR_BROWSER_QUERY_RE.test(text)) return true;
+    return false;
+  });
+}
+
 /** Exact fragments; the id retains their common source and incomplete-source order. */
 function sourceParts(message: ChatMemoryMessage, content: string): ChatMemoryMessage[] {
   if (content.length > MAX_PENDING_CHARS) throw new Error("A memory source exceeds the pending storage limit.");
@@ -314,6 +333,21 @@ export function createChatMemoryRuntime(deps: {
           requests: structuredClone(pending.requests), coversWindow: messages.length === pending.messages.length };
       });
       if (!snapshot.messages.length) return false;
+      // Fast zero-token short-circuit: skip 24k-token LLM rewrite and wiki round-trips
+      // when every pending user turn is a pure greeting, ack, or transient status/read command.
+      if (reason !== "remember" && isEphemeralZeroFactBatch(snapshot.messages)) {
+        await enqueue(async () => {
+          const consumedIds = new Set(snapshot.messages.map(key));
+          pending.messages = pending.messages.filter((m) => !consumedIds.has(key(m)));
+          if (snapshot.coversWindow) {
+            const consumedReqs = new Set(snapshot.requests.map((r) => r.requestId));
+            pending.requests = pending.requests.filter((r) => !consumedReqs.has(r.requestId));
+          }
+          await writePending();
+        });
+        rerun ||= !snapshot.coversWindow;
+        return false;
+      }
       const currentAbort = new AbortController();
       rewriteAbort = currentAbort;
       inFlightConversations = new Set(snapshot.messages.map(message => message.conversationId));
@@ -381,7 +415,8 @@ export function createChatMemoryRuntime(deps: {
       await assertCurrent();
       if (result.conflict) continue;
       if (!result.success) return false;
-      if (deps.onConsolidated) {
+      const markdownChanged = proposed.markdown.trim() !== snapshot.memory.markdown.trim();
+      if (deps.onConsolidated && (markdownChanged || reason === "remember")) {
         try {
           await deps.onConsolidated({
             messages: snapshot.messages,

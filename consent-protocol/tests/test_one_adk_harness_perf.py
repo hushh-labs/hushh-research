@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from contextlib import nullcontext
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -774,7 +775,7 @@ def test_native_output_only_projects_visible_one_parts_and_read_only_surfaces():
     assert encode_native_chat_output(event.model_copy(update={"author": "finance"})) == b""
 
 
-def test_native_mail_brief_only_displays_cited_findings_in_dev(monkeypatch):
+def test_native_mail_brief_only_displays_cited_findings_across_environments(monkeypatch):
     result = {
         "status": "ok",
         "is_complete": True,
@@ -807,14 +808,39 @@ def test_native_mail_brief_only_displays_cited_findings_in_dev(monkeypatch):
             parts=[genai_types.Part.from_function_response(name="ask_email_agent", response=result)]
         ),
     )
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
-    frame = encode_native_chat_output(event)
-    surface = json.loads(frame[6:])["content"]["parts"][0]["functionResponse"]["response"]
-    card = surface["validated_a2ui_json"][0]["createSurface"]
-    assert card["catalogId"] == "hussh.ai:morphy-one/v1"
-    assert card["components"][1]["rows"] == [["Review contract", "active"]]
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
-    assert encode_native_chat_output(event) == b""
+    for env in ("dev", "uat", "stage_dark", "production"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", env)
+        frame = encode_native_chat_output(event)
+        surface = json.loads(frame[6:])["content"]["parts"][0]["functionResponse"]["response"]
+        card = surface["validated_a2ui_json"][0]["createSurface"]
+        assert card["catalogId"] == "hussh.ai:morphy-one/v1"
+        assert card["components"][1]["rows"] == [["Review contract", "active"]]
+
+    uncited_only = {
+        **result,
+        "mail_brief": {
+            **result["mail_brief"],
+            "items": [
+                {
+                    "source_ref": "mail:uncited",
+                    "subject": "Uncited finding",
+                    "category": "action_items",
+                    "state": "active",
+                }
+            ],
+        },
+    }
+    uncited_event = Event(
+        author="one",
+        content=genai_types.Content(
+            parts=[
+                genai_types.Part.from_function_response(
+                    name="ask_email_agent", response=uncited_only
+                )
+            ]
+        ),
+    )
+    assert encode_native_chat_output(uncited_event) == b""
 
 
 def test_native_location_review_only_emits_a_valid_proposal_for_an_admitted_turn():
@@ -851,10 +877,275 @@ def test_native_location_review_only_emits_a_valid_proposal_for_an_admitted_turn
     assert encode_native_chat_output(malformed, location_chat_review=True) == b""
 
 
+@pytest.mark.parametrize(
+    ("instant", "zone", "count", "unit", "expected"),
+    [
+        ("2026-12-08T20:00:00+00:00", "Asia/Kolkata", 2, "years", "2028-12-09"),
+        ("2028-02-29T11:00:00+00:00", "UTC", 1, "years", "2029-02-28"),
+        ("2026-01-31T11:00:00+00:00", "UTC", 1, "months", "2026-02-28"),
+        ("2026-12-31T11:00:00+00:00", "UTC", 1, "days", "2027-01-01"),
+        ("2026-12-08T20:00:00+00:00", "", 2, "years", None),
+    ],
+)
+def test_goal_target_uses_the_admitted_local_calendar_day(instant, zone, count, unit, expected):
+    from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
+
+    context = SimpleNamespace(
+        state={
+            "temp:hussh:turn_started_at": datetime.fromisoformat(instant).timestamp(),
+            "hussh:timezone": zone,
+        }
+    )
+    proposal = propose_goal_plan(
+        "Buy a car",
+        "Choose and purchase a car",
+        ["Estimate ownership costs"],
+        target_after_count=count,
+        target_after_unit=unit,
+        tool_context=context,
+    )
+    assert proposal["status"] == "proposal_ready"
+    assert proposal.get("target_date") == expected
+
+
+def test_goal_target_rejects_past_invalid_and_conflicting_dates():
+    from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
+
+    context = SimpleNamespace(
+        state={
+            "temp:hussh:turn_started_at": datetime.fromisoformat(
+                "2026-12-08T20:00:00+00:00"
+            ).timestamp(),
+            "hussh:timezone": "Asia/Kolkata",
+        }
+    )
+    args = ("Buy a car", "Purchase a car", ["Compare ownership costs"])
+    assert (
+        propose_goal_plan(*args, target_date="2028-02-29", tool_context=context)["target_date"]
+        == "2028-02-29"
+    )
+    assert (
+        propose_goal_plan(*args, target_date="2026-12-09", tool_context=context)["target_date"]
+        == "2026-12-09"
+    )
+    for invalid in ("2027-02-29", "2026-12-08"):
+        assert propose_goal_plan(*args, target_date=invalid, tool_context=context) == {
+            "status": "invalid_proposal"
+        }
+    assert "target_date" not in propose_goal_plan(*args, target_date="2028-02-29")
+    assert propose_goal_plan(
+        *args,
+        target_date="2028-02-29",
+        target_after_count=1,
+        target_after_unit="years",
+        tool_context=context,
+    ) == {"status": "invalid_proposal"}
+
+
+def test_goal_plan_tool_offers_two_approaches_with_a_legacy_checklist():
+    from google.adk.tools.function_tool import FunctionTool
+
+    from hushh_mcp.one_adk.goal_plan_proposal import propose_goal_plan
+
+    schema = FunctionTool(propose_goal_plan)._get_declaration().parameters_json_schema
+    assert schema["required"] == ["title", "outcome", "steps"]
+    assert "approaches" in schema["properties"]
+    assert "tool_context" not in schema["properties"]
+
+    primary = {
+        "label": "Save and buy",
+        "tradeoff": "Requires more savings before purchase.",
+        "steps": ["Set a savings goal", "Compare ownership costs"],
+    }
+    alternative = {
+        "label": "Compare financing",
+        "tradeoff": "Compare the total cost across loan terms.",
+        "steps": ["Request comparable quotes"],
+    }
+    args = ("Buy a car", "Choose and purchase a car", [])
+    context = SimpleNamespace(
+        state={
+            "temp:hussh:turn_started_at": datetime.fromisoformat(
+                "2026-12-08T20:00:00+00:00"
+            ).timestamp(),
+            "hussh:timezone": "Asia/Kolkata",
+        }
+    )
+    proposal = propose_goal_plan(
+        *args, target_date="2028-12-09", approaches=[primary, alternative], tool_context=context
+    )
+    assert proposal["status"] == "proposal_ready"
+    assert proposal["steps"] == primary["steps"]
+    assert proposal["approaches"] == [primary, alternative]
+    assert proposal["target_date"] == "2028-12-09"
+
+    # Reordering the same tasks does not create a second approach.
+    duplicate = {**alternative, "steps": list(reversed(primary["steps"]))}
+    assert propose_goal_plan(*args, approaches=[primary, duplicate]) == {
+        "status": "invalid_proposal"
+    }
+    assert propose_goal_plan(*args, approaches=[primary]) == {"status": "invalid_proposal"}
+    assert propose_goal_plan(*args, approaches=[primary, alternative, duplicate]) == {
+        "status": "invalid_proposal"
+    }
+    too_many = {**alternative, "steps": [f"Task {index}" for index in range(9)]}
+    assert propose_goal_plan(*args, approaches=[primary, too_many]) == {
+        "status": "invalid_proposal"
+    }
+
+
+def test_saved_goal_workspace_is_an_owner_review_offer_only(monkeypatch):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        goal_plan_proposal_from_result,
+        review_saved_goal_workspace,
+    )
+
+    context = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    workspace = {"target": "goal", "intent": "complete", "query": "Plan launch"}
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    offer = review_saved_goal_workspace(**workspace, tool_context=context)
+    assert offer == {
+        "status": "workspace_requested",
+        "type": "goals.workspace",
+        "workspace": workspace,
+    }
+    assert (
+        goal_plan_proposal_from_result(
+            {**offer, "workspace": {**workspace, "goal_id": "ignored", "revision": 99}},
+            workspace=True,
+        )
+        == offer
+    )
+    assert goal_plan_proposal_from_result(offer) is None
+    assert review_saved_goal_workspace(
+        "goal", "edit", "Plan launch", updates={"title": "Launch checklist"}, tool_context=context
+    )["workspace"]["updates"] == {"title": "Launch checklist"}
+    assert review_saved_goal_workspace(
+        "goal", "complete", updates={"title": "Do not change"}, tool_context=context
+    ) == {"status": "invalid_proposal"}
+    assert review_saved_goal_workspace("task", "edit", tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert review_saved_goal_workspace(**workspace, tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+
+
+def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        GOAL_PLAN_TOOL,
+        goal_conversation_instruction,
+        propose_goal_plan,
+    )
+
+    state = {STATE_EXECUTION_SURFACE: "typed_chat"}
+    args = ("Prepare for the launch review", "Arrive with a recommendation", ["Read the agenda"])
+    question = {
+        "question": "Which decision are you preparing for?",
+        "answers": [
+            "I own the launch date.",
+            "I own support coverage.",
+            "I own both decisions.",
+            "I am attending to take notes.",
+        ],
+    }
+    context = SimpleNamespace(state=state)
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    assert "one clarification" in goal_conversation_instruction(state.get)
+    draft = propose_goal_plan(*args, tool_context=context, clarification=question)
+    assert draft["clarification"] == question
+    assert draft["steps"] == ["Read the agenda"]
+
+    def project(payload):
+        event = Event(
+            author="one",
+            content=genai_types.Content(
+                parts=[
+                    genai_types.Part.from_function_response(name=GOAL_PLAN_TOOL, response=payload)
+                ]
+            ),
+        )
+        return encode_native_chat_output(event)
+
+    output = json.loads(project(draft)[6:])
+    assert output["content"]["parts"][0]["functionResponse"]["response"] == draft
+    first_choice = propose_goal_plan(
+        *args[:2], [], tool_context=context, clarification=question, approaches=[]
+    )
+    assert first_choice["steps"] == [] and "approaches" not in first_choice
+    projected = json.loads(project(first_choice)[6:])["content"]["parts"][0]
+    assert projected["functionResponse"]["response"]["clarification"] == question
+    invalid_question = {
+        **question,
+        "answers": ["I own support coverage.", " I own support coverage. "],
+    }
+    assert project({**draft, "clarification": invalid_question}) == b""
+    approaches = [
+        {"label": "Write", "tradeoff": "Prepare alone first.", "steps": ["Draft recommendation"]},
+        {"label": "Interview", "tradeoff": "Gather firsthand input.", "steps": ["Talk to support"]},
+        {
+            "label": "Pilot",
+            "tradeoff": "Collect evidence before deciding.",
+            "steps": ["Run a pilot"],
+        },
+    ]
+    choice = propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context)
+    assert choice["approaches"] == approaches
+    assert (
+        json.loads(project(choice)[6:])["content"]["parts"][0]["functionResponse"]["response"]
+        == choice
+    )
+    assert (
+        project({**choice, "approaches": [*approaches, {**approaches[-1], "label": "Repeat"}]})
+        == b""
+    )
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+    assert project(choice) == b""
+    assert not goal_conversation_instruction(state.get)
+    assert propose_goal_plan(*args, tool_context=context, clarification=question) == {
+        "status": "invalid_proposal"
+    }
+    assert propose_goal_plan(*args, tool_context=context)["status"] == "proposal_ready"
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    assert propose_goal_plan(*args, clarification=question) == {"status": "invalid_proposal"}
+
+
 def test_native_goal_plan_projects_only_valid_review_fields():
     from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, propose_goal_plan
 
-    proposal = propose_goal_plan("Plan launch", "Agenda approved", ["Draft agenda"])
+    proposal = propose_goal_plan(
+        "Plan launch",
+        "Agenda approved",
+        [],
+        target_date="2028-02-29",
+        tool_context=SimpleNamespace(
+            state={
+                "temp:hussh:turn_started_at": datetime.fromisoformat(
+                    "2026-12-08T20:00:00+00:00"
+                ).timestamp(),
+                "hussh:timezone": "Asia/Kolkata",
+            },
+        ),
+        approaches=[
+            {
+                "label": "Write first",
+                "tradeoff": "Review a complete agenda.",
+                "steps": ["Draft agenda"],
+            },
+            {
+                "label": "Meet first",
+                "tradeoff": "Collect priorities early.",
+                "steps": ["Interview the team"],
+            },
+        ],
+    )
 
     def event(result):
         return Event(
@@ -866,12 +1157,22 @@ def test_native_goal_plan_projects_only_valid_review_fields():
             ),
         )
 
-    source = event({"result": {**proposal, "taskIds": ["untrusted-id"]}})
+    tampered = {
+        **proposal,
+        "taskIds": ["untrusted-id"],
+        "approaches": [
+            proposal["approaches"][0],
+            {**proposal["approaches"][1], "target_date": "2029-01-01", "taskIds": ["untrusted-id"]},
+        ],
+    }
+    source = event({"result": tampered})
     projected = json.loads(encode_native_chat_output(source)[6:])
     assert projected["content"]["parts"] == [
         {"functionResponse": {"name": GOAL_PLAN_TOOL, "response": proposal}}
     ]
     assert encode_native_chat_output(event({**proposal, "steps": [""]})) == b""
+    assert encode_native_chat_output(event({**proposal, "target_date": "2027-02-29"})) == b""
+    assert encode_native_chat_output(event({**proposal, "approaches": []})) == b""
     assert encode_native_chat_output(source.model_copy(update={"partial": True})) == b""
 
 

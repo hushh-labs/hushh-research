@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import { isLastDayOfMonth } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -8,10 +9,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
-import { ONE_TASK_TEMPLATE, SCHEDULE_WEEKDAYS, type PodScheduledTasksClient, type ScheduleRepeat, type ScheduledTask, type ScheduledTasksStatus } from "@/lib/services/pod-scheduled-tasks";
+import { ONE_TASK_TEMPLATE, SCHEDULE_WEEKDAYS, type MissedRunPolicy, type PodScheduledTasksClient, type ScheduleRepeat, type ScheduledTask, type ScheduledTasksStatus } from "@/lib/services/pod-scheduled-tasks";
+import { MissedRunField } from "./missed-run-field";
 
 type Terms = Parameters<PodScheduledTasksClient["scheduleOne"]>[0];
-type RepeatChoice = ScheduleRepeat | "selected-weekdays";
+type RepeatChoice = ScheduleRepeat | "selected-weekdays" | "last-day-of-month";
 
 export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
   client: PodScheduledTasksClient;
@@ -24,6 +26,7 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
   const [when, setWhen] = useState("");
   const repeatId = useId();
   const [repeat, setRepeat] = useState<RepeatChoice>("once");
+  const [missedRunPolicy, setMissedRunPolicy] = useState<MissedRunPolicy>("skip");
   const [weekdays, setWeekdays] = useState([0, 1, 2, 3, 4]);
   const [ends, setEnds] = useState("");
   const [message, setMessage] = useState("");
@@ -41,6 +44,7 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
   const repeats = status.repeat_modes ?? [];
   const repeating = repeat !== "once";
   const selectedWeekdays = repeat === "selected-weekdays";
+  const lastDay = repeat === "last-day-of-month";
   const retrying = approved.current !== null;
 
   async function confirm() {
@@ -65,19 +69,29 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
         setMessage("Choose a first run on one of the selected days.");
         return;
       }
+      if (lastDay && !isLastDayOfMonth(start)) {
+        setMessage("Choose the last day of a month for the first run.");
+        return;
+      }
       if (!status.authorization_limit_at || expiresAt > status.authorization_limit_at) {
         setMessage("Choose an earlier time within your approved access.");
         return;
       }
-      const cadence = selectedWeekdays ? "weekly" : repeat;
-      if (cadence !== "once" && !repeats.includes(cadence)) {
+      const cadence = selectedWeekdays ? "weekly" : lastDay ? "monthly" : repeat;
+      if ((cadence !== "once" && !repeats.includes(cadence)) ||
+          (lastDay && !status.monthly_last_day_available)) {
         setMessage("Your private agent no longer supports this schedule.");
         return;
       }
       approved.current = {
         title: title.trim(), goal: goal.trim(), runAt, expiresAt, timezone, requestId: crypto.randomUUID(),
         ...(cadence !== "once" ? {
-          recurrence: { repeat: cadence, ...(selectedWeekdays ? { weekdays } : {}) },
+          recurrence: {
+            repeat: cadence,
+            ...(selectedWeekdays ? { weekdays } : {}),
+            ...(lastDay ? { monthlyRule: "last_day" } : {}),
+            ...(status.recurrence_controls_available ? { missedRunPolicy } : {}),
+          },
         } : {}),
       };
     }
@@ -127,8 +141,17 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
                   {repeats.includes("weekly") && <SelectItem value="weekly">Weekly</SelectItem>}
                   {repeats.includes("weekly") && <SelectItem value="selected-weekdays">Selected weekdays</SelectItem>}
                   {repeats.includes("monthly") && <SelectItem value="monthly">Monthly</SelectItem>}
+                  {repeats.includes("monthly") && status.monthly_last_day_available && (
+                    <SelectItem value="last-day-of-month">Last day of each month</SelectItem>
+                  )}
                 </SelectContent>
               </Select>
+              {repeat === "monthly" && (
+                <p className="text-xs text-muted-foreground">Months without the selected date are skipped.</p>
+              )}
+              {lastDay && (
+                <p className="text-xs text-muted-foreground">Choose the last day of a month for the first run.</p>
+              )}
             </div>
           )}
           {selectedWeekdays && (
@@ -153,6 +176,9 @@ export function ScheduleAgentRunDialog({ client, status, onClose, onSaved }: {
                 <span className="text-xs text-muted-foreground">Approved access ends {new Date(status.authorization_limit_at * 1000).toLocaleString()}.</span>
               ) : null}
             </label>
+          )}
+          {repeating && status.recurrence_controls_available && (
+            <MissedRunField value={missedRunPolicy} onChange={setMissedRunPolicy} disabled={busy || retrying} />
           )}
           {message && <p role="alert" className="text-sm text-muted-foreground">{message}</p>}
           <DialogFooter>

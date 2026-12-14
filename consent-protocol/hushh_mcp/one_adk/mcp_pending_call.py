@@ -214,6 +214,18 @@ async def restore_current_pending_call(session: Session) -> Session:
     return await restore_pending_call(session, handle) if handle else session
 
 
+def _valid_pending_tool_name(tool_name: Any) -> bool:
+    if not isinstance(tool_name, str):
+        return False
+    if re.fullmatch(r"mcp_[0-9a-f]{40}", tool_name) is not None:
+        return True
+    if _private_pending():
+        from hushh_mcp.one_adk.scheduled_action_approval import SCHEDULED_POD_ACTION_TOOLS
+
+        return tool_name in SCHEDULED_POD_ACTION_TOOLS
+    return False
+
+
 async def capture_pending_call(
     context: Any, *, tool_name: str, arguments: dict, review: dict | None = None
 ) -> str:
@@ -228,8 +240,7 @@ async def capture_pending_call(
         or not isinstance(call_id, str)
         or not call_id
         or len(call_id) > 256
-        or not isinstance(tool_name, str)
-        or re.fullmatch(r"mcp_[0-9a-f]{40}", tool_name) is None
+        or not _valid_pending_tool_name(tool_name)
         or not isinstance(arguments, dict)
     ):
         raise ActionDirectiveAuthorityError("Connector review context is unavailable.")
@@ -408,21 +419,34 @@ async def restore_pending_call(session: Session, handle: str) -> Session:
         payload = confirmation.get("payload") if isinstance(confirmation, dict) else None
         if not isinstance(confirmation, dict) or confirmation.get("confirmed") is not False:
             raise review_refusal("pending_review_changed", "Pending connector review changed.")
+        is_pod_action = review.get("reviewKind") == "pod_action_v1"
         if payload is not None and (
             not isinstance(payload, dict)
             or payload.get("pendingHandle") != handle
             or payload.get("connectorId") != review.get("connectorId")
             or payload.get("toolName") != pending["tool_name"]
             or payload.get("expiresAt") != review.get("expiresAt")
+            or (is_pod_action and payload.get("proposalId") != review.get("proposalId"))
         ):
             raise review_refusal("pending_review_changed", "Pending connector review changed.")
-        confirmation["payload"] = {
-            "kind": "mcp_call_review",
-            "version": 1,
-            "connectorId": review["connectorId"],
-            "toolName": pending["tool_name"],
-            "pendingHandle": handle,
-            "directiveId": review["directiveId"],
-            "expiresAt": review["expiresAt"],
-        }
+        if is_pod_action:
+            confirmation["payload"] = {
+                "kind": "pod_action_review",
+                "version": 1,
+                "connectorId": review["connectorId"],
+                "toolName": pending["tool_name"],
+                "pendingHandle": handle,
+                "proposalId": review["proposalId"],
+                "expiresAt": review["expiresAt"],
+            }
+        else:
+            confirmation["payload"] = {
+                "kind": "mcp_call_review",
+                "version": 1,
+                "connectorId": review["connectorId"],
+                "toolName": pending["tool_name"],
+                "pendingHandle": handle,
+                "directiveId": review["directiveId"],
+                "expiresAt": review["expiresAt"],
+            }
     return projected

@@ -173,7 +173,28 @@ private enum NativeRegionRefusal: Int {
 /// container routes only explicitly admitted hits; Maps keeps its WK hit path.
 final class NativePresentationContainer: UIView, UIGestureRecognizerDelegate {
     static let isolationDidChange = Notification.Name("HushhNativeDrawerIsolationDidChange")
+    static let systemAppearanceDidChange = Notification.Name("HushhNativeSystemAppearanceDidChange")
     enum BasePresentation { case underlay, contentBacked, coherentDrawers }
+
+    /// Resolves the un-overridden OS appearance ("dark" or "light") from the
+    /// scene or screen trait collection so view-level `overrideUserInterfaceStyle`
+    /// overrides on this container never poison system-theme detection.
+    static func resolvedSystemAppearance(window: UIWindow? = nil) -> String {
+        let candidates: [UIUserInterfaceStyle?] = [
+            window?.windowScene?.traitCollection.userInterfaceStyle,
+            window?.windowScene?.screen.traitCollection.userInterfaceStyle,
+            UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first(where: { $0.activationState == .foregroundActive || $0.activationState == .foregroundInactive })?
+                .traitCollection.userInterfaceStyle,
+            UIScreen.main.traitCollection.userInterfaceStyle,
+        ]
+        for style in candidates {
+            if style == .dark { return "dark" }
+            if style == .light { return "light" }
+        }
+        return "light"
+    }
     let webView: WKWebView
     private let privacyShield: HushhSessionPrivacyShield
     let basePresentation: BasePresentation
@@ -197,6 +218,9 @@ final class NativePresentationContainer: UIView, UIGestureRecognizerDelegate {
     private var controls: [String: (view: UIView, group: String?, pane: NativeContentPaneIdentity?, admitted: Bool)] = [:]
     private(set) var bottomChromeScrollOffset: CGFloat = 0
     private var bottomNavigationScrollOffset: CGFloat = 0
+    private var interfaceStyleTraitRegistration: UITraitChangeRegistration?
+    private var windowSceneTraitRegistration: UITraitChangeRegistration?
+    private weak var observedWindowScene: UIWindowScene?
     var bottomChromePressChanged: ((Bool) -> Void)?
     var workspaceScrollChanged: ((NativeWorkspaceIdentity, CGFloat?, Bool) -> Void)?
     private(set) var workspaceScrollOwner: NativeWorkspaceIdentity?
@@ -366,6 +390,11 @@ final class NativePresentationContainer: UIView, UIGestureRecognizerDelegate {
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.scrollView.backgroundColor = .clear
+        if #available(iOS 17.0, *) {
+            interfaceStyleTraitRegistration = registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: NativePresentationContainer, _) in
+                self.postSystemAppearanceDidChange()
+            }
+        }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--hushh-native-chrome-diagnostics") {
             continuity = NativePanelContinuityProbe(host: self)
@@ -374,12 +403,53 @@ final class NativePresentationContainer: UIView, UIGestureRecognizerDelegate {
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if #available(iOS 17.0, *) {
+            let nextScene = window?.windowScene
+            if observedWindowScene !== nextScene {
+                if let registration = windowSceneTraitRegistration {
+                    observedWindowScene?.unregisterForTraitChanges(registration)
+                    windowSceneTraitRegistration = nil
+                }
+                observedWindowScene = nextScene
+                if let nextScene {
+                    windowSceneTraitRegistration = nextScene.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIWindowScene, _) in
+                        self?.postSystemAppearanceDidChange()
+                    }
+                }
+            }
+        }
+    }
+
+    @available(iOS, deprecated: 17.0)
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        if #available(iOS 17.0, *) { return }
+        if previousTraitCollection?.userInterfaceStyle != traitCollection.userInterfaceStyle {
+            postSystemAppearanceDidChange()
+        }
+    }
+
+    private func postSystemAppearanceDidChange() {
+        NotificationCenter.default.post(
+            name: Self.systemAppearanceDidChange,
+            object: self,
+            userInfo: ["appearance": Self.resolvedSystemAppearance(window: window)]
+        )
+    }
+
     func setCanvas(_ color: UIColor, appearance: UIUserInterfaceStyle? = nil) {
         backgroundColor = color
         // Foreground glass must sample the actual WK page, not an opaque
         // native canvas painted between the page and its material.
         underlay.backgroundColor = contentBackedPresentation ? .clear : color
-        if let appearance { overrideUserInterfaceStyle = appearance }
+        if let appearance {
+            overrideUserInterfaceStyle = appearance
+            if appearance == .unspecified && webView.overrideUserInterfaceStyle != .unspecified {
+                webView.overrideUserInterfaceStyle = .unspecified
+            }
+        }
     }
 
     func install(_ view: UIView, id: String, group: String?, pane: NativeContentPaneIdentity? = nil) {

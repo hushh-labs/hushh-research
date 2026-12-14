@@ -119,13 +119,26 @@ def _effect_receipt(user_id: str, agent_id: str, proof: str, source: str, genera
         return row is not None
 
 
+_LOCATION_EFFECT_KINDS = frozenset(
+    {
+        "private_share",
+        "sos_alert",
+        "nearby_check_in",
+        "nearby_check_out",
+        "location_request",
+        "circle_created",
+        "public_link_created",
+    }
+)
+
+
 def record_location_effect_sync(
     *, user_id: str, kind: str, source_id: str, generation: str | None
 ) -> None:
     """Only committed, deliberate direct Location writes call this seam."""
     if generation is None or not product_activity.enabled_for(user_id):
         return
-    if kind not in {"private_share", "nearby_check_in"} or not source_id or len(source_id) > 256:
+    if kind not in _LOCATION_EFFECT_KINDS or not source_id or len(source_id) > 256:
         return
     _optional_sync(
         lambda: _effect_receipt(

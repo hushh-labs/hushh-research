@@ -3,12 +3,25 @@
 Seed config before the governed deployment; install/run the scheduler only after
 the exact deployed revision and migration have been verified. No production target
 or arbitrary token audience is accepted. Secret payloads remain process-only.
+
+For scoring-period operations, the caller must first verify the canonical ADC
+principal and provide its access token through process-only
+CLOUDSDK_AUTH_ACCESS_TOKEN. The connector uses the same token as gcloud evidence
+reads. This script never selects, renews or switches an identity. Legacy callers
+without that variable retain the existing gcloud token fallback.
+
+The scoring-period phase requires the existing enabled UAT drain and matching
+runtime bindings. Apply changes only that job's schedule to one minute before
+activation; it never creates a job or changes IAM. Failed activation can leave
+the faster UAT schedule in place. Matrix Refresh reads the published snapshot.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,6 +37,7 @@ ACCOUNT_ID = "referral-scoring-sched"
 ACCOUNT = f"{ACCOUNT_ID}@{PROJECT}.iam.gserviceaccount.com"
 JOB = "referral-scoring-drain-uat"
 SECRET = "BACKEND_RUNTIME_CONFIG_JSON"
+SCORING_PERIOD_SCHEDULE = "* * * * *"
 
 
 def _cloud(*args: str, check: bool = True, payload: str | None = None):
@@ -159,20 +173,20 @@ def configure_scheduler(*, run: bool) -> None:
     print(f"UAT scheduler {JOB} verified; run_requested={run}")
 
 
-def serving_revision():
+def serving_revision(service_name="consent-protocol"):
     service = json.loads(
         _cloud(
             "run",
             "services",
             "describe",
-            "consent-protocol",
+            service_name,
             f"--region={REGION}",
             "--format=json",
         ).stdout
     )
     serving = [r for r in service["status"]["traffic"] if r.get("percent", 0)]
     if len(serving) != 1 or serving[0]["percent"] != 100:
-        raise RuntimeError("UAT backend must have one fully serving revision")
+        raise RuntimeError("UAT service must have one fully serving revision")
     return json.loads(
         _cloud(
             "run",
@@ -185,8 +199,78 @@ def serving_revision():
     )
 
 
+def _require_scoring_runtime(config, value):
+    expected = {
+        "referral_scoring_drain_enabled": True,
+        "referral_scoring_drain_scheduler_audience": ORIGIN,
+        "referral_scoring_drain_scheduler_project_id": PROJECT,
+        "referral_scoring_drain_scheduler_service_account_email": ACCOUNT,
+    }
+    for key, required in expected.items():
+        if (required is True and config.get(key) is not True) or (
+            required is not True and config.get(key) != required
+        ):
+            raise RuntimeError(
+                "Serving UAT referral drain configuration is unavailable"
+            )
+        explicit = value(key.upper())
+        expected_env = "true" if required is True else required
+        if explicit is not None and str(explicit).strip() != expected_env:
+            raise RuntimeError(
+                "Serving UAT referral drain binding does not match its job"
+            )
+
+
+def _scoring_scheduler_job():
+    job = json.loads(
+        _cloud(
+            "scheduler",
+            "jobs",
+            "describe",
+            JOB,
+            f"--location={REGION}",
+            "--format=json",
+        ).stdout
+    )
+    target = job.get("httpTarget", {})
+    if (
+        job.get("name") != f"projects/{PROJECT}/locations/{REGION}/jobs/{JOB}"
+        or job.get("state") != "ENABLED"
+        or job.get("timeZone") != "Etc/UTC"
+        or target.get("uri") != f"{ORIGIN}/api/internal/referral-scoring/drain"
+        or target.get("httpMethod") != "POST"
+        or target.get("oidcToken")
+        != {"serviceAccountEmail": ACCOUNT, "audience": ORIGIN}
+        or "oauthToken" in target
+        or len(str(job.get("schedule") or "").split()) != 5
+    ):
+        raise RuntimeError(
+            "Existing UAT scoring scheduler does not match its fixed contract"
+        )
+    return job
+
+
+def _one_minute_schedule(schedule):
+    return schedule in {SCORING_PERIOD_SCHEDULE, "*/1 * * * *"}
+
+
+def _scheduler_contract(job):
+    return {
+        key: job.get(key)
+        for key in (
+            "name",
+            "state",
+            "timeZone",
+            "httpTarget",
+            "retryConfig",
+            "attemptDeadline",
+            "description",
+        )
+    }
+
+
 @contextmanager
-def uat_database(revision=None):
+def uat_database(revision=None, *, scoring_period=False):
     """Use the verified serving revision's database and process-only credentials."""
     from google.cloud.sql.connector import Connector
     from google.oauth2.credentials import Credentials
@@ -216,7 +300,15 @@ def uat_database(revision=None):
         or instance != f"{PROJECT}:{REGION}:hushh-uat-pg"
     ):
         raise RuntimeError("UAT database pin does not match")
-    token = _cloud("auth", "print-access-token").stdout.strip()
+    if scoring_period:
+        _require_scoring_runtime(config, value)
+    token = os.environ.get("CLOUDSDK_AUTH_ACCESS_TOKEN")
+    if token is None:
+        token = _cloud("auth", "print-access-token").stdout.strip()
+    else:
+        token = token.strip()
+    if not token:
+        raise RuntimeError("UAT connector requires a nonempty caller access token")
     with Connector(
         credentials=Credentials(token=token), refresh_strategy="LAZY"
     ) as connector:
@@ -302,14 +394,206 @@ def configure_prizes(*, apply: bool, sha: str | None) -> None:
         ) from None
 
 
+def _scoring_revisions(source_sha: str):
+    if not re.fullmatch(r"[0-9a-f]{40}", source_sha or ""):
+        raise ValueError("scoring-period requires a full --source-sha")
+    revisions = [serving_revision(), serving_revision("hushh-webapp")]
+    for revision in revisions:
+        ready = any(
+            item.get("type") == "Ready" and item.get("status") == "True"
+            for item in revision.get("status", {}).get("conditions", [])
+        )
+        if (
+            not ready
+            or revision.get("metadata", {}).get("labels", {}).get("deploy-sha")
+            != source_sha
+        ):
+            raise RuntimeError(
+                "Both serving UAT revisions must be Ready at --source-sha"
+            )
+    return revisions
+
+
+def configure_scoring_period(*, apply: bool, source_sha: str, period_id: str) -> None:
+    """Activate only the verified-source UAT period through the existing DB route."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}", period_id or ""):
+        raise ValueError("scoring-period requires a bounded --period-id")
+    root = Path(__file__).resolve().parents[2]
+    sys.path.insert(0, str(root / "consent-protocol"))
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.pool import NullPool
+
+    from hushh_mcp.services import one_referral_period_service as periods
+
+    revisions = _scoring_revisions(source_sha)
+    # Bind the local implementation to exactly the deployed, reviewed source.
+    for relative in (
+        "scripts/ops/configure_referral_uat.py",
+        "consent-protocol/hushh_mcp/services/one_referral_period_service.py",
+        "consent-protocol/hushh_mcp/services/one_referral_completion_coverage.py",
+    ):
+        committed = subprocess.run(
+            ["git", "show", f"{source_sha}:{relative}"],
+            cwd=root,
+            capture_output=True,
+            check=False,
+        )
+        if (
+            committed.returncode
+            or committed.stdout.decode("utf-8").replace("\r\n", "\n")
+            != (root / relative).read_text()
+        ):
+            raise RuntimeError("Scoring activation source must match the serving SHA")
+
+    class BorrowedConnection:
+        # SQLAlchemy owns the explicit transaction, not credentials or lifetime.
+        # uat_database retains sole ownership of rollback/close and the connector.
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def close(self):
+            pass
+
+    cadence_update_attempted = False
+    activation_attempted = False
+    activation_committed = False
+    try:
+        job = _scoring_scheduler_job()
+        prior_schedule = job["schedule"]
+        with uat_database(revisions[0], scoring_period=True) as raw:
+            engine = create_engine(
+                "postgresql+pg8000://",
+                creator=lambda: BorrowedConnection(raw),
+                poolclass=NullPool,
+            )
+            try:
+                with engine.begin() as connection:
+                    if raw.autocommit:
+                        raise RuntimeError(
+                            "Scoring activation requires transactional credentials"
+                        )
+                    if not apply:
+                        connection.execute(text("SET TRANSACTION READ ONLY"))
+                    connection.execute(text("SET LOCAL statement_timeout='30s'"))
+                    if not periods.matrix_projection_is_period_aware(connection):
+                        raise RuntimeError(
+                            "Install the reviewed Matrix reader before activation"
+                        )
+                    projection = connection.execute(
+                        text(
+                            "SELECT metrics_dashboard.referral_rankings_for_viewer(0,NULL::uuid,NULL::text)"
+                        )
+                    ).scalar()
+                    if not isinstance(projection, dict) or projection.get(
+                        "state"
+                    ) not in {"available", "waiting"}:
+                        raise RuntimeError(
+                            "Installed UAT Matrix projection is not callable"
+                        )
+                    if apply:
+                        live = _scoring_revisions(source_sha)
+                        if [r["metadata"]["name"] for r in live] != [
+                            r["metadata"]["name"] for r in revisions
+                        ]:
+                            raise RuntimeError(
+                                "Serving revisions changed; repeat the verification"
+                            )
+                        if not _one_minute_schedule(prior_schedule):
+                            cadence_update_attempted = True
+                            _cloud(
+                                "scheduler",
+                                "jobs",
+                                "update",
+                                "http",
+                                JOB,
+                                f"--location={REGION}",
+                                f"--schedule={SCORING_PERIOD_SCHEDULE}",
+                                "--quiet",
+                            )
+                        confirmed = _scoring_scheduler_job()
+                        if not _one_minute_schedule(
+                            confirmed["schedule"]
+                        ) or _scheduler_contract(confirmed) != _scheduler_contract(job):
+                            raise RuntimeError(
+                                "UAT scheduler cadence or fixed contract changed"
+                            )
+                        live = _scoring_revisions(source_sha)
+                        if [r["metadata"]["name"] for r in live] != [
+                            r["metadata"]["name"] for r in revisions
+                        ]:
+                            raise RuntimeError(
+                                "Serving revisions changed after scheduler verification"
+                            )
+                        activation_attempted = True
+                        period = periods.activate_period(
+                            connection,
+                            period_id=period_id,
+                            environment="uat",
+                            deployment_sha=source_sha,
+                            coverage_scope="verified_sources",
+                        )
+                    else:
+                        period = periods.active_period(connection)
+                    evidence = {
+                        "environment": "uat",
+                        "coverage_scope": "verified_sources",
+                        "source_sha": source_sha,
+                        "requested_period_id": period_id,
+                        "active_period_id": period.period_id if period else None,
+                        "applied": apply,
+                        "previous_schedule": prior_schedule,
+                        "desired_schedule": SCORING_PERIOD_SCHEDULE,
+                        "scheduler_cadence_updated": cadence_update_attempted,
+                    }
+                activation_committed = apply
+            finally:
+                engine.dispose()
+        print(json.dumps(evidence, sort_keys=True))
+    except Exception as exc:  # noqa: BLE001 -- driver errors may contain credentials
+        if cadence_update_attempted:
+            print(
+                json.dumps(
+                    {
+                        "environment": "uat",
+                        "period_activation_confirmed": activation_committed,
+                        "period_activation_attempted": activation_attempted,
+                        "scheduler_update_attempted": True,
+                        "faster_uat_cadence_may_remain": True,
+                    },
+                    sort_keys=True,
+                ),
+                file=sys.stderr,
+            )
+        raise RuntimeError(
+            f"UAT scoring-period operation failed: {type(exc).__name__}"
+        ) from None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("config", "scheduler", "prizes"))
+    parser.add_argument(
+        "phase", choices=("config", "scheduler", "prizes", "scoring-period")
+    )
     parser.add_argument("--run", action="store_true")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--sha")
+    parser.add_argument("--source-sha")
+    parser.add_argument("--period-id")
     args = parser.parse_args()
-    if args.phase == "config":
+    if args.phase == "scoring-period":
+        if args.run or args.sha or not args.source_sha or not args.period_id:
+            parser.error(
+                "scoring-period requires --source-sha and --period-id; --run/--sha are not allowed"
+            )
+        configure_scoring_period(
+            apply=args.apply, source_sha=args.source_sha, period_id=args.period_id
+        )
+    elif args.source_sha or args.period_id:
+        parser.error("--source-sha and --period-id are exclusive to scoring-period")
+    elif args.phase == "config":
         configure_runtime()
     elif args.phase == "scheduler":
         configure_scheduler(run=args.run)

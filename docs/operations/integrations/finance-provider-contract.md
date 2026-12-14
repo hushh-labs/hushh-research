@@ -165,15 +165,20 @@ sit from the official close, and the quote time shown is the provider's.
 
 ### On-demand daily history exception (2026-10-25)
 
-Opening a supported stock or holding detail may request its bounded month of
-observed daily prices, including while the exchange is closed. This is an
-explicit historical backfill, not live quote polling. The `daily_history` port
-uses the transitional adapter; background `quote`, `quotes`, `intraday` and
-`session_history` operations retain the closed-session guard. News and filings
-continue refreshing independently.
+Opening a supported stock or holding detail can request one month of observed
+daily prices, including while the exchange is closed. Market movers can start
+the same read when the first row of a group enters the viewport or when a
+person hovers, presses, or focuses a row. Each mounted history resource allows
+up to two concurrent speculative reads and skips them when the page is hidden,
+the device is offline, or the browser signals data-saving mode. Opening a row
+reuses its pending read or fresh cached history. The `daily_history` port uses
+the transitional adapter. Background `quote`, `quotes`, `intraday` and
+`session_history` retain the closed-session guard. News and filings refresh
+independently.
 
-The existing `stock_history:v1:{symbol}:1mo` public L1/L2 cache owns single flight
-and saved observations. Closed history uses a fixed seven-day TTL and the last
+The public `stock_history:` L1/L2 cache shares provider reads and stores complete
+observations. Keys distinguish catalogued symbols, provider-verified listings
+and dated listing transitions. Closed history uses a fixed seven-day TTL and the last
 completed session's close as a freshness fence; opening revalidates on the
 session-open fence and a 120-second cadence. Fetches crossing a session edge
 are rebuilt before stamping. Saved points retain their source and retrieval
@@ -181,9 +186,11 @@ time on reuse or stale fallback, and never populate spot quote keys.
 
 The `daily_history` adapter supplies `points: [{t: number, p: number}]` (Unix
 seconds and observed USD price), `source: string` and `retrieved_at: string`
-(UTC ISO timestamp of the actual provider read). At least two finite, positive
-observations are required. Return an explicit unavailable capability when real
-observations cannot be supplied; never substitute fixtures or manufactured bars.
+(UTC ISO timestamp of the actual provider read). A chart requires at least two
+finite, positive observations. The API may expose a single dated close with
+`insufficient_observations`. A partial response preserves the last complete
+cached chart. Verified listing metadata and the series basis follow the
+[stock history API contract](../../development/contracts/api-contracts.md).
 
 The previous route returned before consulting history when the exchange was
 closed. Its separate outer history cache was populated only by visits during

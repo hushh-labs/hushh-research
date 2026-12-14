@@ -492,6 +492,1000 @@ def project_nav_state(raw: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _project_feed_timestamp(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return cleaned[:64] if cleaned else None
+    raise ValueError("feed timestamp invalid")
+
+
+def project_feed_state(raw: dict[str, Any]) -> dict[str, Any]:
+    """Project bounded Feed display metadata for pod egress (fail-closed)."""
+    if not isinstance(raw, dict):
+        raise ValueError("feed projection unavailable")
+    raw_items = raw.get("items")
+    if not isinstance(raw_items, list):
+        raise ValueError("feed projection unavailable")
+    raw_unread = raw.get("unread_count", 0)
+    if type(raw_unread) is not int or raw_unread < 0:
+        raise ValueError("feed unread_count unavailable")
+
+    items: list[dict[str, Any]] = []
+    for item in raw_items[:25]:
+        if not isinstance(item, dict):
+            raise ValueError("feed item unavailable")
+        projected: dict[str, Any] = {}
+        if "id" in item:
+            raw_id = item["id"]
+            if type(raw_id) is int:
+                projected["id"] = raw_id
+            elif isinstance(raw_id, str) and 0 < len(raw_id.strip()) <= 64:
+                projected["id"] = raw_id.strip()
+            else:
+                raise ValueError("feed item id invalid")
+        for key, limit in (
+            ("source_domain", 64),
+            ("event_type", 128),
+            ("actor_label", 160),
+        ):
+            if key in item:
+                val = item[key]
+                if val is None:
+                    projected[key] = None
+                elif isinstance(val, str):
+                    projected[key] = val.strip()[:limit]
+                else:
+                    raise ValueError(f"feed item {key} invalid")
+        if "read" in item:
+            if type(item["read"]) is not bool:
+                raise ValueError("feed item read invalid")
+            projected["read"] = item["read"]
+        if "read_at" in item:
+            projected["read_at"] = _project_feed_timestamp(item["read_at"])
+        if "created_at" in item:
+            projected["created_at"] = _project_feed_timestamp(item["created_at"])
+        items.append(projected)
+
+    return {"items": items, "unread_count": raw_unread}
+
+
+def _bounded_str(value: Any, *, limit: int, field: str, allow_none: bool = True) -> str | None:
+    if value is None:
+        if allow_none:
+            return None
+        raise ValueError(f"{field} is required")
+    if not isinstance(value, str):
+        raise ValueError(f"{field} invalid")
+    cleaned = " ".join(ch for ch in value.replace("\r", " ").replace("\n", " ").split()).strip()
+    cleaned = "".join(ch for ch in cleaned if ch.isprintable())
+    return cleaned[:limit]
+
+
+def _bounded_text(value: Any, *, limit: int, field: str, allow_none: bool = True) -> str | None:
+    if value is None:
+        if allow_none:
+            return None
+        raise ValueError(f"{field} is required")
+    if not isinstance(value, str):
+        raise ValueError(f"{field} invalid")
+    cleaned = "".join(ch for ch in value if ch.isprintable() or ch in ("\n", "\t")).strip()
+    return cleaned[:limit]
+
+
+def _bounded_int(
+    value: Any, *, field: str, allow_none: bool = False, minimum: int = 0
+) -> int | None:
+    if value is None:
+        if allow_none:
+            return None
+        raise ValueError(f"{field} is required")
+    if type(value) is not int or value < minimum:
+        raise ValueError(f"{field} invalid")
+    return value
+
+
+def _bounded_bool(value: Any, *, field: str, default: bool | None = None) -> bool:
+    if value is None and default is not None:
+        return default
+    if type(value) is not bool:
+        raise ValueError(f"{field} invalid")
+    return value
+
+
+def _bounded_float(
+    value: Any, *, field: str, allow_none: bool = True, minimum: float | None = None
+) -> float | None:
+    if value is None:
+        if allow_none:
+            return None
+        raise ValueError(f"{field} is required")
+    if type(value) not in (int, float):
+        raise ValueError(f"{field} invalid")
+    num = float(value)
+    if minimum is not None and num < minimum:
+        raise ValueError(f"{field} invalid")
+    return num
+
+
+def _bounded_str_list(value: Any, *, field: str, max_items: int, item_limit: int) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or len(value) > max_items:
+        raise ValueError(f"{field} invalid")
+    out: list[str] = []
+    for item in value:
+        cleaned = _bounded_str(item, limit=item_limit, field=field, allow_none=False)
+        if cleaned:
+            out.append(cleaned)
+    return out
+
+
+def _safe_display_label(value: Any, *, fallback: str = "Connection", limit: int = 160) -> str:
+    """Keep display names clean without leaking raw email addresses or phone numbers."""
+    if value is None:
+        return fallback
+    if not isinstance(value, str):
+        raise ValueError("display label invalid")
+    cleaned = _bounded_str(value, limit=limit, field="display_label", allow_none=False) or ""
+    if not cleaned:
+        return fallback
+    if "@" in cleaned:
+        local = cleaned.split("@", 1)[0].strip()
+        return local[:limit] if local else fallback
+    return cleaned
+
+
+def project_location_summary_state(raw: dict[str, Any]) -> dict[str, Any]:
+    """Fail-closed allowlist projection for Location diagnostics and history reads.
+
+    Covers all 7 pod Location read surfaces (eligible recipients, sharing history,
+    check-in history, last SOS audit summary, active public links, setup status,
+    and active/expired incoming shares) with zero coordinates, zero keys, zero
+    raw phones or emails, and zero bearer URLs.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("location summary projection unavailable")
+
+    raw_eligible = raw.get("eligible")
+    if raw_eligible is None:
+        raw_eligible = {}
+    if not isinstance(raw_eligible, dict):
+        raise ValueError("location summary eligible invalid")
+    raw_people = raw_eligible.get("people") or []
+    if not isinstance(raw_people, list):
+        raise ValueError("location summary people invalid")
+    people: list[dict[str, Any]] = []
+    for row in raw_people[:100]:
+        if not isinstance(row, dict):
+            raise ValueError("location summary person invalid")
+        people.append(
+            {
+                "name": _safe_display_label(row.get("name"), fallback="Connection"),
+                "readyToReceive": _bounded_bool(
+                    row.get("readyToReceive"), field="readyToReceive", default=False
+                ),
+                "circles": _bounded_str_list(
+                    row.get("circles"), field="circles", max_items=30, item_limit=80
+                ),
+                "isTrusted": _bounded_bool(row.get("isTrusted"), field="isTrusted", default=False),
+            }
+        )
+    raw_circles = raw_eligible.get("circles") or []
+    if not isinstance(raw_circles, list):
+        raise ValueError("location summary circles invalid")
+    circles: list[dict[str, Any]] = []
+    for row in raw_circles[:50]:
+        if not isinstance(row, dict):
+            raise ValueError("location summary circle invalid")
+        circles.append(
+            {
+                "name": _bounded_str(
+                    row.get("name"), limit=80, field="circle.name", allow_none=False
+                )
+                or "Circle",
+                "memberCount": _bounded_int(row.get("memberCount", 0), field="circle.memberCount"),
+                "kind": _bounded_str(row.get("kind") or "custom", limit=40, field="circle.kind")
+                or "custom",
+            }
+        )
+
+    raw_history = raw.get("sharingHistory")
+    if raw_history is None:
+        raw_history = {}
+    if not isinstance(raw_history, dict):
+        raise ValueError("location summary sharingHistory invalid")
+    raw_hist_entries = raw_history.get("entries") or []
+    if not isinstance(raw_hist_entries, list):
+        raise ValueError("location summary sharing entries invalid")
+    sharing_entries: list[dict[str, Any]] = []
+    for row in raw_hist_entries[:100]:
+        if not isinstance(row, dict):
+            raise ValueError("location summary sharing entry invalid")
+        sharing_entries.append(
+            {
+                "recipientLabel": _safe_display_label(
+                    row.get("recipientLabel"), fallback="Connection"
+                ),
+                "status": _bounded_str(
+                    row.get("status") or "expired", limit=32, field="sharing.status"
+                )
+                or "expired",
+                "shareMode": _bounded_str(
+                    row.get("shareMode") or "live", limit=32, field="sharing.shareMode"
+                )
+                or "live",
+                "precision": _bounded_str(
+                    row.get("precision"), limit=32, field="sharing.precision"
+                ),
+                "createdAt": _project_feed_timestamp(row.get("createdAt")),
+                "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
+                "revokedAt": _project_feed_timestamp(row.get("revokedAt")),
+            }
+        )
+
+    raw_checkins = raw.get("checkinHistory")
+    if raw_checkins is None:
+        raw_checkins = {}
+    if not isinstance(raw_checkins, dict):
+        raise ValueError("location summary checkinHistory invalid")
+    raw_checkin_entries = raw_checkins.get("entries") or []
+    if not isinstance(raw_checkin_entries, list):
+        raise ValueError("location summary checkin entries invalid")
+    checkin_entries: list[dict[str, Any]] = []
+    for row in raw_checkin_entries[:100]:
+        if not isinstance(row, dict):
+            raise ValueError("location summary checkin entry invalid")
+        checkin_entries.append(
+            {
+                "place": _bounded_str(
+                    row.get("place") or "Check-in", limit=120, field="checkin.place"
+                )
+                or "Check-in",
+                "recipientLabel": _safe_display_label(
+                    row.get("recipientLabel"), fallback="Connection"
+                ),
+                "createdAt": _project_feed_timestamp(row.get("createdAt")),
+            }
+        )
+    raw_by_place = raw_checkins.get("byPlace") or {}
+    if not isinstance(raw_by_place, dict) or len(raw_by_place) > 100:
+        raise ValueError("location summary byPlace invalid")
+    by_place: dict[str, int] = {}
+    for place_key, count_val in raw_by_place.items():
+        clean_place = _bounded_str(place_key, limit=120, field="byPlace.key", allow_none=False)
+        clean_count = _bounded_int(count_val, field="byPlace.value")
+        if clean_place and clean_count is not None:
+            by_place[clean_place] = clean_count
+
+    raw_sos = raw.get("lastSos")
+    if raw_sos is None:
+        raw_sos = {}
+    if not isinstance(raw_sos, dict):
+        raise ValueError("location summary lastSos invalid")
+    raw_sos_recipients = raw_sos.get("recipients") or []
+    if not isinstance(raw_sos_recipients, list):
+        raise ValueError("location summary sos recipients invalid")
+    sos_recipients: list[dict[str, Any]] = []
+    for row in raw_sos_recipients[:25]:
+        if not isinstance(row, dict):
+            raise ValueError("location summary sos recipient invalid")
+        sos_recipients.append(
+            {
+                "recipientLabel": _safe_display_label(
+                    row.get("recipientLabel"), fallback="Emergency contact"
+                ),
+                "status": _bounded_str(row.get("status") or "expired", limit=32, field="sos.status")
+                or "expired",
+            }
+        )
+    has_sos = _bounded_bool(raw_sos.get("hasSosHistory"), field="hasSosHistory", default=False)
+    last_sos: dict[str, Any] = {
+        "hasSosHistory": has_sos,
+        "occurredAt": _project_feed_timestamp(raw_sos.get("occurredAt")),
+        "durationHours": _bounded_float(
+            raw_sos.get("durationHours"), field="sos.durationHours", allow_none=True, minimum=0.0
+        ),
+        "recipientCount": len(sos_recipients),
+        "activeCount": sum(1 for r in sos_recipients if r["status"] == "active"),
+        "allEnded": all(r["status"] != "active" for r in sos_recipients),
+        "recipients": sos_recipients,
+    }
+
+    raw_links = raw.get("publicLinks")
+    if raw_links is None:
+        raw_links = {}
+    if not isinstance(raw_links, dict):
+        raise ValueError("location summary publicLinks invalid")
+    raw_link_rows = raw_links.get("links") or []
+    if not isinstance(raw_link_rows, list):
+        raise ValueError("location summary public link rows invalid")
+    links: list[dict[str, Any]] = []
+    for row in raw_link_rows[:50]:
+        if not isinstance(row, dict):
+            raise ValueError("location summary public link invalid")
+        links.append(
+            {
+                "inviteId": _bounded_str(row.get("inviteId") or "", limit=64, field="link.inviteId")
+                or "",
+                "status": _bounded_str(row.get("status") or "active", limit=32, field="link.status")
+                or "active",
+                "remainingMinutes": _bounded_int(
+                    row.get("remainingMinutes"),
+                    field="link.remainingMinutes",
+                    allow_none=True,
+                    minimum=0,
+                ),
+                "remainingLabel": _bounded_str(
+                    row.get("remainingLabel") or "active", limit=64, field="link.remainingLabel"
+                )
+                or "active",
+                "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
+            }
+        )
+
+    raw_setup = raw.get("setupStatus")
+    if raw_setup is None:
+        raw_setup = {}
+    if not isinstance(raw_setup, dict):
+        raise ValueError("location summary setupStatus invalid")
+    setup_status = {
+        "sharingState": _bounded_str(
+            raw_setup.get("sharingState") or "unset", limit=32, field="setup.sharingState"
+        )
+        or "unset",
+        "precision": _bounded_str(
+            raw_setup.get("precision") or "exact", limit=32, field="setup.precision"
+        )
+        or "exact",
+        "consentAccepted": _bounded_bool(
+            raw_setup.get("consentAccepted"), field="setup.consentAccepted", default=False
+        ),
+        "osPermissionReported": _bounded_str(
+            raw_setup.get("osPermissionReported") or "unknown",
+            limit=32,
+            field="setup.osPermissionReported",
+        )
+        or "unknown",
+        "isPaused": _bounded_bool(raw_setup.get("isPaused"), field="setup.isPaused", default=False),
+        "pausedUntil": _project_feed_timestamp(raw_setup.get("pausedUntil")),
+        "neverShareLocationHistory": _bounded_bool(
+            raw_setup.get("neverShareLocationHistory"),
+            field="setup.neverShareLocationHistory",
+            default=False,
+        ),
+        "setupRequired": _bounded_bool(
+            raw_setup.get("setupRequired"), field="setup.setupRequired", default=True
+        ),
+        "available": _bounded_bool(
+            raw_setup.get("available"), field="setup.available", default=False
+        ),
+        "unavailableReason": _bounded_str(
+            raw_setup.get("unavailableReason"), limit=64, field="setup.unavailableReason"
+        ),
+    }
+
+    raw_incoming = raw.get("incomingShares")
+    if raw_incoming is None:
+        raw_incoming = {}
+    if not isinstance(raw_incoming, dict):
+        raise ValueError("location summary incomingShares invalid")
+    raw_active_in = raw_incoming.get("activeShares") or []
+    raw_expired_in = raw_incoming.get("expiredShares") or []
+    if not isinstance(raw_active_in, list) or not isinstance(raw_expired_in, list):
+        raise ValueError("location summary incoming lists invalid")
+    active_shares: list[dict[str, Any]] = []
+    for row in raw_active_in[:50]:
+        if not isinstance(row, dict):
+            raise ValueError("location summary active incoming invalid")
+        active_shares.append(
+            {
+                "ownerDisplayName": _safe_display_label(
+                    row.get("ownerDisplayName"), fallback="Connection"
+                ),
+                "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
+                "status": "active",
+            }
+        )
+    expired_shares: list[dict[str, Any]] = []
+    for row in raw_expired_in[:50]:
+        if not isinstance(row, dict):
+            raise ValueError("location summary expired incoming invalid")
+        expired_shares.append(
+            {
+                "ownerDisplayName": _safe_display_label(
+                    row.get("ownerDisplayName"), fallback="Connection"
+                ),
+                "status": _bounded_str(
+                    row.get("status") or "expired", limit=32, field="incoming.status"
+                )
+                or "expired",
+                "createdAt": _project_feed_timestamp(row.get("createdAt")),
+                "expiresAt": _project_feed_timestamp(row.get("expiresAt")),
+            }
+        )
+
+    return {
+        "eligible": {
+            "people": people,
+            "peopleCount": len(people),
+            "circles": circles,
+            "circlesCount": len(circles),
+        },
+        "sharingHistory": {
+            "days": _bounded_int(raw_history.get("days", 30), field="sharing.days", minimum=1),
+            "totalCount": len(sharing_entries),
+            "activeCount": sum(1 for row in sharing_entries if row["status"] == "active"),
+            "entries": sharing_entries,
+        },
+        "checkinHistory": {
+            "days": _bounded_int(raw_checkins.get("days", 90), field="checkin.days", minimum=1),
+            "totalCount": len(checkin_entries),
+            "byPlace": by_place,
+            "entries": checkin_entries,
+        },
+        "lastSos": last_sos,
+        "publicLinks": {
+            "activeCount": len(links),
+            "links": links,
+        },
+        "setupStatus": setup_status,
+        "incomingShares": {
+            "activeCount": len(active_shares),
+            "activeShares": active_shares,
+            "expiredWindowDays": _bounded_int(
+                raw_incoming.get("expiredWindowDays", 30),
+                field="incoming.expiredWindowDays",
+                minimum=1,
+            ),
+            "expiredCount": len(expired_shares),
+            "expiredShares": expired_shares,
+        },
+    }
+
+
+def project_messages_state(raw: dict[str, Any]) -> dict[str, Any]:
+    """Fail-closed allowlist projection for Direct Messages conversations and threads.
+
+    Drops raw user IDs, ciphertexts, IVs, attachment blobs, cursors, emails, and phones.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("messages projection unavailable")
+    unread_count = _bounded_int(raw.get("unreadCount", 0), field="messages.unreadCount")
+    raw_convs = raw.get("conversations")
+    if not isinstance(raw_convs, list):
+        raise ValueError("messages conversations unavailable")
+
+    conversations: list[dict[str, Any]] = []
+    for conv in raw_convs[:25]:
+        if not isinstance(conv, dict):
+            raise ValueError("messages conversation invalid")
+        conv_id = _bounded_str(
+            conv.get("conversationId") or conv.get("id") or "",
+            limit=64,
+            field="conversationId",
+            allow_none=False,
+        )
+        if not conv_id:
+            raise ValueError("conversationId required")
+        peer_name = _safe_display_label(
+            conv.get("peerDisplayName"), fallback="Hussh member", limit=160
+        )
+        raw_latest = conv.get("latestMessage")
+        latest_projected: dict[str, Any] | None = None
+        if raw_latest is not None:
+            if not isinstance(raw_latest, dict):
+                raise ValueError("latestMessage invalid")
+            sender_role = _bounded_str(
+                raw_latest.get("senderRole"), limit=16, field="latestMessage.senderRole"
+            )
+            if sender_role not in ("me", "peer"):
+                sender_role = "me" if raw_latest.get("senderIsViewer") is True else "peer"
+            latest_projected = {
+                "id": _bounded_str(raw_latest.get("id") or "", limit=64, field="latestMessage.id")
+                or "",
+                "senderRole": sender_role,
+                "senderName": _safe_display_label(
+                    raw_latest.get("senderName") or ("You" if sender_role == "me" else peer_name),
+                    fallback=peer_name,
+                ),
+                "preview": _bounded_text(
+                    raw_latest.get("preview")
+                    if raw_latest.get("preview") is not None
+                    else raw_latest.get("content") or "",
+                    limit=500,
+                    field="latestMessage.preview",
+                    allow_none=False,
+                )
+                or "",
+                "createdAt": _project_feed_timestamp(raw_latest.get("createdAt")),
+                "isRead": _bounded_bool(
+                    raw_latest.get("isRead"),
+                    field="latestMessage.isRead",
+                    default=bool(raw_latest.get("readAt") is not None or sender_role == "me"),
+                ),
+            }
+        raw_recent = conv.get("recentMessages") or []
+        if not isinstance(raw_recent, list):
+            raise ValueError("recentMessages invalid")
+        recent_projected: list[dict[str, Any]] = []
+        for msg in raw_recent[:20]:
+            if not isinstance(msg, dict):
+                raise ValueError("recent message invalid")
+            sender_role = _bounded_str(msg.get("senderRole"), limit=16, field="message.senderRole")
+            if sender_role not in ("me", "peer"):
+                sender_role = "me" if msg.get("senderIsViewer") is True else "peer"
+            recent_projected.append(
+                {
+                    "id": _bounded_str(msg.get("id") or "", limit=64, field="message.id") or "",
+                    "senderRole": sender_role,
+                    "senderName": _safe_display_label(
+                        msg.get("senderName") or ("You" if sender_role == "me" else peer_name),
+                        fallback=peer_name,
+                    ),
+                    "content": _bounded_text(
+                        msg.get("content") or "",
+                        limit=1200,
+                        field="message.content",
+                        allow_none=False,
+                    )
+                    or "",
+                    "createdAt": _project_feed_timestamp(msg.get("createdAt")),
+                    "editedAt": _project_feed_timestamp(msg.get("editedAt")),
+                    "isRead": _bounded_bool(
+                        msg.get("isRead"),
+                        field="message.isRead",
+                        default=bool(msg.get("readAt") is not None or sender_role == "me"),
+                    ),
+                }
+            )
+        conversations.append(
+            {
+                "conversationId": conv_id,
+                "peerPersonRef": _bounded_str(
+                    conv.get("peerPersonRef"), limit=64, field="peerPersonRef"
+                ),
+                "peerDisplayName": peer_name,
+                "canSend": _bounded_bool(conv.get("canSend"), field="canSend", default=True),
+                "unreadCount": _bounded_int(
+                    conv.get("unreadCount", 0), field="conversation.unreadCount"
+                ),
+                "lastMessageAt": _project_feed_timestamp(conv.get("lastMessageAt")),
+                "latestMessage": latest_projected,
+                "recentMessages": recent_projected,
+            }
+        )
+    return {
+        "unreadCount": unread_count,
+        "conversations": conversations,
+    }
+
+
+def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
+    """Fail-closed allowlist projection for Circles, full member display rosters, and chat metadata.
+
+    Explicitly includes EVERY active member by display name (not just the owner) while
+    dropping all key material, ciphertexts, IVs, envelopes, raw user IDs, phones, and emails.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("circle chat projection unavailable")
+    raw_circles = raw.get("circles")
+    if not isinstance(raw_circles, list):
+        raise ValueError("circle chat circles unavailable")
+    circles: list[dict[str, Any]] = []
+    for circle in raw_circles[:40]:
+        if not isinstance(circle, dict):
+            raise ValueError("circle chat circle invalid")
+        circle_id = _bounded_str(
+            circle.get("circleId") or circle.get("id") or "",
+            limit=64,
+            field="circleId",
+            allow_none=False,
+        )
+        if not circle_id:
+            raise ValueError("circleId required")
+        raw_members = circle.get("members") or []
+        if not isinstance(raw_members, list):
+            raise ValueError("circle members invalid")
+        members: list[dict[str, Any]] = []
+        for member in raw_members[:100]:
+            if not isinstance(member, dict):
+                raise ValueError("circle member invalid")
+            role = (
+                _bounded_str(member.get("role") or "member", limit=32, field="member.role")
+                or "member"
+            )
+            relationship = (
+                _bounded_str(
+                    member.get("relationship") or "none", limit=32, field="member.relationship"
+                )
+                or "none"
+            )
+            members.append(
+                {
+                    "displayName": _safe_display_label(
+                        member.get("displayName") or member.get("name"),
+                        fallback="Circle member",
+                    ),
+                    "personRef": _bounded_str(
+                        member.get("personRef") or member.get("publicPersonRef"),
+                        limit=64,
+                        field="member.personRef",
+                    ),
+                    "role": role,
+                    "relationship": relationship,
+                    "isOwner": _bounded_bool(
+                        member.get("isOwner"), field="member.isOwner", default=(role == "owner")
+                    ),
+                    "isSelf": _bounded_bool(
+                        member.get("isSelf"),
+                        field="member.isSelf",
+                        default=(relationship == "self"),
+                    ),
+                    "isRia": _bounded_bool(
+                        member.get("isRia"), field="member.isRia", default=False
+                    ),
+                }
+            )
+        raw_messages = circle.get("recentMessages") or []
+        if not isinstance(raw_messages, list):
+            raise ValueError("circle recentMessages invalid")
+        recent_messages: list[dict[str, Any]] = []
+        for msg in raw_messages[:25]:
+            if not isinstance(msg, dict):
+                raise ValueError("circle message invalid")
+            recent_messages.append(
+                {
+                    "id": _bounded_str(msg.get("id") or "", limit=64, field="circleMessage.id")
+                    or "",
+                    "sequence": _bounded_int(
+                        msg.get("sequence", 0), field="circleMessage.sequence"
+                    ),
+                    "senderName": _safe_display_label(
+                        msg.get("senderName"), fallback="Circle member"
+                    ),
+                    "createdAt": _project_feed_timestamp(msg.get("createdAt")),
+                    "editedAt": _project_feed_timestamp(msg.get("editedAt")),
+                    "deleted": _bounded_bool(
+                        msg.get("deleted"), field="circleMessage.deleted", default=False
+                    ),
+                    "encrypted": _bounded_bool(
+                        msg.get("encrypted"), field="circleMessage.encrypted", default=True
+                    ),
+                    "content": _bounded_text(
+                        msg.get("content"), limit=1000, field="circleMessage.content"
+                    ),
+                }
+            )
+        member_count = _bounded_int(
+            circle.get("memberCount", len(members)), field="circle.memberCount"
+        )
+        circles.append(
+            {
+                "circleId": circle_id,
+                "name": _bounded_str(
+                    circle.get("name") or "Circle", limit=80, field="circle.name", allow_none=False
+                )
+                or "Circle",
+                "kind": _bounded_str(circle.get("kind") or "other", limit=32, field="circle.kind")
+                or "other",
+                "systemKind": _bounded_str(
+                    circle.get("systemKind"), limit=32, field="circle.systemKind"
+                ),
+                "role": _bounded_str(circle.get("role") or "member", limit=32, field="circle.role")
+                or "member",
+                "memberCount": max(member_count or 0, len(members)),
+                "unreadCount": _bounded_int(
+                    circle.get("unreadCount", 0), field="circle.unreadCount"
+                ),
+                "latestSequence": _bounded_int(
+                    circle.get("latestSequence", 0), field="circle.latestSequence"
+                ),
+                "muted": _bounded_bool(circle.get("muted"), field="circle.muted", default=False),
+                "members": members,
+                "recentMessages": recent_messages,
+            }
+        )
+    return {"circles": circles}
+
+
+def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
+    """Fail-closed allowlist projection for verified financial advisors (RIAs) and review requests.
+
+    Drops key material, encrypted envelopes, raw user IDs, emails, phones, and billing secrets.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("advisors projection unavailable")
+    raw_setup = raw.get("setupStatus")
+    if raw_setup is None:
+        raw_setup = {}
+    if not isinstance(raw_setup, dict):
+        raise ValueError("advisors setupStatus invalid")
+    raw_advisors = raw.get("advisors")
+    if not isinstance(raw_advisors, list):
+        raise ValueError("advisors list unavailable")
+    raw_requests = raw.get("activeRequests") or []
+    if not isinstance(raw_requests, list):
+        raise ValueError("advisors activeRequests invalid")
+
+    advisors: list[dict[str, Any]] = []
+    for adv in raw_advisors[:50]:
+        if not isinstance(adv, dict):
+            raise ValueError("advisor entry invalid")
+        advisors.append(
+            {
+                "personRef": _bounded_str(
+                    adv.get("personRef"), limit=64, field="advisor.personRef"
+                ),
+                "name": _safe_display_label(adv.get("name"), fallback="Verified advisor"),
+                "firm": _bounded_str(adv.get("firm"), limit=160, field="advisor.firm"),
+                "crd": _bounded_str(adv.get("crd"), limit=32, field="advisor.crd"),
+                "secNumber": _bounded_str(
+                    adv.get("secNumber"), limit=32, field="advisor.secNumber"
+                ),
+                "verified": _bounded_bool(
+                    adv.get("verified"), field="advisor.verified", default=True
+                ),
+                "specialties": _bounded_str_list(
+                    adv.get("specialties"), field="advisor.specialties", max_items=20, item_limit=80
+                ),
+                "feeStructure": _bounded_str(
+                    adv.get("feeStructure"), limit=200, field="advisor.feeStructure"
+                ),
+                "commissionDisclosure": _bounded_str(
+                    adv.get("commissionDisclosure"),
+                    limit=240,
+                    field="advisor.commissionDisclosure",
+                ),
+                "bio": _bounded_str(adv.get("bio"), limit=300, field="advisor.bio"),
+                "profileUrl": _bounded_str(
+                    adv.get("profileUrl"), limit=256, field="advisor.profileUrl"
+                ),
+                "ready": _bounded_bool(adv.get("ready"), field="advisor.ready", default=True),
+                "connected": _bounded_bool(
+                    adv.get("connected"), field="advisor.connected", default=False
+                ),
+            }
+        )
+
+    active_requests: list[dict[str, Any]] = []
+    for req in raw_requests[:30]:
+        if not isinstance(req, dict):
+            raise ValueError("advisor request invalid")
+        active_requests.append(
+            {
+                "requestId": _bounded_str(
+                    req.get("requestId") or req.get("id") or "",
+                    limit=64,
+                    field="advisorRequest.requestId",
+                    allow_none=False,
+                )
+                or "",
+                "advisorName": _safe_display_label(
+                    req.get("advisorName"), fallback="Verified advisor"
+                ),
+                "advisorCrd": _bounded_str(
+                    req.get("advisorCrd"), limit=32, field="advisorRequest.advisorCrd"
+                ),
+                "advisorPersonRef": _bounded_str(
+                    req.get("advisorPersonRef"), limit=64, field="advisorRequest.advisorPersonRef"
+                ),
+                "status": _bounded_str(
+                    req.get("status") or "pending", limit=32, field="advisorRequest.status"
+                )
+                or "pending",
+                "createdAt": _project_feed_timestamp(req.get("createdAt")),
+                "updatedAt": _project_feed_timestamp(req.get("updatedAt")),
+                "hasMeeting": _bounded_bool(
+                    req.get("hasMeeting"), field="advisorRequest.hasMeeting", default=False
+                ),
+                "hasPlanOffer": _bounded_bool(
+                    req.get("hasPlanOffer"), field="advisorRequest.hasPlanOffer", default=False
+                ),
+                "feeSummary": _bounded_str(
+                    req.get("feeSummary"), limit=200, field="advisorRequest.feeSummary"
+                ),
+            }
+        )
+
+    setup_status = {
+        "hasActiveAdvisor": _bounded_bool(
+            raw_setup.get("hasActiveAdvisor"),
+            field="advisors.hasActiveAdvisor",
+            default=any(r["status"] == "accepted" for r in active_requests),
+        ),
+        "activeReviewCount": _bounded_int(
+            raw_setup.get(
+                "activeReviewCount", sum(1 for r in active_requests if r["status"] == "accepted")
+            ),
+            field="advisors.activeReviewCount",
+        ),
+        "pendingReviewCount": _bounded_int(
+            raw_setup.get(
+                "pendingReviewCount", sum(1 for r in active_requests if r["status"] == "pending")
+            ),
+            field="advisors.pendingReviewCount",
+        ),
+        "connectedAdvisorCount": _bounded_int(
+            raw_setup.get("connectedAdvisorCount", sum(1 for a in advisors if a["connected"])),
+            field="advisors.connectedAdvisorCount",
+        ),
+        "isVerifiedRiaOwner": _bounded_bool(
+            raw_setup.get("isVerifiedRiaOwner"),
+            field="advisors.isVerifiedRiaOwner",
+            default=False,
+        ),
+    }
+
+    return {
+        "setupStatus": setup_status,
+        "advisors": advisors,
+        "activeRequests": active_requests,
+    }
+
+
+def project_earnings_state(raw: dict[str, Any]) -> dict[str, Any]:
+    """Fail-closed allowlist projection for owner earnings, request pricing rules, and payouts.
+
+    Drops provider account IDs, bank details, consent tokens, ciphertexts, and raw user IDs.
+    """
+    if not isinstance(raw, dict):
+        raise ValueError("earnings projection unavailable")
+    raw_summary = raw.get("summary")
+    if not isinstance(raw_summary, dict):
+        raise ValueError("earnings summary unavailable")
+    raw_pricing = raw.get("pricing") or []
+    raw_payouts = raw.get("payoutHistory") or []
+    if not isinstance(raw_pricing, list) or not isinstance(raw_payouts, list):
+        raise ValueError("earnings lists invalid")
+
+    raw_est = raw_summary.get("estimate")
+    estimate: dict[str, Any] | None = None
+    if raw_est is not None:
+        if not isinstance(raw_est, dict):
+            raise ValueError("earnings estimate invalid")
+        estimate = {
+            "sliceCount": _bounded_int(raw_est.get("sliceCount", 0), field="estimate.sliceCount"),
+            "pricedSliceCount": _bounded_int(
+                raw_est.get("pricedSliceCount", 0), field="estimate.pricedSliceCount"
+            ),
+            "totalPotentialMonthlyCents": _bounded_int(
+                raw_est.get("totalPotentialMonthlyCents", 0),
+                field="estimate.totalPotentialMonthlyCents",
+            ),
+            "pendingRequestCount": _bounded_int(
+                raw_est.get("pendingRequestCount", 0), field="estimate.pendingRequestCount"
+            ),
+            "approvedBuyerCount": _bounded_int(
+                raw_est.get("approvedBuyerCount", 0), field="estimate.approvedBuyerCount"
+            ),
+            "interestedBuyerCount": _bounded_int(
+                raw_est.get("interestedBuyerCount", 0), field="estimate.interestedBuyerCount"
+            ),
+            "note": _bounded_str(raw_est.get("note"), limit=300, field="estimate.note"),
+        }
+
+    summary = {
+        "pendingCents": _bounded_int(
+            raw_summary.get("pendingCents", 0),
+            field="summary.pendingCents",
+            minimum=-10_000_000_000,
+        ),
+        "withdrawableCents": _bounded_int(
+            raw_summary.get("withdrawableCents", 0), field="summary.withdrawableCents"
+        ),
+        "withdrawingCents": _bounded_int(
+            raw_summary.get("withdrawingCents", 0), field="summary.withdrawingCents"
+        ),
+        "debtCents": _bounded_int(raw_summary.get("debtCents", 0), field="summary.debtCents"),
+        "currency": (
+            _bounded_str(raw_summary.get("currency") or "USD", limit=8, field="summary.currency")
+            or "USD"
+        ).upper(),
+        "payoutsEnabled": _bounded_bool(
+            raw_summary.get("payoutsEnabled"), field="summary.payoutsEnabled", default=False
+        ),
+        "sellerStatus": _bounded_str(
+            raw_summary.get("sellerStatus") or "not_onboarded",
+            limit=40,
+            field="summary.sellerStatus",
+        )
+        or "not_onboarded",
+        "platformStatus": _bounded_str(
+            raw_summary.get("platformStatus") or "disabled",
+            limit=40,
+            field="summary.platformStatus",
+        )
+        or "disabled",
+        "canSetPaidTariff": _bounded_bool(
+            raw_summary.get("canSetPaidTariff"), field="summary.canSetPaidTariff", default=False
+        ),
+        "canSetFreeTariff": _bounded_bool(
+            raw_summary.get("canSetFreeTariff"), field="summary.canSetFreeTariff", default=True
+        ),
+        "reviewHref": _bounded_str(
+            raw_summary.get("reviewHref") or "/one/profile/account",
+            limit=128,
+            field="summary.reviewHref",
+        )
+        or "/one/profile/account",
+        "estimate": estimate,
+    }
+
+    pricing: list[dict[str, Any]] = []
+    for row in raw_pricing[:100]:
+        if not isinstance(row, dict):
+            raise ValueError("pricing rule invalid")
+        pricing.append(
+            {
+                "scopeHandle": _bounded_str(
+                    row.get("scopeHandle") or "", limit=256, field="pricing.scopeHandle"
+                )
+                or "",
+                "machineScope": _bounded_str(
+                    row.get("machineScope") or "", limit=256, field="pricing.machineScope"
+                )
+                or "",
+                "label": _bounded_str(row.get("label"), limit=200, field="pricing.label"),
+                "priceCents": _bounded_int(row.get("priceCents", 0), field="pricing.priceCents"),
+                "currency": (
+                    _bounded_str(row.get("currency") or "USD", limit=8, field="pricing.currency")
+                    or "USD"
+                ).upper(),
+                "baseDurationSeconds": _bounded_int(
+                    row.get("baseDurationSeconds", 86400), field="pricing.baseDurationSeconds"
+                ),
+                "tariffRevision": _bounded_int(
+                    row.get("tariffRevision", 1), field="pricing.tariffRevision"
+                ),
+            }
+        )
+
+    payout_history: list[dict[str, Any]] = []
+    for row in raw_payouts[:50]:
+        if not isinstance(row, dict):
+            raise ValueError("payout history item invalid")
+        payout_history.append(
+            {
+                "id": _bounded_str(row.get("id") or "", limit=128, field="payout.id") or "",
+                "kind": _bounded_str(row.get("kind") or "withdrawal", limit=32, field="payout.kind")
+                or "withdrawal",
+                "status": _bounded_str(
+                    row.get("status") or "pending", limit=40, field="payout.status"
+                )
+                or "pending",
+                "amountCents": _bounded_int(row.get("amountCents", 0), field="payout.amountCents"),
+                "grossCents": _bounded_int(row.get("grossCents", 0), field="payout.grossCents"),
+                "currency": (
+                    _bounded_str(row.get("currency") or "USD", limit=8, field="payout.currency")
+                    or "USD"
+                ).upper(),
+                "direction": _bounded_str(
+                    row.get("direction") or "incoming", limit=16, field="payout.direction"
+                )
+                or "incoming",
+                "createdAt": _project_feed_timestamp(row.get("createdAt")),
+                "scopeLabel": _bounded_str(
+                    row.get("scopeLabel"), limit=200, field="payout.scopeLabel"
+                ),
+                "counterpartLabel": _safe_display_label(
+                    row.get("counterpartLabel"), fallback="Requester"
+                )
+                if row.get("counterpartLabel") is not None
+                else None,
+            }
+        )
+
+    return {
+        "summary": summary,
+        "pricing": pricing,
+        "payoutHistory": payout_history,
+    }
+
+
 #: The registry. Keyed on the specialist NAME, not a scope: location reads and
 #: writes share one scope (``cap.location.live.view``), so a scope predicate
 #: could not tell a read from a write. The name maps to fixed read-only code, so
@@ -503,7 +1497,15 @@ POD_DATA_DOOR_READS: dict[str, PodDataDoorRead] = {
         project=lambda raw: project_marketplace_read(raw["items"], MarketplaceReadOptions()),
     ),
     "nav": PodDataDoorRead(name="nav", project=project_nav_state),
+    "feed": PodDataDoorRead(name="feed", project=project_feed_state),
     "location": PodDataDoorRead(name="location", project=project_location_state),
+    "location_summary": PodDataDoorRead(
+        name="location_summary", project=project_location_summary_state
+    ),
+    "messages": PodDataDoorRead(name="messages", project=project_messages_state),
+    "circle_chat": PodDataDoorRead(name="circle_chat", project=project_circle_chat_state),
+    "advisors": PodDataDoorRead(name="advisors", project=project_advisors_state),
+    "earnings": PodDataDoorRead(name="earnings", project=project_earnings_state),
     "email": PodDataDoorRead(name="email", project=project_email_state),
     "calendar": PodDataDoorRead(name="calendar", project=project_calendar_state),
 }
@@ -637,10 +1639,506 @@ async def _read_marketplace(owner_id: str) -> dict[str, Any]:
     return await read_marketplace_metadata(owner_id, MarketplaceReadOptions())
 
 
+async def _read_feed(owner_id: str) -> dict[str, Any]:
+    from hushh_mcp.services.feed_service import FeedService
+
+    page = await asyncio.to_thread(lambda: FeedService().list_feed(owner_id, limit=25))
+    if not isinstance(page, dict):
+        return {"items": [], "unread_count": 0}
+    return {
+        "items": list(page.get("items") or ()),
+        "unread_count": int(page.get("unread_count") or 0),
+    }
+
+
+def _compute_public_links_from_state(state: dict[str, Any]) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    links: list[dict[str, Any]] = []
+    for invite in state.get("publicInvites") or []:
+        if not isinstance(invite, dict) or invite.get("status") != "active":
+            continue
+        expires_raw = invite.get("expiresAt")
+        remaining_minutes: int | None = None
+        remaining_label = "active"
+        if isinstance(expires_raw, str) and expires_raw.strip():
+            try:
+                exp_dt = datetime.fromisoformat(expires_raw.strip().replace("Z", "+00:00"))
+                if exp_dt.tzinfo is None:
+                    exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+                secs = int((exp_dt - now).total_seconds())
+                if secs <= 0:
+                    continue
+                remaining_minutes = max(1, (secs + 59) // 60)
+                if remaining_minutes < 60:
+                    remaining_label = (
+                        f"{remaining_minutes} minute{'s' if remaining_minutes != 1 else ''} left"
+                    )
+                else:
+                    hrs = remaining_minutes // 60
+                    mins = remaining_minutes % 60
+                    remaining_label = (
+                        f"{hrs}h {mins}m left"
+                        if mins
+                        else f"{hrs} hour{'s' if hrs != 1 else ''} left"
+                    )
+            except ValueError:
+                remaining_label = "active"
+        links.append(
+            {
+                "inviteId": str(invite.get("id") or ""),
+                "status": "active",
+                "remainingMinutes": remaining_minutes,
+                "remainingLabel": remaining_label,
+                "expiresAt": str(expires_raw) if expires_raw else None,
+            }
+        )
+    return {"activeCount": len(links), "links": links}
+
+
+async def _read_location_summary(owner_id: str) -> dict[str, Any]:
+    """Read all 7 Location diagnostic/history surfaces on the Hub (read-only)."""
+    from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
+    from hushh_mcp.services.one_location_circle_service import OneLocationCircleService
+
+    def _collect() -> dict[str, Any]:
+        svc = OneLocationAgentService()
+        circle_svc = OneLocationCircleService()
+        state = svc.list_state(user_id=owner_id, read_only=True)
+        eligible = svc.list_eligible_location_recipients(owner_user_id=owner_id)
+        # Enrich eligible people with actual circle memberships using get_circle
+        member_circles: dict[str, list[str]] = {}
+        try:
+            for circle in circle_svc.list_circles(user_id=owner_id) or []:
+                cid = str(circle.get("id") or "").strip()
+                cname = str(circle.get("name") or "").strip()
+                if not cid or not cname:
+                    continue
+                try:
+                    detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
+                except Exception:  # noqa: BLE001
+                    continue
+                for member in detail.get("members") or []:
+                    mname = str(member.get("displayName") or "").strip().lower()
+                    if mname:
+                        member_circles.setdefault(mname, [])
+                        if cname not in member_circles[mname]:
+                            member_circles[mname].append(cname)
+        except Exception:  # noqa: BLE001
+            pass
+        if isinstance(eligible, dict) and isinstance(eligible.get("people"), list):
+            enriched_people: list[dict[str, Any]] = []
+            for person in eligible["people"]:
+                if not isinstance(person, dict):
+                    continue
+                pname = str(person.get("name") or "").strip()
+                circles_for_person = list(person.get("circles") or [])
+                if not circles_for_person and pname.lower() in member_circles:
+                    circles_for_person = list(member_circles[pname.lower()])
+                enriched_people.append(
+                    {
+                        **person,
+                        "circles": circles_for_person,
+                        "isTrusted": bool(person.get("isTrusted")) or bool(circles_for_person),
+                    }
+                )
+            eligible = {**eligible, "people": enriched_people, "peopleCount": len(enriched_people)}
+
+        sharing_history = svc.get_owner_sharing_history_summary(owner_user_id=owner_id, days=30)
+        checkin_history = svc.get_owner_checkin_history_summary(owner_user_id=owner_id, days=90)
+        last_sos = svc.get_last_sos_summary(owner_user_id=owner_id)
+        public_links = _compute_public_links_from_state(state)
+        setup_status = svc.get_location_setup_status(owner_user_id=owner_id)
+        incoming_shares = svc.list_incoming_shares_summary(
+            recipient_user_id=owner_id, include_expired=True, days=30
+        )
+        return {
+            "eligible": eligible,
+            "sharingHistory": sharing_history,
+            "checkinHistory": checkin_history,
+            "lastSos": last_sos,
+            "publicLinks": public_links,
+            "setupStatus": setup_status,
+            "incomingShares": incoming_shares,
+        }
+
+    return await asyncio.to_thread(_collect)
+
+
+async def _read_messages(owner_id: str) -> dict[str, Any]:
+    """Read owner's Direct Messages threads on the Hub (read-only)."""
+    from hushh_mcp.services.direct_messages_service import DirectMessagesService
+
+    def _collect() -> dict[str, Any]:
+        svc = DirectMessagesService()
+        inbox = svc.list_conversations(owner_id, limit=20)
+        conversations: list[dict[str, Any]] = []
+        for idx, conv in enumerate(inbox.get("items") or []):
+            if not isinstance(conv, dict):
+                continue
+            conv_id = str(conv.get("id") or "").strip()
+            peer_name = str(conv.get("peerDisplayName") or "Hussh member")
+            raw_latest = conv.get("latestMessage")
+            latest_msg = None
+            if isinstance(raw_latest, dict):
+                sender_role = "me" if raw_latest.get("senderIsViewer") is True else "peer"
+                latest_msg = {
+                    "id": str(raw_latest.get("id") or ""),
+                    "senderRole": sender_role,
+                    "senderName": "You" if sender_role == "me" else peer_name,
+                    "preview": str(raw_latest.get("content") or "")[:500],
+                    "createdAt": raw_latest.get("createdAt"),
+                    "isRead": bool(raw_latest.get("readAt") is not None or sender_role == "me"),
+                }
+            recent_messages: list[dict[str, Any]] = []
+            if conv_id and idx < 15:
+                try:
+                    page = svc.list_messages(owner_id, conv_id, limit=20)
+                    for msg in page.get("items") or []:
+                        if not isinstance(msg, dict):
+                            continue
+                        sender_role = "me" if msg.get("senderIsViewer") is True else "peer"
+                        recent_messages.append(
+                            {
+                                "id": str(msg.get("id") or ""),
+                                "senderRole": sender_role,
+                                "senderName": "You" if sender_role == "me" else peer_name,
+                                "content": str(msg.get("content") or "")[:1200],
+                                "createdAt": msg.get("createdAt"),
+                                "editedAt": msg.get("editedAt"),
+                                "isRead": bool(
+                                    msg.get("readAt") is not None or sender_role == "me"
+                                ),
+                            }
+                        )
+                except Exception:  # noqa: BLE001
+                    pass
+            conversations.append(
+                {
+                    "conversationId": conv_id,
+                    "peerPersonRef": conv.get("peerPersonRef"),
+                    "peerDisplayName": peer_name,
+                    "canSend": bool(conv.get("canSend", True)),
+                    "unreadCount": int(conv.get("unreadCount") or 0),
+                    "lastMessageAt": conv.get("lastMessageAt"),
+                    "latestMessage": latest_msg,
+                    "recentMessages": recent_messages,
+                }
+            )
+        return {
+            "unreadCount": int(inbox.get("unreadCount") or 0),
+            "conversations": conversations,
+        }
+
+    return await asyncio.to_thread(_collect)
+
+
+async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
+    """Read owner's Circles, full member display rosters, and recent circle chat metadata."""
+    from hushh_mcp.services.circle_chat_service import CircleChatService
+    from hushh_mcp.services.one_location_circle_service import OneLocationCircleService
+
+    def _collect() -> dict[str, Any]:
+        circle_svc = OneLocationCircleService()
+        chat_svc = CircleChatService()
+        circles_raw = circle_svc.list_circles(user_id=owner_id) or []
+        projected_circles: list[dict[str, Any]] = []
+        for circle in circles_raw[:40]:
+            if not isinstance(circle, dict):
+                continue
+            cid = str(circle.get("id") or "").strip()
+            if not cid:
+                continue
+            members: list[dict[str, Any]] = []
+            try:
+                detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
+                for member in detail.get("members") or []:
+                    if not isinstance(member, dict):
+                        continue
+                    role = str(member.get("role") or "member")
+                    relationship = str(member.get("relationship") or "none")
+                    is_self = relationship == "self" or str(member.get("userId") or "") == owner_id
+                    members.append(
+                        {
+                            "displayName": str(member.get("displayName") or "Circle member"),
+                            "personRef": member.get("publicPersonRef"),
+                            "role": role,
+                            "relationship": relationship,
+                            "isOwner": role == "owner",
+                            "isSelf": is_self,
+                            "isRia": bool(member.get("isRia")),
+                        }
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+
+            unread_count = 0
+            latest_sequence = 0
+            muted = False
+            recent_messages: list[dict[str, Any]] = []
+            try:
+                chat_state = chat_svc.state(owner_id, cid, include_messages=True)
+                unread_count = int(chat_state.get("unreadCount") or 0)
+                latest_sequence = int(chat_state.get("latestSequence") or 0)
+                muted = bool(chat_state.get("muted"))
+                latest = chat_state.get("latest")
+                if isinstance(latest, dict):
+                    senders_raw = latest.get("senders") or {}
+                    sender_names: dict[str, str] = {}
+                    if isinstance(senders_raw, dict):
+                        for uid, info in senders_raw.items():
+                            if isinstance(info, dict):
+                                sender_names[str(uid)] = str(info.get("name") or "Circle member")
+                    elif isinstance(senders_raw, list):
+                        for info in senders_raw:
+                            if isinstance(info, dict) and info.get("userId"):
+                                sender_names[str(info["userId"])] = str(
+                                    info.get("name") or "Circle member"
+                                )
+                    for msg in (latest.get("items") or latest.get("messages") or [])[-25:]:
+                        if not isinstance(msg, dict):
+                            continue
+                        sender_uid = str(msg.get("senderUserId") or msg.get("sender_user_id") or "")
+                        sender_name = str(
+                            msg.get("senderName")
+                            or sender_names.get(sender_uid)
+                            or ("You" if sender_uid == owner_id else "Circle member")
+                        )
+                        recent_messages.append(
+                            {
+                                "id": str(msg.get("id") or ""),
+                                "sequence": int(msg.get("sequence") or 0),
+                                "senderName": sender_name,
+                                "createdAt": msg.get("createdAt") or msg.get("created_at"),
+                                "editedAt": msg.get("editedAt") or msg.get("edited_at"),
+                                "deleted": bool(
+                                    msg.get("deletedForEveryoneAt")
+                                    or msg.get("deleted_for_everyone_at")
+                                    or msg.get("deleted")
+                                ),
+                                "encrypted": True,
+                                "content": None,
+                            }
+                        )
+            except Exception:  # noqa: BLE001
+                pass
+
+            projected_circles.append(
+                {
+                    "circleId": cid,
+                    "name": str(circle.get("name") or "Circle"),
+                    "kind": str(circle.get("kind") or "other"),
+                    "systemKind": circle.get("systemKind"),
+                    "role": str(circle.get("role") or "member"),
+                    "memberCount": max(int(circle.get("memberCount") or 0), len(members)),
+                    "unreadCount": unread_count,
+                    "latestSequence": latest_sequence,
+                    "muted": muted,
+                    "members": members,
+                    "recentMessages": recent_messages,
+                }
+            )
+        return {"circles": projected_circles}
+
+    return await asyncio.to_thread(_collect)
+
+
+async def _read_advisors(owner_id: str) -> dict[str, Any]:
+    """Read verified Financial Advisor (RIA) directory entries and owner's review requests."""
+    from hushh_mcp.services.advisor_review_directory import candidates as advisor_candidates
+    from hushh_mcp.services.advisor_review_service import AdvisorReviewService
+
+    def _collect() -> dict[str, Any]:
+        connected_page = advisor_candidates(owner_id, connected=True, page=1) or {}
+        global_page = advisor_candidates(owner_id, connected=False, page=1) or {}
+        connected_refs = {
+            str(item.get("personRef") or "")
+            for item in (connected_page.get("items") or [])
+            if isinstance(item, dict) and item.get("personRef")
+        }
+        seen_keys: set[str] = set()
+        advisors: list[dict[str, Any]] = []
+        for source_items in (connected_page.get("items") or [], global_page.get("items") or []):
+            for item in source_items:
+                if not isinstance(item, dict):
+                    continue
+                person_ref = str(item.get("personRef") or "").strip() or None
+                crd = str(item.get("crd") or "").strip() or None
+                dedupe_key = (crd or person_ref or str(item.get("name") or "")).lower()
+                if not dedupe_key or dedupe_key in seen_keys:
+                    continue
+                seen_keys.add(dedupe_key)
+                profile_url = (
+                    f"/one/finance/advisors/{crd}"
+                    if crd
+                    else (f"/one/connect/person/{person_ref}" if person_ref else None)
+                )
+                advisors.append(
+                    {
+                        "personRef": person_ref,
+                        "name": str(item.get("name") or "Verified advisor"),
+                        "firm": item.get("firm") or None,
+                        "crd": crd,
+                        "secNumber": item.get("secNumber") or None,
+                        "verified": bool(item.get("verified", True)),
+                        "specialties": list(item.get("servicesOffered") or []),
+                        "feeStructure": item.get("feeStructure")
+                        or "Disclosed in advisor plan prior to engagement",
+                        "commissionDisclosure": item.get("commissionDisclosure")
+                        or "Review Form ADV and FINRA BrokerCheck before engaging",
+                        "bio": str(item.get("bio") or "")[:300] or None,
+                        "profileUrl": profile_url,
+                        "ready": bool(item.get("ready", True)),
+                        "connected": bool(person_ref and person_ref in connected_refs),
+                    }
+                )
+                if len(advisors) >= 50:
+                    break
+
+        active_requests: list[dict[str, Any]] = []
+        try:
+            hist = AdvisorReviewService().history(owner_id, current_ui=True) or {}
+            for req in (hist.get("items") or [])[:30]:
+                if not isinstance(req, dict):
+                    continue
+                raw_adv = req.get("advisor")
+                adv_obj: dict[str, Any] = raw_adv if isinstance(raw_adv, dict) else {}
+                raw_plan = req.get("plan")
+                plan_obj: dict[str, Any] = raw_plan if isinstance(raw_plan, dict) else {}
+                raw_meeting = req.get("meeting")
+                meeting_obj: dict[str, Any] = raw_meeting if isinstance(raw_meeting, dict) else {}
+                fee_summary = None
+                if plan_obj:
+                    amount_cents = plan_obj.get("amountCents") or plan_obj.get("priceCents")
+                    if isinstance(amount_cents, int) and amount_cents >= 0:
+                        fee_summary = f"${amount_cents / 100:,.2f} USD"
+                active_requests.append(
+                    {
+                        "requestId": str(req.get("id") or req.get("requestId") or ""),
+                        "advisorName": str(
+                            adv_obj.get("name") or req.get("advisorName") or "Verified advisor"
+                        ),
+                        "advisorCrd": adv_obj.get("crd") or req.get("advisorCrd"),
+                        "advisorPersonRef": adv_obj.get("personRef") or req.get("advisorPersonRef"),
+                        "status": str(req.get("status") or "pending"),
+                        "createdAt": req.get("createdAt"),
+                        "updatedAt": req.get("updatedAt"),
+                        "hasMeeting": bool(meeting_obj),
+                        "hasPlanOffer": bool(plan_obj),
+                        "feeSummary": fee_summary,
+                    }
+                )
+        except Exception:  # noqa: BLE001
+            pass
+
+        return {
+            "setupStatus": {
+                "hasActiveAdvisor": any(r["status"] == "accepted" for r in active_requests),
+                "activeReviewCount": sum(1 for r in active_requests if r["status"] == "accepted"),
+                "pendingReviewCount": sum(1 for r in active_requests if r["status"] == "pending"),
+                "connectedAdvisorCount": sum(1 for a in advisors if a["connected"]),
+                "isVerifiedRiaOwner": False,
+            },
+            "advisors": advisors,
+            "activeRequests": active_requests,
+        }
+
+    return await asyncio.to_thread(_collect)
+
+
+async def _read_earnings(owner_id: str) -> dict[str, Any]:
+    """Read owner's canonical earnings summary, request pricing tariffs, and payout history."""
+    from hushh_mcp.services.scope_commerce import ScopeCommerceService
+
+    service = ScopeCommerceService()
+    earnings = await service.earnings(owner_user_id=owner_id)
+    readiness = await service.readiness(viewer_user_id=owner_id)
+    tariffs = await service.list_tariffs(owner_user_id=owner_id)
+    activity_page = await service.activity(
+        viewer_user_id=owner_id, view="transactions", cursor=None, limit=25
+    )
+
+    estimate_summary: dict[str, Any] | None = None
+    try:
+        from hushh_mcp.services.marketplace_information_service import MarketplaceInformationService
+
+        est = await asyncio.wait_for(
+            MarketplaceInformationService(strict_reads=False).earnings_summary(user_id=owner_id),
+            timeout=5,
+        )
+        if isinstance(est, dict):
+            estimate_summary = {
+                "sliceCount": int(est.get("sliceCount") or 0),
+                "pricedSliceCount": int(est.get("pricedSliceCount") or 0),
+                "totalPotentialMonthlyCents": int(est.get("totalPotentialMonthlyCents") or 0),
+                "pendingRequestCount": int(est.get("pendingRequestCount") or 0),
+                "approvedBuyerCount": int(est.get("approvedBuyerCount") or 0),
+                "interestedBuyerCount": int(est.get("interestedBuyerCount") or 0),
+                "note": str(est.get("note") or "")[:300] or None,
+            }
+    except Exception:  # noqa: BLE001
+        estimate_summary = None
+
+    seller_block = readiness.get("seller") if isinstance(readiness, dict) else {}
+    platform_block = readiness.get("platform") if isinstance(readiness, dict) else {}
+    caps_block = readiness.get("capabilities") if isinstance(readiness, dict) else {}
+    seller_status = str((seller_block or {}).get("status") or "not_onboarded")
+    platform_status = str((platform_block or {}).get("status") or "disabled")
+
+    payout_history: list[dict[str, Any]] = []
+    for item in (activity_page or {}).get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        counterpart = item.get("counterpart")
+        counterpart_label = (
+            str(counterpart.get("label"))
+            if isinstance(counterpart, dict) and counterpart.get("label")
+            else None
+        )
+        payout_history.append(
+            {
+                "id": str(item.get("id") or ""),
+                "kind": str(item.get("kind") or "withdrawal"),
+                "status": str(item.get("status") or "pending"),
+                "amountCents": int(item.get("amount_cents") or 0),
+                "grossCents": int(item.get("gross_cents") or 0),
+                "currency": str(item.get("currency") or "USD").upper(),
+                "direction": str(item.get("direction") or "incoming"),
+                "createdAt": item.get("created_at"),
+                "scopeLabel": item.get("scope_label"),
+                "counterpartLabel": counterpart_label,
+            }
+        )
+
+    return {
+        "summary": {
+            "pendingCents": int((earnings or {}).get("pendingCents") or 0),
+            "withdrawableCents": int((earnings or {}).get("withdrawableCents") or 0),
+            "withdrawingCents": int((earnings or {}).get("withdrawingCents") or 0),
+            "debtCents": int((earnings or {}).get("debtCents") or 0),
+            "currency": str((earnings or {}).get("currency") or "USD").upper(),
+            "payoutsEnabled": seller_status == "eligible" and platform_status == "ready",
+            "sellerStatus": seller_status,
+            "platformStatus": platform_status,
+            "canSetPaidTariff": bool((caps_block or {}).get("set_paid_tariff")),
+            "canSetFreeTariff": bool((caps_block or {}).get("set_free_tariff", True)),
+            "reviewHref": "/one/profile/account",
+            "estimate": estimate_summary,
+        },
+        "pricing": list(tariffs or []),
+        "payoutHistory": payout_history,
+    }
+
+
 _READERS: dict[str, Callable[[str], Awaitable[dict[str, Any]]]] = {
     "marketplace": _read_marketplace,
     "nav": _read_nav,
+    "feed": _read_feed,
     "location": _read_location,
+    "location_summary": _read_location_summary,
+    "messages": _read_messages,
+    "circle_chat": _read_circle_chat,
+    "advisors": _read_advisors,
+    "earnings": _read_earnings,
     "email": _read_email,
     "calendar": _read_calendar,
 }
@@ -686,7 +2184,13 @@ async def run_pod_data_door_read(
 __all__ = [
     "PodDataDoorRead",
     "POD_DATA_DOOR_READS",
+    "project_advisors_state",
+    "project_circle_chat_state",
+    "project_earnings_state",
+    "project_feed_state",
     "project_location_state",
+    "project_location_summary_state",
+    "project_messages_state",
     "project_email_state",
     "run_pod_data_door_read",
 ]

@@ -53,10 +53,33 @@ def db(monkeypatch):
               CREATE TABLE one_location_circle_members(circle_id UUID,user_id TEXT,status TEXT);
               CREATE TABLE pkm_data(user_id TEXT PRIMARY KEY,encrypted_data_ciphertext TEXT);
               CREATE TABLE pkm_events(id BIGSERIAL PRIMARY KEY,user_id TEXT NOT NULL,domain TEXT NOT NULL,
-                operation_type TEXT NOT NULL,metadata JSONB NOT NULL DEFAULT '{}');
+                operation_type TEXT NOT NULL,metadata JSONB NOT NULL DEFAULT '{}',created_at TIMESTAMPTZ DEFAULT clock_timestamp());
+              CREATE TABLE pkm_domain_commits(commit_id UUID PRIMARY KEY,user_id TEXT,domain TEXT,
+                commit_kind TEXT,result_content_revision INTEGER,created_at TIMESTAMPTZ DEFAULT clock_timestamp());
+              CREATE TABLE gmail_owner_send_actions(action_id TEXT PRIMARY KEY,user_id TEXT,state TEXT,
+                sent_at TIMESTAMPTZ,gmail_message_id TEXT);
+              CREATE TABLE google_calendar_action_proposals(proposal_id TEXT PRIMARY KEY,user_id TEXT,status TEXT,
+                executed_at TIMESTAMPTZ);
               CREATE TABLE connections(id UUID PRIMARY KEY DEFAULT gen_random_uuid(),user_a_id TEXT,user_b_id TEXT,status TEXT DEFAULT 'active');
             """)
-            for number in (55, 165, 184, 270, 271, 272, 273, 274, 289, 338, 347, 348, 349, 358):
+            for number in (
+                55,
+                165,
+                184,
+                270,
+                271,
+                272,
+                273,
+                274,
+                289,
+                338,
+                347,
+                348,
+                349,
+                358,
+                480,
+                481,
+            ):
                 path = next((ROOT / "db/migrations").glob(f"{number:03d}_*.sql"))
                 conn.connection.cursor().execute(path.read_text(encoding="utf-8"))
 
@@ -78,6 +101,7 @@ def db(monkeypatch):
             maintenance,
             importlib.import_module("db.db_client"),
             importlib.import_module("hushh_mcp.services.one_referral_display_handle_service"),
+            importlib.import_module("hushh_mcp.services.one_referral_period_service"),
         ):
             monkeypatch.setattr(module, "get_db_connection", connection)
         yield engine
@@ -1216,3 +1240,337 @@ def test_circle_wars_immutable_history_and_migration_replay(db):
             (ROOT / "db/migrations/358_circle_wars_weekly_opt_in.sql").read_text()
         )
     assert wars.get_state("alice")["participation"]["team"]["participating_members"] == 1
+
+
+def _start_activity_period(db, monkeypatch, period_id="test-period"):
+    from hushh_mcp.services import one_referral_period_service as periods
+
+    # Exercise future activated semantics without enabling an incomplete rollout.
+    monkeypatch.setattr(periods, "_IMPLEMENTED_CAPABILITIES", periods._REQUIRED_CAPABILITIES)
+    monkeypatch.setattr(periods, "completion_coverage_blockers", lambda: [])
+    monkeypatch.setattr(periods, "matrix_projection_is_period_aware", lambda _: True)
+    with db.begin() as conn:
+        return periods.activate_period(
+            conn, period_id=period_id, environment="uat", deployment_sha="a" * 40
+        )
+
+
+def _sent_mail(db, uid, key, *, state="sent", message_id="provider-id", at=None):
+    with db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO gmail_owner_send_actions(action_id,user_id,state)
+          VALUES(:key,:uid,'sending') ON CONFLICT DO NOTHING"""),
+            {"key": key, "uid": uid},
+        )
+        conn.execute(
+            text("""UPDATE gmail_owner_send_actions SET state=:state,
+          sent_at=COALESCE(:at,clock_timestamp()),gmail_message_id=:mid WHERE action_id=:key"""),
+            {"state": state, "at": at, "mid": message_id, "key": key},
+        )
+
+
+def test_activity_rollout_cannot_reset_before_missing_capabilities_are_implemented(db):
+    from hushh_mcp.services.one_referral_period_service import activate_period
+
+    with pytest.raises(RuntimeError, match="completion_coverage"), db.begin() as conn:
+        activate_period(conn, period_id="not-ready", environment="uat", deployment_sha="a" * 40)
+    with db.begin() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM one_referral_scoring_periods")).scalar() == 0
+
+
+def test_fresh_period_zeroes_visible_totals_but_preserves_history_and_claims(db, monkeypatch):
+    _actor(db, "alice")
+    with db.begin() as conn:
+        activity.record_score(
+            conn,
+            user_id="alice",
+            event_type="agent_usage",
+            points=700,
+            coins=0,
+            version=5,
+            key="historical",
+        )
+        conn.execute(
+            text("""INSERT INTO one_referral_milestone_entitlements
+          (user_id,milestone_key,threshold,reward,settings_version)
+          VALUES('alice','earned-before',10,'Existing reward',5)""")
+        )
+    _sent_mail(db, "alice", "before")
+    old_snapshot = scoring.publish_leaderboard_snapshot()
+    first = _start_activity_period(db, monkeypatch)
+    assert activity.get_balances("alice")["points"] == 0
+    assert activity.get_transaction_history("alice")["entries"] == []
+    assert scoring.get_cumulative_score("alice") == 0
+    assert (
+        leaderboard.get_individual_leaderboard(snapshot_id=old_snapshot.snapshot_id)["entries"]
+        == []
+    )
+    assert rewards.claim_milestone("alice", "earned-before")["status"] == "claimed"
+    replay = _start_activity_period(db, monkeypatch)
+    assert (first.starts_at, first.completion_floor, first.score_floor) == (
+        replay.starts_at,
+        replay.completion_floor,
+        replay.score_floor,
+    )
+    with db.begin() as conn:
+        assert (
+            conn.execute(text("SELECT SUM(points) FROM one_referral_score_events")).scalar() == 700
+        )
+
+
+def test_confirmed_mail_earns_ten_once_and_old_or_failed_effects_earn_zero(db, monkeypatch):
+    _actor(db, "alice")
+    _actor(db, "bob")
+    period = _start_activity_period(db, monkeypatch)
+    _sent_mail(db, "alice", "first")
+    _sent_mail(db, "alice", "first")
+    _sent_mail(db, "alice", "unknown", state="outcome_unknown")
+    _sent_mail(db, "alice", "missing-provider", message_id="")
+    _sent_mail(db, "alice", "late-old", at=period.starts_at - timedelta(seconds=1))
+    assert activity.get_balances("alice") == {"points": 10, "coins": 10}
+    assert activity.get_balances("bob")["points"] == 0
+    assert len(activity.get_transaction_history("alice")["entries"]) == 1
+    snapshot = scoring.publish_leaderboard_snapshot()
+    with db.begin() as conn:
+        assert (
+            conn.execute(
+                text("""SELECT cumulative_points FROM
+          one_referral_leaderboard_snapshot_entries WHERE snapshot_id=:sid"""),
+                {"sid": snapshot.snapshot_id},
+            ).scalar()
+            == 10
+        )
+        # Generic observations and legacy awards cannot enter the new projection.
+        conn.execute(
+            text("""INSERT INTO one_referral_score_events
+          (user_id,event_type,points,coins,settings_version,idempotency_key)
+          VALUES('alice','pkm_daily',15,0,5,'legacy-late')""")
+        )
+    assert activity.get_balances("alice")["points"] == 10
+
+
+def test_calendar_receipt_survives_proposal_purge(db, monkeypatch):
+    _actor(db, "alice")
+    _start_activity_period(db, monkeypatch)
+    with db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO google_calendar_action_proposals
+          VALUES('proposal','alice','executing',NULL)""")
+        )
+        conn.execute(
+            text("""UPDATE google_calendar_action_proposals
+          SET status='executed',executed_at=clock_timestamp() WHERE proposal_id='proposal'""")
+        )
+        conn.execute(
+            text("DELETE FROM google_calendar_action_proposals WHERE proposal_id='proposal'")
+        )
+    assert activity.get_balances("alice")["points"] == 10
+
+
+def test_confirmed_pkm_binds_exact_commit_despite_revision_reuse(db, monkeypatch):
+    from hushh_mcp.services.pkm_mutation_contracts import derive_pkm_mutation_commit_id
+
+    _actor(db, "alice")
+    _start_activity_period(db, monkeypatch)
+    commit = derive_pkm_mutation_commit_id(
+        user_id="alice", domain="memory", plan_id="pkm_plan_original_1234"
+    )
+    with db.begin() as conn:
+        # The deferred trigger observes a canonical commit inserted after events.
+        for plan in (
+            "pkm_plan_original_1234",
+            "pkm_plan_original_1234",
+            "pkm_plan_not_committed_1234",
+        ):
+            conn.execute(
+                text("""INSERT INTO pkm_events(user_id,domain,operation_type,metadata)
+              VALUES('alice','memory','content_write',jsonb_build_object('data_version',1,
+                'provenance',jsonb_build_object('authorization_mode','owner_confirmed',
+                  'mutation_plan_id',:plan,'confirmation_receipt_id','confirmed')))"""),
+                {"plan": plan},
+            )
+        conn.execute(
+            text("""INSERT INTO pkm_domain_commits
+          (commit_id,user_id,domain,commit_kind,result_content_revision)
+          VALUES(:id,'alice','memory','mutation',1),(:other,'alice','memory','mutation',1)"""),
+            {"id": commit, "other": str(uuid4())},
+        )
+    assert activity.get_balances("alice")["points"] == 10
+
+
+def test_active_and_historic_reversals_stay_in_their_own_period(db, monkeypatch):
+    _actor(db, "alice")
+    with db.begin() as conn:
+        activity.record_score(
+            conn,
+            user_id="alice",
+            event_type="agent_usage",
+            points=90,
+            coins=0,
+            version=5,
+            key="old",
+        )
+    _start_activity_period(db, monkeypatch)
+    _sent_mail(db, "alice", "new")
+    with db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO one_referral_score_events
+          (user_id,event_type,points,coins,settings_version,idempotency_key,reverses_event_id)
+          SELECT user_id,'reversal',-points,0,settings_version,'undo:'||id,id
+          FROM one_referral_score_events WHERE event_type<>'reversal'""")
+        )
+    assert activity.get_balances("alice")["points"] == 0
+
+
+def test_period_replay_preserves_boundaries_and_account_deletion_erases_owner_receipts(
+    db, monkeypatch
+):
+    _actor(db, "alice")
+    period = _start_activity_period(db, monkeypatch)
+    _sent_mail(db, "alice", "completion")
+    with db.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        for _ in range(2):
+            for number in (289, 338, 347, 348, 349, 480):
+                filename = next((ROOT / "db/migrations").glob(f"{number:03d}_*.sql")).name
+                entry = build_manifest_entries(ROOT / "db/migrations", (filename,))[0]
+                conn.connection.cursor().execute(_replay_sql(entry))
+    assert activity.get_balances("alice")["points"] == 10
+    with db.begin() as conn:
+        assert (
+            conn.execute(text("SELECT starts_at FROM one_referral_active_period")).scalar()
+            == period.starts_at
+        )
+        conn.execute(text("DELETE FROM actor_profiles WHERE user_id='alice'"))
+        assert conn.execute(text("SELECT COUNT(*) FROM one_referral_completions")).scalar() == 0
+        assert (
+            conn.execute(text("SELECT COUNT(*) FROM one_referral_activity_receipts")).scalar() == 0
+        )
+
+
+def test_concurrent_provider_completion_retries_award_once(db, monkeypatch):
+    _actor(db, "alice")
+    _start_activity_period(db, monkeypatch)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        list(pool.map(lambda _: _sent_mail(db, "alice", "same-action"), range(10)))
+    assert activity.get_balances("alice")["points"] == 10
+    with db.begin() as conn:
+        assert (
+            conn.execute(text("SELECT COUNT(*) FROM one_referral_activity_receipts")).scalar() == 1
+        )
+
+
+def test_period_rejects_old_pending_attribution_but_preserves_invitation_link(db, monkeypatch):
+    _actor(db, "alice")
+    slug = referrals.get_or_create_referral_code("alice", referrals.get_active_policy())["slug"]
+    old = referrals.resolve_slug_for_attribution(slug, user_agent="Mozilla/5.0")
+    _start_activity_period(db, monkeypatch)
+    _actor(db, "old-visitor")
+    assert referrals.bind_attribution(old["attribution_id"], "old-visitor")["status"] == "expired"
+    _invite(db, "alice", "new-visitor")
+    summary = referrals.get_referral_summary("alice")
+    assert summary["qualified_count"] == 0
+    assert summary["in_progress_count"] == 1
+    assert activity.get_balances("alice")["points"] == 0
+
+
+def test_preperiod_qualification_job_cannot_inflate_new_progress(db, monkeypatch):
+    _actor(db, "alice")
+    _invite(db, "alice", "bob")
+    activity.reconcile_product_activity("bob", _reply(db, "bob"))
+    _start_activity_period(db, monkeypatch)
+    assert _settle()[0]["reason"] == "outside_scoring_period"
+    assert activity.get_balances("alice")["points"] == 0
+    assert referrals.get_referral_summary("alice")["qualified_count"] == 0
+
+
+def test_receipts_reject_owner_mismatch_and_mutation(db, monkeypatch):
+    from sqlalchemy.exc import DBAPIError
+
+    _actor(db, "alice")
+    _actor(db, "bob")
+    _start_activity_period(db, monkeypatch)
+    _sent_mail(db, "alice", "confirmed")
+    for statement in (
+        "UPDATE one_referral_completions SET user_id='bob'",
+        "UPDATE one_referral_activity_receipts SET user_id='bob'",
+        "DELETE FROM one_referral_activity_receipts",
+        """INSERT INTO one_referral_activity_receipts
+          SELECT completion_id,'bob',period_id,score_event_id FROM one_referral_activity_receipts""",
+    ):
+        with pytest.raises(DBAPIError), db.begin() as conn:
+            conn.execute(text(statement))
+    assert activity.get_balances("alice")["points"] == 10
+    assert activity.get_balances("bob")["points"] == 0
+
+
+def test_inert_completion_capture_cannot_break_missing_or_retired_owner_mail(db):
+    _sent_mail(db, "legacy-no-profile", "legacy")
+    _actor(db, "retired")
+    with db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO account_deletion_tombstones VALUES
+          ('sha256:'||encode(sha256(convert_to('retired','UTF8')),'hex'))""")
+        )
+    _sent_mail(db, "retired", "late-settlement")
+    with db.begin() as conn:
+        assert conn.execute(text("SELECT COUNT(*) FROM one_referral_completions")).scalar() == 0
+
+
+def test_current_period_send_qualifies_without_reply_or_referrer_point_bonus(db, monkeypatch):
+    _actor(db, "alice")
+    _start_activity_period(db, monkeypatch)
+    _invite(db, "alice", "bob")
+    _sent_mail(db, "bob", "email-without-reply")
+    assert (
+        referrals.sync_referral_qualification_from_onboarding("bob")["relationship_status"]
+        == "qualified"
+    )
+    assert referrals.sync_referral_qualification_from_onboarding("bob")["status"] == "no_change"
+    assert referrals.get_referral_summary("alice")["qualified_count"] == 1
+    assert activity.get_balances("bob")["points"] == 10
+    assert activity.get_balances("alice")["points"] == 0
+    assert _settle()[0]["event_type"] == "verified_activity_period"
+    assert activity.get_balances("alice")["points"] == 0
+
+
+def test_current_period_reply_without_completed_action_earns_nothing_and_stays_in_progress(
+    db, monkeypatch
+):
+    _actor(db, "alice")
+    _start_activity_period(db, monkeypatch)
+    _invite(db, "alice", "bob")
+    activity.reconcile_product_activity("bob", _reply(db, "bob"))
+    assert referrals.get_referral_summary("alice")["qualified_count"] == 0
+    assert referrals.get_referral_summary("alice")["in_progress_count"] == 1
+    assert activity.get_balances("bob")["points"] == 0
+
+
+def test_confirmed_todo_save_earns_once_and_qualifies_as_a_completed_information_action(
+    db, monkeypatch
+):
+    from hushh_mcp.services.pkm_mutation_contracts import derive_pkm_mutation_commit_id
+
+    _actor(db, "alice")
+    _start_activity_period(db, monkeypatch)
+    _invite(db, "alice", "bob")
+    plan = "pkm_todo_confirmed_change_1234"
+    commit = derive_pkm_mutation_commit_id(user_id="bob", domain="one_todos", plan_id=plan)
+    with db.begin() as conn:
+        conn.execute(
+            text("""INSERT INTO pkm_domain_commits
+          (commit_id,user_id,domain,commit_kind,result_content_revision)
+          VALUES(:commit,'bob','one_todos','mutation',1)"""),
+            {"commit": commit},
+        )
+        conn.execute(
+            text("""INSERT INTO pkm_events(user_id,domain,operation_type,metadata)
+          VALUES('bob','one_todos','content_write',jsonb_build_object('data_version',1,
+            'provenance',jsonb_build_object('authorization_mode','owner_confirmed',
+              'mutation_plan_id',:plan,'confirmation_receipt_id','confirmed')))"""),
+            {"plan": plan},
+        )
+    assert activity.get_balances("bob")["points"] == 10
+    assert (
+        referrals.sync_referral_qualification_from_onboarding("bob")["relationship_status"]
+        == "qualified"
+    )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from hushh_mcp.services.pod_scheduled_contracts import (
@@ -10,18 +11,39 @@ from hushh_mcp.services.pod_scheduled_contracts import (
     ResumableScheduledCapability,
     ScheduledContinuation,
     ScheduleRefused,
-    next_run_after,
     occurrence_id,
 )
-from hushh_mcp.services.pod_scheduled_journal import LOCKDOWN_PAUSED, ScheduledTaskJournal
+from hushh_mcp.services.pod_scheduled_journal import (
+    LOCKDOWN_PAUSED,
+    WAKE_BUDGET_PAUSED,
+    ScheduledTaskJournal,
+)
 from hushh_mcp.services.pod_scheduled_lease import LEASE_SECONDS, ScheduledExecutionLease
+from hushh_mcp.services.pod_scheduled_recurrence import (
+    following_slot,
+    replacement_for_missed_slot,
+    scheduled_slot,
+    set_scheduled_slot,
+)
+
+if TYPE_CHECKING:
+    from hushh_mcp.services.pod_scheduled_notices import ScheduledRunNotices
 
 
 class ScheduledTaskRunner:
-    def __init__(self, journal: ScheduledTaskJournal, capabilities, admission, offer):
+    def __init__(
+        self,
+        journal: ScheduledTaskJournal,
+        capabilities,
+        admission,
+        offer,
+        *,
+        notices: ScheduledRunNotices | None = None,
+    ):
         self.journal, self.capabilities = journal, capabilities
         self.admission, self.offer = admission, offer
         self.access, self.clock = journal.access, journal.clock
+        self.notices = notices
         self._cleanup: dict[str, asyncio.Task] = {}
         self.cleanup_failures: dict[str, str] = {}
 
@@ -61,6 +83,8 @@ class ScheduledTaskRunner:
         permit = await self.admission.acquire_turn(incarnation=self.access.incarnation)
         lease = None
         try:
+            if self.notices:
+                await self.notices.arm_after_approval(row, occurrence)
             claimed = await reclaim_review(
                 self.journal,
                 row,
@@ -87,11 +111,16 @@ class ScheduledTaskRunner:
         lease = None
         try:
             try:
+                await self.journal.require_background_wake_budget()
                 claimed = await self._claim(schedule_id, revision, occurrence, limit)
             except ScheduleRefused as exc:
-                if exc.code != LOCKDOWN_PAUSED:
+                if exc.code not in {LOCKDOWN_PAUSED, WAKE_BUDGET_PAUSED}:
                     raise
                 return await self._pause_locked_occurrence(schedule_id, revision)
+            if claimed["state"] != "running":
+                if claimed["state"] == "pending_delivery":
+                    await self.offer(claimed)
+                return await self.journal.get(schedule_id)
             lease = ScheduledExecutionLease(self.journal, claimed, background=True)
             return await self._execute(claimed, capability, lease)
         finally:
@@ -175,6 +204,16 @@ class ScheduledTaskRunner:
             ):
                 raise ScheduleRefused("SCHEDULE_REVISION_CONFLICT")
             now = int(self.clock())
+            replace_missed, replacement = replacement_for_missed_slot(row, now)
+            if replace_missed:
+                row["revision"] += 1
+                row["delivery_revision"] = row["revision"]
+                if replacement and replacement.effective_at < row["authorization_expires_at"]:
+                    set_scheduled_slot(row, replacement)
+                    row.update(state="pending_delivery")
+                else:
+                    row.update(state="completed")
+                return row
             deadline = min(now + limit, row["authorization_expires_at"])
             row.update(
                 state="running",
@@ -260,34 +299,30 @@ class ScheduledTaskRunner:
             if row["state"] == "running":
                 following = None
                 if outcome == "completed" and row["repeat"] != "once":
+                    regular_slot = scheduled_slot(row)
                     regular = row.pop("regular_run_at", None)
                     now = int(self.clock())
                     following = (
-                        regular
+                        regular_slot
                         if regular is not None and regular > now
-                        else next_run_after(
-                            regular or row["next_run_at"],
-                            row["repeat"],
-                            row["timezone"],
-                            now,
-                            anchor_at=row["first_run_at"],
-                            weekdays=row.get("weekdays"),
-                        )
+                        else following_slot(row, regular_slot, now)
                     )
                 row["state"] = (
                     "pending_delivery"
-                    if following and following < row["authorization_expires_at"]
+                    if following and following.effective_at < row["authorization_expires_at"]
                     else outcome
                     if outcome == "completed"
                     or (outcome == "cancelled" and row["repeat"] == "once")
                     else "needs_review"
                 )
                 if following:
-                    row["next_run_at"] = following
+                    set_scheduled_slot(row, following)
             elif row["state"] == "cancelling":
                 row["state"] = "cancelled"
             if row["state"] in {"completed", "cancelled"}:
                 row.pop("regular_run_at", None)
+                row.pop("occurrence_anchor_at", None)
+                row.pop("occurrence_overrides", None)
             row["revision"] += 1
             if row["state"] == "pending_delivery":
                 # A completed occurrence's continuation is retained in history,

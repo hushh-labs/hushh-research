@@ -445,16 +445,23 @@ export function PkmNaturalPanelBody({
       <>
         {nativeBeacon}
         <div className="space-y-4 pb-1 pr-px" data-memory-secrets="true">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSecretsOpen(false)}
-              className="inline-flex min-h-9 items-center gap-1 rounded-full pr-3 text-sm font-semibold text-[color:var(--app-accent)] transition-opacity hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"
-            >
-              <ChevronLeft className="size-4 shrink-0" aria-hidden="true" />
-              Memory
-            </button>
-            <span className="text-sm font-semibold text-foreground">Secrets</span>
+          <div className="flex items-center justify-between gap-2 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSecretsOpen(false)}
+                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-foreground/[0.05] px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] dark:bg-white/[0.08]"
+              >
+                <ChevronLeft className="size-3.5 shrink-0" aria-hidden="true" />
+                Memory
+              </button>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-foreground">Vault &amp; Secrets</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  Encrypted logins, Wallet cards, keys, and IDs
+                </p>
+              </div>
+            </div>
           </div>
           <SecretsListGroup onUnlock={() => model.navigate(ROUTES.PROFILE_SECURITY_VAULT)} />
         </div>
@@ -545,11 +552,11 @@ export function PkmNaturalPanelBody({
           </>
         )}
         <section aria-label="Secrets" data-memory-secrets="true">
-          <SettingsGroup title="Secrets" separatorInset testId="memory-secrets-entry">
+          <SettingsGroup title="Vault & Secrets" separatorInset testId="memory-secrets-entry">
             <SettingsRow
               icon={Lock}
-              title="Secrets"
-              description="Encrypted website logins, keys, and ID numbers"
+              title="Vault & Secrets"
+              description="Encrypted logins, Wallet cards, API keys, and IDs"
               chevron
               ariaLabel="Open Secrets"
               testId="memory-open-secrets"

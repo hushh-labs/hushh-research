@@ -1,6 +1,7 @@
 "use client";
 
 import { ONE_LOCATION_WORKFLOW_CARD_CATALOG } from "@/lib/generated/one-location-workflow-card-catalog.v1";
+import { trackOneLocationJourneyAction } from "@/lib/observability/location-events";
 
 /**
  * Privacy boundary for Location KGS observability.
@@ -413,12 +414,46 @@ export function normalizeLocationRuntimeTelemetry(
   };
 }
 
+function forwardRuntimeTelemetryToPlg(event: OneLocationTelemetryEventV2): void {
+  const permissionOutcome = event.dimensions?.permission_outcome;
+  if (permissionOutcome && permissionOutcome !== "granted") {
+    trackOneLocationJourneyAction({
+      action: "location_permission_requested",
+      result: permissionOutcome === "denied" || permissionOutcome === "restricted" ? "expected_error" : "error",
+      routeId: "one_location",
+      entrySurface: "location_hub",
+      targetType: "none",
+    });
+    return;
+  }
+  if (event.event_id === "one.location.run_failed") {
+    trackOneLocationJourneyAction({
+      action: "location_setup_started",
+      result: "error",
+      routeId: "one_location",
+      entrySurface: "location_hub",
+      targetType: "none",
+    });
+    return;
+  }
+  if (event.event_id === "one.location.settlement_verified") {
+    trackOneLocationJourneyAction({
+      action: "location_setup_started",
+      result: "success",
+      routeId: "one_location",
+      entrySurface: "location_hub",
+      targetType: "none",
+    });
+  }
+}
+
 export function logLocationRuntimeTelemetry(
   input: OneLocationTelemetryInput,
 ): boolean {
   const event = normalizeLocationRuntimeTelemetry(input);
   if (!event) return false;
   console.info("[ONE_LOCATION_TELEMETRY]", event);
+  forwardRuntimeTelemetryToPlg(event);
   return true;
 }
 
@@ -780,12 +815,25 @@ export function markLocationPermissionResultObserved(
           : outcome,
     PERMISSION_OUTCOMES,
   );
-  if (
-    !run ||
-    !normalizedOutcome ||
-    finiteDuration(nowMs) === null ||
-    normalizedOutcome !== "granted"
-  ) {
+  if (!run || !normalizedOutcome || finiteDuration(nowMs) === null) {
+    return;
+  }
+  if (normalizedOutcome !== "granted") {
+    // Capture non-granted permission outcomes instead of dropping them so
+    // onboarding drop-off and OS denial rates are observable without PII.
+    logLocationRuntimeTelemetry({
+      eventId: "one.location.step_waiting",
+      correlation: correlationFor(run),
+      count: 1,
+      dimensions: {
+        source: "device_interaction",
+        lifecycle: "failed",
+        run_status: run.status,
+        cursor: run.cursor,
+        permission_outcome: normalizedOutcome,
+        has_directive: Boolean(run.directiveId),
+      },
+    });
     return;
   }
   boundedMapSet(permissionResultAt, run.runId, nowMs);

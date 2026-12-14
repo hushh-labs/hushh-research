@@ -4,7 +4,7 @@
  * empty read is never worded as the same thing.
  */
 
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MailBriefSections, type MailBriefSectionsProps } from "@/components/gmail/mail-brief";
@@ -236,7 +236,7 @@ describe("Needs your attention", () => {
     fireEvent.click(screen.getByRole("button", { name: "Why this?" }));
     expect(onWhy).toHaveBeenCalledWith({
       title: "Task a",
-      reason: "They promised it and it has not arrived.",
+      reason: expect.stringContaining("They promised it and it has not arrived."),
       evidence: item.evidence,
     });
   });
@@ -282,7 +282,9 @@ describe("one card for a conversation with several requests", () => {
     render(<MailBriefSections {...props({ brief: part(briefOf([severalRequests()])), onWhy })} />);
     fireEvent.click(screen.getByTestId("why-this"));
     const target = onWhy.mock.calls[0]![0];
-    expect(target.reason).toBe("2 of 3 requests in this conversation still need you.");
+    expect(target.reason).toContain("2 of 3 requests in this conversation still need you.");
+    // Each request keeps its own date in its row, so the card says only who asked.
+    expect(target.reason).not.toContain("Owed:");
     expect(target.evidence).toHaveLength(2); // only the open ones
   });
 
@@ -486,28 +488,201 @@ describe("what matters most", () => {
     const plain = attention("p");
     render(<MailBriefSections {...props({ brief: part(briefOf([urgent, routine, plain])), onWhy })} />);
 
-    const marks = screen.getAllByTestId("attention-priority");
+    const marks = screen.getAllByTestId("attention-badge");
     expect(marks).toHaveLength(1);
     expect(marks[0]).toHaveTextContent("Urgent");
-    expect(marks[0]).toHaveAttribute("data-level", "urgent");
+    expect(marks[0]).toHaveAttribute("data-badge", "urgent");
     fireEvent.click(within(screen.getAllByTestId("attention-card")[0]!).getByRole("button", { name: "Why this?" }));
     expect(onWhy.mock.calls[0]![0].reason).toContain("Urgent: A payment is due tomorrow.");
   });
 
-  it("marks an important update with its reason and none that is routine", () => {
-    const important = update({ id: "upd_i", priority: { level: "important", why: "The meeting time changed." } });
-    const routine = update({ id: "upd_r", title: "Order shipped" });
-    render(<MailBriefSections {...props({ brief: part(briefOf([], [important, routine])) })} />);
-    const notes = screen.getAllByTestId("update-priority");
-    expect(notes).toHaveLength(1);
-    expect(notes[0]).toHaveTextContent("Important · The meeting time changed.");
+  it("says how many times an ask came, only when it came more than once", () => {
+    const repeated = attention("rep", { repeatCount: 3 });
+    const once = attention("once");
+    render(<MailBriefSections {...props({ brief: part(briefOf([repeated, once])) })} />);
+    const cards = screen.getAllByTestId("attention-card");
+    expect(within(cards[0]!).getByTestId("attention-repeat")).toHaveTextContent("Repeated 3 times");
+    expect(within(cards[1]!).queryByTestId("attention-repeat")).toBeNull();
+  });
+
+  describe("one badge per card", () => {
+    const important = { level: "important", why: "The renewal is due this week." } as const;
+    const routine = { level: "routine", why: null } as const;
+    const reaction = { emoji: "👍", by: "Maya Rao" };
+
+    function badges(item: AttentionItem) {
+      const { unmount } = render(<MailBriefSections {...props({ brief: part(briefOf([item])) })} />);
+      const card = screen.getByTestId("attention-card");
+      const found = within(card).queryAllByTestId("attention-badge");
+      const text = card.textContent ?? "";
+      return { card, found, text, unmount };
+    }
+
+    it("shows Important once when the product and Gmail both say so, with or without a star and a reaction", () => {
+      for (const signals of [{ important: true as const }, { important: true as const, starred: true as const }, { important: true as const, starred: true as const, reaction }]) {
+        const { found, text, unmount } = badges(attention("both", { priority: important, signals }));
+        expect(found).toHaveLength(1);
+        expect(found[0]).toHaveTextContent(/^Important$/);
+        expect(found[0]).toHaveAttribute("data-badge", "important");
+        expect(text).not.toContain("Marked important");
+        expect(text).not.toContain("Starred");
+        expect(text).not.toContain("reacted");
+        unmount();
+      }
+    });
+
+    it("shows Urgent alone when it is also starred", () => {
+      const { found, text } = badges(attention("u", { priority: { level: "urgent", why: "Due tomorrow." }, signals: { starred: true, important: true } }));
+      expect(found).toHaveLength(1);
+      expect(found[0]).toHaveTextContent(/^Urgent$/);
+      expect(text).not.toContain("Starred");
+      expect(text).not.toContain("Marked important");
+    });
+
+    it("still shows a routine card's Gmail importance, a star, or a reaction once", () => {
+      const cases: [Partial<AttentionItem>, string, string][] = [
+        [{ priority: routine, signals: { important: true } }, "Marked important", "marked_important"],
+        [{ signals: { starred: true } }, "Starred", "starred"],
+        [{ signals: { starred: true, important: true } }, "Starred", "starred"],
+        [{ signals: { reaction } }, "Maya reacted 👍", "reaction"],
+      ];
+      for (const [over, label, kind] of cases) {
+        const { found, unmount } = badges(attention("r", over));
+        expect(found).toHaveLength(1);
+        expect(found[0]).toHaveTextContent(label);
+        expect(found[0]).toHaveAttribute("data-badge", kind);
+        unmount();
+      }
+    });
+
+    it("keeps the badge out of the middle of the card and shows nothing when there is nothing to say", () => {
+      const { card, found } = badges(attention("m", { priority: important, signals: { starred: true } }));
+      const facts = card.querySelector("[data-testid='attention-due']")?.parentElement ?? card.querySelector("[class*='facts']");
+      expect(facts?.textContent ?? "").not.toMatch(/Important|Starred/);
+      expect(found[0]?.closest("[class*='cardTop']")).not.toBeNull();
+      cleanup();
+      render(<MailBriefSections {...props({ brief: part(briefOf([attention("none", { priority: routine })])) })} />);
+      expect(screen.queryByTestId("attention-badge")).toBeNull();
+    });
+
+    it("opens Why this? from the badge, and Why this? names every fact the badge did not need", () => {
+      const onWhy = vi.fn();
+      render(
+        <MailBriefSections
+          {...props({ brief: part(briefOf([attention("w", { priority: important, signals: { important: true, starred: true, reaction } })])), onWhy })}
+        />,
+      );
+      fireEvent.click(screen.getByTestId("attention-badge"));
+      const reason = onWhy.mock.calls[0]![0].reason as string;
+      expect(reason).toContain("Important: The renewal is due this week.");
+      expect(reason).toContain("You starred this conversation.");
+      expect(reason).toContain("Your mailbox marks it important too.");
+      expect(reason).toContain("Maya reacted 👍.");
+      expect(onWhy.mock.calls[0]![0].evidence.length).toBeGreaterThan(0);
+    });
+  });
+
+  describe("Recent updates wear the same one badge as an attention card", () => {
+    const important = { level: "important", why: "The meeting time changed." } as const;
+
+    it("hides even urgent and starred badges on a view-only notice", () => {
+      const notice = update({ id: "notice", kind: "received", priority: { level: "urgent", why: "Payment declined." }, signals: { starred: true }, action: { kind: "none", sourceId: null, draft: null } });
+      render(<MailBriefSections {...props({ brief: part(briefOf([], [notice])) })} />);
+      expect(screen.getByTestId("update-row")).toBeVisible();
+      expect(screen.queryByTestId("update-badge")).toBeNull();
+      expect(screen.queryByRole("button", { name: /draft/i })).toBeNull();
+    });
+
+    it("shows one pill on an important update and none on a routine one", () => {
+      const marked = update({ id: "upd_i", priority: important });
+      const routine = update({ id: "upd_r", title: "Order shipped" });
+      render(<MailBriefSections {...props({ brief: part(briefOf([], [marked, routine])) })} />);
+      const pills = screen.getAllByTestId("update-badge");
+      expect(pills).toHaveLength(1);
+      expect(pills[0]).toHaveTextContent("Important");
+      expect(pills[0]?.className).toMatch(/badge/);
+      // The pill replaces the old inline "Important · reason" text: the fact is said once.
+      expect(screen.queryByTestId("update-priority")).toBeNull();
+    });
+
+    it("keeps the same precedence as a card: Urgent, Important, Starred, then Reacted, one pill only", () => {
+      const reaction = { by: "Maya Rao", emoji: "👍" };
+      const rows = [
+        // Different news each, so none of them is a repeat of another.
+        update({ id: "u1", title: "Rent reminder", line: "The landlord says rent is due.", priority: { level: "urgent", why: "Rent is due." }, signals: { starred: true } }),
+        update({ id: "u2", title: "Meeting moved", line: "Dana moved the review meeting.", priority: important, signals: { important: true } }),
+        update({ id: "u3", title: "Flight booked", line: "The airline confirmed the booking.", signals: { starred: true, important: true } }),
+        update({ id: "u4", title: "Warranty extended", line: "The shop extended the warranty.", signals: { important: true } }),
+        update({ id: "u5", title: "Parcel delivered", line: "The courier left the parcel.", signals: { reaction } }),
+      ];
+      render(<MailBriefSections {...props({ brief: part(briefOf([], rows)) })} />);
+      const pills = screen.getAllByTestId("update-badge");
+      expect(pills.map(pill => pill.getAttribute("data-badge"))).toEqual([
+        "urgent",
+        "important",
+        "starred",
+        "marked_important",
+        "reaction",
+      ]);
+      expect(screen.getAllByTestId("update-row")).toHaveLength(5);
+    });
+
+    it("opens Why this? from the pill with the line and every fact behind the badge", () => {
+      const onWhy = vi.fn();
+      const row = update({ id: "u_w", line: "The meeting moved to 10:30.", priority: important, signals: { starred: true } });
+      render(<MailBriefSections {...props({ brief: part(briefOf([], [row])), onWhy })} />);
+      fireEvent.click(screen.getByTestId("update-badge"));
+      const target = onWhy.mock.calls[0]![0];
+      expect(target.reason).toContain("The meeting moved to 10:30.");
+      expect(target.reason).toContain("Important: The meeting time changed.");
+      expect(target.reason).toContain("You starred this conversation.");
+    });
+
+    it("says how many times the same notice came", () => {
+      render(<MailBriefSections {...props({ brief: part(briefOf([], [update({ id: "u_r", repeatCount: 5 })])) })} />);
+      expect(screen.getByTestId("update-repeat")).toHaveTextContent("Repeated 5 times");
+    });
+  });
+
+  describe("an attention card is finished", () => {
+    afterEach(() => vi.useRealTimers());
+
+    it("shows its one-line summary under the title", () => {
+      const item = attention("s", { summary: "Asked by Acme Billing · Rs. 8,400 · Due 15 December" });
+      render(<MailBriefSections {...props({ brief: part(briefOf([item])) })} />);
+      expect(screen.getByTestId("attention-summary")).toHaveTextContent("Asked by Acme Billing · Rs. 8,400 · Due 15 December");
+    });
+
+    it("draws nothing for a card whose finding was saved before summaries existed", () => {
+      render(<MailBriefSections {...props({ brief: part(briefOf([attention("old")])) })} />);
+      expect(screen.queryByTestId("attention-summary")).toBeNull();
+    });
+
+    it("opens Why this? with who asked whom, what is owed, and the date counted from today", () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 10, 12, 0, 0));
+      const onWhy = vi.fn();
+      const item = attention("w", {
+        kind: "reply",
+        person: "Maya Rao",
+        askedRole: "direct",
+        title: "Confirm Atlas demo time",
+        due: { date: "2026-12-09", role: "needed_by", label: "Needed by 9 December" },
+      });
+      render(<MailBriefSections {...props({ brief: part(briefOf([item])), onWhy })} />);
+      fireEvent.click(screen.getByTestId("why-this"));
+      const reason = onWhy.mock.calls[0]![0].reason as string;
+      expect(reason).toContain("Maya Rao asked you directly.");
+      expect(reason).toContain("Owed: Confirm Atlas demo time.");
+      expect(reason).toContain("Needed by 9 December. That was yesterday.");
+    });
   });
 
   it("draws each kind of update differently: a tick, a change, a document", () => {
     const kinds = ["approval", "confirmation", "change", "received"] as const;
     render(
       <MailBriefSections
-        {...props({ brief: part(briefOf([], kinds.map(kind => update({ id: `upd_${kind}`, kind, title: `Update ${kind}`, action: { kind: "none", sourceId: null, draft: null } })))) })}
+        {...props({ brief: part(briefOf([], kinds.map(kind => update({ id: `upd_${kind}`, kind, title: `${kind} notice from ${kind} desk`, line: `The ${kind} desk wrote about ${kind} things.`, person: `${kind} desk`, action: { kind: "none", sourceId: null, draft: null } })))) })}
       />,
     );
     const icons = screen.getAllByTestId("update-row").map(row => row.querySelector("[data-kind]")?.getAttribute("data-kind"));
@@ -536,6 +711,36 @@ describe("what matters most", () => {
     );
     expect(screen.queryByText(/could not be verified/i)).toBeNull();
     expect(screen.queryByText("No changes to report.")).toBeNull();
+  });
+
+  it("shows a notice that came several times in different words as one row that says how many", () => {
+    const google = (id: string, title: string, line: string) => update({ id, kind: "confirmation", title, line, person: "Google", evidence: [evidence(id, { from: "Google" })], action: { kind: "none", sourceId: null, draft: null } });
+    const rows = [
+      google("g1", "Google Account access granted to Hushh", "Google reports that Hushh was allowed access to some of your Google Account data."),
+      google("g2", "Linked Google Account security alert", "Google reports that Hushh was granted access to your linked Google account."),
+      google("g3", "Google Account access granted", "Google reports that Muse and Hushh were allowed access to some of your Google Account data."),
+      google("g4", "Google Account access granted to Hushh", "Google reports that you allowed Hushh access to some of your Google Account data."),
+    ];
+    render(<MailBriefSections {...props({ brief: part(briefOf([], rows)) })} />);
+    expect(screen.getAllByTestId("update-row")).toHaveLength(1);
+    expect(screen.getByTestId("update-repeat")).toHaveTextContent("Repeated 4 times");
+  });
+
+  it("lets a Recent update be held and moved to keep or remove it, and plain when removal is not offered", async () => {
+    const remove = vi.fn().mockResolvedValue(undefined);
+    const { unmount } = render(<MailBriefSections {...props({ brief: part(briefOf([], [update()])), updateActions: { remove } })} />);
+    const row = screen.getByRole("group", { name: "Proposal approved" });
+    expect(screen.getByTestId("update-row")).toContainElement(row);
+    // The row's own buttons still work.
+    expect(screen.getByTestId("update-view-email")).toBeEnabled();
+    fireEvent.keyDown(row, { key: "Delete" });
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledOnce());
+    expect(remove.mock.calls[0]![0]).toMatchObject({ id: "upd_1" });
+    unmount();
+    render(<MailBriefSections {...props({ brief: part(briefOf([], [update()])) })} />);
+    expect(screen.queryByRole("group", { name: "Proposal approved" })).toBeNull();
+    expect(screen.getByTestId("update-row").tagName).toBe("LI");
   });
 
   it("pages Recent updates ten at a time and says where the owner is", () => {
@@ -575,5 +780,38 @@ describe("freshness", () => {
   it("claims no time before a read has succeeded", () => {
     render(<MailBriefSections {...props({ brief: part<MailBrief>(null, { status: "loading" }) })} />);
     expect(screen.queryByTestId("brief-updated")).toBeNull();
+  });
+});
+
+describe("reaching for a draft button", () => {
+  it("hints once a mouse is over it, the keyboard is on it or a finger goes down, and never sends anything", () => {
+    const onDraftIntent = vi.fn();
+    const onDraft = vi.fn();
+    render(<MailBriefSections {...props({ onDraftIntent, onDraft })} />);
+    const button = screen.getByTestId("attention-action");
+
+    // jsdom has no PointerEvent, so the pointer type is put on the event the way a browser would.
+    const pointer = (make: typeof createEvent.pointerOver, pointerType: string) => {
+      const event = make(button);
+      Object.defineProperty(event, "pointerType", { value: pointerType });
+      fireEvent(button, event);
+    };
+    pointer(createEvent.pointerOver, "touch");
+    expect(onDraftIntent).not.toHaveBeenCalled();
+    pointer(createEvent.pointerOver, "mouse");
+    fireEvent.focus(button);
+    pointer(createEvent.pointerDown, "touch");
+
+    expect(onDraftIntent).toHaveBeenCalledTimes(3);
+    expect(onDraftIntent).toHaveBeenCalledWith(expect.objectContaining({ key: "att_a", sourceId: sid("a") }));
+    expect(onDraft).not.toHaveBeenCalled();
+  });
+
+  it("is left alone where no surface asked for it", () => {
+    render(<MailBriefSections {...props()} />);
+    expect(() => {
+      fireEvent.pointerEnter(screen.getByTestId("attention-action"), { pointerType: "mouse" });
+      fireEvent.focus(screen.getByTestId("attention-action"));
+    }).not.toThrow();
   });
 });

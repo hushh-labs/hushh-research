@@ -16,11 +16,15 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 from sse_starlette.sse import EventSourceResponse
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
-from api.referral_listener import get_referral_queue, release_referral_queue
+from api.referral_listener import (
+    get_referral_listener_state,
+    get_referral_queue,
+    release_referral_queue,
+)
 from hushh_mcp.operons.referral_scoring.weekly_cutoff import next_weekly_cutoff
 from hushh_mcp.services import one_referral_circle_service as circle_wars
 from hushh_mcp.services.one_referral_activity_service import (
@@ -41,6 +45,7 @@ from hushh_mcp.services.one_referral_leaderboard_service import (
     get_individual_leaderboard,
     get_milestone_progress,
 )
+from hushh_mcp.services.one_referral_period_service import get_scoring_period_policy
 from hushh_mcp.services.one_referral_program_settings_service import (
     ProgramSettingsUnavailable,
     get_active_program_settings,
@@ -330,16 +335,25 @@ def referral_program_policy(_firebase_uid: str = Depends(require_firebase_auth))
         settings = get_active_program_settings()
     except ProgramSettingsUnavailable:
         raise HTTPException(status_code=503, detail={"code": "REFERRAL_PROGRAM_SETTINGS_OFF"})
+    period = get_scoring_period_policy()
     return {
         "version": settings.version,
         "challenge_duration_days": 7
         if next_weekly_cutoff(datetime.now(timezone.utc), settings.weekly_schedule)
         else None,
-        "points": settings.points,
-        "streak_rules": settings.streak_rules,
+        "points": {
+            key: 0 if isinstance(value, (int, float)) else value
+            for key, value in settings.points.items()
+        }
+        if period
+        else settings.points,
+        "streak_rules": {**settings.streak_rules, "bonus_points": 0}
+        if period
+        else settings.streak_rules,
         "weekly_schedule": settings.weekly_schedule,
         "weekly_prizes_enabled": settings.feature_active,
-        "flash_bonus_enabled": bool(settings.flash_windows),
+        "flash_bonus_enabled": False if period else bool(settings.flash_windows),
+        **({"scoring_period": period} if period else {}),
     }
 
 
@@ -356,6 +370,30 @@ def referral_weekly_challenge(_firebase_uid: str = Depends(require_firebase_auth
 class ProductActivityRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     message_id: UUID
+
+
+class PresenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    client_session_id: UUID
+    sequence: StrictInt = Field(ge=0, le=2**63 - 1)
+    foreground: StrictBool
+    recent_interaction: StrictBool
+
+
+@router.post("/presence")
+def referral_presence(
+    payload: PresenceRequest,
+    response: Response,
+    firebase_uid: str = Depends(require_firebase_auth),
+):
+    from hushh_mcp.services.one_referral_presence_service import record_presence
+    from hushh_mcp.services.one_referral_service import sync_referral_qualification_from_onboarding
+
+    response.headers["Cache-Control"] = "private, no-store"
+    result = record_presence(firebase_uid, **payload.model_dump())
+    if result.get("qualified_by_presence") or result.get("verified_completed_actions"):
+        result["qualification"] = sync_referral_qualification_from_onboarding(firebase_uid)
+    return result
 
 
 @router.post("/activity")
@@ -450,12 +488,17 @@ async def _referral_event_stream(user_id: str, request: Request):
     stream can never become a second, quieter place where that decision is made.
     """
     queue = get_referral_queue(user_id)
-    # Tells the client the stream is live, so it can stop polling immediately
-    # rather than after one more interval.
     try:
+        active, generation = get_referral_listener_state()
+        if not active:
+            return
         yield {"event": "ready", "data": json.dumps({"channel": "referrals"})}
+        # The queue is now registered: recover writes racing connection setup.
+        # Older clients refresh at response headers, before this subscription.
+        yield {"event": "referral_changed", "data": json.dumps({"reason": "resync"})}
         while True:
-            if await request.is_disconnected():
+            active, current_generation = get_referral_listener_state()
+            if not active or current_generation != generation or await request.is_disconnected():
                 break
             try:
                 message = await asyncio.wait_for(queue.get(), timeout=_HEARTBEAT_SECONDS)
@@ -466,6 +509,11 @@ async def _referral_event_stream(user_id: str, request: Request):
                 }
                 continue
 
+            if (
+                message.get("listener_unavailable")
+                or get_referral_listener_state()[1] != generation
+            ):
+                break
             yield {
                 "event": "referral_changed",
                 "data": json.dumps({"reason": message.get("reason", "changed")}),
@@ -487,6 +535,8 @@ async def referral_events(
     the token rather than by anything in the URL: a stream keyed on a path
     parameter is a stream someone can point at another person.
     """
+    if not get_referral_listener_state()[0]:
+        raise HTTPException(status_code=503, detail="Referral live updates unavailable")
     return EventSourceResponse(
         _referral_event_stream(firebase_uid, request),
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

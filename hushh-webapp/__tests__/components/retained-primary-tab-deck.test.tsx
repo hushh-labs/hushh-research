@@ -17,6 +17,7 @@ const mountCounts = vi.hoisted(() => ({
   oneMounts: 0,
   connectMounts: 0,
   feedMounts: 0,
+  throwFeed: false,
 }));
 
 vi.mock("@/lib/referral/use-redeem-referral-attribution", () => ({
@@ -88,6 +89,9 @@ vi.mock("@/app/connect/page-client", () => ({
 vi.mock("@/components/feed/feed-funding-detail", () => ({
   FeedWithRecordDetail: () => {
     mountCounts.feedMounts += 1;
+    if (mountCounts.throwFeed) {
+      throw new Error("synthetic feed render crash with secret payload");
+    }
     return <div data-testid="retained-feed-surface">Feed Workspace</div>;
   },
 }));
@@ -244,5 +248,70 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
     handle.cancel();
     expect(cancelSpy).toHaveBeenCalledOnce();
     expect(Math.abs(latestVel)).toBeGreaterThan(0);
+  });
+
+  it("isolates a render crash in one retained tab without unmounting sibling workspaces or leaking error text", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      mountCounts.throwFeed = false;
+      const view = render(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="chat"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+
+      const chatNode = await screen.findByTestId("retained-chat-surface");
+      act(() => {
+        screen.getByRole("button", { name: "Mutate draft" }).click();
+      });
+      expect(screen.getByText("edited-draft")).toBeInTheDocument();
+
+      mountCounts.throwFeed = true;
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="feed"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+
+      expect(
+        await screen.findByTestId("workspace-surface-error-tab-feed"),
+      ).toBeVisible();
+
+      // Sibling Chat workspace and its in-memory state remain alive without remount:
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="chat"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      expect(screen.getByTestId("retained-chat-surface")).toBe(chatNode);
+      expect(screen.getByText("edited-draft")).toBeInTheDocument();
+
+      // Recovery inside Feed succeeds on Try again once the error clears:
+      mountCounts.throwFeed = false;
+      view.rerender(
+        <RetainedPrimaryTabDeck
+          enabled
+          activeSlot="feed"
+          showFeedNotificationBanner={false}
+          showNotificationPermissionDialog={false}
+        />,
+      );
+      act(() => {
+        screen.getByRole("button", { name: "Try again" }).click();
+      });
+      expect(await screen.findByTestId("retained-feed-surface")).toBeVisible();
+    } finally {
+      mountCounts.throwFeed = false;
+      errorSpy.mockRestore();
+    }
   });
 });

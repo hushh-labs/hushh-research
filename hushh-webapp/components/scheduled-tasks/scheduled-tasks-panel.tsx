@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   DialogTrigger,
@@ -17,13 +19,16 @@ import {
   MAIL_FOLLOWUP_TEMPLATE,
   ONE_TASK_TEMPLATE,
   PodScheduledTasksClient,
+  PodScheduleError,
   SCHEDULE_WEEKDAYS,
+  formatLocalScheduleDateTime,
   type ScheduleControl,
   type ScheduledRun,
   type ScheduledTask,
   type ScheduledTasksStatus,
 } from "@/lib/services/pod-scheduled-tasks";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { localScheduleInput } from "@/lib/agent/file-schedule-proposal";
 import { ROUTES } from "@/lib/navigation/routes";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { ApiService } from "@/lib/services/api-service";
@@ -33,8 +38,8 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { MediumRowLabel, SectionLabel } from "@/components/app-ui/typography";
 import { CalendarClock, ChevronRight, RefreshCw } from "@/components/icons";
-import { resolveAppEnvironment } from "@/lib/app-env";
 import { ScheduleAgentRunDialog } from "./schedule-agent-run-dialog";
+import { ScheduleOccurrenceDialog } from "./schedule-occurrence-dialog";
 
 export const scheduledTaskLabels: Record<ScheduledTask["state"], string> = {
   pending_delivery: "Scheduling",
@@ -62,10 +67,13 @@ const controlLabels: Record<ScheduleControl, { pending: string; success: string 
   cancel: { pending: "Cancelling task…", success: "Task cancelled" },
   skip_next: { pending: "Skipping next run…", success: "Next run skipped" },
   run_now: { pending: "Requesting a run…", success: "Run requested" },
+  reschedule_next: { pending: "Changing the next run…", success: "Next run time updated" },
+  skip_occurrence: { pending: "Skipping the selected run…", success: "Run skipped" },
+  reschedule_occurrence: { pending: "Moving the selected run…", success: "Run time updated" },
 };
 
-function runSummary(run: ScheduledRun): string {
-  const when = new Date((run.finished_at ?? run.started_at) * 1000).toLocaleString();
+export function runSummary(run: ScheduledRun): string {
+  const when = formatLocalScheduleDateTime(run.finished_at ?? run.started_at);
   return `${runLabels[run.state] ?? "Unavailable"} · ${when}`;
 }
 
@@ -87,7 +95,9 @@ export function ScheduledTasksPanel({ ownerId }: { ownerId: string }) {
   return <OwnerScheduledTasksPanel key={`${ownerId}:${generation}`} ownerId={ownerId} />;
 }
 
-export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.ONE_HOME, inline = false) {
+export function useScheduledTasksModel(
+  ownerId: string, route: string = ROUTES.ONE_HOME, inline = false, occurrenceLink: string | null = null,
+) {
   const [open, setOpen] = useState(false);
   const visible = open || inline;
   const [review, setReview] = useState<{
@@ -106,6 +116,18 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
     return true;
   };
   useBackLayer(route, open ? 2 : 0, close);
+  // Query-only navigation keeps Tasks mounted. A new occurrence needs a fresh read,
+  // but the first load already covers cold links and controls must finish undisturbed.
+  const observedLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!visible || !occurrenceLink) {
+      observedLink.current = null;
+      return;
+    }
+    if (busy || active.current || observedLink.current === occurrenceLink) return;
+    observedLink.current = occurrenceLink;
+    if (work.current) setReadRevision(value => value + 1);
+  }, [visible, occurrenceLink, busy]);
   useEffect(() => {
     if (!areScheduledTasksAvailable() || !visible) return;
     const owner = snapshotValidatedAuthSessionPrincipal();
@@ -122,9 +144,7 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
       .then(async (hosting) => {
         if (!current()) return null;
         if (hosting.hostingMode !== "byoc" && hosting.hostingMode !== "hussh_pods") {
-          setPlacementMessage(hosting.hostingMode === "shared"
-            ? "Scheduling requires a private agent."
-            : "Finish setting up Agent One to schedule work.");
+          setPlacementMessage("Finish setting up Agent One to schedule work.");
           return null;
         }
         return client.status(request.signal);
@@ -132,10 +152,12 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
       .then((value) => {
         if (current() && value) setReview({ client, status: value });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (current()) {
           setMessage(
-            "Connect and unlock your cloud agent to view scheduled tasks.",
+            error instanceof Error && error.message === "PRIVATE_AGENT_UNLOCK_REQUIRED"
+              ? "Unlock your private agent to view scheduled runs."
+              : "Scheduled runs couldn’t load. Refresh to try again.",
           );
         }
       })
@@ -151,6 +173,8 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
   const control = async (
     task: ScheduledTask,
     operation: ScheduleControl,
+    runAt?: number,
+    originalRunAt?: number,
   ) => {
     const client = review?.client;
     const signal = work.current?.signal;
@@ -163,9 +187,22 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
     active.current = true;
     setBusy(task.id);
     let settledState: ScheduledTask["state"] | null = null;
-    const request = client.control(task, operation, signal).then((updated) => {
+    const action = originalRunAt !== undefined
+      ? client.control(task, operation, signal, runAt, originalRunAt)
+      : runAt === undefined
+      ? client.control(task, operation, signal)
+      : client.control(task, operation, signal, runAt);
+    let refusal = "Could not confirm the change. Refresh scheduled runs to check.";
+    const request = action.then((updated) => {
       settledState = updated.state;
       return updated;
+    }, (error: unknown) => {
+      if (error instanceof PodScheduleError && error.code === "SCHEDULE_RESCHEDULE_OUTSIDE_OCCURRENCE") {
+        refusal = originalRunAt === undefined
+          ? "Choose a time that keeps the next regular run on its schedule."
+          : "Choose a time between the neighboring runs and within your approved access.";
+      }
+      throw error;
     });
     const notification = morphyToast.promise(request, {
       loading: controlLabels[operation].pending,
@@ -174,7 +211,9 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
           ? "Stopping current work"
           : controlLabels[operation].success;
       },
-      error: "Could not confirm the change. Refresh scheduled runs to check.",
+      get error() {
+        return refusal;
+      },
       isCurrent: current,
     });
     const retire = () => {
@@ -197,8 +236,10 @@ export function useScheduledTasksModel(ownerId: string, route: string = ROUTES.O
             },
           } : previous,
       );
+      return true;
     } catch {
       // The promise toast owns transient action feedback; retain the last observation.
+      return false;
     } finally {
       signal.removeEventListener("abort", retire);
       active.current = false;
@@ -220,7 +261,7 @@ function OwnerScheduledTasksPanel({ ownerId }: { ownerId: string }) {
   return <ScheduledTasksPanelBody model={useScheduledTasksModel(ownerId)} />;
 }
 
-function scheduledStateLabel(task: ScheduledTask) {
+export function scheduledStateLabel(task: ScheduledTask) {
   return task.run_now_pending ? "Run requested" : scheduledTaskLabels[task.state];
 }
 
@@ -229,14 +270,18 @@ export function ScheduledRunInformation({ task, renderResult }: {
   renderResult?: (run: ScheduledRun) => ReactNode;
 }) {
   const earlierRuns = task.recent_runs?.filter(run => run.id !== task.last_run?.id);
-  const repeat = task.weekdays?.map(day => SCHEDULE_WEEKDAYS[day]).join(", ") ?? repeatLabels[task.repeat];
+  const repeat = task.monthly_rule === "last_day" ? "Last day of each month" :
+    task.weekdays?.map(day => SCHEDULE_WEEKDAYS[day]).join(", ") ?? repeatLabels[task.repeat];
   return (
     <div className="space-y-1">
       <p role="status">{scheduledStateLabel(task)}</p>
       {task.state === "scheduled" && (
-        <p>Next run: {new Date(task.next_run_at * 1000).toLocaleString()}</p>
+        <p>Next run: {formatLocalScheduleDateTime(task.next_run_at)}</p>
       )}
       <p>{repeat}</p>
+      {task.missed_run_policy && (
+        <p>Missed runs · {task.missed_run_policy === "skip" ? "Skip" : "Run latest once"}</p>
+      )}
       <p>{scheduledRunSummary(task)}</p>
       {task.last_run && renderResult?.(task.last_run)}
       {task.last_run?.state === "outcome_uncertain" && <p>Check the result before scheduling again.</p>}
@@ -256,9 +301,23 @@ export function ScheduledRunActions({ task, model }: {
   task: ScheduledTask;
   model: ReturnType<typeof useScheduledTasksModel>;
 }) {
-  const { busy, checking, control, status } = model;
+  const { busy, checking, client, control, status } = model;
   const disabled = checking || Boolean(busy);
   const scheduled = task.state === "scheduled" && !task.run_now_pending;
+  const recurring = scheduled && task.repeat !== "once" &&
+    (task.capability === FILE_ORGANIZATION_TEMPLATE || task.capability === ONE_TASK_TEMPLATE);
+  const canManageOccurrence = recurring && status?.occurrence_options_available === true;
+  const canReschedule = recurring && !canManageOccurrence && status?.reschedule_next_available === true;
+  const [manageOpen, setManageOpen] = useState(false);
+  const [newRunTime, setNewRunTime] = useState<string | null>(null);
+  const closeReschedule = () => {
+    if (!busy) setNewRunTime(null);
+    return true;
+  };
+  useBackLayer(ROUTES.ONE_TASKS, canReschedule && newRunTime !== null ? 3 : 0, closeReschedule);
+  const newRunAt = Math.floor(Date.parse(newRunTime ?? "") / 1000);
+  const validNewTime = newRunAt >= Date.now() / 1000 + 60 && newRunAt < task.authorization_expires_at &&
+    newRunAt !== task.next_run_at && localScheduleInput(newRunAt * 1000) === newRunTime;
   return (
     <div className="flex max-w-full flex-wrap items-center gap-1 empty:hidden">
       {["scheduled", "pending_delivery"].includes(task.state) && (
@@ -270,7 +329,44 @@ export function ScheduledRunActions({ task, model }: {
       {scheduled && status?.run_now_available && task.capability !== MAIL_FOLLOWUP_TEMPLATE && (
         <Button variant="ghost" size="compact" disabled={disabled || task.next_run_at < Date.now() / 1000 + 60} onClick={() => void control(task, "run_now")}>Run now</Button>
       )}
-      {scheduled && task.repeat !== "once" && status?.repeat_modes?.includes("monthly") && (
+      {canManageOccurrence && client && (
+        <ScheduleOccurrenceDialog task={task} client={client} busy={disabled}
+          open={manageOpen} onOpenChange={setManageOpen}
+          onConfirm={(operation, originalAt, runAt) => control(task, operation, runAt, originalAt)} />
+      )}
+      {canReschedule && (
+        <Dialog modal open={newRunTime !== null} onOpenChange={(open) => {
+          if (open) setNewRunTime(localScheduleInput(task.next_run_at * 1000));
+          else closeReschedule();
+        }}>
+          <DialogTrigger asChild>
+            <Button variant="ghost" size="compact" disabled={disabled}>Change next run time</Button>
+          </DialogTrigger>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Change next run time</DialogTitle>
+              <DialogDescription>Choose a time for this run within the current recurrence. The series keeps its regular schedule.</DialogDescription>
+            </DialogHeader>
+            <form className="grid gap-4" onSubmit={async (event) => {
+              event.preventDefault();
+              if (!disabled && validNewTime && await control(task, "reschedule_next", newRunAt)) {
+                setNewRunTime(null);
+              }
+            }}>
+              <label className="grid gap-1.5 text-sm">
+                Run at ({Intl.DateTimeFormat().resolvedOptions().timeZone})
+                <Input type="datetime-local" required value={newRunTime ?? ""} disabled={disabled}
+                  onChange={(event) => setNewRunTime(event.target.value)} />
+              </label>
+              <DialogFooter>
+                <Button type="button" variant="ghost" disabled={disabled} onClick={closeReschedule}>Cancel</Button>
+                <Button type="submit" disabled={disabled || !validNewTime}>Confirm new time</Button>
+              </DialogFooter>
+            </form>
+          </DialogContent>
+        </Dialog>
+      )}
+      {!canManageOccurrence && scheduled && task.repeat !== "once" && status?.repeat_modes?.includes("monthly") && (
         <Button variant="ghost" size="compact" disabled={disabled || !status?.available} onClick={() => void control(task, "skip_next")}>Skip next run</Button>
       )}
       {!["cancelled", "completed", "cancelling"].includes(task.state) && (
@@ -294,7 +390,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
   const ordered = [...(status?.tasks ?? [])].sort((a, b) => a.next_run_at - b.next_run_at);
   const tasks = preferredScheduledTasks(ordered, selectedId);
   const canScheduleFile = inline && status?.available && status.templates.includes(FILE_ORGANIZATION_TEMPLATE);
-  const canScheduleAgent = inline && resolveAppEnvironment() === "development" &&
+  const canScheduleAgent = inline && areScheduledTasksAvailable() &&
     status?.available && status.templates.includes(ONE_TASK_TEMPLATE);
 
   const actions = (

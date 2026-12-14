@@ -18,7 +18,7 @@ import type { ConnectorsPanelPresentation, ConnectorDetailPresentation } from "@
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import type { PrepareRecovery } from "@/lib/connections/custom-connector-setup";
-import { connectorAccessPurpose } from "@/lib/agent/connector-access-copy";
+import { connectorAccessPurpose, googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 
 /** Connector setup stays on the existing owner-vault and pod transport paths. */
@@ -55,7 +55,7 @@ export function PrivateOwnerConnectorsPanel(props: {
   const render = (custom: CustomConnectorSettingsModel | null, customBody: ReactNode) => {
     const inDrawer = props.surface !== "profile";
     const entry = google.entries.find(item => item.connector === selected);
-    const disabled = !google.enabled || google.busy !== null;
+    const disabled = !google.enabled || google.busy !== null || google.mailAccountBusyId !== null;
     const showGoogleRefresh = Boolean(
       entry &&
         (entry.connected ||
@@ -63,11 +63,14 @@ export function PrivateOwnerConnectorsPanel(props: {
           entry.status === "Your agent could not verify this connection" ||
           google.handoff),
     );
+    const entryAccounts = entry?.accounts ?? (entry?.connector === "gmail" ? google.mailAccounts : []);
+    const showGoogleAccounts = Boolean(entry && entryAccounts.length > 0);
     const webDetailBody = entry ? (
       <section className="space-y-4" data-connector-detail={entry.connector} data-testid={`private-connector-detail-${entry.connector}`}>
         {/* Header already renders `[Icon] <Label>` via origin-to-detail continuity; omit redundant eyebrow above the card. */}
         <SettingsGroup separatorInset>
           <SettingsRow title="Connection" description={entry.status} />
+          {entry.accountsCheckedAt ? <SettingsRow title="Accounts checked" description={entry.accountsCheckedAt} /> : null}
           <SettingsRow title="Purpose" description={entry.purpose} />
           {entry.connected ? (
             <SettingsRow
@@ -86,22 +89,89 @@ export function PrivateOwnerConnectorsPanel(props: {
             />
           ) : null}
         </SettingsGroup>
+        {showGoogleAccounts && entry ? (
+          <SettingsGroup
+            title="Connected accounts"
+            separatorInset
+            testId={entry.connector === "gmail" ? "private-gmail-accounts-group" : `private-${entry.connector}-accounts-group`}
+          >
+            {entryAccounts.map((account) => {
+              const accountBusy = google.mailAccountBusyId === account.accountId;
+              const accountStatus = googleAccountAccessLabel(account);
+              return (
+                <SettingsRow
+                  key={account.accountId}
+                  testId={entry.connector === "gmail" ? `private-gmail-account-${account.accountId}` : `private-${entry.connector}-account-${account.accountId}`}
+                  title={account.email || "Google account"}
+                  description={accountStatus}
+                  textOverflow="truncate"
+                  trailing={
+                    account.status === "needs_reauth" ? (
+                      <Button
+                        variant="outline"
+                        size="row"
+                        disabled={disabled}
+                        onClick={() => void (google.reconnectConnectorAccount ? google.reconnectConnectorAccount(entry.connector, account) : google.reconnectMailAccount(account))}
+                      >
+                        {accountBusy ? "Working…" : "Reconnect"}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="row"
+                        disabled={disabled}
+                        aria-label={`Disconnect ${account.email || `${entry.label} account`}`}
+                        onClick={() => void (google.disconnectConnectorAccount ? google.disconnectConnectorAccount(entry.connector, account) : google.disconnectMailAccount(account))}
+                      >
+                        {accountBusy ? "Working…" : "Disconnect"}
+                      </Button>
+                    )
+                  }
+                />
+              );
+            })}
+          </SettingsGroup>
+        ) : null}
         {entry.permissions.length > 0 && <CalendarPermissionList permissions={entry.permissions} />}
         <div className="flex flex-wrap items-center gap-2" data-connector-action-bar="true">
+          {entry.canAddAccount ? (
+            <Button
+              variant="default"
+              size="compact"
+              data-testid={entry.connector === "gmail" ? "private-gmail-add-account" : `private-${entry.connector}-add-account`}
+              data-connector-action="add-account"
+              disabled={disabled}
+              onClick={() => void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount())}
+            >
+              {google.busy === entry.connector ? "Working…" : "Add another account"}
+            </Button>
+          ) : null}
           {entry.allowChanges ? (
-            <Button variant="default" size="compact" data-connector-action="primary" disabled={disabled} onClick={() => void google.run(entry.connector, false)}>
+            <Button variant={entry.canAddAccount ? "outline" : "default"} size="compact" data-connector-action="primary" disabled={disabled} onClick={() => void google.run(entry.connector, false)}>
               Allow changes
             </Button>
           ) : null}
-          <Button
-            variant={entry.connected ? "outline" : "default"}
-            size="compact"
-            data-connector-action={entry.connected ? "destructive" : "primary"}
-            disabled={disabled}
-            onClick={() => void google.run(entry.connector, entry.connected)}
-          >
-            {google.busy === entry.connector ? "Working…" : entry.connected ? "Disconnect" : "Connect"}
-          </Button>
+          {!(showGoogleAccounts && entryAccounts.length > 1) ? (
+            <Button
+              variant={entry.connected ? "outline" : "default"}
+              size="compact"
+              data-connector-action={entry.connected ? "destructive" : "primary"}
+              disabled={disabled}
+              onClick={() => void google.run(entry.connector, entry.connected)}
+            >
+              {google.busy === entry.connector ? "Working…" : entry.connected ? "Disconnect" : "Connect"}
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="compact"
+              data-connector-action="destructive"
+              disabled={disabled}
+              onClick={() => void google.run(entry.connector, true)}
+            >
+              {google.busy === entry.connector ? "Working…" : "Disconnect all"}
+            </Button>
+          )}
           {showGoogleRefresh ? (
             <ShellActionSurface
               type="button"
@@ -213,13 +283,48 @@ export function PrivateOwnerConnectorsPanel(props: {
       .filter(entry => `${entry.name} ${entry.detail}`.toLowerCase().includes(query.toLowerCase()));
     const detail: ConnectorDetailPresentation | null = entry ? { kind: "private-google", status: entry.status, purpose: entry.purpose,
       permissions: entry.permissions,
-      message: google.message, notes: ["Connect Google directly to Agent One. Your agent asks you to confirm changes."], busy: google.busy !== null,
+      accounts: entryAccounts.map((account) => {
+        const accountBusy = google.mailAccountBusyId === account.accountId;
+        const accountStatus = googleAccountAccessLabel(account);
+        return {
+          key: account.accountId,
+          email: account.email || "Google account",
+          status: accountStatus,
+          primaryAction: account.status === "needs_reauth"
+            ? {
+                label: accountBusy ? "Working…" : "Reconnect",
+                disabled,
+                run: () => {
+                  void (google.reconnectConnectorAccount
+                    ? google.reconnectConnectorAccount(entry.connector, account)
+                    : google.reconnectMailAccount(account));
+                },
+              }
+            : {
+                label: accountBusy ? "Working…" : "Disconnect",
+                disabled,
+                destructive: true,
+                run: () => {
+                  void (google.disconnectConnectorAccount
+                    ? google.disconnectConnectorAccount(entry.connector, account)
+                    : google.disconnectMailAccount(account));
+                },
+              },
+        };
+      }),
+      message: google.message,
+      notes: [
+        ...(entry.accountsCheckedAt ? [`Accounts checked ${entry.accountsCheckedAt}`] : []),
+        "Connect Google directly to Agent One. Your agent asks you to confirm changes.",
+      ],
+      busy: google.busy !== null || google.mailAccountBusyId !== null,
       background: entry.connected ? entry.backgroundPrep : null,
       actions: [
+        ...(entry.canAddAccount ? [{ label: "Add another account", disabled, run: () => { void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount()); } }] : []),
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),
-        { label: google.busy === entry.connector ? "Working…" : entry.connected ? "Disconnect" : "Connect", disabled,
+        { label: google.busy === entry.connector ? "Working…" : entry.connected ? (entryAccounts.length > 1 ? "Disconnect all" : "Disconnect") : "Connect", disabled,
           destructive: entry.connected, run: () => { void google.run(entry.connector, entry.connected); } },
-        { label: "Refresh", disabled, run: () => { void google.refresh({ force: true }); } },
+        { label: "Refresh", disabled, run: () => { void google.refresh({ force: true, includeAccounts: true }); } },
       ] } : selected === "plaid" ? plaid.detailPresentation
       : selected === "stripe" ? { kind: "private-stripe", status: stripe.checking ? "Checking Stripe tools and Sandbox account…" : STRIPE_CONNECTION_STATUS[stripe.status],
       purpose: "Use Payments and earnings to fund purchases and receive earnings. Stripe tool sign-in is optional for sharing.", message: "", busy: stripe.busy || stripe.checking,

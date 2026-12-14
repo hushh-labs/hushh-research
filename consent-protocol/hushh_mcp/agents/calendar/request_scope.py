@@ -22,7 +22,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from hushh_mcp.hushh_adk.manifest import ManifestLoader
 from hushh_mcp.hushh_adk.single_turn import build_single_turn_agent, run_single_turn
-from hushh_mcp.one_adk.external_read_boundary import untrusted_external_read_active
+from hushh_mcp.one_adk.external_read_boundary import (
+    calendar_read_lineage,
+    calendar_review_admitted,
+    calendar_untrusted_read,
+)
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
 
 STATE_REQUEST_SCOPE = "temp:hussh:calendar_request_scope"
@@ -64,6 +68,7 @@ def _request_key(context: Any, messages: tuple[str, ...]) -> str:
                 context.state.get("hussh:conversation_id"),
                 getattr(context, "invocation_id", None),
                 messages,
+                calendar_read_lineage(context),
             ]
         ).encode()
     ).hexdigest()
@@ -237,11 +242,11 @@ async def request_scope(context: Any) -> tuple[Action, ...]:
                 return ()
             cached = json.loads(resolved)
             if cached["key"] == key:
-                return tuple(cached["actions"])
+                return tuple(cached["actions"]) if calendar_review_admitted(context) else ()
         except (ValueError, KeyError, TypeError):
             return ()
     had_raw_guest_state = bool(context.state.get(STATE_GUEST_CLARIFICATION))
-    untrusted_read = untrusted_external_read_active(context)
+    untrusted_read = calendar_untrusted_read(context)
     pending = admitted_pending(context)
     if (
         not untrusted_read
@@ -282,7 +287,7 @@ async def request_scope(context: Any) -> tuple[Action, ...]:
         if not scope_messages:
             return ()
         scope = await assess_scope(context, scope_messages)
-        if messages != current_user_messages(context):
+        if key != _request_key(context, current_user_messages(context)):
             raise ValueError("Authenticated input changed during assessment")
         sources = {"current": scope_messages, "pending": tuple(pending.messages) if pending else ()}
         if any(
@@ -291,6 +296,16 @@ async def request_scope(context: Any) -> tuple[Action, ...]:
             for item in scope.evidence
         ):
             raise ValueError("Scope evidence does not match authenticated input")
+        if (
+            untrusted_read
+            and scope.allowed_actions
+            and not any(
+                item.source == "current"
+                and item.message_index >= len(scope_messages) - len(messages)
+                for item in scope.evidence
+            )
+        ):
+            raise ValueError("Prior messages alone cannot authorize an external-read review")
         evidence_sources = {item.source for item in scope.evidence}
         if scope.continuation:
             if pending is None or evidence_sources != {"current", "pending"}:
@@ -317,7 +332,7 @@ async def request_scope(context: Any) -> tuple[Action, ...]:
         ttl_seconds=180,
     )
     logger.info("calendar.request_scope outcome=%s", "read_only" if scope.read_only else "review")
-    return tuple(scope.allowed_actions)
+    return tuple(scope.allowed_actions) if calendar_review_admitted(context) else ()
 
 
 def scope_receipt(context: Any) -> dict[str, Any] | None:
@@ -330,11 +345,13 @@ def scope_receipt(context: Any) -> dict[str, Any] | None:
 
 
 def proof_current(context: Any, proof: dict[str, Any]) -> bool:
-    return proof.get("key") == _request_key(context, current_user_messages(context))
+    return calendar_review_admitted(context) and proof.get("key") == _request_key(
+        context, current_user_messages(context)
+    )
 
 
 async def require_action(context: Any, action: Action) -> dict[str, Any] | None:
-    if action in await request_scope(context):
+    if action in await request_scope(context) and calendar_review_admitted(context):
         return None
     return scope_refusal(action, context)
 

@@ -961,12 +961,14 @@ export class AuthService {
         >["user"]
       >;
       let idToken = "";
+      let googleOAuthIdToken = "";
       let accessToken: string | undefined;
       let isNewUser: boolean | undefined;
       if (Capacitor.getPlatform() === "android") {
         const result = await this.boundedAndroidGoogleSignIn();
         nativeAuthUser = result.user;
         idToken = result.idToken;
+        googleOAuthIdToken = result.idToken;
         accessToken = result.accessToken;
         isNewUser = result.isNewUser;
       } else {
@@ -979,8 +981,9 @@ export class AuthService {
         nativeAuthUser = result.user;
         const nativeIdTokenResult =
           await FirebaseAuthentication.getIdToken();
+        googleOAuthIdToken = result.credential?.idToken || "";
         idToken =
-          nativeIdTokenResult.token || result.credential?.idToken || "";
+          nativeIdTokenResult.token || googleOAuthIdToken;
         accessToken = result.credential?.accessToken;
         isNewUser = result.additionalUserInfo?.isNewUser;
       }
@@ -1005,12 +1008,15 @@ export class AuthService {
       const staleJsOwner = Boolean(firebaseUser && firebaseUser.uid !== nativeUid);
       if (staleJsOwner) firebaseUser = null;
 
-      if (!firebaseUser && !staleJsOwner && idToken && accessToken) {
+      if (!firebaseUser && !staleJsOwner && googleOAuthIdToken && accessToken) {
         this.debugLog("🔄 [AuthService] Syncing with Firebase JS SDK...");
 
-        // We need a credential to sign in the JS SDK.
-        // We have the Google ID Token and Access Token from the native result.
-        const credential = GoogleAuthProvider.credential(idToken, accessToken);
+        // GoogleAuthProvider.credential requires the Google OAuth ID token,
+        // never a Firebase ID token from FirebaseAuthentication.getIdToken().
+        const credential = GoogleAuthProvider.credential(
+          googleOAuthIdToken,
+          accessToken,
+        );
 
         try {
           // Wrapped in a timeout to prevent hanging on iOS

@@ -32,6 +32,7 @@ vi.mock("@/lib/services/account-identity-service", () => ({
 
 import { PreVaultUserStateService } from "@/lib/services/pre-vault-user-state-service";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
+import { subscribeReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -42,6 +43,46 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+describe("persisted setup completion presence signal", () => {
+  it("does not wake on optimistic local setup, then wakes after server-confirmed completion", async () => {
+    apiJsonMock.mockReset();
+    const response = deferred<{ userId: string; setupCompleted: boolean }>();
+    apiJsonMock.mockReturnValue(response.promise);
+    const changed = vi.fn();
+    const unsubscribe = subscribeReferralPresenceEligibilityChanged(changed);
+    try {
+      PreVaultUserStateService.primeSetupResolved({ userId: "presence-setup-owner", skipped: false });
+      const saving = PreVaultUserStateService.updatePreVaultState(
+        "presence-setup-owner", { setupCompleted: true }, { idToken: "synthetic-token" },
+      );
+      expect(changed).not.toHaveBeenCalled();
+      response.resolve({ userId: "presence-setup-owner", setupCompleted: true });
+      await saving;
+      expect(changed).toHaveBeenCalledExactlyOnceWith("presence-setup-owner");
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  it("does not wake presence after a failed or unconfirmed setup write", async () => {
+    const changed = vi.fn();
+    const unsubscribe = subscribeReferralPresenceEligibilityChanged(changed);
+    try {
+      apiJsonMock.mockReset().mockRejectedValueOnce(new Error("unavailable"));
+      await expect(PreVaultUserStateService.updatePreVaultState(
+        "presence-unconfirmed-owner", { setupCompleted: true }, { idToken: "synthetic-token" },
+      )).rejects.toThrow("unavailable");
+      apiJsonMock.mockResolvedValueOnce({ userId: "presence-unconfirmed-owner", setupCompleted: false });
+      await PreVaultUserStateService.updatePreVaultState(
+        "presence-unconfirmed-owner", { setupCompleted: true }, { idToken: "synthetic-token" },
+      );
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      unsubscribe();
+    }
+  });
+});
 
 describe("PreVaultUserStateService.bootstrapState", () => {
   beforeEach(() => {
@@ -190,6 +231,27 @@ describe("PreVaultUserStateService.bootstrapState", () => {
     expect(
       JSON.parse(String((healCall?.[1] as RequestInit).body)),
     ).toMatchObject({ userId, setupCompleted: true });
+  });
+
+  it("does not self-heal setupCompleted when the backend explicitly reports hasVault=false", async () => {
+    const userId = "bootstrap-no-vault-no-heal-user";
+    getIdTokenMock.mockResolvedValue("firebase-token");
+    OneSetupCompletionHintService.markResolved(userId);
+    apiJsonMock.mockResolvedValueOnce({
+      userId,
+      hasVault: false,
+      vaultStatus: "placeholder",
+      setupCompleted: false,
+    });
+
+    await PreVaultUserStateService.bootstrapState(userId);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // A brand-new account with no vault in the active environment (e.g. after
+    // switching from UAT to Dark Production) must never have setupCompleted=true
+    // written to the backend from a stale device latch.
+    expect(apiJsonMock).toHaveBeenCalledTimes(1);
   });
 
   it("does not self-heal when the backend read is unknown (null)", async () => {

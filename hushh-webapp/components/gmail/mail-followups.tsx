@@ -1,9 +1,12 @@
 "use client";
 
-import type { MailBrief } from "@/lib/mail/mail-brief-client";
-import { mailBriefFailureCopy } from "@/lib/mail/mail-overview-copy";
+import { useState } from "react";
+
+import type { BriefStage, MailBrief, ScanWindowDays } from "@/lib/mail/mail-brief-client";
+import { briefStageLine, mailBriefFailureCopy } from "@/lib/mail/mail-overview-copy";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { AttentionCard, scanLine, type DraftRequest } from "./mail-brief";
+import { MailScanWindowChoice } from "./mail-scan-window";
 import type { WhyTarget } from "./mail-brief-why";
 import styles from "./mail-brief.module.css";
 
@@ -19,9 +22,13 @@ export function MailFollowups({
   draftFailure,
   onWhy,
   onDraft,
+  onDraftIntent,
+  onOpenIntent,
+  stage,
   onRetry,
   onReconnect,
   onUnlock,
+  scanWindow,
 }: {
   brief: BriefPart<MailBrief>;
   ownerInitial: string;
@@ -29,13 +36,35 @@ export function MailFollowups({
   draftFailure: { key: string; message: string } | null;
   onWhy: (target: WhyTarget) => void;
   onDraft: (request: DraftRequest) => void;
+  onDraftIntent?: (request: DraftRequest) => void;
+  /** The owner is reaching for a card's email (hover, focus, the start of a tap). Only a hint. */
+  onOpenIntent?: (sourceId: string) => void;
+  /** The step the hub is on while the brief loads. */
+  stage?: BriefStage | null;
   onRetry: () => void;
   onReconnect: () => void;
   onUnlock: () => void;
+  /** Asked once per mailbox, here as on the Overview. */
+  scanWindow?: { onChoose: (days: ScanWindowDays) => void; updating: boolean };
 }) {
+  const [chosen, setChosen] = useState(false);
   const items = brief.data?.attention ?? [];
   const failure = brief.error ? mailBriefFailureCopy(brief.error, { kept: Boolean(brief.data) }) : null;
   const loading = brief.status === "loading" && !brief.data;
+  // Nothing is read until the owner says how far back to look, so "None waiting" would be untrue.
+  if (brief.data?.window?.needed && scanWindow) {
+    return (
+      <div className={styles.brief} data-testid="mail-followups">
+        <MailScanWindowChoice
+          busy={chosen && scanWindow.updating}
+          onChoose={(days) => {
+            setChosen(true);
+            scanWindow.onChoose(days);
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div className={styles.brief} data-testid="mail-followups">
       <section className={styles.section} aria-labelledby="followups-title">
@@ -49,7 +78,12 @@ export function MailFollowups({
             </span>
           ) : null}
         </div>
-        {loading ? <div className={styles.skeleton} aria-busy="true" aria-label="Checking your recent mail" /> : null}
+        {loading ? (
+          <>
+            <div className={styles.skeleton} aria-busy="true" aria-label="Checking your recent mail" />
+            {stage && stage.stage !== "connecting" ? <p className={styles.state} role="status">{briefStageLine(stage)}</p> : null}
+          </>
+        ) : null}
         {failure ? (
           <div className={styles.state} role="alert">
             <p>{failure.message}</p>
@@ -79,6 +113,8 @@ export function MailFollowups({
                 failure={draftFailure?.key === item.id ? draftFailure.message : null}
                 onWhy={onWhy}
                 onDraft={onDraft}
+                onDraftIntent={onDraftIntent}
+                onOpenIntent={onOpenIntent}
               />
             ))}
           </ul>

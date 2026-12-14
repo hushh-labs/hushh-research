@@ -31,11 +31,15 @@ non-message subagents while strictly preventing inbox spam:
   10 allowed subagents (Location, Mail, Calendar, Finance, Files, Consent,
   Connect, Wallet, Memory, Career).
 - Anti-spam invariants:
+  - Strict zero-trust opt-in: missing preference rows equal disabled (`FALSE`)
+    for both Tier 3 (action/request reminders) and Tier 4 (post-visit ratings,
+    check-in wrap-ups, workflow checkpoints, and discovery guides).
   - Deterministic entity deduplication (`UNIQUE(owner_user_id, dedup_key)`).
   - Pre-send live state re-verification inside the claim transaction.
-  - Per-subagent 6h cooldown for non-urgent items (no cross-subagent daily cap
-    or overnight quiet-hours block, so multi-agent users receive timely
-    reminders across all subagents they actively use whenever relevant),
+  - Hard rolling 24h ceiling across all subagents (max 2 non-urgent emails and
+    max 3 total emails per 24h), 30-minute urgent burst spacing, user-local
+    timezone quiet hours (`22:00` to `08:00` local, ONLY when explicitly enabled
+    with a valid IANA timezone), per-subagent 6h cooldown for non-urgent items,
     30m discovery-guide de-confliction, 5m active-user suppression, and smart
     multi-item coalescing (2+ normal items -> 1 combined email).
   - Crash-safe claim-before-send (`sending` -> `accepted` | `uncertain`; never
@@ -57,7 +61,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -99,7 +103,12 @@ from hushh_mcp.services.support_email_service import (
 
 logger = logging.getLogger(__name__)
 
-# Anti-spam policy constants (zero-friction multi-agent defaults)
+# Anti-spam & strict opt-in policy constants (Issue #10554)
+DAILY_NON_URGENT_CAP = 2
+DAILY_TOTAL_CAP = 3
+URGENT_MIN_SPACING_MINUTES = 30
+QUIET_HOURS_START_HOUR = 22
+QUIET_HOURS_END_HOUR = 8
 SUBAGENT_COOLDOWN_HOURS = 6
 DISCOVERY_DECONFLICT_MINUTES = 30
 ACTIVE_SESSION_GRACE_MINUTES = 5
@@ -112,9 +121,97 @@ PENDING_REQUEST_MIN_EXPIRY_MINUTES = 15
 CALENDAR_HOLD_REMIND_WINDOW_HOURS = 6
 _MAX_TOKEN_CLOCK_SKEW_SECONDS = 300
 
-_LIFECYCLE_UNSUB_RE = re.compile(
-    r"^lifecycle\.([0-9a-f]{64})\.([1-9][0-9]{6,15})\.(0|[0-9a-f]{32})\.([a-z]{3,20})\.([0-9a-f]{64})$"
+TIER3_ACTION_TRIGGERS: frozenset[str] = frozenset(
+    {
+        "location.access_request_pending",
+        "location.circle_invite_pending",
+        "files.share_request_pending",
+        "files.query_request_pending",
+        "consent.scope_proposal_pending",
+        "consent.answer_request_pending",
+        "connect.advisor_review_pending",
+        "wallet.card_request_pending",
+        "calendar.hold_expiring",
+    }
 )
+
+TIER4_NUDGE_TRIGGERS: frozenset[str] = frozenset(
+    {
+        "location.checkin_expired",
+        "location.share_checkin_expired",
+        "location.share_expired_recipient",
+    }
+)
+
+_LIFECYCLE_UNSUB_RE = re.compile(
+    r"^lifecycle\.([0-9a-f]{64})\.([1-9][0-9]{6,15})\.(0|[0-9a-f]{32})\.([a-z0-9]{3,20})\.([0-9a-f]{64})$"
+)
+_HEADER_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
+
+
+def classify_trigger_tier(trigger_key: str) -> Literal["tier3", "tier4"]:
+    """Map any lifecycle reminder trigger to Tier 3 (actionables) or Tier 4 (nudges)."""
+    if str(trigger_key or "").strip() in TIER3_ACTION_TRIGGERS:
+        return "tier3"
+    return "tier4"
+
+
+def _row_get(row: Any, key: str, default: Any = None) -> Any:
+    if row is None:
+        return default
+    if isinstance(row, dict):
+        return row.get(key, default)
+    try:
+        return row[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+
+
+def _sanitize_header_text(value: str | None) -> str:
+    """Strip CR, LF, and all ASCII control characters so headers stay strictly RFC-safe."""
+    cleaned = _HEADER_CTRL_RE.sub(" ", str(value or ""))
+    return " ".join(cleaned.split()).strip()
+
+
+def compute_quiet_hours_defer_until(
+    *,
+    quiet_hours_enabled: bool,
+    time_zone: str | None,
+    now: datetime,
+) -> datetime | None:
+    """Return UTC wake time (`08:00` local) if `now` falls in `22:00..08:00` local quiet hours.
+
+    Evaluated ONLY when `quiet_hours_enabled` is explicitly True and `time_zone`
+    is a non-empty valid IANA zone. Never defers on unset/implicit UTC.
+    """
+    if not quiet_hours_enabled:
+        return None
+    tz_name = str(time_zone or "").strip()
+    if not tz_name:
+        return None
+    try:
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return None
+    utc_now = now.astimezone(timezone.utc) if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    local_now = utc_now.astimezone(tz)
+    if local_now.hour >= QUIET_HOURS_START_HOUR:
+        wake_date = local_now.date() + timedelta(days=1)
+    elif local_now.hour < QUIET_HOURS_END_HOUR:
+        wake_date = local_now.date()
+    else:
+        return None
+    local_wake = datetime(
+        wake_date.year,
+        wake_date.month,
+        wake_date.day,
+        QUIET_HOURS_END_HOUR,
+        0,
+        0,
+        tzinfo=tz,
+    )
+    return local_wake.astimezone(timezone.utc)
+
 
 _SUBAGENT_SECTION_LABELS: dict[str, str] = {
     "location": "Location",
@@ -144,7 +241,7 @@ _CHECKPOINT_COPY_CATALOG: dict[tuple[str, str], dict[str, str]] = {
         "subject": "Your role application review is ready to finish.",
         "preheader": "Pick up where you left off in One Career.",
         "headline": "Continue your role application.",
-        "body": "You started reviewing a role application in One Career — jump back in whenever you’re ready.",
+        "body": "You started reviewing a role application in One Career. Jump back in whenever you're ready.",
         "context_label": "APPLICATION PAUSED",
         "context_detail": "Your role application review is waiting where you left off.",
         "cta_label": "Continue Application",
@@ -164,7 +261,7 @@ _CHECKPOINT_COPY_CATALOG: dict[tuple[str, str], dict[str, str]] = {
         "subject": "Pick up your portfolio review in One.",
         "preheader": "Your Finance review is waiting where you left off.",
         "headline": "Continue your portfolio review.",
-        "body": "You paused a portfolio review in One Finance — pick it back up whenever you have a minute.",
+        "body": "You paused a portfolio review in One Finance. Pick it back up whenever you have a minute.",
         "context_label": "REVIEW PAUSED",
         "context_detail": "Continue where you left off in One Finance.",
         "cta_label": "Resume Finance Review",
@@ -172,7 +269,7 @@ _CHECKPOINT_COPY_CATALOG: dict[tuple[str, str], dict[str, str]] = {
     },
     ("mail", "unsent_draft"): {
         "subject": "You left a reply draft waiting in One Mail.",
-        "preheader": "Review and send whenever you’re ready.",
+        "preheader": "Review and send whenever you're ready.",
         "headline": "Finish your email draft.",
         "body": "You started drafting a reply in One Mail and left before sending. Open it to review, edit, or discard.",
         "context_label": "UNSENT DRAFT",
@@ -184,7 +281,7 @@ _CHECKPOINT_COPY_CATALOG: dict[tuple[str, str], dict[str, str]] = {
         "subject": "Your imported memory notes are ready to save.",
         "preheader": "Review what One prepared before saving to your Vault.",
         "headline": "Finish your Memory import.",
-        "body": "You started importing your memory into One and paused before saving. Review and confirm whenever you’re ready.",
+        "body": "You started importing your memory into One and paused before saving. Review and confirm whenever you're ready.",
         "context_label": "IMPORT READY",
         "context_detail": "Your imported Memory notes are waiting for review.",
         "cta_label": "Review Memory Import",
@@ -192,7 +289,7 @@ _CHECKPOINT_COPY_CATALOG: dict[tuple[str, str], dict[str, str]] = {
     },
     ("wallet", "card_draft_pending"): {
         "subject": "Your Wallet card draft is waiting in One.",
-        "preheader": "Finish saving your card whenever you’re ready.",
+        "preheader": "Finish saving your card whenever you're ready.",
         "headline": "Finish saving your Wallet card.",
         "body": "You started setting up a card in One Wallet and left before saving.",
         "context_label": "CARD DRAFT",
@@ -222,9 +319,9 @@ _CHECKPOINT_COPY_CATALOG: dict[tuple[str, str], dict[str, str]] = {
     },
     ("mail", "followup_review_pending"): {
         "subject": "Your Mail follow-ups are ready for a quick check.",
-        "preheader": "Review open email follow-ups whenever you’re ready.",
+        "preheader": "Review open email follow-ups whenever you're ready.",
         "headline": "Review your Mail follow-ups.",
-        "body": "You paused reviewing open follow-ups in One Mail — jump back in anytime to wrap them up.",
+        "body": "You paused reviewing open follow-ups in One Mail. Jump back in anytime to wrap them up.",
         "context_label": "FOLLOW-UPS WAITING",
         "context_detail": "Your Mail follow-up review is ready where you left off.",
         "cta_label": "Open Mail",
@@ -232,7 +329,7 @@ _CHECKPOINT_COPY_CATALOG: dict[tuple[str, str], dict[str, str]] = {
     },
     ("calendar", "event_draft_pending"): {
         "subject": "Your Calendar schedule draft is waiting in One.",
-        "preheader": "Confirm or adjust your timing whenever you’re ready.",
+        "preheader": "Confirm or adjust your timing whenever you're ready.",
         "headline": "Finish scheduling your event.",
         "body": "You started setting up a meeting or schedule update in One Calendar and paused before confirming.",
         "context_label": "SCHEDULE PAUSED",
@@ -244,7 +341,7 @@ _CHECKPOINT_COPY_CATALOG: dict[tuple[str, str], dict[str, str]] = {
         "subject": "Your Privacy & Access review is waiting in One.",
         "preheader": "Review and confirm access on your terms.",
         "headline": "Finish your access review.",
-        "body": "You paused an access review in One Privacy & Access — nothing changes until you confirm.",
+        "body": "You paused an access review in One Privacy & Access. Nothing changes until you confirm.",
         "context_label": "ACCESS REVIEW",
         "context_detail": "Continue reviewing access settings in One.",
         "cta_label": "Open Privacy & Access",
@@ -288,8 +385,22 @@ class LifecycleCandidate:
 
 
 def lifecycle_reminders_enabled() -> bool:
-    raw = str(os.getenv("ONE_LIFECYCLE_REMINDERS_ENABLED", "true")).strip().lower()
-    return raw not in {"0", "false", "off", "no"}
+    """Return whether lifecycle reminder sweeps/drains are enabled on this lane.
+
+    Explicit ``ONE_LIFECYCLE_REMINDERS_ENABLED`` overrides the lane default.
+    When unset, defaults to ``False`` on ``production`` (staged opt-in activation)
+    and ``True`` on ``dev`` / ``uat``; fails closed on unknown lanes.
+    """
+    raw = os.getenv("ONE_LIFECYCLE_REMINDERS_ENABLED")
+    if raw is not None and raw.strip() != "":
+        return raw.strip().lower() not in {"0", "false", "off", "no"}
+    try:
+        from api.utils.firebase_auth import current_auth_lane
+
+        lane = str(current_auth_lane() or "").strip().lower()
+    except Exception:
+        return False
+    return lane in {"dev", "uat"}
 
 
 def enabled_lifecycle_subagents() -> frozenset[str]:
@@ -353,6 +464,11 @@ def _format_minutes_adjective(minutes: int | float | None) -> str:
     return _format_minutes_label(minutes)
 
 
+_VALID_UNSUB_SCOPES: frozenset[str] = frozenset({"all", "tier3", "tier4"}) | frozenset(
+    ALLOWED_LIFECYCLE_SUBAGENTS
+)
+
+
 def build_lifecycle_unsubscribe_token(
     owner_id: str,
     *,
@@ -366,7 +482,7 @@ def build_lifecycle_unsubscribe_token(
     if not 1 <= len(cleaned_owner) <= 128:
         raise ValueError("Invalid application owner ID")
     norm_scope = str(scope or "all").strip().lower()
-    if norm_scope != "all" and norm_scope not in ALLOWED_LIFECYCLE_SUBAGENTS:
+    if norm_scope not in _VALID_UNSUB_SCOPES:
         raise ValueError("Invalid unsubscribe scope")
     owner_hash = account_deletion_user_hash(cleaned_owner).removeprefix("sha256:")
     stamp_us = int(time.time() * 1_000_000) if issued_at_us is None else int(issued_at_us)
@@ -387,7 +503,7 @@ def parse_lifecycle_unsubscribe_token(token: str) -> dict[str, Any]:
     if not match:
         raise ValueError("Invalid unsubscribe link")
     owner_hash, stamp_us_text, gen_hex, scope, signature = match.groups()
-    if scope != "all" and scope not in ALLOWED_LIFECYCLE_SUBAGENTS:
+    if scope not in _VALID_UNSUB_SCOPES:
         raise ValueError("Invalid unsubscribe link")
     stamp_us = int(stamp_us_text)
     max_allowed_us = (int(time.time()) + _MAX_TOKEN_CLOCK_SKEW_SECONDS) * 1_000_000 + 999_999
@@ -409,6 +525,72 @@ def parse_lifecycle_unsubscribe_token(token: str) -> dict[str, Any]:
     }
 
 
+async def _suppress_pending_outbox_for_scope(conn: Any, *, user_id: str, scope: str) -> None:
+    """Explicitly suppress matching pending outbox rows inside the active transaction."""
+    if not await _table_exists(conn, "public.one_lifecycle_email_outbox"):
+        return
+    if scope == "all":
+        await conn.execute(
+            """
+            UPDATE public.one_lifecycle_email_outbox
+               SET status = 'suppressed',
+                   suppress_reason = 'opted_out',
+                   updated_at = NOW()
+             WHERE owner_user_id = $1 AND status = 'pending'
+            """,
+            user_id,
+            timeout=5,
+        )
+    elif scope == "tier3":
+        await conn.execute(
+            """
+            UPDATE public.one_lifecycle_email_outbox
+               SET status = 'suppressed',
+                   suppress_reason = 'tier3_opted_out',
+                   updated_at = NOW()
+             WHERE owner_user_id = $1
+               AND status = 'pending'
+               AND trigger_key = ANY($2::text[])
+            """,
+            user_id,
+            sorted(TIER3_ACTION_TRIGGERS),
+            timeout=5,
+        )
+    elif scope == "tier4":
+        await conn.execute(
+            """
+            UPDATE public.one_lifecycle_email_outbox
+               SET status = 'suppressed',
+                   suppress_reason = 'tier4_opted_out',
+                   updated_at = NOW()
+             WHERE owner_user_id = $1
+               AND status = 'pending'
+               AND (
+                 trigger_key = ANY($2::text[])
+                 OR trigger_key LIKE 'checkpoint.%'
+               )
+            """,
+            user_id,
+            sorted(TIER4_NUDGE_TRIGGERS),
+            timeout=5,
+        )
+    else:
+        await conn.execute(
+            """
+            UPDATE public.one_lifecycle_email_outbox
+               SET status = 'suppressed',
+                   suppress_reason = 'subagent_muted',
+                   updated_at = NOW()
+             WHERE owner_user_id = $1
+               AND status = 'pending'
+               AND subagent_key = $2
+            """,
+            user_id,
+            scope,
+            timeout=5,
+        )
+
+
 async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
     """Honor a 1-click lifecycle reminder unsubscribe token with stale-link protection."""
     claims = parse_lifecycle_unsubscribe_token(token)
@@ -419,12 +601,12 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
 
     pool = await get_pool()
     async with pool.acquire(timeout=5) as conn, conn.transaction():
-        row = await conn.fetchrow(
-            "SELECT * FROM public.one_lifecycle_email_preferences WHERE user_hash = $1 FOR UPDATE",
+        lookup = await conn.fetchrow(
+            "SELECT user_id FROM public.one_lifecycle_email_preferences WHERE user_hash = $1",
             user_hash,
             timeout=5,
         )
-        if not row:
+        if not lookup:
             return {
                 "version": 1,
                 "unsubscribed": True,
@@ -432,7 +614,7 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                 "alreadyDisabled": True,
                 "scope": scope,
             }
-        user_id = str(row["user_id"])
+        user_id = str(lookup["user_id"])
         active_ids = await AccountDeletionLifecycleService.active_projection_user_ids(
             conn, user_ids=[user_id]
         )
@@ -445,10 +627,52 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                 "scope": scope,
             }
 
+        # Canonical advisory lock order: 448 -> 476 (never 476 -> 448)
+        has_attempt_prefs = scope in {"all", "tier4"} and await _table_exists(
+            conn, "public.one_attempt_email_preferences"
+        )
+        if has_attempt_prefs:
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 448))",
+                user_id,
+                timeout=5,
+            )
+        await conn.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 476))",
+            user_id,
+            timeout=5,
+        )
+
+        row = await conn.fetchrow(
+            "SELECT * FROM public.one_lifecycle_email_preferences WHERE user_id = $1 FOR UPDATE",
+            user_id,
+            timeout=5,
+        )
+        if not row:
+            return {
+                "version": 1,
+                "unsubscribed": True,
+                "revoked": False,
+                "alreadyDisabled": True,
+                "scope": scope,
+            }
+
+        action_on = bool(_row_get(row, "action_reminders_enabled", _row_get(row, "enabled", False)))
+        nudges_on = bool(
+            _row_get(row, "nudges_and_guides_enabled", _row_get(row, "enabled", False))
+        )
+        scope_currently_on = (
+            action_on
+            if scope == "tier3"
+            else nudges_on
+            if scope == "tier4"
+            else bool(row["enabled"] or action_on or nudges_on)
+        )
+
         # Stale-link fence: if user explicitly re-enabled AFTER this token was minted,
-        # ignore the older link (matches Ankit's P1 re-opt-in invariant).
-        chosen_at = row["chosen_at"]
-        if token_gen is not None and row["generation"] != token_gen and row["enabled"]:
+        # ignore the older link so a delayed unsubscribe cannot cancel a newer opt-in.
+        chosen_at = _row_get(row, "chosen_at")
+        if token_gen is not None and row["generation"] != token_gen and scope_currently_on:
             return {
                 "version": 1,
                 "unsubscribed": True,
@@ -456,7 +680,7 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                 "staleTokenIgnored": True,
                 "scope": scope,
             }
-        if chosen_at is not None and row["enabled"] and chosen_at > issued_at:
+        if chosen_at is not None and scope_currently_on and chosen_at > issued_at:
             return {
                 "version": 1,
                 "unsubscribed": True,
@@ -470,9 +694,48 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
             updated = await conn.fetchrow(
                 """
                 UPDATE public.one_lifecycle_email_preferences
-                   SET enabled = FALSE, revision = revision + 1,
-                       chosen_at = NOW(), updated_at = NOW()
-                 WHERE user_id = $1 AND enabled
+                   SET enabled = FALSE,
+                       action_reminders_enabled = FALSE,
+                       nudges_and_guides_enabled = FALSE,
+                       revision = revision + 1,
+                       chosen_at = NOW(),
+                       updated_at = NOW()
+                 WHERE user_id = $1
+                   AND (enabled OR action_reminders_enabled OR nudges_and_guides_enabled)
+                RETURNING revision
+                """,
+                user_id,
+                timeout=5,
+            )
+            revoked = updated is not None
+        elif scope == "tier3":
+            updated = await conn.fetchrow(
+                """
+                UPDATE public.one_lifecycle_email_preferences
+                   SET action_reminders_enabled = FALSE,
+                       enabled = nudges_and_guides_enabled,
+                       revision = revision + 1,
+                       chosen_at = NOW(),
+                       updated_at = NOW()
+                 WHERE user_id = $1
+                   AND action_reminders_enabled
+                RETURNING revision
+                """,
+                user_id,
+                timeout=5,
+            )
+            revoked = updated is not None
+        elif scope == "tier4":
+            updated = await conn.fetchrow(
+                """
+                UPDATE public.one_lifecycle_email_preferences
+                   SET nudges_and_guides_enabled = FALSE,
+                       enabled = action_reminders_enabled,
+                       revision = revision + 1,
+                       chosen_at = NOW(),
+                       updated_at = NOW()
+                 WHERE user_id = $1
+                   AND nudges_and_guides_enabled
                 RETURNING revision
                 """,
                 user_id,
@@ -498,28 +761,67 @@ async def unsubscribe_lifecycle_reminders(token: str) -> dict[str, Any]:
                 timeout=5,
             )
             revoked = updated is not None
+
+        await _suppress_pending_outbox_for_scope(conn, user_id=user_id, scope=scope)
+
+        if has_attempt_prefs:
+            attempt_updated = await conn.fetchrow(
+                """
+                UPDATE public.one_attempt_email_preferences
+                   SET enabled = FALSE,
+                       revision = revision + 1,
+                       chosen_at = NOW()
+                 WHERE user_id = $1 AND enabled
+                RETURNING revision
+                """,
+                user_id,
+                timeout=5,
+            )
+            if attempt_updated is not None:
+                revoked = True
+            if await _table_exists(conn, "public.one_attempt_email_outbox"):
+                await conn.execute(
+                    """
+                    UPDATE public.one_attempt_email_outbox
+                       SET status = 'suppressed'
+                     WHERE user_id = $1 AND status = 'pending'
+                    """,
+                    user_id,
+                    timeout=5,
+                )
+
     return {"version": 1, "unsubscribed": True, "revoked": revoked, "scope": scope}
 
 
-def _public_preference(row: Any | None, *, marketing_disabled: bool = False) -> dict[str, Any]:
+def _public_preference(row: Any | None) -> dict[str, Any]:
+    """Zero-trust opt-in representation: missing preference row is strictly FALSE."""
     if row is None:
         return {
-            "enabled": not marketing_disabled,
+            "enabled": False,
+            "actionRemindersEnabled": False,
+            "nudgesAndGuidesEnabled": False,
             "quietHoursEnabled": False,
-            "timeZone": "UTC",
+            "timeZone": None,
             "mutedSubagents": [],
             "revision": 0,
             "generation": None,
             "deliveryBlocked": False,
         }
+    blocked = bool(_row_get(row, "delivery_blocked", False))
+    action_on = bool(_row_get(row, "action_reminders_enabled", False)) and not blocked
+    nudges_on = bool(_row_get(row, "nudges_and_guides_enabled", False)) and not blocked
+    raw_tz = _row_get(row, "time_zone")
+    tz_val = str(raw_tz).strip() if raw_tz and str(raw_tz).strip() else None
     return {
-        "enabled": bool(row["enabled"]) and not bool(row["delivery_blocked"]),
-        "quietHoursEnabled": bool(row["quiet_hours_enabled"]),
-        "timeZone": str(row["time_zone"] or "UTC"),
-        "mutedSubagents": list(row["muted_subagents"] or []),
-        "revision": int(row["revision"]),
-        "generation": str(row["generation"]),
-        "deliveryBlocked": bool(row["delivery_blocked"]),
+        "enabled": bool(action_on or nudges_on),
+        "actionRemindersEnabled": action_on,
+        "nudgesAndGuidesEnabled": nudges_on,
+        "quietHoursEnabled": bool(_row_get(row, "quiet_hours_enabled", False)) and bool(tz_val),
+        "timeZone": tz_val,
+        "mutedSubagents": list(_row_get(row, "muted_subagents") or []),
+        "revision": int(_row_get(row, "revision", 0) or 0),
+        "generation": str(row["generation"]) if _row_get(row, "generation") else None,
+        "deliveryBlocked": blocked,
     }
 
 
@@ -531,58 +833,75 @@ async def get_lifecycle_email_preference(user_id: str) -> dict[str, Any]:
         ):
             raise PermissionError("Account unavailable")
         row = None
-        has_pref_table = bool(
-            await conn.fetchval(
-                "SELECT to_regclass('public.one_lifecycle_email_preferences') IS NOT NULL",
-                timeout=5,
-            )
-        )
-        if has_pref_table:
+        if await _table_exists(conn, "public.one_lifecycle_email_preferences"):
             row = await conn.fetchrow(
                 "SELECT * FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
                 user_id,
                 timeout=5,
             )
-        marketing_disabled = False
-        has_mkt = bool(
-            await conn.fetchval(
-                "SELECT to_regclass('public.one_marketing_preferences') IS NOT NULL",
-                timeout=5,
+    return _public_preference(row)
+
+
+def _validate_iana_timezone(time_zone: str | None, *, required: bool = False) -> str | None:
+    """Strictly validate an IANA timezone name; raise ValueError (HTTP 400) on invalid input."""
+    if time_zone is None or not str(time_zone).strip():
+        if required:
+            raise ValueError(
+                "A valid local IANA time zone is required when quiet hours are enabled"
             )
-        )
-        if has_mkt:
-            mkt = await conn.fetchrow(
-                "SELECT enabled FROM public.one_marketing_preferences WHERE user_id = $1",
-                user_id,
-                timeout=5,
-            )
-            marketing_disabled = bool(mkt is not None and not mkt["enabled"])
-    return _public_preference(row, marketing_disabled=marketing_disabled)
+        return None
+    candidate = str(time_zone).strip()
+    if len(candidate) > 64 or _HEADER_CTRL_RE.search(candidate):
+        raise ValueError("Invalid IANA time zone")
+    try:
+        ZoneInfo(candidate)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        raise ValueError(f"Invalid IANA time zone: {candidate}") from None
+    return candidate
 
 
 async def update_lifecycle_email_preference(
     user_id: str,
     *,
-    enabled: bool,
-    quiet_hours_enabled: bool = False,
+    enabled: bool | None = None,
+    action_reminders_enabled: bool | None = None,
+    nudges_and_guides_enabled: bool | None = None,
+    quiet_hours_enabled: bool | None = None,
     time_zone: str | None = None,
+    time_zone_provided: bool = False,
     muted_subagents: list[str] | None = None,
+    expected_revision: int | None = None,
 ) -> dict[str, Any]:
-    norm_tz = "UTC"
-    if time_zone:
-        candidate_tz = str(time_zone).strip()[:64]
-        try:
-            ZoneInfo(candidate_tz)
-            norm_tz = candidate_tz
-        except (ZoneInfoNotFoundError, ValueError, OSError):
-            norm_tz = "UTC"
+    from hushh_mcp.services import marketing_preferences
 
-    clean_muted: list[str] = []
-    if muted_subagents:
+    # Validate explicit timezone up front so invalid IANA names (or quietHoursEnabled=True
+    # explicitly clearing timeZone to None) always return 400 before touching Postgres.
+    validated_tz: str | None = None
+    if time_zone is not None and str(time_zone).strip() != "":
+        validated_tz = _validate_iana_timezone(time_zone, required=False)
+    if quiet_hours_enabled is True and time_zone_provided and validated_tz is None:
+        _validate_iana_timezone(None, required=True)
+
+    clean_muted: list[str] | None = None
+    if muted_subagents is not None:
+        clean_muted = []
         for raw in muted_subagents:
             key = normalize_subagent_key(raw)
             if key not in clean_muted:
                 clean_muted.append(key)
+
+    enabling_any = bool(
+        action_reminders_enabled is True
+        or nudges_and_guides_enabled is True
+        or (
+            enabled is True
+            and action_reminders_enabled is None
+            and nudges_and_guides_enabled is None
+        )
+    )
+    # Turning ON requires a verified account email; turning OFF always works offline.
+    recipient = await marketing_preferences.verified_recipient(user_id) if enabling_any else None
+    recipient_email_hash = recipient["email_hash"] if recipient else None
 
     pool = await get_pool()
     async with pool.acquire(timeout=5) as conn, conn.transaction():
@@ -590,6 +909,13 @@ async def update_lifecycle_email_preference(
             conn, user_ids=[user_id]
         ):
             raise PermissionError("Account unavailable")
+
+        # Canonical advisory lock order: 448 -> 476
+        has_attempt_prefs = await _table_exists(conn, "public.one_attempt_email_preferences")
+        if has_attempt_prefs:
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 448))", user_id, timeout=5
+            )
         await conn.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended($1, 476))", user_id, timeout=5
         )
@@ -603,38 +929,218 @@ async def update_lifecycle_email_preference(
             user_id,
             timeout=5,
         )
-        if current and current["delivery_blocked"] and enabled:
+        current_rev = int(current["revision"]) if current else 0
+        if expected_revision is not None and int(expected_revision) != current_rev:
+            raise marketing_preferences.PreferenceConflict(
+                "Email preferences changed; refresh and choose again"
+            )
+
+        prev_action = bool(_row_get(current, "action_reminders_enabled", False))
+        prev_nudges = bool(_row_get(current, "nudges_and_guides_enabled", False))
+        if action_reminders_enabled is None and nudges_and_guides_enabled is None:
+            if enabled is not None:
+                next_action = bool(enabled)
+                next_nudges = bool(enabled)
+            else:
+                next_action = prev_action
+                next_nudges = prev_nudges
+        else:
+            next_action = (
+                bool(action_reminders_enabled)
+                if action_reminders_enabled is not None
+                else prev_action
+            )
+            next_nudges = (
+                bool(nudges_and_guides_enabled)
+                if nudges_and_guides_enabled is not None
+                else prev_nudges
+            )
+
+        next_enabled = bool(next_action or next_nudges)
+        if current and current["delivery_blocked"] and next_enabled:
             raise PermissionError("Email delivery is held due to bounce or complaint")
-        next_revision = (int(current["revision"]) + 1) if current else 1
-        renewed = enabled and (current is None or not current["enabled"])
+
+        next_quiet = (
+            bool(quiet_hours_enabled)
+            if quiet_hours_enabled is not None
+            else bool(_row_get(current, "quiet_hours_enabled", False))
+        )
+        prev_tz = _row_get(current, "time_zone")
+        if time_zone_provided or time_zone is not None:
+            next_tz = validated_tz
+        else:
+            next_tz = str(prev_tz).strip() if prev_tz and str(prev_tz).strip() else None
+
+        if next_quiet:
+            next_tz = _validate_iana_timezone(next_tz, required=True)
+
+        next_muted = (
+            clean_muted
+            if clean_muted is not None
+            else list(_row_get(current, "muted_subagents") or [])
+        )
+        address_hash = recipient_email_hash or (
+            _row_get(current, "email_hash") if current else None
+        )
+
+        next_revision = current_rev + 1
+        renewed = (
+            (next_action and not prev_action)
+            or (next_nudges and not prev_nudges)
+            or (
+                next_enabled
+                and current is not None
+                and address_hash is not None
+                and _row_get(current, "email_hash") != address_hash
+            )
+        )
         next_gen = uuid4() if (renewed or current is None) else current["generation"]
         row = await conn.fetchrow(
             """
             INSERT INTO public.one_lifecycle_email_preferences (
-              user_id, enabled, quiet_hours_enabled, time_zone, muted_subagents,
-              revision, generation, chosen_at, updated_at
-            ) VALUES ($1, $2, $3, $4, $5::text[], $6, $7, NOW(), NOW())
+              user_id, enabled, action_reminders_enabled, nudges_and_guides_enabled,
+              quiet_hours_enabled, time_zone, muted_subagents,
+              revision, generation, email_hash, chosen_at, updated_at
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7::text[], $8, $9, $10, NOW(), NOW())
             ON CONFLICT (user_id) DO UPDATE SET
               enabled = EXCLUDED.enabled,
+              action_reminders_enabled = EXCLUDED.action_reminders_enabled,
+              nudges_and_guides_enabled = EXCLUDED.nudges_and_guides_enabled,
               quiet_hours_enabled = EXCLUDED.quiet_hours_enabled,
               time_zone = EXCLUDED.time_zone,
               muted_subagents = EXCLUDED.muted_subagents,
               revision = EXCLUDED.revision,
               generation = EXCLUDED.generation,
+              email_hash = COALESCE(EXCLUDED.email_hash, one_lifecycle_email_preferences.email_hash),
               chosen_at = NOW(),
               updated_at = NOW()
             RETURNING *
             """,
             user_id,
-            bool(enabled),
-            bool(quiet_hours_enabled),
-            norm_tz,
-            clean_muted,
+            next_enabled,
+            next_action,
+            next_nudges,
+            next_quiet,
+            next_tz,
+            next_muted,
             next_revision,
             next_gen,
+            address_hash,
             timeout=5,
         )
+
+        # Immediately suppress pending outbox rows for any disabled tier inside the same tx
+        if not next_enabled:
+            await _suppress_pending_outbox_for_scope(conn, user_id=user_id, scope="all")
+        else:
+            if not next_action:
+                await _suppress_pending_outbox_for_scope(conn, user_id=user_id, scope="tier3")
+            if not next_nudges:
+                await _suppress_pending_outbox_for_scope(conn, user_id=user_id, scope="tier4")
+
+        # Sync Tier 4 discovery guides (one_attempt_email_preferences) with nudges_and_guides_enabled
+        if has_attempt_prefs:
+            if not next_nudges:
+                await conn.execute(
+                    """
+                    UPDATE public.one_attempt_email_preferences
+                       SET enabled = FALSE, revision = revision + 1, chosen_at = NOW()
+                     WHERE user_id = $1 AND enabled
+                    """,
+                    user_id,
+                    timeout=5,
+                )
+                if await _table_exists(conn, "public.one_attempt_email_outbox"):
+                    await conn.execute(
+                        """
+                        UPDATE public.one_attempt_email_outbox
+                           SET status = 'suppressed'
+                         WHERE user_id = $1 AND status = 'pending'
+                        """,
+                        user_id,
+                        timeout=5,
+                    )
+            elif address_hash and await _table_exists(conn, "public.one_product_activity_epochs"):
+                epoch = await conn.fetchval(
+                    """
+                    INSERT INTO public.one_product_activity_epochs(user_id)
+                    VALUES ($1)
+                    ON CONFLICT (user_id) DO UPDATE SET user_id = EXCLUDED.user_id
+                    RETURNING generation
+                    """,
+                    user_id,
+                    timeout=5,
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO public.one_attempt_email_preferences
+                      (user_id, enabled, revision, generation, activity_generation,
+                       email_hash, disclosure_version, consent_at)
+                    VALUES ($1, TRUE, 1, $2, $3, $4, 'one-attempt-email-v1', NOW())
+                    ON CONFLICT (user_id) DO UPDATE SET
+                      enabled = CASE WHEN one_attempt_email_preferences.delivery_blocked THEN FALSE ELSE TRUE END,
+                      revision = CASE WHEN one_attempt_email_preferences.delivery_blocked
+                                      THEN one_attempt_email_preferences.revision
+                                      ELSE one_attempt_email_preferences.revision + 1 END,
+                      generation = CASE WHEN one_attempt_email_preferences.delivery_blocked
+                                        THEN one_attempt_email_preferences.generation
+                                        ELSE EXCLUDED.generation END,
+                      activity_generation = CASE WHEN one_attempt_email_preferences.delivery_blocked
+                                                 THEN one_attempt_email_preferences.activity_generation
+                                                 ELSE EXCLUDED.activity_generation END,
+                      email_hash = CASE WHEN one_attempt_email_preferences.delivery_blocked
+                                        THEN one_attempt_email_preferences.email_hash
+                                        ELSE EXCLUDED.email_hash END,
+                      consent_at = CASE WHEN one_attempt_email_preferences.delivery_blocked
+                                        THEN one_attempt_email_preferences.consent_at
+                                        ELSE NOW() END,
+                      chosen_at = NOW()
+                    """,
+                    user_id,
+                    uuid4(),
+                    epoch,
+                    address_hash,
+                    timeout=5,
+                )
     return _public_preference(row)
+
+
+async def _get_opted_in_lifecycle_preference_row(
+    conn: Any,
+    *,
+    user_id: str,
+    email_hash: str,
+) -> tuple[Any | None, str]:
+    """Zero-trust opt-in lookup: NEVER auto-enrolls a missing preference row.
+
+    Returns ``(pref_row, suppress_reason)``. Missing row -> ``(None, "not_opted_in")``.
+    """
+    existing = await conn.fetchrow(
+        "SELECT * FROM public.one_lifecycle_email_preferences WHERE user_id = $1 FOR UPDATE",
+        user_id,
+        timeout=5,
+    )
+    if existing is None:
+        return None, "not_opted_in"
+    if _row_get(existing, "delivery_blocked", False):
+        return None, "delivery_blocked"
+    action_on = bool(_row_get(existing, "action_reminders_enabled", False))
+    nudges_on = bool(_row_get(existing, "nudges_and_guides_enabled", False))
+    if not (action_on or nudges_on):
+        return None, "opted_out"
+    if _row_get(existing, "email_hash") != email_hash:
+        existing = await conn.fetchrow(
+            """
+            UPDATE public.one_lifecycle_email_preferences
+               SET email_hash = $2, updated_at = NOW()
+             WHERE user_id = $1
+            RETURNING *
+            """,
+            user_id,
+            email_hash,
+            timeout=5,
+        )
+    return existing, ""
 
 
 async def _ensure_lifecycle_preference_row(
@@ -643,100 +1149,11 @@ async def _ensure_lifecycle_preference_row(
     user_id: str,
     email_hash: str,
 ) -> Any | None:
-    """Auto-enroll verified active users ON by default unless explicitly opted out."""
-    existing = await conn.fetchrow(
-        "SELECT * FROM public.one_lifecycle_email_preferences WHERE user_id = $1 FOR UPDATE",
-        user_id,
-        timeout=5,
+    """Back-compatible wrapper enforcing strict opt-in (never auto-enrolls absent rows)."""
+    pref_row, _reason = await _get_opted_in_lifecycle_preference_row(
+        conn, user_id=user_id, email_hash=email_hash
     )
-    if existing is not None:
-        if not existing["enabled"] or existing["delivery_blocked"]:
-            return None
-        if existing["email_hash"] != email_hash:
-            existing = await conn.fetchrow(
-                """
-                UPDATE public.one_lifecycle_email_preferences
-                   SET email_hash = $2, updated_at = NOW()
-                 WHERE user_id = $1
-                RETURNING *
-                """,
-                user_id,
-                email_hash,
-                timeout=5,
-            )
-        return existing
-
-    # Respect any existing global opt-out or hard bounce before auto-enrolling.
-    has_mkt = bool(
-        await conn.fetchval(
-            "SELECT to_regclass('public.one_marketing_preferences') IS NOT NULL",
-            timeout=5,
-        )
-    )
-    if has_mkt:
-        mkt = await conn.fetchrow(
-            "SELECT enabled FROM public.one_marketing_preferences WHERE user_id = $1",
-            user_id,
-            timeout=5,
-        )
-        if mkt is not None and not mkt["enabled"]:
-            return None
-    has_attempt = bool(
-        await conn.fetchval(
-            "SELECT to_regclass('public.one_attempt_email_preferences') IS NOT NULL",
-            timeout=5,
-        )
-    )
-    if has_attempt:
-        attempt = await conn.fetchrow(
-            "SELECT enabled, delivery_blocked FROM public.one_attempt_email_preferences WHERE user_id = $1",
-            user_id,
-            timeout=5,
-        )
-        if attempt is not None and (attempt["delivery_blocked"] or not attempt["enabled"]):
-            return None
-
-    # Reuse known user timezone if available from Calendar follow-ups monitor.
-    tz_val: Any = None
-    has_cal_monitor = bool(
-        await conn.fetchval(
-            "SELECT to_regclass('public.calendar_email_followup_monitors') IS NOT NULL",
-            timeout=5,
-        )
-    )
-    if has_cal_monitor:
-        tz_val = await conn.fetchval(
-            """
-            SELECT time_zone FROM public.calendar_email_followup_monitors
-             WHERE user_id = $1 AND time_zone IS NOT NULL
-             ORDER BY updated_at DESC LIMIT 1
-            """,
-            user_id,
-            timeout=5,
-        )
-    norm_tz = str(tz_val or "UTC").strip()[:64] or "UTC"
-    await conn.execute(
-        "INSERT INTO public.actor_profiles(user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING",
-        user_id,
-        timeout=5,
-    )
-    return await conn.fetchrow(
-        """
-        INSERT INTO public.one_lifecycle_email_preferences (
-          user_id, enabled, quiet_hours_enabled, time_zone,
-          muted_subagents, revision, generation, email_hash, chosen_at, updated_at
-        ) VALUES ($1, TRUE, FALSE, $2, '{}'::text[], 1, $3, $4, NOW(), NOW())
-        ON CONFLICT (user_id) DO UPDATE SET
-          email_hash = COALESCE(one_lifecycle_email_preferences.email_hash, EXCLUDED.email_hash),
-          updated_at = NOW()
-        RETURNING *
-        """,
-        user_id,
-        norm_tz,
-        uuid4(),
-        email_hash,
-        timeout=5,
-    )
+    return pref_row
 
 
 def _decrypt_visit_place(visit_row: dict[str, Any]) -> dict[str, Any]:
@@ -752,10 +1169,14 @@ def resolve_safe_visit_place_info(visit_row: dict[str, Any] | None) -> tuple[str
     """Transiently decrypt `one_location_nearby_visits` in RAM for post-visit emails.
 
     Returns ``(place_label, is_sensitive)``:
-    - Extracts ONLY the public venue display label (`label`).
     - Flags `is_sensitive=True` for `SENSITIVE_PLACE_TYPES` (medical, shelter,
       worship, legal, funeral) so sensitive visits are never emailed or persisted
       in plaintext.
+    - Fails closed (`place_label=None`, generic subject `"How was your recent visit?"`)
+      whenever structured `category` is blank/missing so uncategorized or sensitive
+      venues never leak into email subject lines.
+    - Strips CR, LF, and ASCII control characters from any label before it can
+      enter email headers.
     - Never reads or returns GPS coordinates or provider place IDs.
     """
     if not visit_row:
@@ -766,9 +1187,11 @@ def resolve_safe_visit_place_info(visit_row: dict[str, Any] | None) -> tuple[str
         logger.debug("lifecycle_reminder.visit_place_decrypt_unavailable", exc_info=True)
         return None, False
     category = str(payload.get("category") or "").strip().lower()
-    if category and category in SENSITIVE_PLACE_TYPES:
+    if category in SENSITIVE_PLACE_TYPES:
         return None, True
-    label = str(payload.get("label") or "").strip()
+    if not category:
+        return None, False
+    label = _sanitize_header_text(str(payload.get("label") or ""))
     if not label or len(label) > 96:
         return None, False
     if re.search(r"\b(kai|nav)\b", label, flags=re.IGNORECASE):
@@ -853,8 +1276,15 @@ async def _sweep_location_candidates(conn: Any, now: datetime) -> list[Lifecycle
                        anchor_cell_token = NULL,
                        version = version + 1,
                        updated_at = NOW()
-                 WHERE status = 'active'
-                   AND expires_at <= $1
+                 WHERE id IN (
+                   SELECT id
+                     FROM public.one_location_nearby_presences
+                    WHERE status = 'active'
+                      AND expires_at <= $1
+                    ORDER BY expires_at ASC, id ASC
+                    LIMIT 50
+                    FOR UPDATE SKIP LOCKED
+                 )
                 RETURNING id, owner_user_id, checked_in_at, expires_at, rating_visit_id
                 """,
                 now,
@@ -1971,6 +2401,58 @@ async def _verify_still_actionable(conn: Any, row: Any, now: datetime) -> tuple[
     return True, None
 
 
+async def _count_owner_24h_delivered_emails(
+    conn: Any,
+    *,
+    owner_id: str,
+    now: datetime,
+) -> tuple[int, int]:
+    """Count `(total_24h, non_urgent_24h)` accepted emails across all subagents in the last 24h.
+
+    Coalesced rows share one `provider_id` and count as 1 delivered email. Also
+    includes accepted Tier 4 discovery guides in `one_attempt_email_outbox` so
+    all optional Tier 3/4 emails share the same global 24h ceiling.
+    """
+    window_start = now - timedelta(hours=24)
+    lifecycle_row = await conn.fetchrow(
+        """
+        SELECT COUNT(DISTINCT COALESCE(provider_id, id::text)) AS total_cnt,
+               COUNT(DISTINCT COALESCE(provider_id, id::text))
+                 FILTER (WHERE priority <> 'urgent') AS non_urgent_cnt
+          FROM public.one_lifecycle_email_outbox
+         WHERE owner_user_id = $1
+           AND status = 'accepted'
+           AND accepted_at >= $2
+        """,
+        owner_id,
+        window_start,
+        timeout=5,
+    )
+    total_cnt = int(_row_get(lifecycle_row, "total_cnt", 0) or 0)
+    non_urgent_cnt = int(_row_get(lifecycle_row, "non_urgent_cnt", 0) or 0)
+
+    if await _table_exists(conn, "public.one_attempt_email_outbox"):
+        discovery_cnt = int(
+            await conn.fetchval(
+                """
+                SELECT COUNT(*)
+                  FROM public.one_attempt_email_outbox
+                 WHERE user_id = $1
+                   AND status = 'accepted'
+                   AND accepted_at >= $2
+                """,
+                owner_id,
+                window_start,
+                timeout=5,
+            )
+            or 0
+        )
+        total_cnt += discovery_cnt
+        non_urgent_cnt += discovery_cnt
+
+    return total_cnt, non_urgent_cnt
+
+
 async def _check_owner_anti_spam_guards(
     conn: Any,
     *,
@@ -1979,19 +2461,78 @@ async def _check_owner_anti_spam_guards(
     priority: str,
     pref_row: Any,
     now: datetime,
+    trigger_key: str | None = None,
+    budget_24h: tuple[int, int] | None = None,
 ) -> tuple[str, datetime | None, str | None]:
-    """Evaluate zero-friction anti-spam guardrails (per-subagent cooldown,
-    discovery spacing, and active-session grace — no global 24h cap or
-    overnight quiet-hours restriction so multi-agent users never miss real work).
+    """Evaluate strict opt-in & anti-spam guardrails:
+    1. Explicit Tier 3 / Tier 4 opt-in verification.
+    2. Per-subagent mute check.
+    3. Hard rolling 24h ceiling across all subagents (max 2 non-urgent, max 3 total).
+    4. 30-minute urgent burst spacing.
+    5. User-local IANA timezone quiet hours (22:00..08:00 local, ONLY when enabled
+       with an explicit valid IANA zone).
+    6. Per-subagent 6h cooldown for non-urgent items.
+    7. 30-minute discovery-guide de-confliction.
+    8. 5-minute active-session grace (defer 10m).
 
     Returns ``(decision, defer_until, suppress_reason)`` where decision is one of
     ``"send"``, ``"defer"``, or ``"suppress"``.
     """
-    muted = set(pref_row["muted_subagents"] or [])
+    if trigger_key:
+        tier = classify_trigger_tier(trigger_key)
+        if tier == "tier3" and not bool(_row_get(pref_row, "action_reminders_enabled", False)):
+            return "suppress", None, "tier3_opted_out"
+        if tier == "tier4" and not bool(_row_get(pref_row, "nudges_and_guides_enabled", False)):
+            return "suppress", None, "tier4_opted_out"
+
+    muted = set(_row_get(pref_row, "muted_subagents") or [])
     if subagent_key in muted:
         return "suppress", None, "subagent_muted"
 
-    # 1. Per-subagent cooldown (6h) for non-urgent items (other subagents stay unblocked)
+    # 1. Hard rolling 24h cap across ALL subagents (max 2 non-urgent, max 3 total)
+    total_24h, non_urgent_24h = (
+        budget_24h
+        if budget_24h is not None
+        else await _count_owner_24h_delivered_emails(conn, owner_id=owner_id, now=now)
+    )
+    if total_24h >= DAILY_TOTAL_CAP:
+        return "suppress", None, "daily_total_cap"
+    if priority != "urgent" and non_urgent_24h >= DAILY_NON_URGENT_CAP:
+        return "suppress", None, "daily_non_urgent_cap"
+
+    # 2. Urgent burst spacing (minimum 30 minutes between urgent sends)
+    if priority == "urgent":
+        last_urgent_at = await conn.fetchval(
+            """
+            SELECT MAX(accepted_at)
+              FROM public.one_lifecycle_email_outbox
+             WHERE owner_user_id = $1
+               AND priority = 'urgent'
+               AND status = 'accepted'
+               AND accepted_at >= $2
+            """,
+            owner_id,
+            now - timedelta(minutes=URGENT_MIN_SPACING_MINUTES),
+            timeout=5,
+        )
+        if last_urgent_at is not None:
+            defer_until = max(
+                now + timedelta(minutes=1),
+                last_urgent_at + timedelta(minutes=URGENT_MIN_SPACING_MINUTES),
+            )
+            return "defer", defer_until, None
+
+    # 3. User-local IANA timezone quiet hours (22:00..08:00 local) for non-urgent items
+    if priority != "urgent":
+        quiet_wake = compute_quiet_hours_defer_until(
+            quiet_hours_enabled=bool(_row_get(pref_row, "quiet_hours_enabled", False)),
+            time_zone=_row_get(pref_row, "time_zone"),
+            now=now,
+        )
+        if quiet_wake is not None:
+            return "defer", quiet_wake, None
+
+    # 4. Per-subagent cooldown (6h) for non-urgent items (other subagents stay unblocked)
     if priority != "urgent":
         recent_subagent = await conn.fetchval(
             """
@@ -2011,14 +2552,9 @@ async def _check_owner_anti_spam_guards(
         if recent_subagent:
             return "suppress", None, "subagent_cooldown"
 
-    # 2. Discovery-guide de-confliction (30m) for non-urgent items
+    # 5. Discovery-guide de-confliction (30m) for non-urgent items
     if priority != "urgent":
-        has_attempt_outbox = bool(
-            await conn.fetchval(
-                "SELECT to_regclass('public.one_attempt_email_outbox') IS NOT NULL",
-                timeout=5,
-            )
-        )
+        has_attempt_outbox = await _table_exists(conn, "public.one_attempt_email_outbox")
         if has_attempt_outbox:
             last_discovery_at = await conn.fetchval(
                 """
@@ -2039,14 +2575,8 @@ async def _check_owner_anti_spam_guards(
                 )
                 return "defer", defer_until, None
 
-    # 3. Active-session grace (5m): if user is actively in the app, defer 10m
-    has_observations = bool(
-        await conn.fetchval(
-            "SELECT to_regclass('public.one_product_activity_observations') IS NOT NULL",
-            timeout=5,
-        )
-    )
-    if has_observations:
+    # 6. Active-session grace (5m): if user is actively in the app, defer 10m
+    if await _table_exists(conn, "public.one_product_activity_observations"):
         active_recently = await conn.fetchval(
             """
             SELECT EXISTS(
@@ -2072,32 +2602,33 @@ def _build_reminder_copy(
     payload_safe: dict[str, Any],
     place_label: str | None = None,
 ) -> dict[str, str]:
-    """Generate safe, human-warm copy for any lifecycle reminder trigger."""
+    """Generate safe, human-warm ASCII copy for any lifecycle reminder trigger."""
     duration_text = _format_minutes_label(payload_safe.get("duration_minutes"))
     adj_duration = _format_minutes_adjective(payload_safe.get("duration_minutes"))
+    clean_place = _sanitize_header_text(place_label) if place_label else ""
 
     if trigger_key == "location.checkin_expired":
-        if place_label:
+        if clean_place:
             return {
-                "subject": f"How was your visit at {place_label}?",
-                "preheader": f"Your {adj_duration} check-in wrapped up automatically — share a quick rating.",
-                "headline": f"How was {place_label}?",
+                "subject": f"How was your visit at {clean_place}?",
+                "preheader": f"Your {adj_duration} check-in wrapped up automatically. Share a quick rating.",
+                "headline": f"How was {clean_place}?",
                 "body": (
-                    f"Your {adj_duration} check-in at {place_label} wrapped up automatically. "
-                    "Share a quick star rating while it’s still fresh — your rating stays private to you and helps improve nearby places."
+                    f"Your {adj_duration} check-in at {clean_place} wrapped up automatically. "
+                    "Share a quick star rating while it is still fresh. Your rating stays private to you and helps improve nearby places."
                 ),
                 "context_label": "VISIT WRAPPED UP",
-                "context_detail": f"{place_label} · Auto-checked out after {duration_text}",
+                "context_detail": f"{clean_place} - Auto-checked out after {duration_text}",
                 "cta_label": "Rate Your Visit",
-                "digest_summary": f"Share a quick star rating for your visit at {place_label}.",
+                "digest_summary": f"Share a quick star rating for your visit at {clean_place}.",
             }
         return {
             "subject": "How was your recent visit?",
-            "preheader": f"Your {adj_duration} check-in wrapped up automatically — share a quick rating.",
+            "preheader": f"Your {adj_duration} check-in wrapped up automatically. Share a quick rating.",
             "headline": "How was your visit?",
             "body": (
                 f"Your {adj_duration} check-in wrapped up automatically. "
-                "Open Place Ratings whenever you’re ready to leave a quick star rating — your rating stays private to you."
+                "Open Place Ratings whenever you are ready to leave a quick star rating. Your rating stays private to you."
             ),
             "context_label": "VISIT WRAPPED UP",
             "context_detail": f"Auto-checked out after {duration_text}",
@@ -2108,7 +2639,7 @@ def _build_reminder_copy(
     if trigger_key == "location.share_checkin_expired":
         return {
             "subject": f"Your {adj_duration} circle check-in has wrapped up.",
-            "preheader": "Your live check-in ended automatically — check in again anytime.",
+            "preheader": "Your live check-in ended automatically. Check in again anytime.",
             "headline": "Your check-in wrapped up.",
             "body": (
                 f"Your {adj_duration} circle check-in ended automatically on schedule, so your live location is no longer shared. "
@@ -2121,23 +2652,27 @@ def _build_reminder_copy(
         }
 
     if trigger_key == "location.share_expired_recipient":
-        sender = str(payload_safe.get("sender_first_name") or "Your connection")
+        sender = _sanitize_header_text(
+            str(payload_safe.get("sender_first_name") or "Your connection")
+        )
         return {
-            "subject": f"{sender}’s live location share just ended.",
+            "subject": f"{sender}'s live location share just ended.",
             "preheader": "Ask for a little more time if you still need it.",
             "headline": "Need a little more time?",
             "body": (
-                f"{sender}’s {adj_duration} live location share has ended. "
-                "If you’re still meeting up or coordinating, you can request a bit more time in one tap."
+                f"{sender}'s {adj_duration} live location share has ended. "
+                "If you are still meeting up or coordinating, you can request a bit more time in one tap."
             ),
             "context_label": "SHARE EXPIRED",
-            "context_detail": f"{sender}’s {adj_duration} live location share ended",
+            "context_detail": f"{sender}'s {adj_duration} live location share ended",
             "cta_label": "Ask for More Time",
-            "digest_summary": f"{sender}’s live location share ended — request more time if needed.",
+            "digest_summary": f"{sender}'s live location share ended. Request more time if needed.",
         }
 
     if trigger_key == "location.access_request_pending":
-        requester = str(payload_safe.get("requester_first_name") or "Someone in your circle")
+        requester = _sanitize_header_text(
+            str(payload_safe.get("requester_first_name") or "Someone in your circle")
+        )
         return {
             "subject": f"{requester} asked to view your location.",
             "preheader": "Approve or decline on your terms in One.",
@@ -2149,15 +2684,17 @@ def _build_reminder_copy(
             "context_label": "PENDING REQUEST",
             "context_detail": f"{requester} is waiting on your location reply",
             "cta_label": "Review Request",
-            "digest_summary": f"Reply to {requester}’s pending location request.",
+            "digest_summary": f"Reply to {requester}'s pending location request.",
         }
 
     if trigger_key == "location.circle_invite_pending":
-        inviter = str(payload_safe.get("inviter_first_name") or "Your connection")
+        inviter = _sanitize_header_text(
+            str(payload_safe.get("inviter_first_name") or "Your connection")
+        )
         return {
             "subject": f"{inviter} invited you to join their Circle.",
             "preheader": "Accept or decline on your terms in One Location.",
-            "headline": "You’re invited to a Circle.",
+            "headline": "You're invited to a Circle.",
             "body": (
                 f"{inviter} invited you to join their Circle in One Location. "
                 "Nothing is shared until you choose to accept."
@@ -2165,27 +2702,31 @@ def _build_reminder_copy(
             "context_label": "CIRCLE INVITATION",
             "context_detail": f"{inviter} invited you to join their Circle",
             "cta_label": "Review Invitation",
-            "digest_summary": f"Review {inviter}’s pending Circle invitation.",
+            "digest_summary": f"Review {inviter}'s pending Circle invitation.",
         }
 
     if trigger_key == "files.share_request_pending":
-        requester = str(payload_safe.get("requester_first_name") or "Someone you know")
+        requester = _sanitize_header_text(
+            str(payload_safe.get("requester_first_name") or "Someone you know")
+        )
         return {
             "subject": f"{requester} requested access to your documents.",
             "preheader": "Review and choose what to share in One Files.",
             "headline": "A document request is waiting.",
             "body": (
                 f"{requester} asked to view documents in One Files. "
-                "Review the request on your terms — nothing is shared without your approval."
+                "Review the request on your terms. Nothing is shared without your approval."
             ),
             "context_label": "DOCUMENT REQUEST",
             "context_detail": f"{requester} is waiting for your document review",
             "cta_label": "Review Request",
-            "digest_summary": f"Review {requester}’s pending document share request.",
+            "digest_summary": f"Review {requester}'s pending document share request.",
         }
 
     if trigger_key == "files.query_request_pending":
-        requester = str(payload_safe.get("requester_first_name") or "Someone you know")
+        requester = _sanitize_header_text(
+            str(payload_safe.get("requester_first_name") or "Someone you know")
+        )
         return {
             "subject": f"{requester} asked a question about your documents.",
             "preheader": "Review and allow or decline on your terms in One Files.",
@@ -2197,11 +2738,13 @@ def _build_reminder_copy(
             "context_label": "DOCUMENT QUESTION",
             "context_detail": f"{requester} is waiting for your approval",
             "cta_label": "Review Question",
-            "digest_summary": f"Review {requester}’s pending document question.",
+            "digest_summary": f"Review {requester}'s pending document question.",
         }
 
     if trigger_key == "consent.scope_proposal_pending":
-        counterpart = str(payload_safe.get("counterpart_first_name") or "Your connection")
+        counterpart = _sanitize_header_text(
+            str(payload_safe.get("counterpart_first_name") or "Your connection")
+        )
         return {
             "subject": f"{counterpart} sent a sharing request in One.",
             "preheader": "Review the exact scope before approving or declining.",
@@ -2213,11 +2756,13 @@ def _build_reminder_copy(
             "context_label": "ACCESS REQUEST",
             "context_detail": f"{counterpart} sent a sharing proposal for your review",
             "cta_label": "Review Access",
-            "digest_summary": f"Review {counterpart}’s pending sharing proposal.",
+            "digest_summary": f"Review {counterpart}'s pending sharing proposal.",
         }
 
     if trigger_key == "consent.answer_request_pending":
-        requester = str(payload_safe.get("requester_first_name") or "Someone in One")
+        requester = _sanitize_header_text(
+            str(payload_safe.get("requester_first_name") or "Someone in One")
+        )
         return {
             "subject": f"{requester} sent a private question request.",
             "preheader": "Review the scope and approve or decline in One.",
@@ -2229,11 +2774,11 @@ def _build_reminder_copy(
             "context_label": "PRIVATE REQUEST",
             "context_detail": f"{requester} is waiting for your approval",
             "cta_label": "Review Request",
-            "digest_summary": f"Review {requester}’s pending private question request.",
+            "digest_summary": f"Review {requester}'s pending private question request.",
         }
 
     if trigger_key == "connect.advisor_review_pending":
-        client = str(payload_safe.get("client_first_name") or "A client")
+        client = _sanitize_header_text(str(payload_safe.get("client_first_name") or "A client"))
         return {
             "subject": f"{client} requested a portfolio review in One.",
             "preheader": "Open Advisor to review and respond on your terms.",
@@ -2245,11 +2790,13 @@ def _build_reminder_copy(
             "context_label": "ADVISOR REQUEST",
             "context_detail": f"{client} requested a portfolio review",
             "cta_label": "Open Advisor",
-            "digest_summary": f"Review {client}’s pending portfolio review request.",
+            "digest_summary": f"Review {client}'s pending portfolio review request.",
         }
 
     if trigger_key == "wallet.card_request_pending":
-        requester = str(payload_safe.get("requester_first_name") or "Your connection")
+        requester = _sanitize_header_text(
+            str(payload_safe.get("requester_first_name") or "Your connection")
+        )
         return {
             "subject": f"{requester} asked for your Wallet card.",
             "preheader": "Choose whether to share or decline in One Wallet.",
@@ -2261,7 +2808,7 @@ def _build_reminder_copy(
             "context_label": "WALLET REQUEST",
             "context_detail": f"{requester} requested access to your Wallet card",
             "cta_label": "Open Wallet",
-            "digest_summary": f"Review {requester}’s pending Wallet card request.",
+            "digest_summary": f"Review {requester}'s pending Wallet card request.",
         }
 
     if trigger_key == "calendar.hold_expiring":
@@ -2288,7 +2835,7 @@ def _build_reminder_copy(
     section = _SUBAGENT_SECTION_LABELS.get(subagent_key, "One")
     return {
         "subject": f"Pick up where you left off in One {section}.",
-        "preheader": f"Your {section} task is waiting whenever you’re ready.",
+        "preheader": f"Your {section} task is waiting whenever you're ready.",
         "headline": "Pick up where you left off.",
         "body": f"You left a {section} task in progress in One. Jump back in right where you paused.",
         "context_label": f"{section.upper()} PAUSED",
@@ -2323,12 +2870,16 @@ def _build_email_message(
             )
         envelope_to = to_email
 
+    safe_subject = _sanitize_header_text(rendered.subject) or "Update from One"
+    safe_to = _sanitize_header_text(envelope_to)
+    safe_unsub = _sanitize_header_text(unsubscribe_url)
+
     msg = EmailMessage()
     msg["From"] = f"Hussh One <{_ONE_SENDER_EMAIL}>"
     msg["Reply-To"] = _ONE_SENDER_EMAIL
-    msg["To"] = envelope_to
-    msg["Subject"] = rendered.subject
-    msg["List-Unsubscribe"] = f"<{unsubscribe_url}>"
+    msg["To"] = safe_to
+    msg["Subject"] = safe_subject
+    msg["List-Unsubscribe"] = f"<{safe_unsub}>"
     msg["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
     msg.set_content(rendered.text_body)
     msg.add_alternative(rendered.html_body, subtype="html")
@@ -2543,21 +3094,28 @@ async def drain_lifecycle_reminders(
                 target_owner_id,
                 timeout=5,
             )
-            pref_row = await _ensure_lifecycle_preference_row(
+            pref_row, pref_suppress_reason = await _get_opted_in_lifecycle_preference_row(
                 conn, user_id=target_owner_id, email_hash=email_hash
             )
             if pref_row is None:
                 await conn.execute(
                     """
                     UPDATE public.one_lifecycle_email_outbox
-                       SET status = 'suppressed', suppress_reason = 'opted_out', updated_at = NOW()
+                       SET status = 'suppressed',
+                           suppress_reason = $2,
+                           updated_at = NOW()
                      WHERE id = ANY($1::uuid[]) AND status = 'pending'
                     """,
                     [r["id"] for r in owner_rows],
+                    pref_suppress_reason or "not_opted_in",
                     timeout=5,
                 )
                 counts["suppressed"] += len(owner_rows)
                 continue
+
+            budget_24h = await _count_owner_24h_delivered_emails(
+                conn, owner_id=target_owner_id, now=current_time
+            )
 
             for row in owner_rows:
                 still_open, resolve_reason = await _verify_still_actionable(conn, row, current_time)
@@ -2583,6 +3141,8 @@ async def drain_lifecycle_reminders(
                     priority=str(row["priority"]),
                     pref_row=pref_row,
                     now=current_time,
+                    trigger_key=str(row["trigger_key"]),
+                    budget_24h=budget_24h,
                 )
                 if decision == "suppress":
                     await conn.execute(
@@ -2613,7 +3173,8 @@ async def drain_lifecycle_reminders(
 
                 # Transiently resolve safe public venue name ONLY in RAM for LOC-1a;
                 # suppress post-visit rating emails completely for sensitive venues
-                # (hospitals, clinics, worship, legal, funeral, shelters).
+                # (hospitals, clinics, worship, legal, funeral, shelters) and fail
+                # closed to generic copy whenever category is missing/unknown.
                 place_label: str | None = None
                 if str(row["trigger_key"]) == "location.checkin_expired":
                     visit_id = str(payload.get("visit_id") or row["entity_id"])
@@ -2654,67 +3215,116 @@ async def drain_lifecycle_reminders(
         if pref_row is None:
             continue
 
-        # Deliver actionable urgent reminders individually
-        for row, place_label in actionable_urgent:
-            sent_ok = await _claim_and_deliver_single(
-                pool=pool,
-                row=row,
-                place_label=place_label,
-                owner_id=target_owner_id,
-                to_email=to_email,
-                email_hash=email_hash,
-                pref_row=pref_row,
-                origin=origin,
-                manage_url=manage_url,
-                access_token=access_token,
-            )
-            if sent_ok == "accepted":
-                counts["sent"] += 1
-            elif sent_ok == "uncertain":
-                counts["uncertain"] += 1
-            elif sent_ok == "skipped":
-                counts["skipped"] += 1
+        total_24h, non_urgent_24h = budget_24h
+        sent_in_tick = 0
 
-        # Deliver normal reminders: coalesce 2+ into ONE summary email!
-        if len(actionable_normal) >= 2:
-            outcome = await _claim_and_deliver_coalesced(
-                pool=pool,
-                items=actionable_normal,
-                owner_id=target_owner_id,
-                to_email=to_email,
-                email_hash=email_hash,
-                pref_row=pref_row,
-                origin=origin,
-                manage_url=manage_url,
-                access_token=access_token,
-            )
-            if outcome == "accepted":
-                counts["sent"] += 1
-                counts["coalesced"] += len(actionable_normal)
-            elif outcome == "uncertain":
-                counts["uncertain"] += len(actionable_normal)
-            elif outcome == "skipped":
-                counts["skipped"] += len(actionable_normal)
-        elif len(actionable_normal) == 1:
-            row, place_label = actionable_normal[0]
-            outcome = await _claim_and_deliver_single(
-                pool=pool,
-                row=row,
-                place_label=place_label,
-                owner_id=target_owner_id,
-                to_email=to_email,
-                email_hash=email_hash,
-                pref_row=pref_row,
-                origin=origin,
-                manage_url=manage_url,
-                access_token=access_token,
-            )
-            if outcome == "accepted":
-                counts["sent"] += 1
-            elif outcome == "uncertain":
-                counts["uncertain"] += 1
-            elif outcome == "skipped":
-                counts["skipped"] += 1
+        # Deliver at most ONE urgent reminder per tick; defer any remaining urgent
+        # reminders by 30m increments so urgent bursts are strictly spaced.
+        if actionable_urgent:
+            first_row, first_place = actionable_urgent[0]
+            if total_24h + sent_in_tick < DAILY_TOTAL_CAP:
+                sent_ok = await _claim_and_deliver_single(
+                    pool=pool,
+                    row=first_row,
+                    place_label=first_place,
+                    owner_id=target_owner_id,
+                    to_email=to_email,
+                    email_hash=email_hash,
+                    pref_row=pref_row,
+                    origin=origin,
+                    manage_url=manage_url,
+                    access_token=access_token,
+                )
+                if sent_ok == "accepted":
+                    counts["sent"] += 1
+                    sent_in_tick += 1
+                elif sent_ok == "uncertain":
+                    counts["uncertain"] += 1
+                    sent_in_tick += 1
+                elif sent_ok == "skipped":
+                    counts["skipped"] += 1
+            if len(actionable_urgent) > 1:
+                async with pool.acquire(timeout=5) as conn:
+                    for idx, (extra_row, _extra_place) in enumerate(actionable_urgent[1:], start=1):
+                        defer_at = current_time + timedelta(
+                            minutes=URGENT_MIN_SPACING_MINUTES * idx
+                        )
+                        await conn.execute(
+                            """
+                            UPDATE public.one_lifecycle_email_outbox
+                               SET due_at = GREATEST(due_at, $2), updated_at = NOW()
+                             WHERE id = $1 AND status = 'pending'
+                            """,
+                            extra_row["id"],
+                            defer_at,
+                            timeout=5,
+                        )
+                        counts["deferred"] += 1
+
+        # Deliver normal reminders (coalesce 2+ into ONE email) only if 24h cap allows
+        if actionable_normal:
+            if (
+                total_24h + sent_in_tick >= DAILY_TOTAL_CAP
+                or non_urgent_24h >= DAILY_NON_URGENT_CAP
+            ):
+                cap_reason = (
+                    "daily_total_cap"
+                    if total_24h + sent_in_tick >= DAILY_TOTAL_CAP
+                    else "daily_non_urgent_cap"
+                )
+                async with pool.acquire(timeout=5) as conn:
+                    await conn.execute(
+                        """
+                        UPDATE public.one_lifecycle_email_outbox
+                           SET status = 'suppressed',
+                               suppress_reason = $2,
+                               updated_at = NOW()
+                         WHERE id = ANY($1::uuid[]) AND status = 'pending'
+                        """,
+                        [r["id"] for r, _ in actionable_normal],
+                        cap_reason,
+                        timeout=5,
+                    )
+                counts["suppressed"] += len(actionable_normal)
+            elif len(actionable_normal) >= 2:
+                outcome = await _claim_and_deliver_coalesced(
+                    pool=pool,
+                    items=actionable_normal,
+                    owner_id=target_owner_id,
+                    to_email=to_email,
+                    email_hash=email_hash,
+                    pref_row=pref_row,
+                    origin=origin,
+                    manage_url=manage_url,
+                    access_token=access_token,
+                )
+                if outcome == "accepted":
+                    counts["sent"] += 1
+                    counts["coalesced"] += len(actionable_normal)
+                elif outcome == "uncertain":
+                    counts["uncertain"] += len(actionable_normal)
+                elif outcome == "skipped":
+                    counts["skipped"] += len(actionable_normal)
+            else:
+                row, place_label = actionable_normal[0]
+                outcome = await _claim_and_deliver_single(
+                    pool=pool,
+                    row=row,
+                    place_label=place_label,
+                    owner_id=target_owner_id,
+                    to_email=to_email,
+                    email_hash=email_hash,
+                    pref_row=pref_row,
+                    origin=origin,
+                    manage_url=manage_url,
+                    access_token=access_token,
+                )
+                if outcome == "accepted":
+                    counts["sent"] += 1
+                elif outcome == "uncertain":
+                    counts["uncertain"] += 1
+                elif outcome == "skipped":
+                    counts["skipped"] += 1
 
     if any(counts.values()):
         logger.info(
@@ -2777,10 +3387,11 @@ async def _claim_and_deliver_single(
         payload_safe=payload,
         place_label=place_label,
     )
+    unsub_scope = classify_trigger_tier(trigger_key)
     unsub_token = build_lifecycle_unsubscribe_token(
         owner_id,
         generation=pref_row["generation"],
-        scope="all",
+        scope=unsub_scope,
     )
     unsubscribe_url = f"{origin}/email/unsubscribe/{unsub_token}"
     rendered = render_lifecycle_reminder_email(
@@ -2920,10 +3531,16 @@ async def _claim_and_deliver_coalesced(
             )
         )
 
+    digest_tiers = {
+        classify_trigger_tier(str(row["trigger_key"]))
+        for row, _ in items
+        if row["id"] in claimed_id_set
+    }
+    coalesced_unsub_scope = next(iter(digest_tiers)) if len(digest_tiers) == 1 else "all"
     unsub_token = build_lifecycle_unsubscribe_token(
         owner_id,
         generation=pref_row["generation"],
-        scope="all",
+        scope=coalesced_unsub_scope,
     )
     unsubscribe_url = f"{origin}/email/unsubscribe/{unsub_token}"
     rendered = render_coalesced_lifecycle_reminder_email(

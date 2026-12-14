@@ -6,8 +6,10 @@ type Lease = { token: object; previous: DirectMessageReaction | undefined; react
 type Reactions = DirectMessageReaction[] & { [leases]?: Map<string, Lease> };
 
 function replaceEmoji(current: Reactions, emoji: string, entry: DirectMessageReaction | undefined) {
-  const next: Reactions = current.filter((reaction) => reaction.emoji !== emoji);
-  if (entry) next.push(entry);
+  const index = current.findIndex((reaction) => reaction.emoji === emoji);
+  const next: Reactions = index >= 0
+    ? (entry ? current.map((reaction, position) => (position === index ? entry : reaction)) : current.filter((_, position) => position !== index))
+    : (entry ? [...current, entry] : [...current]);
   Object.defineProperty(next, leases, { value: new Map(current[leases]) });
   return next;
 }
@@ -15,8 +17,9 @@ function replaceEmoji(current: Reactions, emoji: string, entry: DirectMessageRea
 export function beginReaction(message: DirectMessage, emoji: string, token: object, removing: boolean): DirectMessage {
   if (message.deletedForEveryoneAt) return { ...message, reactions: [] };
   const current: Reactions = message.reactions ?? [];
-  const previous = current.find((reaction) => reaction.emoji === emoji);
-  const count = (previous?.count ?? 0) + (removing ? -1 : 1);
+  const existing = current.find((reaction) => reaction.emoji === emoji);
+  const previous = current[leases]?.has(emoji) ? current[leases]!.get(emoji)!.previous : existing;
+  const count = (existing?.count ?? 0) + (removing ? -1 : 1);
   const next = replaceEmoji(current, emoji, count > 0
     ? { emoji, count, reactedByViewer: !removing } : undefined);
   next[leases]!.set(emoji, { token, previous, reactedByViewer: !removing });

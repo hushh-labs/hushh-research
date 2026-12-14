@@ -13,7 +13,8 @@ import type { useMarketingPreference } from "./use-marketing-preference";
 
 type EmailPreferenceModel = ReturnType<typeof useMarketingPreference>;
 
-export const EMAIL_UPDATES_DESCRIPTION = "Weekly workflow guides, agent tips and product updates. Unsubscribe in one click.";
+export const EMAIL_UPDATES_DESCRIPTION = "Weekly workflow guides, agent tips, and product updates. Unsubscribe in one click.";
+export const PRODUCT_UPDATES_TITLE = "Product updates and digests";
 
 function EmailFrequencySelect({ model }: { model: EmailPreferenceModel }) {
   const [frequencyMenu, setFrequencyMenu] = useState<{
@@ -51,17 +52,23 @@ function EmailFrequencySelect({ model }: { model: EmailPreferenceModel }) {
   );
 }
 
-export function MarketingPreferencePanel({ model }: { model: EmailPreferenceModel }) {
+export function MarketingPreferencePanel({
+  model,
+  title = "Email updates",
+}: {
+  model: EmailPreferenceModel;
+  title?: string;
+}) {
   const descriptionId = useId();
   return (
-    <form aria-label="Email updates" onSubmit={(event) => {
+    <form aria-label={title} onSubmit={(event) => {
       event.preventDefault();
       if (model.hasChanges) void model.save(model.enabledDraft, model.frequencyToSave);
     }}>
       <SettingsRow
         icon={PROFILE_ICONS.mail}
         iconTone="capability"
-        title="Email updates"
+        title={title}
         description={<>
           <span id={descriptionId}>{EMAIL_UPDATES_DESCRIPTION}</span>
           {model.loading ? <span role="status" className="block">Loading preference…</span> : null}
@@ -72,7 +79,7 @@ export function MarketingPreferencePanel({ model }: { model: EmailPreferenceMode
             size="ios"
             className="relative after:absolute after:inset-x-0 after:-inset-y-2"
             data-voice-control-id="one_email_updates_enabled"
-            aria-label="Email updates"
+            aria-label={title}
             aria-describedby={descriptionId}
             checked={model.enabledDraft}
             disabled={model.busy}

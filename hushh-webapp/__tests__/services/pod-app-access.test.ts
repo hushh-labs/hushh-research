@@ -208,6 +208,43 @@ it("lets only the owner's app session with pod.act change an invitation, an offe
   expect(fetch).toHaveBeenCalledTimes(routes.length);
 });
 
+it("delivers a Plaid result only to the admitted Dev Chat Pod with the original app scope", async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
+  const ports = { transport: async () => ({}), fetch, isCurrent: () => true } as Parameters<typeof ownerPodRequest>[2];
+  const route = "agent-chat/plaid-context";
+  const endpoint = { hushhId: "ha1_owner", url: "https://owner.a.run.app" };
+  const session = { session: "synthetic", role: "app", scopes: ["pkm.read"] };
+  const request = {
+    method: "POST",
+    body: JSON.stringify({ threadId: "thread", runId: "run", requestId: "request", result: { status: "unavailable" } }),
+  };
+  pod.currentPodConnection.mockResolvedValue({ endpoint, session });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
+    await expect(ownerPodRequest(route + "/other", request, ports, endpoint.hushhId)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+    await expect(ownerPodRequest(route, request, ports)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    await expect(ownerPodRequest(route, request, ports, "ha1_other")).rejects.toThrow("POD_DIRECT_OWNER_MISMATCH");
+    await expect(ownerPodRequest(route, { method: "GET" }, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    session.role = "device";
+    await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    session.role = "app";
+    session.scopes = [];
+    await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    expect(fetch).not.toHaveBeenCalled();
+    session.scopes = ["pkm.read"];
+    const response = await ownerPodRequest(route, request, ports, endpoint.hushhId);
+    expect(response.status).toBe(204);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      endpoint.url + "/api/one/pod/" + route,
+      expect.objectContaining({ ...request, cache: "no-store", credentials: "omit" }),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("admits typed Calendar/Mail reads only with app pkm.read authority and exact methods", async () => {
   const fetch = vi.fn(async () => Response.json({ items: [] }));
   const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
@@ -391,6 +428,145 @@ it("seals an AI selection to the hub-signed key of the addressed pod, and refuse
     .rejects.toThrow('POD_CONNECTOR_REQUEST_REFUSED');
   await expect(ownerPodRequest('connectors/gmail?x', { method: 'GET', body: JSON.stringify(login) }, ports))
     .rejects.toThrow('POD_CONNECTOR_REQUEST_REFUSED');
+});
+
+it("enforces unified ACE Confidential Sandbox custody across iOS, Android, and Web and auto-refreshes stale bindings", async () => {
+  const issuer = generateKeyPairSync("ed25519");
+  const issuerRaw = issuer.publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+  const x25519 = { name: "X25519" } as unknown as AlgorithmIdentifier;
+  const agent = await crypto.subtle.generateKey(x25519, true, ["deriveBits"]) as CryptoKeyPair;
+  const agentRaw = new Uint8Array(await crypto.subtle.exportKey("raw", agent.publicKey));
+  const endpoint = {
+    hushhId: "ha1_ace_owner",
+    url: "https://ace.sandbox.hussh.ai",
+    podKeyId: "podk_fresh",
+    environment: "production",
+    verificationVersion: 1,
+  };
+  let getPodKeyId = "podk_stale";
+  let postPodKeyId = "podk_fresh";
+  let postCount = 0;
+
+  const signBinding = (podKeyId: string, deploymentTarget: string) => {
+    const binding = {
+      kind: "pod_binding_v1",
+      user_id: "owner",
+      hushh_id: endpoint.hushhId,
+      pod_key_id: podKeyId,
+      pod_public_key: Buffer.from(agentRaw).toString("base64"),
+      url: endpoint.url,
+      environment: endpoint.environment,
+      subject_id: "tdv_ios_1",
+      expires_at_ms: Date.now() + 60_000,
+      subject_kind: "app",
+      role: "app",
+      deployment_target: deploymentTarget,
+      scopes: ["pod.config", "pod.status"],
+    };
+    const signature = `ed25519.kid.${nodeSign(null, Buffer.from(canonicalJson(binding)), issuer.privateKey).toString("base64url")}`;
+    return new Response(JSON.stringify({ binding, signature }));
+  };
+
+  let activeTarget = "ace";
+  const hub = vi.fn(async (path: string, init?: RequestInit) => {
+    if (path.endsWith("/verification-keys")) {
+      return new Response(JSON.stringify({ kind: "pod_verification_keys_v1", keys: { kid: issuerRaw } }));
+    }
+    if ((init?.method ?? "GET").toUpperCase() === "POST") {
+      postCount += 1;
+      return signBinding(postPodKeyId, activeTarget);
+    }
+    return signBinding(getPodKeyId, activeTarget);
+  });
+  pod.currentPodConnection.mockResolvedValue({
+    endpoint,
+    session: {
+      session: "synthetic-session",
+      subjectId: "tdv_ios_1",
+      role: "app",
+      scopes: ["pod.config", "pod.status"],
+      expiresAt: Date.now() + 60_000,
+    },
+  });
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ status: "connected" })));
+  const ports = { transport: async () => ({ hub, direct: vi.fn() }), fetch } as unknown as Parameters<typeof ownerPodRequest>[2];
+
+  const baseLogin = (clientProfile: "hussh_ios" | "hussh_android" | "hussh_web", scope: string) => ({
+    kind: "authorization_code",
+    clientProfile,
+    clientId: "123456789012-abcdefghijklmnop.apps.googleusercontent.com",
+    code: "synthetic-provider-code",
+    codeVerifier: clientProfile === "hussh_web" ? null : "v".repeat(64),
+    redirectUri:
+      clientProfile === "hussh_web"
+        ? "https://stage.one.hussh.ai"
+        : "com.googleusercontent.apps.123456789012-abcdefghijklmnop:/oauth2redirect",
+    scopes: ["openid", "email", scope],
+  });
+
+  // 1. Stale GET binding auto-refreshes via POST and allows iOS Gmail on ACE Confidential Sandbox.
+  await ownerPodRequest(
+    "connectors/gmail",
+    { method: "PUT", body: JSON.stringify(baseLogin("hussh_ios", "https://www.googleapis.com/auth/gmail.modify")) },
+    ports,
+  );
+  expect(postCount).toBe(1);
+  expect(fetch).toHaveBeenCalledOnce();
+
+  // 2. Fresh GET binding allows Android Calendar and Web Drive on ACE Confidential Sandbox with no POST refresh.
+  getPodKeyId = "podk_fresh";
+  fetch.mockClear();
+  await ownerPodRequest(
+    "connectors/calendar",
+    { method: "PUT", body: JSON.stringify(baseLogin("hussh_android", "https://www.googleapis.com/auth/calendar.events")) },
+    ports,
+  );
+  await ownerPodRequest(
+    "connectors/drive",
+    { method: "PUT", body: JSON.stringify(baseLogin("hussh_web", "https://www.googleapis.com/auth/drive.readonly")) },
+    ports,
+  );
+  expect(postCount).toBe(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
+
+  // 3. Negative control: Contacts remains owner-cloud only and is refused cleanly on ACE.
+  fetch.mockClear();
+  await expect(
+    ownerPodRequest(
+      "connectors/contacts",
+      { method: "PUT", body: JSON.stringify(baseLogin("hussh_ios", "https://www.googleapis.com/auth/contacts.readonly")) },
+      ports,
+    ),
+  ).rejects.toThrow("CONTACTS_OWNER_CLOUD_ONLY");
+  expect(fetch).not.toHaveBeenCalled();
+
+  // 4. Negative control: a persistent key mismatch even after POST refresh throws AGENT_KEY_MISMATCH and never seals.
+  getPodKeyId = "podk_wrong";
+  postPodKeyId = "podk_still_wrong";
+  fetch.mockClear();
+  await expect(
+    ownerPodRequest(
+      "connectors/gmail",
+      { method: "PUT", body: JSON.stringify(baseLogin("hussh_ios", "https://www.googleapis.com/auth/gmail.modify")) },
+      ports,
+    ),
+  ).rejects.toThrow("AGENT_KEY_MISMATCH");
+  expect(postCount).toBe(2);
+  expect(fetch).not.toHaveBeenCalled();
+
+  // 5. Negative control: hosted-non-ACE target is refused with CONNECTOR_CUSTODY_UNSUPPORTED.
+  activeTarget = "gcp";
+  getPodKeyId = "podk_fresh";
+  postPodKeyId = "podk_fresh";
+  fetch.mockClear();
+  await expect(
+    ownerPodRequest(
+      "connectors/gmail",
+      { method: "PUT", body: JSON.stringify(baseLogin("hussh_ios", "https://www.googleapis.com/auth/gmail.modify")) },
+      ports,
+    ),
+  ).rejects.toThrow("CONNECTOR_CUSTODY_UNSUPPORTED");
+  expect(fetch).not.toHaveBeenCalled();
 });
 
 // Fixtures represent an admitted application owner, not merely an SDK identity.
@@ -744,4 +920,24 @@ it("admits receipt resolve (POST) and sync-hint (GET) only with app pkm.read aut
   const missingHint = await ownerPodRequest(hintRoute, { method: "GET" }, ports);
   expect(missingHint.status).toBe(404);
   expect(pod.refreshEndpointFromHub).not.toHaveBeenCalled();
+});
+
+it("requires the exact Information Exchange POST path and an app read grant", async () => {
+  const fetch = vi.fn(async () => Response.json({ status: "ready" }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
+    session: { session: "synthetic", role: "device", scopes: ["pkm.read"] } };
+  pod.currentPodConnection.mockResolvedValue(connection);
+  const path = "information-exchange/prepare";
+  const post = { method: "POST", body: JSON.stringify({ query: "statement" }) };
+  await expect(ownerPodRequest(path, post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  connection.session.role = "app";
+  connection.session.scopes = [];
+  await expect(ownerPodRequest(path, post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  connection.session.scopes = ["pkm.read"];
+  await expect(ownerPodRequest(path, { method: "GET" }, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  await expect(ownerPodRequest(path + "?other=1", post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+  await ownerPodRequest(path, post, ports);
+  expect(fetch).toHaveBeenCalledOnce();
 });

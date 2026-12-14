@@ -133,6 +133,34 @@ describe("supported connector catalog", () => {
   });
   afterEach(() => { cleanup(); publishValidatedAuthSessionPrincipal(null); });
 
+  it("shows the checked primary account and clears its details when the next lookup fails", async () => {
+    state.privatePlacement.mockResolvedValue(true);
+    let reads = 0;
+    state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path === "connectors/gmail/accounts") {
+        reads++;
+        if (reads > 1) return new Response("offline", { status: 500 });
+        return Response.json({ accounts: [{
+          accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc",
+          provider: "google", status: "connected", isDefault: true, email: "primary@example.test",
+          capabilities: { read: false, manage: true },
+        }] });
+      }
+      return Response.json({ connectorId: path.split("/")[1], status: "connected",
+        capabilities: { read: false, manage: true }, accessLevel: "manage" });
+    });
+    render(<ConnectorsPanel open surface="profile" activeConnector="gmail" {...callbacks} />);
+    const detail = within(await screen.findByTestId("private-connector-detail-gmail"));
+    expect(await detail.findByText("Primary · Read access not granted")).toBeVisible();
+    expect(detail.getByText("primary@example.test")).toBeVisible();
+    expect(detail.getByText(/Accounts checked/)).toBeVisible();
+    expect(reads).toBe(1);
+    fireEvent.click(detail.getByRole("button", { name: "Refresh connection" }));
+    expect(await detail.findByText(/Could not verify accounts/)).toBeVisible();
+    expect(detail.queryByText(/primary@example.test|Accounts checked|Reading only/)).toBeNull();
+    expect(reads).toBe(2);
+  });
+
   it('private placement mounts only pod connectors, uses 1-row progressive disclosure, and drills cleanly into Google and Plaid details', async () => {
     state.privatePlacement.mockResolvedValue(true);
     state.financial = {

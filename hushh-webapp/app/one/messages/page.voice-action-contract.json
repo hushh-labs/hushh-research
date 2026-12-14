@@ -44,6 +44,23 @@
       ]
     },
     {
+      "action_id": "messages.start_voice_call",
+      "label": "Start voice call",
+      "meaning": "Starts an encrypted voice call to the selected accepted People connection when calling is available.",
+      "aliases": [],
+      "search_keywords": ["messages", "voice call"],
+      "risk_level": "high",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The selected People header owns the explicit call gesture, connection admission and microphone permission.",
+        "intended_handler": "DirectCallTrigger"
+      },
+      "control_ids": ["messages-start-voice-call"],
+      "state_exposure": [],
+      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+    },
+    {
       "action_id": "messages.copy_text",
       "label": "Copy message text",
       "meaning": "Explicitly copies readable plain text from the current message menu to the local clipboard; opaque shares are excluded.",

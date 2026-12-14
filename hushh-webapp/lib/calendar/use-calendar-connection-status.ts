@@ -7,10 +7,27 @@ import {
   GoogleCalendarService,
   type GoogleCalendarStatus,
 } from "@/lib/services/google-calendar-service";
+import {
+  PRIVATE_GOOGLE_CONNECTOR_CHANGED,
+  type PrivateGoogleConnectorChangedDetail,
+} from "@/lib/services/private-google-connections";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const MAX_SETTLED_CALENDAR_SNAPSHOTS = 8;
 const settledCalendarStatuses = new Map<string, GoogleCalendarStatus>();
+const calendarStatusListeners = new Set<(userId: string | null) => void>();
+
+export function notifyCalendarConnectionChanged(userId: string | null = null): void {
+  if (userId) {
+    const key = calendarCacheKey(userId);
+    if (key) settledCalendarStatuses.delete(key);
+  } else {
+    settledCalendarStatuses.clear();
+  }
+  for (const listener of calendarStatusListeners) {
+    listener(userId);
+  }
+}
 
 function calendarCacheKey(userId: string | null): string | null {
   if (!userId) return null;
@@ -117,6 +134,31 @@ export function useCalendarConnectionStatus({
   useEffect(() => {
     if (canLoad && (!current || !snapshot.loading)) void load();
   }, [canLoad, current, load]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!canLoad || !userId) return;
+    const handleChange = (changedUserId: string | null) => {
+      if (changedUserId && changedUserId !== userId) return;
+      void load();
+    };
+    const handlePrivateConnectorEvent = (event: Event) => {
+      const detail = (event as CustomEvent<PrivateGoogleConnectorChangedDetail | undefined>).detail;
+      if (detail?.connector && detail.connector !== "calendar") return;
+      const key = calendarCacheKey(userId);
+      if (key) settledCalendarStatuses.delete(key);
+      void load();
+    };
+    calendarStatusListeners.add(handleChange);
+    if (typeof window !== "undefined") {
+      window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, handlePrivateConnectorEvent);
+    }
+    return () => {
+      calendarStatusListeners.delete(handleChange);
+      if (typeof window !== "undefined") {
+        window.removeEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, handlePrivateConnectorEvent);
+      }
+    };
+  }, [canLoad, userId, load]);
 
   const status = current ? snapshot.status : warmStatus ?? null;
   const loaded = current ? snapshot.loaded : warmStatus !== undefined;

@@ -45,6 +45,8 @@ type AppStreamEventListProps = {
   items: AppStreamProgressItem[];
   emptyLabel?: string;
   ariaLabel: string;
+  /** Show compact single-line live focus when only 1 tool runs (Agent Chat). */
+  collapseSingleLiveStep?: boolean;
   className?: string;
 };
 
@@ -333,6 +335,8 @@ export type AppStreamSectionProps = {
   title: string;
   /** Compact visible summary pill (e.g. "Used 3 tools · 1.2s") while preserving `title` for a11y. */
   summaryTitle?: string;
+  /** Optional mark shown beside the compact live summary pill. */
+  summaryMark?: ReactNode;
   /** Optional sibling action beside the collapsible trigger (e.g. "Always expand" pin). */
   headerTrailing?: ReactNode;
   items: AppStreamProgressItem[];
@@ -344,6 +348,8 @@ export type AppStreamSectionProps = {
   settledClosed?: boolean;
   onOpenChange?: (open: boolean) => void;
   emptyLabel?: string;
+  /** Show compact single-line live focus when only 1 tool runs (Agent Chat). */
+  collapseSingleLiveStep?: boolean;
   className?: string;
   bodyClassName?: string;
   appearance?: "surface" | "plain";
@@ -352,6 +358,7 @@ export type AppStreamSectionProps = {
 export function AppStreamSection({
   title,
   summaryTitle,
+  summaryMark,
   headerTrailing,
   items,
   icon: Icon = Activity,
@@ -382,7 +389,11 @@ export function AppStreamSection({
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
           {isPlain ? (
-            hasRunningStep ? (
+            summaryMark ? (
+              <span aria-hidden="true" className="inline-flex shrink-0 items-center">
+                {summaryMark}
+              </span>
+            ) : hasRunningStep ? (
               <span
                 aria-hidden="true"
                 className="size-1.5 shrink-0 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse"
@@ -468,7 +479,7 @@ export type AppStreamPanelProps = {
   statusMessage?: ReactNode;
   progressItems?: AppStreamProgressItem[];
   activityAppearance?: AppStreamSectionProps["appearance"];
-  /** Controlled by Profile > Appearance "Reasoning & tools" toggle. When false, shows only a quiet inline shimmer while working and retains attention/error rows when settled. */
+  /** Controlled by Profile > Appearance "Reasoning & tools". Settled attention details remain available. */
   showActivityTrace?: boolean;
   thinkingItems?: AppStreamProgressItem[];
   thinkingContent?: ReactNode;
@@ -486,18 +497,42 @@ export type AppStreamPanelProps = {
   structuredContentPlacement?: "before" | "after";
   response?: ReactNode;
   responseText?: string;
-  /** App-owned state shown while the model has not emitted response text yet. */
+  /** Pending status before response text. A custom element provides its own live region. */
   responsePendingLabel?: ReactNode;
   isStreaming?: boolean;
   isError?: boolean;
   opportunities?: ReactNode;
   footerNote?: ReactNode;
+  /** Show compact single-line live focus when only 1 tool runs (Agent Chat). */
+  collapseSingleLiveStep?: boolean;
   className?: string;
 };
 
 /** Shared progress meter for app-owned stream stages. Values are estimates unless the source says otherwise. */
 export function AppStreamProgressMeter({ value, label, className, indicatorClassName }: { value: number; label?: string; className?: string; indicatorClassName?: string }) {
   return <Progress value={value} aria-label={label} className={className} indicatorClassName={indicatorClassName} />;
+}
+
+/** Avoid redundant "Gmail · Checking your mail." stutters when label and verb overlap. */
+function formatConciseStepSummary(item: AppStreamProgressItem): string {
+  const label = (item.label ?? "").trim();
+  const message = item.message.trim();
+  if (!label) return message;
+  const labelLower = label.toLowerCase();
+  const messageLower = message.toLowerCase();
+  const aliases = labelLower === "gmail"
+    ? ["gmail", "mail", "email", "inbox"]
+    : labelLower === "google drive"
+      ? ["drive", "file", "document"]
+      : labelLower === "google calendar" || labelLower === "calendar"
+        ? ["calendar", "schedule", "event", "meeting"]
+        : labelLower === "private memory"
+          ? ["memory"]
+          : [labelLower];
+  if (aliases.some((token) => messageLower.includes(token))) {
+    return message;
+  }
+  return `${label} · ${message}`;
 }
 
 export function AppStreamPanel({
@@ -523,6 +558,7 @@ export function AppStreamPanel({
   isError = false,
   opportunities,
   footerNote,
+  collapseSingleLiveStep = false,
   className,
 }: AppStreamPanelProps) {
   const hasResponseText = responseText.trim().length > 0;
@@ -532,20 +568,26 @@ export function AppStreamPanel({
   );
   const showProgressMeter =
     progressIndeterminate || (typeof progressValue === "number" && Number.isFinite(progressValue));
-  // Activity stays open while the turn streams or waits on the person.
-  // Once finished, it collapses cleanly to a single scannable summary line
-  // (like Antigravity) unless a step errored or flagged a partial batch.
+  // Antigravity single-line focus: while 1 tool runs, stay on one crisp status
+  // line without echoing the same step again in an expanded list underneath.
+  // Auto-expand into the deduplicated timeline on multi-step chains (2+ steps)
+  // or whenever a step needs attention, and collapse to one summary pill on done.
   const activityNeedsAttention = progressItems.some(
     (item) =>
       item.status === "waiting" ||
       item.status === "error" ||
       item.attentionOnDone === true,
   );
-  const activityOpen = isStreaming || activityNeedsAttention;
+  const showActivity = progressItems.length > 0 &&
+    (showActivityTrace || (!isStreaming && activityNeedsAttention));
+  const activityOpen =
+    (isStreaming && (!collapseSingleLiveStep || progressItems.length >= 2)) ||
+    activityNeedsAttention;
+  const activityBasis = `${isStreaming ? "live" : "done"}:${activityOpen ? "open" : "closed"}`;
   const autoThinkingOpen = isStreaming && !hasResponse;
-  const [activityToggle, setActivityToggle] = useState<{ basis: boolean; open: boolean } | null>(null);
+  const [activityToggle, setActivityToggle] = useState<{ basis: string; open: boolean } | null>(null);
   const [thinkingToggle, setThinkingToggle] = useState<{ basis: boolean; open: boolean } | null>(null);
-  const resolvedActivityOpen = activityToggle?.basis === activityOpen ? activityToggle.open : activityOpen;
+  const resolvedActivityOpen = activityToggle?.basis === activityBasis ? activityToggle.open : activityOpen;
   const resolvedThinkingOpen = thinkingToggle?.basis === autoThinkingOpen ? thinkingToggle.open : autoThinkingOpen;
   const totalToolDurationMs = progressItems.reduce(
     (sum, item) =>
@@ -575,7 +617,9 @@ export function AppStreamPanel({
     : undefined;
   const liveFocusSummary =
     isStreaming && liveFocusStep
-      ? `${liveFocusStep.label ? `${liveFocusStep.label} · ` : ""}${liveFocusStep.message}`
+      ? progressItems.length >= 2 && resolvedActivityOpen
+        ? `Working · ${progressItems.length} steps`
+        : formatConciseStepSummary(liveFocusStep)
       : undefined;
   const finishedSummaryTitle =
     !isStreaming && progressItems.length > 0
@@ -596,7 +640,7 @@ export function AppStreamPanel({
       <div className="space-y-1.5">
         {opportunities ? <div>{opportunities}</div> : null}
 
-        {showProgressMeter || statusMessage || progressItems.length > 0 ? (
+        {showProgressMeter || showActivity ? (
           <div className="space-y-1">
             {showProgressMeter ? (
               typeof progressValue === "number" && Number.isFinite(progressValue) ? (
@@ -607,35 +651,18 @@ export function AppStreamPanel({
                 </div>
               )
             ) : null}
-            {statusMessage ? (
-              <HelperText className="text-[11.5px] leading-4 tabular-nums">{statusMessage}</HelperText>
-            ) : null}
-            {progressItems.length > 0 ? (
-              showActivityTrace || activityNeedsAttention ? (
+            {showActivity ? (
                 <AppStreamSection
                   title="Activity"
                   summaryTitle={finishedSummaryTitle ?? liveFocusSummary}
+                  summaryMark={isStreaming && progressItems.length === 1 ? liveFocusStep?.mark : undefined}
                   appearance={activityAppearance}
                   items={progressItems}
                   count={progressItems.length}
                   open={resolvedActivityOpen}
                   settledClosed={!isStreaming && !resolvedActivityOpen}
-                  onOpenChange={(next) => setActivityToggle({ basis: activityOpen, open: next })}
+                  onOpenChange={(next) => setActivityToggle({ basis: activityBasis, open: next })}
                 />
-              ) : isStreaming && liveFocusSummary ? (
-                <span
-                  role="status"
-                  aria-live="polite"
-                  data-testid="quiet-inline-tool-status"
-                  className="inline-flex max-w-full items-center gap-2 py-0.5 text-[12.5px] font-medium leading-5 tracking-[-0.01em] text-muted-foreground"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 shrink-0 rounded-full bg-foreground/45 motion-safe:animate-pulse"
-                  />
-                  <span className="one-thinking-shimmer-text truncate">{liveFocusSummary}</span>
-                </span>
-              ) : null
             ) : null}
           </div>
         ) : null}
@@ -674,21 +701,17 @@ export function AppStreamPanel({
 
         {structuredContent && structuredContentPlacement === "before" ? <div>{structuredContent}</div> : null}
 
-        {showResponsePending ? (
+        {showResponsePending && typeof responsePendingLabel === "string" ? (
           <div
             role="status"
             aria-live="polite"
             className="flex items-center gap-2 py-0.5 text-sm leading-6 text-muted-foreground"
           >
-            {typeof responsePendingLabel === "string" ? (
-              <>
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-strong motion-reduce:animate-none" aria-hidden="true" />
-                <span>{responsePendingLabel}</span>
-              </>
-            ) : (
-              responsePendingLabel
-            )}
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-accent-strong motion-reduce:animate-none" aria-hidden="true" />
+            <span>{responsePendingLabel}</span>
           </div>
+        ) : showResponsePending ? (
+          <div className="flex items-center py-0.5">{responsePendingLabel}</div>
         ) : null}
 
         {hasResponse ? (
@@ -714,6 +737,10 @@ export function AppStreamPanel({
               </p>
             )}
           </div>
+        ) : null}
+
+        {statusMessage ? (
+          <HelperText className="text-[11.5px] leading-4 tabular-nums">{statusMessage}</HelperText>
         ) : null}
 
         {structuredContent && structuredContentPlacement === "after" ? <div>{structuredContent}</div> : null}

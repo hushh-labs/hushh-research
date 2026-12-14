@@ -92,8 +92,32 @@ describe("VoiceErrorCard", () => {
     expect(isMicPermissionError("not_found")).toBe(false);
     expect(isMicPermissionError(null)).toBe(false);
     expect(voiceErrorTitle({ code: "not_found" })).toBe("No microphone found");
+    expect(voiceErrorTitle({ code: "consent_reapproval_required" })).toBe(
+      "Approval needed for Voice",
+    );
     expect(voiceErrorTitle({ code: "closed_1006" })).toBe(
       "Voice couldn't continue",
     );
+  });
+
+  it("shows explicit approval CTA when Voice needs standing-read re-approval", () => {
+    const onRetry = vi.fn();
+    render(
+      <VoiceErrorCard
+        error={{
+          code: "consent_reapproval_required",
+          message:
+            "Voice needs your approval to read your private details again after a recent reset.",
+          recoverable: false,
+        }}
+        onRetry={onRetry}
+      />,
+    );
+    const card = screen.getByRole("alert");
+    expect(card).toHaveTextContent("Approval needed for Voice");
+    const retryButton = screen.getByTestId("one-voice-error-retry");
+    expect(retryButton).toHaveTextContent("Approve & try again");
+    fireEvent.click(retryButton);
+    expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

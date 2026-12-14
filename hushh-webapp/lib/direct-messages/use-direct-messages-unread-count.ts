@@ -28,12 +28,15 @@ export function useDirectMessagesUnreadCount(
     let queued = false;
     let revision = 0;
 
-    const refresh = async () => {
-      const requestedRevision = ++revision;
+    const refresh = async (invalidateInFlight: boolean) => {
       if (inFlight) {
-        queued = true;
+        if (invalidateInFlight) {
+          revision += 1;
+          queued = true;
+        }
         return;
       }
+      const requestedRevision = ++revision;
       inFlight = true;
       try {
         const idToken = await user.getIdToken();
@@ -48,42 +51,44 @@ export function useDirectMessagesUnreadCount(
         inFlight = false;
         if (active && queued) {
           queued = false;
-          refreshVisible();
+          void refreshVisible(false);
         }
       }
     };
-    const refreshVisible = () => {
+    const refreshVisible = (invalidateInFlight = false) => {
       if (document.visibilityState !== "visible" || appInteractionCoordinator.getLifecycleSnapshot().state !== "active") return;
       markPeriodicTaskRan(taskId);
-      return refresh();
+      return refresh(invalidateInFlight);
     };
+    const refreshFromWake = () => refreshVisible(false);
+    const refreshFromMutation = () => refreshVisible(true);
 
     const unsubscribe = subscribeToDirectMessagesUpdated((detail) => {
-      if (ownerId && detail.userId === ownerId) refreshVisible();
+      if (ownerId && detail.userId === ownerId) void refreshFromMutation();
     });
     // The global Feed stream already publishes message arrivals/deletions.
     // Recount after read-only changes too, without opening another SSE.
-    window.addEventListener(FEED_STATE_CHANGED_EVENT, refreshVisible);
-    window.addEventListener("focus", refreshVisible);
-    window.addEventListener("online", refreshVisible);
-    document.addEventListener("visibilitychange", refreshVisible);
-    const unsubscribeLifecycle = appInteractionCoordinator.subscribeLifecycle(refreshVisible);
+    window.addEventListener(FEED_STATE_CHANGED_EVENT, refreshFromMutation);
+    window.addEventListener("focus", refreshFromWake);
+    window.addEventListener("online", refreshFromMutation);
+    document.addEventListener("visibilitychange", refreshFromWake);
+    const unsubscribeLifecycle = appInteractionCoordinator.subscribeLifecycle(refreshFromWake);
     const unregister = registerPeriodicTask({
       id: taskId,
       intervalMs: FEED_LIVE_POLL_INTERVAL_MS,
-      run: refreshVisible,
+      run: refreshFromWake,
     });
-    void refreshVisible();
+    void refreshFromWake();
 
     return () => {
       active = false;
       unsubscribe();
       unsubscribeLifecycle();
       unregister();
-      window.removeEventListener(FEED_STATE_CHANGED_EVENT, refreshVisible);
-      window.removeEventListener("focus", refreshVisible);
-      window.removeEventListener("online", refreshVisible);
-      document.removeEventListener("visibilitychange", refreshVisible);
+      window.removeEventListener(FEED_STATE_CHANGED_EVENT, refreshFromMutation);
+      window.removeEventListener("focus", refreshFromWake);
+      window.removeEventListener("online", refreshFromMutation);
+      document.removeEventListener("visibilitychange", refreshFromWake);
     };
   }, [ownerId, session, taskId, user]);
 
