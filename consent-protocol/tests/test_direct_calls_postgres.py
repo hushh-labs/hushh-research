@@ -215,6 +215,82 @@ def test_answer_race_revocation_cleanup_and_retention(calls):
     assert purge_batch(db=service.db)["compacted"] == 1
 
 
+@pytest.mark.parametrize("change", ["end", "revoke", "key", "block", "expire", "provider"])
+def test_managed_relay_rechecks_authority_after_provider_request(calls, monkeypatch, change):
+    from hushh_mcp.services.direct_call_cloudflare import CloudflareRelay
+
+    _service, engine, invoke = calls
+    call = ring(invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TURN_PROVIDER", "cloudflare")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID", "fakekey")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN", "fake-token")
+
+    def mint(self, **kwargs):
+        if change == "end":
+            invoke(
+                "tdv_alice",
+                "action",
+                {"callId": call["id"], "action": "end", "revision": call["revision"]},
+            )
+        elif change == "provider":
+            monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID", "newkey")
+        else:
+            with engine.begin() as conn:
+                if change == "revoke":
+                    conn.execute(
+                        text(
+                            "UPDATE trusted_devices SET status='revoked' WHERE device_id='tdv_alice'"
+                        )
+                    )
+                elif change == "key":
+                    key = (
+                        ec.generate_private_key(ec.SECP256R1())
+                        .public_key()
+                        .public_bytes(
+                            serialization.Encoding.DER,
+                            serialization.PublicFormat.SubjectPublicKeyInfo,
+                        )
+                    )
+                    conn.execute(
+                        text(
+                            "UPDATE trusted_devices SET device_public_key=:key WHERE device_id='tdv_alice'"
+                        ),
+                        {"key": base64.b64encode(key).decode()},
+                    )
+                elif change == "block":
+                    conn.execute(text("INSERT INTO direct_message_blocks VALUES('bob','alice')"))
+                else:
+                    conn.execute(
+                        text(
+                            "UPDATE direct_calls SET expires_at=clock_timestamp()-interval '1 second'"
+                        )
+                    )
+        return {
+            "expiresAt": int(time.time()) + 300,
+            "iceTransportPolicy": "relay",
+            "iceServers": [],
+        }
+
+    monkeypatch.setattr(CloudflareRelay, "credentials", mint)
+    with pytest.raises(CallError):
+        invoke("tdv_alice", "credentials", {"callId": call["id"]})
+
+
+def test_managed_relay_never_mints_for_unselected_device(calls, monkeypatch):
+    from hushh_mcp.services.direct_call_cloudflare import CloudflareRelay
+
+    _service, _engine, invoke = calls
+    call = ring(invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TURN_PROVIDER", "cloudflare")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID", "fakekey")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN", "fake-token")
+    minted = []
+    monkeypatch.setattr(CloudflareRelay, "credentials", lambda *args, **kwargs: minted.append(True))
+    with pytest.raises(CallError):
+        invoke("tdv_bob_one", "credentials", {"callId": call["id"]})
+    assert not minted
+
+
 def test_busy_and_block_boundaries_preserve_existing_history(calls):
     _service, engine, invoke = calls
     call = ring(invoke)
@@ -285,6 +361,42 @@ class SyntheticAPNS:
         if self.invalid_json:
             return httpx.Response(self.status, content=b"{")
         return httpx.Response(self.status, json={"reason": self.reason})
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_task_publication_and_offer_commit_together(calls, monkeypatch, fail):
+    from hushh_mcp.services import direct_call_tasks
+
+    _service, engine, invoke = calls
+    native_tokens(monkeypatch, invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "1")
+    attempts = []
+
+    def enqueue(call_id, expires_at, delivery_id):
+        # The worker must tolerate this early read: the committed call is
+        # still preparing while the offer and its outbox remain uncommitted.
+        with engine.connect() as conn:
+            state = conn.execute(
+                text("SELECT state FROM direct_calls WHERE id=CAST(:id AS UUID)"), {"id": call_id}
+            ).scalar_one()
+        attempts.append((state, expires_at, delivery_id))
+        if fail:
+            raise CallError("CALL_VOIP_UNAVAILABLE", "Calling delivery is unavailable.", 503)
+
+    monkeypatch.setattr(direct_call_tasks, "enqueue", enqueue)
+    if fail:
+        with pytest.raises(CallError):
+            ring(invoke)
+    else:
+        assert ring(invoke)["state"] == "ringing"
+    assert len(attempts) == 1 and attempts[0][0] == "preparing"
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM direct_call_voip_outbox")).scalar_one() == (
+            0 if fail else 2
+        )
+        assert conn.execute(text("SELECT state FROM direct_calls")).scalar_one() == (
+            "preparing" if fail else "ringing"
+        )
 
 
 def test_native_outbox_is_atomic_opaque_once_and_fenced_to_registration(calls, monkeypatch):

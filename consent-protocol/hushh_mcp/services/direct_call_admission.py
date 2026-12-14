@@ -20,7 +20,7 @@ from hushh_mcp.services.direct_call_policy import (
     TERMINAL_STATES,
     CallError,
 )
-from hushh_mcp.services.direct_call_voip import enqueue
+from hushh_mcp.services.direct_call_wake import enqueue
 from hushh_mcp.services.direct_messages_service import DirectMessagesService
 
 

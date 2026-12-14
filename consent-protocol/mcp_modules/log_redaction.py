@@ -50,6 +50,9 @@ _GMAIL_RESOURCE_PATH_RE = re.compile(
 _APNS_DEVICE_PATH_RE = re.compile(
     r"(https://api(?:\.sandbox)?\.push\.apple\.com/3/device/)[^/?\s\"'<>]+", re.IGNORECASE
 )
+_CLOUDFLARE_TURN_KEY_PATH_RE = re.compile(
+    r"(https://rtc\.live\.cloudflare\.com/v1/turn/keys/)[^/?\s\"'<>]+", re.IGNORECASE
+)
 
 _SQL_PARAMS_MARKER = "[parameters:"
 _SQL_BACKGROUND_MARKER = "(Background on this error at:"
@@ -163,6 +166,9 @@ def _redact_sensitive_substrings(value: str) -> str:
     redacted = _TOKEN_VALUE_RE.sub(REDACTED, value)
     redacted = _CHAT_KEY_VALUE_RE.sub(REDACTED, redacted)
     redacted = _APNS_DEVICE_PATH_RE.sub(lambda match: f"{match.group(1)}{REDACTED}", redacted)
+    redacted = _CLOUDFLARE_TURN_KEY_PATH_RE.sub(
+        lambda match: f"{match.group(1)}{REDACTED}", redacted
+    )
     redacted = _DRIVE_PERMISSION_PATH_RE.sub(
         lambda match: f"{match.group(1)}{REDACTED}{match.group(2)}{REDACTED}", redacted
     )

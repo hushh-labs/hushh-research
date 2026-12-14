@@ -186,16 +186,25 @@ APNs provider configuration is server-only: `DIRECT_CALLS_APNS_TEAM_ID`,
 (`sandbox` or `production`). iOS capability additionally requires
 `DIRECT_CALLS_VOIP_WORKER_QUALIFIED=1` and valid provider configuration. No keys,
 provisioning profiles, secrets or deployment flags are installed by this PR.
-Supervise the retry worker in the same environment/backend authority:
+The existing legacy configuration supervises the retry worker in the same
+environment/backend authority:
 
 ```bash
 cd consent-protocol
 python -m hushh_mcp.services.direct_call_voip --watch
 ```
 
-Post-offer delivery retries are also triggered in the backend threadpool; the
-supervised worker recovers the commit-to-background-task crash window. Qualify
-its restart behavior and APNs receipt before enabling the native capability.
+With `DIRECT_CALLS_TASKS_ENABLED=1`, the API instead creates a named Cloud Task
+before committing an offer with iOS recipients. Task creation failure rolls back
+the offer. An early task retries until the committed call and outbox are visible;
+the worker rechecks canonical state and stops at the call deadline. Each signed
+offer attempt has a distinct delivery ID. Task and retention endpoints accept
+only their respective environment-bound Google OIDC identities. Configure the
+reviewed origin with `DIRECT_CALLS_TASK_ORIGIN`; install the separate scheduler
+only after its endpoint and identity are deployed. Neither configuration alone nor
+provider acceptance proves APNs receipt. The legacy threadpool and worker remain
+the default until the serverless path is qualified. Qualify retry, crash, restart
+and device receipt before enabling the native capability.
 Physical two-account iPhone foreground/background/locked/cold answer,
 interruption, logout, changed keys, revocation and relay failure remain required;
 an Xcode/simulator pass cannot establish those outcomes.
@@ -251,9 +260,16 @@ Existing account-erasure guards and actor/device/conversation FK cascades apply.
 ## Release gates and remaining agreed scope
 
 Capability admission requires `DIRECT_CALLS_ENABLED` and
-`DIRECT_CALLS_NATIVE_QUALIFIED` both equal `1`,
-plus a valid environment `DIRECT_CALLS_TURN_HOST` and server-only
-`DIRECT_CALLS_TURN_SECRET`. Defaults remain unavailable. These are admission
+`DIRECT_CALLS_NATIVE_QUALIFIED` both equal `1`, plus an explicitly valid relay.
+The legacy relay uses `DIRECT_CALLS_TURN_HOST` and `DIRECT_CALLS_TURN_SECRET`.
+When `DIRECT_CALLS_TURN_PROVIDER=cloudflare`, the server instead needs the
+environment's `DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID` and
+`DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN`. The server requests bounded short-lived
+credentials, filters the response to approved TURN endpoints and rechecks the
+device, relationship and live call before returning them. Provider credentials
+and identifiers never appear in application logs. Leave the existing UAT relay
+unchanged until managed TURN is qualified on the deployed candidate. Defaults
+remain unavailable. These are admission
 controls, not qualification evidence. Message encryption qualification is tracked
 separately and does not attest to voice security. Deployment workflows do not set
 these calling controls here. Before deployment, review the effective calling

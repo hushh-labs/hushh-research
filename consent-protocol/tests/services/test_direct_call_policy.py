@@ -226,9 +226,15 @@ def test_independent_voice_admission_still_requires_qualified_relay_and_ios_deli
 
     assert DirectCallsService.capabilities()["available"] is True
     assert DirectCallsService.capabilities()["iosAvailable"] is False
+    assert DirectCallsService.capabilities()["platforms"] == {
+        "web": {"available": True, "incoming": "active-session"},
+        "ios": {"available": False, "incoming": "pushkit"},
+        "android": {"available": False, "incoming": "not-implemented"},
+    }
     DirectCallsService._require_release()
     monkeypatch.setenv("DIRECT_CALLS_VOIP_WORKER_QUALIFIED", "1")
     assert DirectCallsService.capabilities()["iosAvailable"] is True
+    assert DirectCallsService.capabilities()["platforms"]["ios"]["available"] is True
     monkeypatch.setattr("hushh_mcp.services.direct_calls_service.voip.available", lambda: False)
     assert DirectCallsService.capabilities()["iosAvailable"] is False
 

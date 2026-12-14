@@ -27,6 +27,7 @@ from .command_proposals import router as command_proposals_router
 from .connection_presence import router as connection_presence_router
 from .connections import router as connections_router
 from .credits import router as credits_router
+from .direct_call_worker import router as direct_call_worker_router
 from .directory_claims import router as directory_claims_router
 from .drive_actions import router as drive_actions_router
 from .email_chat import router as email_chat_router
@@ -159,6 +160,7 @@ router.include_router(packet_orders_router)
 router.include_router(answer_requests_router)
 router.include_router(file_grants_router)
 router.include_router(answer_work_drain_router)
+router.include_router(direct_call_worker_router)
 router.include_router(credits_router)
 router.include_router(payouts_router)
 router.include_router(payout_activity_router)

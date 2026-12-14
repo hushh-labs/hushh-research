@@ -44,7 +44,7 @@ export function DirectCallControl(props: Props) {
     setView({ call: null, error: null, muted: false, mediaConnected: false });
     verified.current.clear();
     const native = Capacitor.isNativePlatform();
-    if (native && Capacitor.getPlatform() !== "ios") return;
+    const platform = Capacitor.getPlatform();
     const verifyPeer = async (conversationId: string, fingerprint: string) => {
       if (!current) return false;
       if (!native && verified.current.get(conversationId) === fingerprint) return true;
@@ -64,14 +64,20 @@ export function DirectCallControl(props: Props) {
     const engine = native ? new NativeCallSession(props.ownerId, publish, verifyPeer)
       : new DirectCallSession(service, publish, verifyPeer);
     session.current = engine;
-    const initialize = native ? async () => {
-      const available = await (engine as NativeCallSession).initialize();
-      if (current) setAvailable(available);
-    } : async () => {
+    const initialize = async () => {
       const capabilities = await service.capabilities();
       if (!current || !capabilities.available) return;
-      await engine.initialize();
-      if (current) setAvailable(true);
+      if (native) {
+        const supported = platform === "ios" ? (capabilities.platforms?.ios.available ?? capabilities.iosAvailable)
+          : platform === "android" ? capabilities.platforms?.android.available : false;
+        if (!supported) return;
+        const initialized = await (engine as NativeCallSession).initialize();
+        if (current) setAvailable(initialized);
+      } else {
+        if (capabilities.platforms && !capabilities.platforms.web.available) return;
+        await engine.initialize();
+        if (current) setAvailable(true);
+      }
     };
     void initialize().catch(() => { /* Failed admission keeps the control unavailable. */ });
     const leave = () => { pending.current?.(false); pending.current = null; setVerification(null); void engine.end(); };

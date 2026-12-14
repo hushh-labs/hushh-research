@@ -1,4 +1,4 @@
-"""Stable calling facade; every operation keeps one durable transaction."""
+"""Stable calling facade and transaction-bound calling authority."""
 
 from __future__ import annotations
 
@@ -9,10 +9,13 @@ from sqlalchemy import text
 
 from db.db_client import get_db
 from hushh_mcp.services import direct_call_admission as admission
+from hushh_mcp.services import direct_call_tasks as tasks
 from hushh_mcp.services import direct_call_voip as voip
+from hushh_mcp.services import direct_call_wake as wake
 from hushh_mcp.services.direct_call_authority import CallAuthority, canonical
 from hushh_mcp.services.direct_call_authority import proof_bytes as proof_bytes
 from hushh_mcp.services.direct_call_authority import verify_proof as verify_proof
+from hushh_mcp.services.direct_call_cloudflare import CloudflareRelay
 from hushh_mcp.services.direct_call_lifecycle import clear_call, expire_call
 from hushh_mcp.services.direct_call_policy import (
     LEASE_SECONDS,
@@ -24,7 +27,15 @@ from hushh_mcp.services.direct_call_policy import (
 )
 
 
-def relay_config() -> RelayConfig:
+def relay_config() -> RelayConfig | CloudflareRelay:
+    provider = os.getenv("DIRECT_CALLS_TURN_PROVIDER", "legacy")
+    if provider == "cloudflare":
+        return CloudflareRelay(
+            os.getenv("DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID", ""),
+            os.getenv("DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN", ""),
+        )
+    if provider != "legacy":
+        raise CallError("CALL_RELAY_UNAVAILABLE", "Calling relay is unavailable.", 503)
     return RelayConfig(
         os.getenv("DIRECT_CALLS_TURN_HOST", ""), os.getenv("DIRECT_CALLS_TURN_SECRET", "")
     )
@@ -54,11 +65,12 @@ class DirectCallsService:
                 relay_config()
             except CallError:
                 available = False
+        platforms = wake.capabilities(available)
         return {
             "available": available,
-            "iosAvailable": available
-            and os.getenv("DIRECT_CALLS_VOIP_WORKER_QUALIFIED") == "1"
-            and voip.available(),
+            # Keep the legacy field for already-shipped native builds.
+            "iosAvailable": platforms["ios"]["available"],
+            "platforms": platforms,
             "relayOnly": True,
             "agentParticipation": False,
             "reason": None if available else "Calling is awaiting release verification.",
@@ -96,7 +108,22 @@ class DirectCallsService:
         self._require_release()
         with self.db.engine.begin() as conn:
             authority = CallAuthority(conn)
-            return admission.offer(authority, user, payload, proof)
+            result = admission.offer(authority, user, payload, proof)
+            if (
+                tasks.enabled()
+                and conn.execute(
+                    text(
+                        "SELECT 1 FROM direct_call_voip_outbox WHERE call_id=CAST(:id AS UUID) LIMIT 1"
+                    ),
+                    {"id": result["id"]},
+                ).first()
+            ):
+                # Publish the named task before commit. If enqueue fails, the
+                # offer rolls back; an early worker retries until it can see it.
+                tasks.enqueue(result["id"], result["expiresAt"], proof["nonce"])
+                if int(time.time()) >= result["expiresAt"]:
+                    raise CallError("CALL_EXPIRED", "This call has expired.")
+            return result
 
     def read(self, user: str, payload: dict, proof: dict) -> dict:
         self._require_release()
@@ -281,6 +308,7 @@ class DirectCallsService:
 
     def credentials(self, user: str, payload: dict, proof: dict) -> dict:
         self._require_release()
+        relay = relay_config()
         with self.db.engine.begin() as conn:
             authority = CallAuthority(conn)
             row = authority.call(user, payload["callId"])
@@ -297,6 +325,47 @@ class DirectCallsService:
             from hushh_mcp.services.direct_call_policy import CALL_SECONDS
 
             deadline = int(row["created_at"].timestamp()) + CALL_SECONDS
-            return relay_config().credentials(
-                call_id=call.id, device_id=device, now=int(time.time()), expires_at=deadline
+            if isinstance(relay, RelayConfig):
+                return relay.credentials(
+                    call_id=call.id, device_id=device, now=int(time.time()), expires_at=deadline
+                )
+
+        # Provider I/O must not hold call, relationship or device locks. The
+        # one-use proof is committed before the request; retries need a new proof.
+        credentials = relay.credentials(
+            call_id=call.id, device_id=device, now=int(time.time()), expires_at=deadline
+        )
+        self._require_release()
+        if relay_config() != relay:
+            raise CallError("CALL_RELAY_UNAVAILABLE", "Calling relay is unavailable.", 503)
+        with self.db.engine.begin() as conn:
+            authority = CallAuthority(conn)
+            current = authority.snapshot(authority.call(user, payload["callId"]))
+            authority.endpoints_active(current)
+            device_row = authority.one(
+                """SELECT device_public_key FROM trusted_devices
+                WHERE device_id=:device AND user_id=:owner AND status='active' FOR UPDATE""",
+                {"device": proof["deviceId"], "owner": user},
             )
+            if not device_row:
+                raise CallError("CALL_DEVICE_REVOKED", "This device is no longer authorized.", 403)
+            verify_proof(
+                device_row["device_public_key"],
+                user,
+                "credentials",
+                payload,
+                proof,
+                int(time.time()),
+            )
+            selected = current.caller_device if user == current.caller else current.callee_device
+            if (
+                selected != device
+                or current.caller_device != call.caller_device
+                or current.callee_device != call.callee_device
+                or current.created_at != call.created_at
+                or current.state in TERMINAL_STATES
+            ):
+                raise CallError("CALL_DEVICE_MISMATCH", "Use the device in this call.", 403)
+            if expired(current, int(time.time())) or int(time.time()) >= credentials["expiresAt"]:
+                raise CallError("CALL_EXPIRED", "This call has expired.")
+        return credentials

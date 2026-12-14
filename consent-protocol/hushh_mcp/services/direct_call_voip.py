@@ -288,7 +288,7 @@ def _dispatch_pending(conn, row, pending, candidate, config, client) -> str:
     )
 
 
-def drain(db=None, *, client=None) -> dict[str, int]:
+def drain(db=None, *, client=None, call_id=None) -> dict[str, int]:
     """Bounded best-effort delivery. Run after offer commit and from a retry worker.
 
     HTTP status/provider acceptance is not evidence of device delivery. Never log
@@ -310,7 +310,10 @@ def drain(db=None, *, client=None) -> dict[str, int]:
             conn.execute(
                 text("""SELECT o.call_id,o.device_id,c.callee_user_id FROM direct_call_voip_outbox o
             JOIN direct_calls c ON c.id=o.call_id WHERE o.attempts<3 AND o.next_attempt_at<=clock_timestamp()
-            AND c.state='ringing' AND c.expires_at>clock_timestamp() ORDER BY o.next_attempt_at LIMIT 20""")
+            AND c.state='ringing' AND c.expires_at>clock_timestamp()
+            AND (CAST(:call AS UUID) IS NULL OR o.call_id=CAST(:call AS UUID))
+            ORDER BY o.next_attempt_at LIMIT 20"""),
+                {"call": call_id},
             )
             .mappings()
             .all()
@@ -320,7 +323,9 @@ def drain(db=None, *, client=None) -> dict[str, int]:
             counts[_deliver(db, dict(candidate), config, client)] += 1
     else:
         # A fresh transport per batch; no ambient HTTP logging/instrumentation of tokens.
-        with httpx.Client(http2=True, timeout=5, follow_redirects=False) as transport:
+        with httpx.Client(
+            http2=True, timeout=1 if call_id else 5, follow_redirects=False
+        ) as transport:
             for candidate in candidates:
                 counts[_deliver(db, dict(candidate), config, transport)] += 1
     return counts

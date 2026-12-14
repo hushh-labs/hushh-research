@@ -9,7 +9,7 @@ import { publishPendingAuthSessionIdentity, publishValidatedAuthSessionPrincipal
 
 const harness = vi.hoisted(() => ({ native: false, available: false, pathname: "/one/messages",
   userId: "acct_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", firebaseUid: "firebase-caller", loading: false, sessionVerificationRequired: false,
-  platform: "web", nativeInitialized: vi.fn(),
+  platform: "web", nativeInitialized: vi.fn(), iosAvailable: true, webAvailable: true,
   publish: null as ((view: CallView) => void) | null, verify: null as VerifyPeer | null,
   start: vi.fn(async () => undefined), end: vi.fn(async () => undefined), dispose: vi.fn(), initialized: vi.fn() }));
 vi.mock("next/navigation", () => ({ usePathname: () => harness.pathname }));
@@ -20,7 +20,8 @@ vi.mock("@capacitor/core", async importOriginal => {
   return { ...actual, Capacitor: { ...actual.Capacitor, isNativePlatform: () => harness.native, getPlatform: () => harness.platform } };
 });
 vi.mock("@/lib/services/direct-calls-service", () => ({ DirectCallsService: class {
-  capabilities = async () => ({ available: harness.available });
+  capabilities = async () => ({ available: harness.available, iosAvailable: harness.iosAvailable,
+    platforms: { web: { available: harness.webAvailable }, ios: { available: harness.iosAvailable }, android: { available: false } } });
 } }));
 vi.mock("@/lib/direct-messages/call-session", () => ({ DirectCallSession: class {
   constructor(_service: unknown, publish: (view: CallView) => void, verify: VerifyPeer) { harness.publish = publish; harness.verify = verify; }
@@ -38,7 +39,7 @@ const props = { ownerId: "synthetic-owner", getIdToken: async () => "synthetic-t
 const incoming: CallView = { call: { id: "synthetic-call", conversationId: props.conversationId, state: "ringing", revision: 1,
   expiresAt: 9999999999, isCaller: false, callerDeviceId: "caller", calleeDeviceId: null }, error: null, muted: false, mediaConnected: false };
 beforeEach(() => {
-  harness.native = false; harness.platform = "web"; harness.available = false; harness.publish = null; harness.verify = null;
+  harness.native = false; harness.platform = "web"; harness.available = false; harness.iosAvailable = true; harness.webAvailable = true; harness.publish = null; harness.verify = null;
   harness.pathname = "/one/messages"; harness.userId = "acct_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   harness.firebaseUid = "firebase-caller"; harness.loading = false; harness.sessionVerificationRequired = false;
   publishValidatedAuthSessionPrincipal(null);
@@ -78,6 +79,19 @@ describe("Messages call presentation", () => {
     render(<DirectCallControl {...props} />);
     expect(screen.getByRole("button", { name: "Start voice call" })).toBeDisabled();
     expect(harness.initialized).not.toHaveBeenCalled();
+  });
+
+  it("uses the platform capability and keeps an unimplemented Android adapter disabled", async () => {
+    harness.available = true; harness.native = true; harness.platform = "ios"; harness.iosAvailable = false;
+    const { unmount } = render(<DirectCallControl {...props} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.nativeInitialized).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Start voice call" })).toBeDisabled();
+    unmount(); harness.platform = "android";
+    render(<DirectCallControl {...props} />);
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.nativeInitialized).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Start voice call" })).toBeDisabled();
   });
 
   it("uses one modal for incoming verification and gives verification Back priority", async () => {
