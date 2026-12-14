@@ -1,6 +1,8 @@
 "use client";
 
 import { isNetworkOnline } from "@/lib/runtime/network-status";
+import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { prepareCircleManagement, verifyCircleManagementReceipt, circleManagementResult,
   type CircleManagementAction, type CircleManagementBinding } from "@/lib/one-location/command-circle-management";
 import { OwnerOperationGate, SosOperationGate, stopSosShares } from "@/lib/one-location/command-sos";
@@ -8374,7 +8376,11 @@ export function OneLocationAgentPageContent({
       const activeUserId = auth.userId;
       const activeVaultOwnerToken = vaultOwnerToken;
       const commandGeneration = shareComposerGenerationRef.current;
-      const currentCommand = () => !commandContext || (!commandContext.signal?.aborted && shareComposerMountedRef.current && activeUserId === shareAudienceOwnerUserIdRef.current && commandGeneration === shareComposerGenerationRef.current);
+      const authGeneration = getAuthSessionGeneration();
+      const vaultEpoch = snapshotVaultSessionEpoch();
+      const currentCommand = () => !commandContext?.signal?.aborted && shareComposerMountedRef.current &&
+        activeUserId === shareAudienceOwnerUserIdRef.current && commandGeneration === shareComposerGenerationRef.current &&
+        getAuthSessionGeneration() === authGeneration && isVaultSessionEpochCurrent(vaultEpoch);
       if (!currentCommand()) return failedResult;
       setBusy("request");
       let successCount = 0;
@@ -8415,7 +8421,8 @@ export function OneLocationAgentPageContent({
           // whatever an unrelated flow last set, or the initial "1". The voice
           // path now always supplies an override; the tap path still has no
           // control of its own to read (tracked separately).
-          await OneLocationService.requestAccess({
+          const expectedRevision = OneLocationStateResource.currentRevision(activeUserId);
+          const request = await OneLocationService.requestAccess({
             vaultOwnerToken: activeVaultOwnerToken,
             ownerUserId: owner.userId,
             clientOperationId: commandContext?.operationId,
@@ -8429,6 +8436,10 @@ export function OneLocationAgentPageContent({
           });
           successCount += 1;
           if (!currentCommand()) return { sent: true, completed: false };
+          // Do not leave an older Expired row visible while the authoritative
+          // state refresh is in flight. A later mutation or auth/vault boundary
+          // wins over this response; the normal refresh still reconciles it.
+          OneLocationStateResource.mergeCreatedRequest(activeUserId, request, expectedRevision, owner.userId);
           // Recorded as each one lands, not from the selection up front: an id the
           // recipient list cannot resolve is never actually sent, and subtracting
           // it anyway would clear a person nobody asked.
@@ -8470,7 +8481,12 @@ export function OneLocationAgentPageContent({
         // confirmation.
         return { sent: successCount > 0, completed: false };
       } finally {
-        if (currentCommand()) setBusy((current) => current === "request" ? null : current);
+        // A token renewal can retire the response without unmounting this
+        // composer. Release its busy state without publishing the old result.
+        if (shareComposerMountedRef.current && activeUserId === shareAudienceOwnerUserIdRef.current &&
+          commandGeneration === shareComposerGenerationRef.current) {
+          setBusy((current) => current === "request" ? null : current);
+        }
       }
     },
     [
