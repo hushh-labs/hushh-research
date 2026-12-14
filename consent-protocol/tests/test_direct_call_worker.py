@@ -111,12 +111,12 @@ def test_worker_requires_exact_identity(client, config, monkeypatch):
 
 def test_worker_retries_uncommitted_or_pending_offer(client, monkeypatch):
     monkeypatch.setattr(worker.direct_call_voip, "drain", lambda **_: {})
-    monkeypatch.setattr(worker, "_pending", lambda _: True)
+    monkeypatch.setattr(worker.direct_call_voip, "pending", lambda _: True)
     payload = {"callId": str(uuid4()), "expiresAt": int(time.time()) + 30}
     headers = {"Authorization": "Bearer synthetic"}
     response = client.post("/api/internal/direct-calls/dispatch", json=payload, headers=headers)
     assert response.status_code == 503
-    monkeypatch.setattr(worker, "_pending", lambda _: False)
+    monkeypatch.setattr(worker.direct_call_voip, "pending", lambda _: False)
     response = client.post("/api/internal/direct-calls/dispatch", json=payload, headers=headers)
     assert response.status_code == 200
     assert response.headers["cache-control"] == "private, no-store"

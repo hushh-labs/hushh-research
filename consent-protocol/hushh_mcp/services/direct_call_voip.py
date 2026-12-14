@@ -288,6 +288,29 @@ def _dispatch_pending(conn, row, pending, candidate, config, client) -> str:
     )
 
 
+def pending(call_id: str, *, db=None) -> bool:
+    """Check whether an early or retrying task still needs another attempt."""
+    from db.db_client import get_db
+
+    # A task may arrive before its offer transaction commits. Preparing or
+    # missing is retryable until the task's bounded call expiry.
+    with (db or get_db()).engine.connect() as conn:
+        row = (
+            conn.execute(
+                text("""SELECT state,expires_at>clock_timestamp() AS alive,
+            EXISTS(SELECT 1 FROM direct_call_voip_outbox o WHERE o.call_id=c.id AND o.attempts<3) AS pending
+            FROM direct_calls c WHERE id=CAST(:id AS UUID)"""),
+                {"id": call_id},
+            )
+            .mappings()
+            .first()
+        )
+    return row is None or (
+        row["alive"]
+        and (row["state"] == "preparing" or row["state"] == "ringing" and row["pending"])
+    )
+
+
 def drain(db=None, *, client=None, call_id=None) -> dict[str, int]:
     """Bounded best-effort delivery. Run after offer commit and from a retry worker.
 

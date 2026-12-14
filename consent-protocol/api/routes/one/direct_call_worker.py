@@ -11,9 +11,7 @@ from fastapi.concurrency import run_in_threadpool
 from google.auth.exceptions import TransportError
 from google.auth.transport.requests import Request as GoogleRequest
 from google.oauth2 import id_token
-from sqlalchemy import text
 
-from db.db_client import get_db
 from hushh_mcp.services import direct_call_retention, direct_call_tasks, direct_call_voip
 from hushh_mcp.services.direct_call_policy import CallError
 
@@ -58,26 +56,6 @@ async def _authorize(request: Request, *, retention: bool):
         raise HTTPException(401, "Unauthorized.", headers=_HEADERS)
 
 
-def _pending(call_id: str) -> bool:
-    # A task may arrive before its offer transaction commits. Preparing or
-    # missing is retryable until the task's bounded call expiry.
-    with get_db().engine.connect() as conn:
-        row = (
-            conn.execute(
-                text("""SELECT state,expires_at>clock_timestamp() AS alive,
-            EXISTS(SELECT 1 FROM direct_call_voip_outbox o WHERE o.call_id=c.id AND o.attempts<3) AS pending
-            FROM direct_calls c WHERE id=CAST(:id AS UUID)"""),
-                {"id": call_id},
-            )
-            .mappings()
-            .first()
-        )
-    return row is None or (
-        row["alive"]
-        and (row["state"] == "preparing" or row["state"] == "ringing" and row["pending"])
-    )
-
-
 @router.post("/dispatch")
 async def dispatch(request: Request, response: Response):
     await _authorize(request, retention=False)
@@ -107,7 +85,7 @@ async def dispatch(request: Request, response: Response):
         return {"ok": True}
     try:
         await run_in_threadpool(direct_call_voip.drain, call_id=call_id)
-        pending = await run_in_threadpool(_pending, call_id)
+        pending = await run_in_threadpool(direct_call_voip.pending, call_id)
     except Exception:
         raise HTTPException(503, "Delivery unavailable.", headers=_HEADERS) from None
     if pending and expires > int(time.time()):

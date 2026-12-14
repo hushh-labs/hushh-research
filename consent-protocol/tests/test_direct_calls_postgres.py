@@ -465,7 +465,10 @@ def test_task_dispatch_revalidates_outbox_and_does_not_repeat_accepted_pushes(
             "iss": "https://accounts.google.com",
         },
     )
-    monkeypatch.setattr(worker, "get_db", lambda: service.db)
+    original_pending = direct_call_voip.pending
+    monkeypatch.setattr(
+        worker.direct_call_voip, "pending", lambda call_id: original_pending(call_id, db=service.db)
+    )
     apns = SyntheticAPNS(status=503 if transient else 200)
     original_drain = direct_call_voip.drain
     monkeypatch.setattr(
