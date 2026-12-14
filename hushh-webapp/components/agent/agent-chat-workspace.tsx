@@ -6763,6 +6763,13 @@ export function AgentChatWorkspace({
     ],
   );
 
+  const captureWalletChat = useCallback((owner: string, key: string, token: string) => {
+    const session = chatSessionRef.current.value;
+    return () => isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(session) &&
+      workspaceOwnerIdRef.current === owner && isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+      vaultKeyRef.current === key && vaultOwnerTokenGetterRef.current() === token;
+  }, [vaultSessionEpoch]);
+
   /**
    * Reveal one card from the chat list widget. Decryption happens here, on the
    * owner's device, and the secrets go straight into a reveal widget: they are
@@ -6775,6 +6782,8 @@ export function AgentChatWorkspace({
         setVaultDialogOpen(true);
         return;
       }
+      const currentChat = captureWalletChat(applicationOwnerId, vaultKey, token);
+      if (!currentChat()) return;
       try {
         const full = await WalletService.getCard({
           userId: applicationOwnerId,
@@ -6782,7 +6791,7 @@ export function AgentChatWorkspace({
           vaultOwnerToken: token,
           cardId: summary.cardId,
         });
-        if (!full) return;
+        if (!full || !currentChat()) return;
         setWalletWidgets((current) => [
           ...current,
           {
@@ -6797,10 +6806,10 @@ export function AgentChatWorkspace({
         ]);
       } catch {
         // A failed decrypt must not surface card material in an error path.
-        setVaultDialogOpen(true);
+        if (currentChat()) setVaultDialogOpen(true);
       }
     },
-    [getVaultOwnerToken, applicationOwnerId, vaultKey],
+    [captureWalletChat, getVaultOwnerToken, applicationOwnerId, vaultKey],
   );
 
   const openInlineWalletAddWidget = useCallback((idPrefix = "inline-wallet") => {
@@ -6824,7 +6833,7 @@ export function AgentChatWorkspace({
       idPrefix: string,
       overrideContext?: { userId?: string; vaultKey?: string | null; token?: string | null },
     ): Promise<{
-      status: "succeeded" | "failed";
+      status: "started" | "succeeded" | "failed";
       summary: string;
       reason?: string;
     }> => {
@@ -6850,9 +6859,10 @@ export function AgentChatWorkspace({
         vaultKey: resolvedVaultKey,
         vaultOwnerToken: resolvedToken,
       };
-      if (actionId === "wallet.list") {
-        const summaries = await WalletService.listCardSummaries(cardsContext);
-        const described = WalletService.describeSummaries(summaries);
+      const currentChat = captureWalletChat(ownerId, resolvedVaultKey, resolvedToken);
+      const expired = { status: "failed", reason: "session_changed", summary: "Open your cards again in the current chat." } as const;
+      if (!currentChat()) return expired;
+      const showList = (summaries: WalletCardSummary[], choose = false) => {
         const anchorMessageId = messagesRef.current.findLast(
           (item) => item.id !== "agent-greeting",
         )?.id;
@@ -6863,12 +6873,15 @@ export function AgentChatWorkspace({
             anchorMessageId,
             kind: "list",
             summaries,
+            choose,
           },
         ]);
-        return {
-          status: "succeeded",
-          summary: described,
-        };
+      };
+      if (actionId === "wallet.list") {
+        const summaries = await WalletService.listCardSummaries(cardsContext);
+        if (!currentChat()) return expired;
+        showList(summaries);
+        return { status: "succeeded", summary: WalletService.describeSummaries(summaries) };
       }
       if (actionId === "wallet.add") {
         openInlineWalletAddWidget(idPrefix);
@@ -6878,38 +6891,31 @@ export function AgentChatWorkspace({
             "A secure add-card form was opened on this device. Card details go into the form, never into chat.",
         };
       }
-      const cardRef =
-        typeof slots.card_ref === "string"
-          ? slots.card_ref.trim().toLowerCase()
-          : "";
-      const summaries = await WalletService.listCardSummaries(cardsContext);
-      const match = summaries.find(
-        (card) =>
-          card.cardId.toLowerCase() === cardRef ||
-          card.nickname.trim().toLowerCase() === cardRef ||
-          card.last4 === cardRef.replace(/\D/g, "").slice(-4),
+      const result = await WalletService.resolveCardForReveal(
+        cardsContext, typeof slots.card_ref === "string" ? slots.card_ref : "",
       );
-      if (!match) {
+      if (!currentChat()) return expired;
+      if (result.status === "choose") {
+        showList(result.summaries, true);
+        return {
+          status: "started",
+          reason: "card_selection_required",
+          summary: "More than one card matches. Choose one on this device.",
+        };
+      }
+      if (result.status === "empty" || result.status === "not_found") {
         return {
           status: "failed",
-          summary:
-            summaries.length === 0
-              ? "No cards are stored yet."
-              : "No stored card matches that reference. Ask for the card list first.",
           reason: "card_not_found",
+          summary: result.status === "empty"
+            ? "No cards are stored yet."
+            : "No stored card matches that reference. Ask for the card list first.",
         };
       }
-      const full = await WalletService.getCard({
-        ...cardsContext,
-        cardId: match.cardId,
-      });
-      if (!full) {
-        return {
-          status: "failed",
-          summary: "That card could not be decrypted on this device.",
-          reason: "card_decrypt_failed",
-        };
+      if (result.status === "unavailable") {
+        return { status: "failed", reason: "card_decrypt_failed", summary: "That card could not be decrypted on this device." };
       }
+      const full = result.card;
       const revealAnchorMessageId = messagesRef.current.findLast(
         (item) => item.id !== "agent-greeting",
       )?.id;
@@ -6928,7 +6934,7 @@ export function AgentChatWorkspace({
         summary: `Card "${full.summary.nickname || full.summary.brand}" ending ${full.summary.last4} was shown privately on this device.`,
       };
     },
-    [applicationOwnerId, getVaultOwnerToken, openInlineWalletAddWidget, vaultKey],
+    [applicationOwnerId, captureWalletChat, getVaultOwnerToken, openInlineWalletAddWidget, vaultKey],
   );
 
   useLocalOnboardingActionHandler(
@@ -14040,20 +14046,22 @@ export function AgentChatWorkspace({
       >
         <div className="flex items-center justify-between gap-2 px-1 pb-2">
           <p className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
-            {widget.summaries.length > 0
+            {widget.choose ? "Choose a card to reveal on this device." : widget.summaries.length > 0
               ? "Your saved cards. Revealing one decrypts it on this device only."
               : "No saved cards yet. Add a card privately below."}
           </p>
-          <Button
-            type="button"
-            variant="secondary"
-            size="compact"
-            className={`${walletPresentationStyles.quietAction} shrink-0`}
-            data-testid="agent-chat-wallet-add-inline"
-            onClick={() => openInlineWalletAddWidget(widget.id)}
-          >
-            Add a card
-          </Button>
+          {!widget.choose ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="compact"
+              className={`${walletPresentationStyles.quietAction} shrink-0`}
+              data-testid="agent-chat-wallet-add-inline"
+              onClick={() => openInlineWalletAddWidget(widget.id)}
+            >
+              Add a card
+            </Button>
+          ) : null}
         </div>
         {widget.summaries.length > 0 ? (
           <ul className="flex flex-col gap-1">
@@ -14062,7 +14070,7 @@ export function AgentChatWorkspace({
               const hasExplicitDefault = widget.summaries.some(
                 (item) => (item as WalletCardSummary & { isDefault?: boolean }).isDefault === true,
               );
-              const isDefaultCard = explicitDefault === true || (!hasExplicitDefault && index === 0);
+              const isDefaultCard = !widget.choose && (explicitDefault === true || (!hasExplicitDefault && index === 0));
               return (
                 <li
                   key={summary.cardId}
