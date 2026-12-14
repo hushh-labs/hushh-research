@@ -122,13 +122,17 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
     let gesture: ProfileBodyGesture | null = null;
     let suppressedClick: { link: HTMLAnchorElement; expires: number } | null = null;
 
+    let previewing = false;
     const reset = () => {
+      if (!gesture) return;
       gesture = null;
       setIndicator(root, { active: false });
-      previewProfilePane({ phase: "cancel", distance: 0 });
+      if (previewing) previewProfilePane({ phase: "cancel", distance: 0 });
+      previewing = false;
     };
 
     const begin = (params: Omit<ProfileBodyGesture, "axis">) => {
+      reset();
       suppressedClick = null;
       gesture = { ...params, axis: "undecided" };
       setIndicator(root, {
@@ -159,6 +163,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       if (gesture.axis !== "horizontal" || (gesture.link && horizontal < COMMIT_DISTANCE_PX)) return;
 
       consume(event);
+      previewing = true;
       previewProfilePane({ phase: "drag", distance: Math.abs(deltaX) });
       // No preventDefault: the window listeners are passive so scrolling
       // never waits on this handler (see app-edge-back-gesture.tsx for the
@@ -195,7 +200,8 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       if (current.axis === "horizontal" && (!current.link || shouldOpen)) consume(event);
       gesture = null;
       setIndicator(root, { active: false });
-      previewProfilePane({ phase: shouldOpen ? "commit" : "cancel", distance: horizontal });
+      if (previewing) previewProfilePane({ phase: shouldOpen ? "commit" : "cancel", distance: horizontal });
+      previewing = false;
       if (shouldOpen) {
         if (current.link) suppressedClick = { link: current.link, expires: performance.now() + 800 };
         requestProfilePaneOpen("native_swipe");

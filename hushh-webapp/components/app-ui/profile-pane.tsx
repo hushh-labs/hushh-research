@@ -409,6 +409,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
     const onPreview = (event: Event) => {
       const detail = (event as CustomEvent<ProfilePanePreview>).detail;
       if (!detail || !Number.isFinite(detail.distance) || detail.distance < 0) return;
+      if (detail.phase === "cancel" && (dragOrigin === null || committed)) return;
       window.clearTimeout(timer);
       const current = ++generation;
       const width = Math.max(1, panel.offsetWidth || Math.min(window.innerWidth, 430));
