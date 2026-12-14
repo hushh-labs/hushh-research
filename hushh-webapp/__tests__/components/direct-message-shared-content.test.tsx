@@ -167,6 +167,42 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     expect(screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`).querySelector("time")).toBeNull();
   });
 
+  it("settles an externally stopped grant immediately and rejects a slower pre-Stop refresh", async () => {
+    mockAuthState.userId = "user-owner";
+    const original = {
+      ownerGrants: [{
+        id: SAMPLE_UUID, ownerUserId: "user-owner", recipientUserId: "user-peer",
+        recipientKeyId: "key", status: "active", consentScope: "location.live",
+        capabilityScopes: [], durationMode: "timed", durationHours: 1,
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      }], receivedGrants: [],
+    } as Awaited<ReturnType<typeof OneLocationService.getState>>;
+    let finishOldRead!: (value: typeof original) => void;
+    const getState = vi.spyOn(OneLocationService, "getState")
+      .mockResolvedValueOnce(original)
+      .mockImplementationOnce(() => new Promise(resolve => { finishOldRead = resolve; }));
+    render(
+      <VaultContext.Provider value={createVaultContext()}>
+        <DirectMessageSharedLedgerProvider>
+          <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer />
+        </DirectMessageSharedLedgerProvider>
+      </VaultContext.Provider>,
+    );
+    await screen.findByText("Active");
+    await act(async () => { dispatchFeedStateChanged("action"); });
+    expect(getState).toHaveBeenCalledTimes(2);
+    act(() => {
+      expect(OneLocationStateResource.mergeStoppedGrant("user-owner", {
+        ...original.ownerGrants[0], status: "revoked", revokedAt: new Date().toISOString(),
+      })).toBe(true);
+    });
+    expect(screen.getByText("Ended", { selector: "span" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    await act(async () => { finishOldRead(original); });
+    expect(screen.getByText("Ended", { selector: "span" })).toBeTruthy();
+    expect(getState).toHaveBeenCalledTimes(2);
+  });
+
   it("coalesces N info-request cards onto one cached Consent Center read without force or focus storms", async () => {
     mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
     mockAuthState.userId = "user-recipient";

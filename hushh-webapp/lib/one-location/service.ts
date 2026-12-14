@@ -1,4 +1,9 @@
 import { Capacitor } from "@capacitor/core";
+import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { OneLocationStateResource } from "./one-location-state-resource";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 
 import { HushhLocation } from "@/lib/capacitor";
 import {
@@ -1731,6 +1736,9 @@ export class OneLocationService {
     recipientAlerted?: boolean | null;
     replacedGrants?: OneLocationReplacedGrant[];
   }> {
+    const actor = snapshotValidatedAuthSessionOwner();
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const revision = actor ? OneLocationStateResource.currentRevision(actor.userId) : undefined;
     const created = await apiJsonWithRetry<{
       grant: OneLocationGrant;
       envelope: OneLocationEncryptedEnvelope;
@@ -1762,7 +1770,17 @@ export class OneLocationService {
       },
       1,
     );
-    announceFeedActivity();
+    if (actor && isValidatedAuthSessionOwnerCurrent(actor) && isVaultSessionEpochCurrent(vaultEpoch) &&
+      (!params.isEffectCurrent || params.isEffectCurrent())) {
+      const applied = created.replacedGrants !== undefined &&
+        OneLocationStateResource.applyCreatedOwnerGrant(
+          actor.userId, created.grant, created.replacedGrants, undefined, revision,
+        );
+      if (!applied) OneLocationStateResource.invalidate(actor.userId);
+      CacheSyncService.onConsentMutated(actor.userId);
+      dispatchConsentStateChanged({ reconcile: true, source: "location_share" });
+      announceFeedActivity();
+    }
     return created;
   }
 
@@ -2249,6 +2267,8 @@ export class OneLocationService {
     vaultOwnerToken: string;
     grantId: string;
   }): Promise<OneLocationGrant> {
+    const actor = snapshotValidatedAuthSessionOwner();
+    const vaultEpoch = snapshotVaultSessionEpoch();
     const response = await apiJson<{ grant: OneLocationGrant }>(
       `/api/one/location/grants/${encodeURIComponent(params.grantId)}`,
       {
@@ -2256,7 +2276,16 @@ export class OneLocationService {
         headers: jsonAuthHeaders(params.vaultOwnerToken),
       },
     );
-    announceFeedActivity();
+    if (actor && isValidatedAuthSessionOwnerCurrent(actor) && isVaultSessionEpochCurrent(vaultEpoch)) {
+      if (response.grant.id === params.grantId) {
+        OneLocationStateResource.mergeStoppedGrant(actor.userId, response.grant);
+      }
+      CacheSyncService.onConsentMutated(actor.userId);
+      // No generic revoke/scope: other peers and emergency grants share that
+      // scope. Consent Center must reconcile the owning ledger independently.
+      dispatchConsentStateChanged({ reconcile: true, source: "location_stop" });
+      announceFeedActivity();
+    }
     return response.grant;
   }
 

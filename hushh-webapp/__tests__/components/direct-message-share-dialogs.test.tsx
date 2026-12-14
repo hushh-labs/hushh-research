@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import {
   DirectMessageInfoRequestLauncher,
   DirectMessageLocationShareDialog,
@@ -120,7 +122,46 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
 
   afterEach(() => {
     cleanup();
+    publishValidatedAuthSessionOwner(null);
     OneLocationStateResource.discardAll();
+  });
+
+  it.each(["vault", "account", "reopen"])("retires sharing without a stuck dialog or late card after %s changes", async boundary => {
+    vi.spyOn(OneLocationService, "listRecipientsPage").mockResolvedValue({
+      items: [{ userId: "user-peer", publicPersonRef: "peer-ref-1", displayName: "Bob",
+        canReceiveLocation: true, keyId: "peer-key-1", publicKeyJwk: { kty: "EC", crv: "P-256", x: "x", y: "y" } }],
+      page: 1, limit: 50, hasMore: false, total: 1,
+    } as Awaited<ReturnType<typeof OneLocationService.listRecipientsPage>>);
+    const point = { latitude: 37, longitude: -122, accuracyMeters: 12, capturedAt: "2026-12-14T12:00:00Z" };
+    let finishOldCapture!: (value: typeof point) => void;
+    vi.spyOn(OneLocationService, "captureCurrentPosition")
+      .mockImplementationOnce(() => new Promise(resolve => { finishOldCapture = resolve; }))
+      .mockResolvedValue(point);
+    const create = vi.spyOn(OneLocationService, "createGrantWithEnvelope").mockResolvedValue({
+      grant: { id: UUID_V7_GRANT, ownerUserId: "user-owner", recipientUserId: "user-peer", recipientKeyId: "peer-key-1",
+        status: "active", consentScope: "location.live", capabilityScopes: [], durationHours: 1 },
+    } as Awaited<ReturnType<typeof OneLocationService.createGrantWithEnvelope>>);
+    const props = { open: true, onOpenChange: vi.fn(), peerPersonRef: "peer-ref-1", peerDisplayName: "Bob", onSendOpaqueMessage: vi.fn().mockResolvedValue(undefined) };
+    const view = render(<DirectMessageLocationShareDialog {...props} />);
+    let submit = await screen.findByTestId("dm-location-share-submit");
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(submit);
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    if (boundary === "reopen") {
+      view.rerender(<DirectMessageLocationShareDialog {...props} open={false} />);
+      view.rerender(<DirectMessageLocationShareDialog {...props} />);
+      submit = await screen.findByTestId("dm-location-share-submit");
+    } else act(() => {
+      if (boundary === "vault") advanceVaultSessionEpoch();
+      else { publishValidatedAuthSessionOwner("different-owner"); publishValidatedAuthSessionOwner("user-owner"); }
+    });
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(props.onSendOpaqueMessage).toHaveBeenCalledTimes(1));
+    await act(async () => { finishOldCapture(point); });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(props.onSendOpaqueMessage).toHaveBeenCalledTimes(1);
+    expect(props.onOpenChange).toHaveBeenCalledWith(false);
   });
 
   it("reuses the created info-request bundle on retry and displays a visible error when posting the chat card fails", async () => {
