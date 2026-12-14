@@ -71,7 +71,7 @@ export function ConcentrationCard({
               <span className={styles.track} aria-hidden="true">
                 <span
                   className={styles.fill}
-                  style={{ width: `${Math.min(100, Math.max(1.5, row.weightPct))}%` }}
+                  style={{ width: `${Math.min(100, Math.max(0, row.weightPct)).toFixed(2)}%` }}
                 />
               </span>
               <span className={styles.end}>
