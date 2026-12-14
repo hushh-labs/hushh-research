@@ -960,6 +960,16 @@ async def _task_from_context(
             if prior_parts:
                 break
         previous_answer = " ".join(reversed(prior_parts))[-2000:] or None
+    raw_surface = str(state.get(STATE_EXECUTION_SURFACE) or "").strip().lower()
+    if not raw_surface:
+        from hushh_mcp.services.product_activity import current_execution_surface
+
+        raw_surface = str(current_execution_surface() or "").strip().lower()
+    task_surface: Literal["typed_chat", "voice"] | None = (
+        "typed_chat"
+        if raw_surface == "typed_chat"
+        else ("voice" if raw_surface in {"voice", "live_voice", "live_audio"} else None)
+    )
     return A2ATask(
         user_id=user_id,
         consent_token=consent_token,
@@ -970,9 +980,7 @@ async def _task_from_context(
         expected_tenant_id=tenant_id,
         expected_task_id=task_id,
         specialist_target=specialist_target,
-        execution_surface="typed_chat"
-        if state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
-        else None,
+        execution_surface=task_surface,
         previous_answer=previous_answer,
         **email_task_context(
             tool_context, owner_id=user_id, conversation_id=conversation_id or "", agent_id=agent_id
@@ -2805,7 +2813,7 @@ def build_one_live_runner(
     )
     from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
 
-    plugins.extend(product_activity_plugins("agent_one"))
+    plugins.extend(product_activity_plugins("agent_one", default_surface="voice"))
     if extra_plugins:
         plugins.extend(extra_plugins)
     if require_access is not None and not pod_mode():

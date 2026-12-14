@@ -38,8 +38,8 @@ def attention_db(feed_db, monkeypatch):
     _prepare_attention_sources(feed_db, monkeypatch)
     from tests.feed_fixture_support import apply_fixture_migrations
 
-    apply_fixture_migrations(feed_db, ["489_feed_attention.sql"])
-    apply_fixture_migrations(feed_db, ["489_feed_attention.sql"])
+    apply_fixture_migrations(feed_db, ["491_feed_attention.sql"])
+    apply_fixture_migrations(feed_db, ["491_feed_attention.sql"])
     with feed_db.begin() as connection:
         assert (
             connection.execute(text("SELECT enabled FROM feed_attention_runtime")).scalar_one()
@@ -56,7 +56,7 @@ def attention_db(feed_db, monkeypatch):
     return feed_db
 
 
-def test_dev_location_488_keeps_legacy_before_uat_feed_489(feed_db, monkeypatch):
+def test_dev_location_keeps_legacy_before_uat_feed_attention(feed_db, monkeypatch):
     from db import migrate
     from hushh_mcp.services.feed_attention_service import FeedAttentionService
     from tests.feed_fixture_support import apply_fixture_migrations
@@ -64,9 +64,12 @@ def test_dev_location_488_keeps_legacy_before_uat_feed_489(feed_db, monkeypatch)
     _prepare_attention_sources(feed_db, monkeypatch)
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
     monkeypatch.setenv("ENVIRONMENT", "dev")
-    location, feed = migrate.release_migration_files("uat")[-2:]
-    assert location == "488_one_location_circle_trip_duration_720h.sql"
-    assert feed == "489_feed_attention.sql"
+    location = "489_one_location_circle_trip_duration_720h.sql"
+    feed = "491_feed_attention.sql"
+    base_files = migrate.BASE_RELEASE_MIGRATION_FILES
+    uat_files = migrate.release_migration_files("uat")
+    assert location in base_files and feed not in base_files
+    assert uat_files.index(location) < uat_files.index(feed)
     with feed_db.begin() as connection:
         connection.execute(
             text(

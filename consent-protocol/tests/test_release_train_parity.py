@@ -149,17 +149,18 @@ def test_live_cloud_flags_fail_closed_if_dev_simulation_leaks_to_uat(tmp_path: P
     def _fake_fetcher(project: str, _region: str, service: str) -> dict[str, Any] | None:
         if service == "sandbox-edge-gateway":
             return (
-                {"status": {"latestReadyRevisionName": "edge-001"}}
-                if project != "hushh-pda"
-                else None
+                {"status": {"servingRevisionName": "edge-001"}} if project != "hushh-pda" else None
             )
         env = [{"name": "HUSSH_AGENT_SANDBOX_CUTOVER_ENABLED", "value": "1"}]
         if project == "hushh-pda-uat":
             env.append({"name": "HUSHH_DEV_SIMULATION_ENABLED", "value": "true"})
         return {
-            "status": {"latestReadyRevisionName": f"{service}-rev"},
+            "status": {"servingRevisionName": f"{service}-rev"},
             "spec": {
-                "template": {"metadata": {"labels": {}}, "spec": {"containers": [{"env": env}]}}
+                "template": {
+                    "metadata": {"labels": {"deploy-sha": "3" * 40}},
+                    "spec": {"containers": [{"env": env}]},
+                }
             },
         }
 
@@ -223,7 +224,7 @@ def test_live_cloud_closure_verifies_ed25519_verification_keys_and_prod_shared(
                 return None
             return {
                 "status": {
-                    "latestReadyRevisionName": f"edge-{lane}-001",
+                    "servingRevisionName": f"edge-{lane}-001",
                     "url": f"https://edge-{lane}.example.run.app",
                 },
                 "spec": {
@@ -244,11 +245,14 @@ def test_live_cloud_closure_verifies_ed25519_verification_keys_and_prod_shared(
         env = _complete_sandbox_env(lane) if lane in ("dev", "uat") else []
         return {
             "status": {
-                "latestReadyRevisionName": f"{service}-{lane}-rev",
+                "servingRevisionName": f"{service}-{lane}-rev",
                 "url": f"https://{service}-{lane}.example.run.app",
             },
             "spec": {
-                "template": {"metadata": {"labels": {}}, "spec": {"containers": [{"env": env}]}}
+                "template": {
+                    "metadata": {"labels": {"deploy-sha": "3" * 40}},
+                    "spec": {"containers": [{"env": env}]},
+                }
             },
         }
 
@@ -397,7 +401,7 @@ def test_release_manifest_and_serving_parity_enforcement(tmp_path: Path) -> None
             return None
         return {
             "status": {
-                "latestReadyRevisionName": f"{service}-001",
+                "servingRevisionName": f"{service}-001",
                 "url": f"https://{service}.example.run.app",
             },
             "spec": {
@@ -422,3 +426,128 @@ def test_release_manifest_and_serving_parity_enforcement(tmp_path: Path) -> None
     assert report["live_cloud"]["lanes"]["dev"]["branch_ahead_of_serving"] == 1
     assert report["status"] == "blocked"
     assert any("Serving parity on dev" in b for b in report["blockers"])
+
+
+def test_cloud_run_reports_the_revision_receiving_traffic_and_the_stage_tag(monkeypatch) -> None:
+    mod = _load_module()
+    public_sha, stage_sha = "1" * 40, "2" * 40
+    service = {
+        "status": {
+            "url": "https://live.example.run.app",
+            "latestReadyRevisionName": "api-new",
+            "traffic": [
+                {"tag": "stage", "revisionName": "api-new"},
+                {"tag": "previous", "revisionName": "api-live", "percent": 100},
+            ],
+        },
+        "spec": {"template": {"metadata": {"labels": {"deploy-sha": stage_sha}}}},
+    }
+
+    def describe(*, kind, name, **_kwargs):
+        if kind == "services":
+            return service
+        assert kind == "revisions"
+        is_live = name == "api-live"
+        return {
+            "metadata": {
+                "name": name,
+                "labels": {"deploy-sha": public_sha if is_live else stage_sha},
+            },
+            "spec": {
+                "containers": [
+                    {
+                        "env": [
+                            {"name": "HUSHH_DEV_SIMULATION_ENABLED", "value": str(is_live).lower()},
+                            {"name": "UNRELATED", "value": "never-emit-me"},
+                        ]
+                    }
+                ]
+            },
+        }
+
+    monkeypatch.setattr(mod, "_describe_cloud_run_resource", describe)
+    result = mod.collect_live_cloud_parity(
+        lanes={"production": {"project": "demo", "region": "demo"}},
+        fetcher=lambda project, region, service: mod._describe_cloud_run_service(
+            project=project, region=region, service=service, env={}
+        ),
+        http_prober=lambda url: (200, {"status": "ok"}),
+    )
+    lane = result["lanes"]["production"]
+    assert lane["backend_revision"] == "api-live"
+    assert lane["backend_commit_sha"] == lane["webapp_commit_sha"] == public_sha
+    assert (
+        lane["backend_stage"]
+        == lane["webapp_stage"]
+        == {
+            "revision": "api-new",
+            "commit_sha": stage_sha,
+            "percent": 0,
+        }
+    )
+    assert "never-emit-me" not in str(result)
+    assert any("HUSHH_DEV_SIMULATION_ENABLED" in error for error in result["safety_violations"])
+
+
+def test_missing_split_or_unreadable_traffic_cannot_pass_as_latest(monkeypatch) -> None:
+    mod = _load_module()
+    for traffic in (
+        [],
+        [{"revisionName": "a", "percent": 60}, {"revisionName": "b", "percent": 40}],
+        [{"percent": 100}],
+        [{"revisionName": "unreadable", "percent": 100}],
+    ):
+
+        def describe(*, kind, traffic=traffic, **_kwargs):
+            if kind == "services":
+                return {"status": {"traffic": traffic, "latestReadyRevisionName": "new"}}
+            return None
+
+        monkeypatch.setattr(mod, "_describe_cloud_run_resource", describe)
+        result = mod.collect_live_cloud_parity(
+            lanes={"dev": {"project": "demo", "region": "demo"}},
+            fetcher=lambda project, region, service: mod._describe_cloud_run_service(
+                project=project, region=region, service=service, env={}
+            ),
+        )
+        assert not result["lanes"]["dev"]["closure_ok"]
+        assert not result["lanes"]["dev"]["backend_revision"]
+        assert any("consent-protocol" in error for error in result["safety_violations"])
+
+
+def test_serving_parity_checks_both_surfaces_and_rejects_unknown_shas(tmp_path: Path) -> None:
+    mod = _load_module()
+    repo = _init_three_lane_repo(tmp_path)
+    sha = _git(repo, "rev-parse", "dev")
+
+    def report_for(web_sha: str):
+        def describe(_project, _region, name):
+            return {
+                "status": {"servingRevisionName": name},
+                "spec": {
+                    "template": {
+                        "metadata": {
+                            "labels": {"deploy-sha": web_sha if name == "hushh-webapp" else sha}
+                        }
+                    }
+                },
+            }
+
+        return mod.build_parity_report(
+            repo,
+            dev_ref="dev",
+            uat_ref="dev",
+            main_ref="dev",
+            include_live_cloud=True,
+            live_cloud_fetcher=describe,
+            require_serving_parity=True,
+        )
+
+    assert mod._rev_exists(repo, sha)
+    assert not mod._rev_exists(repo, "f" * 40)
+    assert report_for(sha)["status"] == "ready"
+    for web_sha in ("", "f" * 40):
+        broken = report_for(web_sha)
+        assert broken["status"] == "blocked"
+        assert broken["live_cloud"]["lanes"]["dev"]["branch_ahead_of_serving"] is None
+        assert any("Serving parity on dev" in error for error in broken["blockers"])
