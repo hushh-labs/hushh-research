@@ -173,10 +173,13 @@ def test_build_exports_explicit_and_default_backend_origins() -> None:
             env = dict(os.environ)
             for name in names:
                 env.pop(name, None)
-            env.update({"PATH": f"{stub_dir}{os.pathsep}{env['PATH']}", "NPM_STUB_LOG": str(log)})
+            # Exercise the ordinary build in a clean fixture. The linked checkout
+            # above separately verifies webpack, independent of this worktree.
+            env.update({"PATH": f"{stub_dir}{os.pathsep}{env['PATH']}",
+                        "NPM_STUB_LOG": str(log), "CHECKOUT": tmp})
             env.update(overrides)
             proc = subprocess.run(
-                [_bash(), "-c", "source scripts/ci/web-common.sh; web_ci_build"],
+                [_bash(), "-ec", 'source scripts/ci/web-common.sh; web_ci_dir() { echo "$CHECKOUT"; }; web_ci_build'],
                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=15,
             )
             assert proc.returncode == 0, proc.stderr
