@@ -49,7 +49,9 @@ web_ci_install() {
 
 # Call in the package directory. Never run npm ci through a borrowed tree.
 local_npm_ci() {
-  if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${WEB_CI_CLEAN_INSTALL:-0}" != 1 ]; then
+  # An explicit zero requests the install path, even with a complete local tree.
+  if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${WEB_CI_CLEAN_INSTALL:-0}" != 1 ] &&
+    [ "${WEB_CI_DEPS_INSTALLED:-auto}" != 0 ]; then
     local common source_dir
     common="$(git rev-parse --path-format=absolute --git-common-dir)"
     source_dir="$(dirname "$common")/$(git rev-parse --show-prefix)"
