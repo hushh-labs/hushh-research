@@ -358,3 +358,15 @@ describe("incremental owner chat memory", () => {
     );
   });
 });
+
+it("retains a pending wiki batch until a verified retry without using classic memory", async () => {
+  const consolidateDirect = vi.fn().mockResolvedValueOnce("pending").mockResolvedValueOnce(true);
+  const { runtime, rewrite } = create(undefined, { consolidateDirect });
+  await runtime.registerSnapshot({ conversationId: "chat", messages: [source("pending-wiki")] });
+  expect(await runtime.trigger("remember")).toBe(false);
+  expect(await runtime.trigger("remember")).toBe(true);
+  expect(consolidateDirect.mock.calls.map(([call]) => call.messages.map((m: ChatMemoryMessage) => m.id)))
+    .toEqual([["pending-wiki"], ["pending-wiki"]]);
+  expect(rewrite).not.toHaveBeenCalled();
+  expect(mocks.replace).not.toHaveBeenCalled();
+});

@@ -11,6 +11,7 @@ import { BrowserTabManager } from "@/components/computer-use/browser-tab-manager
 import { ComputerUseClient } from "@/lib/services/computer-use-client";
 import { ComputerUseOwnerBridge } from "@/components/computer-use/computer-use-owner-bridge";
 import {
+  BrowserTaskReceipt,
   BrowserTasksFallbackSlot,
   BrowserTasksMessageSlot,
   BrowserTasksTimelineProvider,
@@ -1376,6 +1377,8 @@ it("anchors Browser cards inline at their turn message and hides unanchored term
       >
         <div data-testid="row-turn-1">
           <p>Turn 1: Open google.com</p>
+          <BrowserTaskReceipt taskId={googleBinding.taskId} phase="running" />
+          <BrowserTaskReceipt taskId={herokuBinding.taskId} phase="completed" />
           <BrowserTasksMessageSlot messageId="msg-turn-1" />
         </div>
         <div data-testid="row-turn-2">
@@ -1393,6 +1396,8 @@ it("anchors Browser cards inline at their turn message and hides unanchored term
     const fallback = screen.getByTestId("row-fallback");
 
     expect(await within(row1).findByText("www.google.com")).toBeVisible();
+    expect(within(row1).queryByText(/Last update · Running/)).toBeNull();
+    expect(within(row1).getByText(/Last update · Completed/)).toBeVisible();
     // Newer Turn 2 and post-transcript fallback stay clean; completed Heroku task from earlier chat is absent.
     expect(within(row2).queryByLabelText("Browser tasks")).toBeNull();
     expect(within(fallback).queryByLabelText("Browser tasks")).toBeNull();

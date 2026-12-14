@@ -320,6 +320,13 @@ describe("a settled answer in the chat column", () => {
     expect(bubble?.className).not.toContain("w-fit");
   });
 
+  it("offers regeneration on a finished answer without a failure label", () => {
+    render(<AgentBubble message={answer} onRetry={() => undefined} />);
+    const row = screen.getByTestId("agent-message-response-actions");
+    expect(row.querySelector('[aria-label="Regenerate response"]')).not.toBeNull();
+    expect(screen.queryByText("Try again")).toBeNull();
+  });
+
   it("keeps an error's Try again in plain sight rather than on hover", () => {
     render(<AgentBubble message={{ ...answer, status: "error" }} onRetry={() => undefined} />);
     expect(document.querySelector('[data-agent-response-actions="hover"]')).toBeNull();
