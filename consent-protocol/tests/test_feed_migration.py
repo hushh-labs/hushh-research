@@ -51,5 +51,5 @@ def test_contract_heads_follow_the_base_and_numeric_uat_merge() -> None:
 def test_feed_migration_has_unique_directory_version_and_rollback():
     versions = [_migration_version(path.name) for path in MIGRATION.parent.glob("*.sql")]
     assert len(versions) == len(set(versions))
-    assert versions.count(489) == 1
-    assert (MIGRATION.parent / "rollback/489_feed_attention.rollback.sql").is_file()
+    assert versions.count(491) == 1
+    assert (MIGRATION.parent / "rollback/491_feed_attention.rollback.sql").is_file()

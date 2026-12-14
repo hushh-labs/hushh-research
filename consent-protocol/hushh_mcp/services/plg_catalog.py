@@ -18,6 +18,75 @@ def _runtime_name(value: str) -> str:
     return re.sub(r"[^a-z0-9_]", "_", value.lower()).strip("_")
 
 
+# Closed static allowlist of authored runtime tools executed by Agent One and
+# Personal World Model that are not enumerated in manifest tools[] entries.
+# Dynamic/customer MCP tools are never listed here and continue collapsing into
+# runtime-tool:<node_id> so private tool names never cross telemetry boundaries.
+STATIC_MEASURED_RUNTIME_TOOLS: dict[str, tuple[str, ...]] = {
+    "agent_one": (
+        "ask_email_agent",
+        "ask_location_agent",
+        "ask_documents_agent",
+        "ask_memory_agent",
+        "ask_consent_agent",
+        "ask_connected_systems_agent",
+        "finance",
+        "files",
+        "add_to_pkm",
+        "read_my_pkm_domain_summary",
+        "read_my_profile_status",
+        "open_gmail_email_draft",
+        "open_gmail_information_request_reply",
+        "propose_gmail_mailbox_change",
+        "propose_gmail_todo",
+        "propose_calendar_event",
+        "propose_calendar_reschedule",
+        "propose_calendar_cancellation",
+        "calendar_events",
+        "calendar_free_slots",
+        "calendar_summary",
+        "calendar_availability",
+        "propose_drive_share",
+        "propose_drive_bulk_share",
+        "propose_document_request",
+        "propose_information_request",
+        "list_pending_information_requests",
+        "list_active_grants",
+        "list_my_location_circles",
+        "list_my_location_shares",
+        "get_my_location",
+        "show_stock_preview",
+        "show_portfolio_card",
+        "show_portfolio_upload",
+        "show_market_gainers",
+        "get_market_quotes",
+        "get_ticker_news",
+        "get_cached_stock_verdict",
+        "run_app_action",
+        "propose_app_action",
+        "start_app_goal",
+        "open_screen",
+        "manage_connector",
+        "send_a2ui_json_to_client",
+    ),
+    "one_personal_world_model": (
+        "search_public_web",
+        "assess_identity",
+        "record_findings",
+    ),
+    "agent_connections": (
+        "list_my_connections",
+        "list_pending_requests",
+        "find_people",
+        "propose_send_request",
+        "propose_accept_request",
+        "propose_reject_request",
+        "propose_remove_connection",
+        "request_person_choice",
+    ),
+}
+
+
 @lru_cache(maxsize=4)
 def activity_catalog(environment: str = "production") -> dict:
     if environment not in {"dev", "uat", "production"}:
@@ -74,6 +143,17 @@ def activity_catalog(environment: str = "production") -> dict:
             }
             if node_id == agent_id and exposure.get("service_id"):
                 names.add(exposure["service_id"])
+            if node_id == "agent_one":
+                # Root LlmAgent executes under name="one" (one_adk/agent_tree.py)
+                # while the authored manifest declares id="agent_one" / name="Agent One".
+                names.add("one")
+            elif node_id == "agent_nav":
+                # Nav LlmAgent executes under name="nav" (agents/nav/agent.py).
+                names.add("nav")
+            elif node_id == "agent_connections":
+                # Connections LlmAgent executes under name="connections"
+                # (agents/connections/agent.py).
+                names.add("connections")
             for name in names - {""}:
                 if name in aliases and aliases[name]["agentId"] != agent_id:
                     raise ValueError("Ambiguous product agent measurement identity")
@@ -101,6 +181,18 @@ def activity_catalog(environment: str = "production") -> dict:
                     "kind": "tool",
                     "proof": "execution_observed",
                 }
+            for tool_name in STATIC_MEASURED_RUNTIME_TOOLS.get(node_id, ()):
+                key = f"tool:{node_id}:{tool_name}"
+                actions.setdefault(
+                    key,
+                    {
+                        "id": key,
+                        "agentId": agent_id,
+                        "label": tool_name,
+                        "kind": "tool",
+                        "proof": "execution_observed",
+                    },
+                )
             for child in node.get("subagents", []):
                 add_execution(child)
 
@@ -176,6 +268,7 @@ def activity_catalog(environment: str = "production") -> dict:
     # unclassified feature stays with One until its authored owner is declared.
     owners = {
         "one_memory_": "agent_personal_information",
+        "agent_pkm_": "agent_personal_information",
         "one_wallet_": "agent_wallet",
         "one_calendar_": "agent_calendar",
         "one_kyc_": "agent_kyc",

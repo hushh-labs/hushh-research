@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
+import threading
+from collections.abc import AsyncIterator, Coroutine, Iterator
+from contextlib import asynccontextmanager, contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
-from uuid import UUID
+from typing import Any
+from uuid import UUID, uuid4
 
 from sqlalchemy import text
 
@@ -13,7 +19,103 @@ from db.db_client import get_db_connection
 from hushh_mcp.services.plg_catalog import action_descriptor, activity_catalog
 
 PHASES = frozenset({"started", "returned", "failed", "cancelled", "blocked"})
+SURFACES = frozenset({"chat", "voice", "direct_ui"})
 DAILY_LIMIT = 500
+OBSERVE_CAPACITY = threading.BoundedSemaphore(4)
+_PENDING_SPAN_TASKS: set[asyncio.Task[None]] = set()
+_MAX_PENDING_SPAN_TASKS = 64
+_CURRENT_EXECUTION_SURFACE: ContextVar[str | None] = ContextVar(
+    "product_activity_execution_surface", default=None
+)
+
+
+def current_execution_surface() -> str | None:
+    """Return the normalized execution surface bound to the current async task, if any."""
+    return _CURRENT_EXECUTION_SURFACE.get()
+
+
+@contextmanager
+def bind_execution_surface(surface: str | None) -> Iterator[None]:
+    """Bind an execution surface across a specialist call without altering its signature."""
+    token = _CURRENT_EXECUTION_SURFACE.set(normalize_execution_surface(surface))
+    try:
+        yield
+    finally:
+        _CURRENT_EXECUTION_SURFACE.reset(token)
+
+
+def _schedule_span_task(coro: Coroutine[Any, Any, None]) -> None:
+    """Schedule a bounded, strongly-referenced background telemetry task."""
+    if len(_PENDING_SPAN_TASKS) >= _MAX_PENDING_SPAN_TASKS:
+        coro.close()
+        return
+    try:
+        task = asyncio.create_task(coro)
+    except RuntimeError:
+        coro.close()
+        return
+    _PENDING_SPAN_TASKS.add(task)
+    task.add_done_callback(_PENDING_SPAN_TASKS.discard)
+
+
+async def flush_span_tasks(*, timeout: float = 0.5) -> None:
+    """Drain bounded background span observation tasks without raising."""
+    if not _PENDING_SPAN_TASKS:
+        return
+    try:
+        await asyncio.wait(tuple(_PENDING_SPAN_TASKS), timeout=timeout)
+    except Exception:  # noqa: BLE001 - telemetry drain never affects callers
+        return
+
+
+_INSERT_OBSERVATION_SQL: dict[tuple[bool, bool], str] = {
+    (False, False): """INSERT INTO one_product_activity_observations
+          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at)
+          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days'
+          FROM one_product_activity_epochs epoch
+          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
+            AND (SELECT COUNT(*) FROM one_product_activity_observations
+              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
+          ON CONFLICT(event_id) DO NOTHING RETURNING event_id""",
+    (True, False): """INSERT INTO one_product_activity_observations
+          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at,event_result)
+          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days',:event_result
+          FROM one_product_activity_epochs epoch
+          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
+            AND (SELECT COUNT(*) FROM one_product_activity_observations
+              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
+          ON CONFLICT(event_id) DO NOTHING RETURNING event_id""",
+    (False, True): """INSERT INTO one_product_activity_observations
+          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at,surface)
+          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days',:surface
+          FROM one_product_activity_epochs epoch
+          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
+            AND (SELECT COUNT(*) FROM one_product_activity_observations
+              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
+          ON CONFLICT(event_id) DO NOTHING RETURNING event_id""",
+    (True, True): """INSERT INTO one_product_activity_observations
+          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at,event_result,surface)
+          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days',:event_result,:surface
+          FROM one_product_activity_epochs epoch
+          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
+            AND (SELECT COUNT(*) FROM one_product_activity_observations
+              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
+          ON CONFLICT(event_id) DO NOTHING RETURNING event_id""",
+}
+
+
+def normalize_execution_surface(raw: str | None) -> str | None:
+    """Map runtime execution surface identifiers to the closed observation enum."""
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().lower()
+    if cleaned in {"chat", "typed_chat", "specialist_chat"}:
+        return "chat"
+    if cleaned in {"voice", "live_voice", "live_audio"}:
+        return "voice"
+    if cleaned == "direct_ui":
+        return "direct_ui"
+    return None
 
 
 def registered_uat_enabled() -> bool:
@@ -124,6 +226,7 @@ def observe(
     operation_id: str,
     *,
     event_result: str | None = None,
+    surface: str | None = None,
 ) -> bool:
     if not enabled_for(user_id):
         return False
@@ -141,6 +244,7 @@ def observe(
                 or not action_id.startswith("observation:")
             )
         )
+        or (surface is not None and surface not in SURFACES)
         or not descriptor
         or descriptor["proof"] != source
         or phase not in PHASES
@@ -174,39 +278,31 @@ def observe(
         conn.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:uid,365))"), {"uid": user_id}
         )
-        # The expansion is optional: old schemas and rolled-back columns keep
-        # accepting observations as unknown. Use the same table lock as INSERT
-        # before checking capability, so a concurrent rollback cannot race it.
-        insert_sql = """INSERT INTO one_product_activity_observations
-          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at)
-          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days'
-          FROM one_product_activity_epochs epoch
-          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
-            AND (SELECT COUNT(*) FROM one_product_activity_observations
-              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
-          ON CONFLICT(event_id) DO NOTHING RETURNING event_id"""
-        if event_result is not None:
-            conn.execute(text("LOCK TABLE one_product_activity_observations IN ROW EXCLUSIVE MODE"))
-            supports_result = conn.execute(
-                text("""SELECT EXISTS (
-              SELECT 1 FROM pg_attribute
+        # Optional expansions (event_result, surface): old schemas and rolled-back
+        # columns keep accepting observations as unknown. Use the same table lock as
+        # INSERT before checking capability, so a concurrent rollback cannot race it.
+        supports_result = False
+        supports_surface = False
+        if event_result is not None or surface is not None:
+            conn.execute(
+                text("LOCK TABLE public.one_product_activity_observations IN ROW EXCLUSIVE MODE")
+            )
+            supported_rows = conn.execute(
+                text("""SELECT attname FROM pg_attribute
               WHERE attrelid='public.one_product_activity_observations'::regclass
-                AND attname='event_result' AND atttypid='text'::regtype
-                AND NOT attisdropped)""")
-            ).scalar()
-            if supports_result:
-                insert_sql = """INSERT INTO one_product_activity_observations
-          (event_id,user_id,generation,agent_id,action_id,catalog_revision,source,phase,operation_key,observed_at,expires_at,event_result)
-          SELECT :event,:uid,CAST(:generation AS UUID),:agent,:action,:catalog,:source,:phase,:operation,:at,:at + INTERVAL '7 days',:event_result
-          FROM one_product_activity_epochs epoch
-          WHERE epoch.user_id=:uid AND epoch.generation=CAST(:generation AS UUID)
-            AND (SELECT COUNT(*) FROM one_product_activity_observations
-              WHERE user_id=:uid AND observed_at>=:day_start) < :cap
-          ON CONFLICT(event_id) DO NOTHING RETURNING event_id"""
+                AND attname IN ('event_result', 'surface')
+                AND atttypid='text'::regtype
+                AND NOT attisdropped""")
+            ).fetchall()
+            supported = {row[0] for row in supported_rows}
+            supports_result = event_result is not None and "event_result" in supported
+            supports_surface = surface is not None and "surface" in supported
+        insert_sql = _INSERT_OBSERVATION_SQL[(supports_result, supports_surface)]
         result = conn.execute(
             text(insert_sql),
             {
                 "event_result": event_result,
+                "surface": surface,
                 "event": event_id,
                 "operation": operation_key,
                 "uid": user_id,
@@ -254,3 +350,111 @@ def purge_expired(limit: int = 1000) -> int:
             {"limit": budget - removed},
         )
         return removed + len(result.fetchall())
+
+
+@asynccontextmanager
+async def observe_execution_span(
+    user_id: str,
+    action_id: str,
+    operation_id: str | None = None,
+    *,
+    blocked_exceptions: tuple[type[BaseException], ...] = (PermissionError,),
+    surface: str | None = None,
+) -> AsyncIterator[None]:
+    """Best-effort bounded execution_observed span for non-ADK specialist turns.
+
+    Preserves the exact admission, epoch pinning, shared capacity, and non-blocking
+    background dispatch semantics of ProductActivityPlugin. Never alters specialist
+    behavior or propagates telemetry exceptions.
+    """
+    generation: str | None = None
+    op_id: str | None = None
+    normalized_surface = normalize_execution_surface(surface)
+
+    def _admit() -> dict | None:
+        if not OBSERVE_CAPACITY.acquire(blocking=False):
+            return None
+        try:
+            return admission(user_id)
+        finally:
+            OBSERVE_CAPACITY.release()
+
+    def _write(phase: str) -> None:
+        if not generation or not op_id:
+            return
+        if not OBSERVE_CAPACITY.acquire(blocking=False):
+            return
+        try:
+            observe(
+                user_id,
+                generation,
+                action_id,
+                phase,
+                "execution_observed",
+                op_id,
+                **({"surface": normalized_surface} if normalized_surface is not None else {}),
+            )
+        finally:
+            OBSERVE_CAPACITY.release()
+
+    async def _emit(phase: str) -> None:
+        if not generation or not op_id:
+            return
+        try:
+            await asyncio.wait_for(asyncio.to_thread(_write, phase), timeout=0.3)
+        except Exception:  # noqa: BLE001 - best-effort telemetry never alters execution
+            return
+
+    def _dispatch_phase(phase: str) -> None:
+        if not generation or not op_id:
+            return
+        _schedule_span_task(_emit(phase))
+
+    def _dispatch_subagent_touch() -> None:
+        if len(os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) < 32:
+            return
+
+        async def _touch() -> None:
+            try:
+                from hushh_mcp.services.subagent_discovery_email_service import (
+                    record_subagent_touch,
+                )
+
+                await record_subagent_touch(user_id, action_id)
+            except Exception:  # noqa: BLE001 - discovery touch never affects callers
+                return
+
+        _schedule_span_task(_touch())
+
+    try:
+        if enabled_for(user_id):
+            descriptor = action_descriptor(action_id)
+            if descriptor is not None and descriptor.get("proof") == "execution_observed":
+                admitted = await asyncio.wait_for(asyncio.to_thread(_admit), timeout=0.3)
+                if admitted and admitted.get("generation"):
+                    generation = str(admitted["generation"])
+                    op_id = (
+                        operation_id
+                        if operation_id and 1 <= len(operation_id) <= 256
+                        else str(uuid4())
+                    )
+                    _dispatch_phase("started")
+    except Exception:  # noqa: BLE001 - telemetry setup never blocks execution
+        generation = None
+        op_id = None
+
+    try:
+        yield
+    except asyncio.CancelledError:
+        _dispatch_phase("cancelled")
+        raise
+    except blocked_exceptions:
+        _dispatch_phase("blocked")
+        raise
+    except Exception:
+        _dispatch_phase("failed")
+        raise
+    else:
+        _dispatch_phase("returned")
+        if generation and op_id:
+            _dispatch_subagent_touch()
