@@ -199,7 +199,7 @@ export type A2uiSurfaces = ReadonlyMap<string, A2uiSurface>;
 const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_COMPONENTS = 64;
 const MAX_SURFACES = 12;
-const INTENT_RE = /^[a-z][a-z0-9_.:-]{1,79}$/;
+const INTENT_RE = /^[a-z][a-zA-Z0-9_.:-]{1,159}$/;
 const SECRET_REF_RE = /^[a-zA-Z0-9._:-]{3,64}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -1264,4 +1264,53 @@ export function applyA2uiMessage(state: A2uiSurfaces, message: unknown): A2uiSur
     default:
       return state;
   }
+}
+
+/**
+ * Transitions an interactive proposal surface into a settled state by removing
+ * live ActionRow/ButtonGroupRow controls and appending a catalog-valid StatusBadge.
+ */
+export function settleA2uiProposalSurface(
+  surface: A2uiSurface,
+  statusLabel: string,
+  semanticRole: A2uiSemanticRole = "neutral",
+): A2uiSurface {
+  const cleanLabel = statusLabel.trim().slice(0, 80) || "Updated";
+  const removedActionIds = new Set<string>();
+  for (const [compId, comp] of surface.components.entries()) {
+    if (comp.component === "ActionRow" || comp.component === "ButtonGroupRow") {
+      removedActionIds.add(compId);
+    }
+  }
+  const nextComponents = new Map<string, A2uiComponent>();
+  let settledBadgeId = "settled_status";
+  while (surface.components.has(settledBadgeId) && surface.components.get(settledBadgeId)?.component !== "StatusBadge") {
+    settledBadgeId = `${settledBadgeId}_item`;
+  }
+  for (const [compId, comp] of surface.components.entries()) {
+    if (removedActionIds.has(compId)) continue;
+    if ("children" in comp && Array.isArray(comp.children)) {
+      const filteredChildren = comp.children.filter((childId) => !removedActionIds.has(childId));
+      const updatedChildren =
+        compId === "root" && !filteredChildren.includes(settledBadgeId)
+          ? [...filteredChildren, settledBadgeId]
+          : filteredChildren;
+      nextComponents.set(compId, { ...comp, children: updatedChildren });
+    } else {
+      nextComponents.set(compId, comp);
+    }
+  }
+  nextComponents.set(settledBadgeId, {
+    id: settledBadgeId,
+    component: "StatusBadge",
+    label: cleanLabel,
+    semanticRole,
+  });
+  return {
+    components: nextComponents,
+    dataModel: {
+      ...surface.dataModel,
+      settledStatus: cleanLabel,
+    },
+  };
 }

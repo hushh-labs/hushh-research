@@ -162,7 +162,12 @@ def pod_schedule_control_from_result(result: object) -> dict[str, Any] | None:
     if not isinstance(result, dict):
         return None
     wrapped = result.get("result")
-    payload = wrapped if isinstance(wrapped, dict) else result
+    raw_payload = wrapped if isinstance(wrapped, dict) else result
+    payload = (
+        {k: v for k, v in raw_payload.items() if k != "_ui_surface"}
+        if "_ui_surface" in raw_payload
+        else raw_payload
+    )
     operation = payload.get("operation")
     query = payload.get("query")
     recent = payload.get("refer_to_last")
@@ -191,7 +196,12 @@ def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
     if not isinstance(result, dict):
         return None
     wrapped = result.get("result")
-    payload = wrapped if isinstance(wrapped, dict) else result
+    raw_payload = wrapped if isinstance(wrapped, dict) else result
+    payload = (
+        {k: v for k, v in raw_payload.items() if k != "_ui_surface"}
+        if "_ui_surface" in raw_payload
+        else raw_payload
+    )
     if payload.get("status") != "proposal_ready" or payload.get("type") != "pod.scheduled_task":
         return None
     title = payload.get("title")

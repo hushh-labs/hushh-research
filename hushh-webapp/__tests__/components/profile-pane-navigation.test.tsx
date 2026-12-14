@@ -235,4 +235,46 @@ describe("Profile pane touch navigation", () => {
     view.unmount();
     window.removeEventListener(PROFILE_PANE_OPEN_EVENT, opened);
   });
+
+  it("never opens Profile on diagonal downward scrolling or short thumb-scroll flicks", () => {
+    const opened = vi.fn();
+    window.addEventListener(PROFILE_PANE_OPEN_EVENT, opened);
+    const view = render(<AppProfileEdgeGesture enabled />);
+
+    // Case 1: natural diagonal downward thumb scroll (drifts left while scrolling down)
+    fireEvent.touchStart(document, {
+      touches: [{ identifier: 11, clientX: 310, clientY: 160 }],
+      timeStamp: 0,
+    });
+    fireEvent.touchMove(document, {
+      touches: [{ identifier: 11, clientX: 294, clientY: 174 }],
+      timeStamp: 30,
+    });
+    fireEvent.touchMove(document, {
+      touches: [{ identifier: 11, clientX: 270, clientY: 220 }],
+      timeStamp: 80,
+    });
+    fireEvent.touchEnd(document, {
+      changedTouches: [{ identifier: 11, clientX: 262, clientY: 245 }],
+      timeStamp: 110,
+    });
+
+    // Case 2: fast 24px micro-flick (high velocity but below deliberate horizontal travel)
+    fireEvent.touchStart(document, {
+      touches: [{ identifier: 12, clientX: 310, clientY: 260 }],
+      timeStamp: 200,
+    });
+    fireEvent.touchMove(document, {
+      touches: [{ identifier: 12, clientX: 286, clientY: 266 }],
+      timeStamp: 215,
+    });
+    fireEvent.touchEnd(document, {
+      changedTouches: [{ identifier: 12, clientX: 284, clientY: 268 }],
+      timeStamp: 225,
+    });
+
+    expect(opened).not.toHaveBeenCalled();
+    view.unmount();
+    window.removeEventListener(PROFILE_PANE_OPEN_EVENT, opened);
+  });
 });

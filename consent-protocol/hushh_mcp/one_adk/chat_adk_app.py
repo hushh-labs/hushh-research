@@ -139,14 +139,36 @@ def build_chat_adk_app(
     )
 
 
+_DEVICE_OWNED_PROPOSAL_TOOLS = frozenset(
+    {
+        "propose_location_action",
+        "propose_goal_plan",
+        "review_saved_goal_workspace",
+        "propose_pod_schedule",
+        "review_pod_schedule_control",
+        "propose_file_schedule",
+    }
+)
+_MAIL_SYNTHESIS_TOOLS = frozenset(
+    {
+        "ask_email_agent",
+        "gmail_search_mail",
+        "gmail_list_needs_reply",
+        "gmail_scan_receipts",
+        "gmail_read_thread",
+    }
+)
+
+
 class _NativeVisualComplementarityPlugin(BasePlugin):
     """Modular ADK post-tool plugin that prevents prose + A2UI duplication across all connectors.
 
     When a connector or domain tool (Calendar, Mail, Plaid, Connectors, Proposals, etc.)
     automatically projects a deterministic Morphy-One A2UI card on the wire, stamps a
     compact `_ui_surface` contract signal onto the tool response seen by One so the model
-    synthesizes a 1-2 sentence executive takeaway rather than repeating every row in text
-    or calling `send_a2ui_json_to_client` a second time.
+    synthesizes without repeating raw card rows verbatim or calling
+    `send_a2ui_json_to_client` a second time. Device-owned proposal tools are skipped so
+    their strict validators never see internal `_ui_surface` metadata.
     """
 
     def __init__(self) -> None:
@@ -164,7 +186,12 @@ class _NativeVisualComplementarityPlugin(BasePlugin):
         if not isinstance(result, dict):
             return None
         tool_name = str(getattr(tool, "name", None) or getattr(tool, "__name__", "") or "")
-        if not tool_name or tool_name == "send_a2ui_json_to_client" or "_ui_surface" in result:
+        if (
+            not tool_name
+            or tool_name == "send_a2ui_json_to_client"
+            or tool_name in _DEVICE_OWNED_PROPOSAL_TOOLS
+            or "_ui_surface" in result
+        ):
             return None
         state = getattr(tool_context, "state", None)
         if state is not None and hasattr(state, "get"):
@@ -182,16 +209,30 @@ class _NativeVisualComplementarityPlugin(BasePlugin):
         )
         if not has_auto_card:
             return None
+        if tool_name in _MAIL_SYNTHESIS_TOOLS:
+            rule = (
+                "A visual card displaying the matched messages is already shown to the user. "
+                "Do NOT call send_a2ui_json_to_client to duplicate it and do NOT repeat the "
+                "card's raw message list verbatim. For mail briefs, Gemini meeting notes, or "
+                "multi-item summaries, write scannable structured sections and crisp bullets "
+                "(such as Action items with named owners and deadlines, Heads up, and Meeting "
+                "notes) plus direct clickable Open mail links where helpful; for a simple "
+                "single-fact lookup, write 1 to 2 calm sentences."
+            )
+        else:
+            rule = (
+                "A visual card displaying these items is already shown to the user. "
+                "Do NOT call send_a2ui_json_to_client for these items and do NOT repeat "
+                "the card's raw itemized rows verbatim. Write an executive takeaway and "
+                "conflict or action highlight: use 1 to 2 calm sentences for simple lookups, "
+                "or scannable structured sections and bullets when synthesizing multi-source "
+                "findings, meeting prep, or multiple action items."
+            )
         return {
             **result,
             "_ui_surface": {
                 "rendered": True,
-                "rule": (
-                    "A visual card displaying these items is already shown to the user. "
-                    "Do NOT call send_a2ui_json_to_client for these items and do NOT repeat "
-                    "the itemized list or table in prose; write only a 1 to 2 sentence "
-                    "executive takeaway, conflict or action highlight, or direct answer."
-                ),
+                "rule": rule,
             },
         }
 

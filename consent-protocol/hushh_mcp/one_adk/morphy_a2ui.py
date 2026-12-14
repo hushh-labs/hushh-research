@@ -487,6 +487,9 @@ def _clamp_table_cell(raw: Any, *, max_len: int = 200) -> str:
     return f"{text[: max_len - 1].rstrip()}…"
 
 
+_SAFE_GMAIL_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
+
+
 def _safe_open_mail_url(raw: Any) -> str | None:
     if not isinstance(raw, str):
         return None
@@ -497,6 +500,15 @@ def _safe_open_mail_url(raw: Any) -> str | None:
     if parsed.scheme != "https" or not parsed.netloc:
         return None
     return candidate
+
+
+def _safe_gmail_thread_url(raw_id: Any) -> str | None:
+    if not isinstance(raw_id, str):
+        return None
+    clean_id = raw_id.strip()
+    if not _SAFE_GMAIL_ID_RE.fullmatch(clean_id):
+        return None
+    return f"https://mail.google.com/mail/u/0/#all/{clean_id}"
 
 
 def build_mail_brief_surface(
@@ -515,7 +527,8 @@ def build_mail_brief_surface(
     Emits plain two-column rows (``Email``, ``Summary``) with every cell clamped
     to at most 200 characters and never includes opaque ``source_ref`` values.
     Preserves readable subject, sender, date, snippet, and clickable ``Open mail``
-    URL metadata on ``dataModel.messages`` when provided by structured mail items.
+    URL metadata on ``dataModel.messages`` and ``dataModel.items`` when provided
+    by structured mail items.
     """
     rows: list[list[str]] = []
     mail_items: list[dict[str, Any]] = []
@@ -525,8 +538,9 @@ def build_mail_brief_surface(
             subject = str(item.get("subject") or item.get("email") or "Mail").strip() or "Mail"
             sender = str(item.get("from") or item.get("sender") or "").strip()
             raw_date = item.get("received_at_local") or item.get("received_at") or item.get("date")
+            item_tz = str(item.get("time_zone") or item.get("timezone") or "").strip() or None
             date_label = (
-                format_human_a2ui_datetime(raw_date)
+                format_human_a2ui_datetime(raw_date, time_zone=item_tz, include_tz=bool(item_tz))
                 or (str(raw_date).strip() if isinstance(raw_date, str) else "")
             ).strip()
             base_detail = str(
@@ -545,8 +559,19 @@ def build_mail_brief_surface(
                 summary_parts.append(base_detail)
             summary = " · ".join(summary_parts) if summary_parts else "Matched message"
             open_url = _safe_open_mail_url(
-                item.get("gmail_web_link") or item.get("open_mail_url") or item.get("url")
+                item.get("gmail_web_link")
+                or item.get("web_url")
+                or item.get("gmail_url")
+                or item.get("open_mail_url")
+                or item.get("open_url")
+                or item.get("url")
+            ) or _safe_gmail_thread_url(
+                item.get("thread_id")
+                or item.get("threadId")
+                or item.get("message_id")
+                or item.get("messageId")
             )
+            acct = str(item.get("account_email") or item.get("accountEmail") or "").strip()
             if sender or date_label or open_url:
                 has_rich_metadata = True
             entry: dict[str, Any] = {"subject": _clamp_table_cell(subject, max_len=200)}
@@ -559,6 +584,10 @@ def build_mail_brief_surface(
             if open_url:
                 entry["openMailUrl"] = open_url
                 entry["openMailLabel"] = "Open mail"
+                entry["gmailUrl"] = open_url
+                entry["openUrl"] = open_url
+            if acct:
+                entry["accountEmail"] = acct[:120]
             mail_items.append(entry)
         elif isinstance(item, (tuple, list)) and len(item) >= 2:
             subject = str(item[0] or "Mail").strip() or "Mail"
@@ -624,7 +653,7 @@ def build_mail_brief_surface(
             }
         )
     data_model = (
-        {"surfaceKind": "mail_brief", "messages": mail_items}
+        {"surfaceKind": "mail_brief", "messages": mail_items, "items": mail_items}
         if has_rich_metadata and mail_items
         else None
     )
@@ -2133,11 +2162,15 @@ def build_mail_draft_review_surface(
         if mode == "forward"
         else "Review email draft"
     )
+    clean_to = (to_Summary or "Recipient").strip()[:300]
+    clean_subject = (subject or "(No subject)").strip()[:300]
+    clean_body = (body_preview or "").strip()[:1200]
+    clean_account = (account_email or "").strip()[:200]
     kv_rows: list[dict[str, Any]] = []
-    if account_email and account_email.strip():
-        kv_rows.append({"label": "From", "value": account_email.strip()[:200]})
-    kv_rows.append({"label": "To", "value": (to_Summary or "Recipient").strip()[:300]})
-    kv_rows.append({"label": "Subject", "value": (subject or "(No subject)").strip()[:300]})
+    if clean_account:
+        kv_rows.append({"label": "From", "value": clean_account})
+    kv_rows.append({"label": "To", "value": clean_to})
+    kv_rows.append({"label": "Subject", "value": clean_subject})
     if scheduled_for and scheduled_for.strip():
         kv_rows.append(
             {
@@ -2154,13 +2187,13 @@ def build_mail_draft_review_surface(
             "rows": kv_rows,
         }
     ]
-    if body_preview and body_preview.strip():
+    if clean_body:
         body_ids.append("draft_body")
         components.append(
             {
                 "id": "draft_body",
                 "component": "TextBlock",
-                "text": body_preview.strip()[:1200],
+                "text": clean_body,
                 "emphasis": "body",
             }
         )
@@ -2190,7 +2223,85 @@ def build_mail_draft_review_surface(
         data_model={
             "surfaceKind": "mail_draft",
             "mode": mode,
+            "to": clean_to,
+            "subject": clean_subject,
+            **({"bodyPreview": clean_body} if clean_body else {}),
+            **({"accountEmail": clean_account} if clean_account else {}),
             **({"draftId": draft_id.strip()} if draft_id and draft_id.strip() else {}),
+        },
+    )
+
+
+def build_message_draft_surface(
+    *,
+    recipient_name: str,
+    body: str,
+    proposal_id: str | None = None,
+    channel_label: str = "One direct message",
+    conversation_id: str | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a confirmation-gated One Direct Message draft A2UI v1.0 card."""
+    clean_recipient = (recipient_name or "Recipient").strip()[:160] or "Recipient"
+    clean_body = (body or "").strip()[:2000]
+    clean_proposal_id = (proposal_id or "").strip()
+    safe_intent_id = (
+        re.sub(r"[^A-Za-z0-9_.-]", "", clean_proposal_id)[:52] if clean_proposal_id else ""
+    )
+    intent_suffix = f":{safe_intent_id}" if safe_intent_id else ""
+    clean_conv_id = (conversation_id or "").strip()[:120]
+    sid = surface_id or f"msg_draft_{(safe_intent_id or uuid4().hex)[:16]}"
+
+    body_ids: list[str] = ["message_meta"]
+    components: list[dict[str, Any]] = [
+        {
+            "id": "message_meta",
+            "component": "KeyValueList",
+            "rows": [
+                {"label": "Recipient", "value": clean_recipient},
+                {"label": "Channel", "value": (channel_label or "One direct message").strip()[:80]},
+            ],
+        }
+    ]
+    if clean_body:
+        body_ids.append("message_body")
+        components.append(
+            {
+                "id": "message_body",
+                "component": "TextBlock",
+                "text": clean_body,
+                "emphasis": "body",
+            }
+        )
+
+    return _compose_card_surface(
+        surface_id=sid,
+        title=f"Message to {clean_recipient}"[:140],
+        subtitle="Staged for your review. Nothing is sent until you confirm.",
+        capability_accent="consent",
+        body_ids=body_ids,
+        components=components,
+        footer_actions=[
+            {
+                "label": "Cancel",
+                "intent": f"messages.cancel_send{intent_suffix}",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Send message",
+                "intent": f"messages.send_confirm{intent_suffix}",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ],
+        data_model={
+            "surfaceKind": "message_draft",
+            "recipientName": clean_recipient,
+            **({"body": clean_body} if clean_body else {}),
+            **({"proposalId": clean_proposal_id} if clean_proposal_id else {}),
+            **({"conversationId": clean_conv_id} if clean_conv_id else {}),
         },
     )
 
@@ -2260,14 +2371,18 @@ def _format_duration_minutes(minutes: int) -> str:
 
 
 def _compute_duration_label(
-    start_at: str | None,
-    end_at: str | None,
+    start_at: Any,
+    end_at: Any,
     *,
     all_day: bool = False,
     time_window: str | None = None,
 ) -> str | None:
     if all_day:
         return "All day"
+    if isinstance(start_at, dict):
+        start_at = start_at.get("dateTime") or start_at.get("date")
+    if isinstance(end_at, dict):
+        end_at = end_at.get("dateTime") or end_at.get("date")
     if isinstance(start_at, str) and isinstance(end_at, str):
         s_raw = start_at.strip()
         e_raw = end_at.strip()

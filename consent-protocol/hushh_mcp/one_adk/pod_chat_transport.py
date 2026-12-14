@@ -26,9 +26,11 @@ _PRODUCERS: set[asyncio.Task[None]] = set()
 _OWNED_PRODUCERS: dict[tuple[str, str], asyncio.Task[None]] = {}
 _ACTIVE_HUBS: dict[tuple[str, str], _ActiveTurnHub] = {}
 _OWNED_TERMINAL: set[tuple[str, str]] = set()
+_OWNED_STOPPING: set[tuple[str, str]] = set()
 _OWNED_SETTLED_EVENTS: dict[tuple[str, str], asyncio.Event] = {}
 _OWNER_EVENT_SUBSCRIBERS: dict[str, set[asyncio.Queue[bytes]]] = {}
 
+_SETTLE_WAIT_SECONDS = 2.5
 _MAX_FRAMES = 64
 _MAX_BYTES = 1024 * 1024
 _MAX_REPLAY_FRAMES = 512
@@ -57,10 +59,23 @@ def has_active_chat_turn(owner: str | None = None) -> bool:
     return False
 
 
+def _has_stop_requested(key: tuple[str, str]) -> bool:
+    """True when the owner already requested Stop for an active inbox on ``key``."""
+    try:
+        from hushh_mcp.one_adk.queued_input import registry
+    except Exception:  # noqa: BLE001 - transport stays resilient if registry is absent
+        return False
+    with registry._lock:
+        inboxes = list(registry._inboxes.get(key) or ())
+        return any(bool(getattr(inbox, "stop_requested", False)) for inbox in inboxes)
+
+
 def stop_preparing_turn(owner: str, conversation: str) -> bool:
-    task = _OWNED_PRODUCERS.get((owner, conversation))
+    key = (owner, conversation)
+    task = _OWNED_PRODUCERS.get(key)
     if task is None or task.done():
         return False
+    _OWNED_STOPPING.add(key)
     task.cancel()
     return True
 
@@ -317,12 +332,25 @@ async def stream_pod_chat_frames[Event](
     """Keep preparation, timeout, detach, live mirroring, and settlement on one owner lane."""
     key = (owner_id, conversation_id)
     existing = _OWNED_PRODUCERS.get(key)
-    if existing is not None and not existing.done() and key in _OWNED_TERMINAL:
-        settled_event = _OWNED_SETTLED_EVENTS.get(key)
-        if settled_event is not None:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(settled_event.wait(), timeout=2.0)
-        existing = _OWNED_PRODUCERS.get(key)
+    if existing is not None and not existing.done():
+        existing_is_terminal = key in _OWNED_TERMINAL
+        existing_is_cancelling = key in _OWNED_STOPPING or existing.cancelling() > 0
+        existing_stop_requested = _has_stop_requested(key)
+        if existing_stop_requested and not existing_is_cancelling:
+            # An explicit Stop ended the prior turn's authority; cancel the unwinding
+            # producer promptly so the incoming turn can claim the lane cleanly.
+            _OWNED_STOPPING.add(key)
+            existing.cancel()
+            existing_is_cancelling = True
+        if existing_is_terminal or existing_is_cancelling or existing_stop_requested:
+            settled_event = _OWNED_SETTLED_EVENTS.get(key)
+            if settled_event is not None:
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(settled_event.wait(), timeout=_SETTLE_WAIT_SECONDS)
+            else:
+                with contextlib.suppress(TimeoutError, asyncio.CancelledError, Exception):
+                    await asyncio.wait_for(asyncio.shield(existing), timeout=_SETTLE_WAIT_SECONDS)
+            existing = _OWNED_PRODUCERS.get(key)
     if existing is not None and not existing.done():
         yield busy_frame()
         return
@@ -354,6 +382,7 @@ async def stream_pod_chat_frames[Event](
         if _ACTIVE_HUBS.get(key) is hub:
             del _ACTIVE_HUBS[key]
         _OWNED_TERMINAL.discard(key)
+        _OWNED_STOPPING.discard(key)
         settled_event = _OWNED_SETTLED_EVENTS.pop(key, None)
         if settled_event is not None:
             settled_event.set()
@@ -367,6 +396,7 @@ async def stream_pod_chat_frames[Event](
         )
 
     _OWNED_TERMINAL.discard(key)
+    _OWNED_STOPPING.discard(key)
     _OWNED_SETTLED_EVENTS[key] = asyncio.Event()
     _ACTIVE_HUBS[key] = hub
     producer = asyncio.create_task(produce())

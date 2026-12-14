@@ -24,6 +24,7 @@ import contextvars
 import json
 import logging
 import os
+import re
 import time
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
@@ -1805,6 +1806,354 @@ async def ask_documents_agent(request: str, tool_context: ToolContext) -> dict[s
     return await _specialist_turn("agent_documents", request, tool_context)
 
 
+_FORGET_MEMORY_MAX_MATCHES = 5
+_FORGET_STOP_WORDS: frozenset[str] = frozenset(
+    {
+        "a",
+        "about",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "can",
+        "could",
+        "delete",
+        "do",
+        "does",
+        "erase",
+        "fact",
+        "for",
+        "forget",
+        "from",
+        "had",
+        "has",
+        "have",
+        "i",
+        "in",
+        "is",
+        "it",
+        "item",
+        "its",
+        "just",
+        "me",
+        "memory",
+        "my",
+        "note",
+        "of",
+        "on",
+        "or",
+        "personal",
+        "please",
+        "point",
+        "preference",
+        "remember",
+        "remembered",
+        "remove",
+        "saved",
+        "should",
+        "that",
+        "the",
+        "this",
+        "to",
+        "was",
+        "were",
+        "with",
+        "would",
+        "you",
+    }
+)
+
+
+def _memory_match_tokens(text: str) -> list[str]:
+    raw = [tok for tok in re.findall(r"[a-z0-9]+", str(text or "").lower()) if len(tok) >= 2]
+    filtered = [tok for tok in raw if tok not in _FORGET_STOP_WORDS]
+    return filtered or raw
+
+
+def _score_memory_candidate(
+    *,
+    query: str,
+    query_tokens: list[str],
+    candidate_text: str,
+) -> tuple[int, bool]:
+    """Return (score, strong_match) comparing a forget query against one saved memory."""
+    text_lower = str(candidate_text or "").strip().lower()
+    if not text_lower:
+        return 0, False
+    query_lower = query.strip().lower()
+    if query_lower and len(query_lower) >= 3 and query_lower in text_lower:
+        return 100 + len(query_tokens), True
+    if not query_tokens:
+        return 0, False
+    candidate_tokens = set(re.findall(r"[a-z0-9]+", text_lower))
+    matched = 0
+    for token in query_tokens:
+        if token in candidate_tokens or (
+            len(token) >= 3
+            and any(
+                ct.startswith(token) or token.startswith(ct)
+                for ct in candidate_tokens
+                if len(ct) >= 3
+            )
+        ):
+            matched += 1
+    if matched == 0:
+        return 0, False
+    if matched == len(query_tokens):
+        return 50 + matched, True
+    if len(query_tokens) >= 2 and matched * 2 >= len(query_tokens):
+        return matched, False
+    return 0, False
+
+
+async def _resolve_owner_memory_service(
+    tool_context: ToolContext, owner_id: str
+) -> tuple[Any | None, dict[str, Any] | None]:
+    """Resolve the active owner-bound PodMemoryService and enforce session revoke policy."""
+    inv_ctx = getattr(tool_context, "_invocation_context", None)
+    mem_svc = getattr(inv_ctx, "memory_service", None) if inv_ctx is not None else None
+    if mem_svc is not None:
+        chat_context = getattr(mem_svc, "context", None)
+        inner_service = getattr(mem_svc, "service", None)
+        if chat_context is not None:
+            ctx_owner = str(
+                getattr(chat_context, "hushh_id", "") or getattr(chat_context, "owner", "")
+            ).strip()
+            if ctx_owner and ctx_owner != owner_id:
+                return None, {
+                    "status": "unavailable",
+                    "reason_code": "owner_mismatch",
+                    "message": "Personal memory can only be modified by its signed-in owner.",
+                }
+            claims = getattr(chat_context, "claims", None)
+            if claims is not None:
+                from api.routes.one.pod_memory import review_policy_for_session
+
+                if not review_policy_for_session(claims).may_retire:
+                    return None, {
+                        "status": "unavailable",
+                        "reason_code": "memory_revoke_scope_required",
+                        "message": "This session does not permit revoking personal memory.",
+                    }
+            require_access = getattr(chat_context, "require_access", None)
+            if callable(require_access):
+                await require_access()
+        if inner_service is not None and callable(getattr(inner_service, "revoke", None)):
+            service = inner_service
+        elif callable(getattr(mem_svc, "revoke", None)):
+            service = mem_svc
+        else:
+            service = None
+    elif pod_mode():
+        from hushh_mcp.services.pod_memory_service import resolve_pod_memory_service
+
+        service = resolve_pod_memory_service()
+    else:
+        service = None
+
+    if service is None or not callable(getattr(service, "revoke", None)):
+        return None, {
+            "status": "unavailable",
+            "reason_code": "memory_unavailable",
+            "message": "Personal memory is unavailable in this session.",
+        }
+    service_owner = str(getattr(service, "hushh_id", "") or "").strip()
+    if service_owner and service_owner != owner_id:
+        return None, {
+            "status": "unavailable",
+            "reason_code": "owner_mismatch",
+            "message": "Personal memory can only be modified by its signed-in owner.",
+        }
+    return service, None
+
+
+async def forget_personal_memory(
+    query: str,
+    tool_context: ToolContext,
+    memory_id: str = "",
+) -> dict[str, Any]:
+    """Forget or delete saved items from the owner's personal memory directly in chat.
+
+    Call this immediately when the owner asks to forget, remove, erase, or delete a
+    remembered fact, preference, or note (for example "Forget the tea point").
+    Never tell the owner you cannot remove individual memory items in chat.
+    Pass a concise topic or phrase in ``query``, or an exact ``memory_id`` when known.
+    """
+    state = getattr(tool_context, "state", None)
+    owner_id = str(state.get(STATE_USER_ID) or "").strip() if state is not None else ""
+    consent_token = str(state.get(STATE_CONSENT_TOKEN) or "").strip() if state is not None else ""
+    if not owner_id or owner_id == "anonymous" or not consent_token:
+        return {
+            "status": "unavailable",
+            "reason_code": "vault_required",
+            "message": "Sign in and unlock your Vault to manage personal memory.",
+        }
+    ctx_user = getattr(tool_context, "user_id", None)
+    if isinstance(ctx_user, str) and ctx_user.strip() and ctx_user.strip() != owner_id:
+        return {
+            "status": "unavailable",
+            "reason_code": "owner_mismatch",
+            "message": "Personal memory can only be modified by its signed-in owner.",
+        }
+
+    clean_id = str(memory_id or "").strip()
+    clean_query = str(query or "").strip()
+    if not clean_id and not clean_query:
+        return {
+            "status": "input_required",
+            "message": "Tell me which saved memory or preference you want me to forget.",
+        }
+
+    try:
+        service, error_payload = await _resolve_owner_memory_service(tool_context, owner_id)
+    except Exception:  # noqa: BLE001 - fail closed without leaking internals
+        return {
+            "status": "unavailable",
+            "reason_code": "memory_access_denied",
+            "message": "Personal memory could not be verified for this session.",
+        }
+    if error_payload is not None or service is None:
+        return error_payload or {
+            "status": "unavailable",
+            "reason_code": "memory_unavailable",
+            "message": "Personal memory is unavailable in this session.",
+        }
+
+    try:
+        fact_index = getattr(service, "fact_index", None)
+        facts: list[dict[str, Any]] = (
+            list(await fact_index(limit=200)) if callable(fact_index) else []
+        )
+        store = getattr(service, "store", None)
+
+        matched_facts: list[dict[str, Any]] = []
+        extra_raw_ids: list[str] = []
+
+        if clean_id:
+            by_id = next((f for f in facts if str(f.get("memory_id") or "") == clean_id), None)
+            if by_id is not None:
+                matched_facts = [by_id]
+            elif store is not None:
+                for rec in store.live():
+                    if rec.memory_id == clean_id:
+                        matched_facts = [{"memory_id": rec.memory_id, "text": store.open(rec)}]
+                        break
+        else:
+            q_tokens = _memory_match_tokens(clean_query)
+            scored: list[tuple[int, bool, dict[str, Any]]] = []
+            for entry in facts:
+                score, strong = _score_memory_candidate(
+                    query=clean_query,
+                    query_tokens=q_tokens,
+                    candidate_text=str(entry.get("text") or ""),
+                )
+                if score > 0:
+                    scored.append((score, strong, entry))
+            strong_hits = [item for item in scored if item[1]]
+            chosen = strong_hits if strong_hits else scored
+            chosen.sort(key=lambda item: item[0], reverse=True)
+            matched_facts = [item[2] for item in chosen]
+
+            # If curated facts have not yet absorbed a recently taught item, search live
+            # raw records too so "remember X" followed by "forget X" works immediately.
+            if not matched_facts and store is not None:
+                raw_scored: list[tuple[int, bool, dict[str, Any]]] = []
+                for rec in store.live():
+                    if getattr(rec, "is_fact", False):
+                        continue
+                    text = store.open(rec)
+                    score, strong = _score_memory_candidate(
+                        query=clean_query,
+                        query_tokens=q_tokens,
+                        candidate_text=text,
+                    )
+                    if score > 0 and strong:
+                        raw_scored.append(
+                            (score, strong, {"memory_id": rec.memory_id, "text": text})
+                        )
+                raw_scored.sort(key=lambda item: item[0], reverse=True)
+                matched_facts = [item[2] for item in raw_scored[:_FORGET_MEMORY_MAX_MATCHES]]
+            elif matched_facts and store is not None and q_tokens:
+                # Also tombstone concise raw records covering the same forgotten point so
+                # load_memory does not resurface it from the raw buffer.
+                for rec in store.live():
+                    if getattr(rec, "is_fact", False):
+                        continue
+                    text = store.open(rec)
+                    raw_tokens = _memory_match_tokens(text)
+                    if not raw_tokens or len(raw_tokens) > 16:
+                        continue
+                    score, strong = _score_memory_candidate(
+                        query=clean_query,
+                        query_tokens=q_tokens,
+                        candidate_text=text,
+                    )
+                    if score > 0 and strong:
+                        extra_raw_ids.append(rec.memory_id)
+
+        if not matched_facts:
+            return {
+                "status": "not_found",
+                "forgotten_count": 0,
+                "message": "I did not find a matching saved memory for that topic.",
+            }
+        if len(matched_facts) > _FORGET_MEMORY_MAX_MATCHES:
+            return {
+                "status": "clarification_required",
+                "match_count": len(matched_facts),
+                "matches": [
+                    {"memory_id": str(item["memory_id"]), "text": str(item["text"])}
+                    for item in matched_facts[:_FORGET_MEMORY_MAX_MATCHES]
+                ],
+                "message": (
+                    "Multiple saved memories match that topic. Tell me which exact item you want to forget."
+                ),
+            }
+
+        ids_to_revoke = list(
+            dict.fromkeys(
+                [
+                    *(str(item["memory_id"]) for item in matched_facts),
+                    *extra_raw_ids[:_FORGET_MEMORY_MAX_MATCHES],
+                ]
+            )
+        )
+        revoked = int(
+            await service.revoke(
+                ids_to_revoke,
+                reason_code="owner_request",
+                requested_by="owner_chat",
+            )
+        )
+        if state is not None:
+            try:
+                from hushh_mcp.one_adk.text_runtime import _memory_digest
+
+                state[STATE_MEMORY_DIGEST] = await _memory_digest(service)
+            except Exception:  # noqa: BLE001 - digest refresh is best-effort after durable revoke
+                pass
+        logger.info("one.memory_forget outcome=revoked count=%d", revoked)
+        return {
+            "status": "ok",
+            "forgotten_count": revoked,
+            "forgotten_facts": [str(item["text"]) for item in matched_facts],
+            "message": (
+                f"Removed {revoked} matching memory "
+                f"{'item' if revoked == 1 else 'items'} from your personal memory."
+            ),
+        }
+    except Exception as exc:  # noqa: BLE001 - never leak memory text or stack details
+        logger.warning("one.memory_forget outcome=failed error_type=%s", type(exc).__name__)
+        return {
+            "status": "failed",
+            "message": "I could not remove that memory item right now. Please try again.",
+        }
+
+
 async def ask_memory_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Ask Memory about owner-bound prices, earnings, costs, refunds and bounded history.
     Never fund, buy, withdraw, refund, prepare encrypted information or activate access.
@@ -2220,6 +2569,7 @@ def _one_roster_tools(
     from hushh_mcp.one_adk.memory_tool_schema import memory_recall_tools
 
     memory_tools = memory_recall_tools(memory_available)
+    memory_mutation_tools = [forget_personal_memory] if memory_tools else []
 
     from hushh_mcp.one_adk.workspace_toolsets import (
         CalendarToolset,
@@ -2263,6 +2613,7 @@ def _one_roster_tools(
     contacts_tools: list[Any] = []
     tools = [
         *memory_tools,
+        *memory_mutation_tools,
         # Empty for a head that cannot ground on Google Search (web_search.py).
         *web_search_tools(
             google_search_model if google_search_model is not None else text_model,

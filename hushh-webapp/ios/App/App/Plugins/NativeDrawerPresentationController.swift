@@ -719,7 +719,7 @@ final class NativeDrawerPresentationController: UIViewController, UIGestureRecog
         // A nested native page owns its system edge-pop. The outer drawer's
         // drag-to-close must not steal that gesture or dismiss the whole stack.
         if !model.navigationPath.isEmpty { return false }
-        return abs(velocity.x) > abs(velocity.y)
+        return abs(velocity.x) > abs(velocity.y) * 1.75
     }
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         var target = touch.view

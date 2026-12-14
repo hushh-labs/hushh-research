@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   OnePresenceAvatar,
   ONE_PRESENCE_STATES,
+  keyWhitePixelsToAlpha,
   resolveOnePresenceState,
   type OnePresenceState,
 } from "@/components/agent/one-presence-avatar";
@@ -289,16 +290,61 @@ describe("One mascot video", () => {
     expect(view.current()).toBe("connected");
   });
 
-  it("floats the mascot: no tile behind it and the clips' white keyed to transparent", async () => {
-    const view = mount();
+  it("floats the mascot transparently without bg-white, with a canvas compositor and unique per-instance filter IDs", async () => {
+    const view = render(
+      <>
+        <OnePresenceAvatar state="connected" />
+        <OnePresenceAvatar state="thinking" presentation="profile" />
+      </>,
+    );
     await advance();
-    const surface = view.container.querySelector<HTMLElement>("[data-one-presence-state]")!;
-    // The surface paints no tile; the filter is the only thing that removes the white.
-    expect(surface.className).not.toMatch(/\bbg-|rounded|mix-blend/);
-    expect(surface.style.filter).toBe("url(#one-presence-white-key)");
-    const filter = view.container.querySelector("filter#one-presence-white-key");
-    expect(filter).not.toBeNull();
-    expect(filter!.querySelector("feComposite")?.getAttribute("operator")).toBe("in");
+    const surfaces = [...view.container.querySelectorAll<HTMLElement>("[data-one-presence-state]")];
+    expect(surfaces).toHaveLength(2);
+    const filterIds = new Set<string>();
+    for (const surface of surfaces) {
+      expect(surface.className).not.toMatch(/\bbg-|rounded|mix-blend/);
+      const filter = surface.querySelector<SVGFilterElement>('filter[id^="one-presence-white-key-"]');
+      expect(filter).not.toBeNull();
+      expect(filter!.querySelector("feComposite")?.getAttribute("operator")).toBe("in");
+      filterIds.add(filter!.id);
+      const layers = surface.querySelector<HTMLElement>('[data-one-presence-video-layers="true"]');
+      expect(layers).not.toBeNull();
+      expect(layers!.style.filter).toBe(`url(#${filter!.id})`);
+      const canvas = surface.querySelector<HTMLCanvasElement>('canvas[data-one-presence-canvas="true"]');
+      expect(canvas).not.toBeNull();
+      for (const video of surface.querySelectorAll<HTMLVideoElement>("video")) {
+        expect(video.className).not.toContain("bg-white");
+        expect(video.className).toContain("bg-transparent");
+      }
+    }
+    expect(filterIds.size).toBe(2);
+  });
+
+  it("keys white backgrounds to alpha 0 while keeping golden mascot pixels opaque and rejecting blank frames", () => {
+    // 2x2 sample: solid white background (#fefefe), pure white (#ffffff),
+    // golden mascot pixel (#f5d158), and already-transparent pixel.
+    const mixed = new Uint8ClampedArray([
+      254, 254, 254, 255,
+      255, 255, 255, 255,
+      245, 209, 88, 255,
+      0, 0, 0, 0,
+    ]);
+    const visible = keyWhitePixelsToAlpha(mixed);
+    expect(visible).toBe(1);
+    expect(mixed[3]).toBe(0);
+    expect(mixed[7]).toBe(0);
+    expect(mixed[11]).toBe(255);
+    expect(mixed[15]).toBe(0);
+
+    // An all-white or evicted blank frame reports 0 visible pixels so the
+    // compositor refuses to clear the visible mascot.
+    const blankWhite = new Uint8ClampedArray([
+      254, 254, 254, 255,
+      255, 255, 255, 255,
+      254, 254, 254, 255,
+      255, 255, 255, 255,
+    ]);
+    expect(keyWhitePixelsToAlpha(blankWhite)).toBe(0);
   });
 
   it("shows the static reference image and no video under reduced motion", async () => {
@@ -310,7 +356,9 @@ describe("One mascot video", () => {
     // The still is the first frame of the pose's own clip, keyed like the video.
     const still = () => view.container.querySelector("img")?.getAttribute("src") ?? "";
     expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/thinking.png");
-    expect(view.container.querySelector<HTMLElement>("[data-one-presence-state]")!.style.filter).toBe("url(#one-presence-white-key)");
+    const filter = view.container.querySelector<SVGFilterElement>('filter[id^="one-presence-white-key-"]')!;
+    expect(filter).not.toBeNull();
+    expect(view.container.querySelector<HTMLElement>('[data-one-presence-layer="current"]')!.style.filter).toBe(`url(#${filter.id})`);
     view.pose("working");
     await advance();
     expect(view.current()).toBe("working");

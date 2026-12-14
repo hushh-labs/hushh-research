@@ -42,6 +42,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_mail_draft_review_surface,
     build_market_movers_surface,
     build_market_quotes_surface,
+    build_message_draft_surface,
     build_plaid_cashflow_surface,
     build_portfolio_optimizer_surface,
     build_portfolio_picker_surface,
@@ -450,7 +451,82 @@ def _infer_provider_for_tool(tool_name: str, payload: dict[str, Any]) -> str | N
     return None
 
 
-def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict[str, Any]]:
+def _pending_mail_draft_state(
+    state_delta: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    if not isinstance(state_delta, dict):
+        return {}, {}
+    for suffix in ("gmail_reply_draft", "gmail_email_draft"):
+        raw = state_delta.get(f"{STATE_PENDING_DIRECTIVE}:{suffix}")
+        if not isinstance(raw, dict):
+            continue
+        payload = raw.get("payload")
+        if isinstance(payload, dict):
+            raw_env = payload.get("envelope")
+            env = raw_env if isinstance(raw_env, dict) else {}
+            return payload, env
+    return {}, {}
+
+
+def _format_recipient_value(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            if isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+            elif isinstance(item, dict):
+                candidate = str(item.get("email") or item.get("name") or "").strip()
+                if candidate:
+                    parts.append(candidate)
+        return ", ".join(parts)
+    return ""
+
+
+def _extract_mail_draft_to(
+    payload: dict[str, Any],
+    draft: dict[str, Any],
+    envelope: dict[str, Any],
+    dir_env: dict[str, Any],
+) -> str:
+    for candidate in (
+        draft.get("to"),
+        payload.get("to"),
+        envelope.get("to"),
+        dir_env.get("to"),
+    ):
+        formatted = _format_recipient_value(candidate)
+        if formatted:
+            return formatted
+    for raw_recipients in (payload.get("recipients"), draft.get("recipients")):
+        if not isinstance(raw_recipients, list) or not raw_recipients:
+            continue
+        to_entries = [
+            item
+            for item in raw_recipients
+            if not isinstance(item, dict) or str(item.get("role") or "to").strip().lower() == "to"
+        ]
+        formatted = _format_recipient_value(to_entries or raw_recipients)
+        if formatted:
+            return formatted
+    for fallback in (
+        payload.get("recipient_display"),
+        draft.get("recipient_display"),
+        draft.get("recipient"),
+        payload.get("recipient"),
+    ):
+        if isinstance(fallback, str) and fallback.strip():
+            return fallback.strip()
+    return "Recipient"
+
+
+def _enriched_tool_a2ui_surfaces(
+    tool_name: str,
+    raw_response: Any,
+    *,
+    state_delta: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
     """Project deterministic Morphy-One A2UI v1.0 surfaces directly from tool completions."""
     payload = _unwrap_tool_dict(raw_response)
     if payload is None:
@@ -555,7 +631,7 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 )
             live_sources = payload.get("live_sources")
             if status == "ok" and isinstance(live_sources, list) and live_sources:
-                rows: list[tuple[str, str]] = []
+                mail_items: list[dict[str, Any]] = []
                 accounts_seen: list[str] = []
                 for idx, src in enumerate(live_sources[:12]):
                     if not isinstance(src, dict):
@@ -566,13 +642,33 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     acct = str(src.get("account_email") or "").strip()
                     if acct and acct not in accounts_seen:
                         accounts_seen.append(acct)
-                    summary_cell = (
-                        f"{sender} · {snippet}".strip(" ·")
-                        if (sender or snippet)
-                        else "Matched message"
+                    item: dict[str, Any] = {
+                        "subject": subj,
+                        "sender": sender,
+                        "snippet": snippet,
+                    }
+                    if src.get("received_at_local"):
+                        item["received_at_local"] = src["received_at_local"]
+                    elif src.get("received_at") or src.get("date"):
+                        item["received_at"] = src.get("received_at") or src.get("date")
+                    if acct:
+                        item["account_email"] = acct
+                    raw_url = (
+                        src.get("gmail_web_link")
+                        or src.get("web_url")
+                        or src.get("gmail_url")
+                        or src.get("open_mail_url")
+                        or src.get("open_url")
+                        or src.get("url")
                     )
-                    rows.append((subj, summary_cell))
-                if rows:
+                    if isinstance(raw_url, str) and raw_url.strip():
+                        item["gmail_web_link"] = raw_url.strip()
+                    for id_key in ("thread_id", "threadId", "message_id", "messageId"):
+                        raw_id = src.get(id_key)
+                        if isinstance(raw_id, str) and raw_id.strip():
+                            item[id_key] = raw_id.strip()
+                    mail_items.append(item)
+                if mail_items:
                     chips = [
                         {"label": "Read top thread", "prompt": "Read thread 1 in full"},
                         {"label": "Draft reply", "prompt": "Draft a reply to email 1"},
@@ -583,9 +679,9 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     ]
                     surfaces.append(
                         build_mail_brief_surface(
-                            items=rows,
+                            items=mail_items,
                             title="Matched mail",
-                            subtitle=f"{len(rows)} message{'s' if len(rows) != 1 else ''} found",
+                            subtitle=f"{len(mail_items)} message{'s' if len(mail_items) != 1 else ''} found",
                             account_labels=accounts_seen,
                             follow_up_chips=chips,
                         )
@@ -603,11 +699,39 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
         }:
             raw_draft = payload.get("draft")
             draft: dict[str, Any] = raw_draft if isinstance(raw_draft, dict) else payload
-            to_val = draft.get("to")
-            if isinstance(to_val, list):
-                to_str = ", ".join(str(x) for x in to_val if str(x).strip())
-            else:
-                to_str = str(to_val or draft.get("recipient") or "Recipient")
+            raw_envelope = payload.get("envelope")
+            envelope: dict[str, Any] = raw_envelope if isinstance(raw_envelope, dict) else {}
+            dir_payload, dir_env = _pending_mail_draft_state(state_delta)
+            to_str = _extract_mail_draft_to(payload, draft, envelope, dir_env)
+            subject_str = str(
+                draft.get("subject")
+                or payload.get("subject")
+                or envelope.get("subject")
+                or dir_env.get("subject")
+                or dir_payload.get("subject")
+                or "(No subject)"
+            )
+            body_preview_str = str(
+                draft.get("body")
+                or draft.get("body_preview")
+                or payload.get("body")
+                or payload.get("body_preview")
+                or envelope.get("body")
+                or dir_env.get("body")
+                or ""
+            )
+            scheduled_str = (
+                str(
+                    draft.get("scheduled_for")
+                    or draft.get("send_at")
+                    or payload.get("scheduled_send_display")
+                    or payload.get("scheduled_send_at")
+                    or dir_payload.get("scheduled_send_display")
+                    or dir_payload.get("scheduled_send_at")
+                    or ""
+                ).strip()
+                or None
+            )
             mode: Any = (
                 "reply"
                 if "reply" in tool_name
@@ -618,16 +742,73 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             return [
                 build_mail_draft_review_surface(
                     to_Summary=to_str,
-                    subject=str(draft.get("subject") or "(No subject)"),
-                    body_preview=str(draft.get("body") or draft.get("body_preview") or ""),
-                    account_email=str(draft.get("account_email") or draft.get("from") or "")
+                    subject=subject_str,
+                    body_preview=body_preview_str,
+                    account_email=str(
+                        draft.get("account_email")
+                        or draft.get("from")
+                        or payload.get("account_email")
+                        or payload.get("from")
+                        or ""
+                    )
                     or None,
                     mode=mode,
-                    scheduled_for=str(draft.get("scheduled_for") or draft.get("send_at") or "")
+                    scheduled_for=scheduled_str,
+                    draft_id=str(
+                        draft.get("draft_id")
+                        or draft.get("id")
+                        or payload.get("draft_id")
+                        or payload.get("id")
+                        or ""
+                    )
                     or None,
-                    draft_id=str(draft.get("draft_id") or draft.get("id") or "") or None,
                 )
             ]
+
+        if tool_name == "propose_send_message" and status in {
+            "confirmation_required",
+            "proposal_ready",
+            "review_required",
+            "ok",
+        }:
+            raw_directive = payload.get("directive")
+            raw_dir_payload = (
+                raw_directive.get("payload") if isinstance(raw_directive, dict) else None
+            )
+            dir_payload = raw_dir_payload if isinstance(raw_dir_payload, dict) else {}
+            recipient = str(
+                payload.get("recipient_name")
+                or dir_payload.get("recipientName")
+                or payload.get("recipient")
+                or "Recipient"
+            ).strip()
+            msg_body = str(
+                payload.get("body") or dir_payload.get("body") or payload.get("message_body") or ""
+            ).strip()
+            msg_proposal_id = (
+                str(
+                    payload.get("proposal_id")
+                    or payload.get("proposalId")
+                    or dir_payload.get("proposalId")
+                    or ""
+                ).strip()
+                or None
+            )
+            msg_conv_id = (
+                str(
+                    payload.get("conversation_id") or dir_payload.get("conversationId") or ""
+                ).strip()
+                or None
+            )
+            if recipient and msg_body:
+                return [
+                    build_message_draft_surface(
+                        recipient_name=recipient,
+                        body=msg_body,
+                        proposal_id=msg_proposal_id,
+                        conversation_id=msg_conv_id,
+                    )
+                ]
 
         if tool_name in _CALENDAR_PROPOSAL_TOOLS and status in {
             "ok",
@@ -636,7 +817,10 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             "proposal_ready",
             "staged",
         }:
-            from hushh_mcp.one_adk.morphy_a2ui import format_human_a2ui_datetime
+            from hushh_mcp.one_adk.morphy_a2ui import (
+                _combine_local_window,
+                format_human_a2ui_datetime,
+            )
 
             raw_directive = payload.get("directive")
             raw_directive_payload = (
@@ -664,6 +848,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 or proposal.get("summary")
                 or current_event.get("title")
                 or current_event.get("summary")
+                or payload.get("title")
+                or payload.get("summary")
                 or "Calendar event"
             )
             start_source = (
@@ -673,6 +859,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 or proposal.get("start")
                 or current_event.get("local_start_at")
                 or current_event.get("start")
+                or payload.get("start_at")
+                or payload.get("start_date")
             )
             end_source = (
                 directive_payload.get("endAt")
@@ -681,39 +869,72 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 or proposal.get("end")
                 or current_event.get("local_end_at")
                 or current_event.get("end")
+                or payload.get("end_at")
+                or payload.get("end_date")
             )
-            all_day = bool(proposal.get("all_day") or directive_payload.get("allDay"))
-            formatted_start = format_human_a2ui_datetime(start_source, all_day_hint=all_day)
-            formatted_end = format_human_a2ui_datetime(end_source, all_day_hint=all_day)
-            if formatted_start and " · " in formatted_start:
-                s_date, s_time = formatted_start.split(" · ", 1)
+            all_day = bool(
+                proposal.get("all_day") or directive_payload.get("allDay") or payload.get("all_day")
+            )
+            time_zone = (
+                str(
+                    directive_payload.get("timeZone")
+                    or proposal.get("time_zone")
+                    or proposal.get("display_time_zone")
+                    or current_event.get("display_time_zone")
+                    or current_event.get("time_zone")
+                    or payload.get("time_zone")
+                    or payload.get("timeZone")
+                    or (start_source.get("timeZone") if isinstance(start_source, dict) else "")
+                    or ""
+                ).strip()
+                or None
+            )
+            formatted_start = format_human_a2ui_datetime(
+                start_source,
+                all_day_hint=all_day,
+                time_zone=time_zone,
+                include_tz=bool(time_zone),
+            )
+            formatted_end = format_human_a2ui_datetime(
+                end_source,
+                all_day_hint=all_day,
+                time_zone=time_zone,
+                include_tz=bool(time_zone),
+            )
+            if formatted_start:
+                s_date, combined_window = _combine_local_window(formatted_start, formatted_end)
             else:
-                s_date, s_time = formatted_start or "", ""
-            e_time = (
-                formatted_end.split(" · ", 1)[1] if formatted_end and " · " in formatted_end else ""
-            )
+                s_date, combined_window = "", ""
             date_lbl = str(
                 proposal.get("date")
+                or payload.get("date")
                 or s_date
-                or format_human_a2ui_datetime(proposal.get("start_date"), all_day_hint=False)
+                or format_human_a2ui_datetime(
+                    proposal.get("start_date"),
+                    all_day_hint=False,
+                    time_zone=time_zone,
+                )
                 or "Scheduled date"
             )
             window_lbl = str(
                 proposal.get("time_window")
+                or payload.get("time_window")
                 or proposal.get("window")
                 or (
                     "All day"
                     if all_day
-                    else f"{s_time} - {e_time}".strip(" -")
-                    if s_time
+                    else combined_window
+                    if combined_window
                     else f"{proposal.get('start_time', '')} - {proposal.get('end_time', '')}".strip(
                         " -"
                     )
                 )
                 or "Scheduled time"
             )
-            dur_minutes = proposal.get("duration_minutes") or directive_payload.get(
-                "durationMinutes"
+            dur_minutes = (
+                proposal.get("duration_minutes")
+                or directive_payload.get("durationMinutes")
+                or payload.get("duration_minutes")
             )
             dur_lbl = str(
                 proposal.get("duration")
@@ -742,6 +963,16 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 else (str(guests) if guests else None)
             )
             conflict = proposal.get("conflict_summary") or proposal.get("conflicts_note")
+            start_at_str = (
+                str(start_source.get("dateTime") or start_source.get("date") or "").strip() or None
+                if isinstance(start_source, dict)
+                else (str(start_source).strip() or None if isinstance(start_source, str) else None)
+            )
+            end_at_str = (
+                str(end_source.get("dateTime") or end_source.get("date") or "").strip() or None
+                if isinstance(end_source, dict)
+                else (str(end_source).strip() or None if isinstance(end_source, str) else None)
+            )
             return [
                 build_calendar_proposal_surface(
                     action=action,
@@ -762,23 +993,39 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     or None,
                     conflict_summary=str(conflict) if conflict else None,
                     proposal_id=str(
-                        directive_payload.get("proposalId")
+                        payload.get("proposal_id")
+                        or payload.get("proposalId")
+                        or directive_payload.get("proposalId")
                         or proposal.get("proposal_id")
                         or proposal.get("id")
                         or ""
                     )
                     or None,
+                    time_zone=time_zone,
+                    start_at=start_at_str,
+                    end_at=end_at_str,
+                    all_day=all_day,
                 )
             ]
 
         if tool_name in {"calendar_summary", "calendar_events"} and status == "ok":
             raw_events = payload.get("events") or payload.get("items")
             if isinstance(raw_events, list) and raw_events:
+                sched_tz = (
+                    str(
+                        payload.get("time_zone")
+                        or payload.get("display_time_zone")
+                        or payload.get("timezone")
+                        or ""
+                    ).strip()
+                    or None
+                )
                 return [
                     build_calendar_schedule_surface(
                         events=[e for e in raw_events if isinstance(e, dict)],
                         conflict_count=int(payload.get("conflict_count") or 0),
                         free_window_summary=str(payload.get("next_free_slot") or "") or None,
+                        time_zone=sched_tz,
                     )
                 ]
 
@@ -835,9 +1082,15 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             sched = pod_schedule_proposal_from_result(payload)
             if sched:
                 cadence = str(sched["repeat"]).capitalize()
+                tz_name = str(sched.get("timezone") or "UTC").strip() or "UTC"
                 if sched.get("run_at"):
                     human_run = (
-                        format_human_a2ui_datetime(sched["run_at"]) or str(sched["run_at"])[:16]
+                        format_human_a2ui_datetime(
+                            sched["run_at"],
+                            time_zone=tz_name,
+                            include_tz=True,
+                        )
+                        or str(sched["run_at"])[:16]
                     )
                     cadence = f"{cadence} · {human_run}"
                 return [
@@ -845,7 +1098,37 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                         title=sched["title"],
                         cadence_label=cadence,
                         instruction_summary=sched["instruction"],
-                        timezone_label=sched["timezone"],
+                        timezone_label=tz_name,
+                    )
+                ]
+
+        if tool_name == POD_SCHEDULE_CONTROL_TOOL:
+            ctrl = pod_schedule_control_from_result(payload)
+            if ctrl:
+                op = str(ctrl["operation"]).strip().lower()
+                op_verb = {
+                    "view": "Review saved schedule",
+                    "pause": "Pause saved schedule",
+                    "resume": "Resume saved schedule",
+                    "cancel": "Cancel saved schedule",
+                }.get(op, "Manage saved schedule")
+                target_query = str(ctrl.get("query") or "").strip()
+                subject_text = (
+                    target_query
+                    if target_query
+                    else (
+                        "Most recent schedule in this chat"
+                        if ctrl.get("refer_to_last")
+                        else "Saved schedules"
+                    )
+                )
+                return [
+                    build_schedule_proposal_surface(
+                        title=f"{op_verb}: {target_query}" if target_query else op_verb,
+                        cadence_label=op.capitalize(),
+                        instruction_summary=subject_text,
+                        timezone_label="Local",
+                        target_label="Schedule control",
                     )
                 ]
 
@@ -1316,6 +1599,9 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
 
     parts: list[dict[str, Any]] = []
     frames: list[str] = []
+    actions = getattr(event, "actions", None)
+    raw_state_delta = getattr(actions, "state_delta", None)
+    state_delta = raw_state_delta if isinstance(raw_state_delta, dict) else None
     content = getattr(event, "content", None)
     for part in (content.parts or []) if content is not None else []:
         if part.thought:
@@ -1332,21 +1618,12 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                     + json.dumps(receipt, allow_nan=False, separators=(",", ":"))
                     + "\n\n"
                 )
-            browser_surfaces = _enriched_tool_a2ui_surfaces(response.name, response.response)
-            if browser_surfaces:
-                parts.append(
-                    {
-                        "functionResponse": {
-                            "name": A2UI_TOOL_NAME,
-                            "response": {"validated_a2ui_json": browser_surfaces},
-                        }
-                    }
-                )
             continue
-        if location_chat_review and response.name == TOOL_NAME:
-            proposal = location_chat_proposal_from_result(response.response)
-            if proposal:
-                parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
+        if response.name == TOOL_NAME:
+            if location_chat_review:
+                proposal = location_chat_proposal_from_result(response.response)
+                if proposal:
+                    parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
             continue
         if response.name in (GOAL_PLAN_TOOL, SAVED_GOALS_TOOL):
             proposal = goal_plan_proposal_from_result(
@@ -1393,7 +1670,11 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 )
                 continue
         if response.name and response.name != A2UI_TOOL_NAME:
-            enriched = _enriched_tool_a2ui_surfaces(response.name, response.response)
+            enriched = _enriched_tool_a2ui_surfaces(
+                response.name,
+                response.response,
+                state_delta=state_delta,
+            )
             if enriched:
                 parts.append(
                     {

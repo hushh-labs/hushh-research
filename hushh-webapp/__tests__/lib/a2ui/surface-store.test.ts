@@ -6,7 +6,13 @@ import { describe, expect, it } from "vitest";
 import A2uiPortfolioRead from "@/components/a2ui/a2ui-portfolio-read";
 import { consumeNativeAdkFrames, createNativeAdkTurnOutput } from "@/lib/a2ui/native-adk-visual-stream";
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
-import { a2uiTableRows, applyA2uiMessage, ONE_A2UI_CATALOG, readA2uiBinding } from "@/lib/a2ui/surface-store";
+import {
+  a2uiTableRows,
+  applyA2uiMessage,
+  ONE_A2UI_CATALOG,
+  readA2uiBinding,
+  settleA2uiProposalSurface,
+} from "@/lib/a2ui/surface-store";
 
 const create = {
   version: "1.0",
@@ -236,4 +242,147 @@ it.each([
     ...surface,
     createSurface: { ...surface.createSurface, components: [{ ...proposal, ...unsupported }] },
   })).toBe(state);
+});
+
+it("accepts case-sensitive base64url proposal intents up to 160 chars and fails closed on invalid prefixes", () => {
+  const confirmIntent = "calendar.confirm_proposal:gcal_AbCdEf1234567890_XyZ";
+  const dismissIntent = "calendar.dismiss_proposal:gcal_AbCdEf1234567890_XyZ";
+  const longValidIntent = `calendar.confirm_proposal:gcal_${"AbCdEf0123456789_-".repeat(6)}`;
+  expect(longValidIntent.length).toBeGreaterThan(80);
+  expect(longValidIntent.length).toBeLessThanOrEqual(160);
+
+  const calendarCard = {
+    version: "1.0",
+    createSurface: {
+      surfaceId: "cal_prop_case_test",
+      catalogId: ONE_A2UI_CATALOG,
+      dataModel: { surfaceKind: "calendar_proposal", proposalId: "gcal_AbCdEf1234567890_XyZ" },
+      components: [
+        {
+          id: "root",
+          component: "SurfaceCard",
+          title: "Coffee with Ankit",
+          capabilityAccent: "calendar",
+          children: ["details", "actions"],
+        },
+        {
+          id: "details",
+          component: "KeyValueList",
+          rows: [{ label: "When", value: "Tomorrow at 10:00 AM" }],
+        },
+        {
+          id: "actions",
+          component: "ActionRow",
+          align: "end",
+          actions: [
+            { label: "Not now", intent: dismissIntent, variant: "outline", density: "default" },
+            { label: "Add to Calendar", intent: confirmIntent, variant: "primary", density: "default" },
+          ],
+        },
+      ],
+    },
+  };
+
+  const surfaces = applyA2uiMessage(new Map(), calendarCard);
+  const surface = surfaces.get("cal_prop_case_test");
+  expect(surface).toBeDefined();
+  const actionRow = surface?.components.get("actions");
+  expect(actionRow?.component).toBe("ActionRow");
+  if (actionRow?.component === "ActionRow") {
+    expect(actionRow.actions.map((item) => item.intent)).toEqual([dismissIntent, confirmIntent]);
+  }
+
+  // Long base64url suffix (>80 and <=160 chars) is accepted.
+  const longCard = {
+    ...calendarCard,
+    createSurface: {
+      ...calendarCard.createSurface,
+      surfaceId: "cal_prop_long_test",
+      components: [
+        calendarCard.createSurface.components[0],
+        calendarCard.createSurface.components[1],
+        {
+          id: "actions",
+          component: "ActionRow",
+          actions: [{ label: "Add to Calendar", intent: longValidIntent, variant: "primary" }],
+        },
+      ],
+    },
+  };
+  expect(applyA2uiMessage(new Map(), longCard).get("cal_prop_long_test")).toBeDefined();
+
+  // Uppercase prefix or length > 160 still fails closed.
+  const invalidPrefix = {
+    ...calendarCard,
+    createSurface: {
+      ...calendarCard.createSurface,
+      surfaceId: "cal_prop_bad_prefix",
+      components: [
+        calendarCard.createSurface.components[0],
+        calendarCard.createSurface.components[1],
+        {
+          id: "actions",
+          component: "ActionRow",
+          actions: [{ label: "Add", intent: "Calendar.confirm_proposal:gcal_AbCd", variant: "primary" }],
+        },
+      ],
+    },
+  };
+  expect(applyA2uiMessage(new Map(), invalidPrefix).size).toBe(0);
+
+  const tooLong = {
+    ...calendarCard,
+    createSurface: {
+      ...calendarCard.createSurface,
+      surfaceId: "cal_prop_too_long",
+      components: [
+        calendarCard.createSurface.components[0],
+        calendarCard.createSurface.components[1],
+        {
+          id: "actions",
+          component: "ActionRow",
+          actions: [{ label: "Add", intent: `calendar.confirm_proposal:${"A".repeat(140)}`, variant: "primary" }],
+        },
+      ],
+    },
+  };
+  expect(applyA2uiMessage(new Map(), tooLong).size).toBe(0);
+});
+
+it("settles a schedule proposal surface by removing live buttons and showing a Cancelled badge", () => {
+  const scheduleCard = {
+    version: "1.0",
+    createSurface: {
+      surfaceId: "schedule_feed_reminder",
+      catalogId: ONE_A2UI_CATALOG,
+      dataModel: { surfaceKind: "schedule_proposal" },
+      components: [
+        {
+          id: "root",
+          component: "SurfaceCard",
+          title: "Review Feed reminder",
+          children: ["details", "actions"],
+        },
+        {
+          id: "details",
+          component: "KeyValueList",
+          rows: [{ label: "Task instruction", value: "Remind me tomorrow at 9 AM to review my Feed." }],
+        },
+        {
+          id: "actions",
+          component: "ActionRow",
+          actions: [
+            { label: "Cancel", intent: "schedules.dismiss_proposal", variant: "outline", density: "default" },
+            { label: "Activate schedule", intent: "schedules.confirm_proposal", variant: "primary", density: "default" },
+          ],
+        },
+      ],
+    },
+  };
+  const active = applyA2uiMessage(new Map(), scheduleCard).get("schedule_feed_reminder")!;
+  const settled = settleA2uiProposalSurface(active, "Cancelled", "neutral");
+  const view = render(createElement(A2uiSurfaceView, { surfaceId: "schedule_feed_reminder", surface: settled }));
+  expect(view.getByText("Cancelled")).toBeTruthy();
+  expect(view.queryByRole("button", { name: "Cancel" })).toBeNull();
+  expect(view.queryByRole("button", { name: "Activate schedule" })).toBeNull();
 });

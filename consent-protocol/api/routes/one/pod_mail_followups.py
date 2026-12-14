@@ -6,10 +6,12 @@ import asyncio
 import json
 import logging
 import os
+import ssl
 import time
 import traceback
 from typing import Literal
 
+import httpx
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
@@ -117,18 +119,39 @@ async def mail_followups(
                     media_type="text/event-stream",
                     headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"},
                 )
-            result = await run_mail(
-                operation,
-                selection,
-                owner=owner,
-                check=check,
-                consent_token=door["consent_token"],
-                model_factory=private_workspace_model,
-                **({"free_time": free_time} if operation == "draft" else {}),
-                **({"progressive": True} if stream else {}),
-            )
+
+            async def _open_mail():
+                return await run_mail(
+                    operation,
+                    selection,
+                    owner=owner,
+                    check=check,
+                    consent_token=door["consent_token"],
+                    model_factory=private_workspace_model,
+                    **({"free_time": free_time} if operation == "draft" else {}),
+                    **({"progressive": True} if stream else {}),
+                )
+
+            try:
+                result = await _open_mail()
+            except Exception as exc:
+                if not _is_transient_tls_error(exc):
+                    raise
+                logging.getLogger(__name__).warning(
+                    "private_mail_read operation=%s code=transient_tls_retry %s",
+                    operation,
+                    _failure_of(exc),
+                )
+                await check()
+                if _BRIEF_STREAM_RETRY_DELAY_SECONDS > 0:
+                    await asyncio.sleep(_BRIEF_STREAM_RETRY_DELAY_SECONDS)
+                result = await _open_mail()
             if stream:
-                return StreamingResponse(brief_events(result), media_type="text/event-stream")
+                return StreamingResponse(
+                    brief_events(result, reopen=_open_mail, check=check),
+                    media_type="text/event-stream",
+                    headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"},
+                )
             return JSONResponse(result, headers={"Cache-Control": "private, no-store"})
     except HTTPException:
         raise
@@ -174,26 +197,69 @@ def _failure_of(exc: BaseException) -> str:
     return f"error={'<-'.join(kinds)} at={where}"
 
 
-async def brief_events(batches):
+_BRIEF_STREAM_RETRY_DELAY_SECONDS = 0.35
+
+
+def _is_transient_tls_error(exc: BaseException) -> bool:
+    """True when an upstream TLS/transport drop occurred along the exception chain."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen and len(seen) < 6:
+        seen.add(id(current))
+        if isinstance(
+            current,
+            (ssl.SSLError, httpx.TransportError, ConnectionResetError, BrokenPipeError),
+        ):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+async def brief_events(batches, *, reopen=None, check=None, retry_delay: float | None = None):
+    current = batches
+    retried = False
     try:
-        async for batch in batches:
-            yield f"event: brief\ndata: {json.dumps(batch)}\n\n"
-    except Exception as exc:
-        code = "MAIL_FOLLOWUP_UNAVAILABLE"
-        if isinstance(exc, GmailMetadataError):
-            code = "MAIL_" + exc.code.upper()
-        elif isinstance(exc, MailOverviewError):
-            code = exc.code
-        elif isinstance(exc, HTTPException) and exc.status_code in {401, 403, 409}:
-            code = "MAIL_CONNECTION_CHANGED"
-        logging.getLogger(__name__).warning(
-            "private_mail_read operation=brief_stream code=%s %s",
-            code,
-            _failure_of(exc) if code == "MAIL_FOLLOWUP_UNAVAILABLE" else "",
-        )
-        yield f"event: error\ndata: {json.dumps({'code': code})}\n\n"
+        while True:
+            try:
+                async for batch in current:
+                    yield f"event: brief\ndata: {json.dumps(batch)}\n\n"
+                return
+            except Exception as exc:
+                if not retried and reopen is not None and _is_transient_tls_error(exc):
+                    retried = True
+                    logging.getLogger(__name__).warning(
+                        "private_mail_read operation=brief_stream code=transient_tls_retry %s",
+                        _failure_of(exc),
+                    )
+                    try:
+                        await current.aclose()
+                    except Exception:  # noqa: BLE001
+                        pass
+                    delay = (
+                        _BRIEF_STREAM_RETRY_DELAY_SECONDS if retry_delay is None else retry_delay
+                    )
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    try:
+                        if check is not None:
+                            await check()
+                        current = await reopen()
+                        continue
+                    except Exception as retry_exc:
+                        exc = retry_exc
+                code = _error_code(exc)
+                logging.getLogger(__name__).warning(
+                    "private_mail_read operation=brief_stream code=%s %s",
+                    code,
+                    _failure_of(exc) if code == "MAIL_FOLLOWUP_UNAVAILABLE" else "",
+                )
+                yield f"event: error\ndata: {json.dumps({'code': code})}\n\n"
+                return
     finally:
-        await batches.aclose()
+        try:
+            await current.aclose()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 _DRAFT_STREAM_SECONDS = 100

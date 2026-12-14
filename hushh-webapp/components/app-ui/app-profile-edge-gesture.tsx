@@ -10,11 +10,14 @@ import { previewProfilePane, requestProfilePaneOpen } from "@/lib/navigation/pro
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 
 const BACK_GESTURE_RESERVED_WIDTH_PX = 28;
-const AXIS_LOCK_PX = 8;
-const DIRECTION_RATIO = 1.12;
-const COMMIT_DISTANCE_PX = 72;
-const COMMIT_VELOCITY_PX_PER_MS = 0.48;
-const INDICATOR_REVEAL_DISTANCE_PX = 44;
+const VERTICAL_CANCEL_PX = 8;
+const HORIZONTAL_LOCK_PX = 20;
+const DIRECTION_RATIO = 1.85;
+const COMMIT_DISTANCE_PX = 84;
+const MIN_VELOCITY_COMMIT_DISTANCE_PX = 48;
+const MAX_VELOCITY_COMMIT_VERTICAL_PX = 28;
+const COMMIT_VELOCITY_PX_PER_MS = 0.62;
+const INDICATOR_REVEAL_DISTANCE_PX = 48;
 const INDICATOR_MAX_OFFSET_PX = 34;
 
 type GestureInput = "pointer" | "touch";
@@ -131,10 +134,6 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
     const begin = (params: Omit<ProfileBodyGesture, "axis">) => {
       suppressedClick = null;
       gesture = { ...params, axis: "undecided" };
-      setIndicator(root, {
-        active: true,
-        y: Math.max(16, Math.min(window.innerHeight - 64, params.startY - 24)),
-      });
     };
 
     const move = (x: number, y: number, event: Event) => {
@@ -145,12 +144,15 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       const horizontal = Math.abs(deltaX);
       const vertical = Math.abs(deltaY);
 
-      if (
-        gesture.axis === "undecided" &&
-        (horizontal >= AXIS_LOCK_PX || vertical >= AXIS_LOCK_PX)
-      ) {
-        gesture.axis =
-          horizontal > vertical * DIRECTION_RATIO ? "horizontal" : "vertical";
+      if (gesture.axis === "undecided") {
+        // Vertical scroll wins immediately on 8px drift; horizontal Profile swipe
+        // requires deliberate 20px leftward travel with a strict horizontal ratio.
+        if (vertical >= VERTICAL_CANCEL_PX && horizontal <= vertical * DIRECTION_RATIO) {
+          gesture.axis = "vertical";
+        } else if (horizontal >= HORIZONTAL_LOCK_PX) {
+          gesture.axis =
+            deltaX < 0 && horizontal > vertical * DIRECTION_RATIO ? "horizontal" : "vertical";
+        }
       }
       if (gesture.axis === "vertical" || deltaX >= 0) {
         reset();
@@ -190,7 +192,10 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
         deltaX < 0 &&
         horizontal > vertical * DIRECTION_RATIO &&
         (horizontal >= COMMIT_DISTANCE_PX ||
-          (!current.link && velocity >= COMMIT_VELOCITY_PX_PER_MS));
+          (!current.link &&
+            horizontal >= MIN_VELOCITY_COMMIT_DISTANCE_PX &&
+            vertical <= MAX_VELOCITY_COMMIT_VERTICAL_PX &&
+            velocity >= COMMIT_VELOCITY_PX_PER_MS));
 
       if (current.axis === "horizontal" && (!current.link || shouldOpen)) consume(event);
       gesture = null;

@@ -533,7 +533,12 @@ def goal_plan_proposal_from_result(result: object, *, workspace: bool = False) -
     if not isinstance(result, dict):
         return None
     wrapped = result.get("result")
-    payload = wrapped if isinstance(wrapped, dict) else result
+    raw_payload = wrapped if isinstance(wrapped, dict) else result
+    payload = (
+        {k: v for k, v in raw_payload.items() if k != "_ui_surface"}
+        if "_ui_surface" in raw_payload
+        else raw_payload
+    )
     if workspace:
         if (
             payload.get("status") != "workspace_requested"

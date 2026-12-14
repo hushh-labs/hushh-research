@@ -540,3 +540,383 @@ async def test_calendar_datetime_dict_formatting_everyday_persona_and_complement
     )
     assert isinstance(updated, dict)
     assert updated["_ui_surface"]["rendered"] is True
+
+
+@pytest.mark.asyncio
+async def test_iphone_208_cross_seam_proposal_draft_and_visual_contract(monkeypatch) -> None:
+    """Every proposal, draft, and visual tool survives after_tool_callback -> encode_native_chat_output.
+
+    Verifies:
+    1. Device-owned proposals (Location, Goals, Pod Schedules, File Schedules) never receive
+       `_ui_surface` from `_NativeVisualComplementarityPlugin`, and their validators also strip
+       `_ui_surface` defensively while preserving `extra="forbid"` for untrusted fields.
+    2. Calendar proposal cards read top-level `proposal_id`, convert UTC times into owner-local
+       timezones, and compute exact duration (`15 min`, never `"Event"`).
+    3. Schedule/reminder cards format `run_at` in the schedule's local timezone (`9:00 AM PST`,
+       never UTC `5:00 PM`) and project controls in non-dev environments too.
+    4. Mail draft cards populate To/Subject/body preview from `open_gmail_email_draft` (and
+       `state_delta` pending directives) without leaking draft text into durable directives;
+       Matched Mail cards expose direct `Open mail` URLs on both `messages` and `items`.
+    5. Direct Message drafts (`propose_send_message`) emit a validated `message_draft` card
+       with `messages.cancel_send:<id>` and `messages.send_confirm:<id>`.
+    6. Every emitted A2UI action intent matches `/^[a-z][a-zA-Z0-9_.:-]{1,159}$/`.
+    """
+    import re
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk import (
+        agent_tree,
+        email_draft_recipients,
+        email_draft_tool,
+    )
+    from hushh_mcp.one_adk.chat_adk_app import _NativeVisualComplementarityPlugin
+    from hushh_mcp.one_adk.file_schedule_proposal import propose_file_schedule
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        goal_plan_proposal_from_result,
+        propose_goal_plan,
+        review_saved_goal_workspace,
+    )
+    from hushh_mcp.one_adk.location_chat_proposal import (
+        location_chat_proposal_from_result,
+        propose_location_action,
+    )
+    from hushh_mcp.one_adk.morphy_a2ui import build_message_draft_surface
+    from hushh_mcp.one_adk.pod_schedule_proposal import (
+        pod_schedule_proposal_from_result,
+    )
+    from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
+
+    intent_re = re.compile(r"^[a-z][a-zA-Z0-9_.:-]{1,159}$")
+    plugin = _NativeVisualComplementarityPlugin()
+    visual_ctx = SimpleNamespace(state={"temp:one_native_visual_chat": True})
+
+    def _event_for(
+        tool_name: str,
+        response: dict,
+        *,
+        state_delta: dict | None = None,
+    ) -> SimpleNamespace:
+        return SimpleNamespace(
+            id="evt_cross_seam",
+            invocation_id="inv_cross_seam",
+            author="one",
+            partial=False,
+            actions=SimpleNamespace(state_delta=state_delta or {}),
+            content=types.Content(
+                role="user",
+                parts=[types.Part.from_function_response(name=tool_name, response=response)],
+            ),
+        )
+
+    def _collect_intents(decoded_event: dict) -> list[str]:
+        found: list[str] = []
+        for part in decoded_event.get("content", {}).get("parts", []):
+            fn = part.get("functionResponse") or {}
+            if fn.get("name") != "send_a2ui_json_to_client":
+                continue
+            for msg in fn.get("response", {}).get("validated_a2ui_json", []):
+                validate_surface_message(msg)
+                for comp in msg["createSurface"]["components"]:
+                    if comp.get("component") == "ActionRow":
+                        for act in comp.get("actions") or []:
+                            found.append(act["intent"])
+        return found
+
+    def _decode_data_frame(raw: bytes) -> dict:
+        for block in raw.decode("utf-8").split("\n\n"):
+            if block.startswith("data: "):
+                return json.loads(block[len("data: ") :])
+        raise AssertionError(f"Expected SSE data frame, got {raw!r}")
+
+    # 1. Location proposal survives after_tool_callback -> encode_native_chat_output
+    loc_proposal = propose_location_action("share_live", ["Kushal"], duration_hours=1)
+    assert (
+        await plugin.after_tool_callback(
+            tool=SimpleNamespace(name="propose_location_action"),
+            tool_args={},
+            tool_context=visual_ctx,
+            result=loc_proposal,
+        )
+        is None
+    )
+    # Defensive strip tolerates _ui_surface while still rejecting untrusted extra fields
+    assert (
+        location_chat_proposal_from_result({**loc_proposal, "_ui_surface": {"rendered": True}})
+        == loc_proposal
+    )
+    assert location_chat_proposal_from_result({**loc_proposal, "latitude": 37.7}) is None
+    loc_raw = encode_native_chat_output(
+        _event_for("propose_location_action", loc_proposal), location_chat_review=True
+    )
+    assert _decode_data_frame(loc_raw)["content"]["parts"] == [
+        {"functionResponse": {"name": "propose_location_action", "response": loc_proposal}}
+    ]
+    assert encode_native_chat_output(_event_for("propose_location_action", loc_proposal)) == b""
+
+    # 2. Goal plan + saved workspace + file schedule skip _ui_surface and strip defensively
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    goal_proposal = propose_goal_plan(
+        "Ship Build 209",
+        "Zero regressions on iPhone",
+        ["Verify location", "Verify calendar"],
+    )
+    ws_offer = review_saved_goal_workspace(
+        "goal",
+        "view",
+        tool_context=SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"}),
+    )
+    file_sched = propose_file_schedule("2026-12-14T09:00:00-08:00", "weekly")
+    for name, res in (
+        ("propose_goal_plan", goal_proposal),
+        ("review_saved_goal_workspace", ws_offer),
+        ("propose_file_schedule", file_sched),
+    ):
+        assert (
+            await plugin.after_tool_callback(
+                tool=SimpleNamespace(name=name),
+                tool_args={},
+                tool_context=visual_ctx,
+                result=res,
+            )
+            is None
+        )
+    assert (
+        goal_plan_proposal_from_result({**goal_proposal, "_ui_surface": {"rendered": True}})
+        == goal_proposal
+    )
+    goal_raw = encode_native_chat_output(_event_for("propose_goal_plan", goal_proposal))
+    assert _decode_data_frame(goal_raw)["content"]["parts"] == [
+        {"functionResponse": {"name": "propose_goal_plan", "response": goal_proposal}}
+    ]
+
+    # 3. Calendar proposal: top-level proposal_id + UTC->PST timezone + exact 15 min duration
+    cal_payload = {
+        "status": "confirmation_required",
+        "proposal_id": "gcal_MixedCaseToken_15minTest",
+        "plan": {
+            "title": "Quick Sync",
+            "start_at": "2026-12-14T17:00:00Z",
+            "end_at": "2026-12-14T17:15:00Z",
+            "time_zone": "America/Los_Angeles",
+            "attendees": ["ivy@example.com"],
+        },
+    }
+    cal_after = await plugin.after_tool_callback(
+        tool=SimpleNamespace(name="propose_calendar_event"),
+        tool_args={},
+        tool_context=visual_ctx,
+        result=cal_payload,
+    )
+    assert isinstance(cal_after, dict) and cal_after["_ui_surface"]["rendered"] is True
+    cal_decoded = _decode_data_frame(
+        encode_native_chat_output(_event_for("propose_calendar_event", cal_after))
+    )
+    cal_surface = cal_decoded["content"]["parts"][0]["functionResponse"]["response"][
+        "validated_a2ui_json"
+    ][0]["createSurface"]
+    cal_comps = {c["id"]: c for c in cal_surface["components"]}
+    cal_metrics = {i["label"]: i["value"] for i in cal_comps["time_block_metrics"]["items"]}
+    assert cal_metrics == {
+        "Date": "Mon, Dec 14",
+        "Window": "9:00 AM - 9:15 AM PST",
+        "Duration": "15 min",
+    }
+    assert cal_surface["dataModel"]["proposalId"] == "gcal_MixedCaseToken_15minTest"
+    cal_intents = _collect_intents(cal_decoded)
+    assert "calendar.confirm_proposal:gcal_MixedCaseToken_15minTest" in cal_intents
+    assert all(intent_re.fullmatch(intent) for intent in cal_intents)
+
+    # 4. Pod schedule & control: local PST rendering (never UTC 5:00 PM) + non-dev control card
+    sched_proposal = propose_pod_schedule(
+        title="Call mom",
+        instruction="Remind me to call mom at 9 AM.",
+        repeat="once",
+        run_at="2026-12-14T09:00:00-08:00",
+        timezone_name="America/Los_Angeles",
+    )
+    assert (
+        await plugin.after_tool_callback(
+            tool=SimpleNamespace(name="propose_pod_schedule"),
+            tool_args={},
+            tool_context=visual_ctx,
+            result=sched_proposal,
+        )
+        is None
+    )
+    assert (
+        pod_schedule_proposal_from_result({**sched_proposal, "_ui_surface": {"rendered": True}})
+        == sched_proposal
+    )
+    sched_ctrl = review_pod_schedule_control(
+        "cancel",
+        query="Call mom",
+        tool_context=SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"}),
+    )
+    assert (
+        await plugin.after_tool_callback(
+            tool=SimpleNamespace(name="review_pod_schedule_control"),
+            tool_args={},
+            tool_context=visual_ctx,
+            result=sched_ctrl,
+        )
+        is None
+    )
+    assert (
+        pod_schedule_control_from_result({**sched_ctrl, "_ui_surface": {"rendered": True}})
+        == sched_ctrl
+    )
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    sched_decoded = _decode_data_frame(
+        encode_native_chat_output(_event_for("propose_pod_schedule", sched_proposal))
+    )
+    sched_surface = sched_decoded["content"]["parts"][0]["functionResponse"]["response"][
+        "validated_a2ui_json"
+    ][0]["createSurface"]
+    sched_metrics = {i["label"]: i["value"] for i in sched_surface["components"][1]["items"]}
+    assert sched_metrics["Cadence"] == "Once · Mon, Dec 14 · 9:00 AM PST"
+    assert "5:00 PM" not in json.dumps(sched_surface)
+    assert sched_metrics["Timezone"] == "America/Los_Angeles"
+    sched_intents = _collect_intents(sched_decoded)
+    assert sched_intents and all(intent_re.fullmatch(intent) for intent in sched_intents)
+
+    ctrl_decoded = _decode_data_frame(
+        encode_native_chat_output(_event_for("review_pod_schedule_control", sched_ctrl))
+    )
+    ctrl_surface = ctrl_decoded["content"]["parts"][0]["functionResponse"]["response"][
+        "validated_a2ui_json"
+    ][0]["createSurface"]
+    assert ctrl_surface["dataModel"]["surfaceKind"] == "schedule_proposal"
+    assert "Call mom" in ctrl_surface["components"][0]["title"]
+    assert all(intent_re.fullmatch(intent) for intent in _collect_intents(ctrl_decoded))
+
+    # 5. Mail draft card populates To/Subject/body preview & Matched Mail exposes Open mail links
+    monkeypatch.setattr(
+        email_draft_recipients,
+        "ConnectionsService",
+        lambda: SimpleNamespace(
+            list_connections=lambda _uid: [
+                {"displayName": "Ivy Liu", "email": "ivy.liu@example.com"}
+            ]
+        ),
+    )
+    monkeypatch.setattr(email_draft_tool, "gmail_send_readiness", AsyncMock(return_value="ready"))
+    draft_state: dict = {
+        STATE_USER_ID: "owner-1",
+        "temp:one_execution_surface": "typed_chat",
+        "temp:hussh:email_draft_envelope": True,
+    }
+    draft_res = await agent_tree.open_gmail_email_draft(
+        "Draft a reply to Ivy Liu",
+        SimpleNamespace(state=draft_state),
+        recipient_names="Ivy Liu",
+        subject="Re: Architecture sync",
+        body="Hi Ivy, Tuesday at 10 AM PST works great.",
+    )
+    assert draft_res["status"] == "draft_opened"
+    assert "subject" not in draft_state[f"{STATE_PENDING_DIRECTIVE}:gmail_email_draft"]["payload"]
+    draft_after = await plugin.after_tool_callback(
+        tool=SimpleNamespace(name="open_gmail_email_draft"),
+        tool_args={},
+        tool_context=visual_ctx,
+        result=draft_res,
+    )
+    assert isinstance(draft_after, dict) and draft_after["_ui_surface"]["rendered"] is True
+    draft_decoded = _decode_data_frame(
+        encode_native_chat_output(
+            _event_for("open_gmail_email_draft", draft_after, state_delta=draft_state)
+        )
+    )
+    draft_surface = draft_decoded["content"]["parts"][0]["functionResponse"]["response"][
+        "validated_a2ui_json"
+    ][0]["createSurface"]
+    draft_comps = {c["id"]: c for c in draft_surface["components"]}
+    draft_rows = {r["label"]: r["value"] for r in draft_comps["draft_meta"]["rows"]}
+    assert draft_rows["To"] == "ivy.liu@example.com"
+    assert draft_rows["Subject"] == "Re: Architecture sync"
+    assert "Tuesday at 10 AM PST" in draft_comps["draft_body"]["text"]
+    assert draft_surface["dataModel"]["to"] == "ivy.liu@example.com"
+    assert draft_surface["dataModel"]["subject"] == "Re: Architecture sync"
+    assert all(intent_re.fullmatch(intent) for intent in _collect_intents(draft_decoded))
+
+    mail_search_res = {
+        "status": "ok",
+        "live_sources": [
+            {
+                "subject": "Notes: Product Sync",
+                "sender": "Gemini <gemini-notes@google.com>",
+                "received_at_local": "2026-12-13T10:30:00-08:00",
+                "snippet": "Action items for Kushal and Ivy.",
+                "thread_id": "19a1b2c3d4e5f601",
+                "account_email": "owner@hussh.si",
+            }
+        ],
+    }
+    mail_after = await plugin.after_tool_callback(
+        tool=SimpleNamespace(name="gmail_search_mail"),
+        tool_args={},
+        tool_context=visual_ctx,
+        result=mail_search_res,
+    )
+    assert isinstance(mail_after, dict)
+    assert "Action items" in mail_after["_ui_surface"]["rule"]
+    assert "Open mail" in mail_after["_ui_surface"]["rule"]
+    assert "\u2014" not in mail_after["_ui_surface"]["rule"]
+    assert "\u2013" not in mail_after["_ui_surface"]["rule"]
+    mail_decoded = _decode_data_frame(
+        encode_native_chat_output(_event_for("gmail_search_mail", mail_after))
+    )
+    mail_surface = mail_decoded["content"]["parts"][0]["functionResponse"]["response"][
+        "validated_a2ui_json"
+    ][0]["createSurface"]
+    mail_dm = mail_surface["dataModel"]
+    expected_url = "https://mail.google.com/mail/u/0/#all/19a1b2c3d4e5f601"
+    assert mail_dm["messages"][0]["openMailUrl"] == expected_url
+    assert mail_dm["items"][0]["gmailUrl"] == expected_url
+    assert mail_dm["items"][0]["openUrl"] == expected_url
+
+    # 6. Direct message draft (`propose_send_message`) emits validated card + intents + directive
+    dm_payload = {
+        "status": "confirmation_required",
+        "type": "messages.send_proposal",
+        "channel": "one_direct_message",
+        "proposal_id": "dm_send_0123456789abcdef0123",
+        "conversation_id": "conv-priya-01",
+        "recipient_name": "Priya Nair",
+        "body": "See you at 5 PM!",
+        "directive": {
+            "kind": "action",
+            "payload": {
+                "actionId": "messages.send_direct",
+                "type": "messages.send_confirm",
+                "proposalId": "dm_send_0123456789abcdef0123",
+                "recipientName": "Priya Nair",
+                "body": "See you at 5 PM!",
+            },
+        },
+    }
+    dm_after = await plugin.after_tool_callback(
+        tool=SimpleNamespace(name="propose_send_message"),
+        tool_args={},
+        tool_context=visual_ctx,
+        result=dm_payload,
+    )
+    assert isinstance(dm_after, dict) and dm_after["_ui_surface"]["rendered"] is True
+    dm_raw = encode_native_chat_output(_event_for("propose_send_message", dm_after))
+    assert b"event: client_directive\n" in dm_raw
+    dm_decoded = _decode_data_frame(dm_raw)
+    dm_surface = dm_decoded["content"]["parts"][0]["functionResponse"]["response"][
+        "validated_a2ui_json"
+    ][0]["createSurface"]
+    assert dm_surface["dataModel"]["surfaceKind"] == "message_draft"
+    dm_intents = _collect_intents(dm_decoded)
+    assert dm_intents == [
+        "messages.cancel_send:dm_send_0123456789abcdef0123",
+        "messages.send_confirm:dm_send_0123456789abcdef0123",
+    ]
+    assert all(intent_re.fullmatch(intent) for intent in dm_intents)
+    direct_msg_card = build_message_draft_surface(
+        recipient_name="Priya Nair",
+        body="See you at 5 PM!",
+        proposal_id="dm_send_0123456789abcdef0123",
+    )
+    assert validate_surface_message(direct_msg_card)["version"] == "1.0"

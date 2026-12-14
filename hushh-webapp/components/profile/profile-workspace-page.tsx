@@ -30,6 +30,8 @@ import { isNative } from "@/lib/capacitor/platform";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { backendPhoneIsMissing } from "@/lib/auth/phone-identity";
 import {
+  Bell,
+  BellOff,
   WarningIcon as AlertTriangle,
   SpinnerGapIcon as Loader2,
   ArrowsClockwiseIcon as RefreshCw,
@@ -112,10 +114,17 @@ import {
 } from "@/components/profile/profile-legal-section";
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { ProfileAppearancePreferences } from "@/components/profile/profile-appearance-preferences";
-import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
+import { useConsentNotificationState } from "@/components/consent/notification-provider";
+import { useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
+import { NotificationSettingsService } from "@/lib/services/notification-settings-service";
 import { ProfileAppearanceControls } from "@/components/profile/profile-appearance-controls";
 import { ExperimentalNativeInterface } from "@/components/profile/experimental-native-interface";
-import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
+import { loadAgentTurnFinancialProjection } from "@/lib/kai/plaid-vault/agent-turn-nws";
+import { readFinancialNws } from "@/lib/kai/plaid-vault/nws-financial-report";
+import type { NwsReport } from "@/lib/kai/plaid-vault/nws-score";
+import type { FinancialDomain } from "@/lib/kai/plaid-vault/types";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -183,6 +192,7 @@ import {
 } from "@/lib/navigation/profile-routes";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import {
+  PROFILE_PANE_SHOWN_EVENT,
   attachEmailPreferenceAnchorScroll,
   buildProfilePaneHref,
   popProfilePaneLocation,
@@ -521,6 +531,113 @@ type ProfilePageProps = {
   onNativeMenuClose?: () => void;
 };
 
+export function ProfileNotificationsSettingsRow() {
+  const { deliveryMode, deliveryDetail, retryPushRegistration, isRetryingPushRegistration } =
+    useConsentNotificationState();
+  const pushPrompt = useFeedPushPrompt("settings");
+  const [openingSettings, setOpeningSettings] = useState(false);
+
+  const nativePlatform = isNative();
+  const isBusy =
+    openingSettings ||
+    isRetryingPushRegistration ||
+    Boolean(pushPrompt?.isRequestingPermission) ||
+    Boolean(pushPrompt?.isRetryingPushRegistration);
+  const isBlockedOrMuted =
+    deliveryMode === "push_blocked" ||
+    pushPrompt?.permission === "denied" ||
+    Boolean(pushPrompt?.quietNative) ||
+    ["native_alerts_disabled", "native_sound_disabled", "native_emergency_sound_disabled"].includes(
+      deliveryDetail ?? "",
+    );
+  const isPushActive = deliveryMode === "push_active" && !isBlockedOrMuted;
+  const openDeviceSettings = nativePlatform && (isPushActive || isBlockedOrMuted);
+
+  const title = pushPrompt
+    ? pushPrompt.title
+    : isPushActive
+      ? "Device alerts"
+      : nativePlatform
+        ? "Notification settings"
+        : "Device alerts";
+  const description = pushPrompt
+    ? `${pushPrompt.message} Manage device alerts for messages, shares, and requests.`
+    : "Manage device alerts for messages, shares, and requests.";
+  const statusLabel = isBusy
+    ? "Updating..."
+    : pushPrompt
+      ? pushPrompt.actionLabel
+      : isPushActive
+        ? "On"
+        : nativePlatform
+          ? "Settings"
+          : "Unavailable";
+  const canInteract =
+    Boolean(pushPrompt) || nativePlatform || isPushActive;
+
+  const handleActivate = async () => {
+    if (isBusy || !canInteract) return;
+    setOpeningSettings(true);
+    try {
+      if (openDeviceSettings) {
+        await NotificationSettingsService.open();
+        return;
+      }
+      if (pushPrompt) {
+        await pushPrompt.enable();
+        return;
+      }
+      if (nativePlatform) {
+        try {
+          const { FirebaseMessaging } = await import("@capacitor-firebase/messaging");
+          const current = await FirebaseMessaging.checkPermissions();
+          if (current.receive === "denied") {
+            await NotificationSettingsService.open();
+            return;
+          }
+          if (current.receive !== "granted") {
+            const requested = await FirebaseMessaging.requestPermissions();
+            if (requested.receive !== "granted") return;
+          }
+        } catch {
+          /* Fall through to provider registration if direct bridge is unavailable. */
+        }
+        retryPushRegistration();
+        return;
+      }
+      if (isPushActive) {
+        retryPushRegistration();
+        morphyToast.info("Device alerts are on for this browser.");
+      }
+    } catch {
+      morphyToast.error("Could not open notification settings.");
+    } finally {
+      setOpeningSettings(false);
+    }
+  };
+
+  return (
+    <SettingsRow
+      testId="profile-notifications-row"
+      icon={isBlockedOrMuted ? BellOff : Bell}
+      iconTone="capability"
+      title={title}
+      description={description}
+      trailing={
+        <Badge
+          variant="secondary"
+          data-testid="profile-notifications-status"
+        >
+          {statusLabel}
+        </Badge>
+      }
+      chevron={canInteract}
+      disabled={isBusy || !canInteract}
+      onClick={canInteract ? () => { void handleActivate(); } : undefined}
+    />
+  );
+}
+
 function ProfilePageContent({
   presentation = "route",
   paneLocation,
@@ -731,11 +848,118 @@ function ProfilePageContent({
       : profileRouteState.panel;
   const activeDetail = activePanel ? profileRouteState.detail : null;
   const nws = useProfileNetWorthScore({
-    visible: activePanel === "net-worth-score" || (activePanel === null && (presentation !== "native-page" || nativeMenuOpen)),
+    visible: activePanel === "net-worth-score" || activePanel === null,
     onProfileRoot: activePanel === null, applicationOwnerId, isVaultUnlocked, vaultKey, vaultOwnerToken,
     open: () => openVaultBackedPanel("net-worth-score"),
     returnPath: () => buildProfilePaneHref(pathname, searchParams, { panel: "net-worth-score", detail: null }),
   });
+  const [syncedNws, setSyncedNws] = useState<{
+    ownerId: string;
+    epoch: number;
+    report: NwsReport;
+  } | null>(null);
+  useEffect(() => {
+    if (!applicationOwnerId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
+      setSyncedNws(null);
+      return;
+    }
+    const ownerId = applicationOwnerId;
+    const epoch = snapshotVaultSessionEpoch();
+    let cancelled = false;
+    const isCurrent = () => !cancelled && isVaultSessionEpochCurrent(epoch);
+    const applyDomainReport = (report: NwsReport | null) => {
+      if (!isCurrent() || !report || report.netWorth == null) return;
+      setSyncedNws((current) => {
+        if (
+          current &&
+          current.ownerId === ownerId &&
+          current.epoch === epoch &&
+          current.report.netWorth === report.netWorth &&
+          current.report.score === report.score &&
+          current.report.asOfTimestamp === report.asOfTimestamp
+        ) {
+          return current;
+        }
+        return { ownerId, epoch, report };
+      });
+    };
+    const hydrateFromUnlockedFinancial = async () => {
+      const peeked = PkmDomainResourceService.peek({ userId: ownerId, domain: "financial" });
+      if (peeked?.data?.key.userId === ownerId) {
+        const peekReport = readFinancialNws(peeked.data.data as FinancialDomain | undefined);
+        if (peekReport?.netWorth != null) {
+          applyDomainReport(peekReport);
+          return;
+        }
+      }
+      try {
+        const projection = await loadAgentTurnFinancialProjection(
+          { userId: ownerId, vaultKey, vaultOwnerToken },
+          isCurrent,
+        );
+        if (projection.nwsReport?.netWorth != null) {
+          applyDomainReport(projection.nwsReport);
+          return;
+        }
+      } catch {
+        // Fall through to direct PKM financial read below.
+      }
+      if (!isCurrent()) return;
+      try {
+        const snapshot = await PkmDomainResourceService.getStaleFirst({
+          userId: ownerId,
+          domain: "financial",
+          vaultKey,
+          vaultOwnerToken,
+          backgroundRefresh: false,
+        });
+        if (!isCurrent() || snapshot?.key.userId !== ownerId || !snapshot.data) return;
+        applyDomainReport(readFinancialNws(snapshot.data as FinancialDomain));
+      } catch {
+        // Leave existing hook state intact when financial read fails.
+      }
+    };
+    if (nws.report?.netWorth == null) {
+      void hydrateFromUnlockedFinancial();
+    }
+    const onRefreshNws = (event?: Event) => {
+      const detail = (event as CustomEvent<{ ownerId?: string }> | undefined)?.detail;
+      if (detail?.ownerId && detail.ownerId !== ownerId) return;
+      void hydrateFromUnlockedFinancial();
+    };
+    window.addEventListener(PROFILE_PANE_SHOWN_EVENT, onRefreshNws);
+    window.addEventListener("hushh:nws-report-hydrated", onRefreshNws);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(PROFILE_PANE_SHOWN_EVENT, onRefreshNws);
+      window.removeEventListener("hushh:nws-report-hydrated", onRefreshNws);
+    };
+  }, [
+    activePanel,
+    applicationOwnerId,
+    isVaultUnlocked,
+    nativeMenuOpen,
+    nws.report?.netWorth,
+    vaultKey,
+    vaultOwnerToken,
+  ]);
+  const nwsCurrentEpoch = snapshotVaultSessionEpoch();
+  const effectiveNwsReport =
+    nws.report ??
+    (isVaultUnlocked &&
+    applicationOwnerId &&
+    syncedNws?.ownerId === applicationOwnerId &&
+    syncedNws.epoch === nwsCurrentEpoch
+      ? syncedNws.report
+      : null);
+  const effectiveNwsPrimary =
+    effectiveNwsReport?.netWorth != null && nws.primary?.label === "Connect bank"
+      ? undefined
+      : nws.primary;
+  const effectiveNwsStatus =
+    effectiveNwsReport?.netWorth != null && nws.status === "Net worth unavailable"
+      ? null
+      : nws.status;
   const emailPreference = useMarketingPreference(activePanel === "account" ? applicationOwnerId ?? null : null, "account");
   const lifecycleEmailPreference = useLifecycleEmailPreference(activePanel === "account" ? applicationOwnerId ?? null : null);
   const nativeQuietTimeZoneOptions = useMemo(
@@ -3870,10 +4094,7 @@ function ProfilePageContent({
       )}
       <ExperimentalNativeInterface />
       <SettingsGroup title="Notifications">
-        <p className="px-4 py-3 text-sm text-muted-foreground">
-          Manage device alerts for messages, shares, and requests.
-        </p>
-        <FeedPushPrompt context="settings" />
+        <ProfileNotificationsSettingsRow />
       </SettingsGroup>
       <CommunicationPreferencesSection
         nativeScene={presentation === "native-page"}
@@ -4445,7 +4666,7 @@ function ProfilePageContent({
     profileStackEntries.push({
       key: "panel:net-worth-score",
       title: "Net Worth Score",
-      content: <NetWorthScoreCard report={nws.report} status={nws.status} primary={nws.primary} secondary={nws.secondary} detail />,
+      content: <NetWorthScoreCard report={effectiveNwsReport} status={effectiveNwsStatus} primary={effectiveNwsPrimary} secondary={nws.secondary} detail />,
     });
   } else if (!routeBlockedByVault && activePanel === "world-model") {
     // The Profile pane is how /one/profile/world-model is presented (proxy.ts
@@ -4824,7 +5045,7 @@ function ProfilePageContent({
 
       <AppPageContentRegion>
         <SurfaceStack compact>
-          <NetWorthScoreCard report={nws.report} status={nws.status} primary={nws.primary}
+          <NetWorthScoreCard report={effectiveNwsReport} status={effectiveNwsStatus} primary={effectiveNwsPrimary}
             secondary={nws.secondary} onOpen={() => openVaultBackedPanel("net-worth-score")} />
           <div
             className="profile-home-content"
@@ -5460,7 +5681,7 @@ function ProfilePageContent({
       },
       groups: menuGroups, actions: menuActions,
       ...(nws.unlocked ? { scoreCard: {
-        ...netWorthScoreDisplay(nws.report), status: nws.status, primary: nws.primary, secondary: nws.secondary,
+        ...netWorthScoreDisplay(effectiveNwsReport), status: effectiveNwsStatus, primary: effectiveNwsPrimary, secondary: nws.secondary,
         onOpen: () => openVaultBackedPanel("net-worth-score"),
       } } : {}) }}
     page={{ pane: true, contentInset: "profile", bodyClassName: "profile-pane-scroll-root",
