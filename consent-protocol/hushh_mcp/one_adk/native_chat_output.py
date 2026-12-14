@@ -490,6 +490,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             conn_state = (
                 "owner_cloud_required"
                 if status in {"owner_cloud_required", "unsupported_custody"}
+                else status
+                if status in {"unavailable", "permission_required"}
                 else "reconnect_required"
                 if status in {"reconnect_required", "reconnect_needed"}
                 else "connected"
