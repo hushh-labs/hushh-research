@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import text
+
 from db.db_client import get_db
 from hushh_mcp.consent.scope_generator import rank_scope_matches
 from hushh_mcp.consent.scope_labels import human_domain_label, human_scope_label
@@ -187,39 +189,25 @@ class PersonProfileService:
                    ) AS verified_ria_display_name,
                    (
                      SELECT jsonb_build_object(
+                       'riaProfileId', to_jsonb(ria)->>'id',
                        'crd', COALESCE(
                          NULLIF(to_jsonb(ria)->>'individual_crd', ''),
-                         NULLIF(ria.finra_crd, ''),
+                         NULLIF(to_jsonb(ria)->>'finra_crd', ''),
                          NULLIF(to_jsonb(ria)->>'license_number', '')
                        ),
                        'regulator', COALESCE(NULLIF(to_jsonb(ria)->>'regulator', ''), 'SEC / FINRA'),
-                       'bio', LEFT(COALESCE(ria.bio, ''), 300),
+                       'bio', LEFT(COALESCE(to_jsonb(ria)->>'bio', ''), 300),
                        'servicesOffered', COALESCE(to_jsonb(ria)->'services_offered', '[]'::jsonb),
                        'feeStructure', COALESCE(to_jsonb(ria)->'fee_structure', '[]'::jsonb),
-                       'minEngagementAmount', NULLIF(to_jsonb(ria)->>'min_engagement_amount', ''),
-                       'locality', COALESCE(
-                         NULLIF(CONCAT_WS(', ', NULLIF(bc.city, ''), NULLIF(bc.area_locality, '')), ''),
-                         NULLIF(mp.location_hint, ''),
-                         NULLIF(bc.country_code, '')
-                       ),
-                       'firmName', (
-                         SELECT NULLIF(rf.legal_name, '')
-                         FROM ria_firm_memberships fm
-                         JOIN ria_firms rf ON rf.id = fm.firm_id
-                         WHERE fm.ria_profile_id = ria.id
-                         ORDER BY fm.created_at DESC
-                         LIMIT 1
-                       )
+                       'minEngagementAmount', NULLIF(to_jsonb(ria)->>'min_engagement_amount', '')
                      )
                      FROM ria_profiles ria
-                     LEFT JOIN ria_business_contacts bc ON bc.user_id = ria.user_id
-                     LEFT JOIN marketplace_public_profiles mp ON mp.user_id = ria.user_id
                      WHERE ria.user_id = profile.user_id
                        AND ria.verification_status IN ('active', 'verified', 'finra_verified')
                        AND COALESCE(to_jsonb(ria)->>'advisory_status', ria.verification_status, 'draft') <> 'bypassed'
-                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'dev_uat%'
-                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'dev-uat%'
-                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'uat-qa%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', to_jsonb(ria)->>'finra_crd', '') NOT ILIKE 'dev_uat%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', to_jsonb(ria)->>'finra_crd', '') NOT ILIKE 'dev-uat%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', to_jsonb(ria)->>'finra_crd', '') NOT ILIKE 'uat-qa%'
                        AND COALESCE(ria.display_name, '') NOT ILIKE '%dev/uat%'
                      LIMIT 1
                    ) AS verified_ria_details
@@ -238,7 +226,90 @@ class PersonProfileService:
         )
         if not row:
             raise PersonProfileNotFoundError("Person profile was not found.")
+        self._enrich_verified_ria_details(row)
         return row
+
+    @staticmethod
+    def _enrich_verified_ria_details(row: dict[str, Any]) -> None:
+        if not row.get("is_verified_ria"):
+            return
+        details = row.get("verified_ria_details")
+        if not isinstance(details, dict):
+            return
+        user_id = str(row.get("user_id") or "").strip()
+        if not user_id:
+            return
+        engine = getattr(get_db(), "engine", None)
+        if engine is None:
+            return
+        try:
+            with engine.connect() as conn:
+                flags = (
+                    conn.execute(
+                        text(
+                            "SELECT to_regclass('public.ria_business_contacts') IS NOT NULL AS has_contacts,"
+                            " to_regclass('public.marketplace_public_profiles') IS NOT NULL AS has_mp,"
+                            " (to_regclass('public.ria_firm_memberships') IS NOT NULL"
+                            "  AND to_regclass('public.ria_firms') IS NOT NULL) AS has_firms"
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+                if not flags:
+                    return
+                locality: str | None = None
+                if flags["has_contacts"]:
+                    bc = (
+                        conn.execute(
+                            text(
+                                "SELECT NULLIF(CONCAT_WS(', ', NULLIF(city, ''), NULLIF(area_locality, '')), '') AS city_area,"
+                                " NULLIF(country_code, '') AS country_code"
+                                " FROM ria_business_contacts WHERE user_id = :uid LIMIT 1"
+                            ),
+                            {"uid": user_id},
+                        )
+                        .mappings()
+                        .first()
+                    )
+                    if bc:
+                        locality = bc["city_area"] or bc["country_code"]
+                if not locality and flags["has_mp"]:
+                    mp = (
+                        conn.execute(
+                            text(
+                                "SELECT NULLIF(location_hint, '') AS location_hint"
+                                " FROM marketplace_public_profiles WHERE user_id = :uid LIMIT 1"
+                            ),
+                            {"uid": user_id},
+                        )
+                        .mappings()
+                        .first()
+                    )
+                    if mp:
+                        locality = mp["location_hint"]
+                if locality:
+                    details["locality"] = locality
+                ria_profile_id = str(details.get("riaProfileId") or "").strip()
+                if ria_profile_id and flags["has_firms"]:
+                    firm = (
+                        conn.execute(
+                            text(
+                                "SELECT NULLIF(rf.legal_name, '') AS legal_name"
+                                " FROM ria_firm_memberships fm"
+                                " JOIN ria_firms rf ON rf.id = fm.firm_id"
+                                " WHERE fm.ria_profile_id = :pid"
+                                " ORDER BY fm.created_at DESC LIMIT 1"
+                            ),
+                            {"pid": ria_profile_id},
+                        )
+                        .mappings()
+                        .first()
+                    )
+                    if firm and firm["legal_name"]:
+                        details["firmName"] = firm["legal_name"]
+        except Exception:
+            return
 
     def _live_profile_row(self, public_person_ref: str) -> dict[str, Any]:
         # Older provider-side deletions can predate the local tombstone contract.

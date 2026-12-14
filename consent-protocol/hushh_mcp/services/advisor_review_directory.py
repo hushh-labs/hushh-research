@@ -62,6 +62,71 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
     seen_person_refs: set[str] = set()
     by_crd: dict[str, int] = {}
     with database.engine.begin() as conn:
+        table_flags = (
+            conn.execute(
+                text(
+                    "SELECT to_regclass('public.ria_business_contacts') IS NOT NULL AS has_contacts,"
+                    " to_regclass('public.marketplace_public_profiles') IS NOT NULL AS has_mp,"
+                    " (to_regclass('public.ria_firm_memberships') IS NOT NULL"
+                    "  AND to_regclass('public.ria_firms') IS NOT NULL) AS has_firms"
+                )
+            )
+            .mappings()
+            .first()
+            or {}
+        )
+        has_contacts = bool(table_flags.get("has_contacts"))
+        has_mp = bool(table_flags.get("has_mp"))
+        has_firms = bool(table_flags.get("has_firms"))
+        locality_parts: list[str] = []
+        optional_joins: list[str] = []
+        if has_contacts:
+            locality_parts.append(
+                "NULLIF(CONCAT_WS(', ', NULLIF(bc.city, ''), NULLIF(bc.area_locality, '')), '')"
+            )
+            optional_joins.append("LEFT JOIN ria_business_contacts bc ON bc.user_id=r.user_id")
+        if has_mp:
+            locality_parts.append("NULLIF(mp.location_hint, '')")
+            optional_joins.append(
+                "LEFT JOIN marketplace_public_profiles mp ON mp.user_id=r.user_id"
+            )
+        if has_contacts:
+            locality_parts.append("NULLIF(bc.country_code, '')")
+        locality_expr = f"COALESCE({', '.join(locality_parts)})" if locality_parts else "NULL::text"
+        if has_firms:
+            firm_expr = "NULLIF(f.legal_name, '')"
+            optional_joins.append(
+                "LEFT JOIN LATERAL("
+                " SELECT rf.legal_name FROM ria_firm_memberships fm"
+                " JOIN ria_firms rf ON rf.id=fm.firm_id"
+                " WHERE fm.ria_profile_id=r.id ORDER BY fm.created_at DESC LIMIT 1"
+                ") f ON true"
+            )
+        else:
+            firm_expr = "NULL::text"
+        joins_sql = "\n                ".join(optional_joins)
+        candidate_sql = f"""SELECT p.public_person_ref,r.display_name,
+                COALESCE(to_jsonb(r)->>'bio', '') AS bio,
+                COALESCE(to_jsonb(r)->'services_offered', '[]'::jsonb) AS services_offered,
+                COALESCE(to_jsonb(r)->'fee_structure', '[]'::jsonb) AS fee_structure,
+                COALESCE(to_jsonb(r)->'certifications', '[]'::jsonb) AS certifications,
+                COALESCE(
+                    NULLIF(to_jsonb(r)->>'individual_crd', ''),
+                    NULLIF(to_jsonb(r)->>'finra_crd', ''),
+                    NULLIF(to_jsonb(r)->>'license_number', '')
+                ) AS crd,
+                NULLIF(to_jsonb(r)->>'regulator', '') AS regulator,
+                NULLIF(to_jsonb(r)->>'min_engagement_amount', '') AS min_engagement_amount,
+                COALESCE(NULLIF(to_jsonb(r)->>'min_engagement_currency', ''), 'USD') AS min_engagement_currency,
+                {locality_expr} AS locality,
+                {firm_expr} AS firm_name,
+                k.key_id,k.public_key_jwk
+                FROM ria_profiles r JOIN actor_profiles p ON p.user_id=r.user_id
+                {joins_sql}
+                LEFT JOIN LATERAL(SELECT key_id,public_key_jwk FROM one_location_recipient_keys
+                    WHERE user_id=r.user_id AND status='active' ORDER BY created_at DESC LIMIT 1) k ON true
+                WHERE r.user_id=:uid AND NOT EXISTS(SELECT 1 FROM direct_message_blocks
+                    WHERE (blocker_user_id=:viewer AND blocked_user_id=:uid) OR (blocker_user_id=:uid AND blocked_user_id=:viewer))"""
         for uid in dict.fromkeys(ids):
             if uid == viewer or uid not in eligible_ids:
                 continue
@@ -73,37 +138,7 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 raise
             row = one(
                 conn,
-                """SELECT p.public_person_ref,r.display_name,r.bio,
-                COALESCE(to_jsonb(r)->'services_offered', '[]'::jsonb) AS services_offered,
-                COALESCE(to_jsonb(r)->'fee_structure', '[]'::jsonb) AS fee_structure,
-                COALESCE(to_jsonb(r)->'certifications', '[]'::jsonb) AS certifications,
-                COALESCE(
-                    NULLIF(to_jsonb(r)->>'individual_crd', ''),
-                    NULLIF(r.finra_crd, ''),
-                    NULLIF(to_jsonb(r)->>'license_number', '')
-                ) AS crd,
-                NULLIF(to_jsonb(r)->>'regulator', '') AS regulator,
-                NULLIF(to_jsonb(r)->>'min_engagement_amount', '') AS min_engagement_amount,
-                COALESCE(NULLIF(to_jsonb(r)->>'min_engagement_currency', ''), 'USD') AS min_engagement_currency,
-                COALESCE(
-                    NULLIF(CONCAT_WS(', ', NULLIF(bc.city, ''), NULLIF(bc.area_locality, '')), ''),
-                    NULLIF(mp.location_hint, ''),
-                    NULLIF(bc.country_code, '')
-                ) AS locality,
-                NULLIF(f.legal_name, '') AS firm_name,
-                k.key_id,k.public_key_jwk
-                FROM ria_profiles r JOIN actor_profiles p ON p.user_id=r.user_id
-                LEFT JOIN ria_business_contacts bc ON bc.user_id=r.user_id
-                LEFT JOIN marketplace_public_profiles mp ON mp.user_id=r.user_id
-                LEFT JOIN LATERAL(
-                    SELECT rf.legal_name FROM ria_firm_memberships fm
-                    JOIN ria_firms rf ON rf.id=fm.firm_id
-                    WHERE fm.ria_profile_id=r.id ORDER BY fm.created_at DESC LIMIT 1
-                ) f ON true
-                LEFT JOIN LATERAL(SELECT key_id,public_key_jwk FROM one_location_recipient_keys
-                    WHERE user_id=r.user_id AND status='active' ORDER BY created_at DESC LIMIT 1) k ON true
-                WHERE r.user_id=:uid AND NOT EXISTS(SELECT 1 FROM direct_message_blocks
-                    WHERE (blocker_user_id=:viewer AND blocked_user_id=:uid) OR (blocker_user_id=:uid AND blocked_user_id=:viewer))""",
+                candidate_sql,
                 {"uid": uid, "viewer": viewer},
             )
             if row and row["public_person_ref"]:
