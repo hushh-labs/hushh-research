@@ -314,6 +314,21 @@
       "expected_row_growth": "medium_per_consent"
     },
     {
+      "id": "information_subscriptions",
+      "owner": "iam-consent-governance",
+      "data_class": "personal_metadata",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "information_subscriptions"
+      ],
+      "primary_access_path": "Owner-granted per-piece subscriptions: create, renew, revoke and the expiry sweep through InformationSubscriptionService, and flow authorization against the live row; every transition and flow is appended to consent_audit.",
+      "retention_policy": "Revoked and expired rows are retained as the owner's subscription history; the consent_audit ledger remains the long-retention record of every transition and flow.",
+      "deletion_behavior": "Owner-linked rows; account-deletion write guards reject new writes for a tombstoned owner. Revocation and expiry end access; they never delete rows.",
+      "trust_boundary": "Grant metadata only (piece reference, scope, term, price). The backing consent token is stored to bind flows to the exact grant and is never returned by list or transparency reads.",
+      "plaintext_posture": "grant_metadata_and_backing_consent_token",
+      "expected_row_growth": "medium_per_consent"
+    },
+    {
       "id": "pkm_encrypted_memory",
       "owner": "security-audit",
       "data_class": "personal_encrypted",
