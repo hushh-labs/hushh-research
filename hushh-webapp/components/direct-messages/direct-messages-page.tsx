@@ -283,7 +283,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
     if (!isCurrent()) throw new DOMException("Attachment request expired.", "AbortError");
     return blob;
   };
-  if (attachment.kind === "audio") return <DirectMessageVoicePlayer durationMs={attachment.durationMs ?? 0} loadAudio={loadAttachment} />;
+  if (attachment.kind === "audio") return admitted ? <DirectMessageVoicePlayer durationMs={attachment.durationMs ?? 0} loadAudio={loadAttachment} /> : null;
   const open = async (download = false) => {
     if (!isCurrent() || opening) return;
     setOpening(true);
@@ -318,7 +318,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
   const FileActionIcon = attachment.kind === "video" ? videoUrl ? RefreshCw : Play : Download;
   return <div className={styles.messageAttachment} ref={photoRef}>
     {attachment.kind === "photo" ? <>
-      <button type="button" className={styles.photoMessage} disabled={!mediaUrl && opening}
+      <button type="button" className={styles.photoMessage} disabled={!admitted || (!mediaUrl && opening)}
         aria-label={mediaUrl ? "Open photo" : opening ? "Loading photo" : "Load photo"}
         aria-busy={opening} onClick={() => { if (mediaUrl) setPhotoOpen(true); else void open(); }}>
         {photo ? (
@@ -341,13 +341,13 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
       {attachment.kind === "video" ? <Play className="h-6 w-6" aria-hidden="true" /> : <FileText className="h-6 w-6" aria-hidden="true" />}
       <div><strong title={attachment.name}>{attachment.name}</strong>
         <span>{attachment.size < 1024 * 1024 ? `${(attachment.size / 1024).toFixed(1)} KB` : `${(attachment.size / 1024 / 1024).toFixed(1)} MB`} · {typeLabel}</span></div>
-      <button type="button" disabled={opening} aria-busy={opening} aria-label={attachment.kind === "video" ? videoUrl ? "Reload video" : "Open video" : `Download ${attachment.name}`} onClick={() => void open()}>
+      <button type="button" disabled={!admitted || opening} aria-busy={opening} aria-label={attachment.kind === "video" ? videoUrl ? "Reload video" : "Open video" : `Download ${attachment.name}`} onClick={() => void open()}>
         {opening ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <FileActionIcon className="h-5 w-5" aria-hidden="true" />}
       </button>
     </div>
       {videoUrl && admitted && isCurrent() ? <video aria-label={`Video: ${attachment.name}`} className="w-full" controls playsInline preload="metadata" src={videoUrl}
         onLoadedMetadata={() => { if (isCurrent()) onPhotoLoad(); }} /> : null}
-      {attachment.kind === "video" ? <button type="button" className="inline-flex min-h-11 items-center gap-2" disabled={opening}
+      {attachment.kind === "video" ? <button type="button" className="inline-flex min-h-11 items-center gap-2" disabled={!admitted || opening}
         aria-label={`Download ${attachment.name}`} onClick={() => void open(true)}>
         <Download className="h-4 w-4" aria-hidden="true" /> Download video
       </button> : null}
@@ -2571,7 +2571,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     ) : null}
                                     <DirectMessageSharedContent key={`${message.id}:${activeConversationId}`} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
                                       searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
-                                    {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
+                                    {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}:${isCurrentRead}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
                                       if (!user) throw new Error("Sign in to open this attachment.");
                                       return user.getIdToken();
                                     }} onPhotoLoad={() => {
