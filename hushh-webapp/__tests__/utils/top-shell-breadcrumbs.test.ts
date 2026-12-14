@@ -942,6 +942,17 @@ describe("top shell breadcrumbs", () => {
     expect(
       resolveTopShellBreadcrumb("/one/location", fromPeopleCircle)?.backHref,
     ).toBe("/one/location?view=people");
+
+    // Unknown or stale ?action= slugs must never leak humanized placeholder
+    // labels like "Nonexistent Retired Slug" into the top-bar breadcrumb.
+    const unknownAction = new URLSearchParams();
+    unknownAction.set("action", "nonexistent-retired-slug");
+    expect(resolveTopShellBreadcrumb("/one/location", unknownAction)).toEqual({
+      backHref: "/one",
+      width: "agent",
+      align: "center",
+      items: [{ label: "Location" }],
+    });
   });
   it("retraces setup-hub-opened capabilities through their terminal acknowledgement", () => {
     // From the Set up One hub, capability handoffs carry ?from=/one/setup so the

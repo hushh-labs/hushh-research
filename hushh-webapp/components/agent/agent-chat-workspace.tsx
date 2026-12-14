@@ -12773,6 +12773,14 @@ export function AgentChatWorkspace({
           return;
         }
         if (!retireResponse()) return;
+        const directLocationRetry =
+          retryAttachments.length === 0 && !retryMeeting;
+        const locationShareSubmission = directLocationRetry
+          ? Symbol("location-composer")
+          : undefined;
+        shareSubmission.current = locationShareSubmission
+          ? { id: locationShareSubmission, proposed: false }
+          : null;
         await runAgentTurn(retryText, {
           source: "typed",
           appendUserMessage: false,
@@ -12780,6 +12788,8 @@ export function AgentChatWorkspace({
           replaceAssistantMessageId: messageId,
           attachments: retryAttachments,
           calendarMeeting: retryMeeting,
+          directLocationComposer: directLocationRetry,
+          locationShareSubmission,
         });
       },
     });
@@ -13032,6 +13042,7 @@ export function AgentChatWorkspace({
             vaultOwnerToken: token,
             isCurrent: isStillMirroring,
             signal: controller.signal,
+            locationChatReview: locationChatReviewEnabled,
             handlers: {
               onStart: () => {
                 ensureBubble();
@@ -13051,11 +13062,23 @@ export function AgentChatWorkspace({
                 if (!isStillMirroring()) return;
                 ensureBubble();
                 const outputText = output.settledText + output.partialText;
-                responseOutputRef.current = Boolean(outputText || output.surfaces.size > 0);
+                responseOutputRef.current = Boolean(
+                  outputText || output.surfaces.size > 0 || output.locationChatProposal,
+                );
                 setHasResponseOutput(responseOutputRef.current);
                 updateMessage(mirrorMessageId, (message) => ({
                   ...message,
                   text: outputText,
+                }));
+              },
+              onLocationProposal: (proposal) => {
+                if (!isStillMirroring() || !locationChatReviewEnabled) return;
+                ensureBubble();
+                responseOutputRef.current = true;
+                setHasResponseOutput(true);
+                updateMessage(mirrorMessageId, (message) => ({
+                  ...message,
+                  locationChatProposal: proposal,
                 }));
               },
               onThinkingSummary: (chunk) => {
@@ -13164,6 +13187,7 @@ export function AgentChatWorkspace({
       hasChatAccess,
       isPuppySurface,
       loadConversationList,
+      locationChatReviewEnabled,
       restoreConversationMessages,
       updateMessage,
     ],

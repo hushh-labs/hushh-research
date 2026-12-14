@@ -9,12 +9,19 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import { openPersonProfilePreview, type PersonProfilePreviewIdentity } from "@/lib/connections/person-profile-preview";
 
+const CREDENTIAL_SUFFIX_RE = /^(?:cfa|cfp|chfc|cpa|mba|phd|md|jd|esq|aif|ria|clu|cima|cpwa|jr|sr|ii|iii|iv)\.?$/i;
+
 export function connectionAvatarInitials(label: string): string {
-  const parts = label.trim().split(/\s+/).filter(Boolean);
-  if (!parts.length) return "?";
-  const first = parts[0] ?? "";
-  if (parts.length === 1) return (first.slice(0, 2) || "?").toUpperCase();
-  const last = parts[parts.length - 1] ?? "";
+  // Strip credential suffixes after a comma (e.g. "Elena Vance, CFA" -> "Elena Vance")
+  // so professional titles never corrupt avatar initials into "EC" instead of "EV".
+  const primaryName = label.split(",")[0]?.trim() || label.trim();
+  const rawParts = primaryName.split(/\s+/).filter(Boolean);
+  const parts = rawParts.filter((part) => !CREDENTIAL_SUFFIX_RE.test(part));
+  const cleanParts = parts.length > 0 ? parts : rawParts;
+  if (!cleanParts.length) return "?";
+  const first = cleanParts[0] ?? "";
+  if (cleanParts.length === 1) return (first.slice(0, 2) || "?").toUpperCase();
+  const last = cleanParts[cleanParts.length - 1] ?? "";
   return ((first[0] ?? "") + (last[0] ?? "")).toUpperCase() || "?";
 }
 

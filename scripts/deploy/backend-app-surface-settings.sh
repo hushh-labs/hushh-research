@@ -4,13 +4,14 @@
 # Decode the version-compatible application feature contract.
 
 IFS=',' read -r -a _app_surface_pairs <<< "${_APP_SURFACE_SETTINGS:?missing application surface settings}"
-(( ${#_app_surface_pairs[@]} >= 4 && ${#_app_surface_pairs[@]} <= 7 )) || {
+(( ${#_app_surface_pairs[@]} >= 4 && ${#_app_surface_pairs[@]} <= 8 )) || {
   echo "Invalid application surface settings count." >&2
   exit 1
 }
 _ACCOUNT_GENERATION_ADMISSION_ENABLED=""
 _ONE_MAIN_CHAT_LOCATION_ENABLED=""
 _PUPPY_ONE_ENABLED=""
+_ONE_LIFECYCLE_REMINDERS_ENABLED=""
 _app_surface_seen="|"
 for _pair in "${_app_surface_pairs[@]}"; do
   [[ "${_pair}" == *=* ]] || { echo "Invalid application surface setting." >&2; exit 1; }
@@ -31,6 +32,7 @@ for _pair in "${_app_surface_pairs[@]}"; do
     card_access) _WALLET_CARD_ACCESS_ENABLED="${_value}" ;;
     generation_admission) _ACCOUNT_GENERATION_ADMISSION_ENABLED="${_value}" ;;
     chat_location) _ONE_MAIN_CHAT_LOCATION_ENABLED="${_value}" ;;
+    lifecycle_reminders) _ONE_LIFECYCLE_REMINDERS_ENABLED="${_value}" ;;
     phone_recovery) validate_phone_recovery_boolean "${_value}"; _AUTH_PHONE_RECOVERY_ENABLED="${_value}" ;;
     *) echo "Unknown application surface key." >&2; exit 1 ;;
   esac

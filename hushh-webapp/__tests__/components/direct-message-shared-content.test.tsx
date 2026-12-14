@@ -25,6 +25,9 @@ import { OneLocationStateResource } from "@/lib/one-location/one-location-state-
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { DIRECT_MESSAGE_MAX_LENGTH } from "@/lib/direct-messages/limits";
+import { MESSAGE_SEARCH_HIGHLIGHT_LIMIT, messageSearchHasMatch } from "@/lib/direct-messages/message-search";
 
 const mockAuthState = vi.hoisted(() => ({
   user: null as { getIdToken: () => Promise<string> } | null,
@@ -65,6 +68,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
   beforeEach(() => {
     mockAuthState.user = null;
     mockAuthState.userId = null;
+    publishValidatedAuthSessionOwner(null);
     vi.restoreAllMocks();
     OneLocationStateResource.discardAll();
     CacheService.getInstance().clear();
@@ -72,6 +76,8 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
 
   afterEach(() => {
     cleanup();
+    publishValidatedAuthSessionOwner(null);
+    vi.useRealTimers();
     OneLocationStateResource.discardAll();
     CacheService.getInstance().clear();
   });
@@ -113,6 +119,37 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     expect(read).toHaveBeenCalledTimes(lockBeforeReply ? 1 : 2);
   });
 
+  it.each(["Budget", "a+b?", "[match]", "(.*)", "<img src=x onerror=alert(1)>", "İ", "😀"])(
+    "highlights literal human text safely without altering its original characters: %s", (query) => {
+      const text = `Before ${query} / ${query.toUpperCase()} after`;
+      const { container } = render(<DirectMessageSharedContent content={text} senderIsViewer={false} searchQuery={query} />);
+      expect(container.textContent).toBe(text);
+      expect(Array.from(container.querySelectorAll("mark"), mark => mark.textContent)).toEqual([query, query.toUpperCase()]);
+      expect(container.querySelector("img")).toBeNull();
+    },
+  );
+
+  it("never applies text search highlighting inside an opaque share card", () => {
+    const { container } = render(<DirectMessageSharedContent content={formatAnswerRequestReference(SAMPLE_UUID)} senderIsViewer={false} searchQuery={SAMPLE_UUID} />);
+    expect(screen.getByTestId("mock-answer-request-card")).toHaveTextContent(SAMPLE_UUID);
+    expect(container.querySelector("mark")).toBeNull();
+  });
+
+  it("bounds marks for a maximum-length repetitive message without losing text or message-level matches", () => {
+    const text = "a".repeat(DIRECT_MESSAGE_MAX_LENGTH);
+    const { container, rerender } = render(<DirectMessageSharedContent content={text} senderIsViewer={false} searchQuery="a" />);
+    expect(container.querySelectorAll("mark")).toHaveLength(MESSAGE_SEARCH_HIGHLIGHT_LIMIT);
+    expect(container.textContent).toBe(text);
+    expect(messageSearchHasMatch(text, "a")).toBe(true);
+    rerender(<DirectMessageSharedContent content={text} senderIsViewer={false} searchQuery={text} />);
+    expect(container.querySelectorAll("mark")).toHaveLength(1);
+    const oversizedQuery = `${text}a`;
+    rerender(<DirectMessageSharedContent content={text} senderIsViewer={false} searchQuery={oversizedQuery} />);
+    expect(container.querySelector("mark")).toBeNull();
+    expect(container.textContent).toBe(text);
+    expect(messageSearchHasMatch(text, oversizedQuery)).toBe(false);
+  });
+
   it("renders embedded AnswerRequestCard for [answer-request:<uuid>]", () => {
     render(
       <DirectMessageSharedContent
@@ -136,6 +173,48 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     expect(screen.getByText(/Information request sent/i)).toBeTruthy();
   });
 
+  it.each(["requester", "owner"])("shows the canonical information cancellation time for the %s", async role => {
+    const requestedAt = "2026-12-13T09:00:00Z";
+    const cancelledAt = "2026-12-14T12:34:00Z";
+    mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
+    mockAuthState.userId = "user-recipient";
+    publishValidatedAuthSessionOwner("user-recipient");
+    vi.spyOn(PersonProfileService, "getInformationRequest").mockResolvedValue({
+      bundleId: SAMPLE_UUID, personRef: "peer", purpose: "Verify work email", durationSeconds: 3600,
+      cancelled: true, items: [{ requestId: "r1", scopeRef: "work-email", label: "Work email", sensitivity: null, status: "cancelled" }],
+      progress: { requested_at: requestedAt, outcome: "cancelled", decided_at: cancelledAt, fields: [] },
+    });
+    vi.spyOn(ConsentCenterService, "getCenter").mockImplementation(async params => ({
+      actor: "investor", summary: { pending: 0, active: 0, previous: 1 },
+      incoming_requests: [], active_grants: [], history: params.view === "history" ? [{
+        id: "cancelled", kind: "history", status: "cancelled", action: "CANCELLED",
+        bundle_id: SAMPLE_UUID, bundle_label: "Work email", issued_at: Date.parse(cancelledAt),
+      }] : [],
+    } as Awaited<ReturnType<typeof ConsentCenterService.getCenter>>));
+    render(<VaultContext.Provider value={createVaultContext()}>
+      <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer={role === "requester"} />
+    </VaultContext.Provider>);
+    await waitFor(() => expect(screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelector("time")).not.toBeNull());
+    const time = screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelector("time");
+    expect(time?.dateTime).toBe("2026-12-14T12:34:00.000Z");
+    expect(time?.dateTime).not.toBe(requestedAt);
+  });
+
+  it("never substitutes the original request time for a missing cancellation event", async () => {
+    mockAuthState.userId = "user-recipient";
+    publishValidatedAuthSessionOwner("user-recipient");
+    vi.spyOn(PersonProfileService, "getInformationRequest").mockResolvedValue({
+      bundleId: SAMPLE_UUID, personRef: "peer", purpose: "Verify work email", durationSeconds: 3600,
+      cancelled: true, items: [{ requestId: "r1", scopeRef: "work-email", label: "Work email", sensitivity: null, status: "cancelled" }],
+      progress: { requested_at: "2026-12-13T09:00:00Z", outcome: "cancelled", decided_at: "invalid", fields: [] },
+    });
+    render(<VaultContext.Provider value={createVaultContext()}>
+      <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer />
+    </VaultContext.Provider>);
+    await screen.findByText("Cancelled", { exact: true });
+    expect(screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelector("time")).toBeNull();
+  });
+
   it("renders live location share card for [location-share:<uuid>]", () => {
     render(
       <DirectMessageSharedContent
@@ -145,6 +224,80 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     );
     expect(screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`)).toBeTruthy();
     expect(screen.getByText("Live location")).toBeTruthy();
+  });
+
+  it("shows the server end time and ends a timed location card without another network read", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-14T12:00:00Z"));
+    mockAuthState.userId = "user-owner";
+    const expiresAt = "2026-12-14T12:00:02Z";
+    const getState = vi.spyOn(OneLocationService, "getState").mockResolvedValue({
+      ownerGrants: [{
+        id: SAMPLE_UUID, ownerUserId: "user-owner", recipientUserId: "user-peer",
+        recipientKeyId: "key", status: "active", consentScope: "location.live",
+        capabilityScopes: [], durationMode: "timed", durationHours: 1, expiresAt,
+      }],
+      receivedGrants: [],
+    } as Awaited<ReturnType<typeof OneLocationService.getState>>);
+    await act(async () => {
+      render(
+        <VaultContext.Provider value={createVaultContext()}>
+          <DirectMessageSharedLedgerProvider>
+            <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer />
+          </DirectMessageSharedLedgerProvider>
+        </VaultContext.Provider>,
+      );
+    });
+    const card = screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`);
+    expect(card.textContent).toContain("Active");
+    expect(card.textContent).toContain("Ends ");
+    expect(card.querySelector("time")?.dateTime).toBe(expiresAt);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(card.textContent).toContain("Ended");
+    expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    expect(getState).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a timed card when its first response arrives after expiry", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-14T12:00:00Z"));
+    mockAuthState.userId = "user-owner";
+    const expiresAt = "2026-12-14T12:00:02Z";
+    let finish!: (value: Awaited<ReturnType<typeof OneLocationService.getState>>) => void;
+    vi.spyOn(OneLocationService, "getState").mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    await act(async () => {
+      render(<VaultContext.Provider value={createVaultContext()}>
+        <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer />
+      </VaultContext.Provider>);
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+    await act(async () => finish({ ownerGrants: [{
+      id: SAMPLE_UUID, ownerUserId: "user-owner", recipientUserId: "user-peer", recipientKeyId: "key",
+      status: "active", consentScope: "location.live", capabilityScopes: [], durationMode: "timed",
+      durationHours: 1, expiresAt,
+    }], receivedGrants: [] } as Awaited<ReturnType<typeof OneLocationService.getState>>));
+    expect(screen.queryByText("Active", { exact: true })).toBeNull();
+    expect(screen.getByText("Ended", { selector: "span" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+  });
+
+  it("keeps an open-ended location share explicit without manufacturing an end time", async () => {
+    mockAuthState.userId = "user-owner";
+    vi.spyOn(OneLocationService, "getState").mockResolvedValue({
+      ownerGrants: [{
+        id: SAMPLE_UUID, ownerUserId: "user-owner", recipientUserId: "user-peer",
+        recipientKeyId: "key", status: "active", consentScope: "location.live",
+        capabilityScopes: [], durationMode: "until_stopped", durationHours: null,
+      }],
+      receivedGrants: [],
+    } as Awaited<ReturnType<typeof OneLocationService.getState>>);
+    render(
+      <VaultContext.Provider value={createVaultContext()}>
+        <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer />
+      </VaultContext.Provider>,
+    );
+    await screen.findByText("Shared until stopped");
+    expect(screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`).querySelector("time")).toBeNull();
   });
 
   it("coalesces N info-request cards onto one cached Consent Center read without force or focus storms", async () => {

@@ -1022,7 +1022,9 @@ describe("LocationImmersiveMap demo experience", () => {
     expect(mapHarness.map.fitBounds).not.toHaveBeenCalled();
     expect(serviceHarness.getMapState).not.toHaveBeenCalled();
 
-    fireEvent.change(screen.getByTestId("one-location-map-search"), {
+    const mapSearch = screen.getByTestId("one-location-map-search");
+    expect(mapSearch).toHaveAttribute("placeholder", "Search people");
+    fireEvent.change(mapSearch, {
       target: { value: "Jordan" },
     });
     expect(screen.getAllByTestId("one-location-map-person")).toHaveLength(1);

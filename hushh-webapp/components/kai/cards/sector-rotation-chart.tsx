@@ -96,11 +96,14 @@ function OwnedSectorRotation(props: SectorProps) {
 }
 function SectorRotationBody({ model }: { model: ReturnType<typeof useSectorRotationModel> }) {
   const { period, setPeriod, expanded, setExpanded, chartRows, canExpand, visibleRows, dateRange, shortDateRange, maximumReturn } = model;
+  const topSector = chartRows[0] ?? null;
+  const bottomSector = chartRows.length > 1 ? chartRows[chartRows.length - 1] ?? null : null;
+  const periodLabel = period === "1w" ? "Over the past week" : "Today";
   return (
     <div className={marketBriefingStyles.sectorContent}>
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-1">
         <p className="self-center text-sm font-semibold leading-5 text-foreground">
-          {period === "1w" ? "Weekly change" : "Daily change"}
+          {period === "1w" ? "Weekly market sectors" : "What moved today"}
         </p>
         <div className="col-start-2 row-start-1 sm:row-span-2 sm:self-center" data-voice-control-id="kai_market_sector_period">
           <SegmentedTabs value={period} onValueChange={(value) => setPeriod(value === "1w" ? "1w" : "1d")}
@@ -113,28 +116,43 @@ function SectorRotationBody({ model }: { model: ReturnType<typeof useSectorRotat
       </div>
       {!chartRows.length ? <p className="py-5 text-sm text-muted-foreground">{period === "1w" ? "Weekly" : "Daily"} sector performance is unavailable.</p> : (
       <>
-      <div className={marketBriefingStyles.sectorRows}>
-        {visibleRows.map((row) => {
-          // Scale to the largest move, but keep every non-zero move visible: a -0.04% sector
-          // beside a +3% one would otherwise draw no bar at all.
-          const width = row.changePct === 0 ? 0 : Math.max(3, Math.abs(row.changePct) / maximumReturn * 50);
-          return <div key={row.sector} className={marketBriefingStyles.sectorRow}>
-            <span className="text-foreground" title={row.sector}>{row.sector}</span>
-            <div className="relative h-1.5 rounded-full bg-muted" aria-hidden="true">
-              <span className="absolute inset-y-0 left-1/2 w-px bg-border" />
-              <span className="absolute inset-y-0 rounded-full" style={{ width: `${width}%`, left: `${row.changePct >= 0 ? 50 : 50 - width}%`, background: row.changePct >= 0 ? "var(--one-up)" : "var(--one-down)" }} />
-            </div>
-            <span className={cn("text-right font-semibold tabular-nums", row.changePct >= 0 ? "text-[color:var(--one-up)]" : "text-[color:var(--one-down)]")}>{formatOneMarketPercent(row.changePct)}</span>
-          </div>;
-        })}
-      </div></>)}
-      {canExpand ? <div className="flex flex-wrap items-center justify-between gap-x-3">
-        <span className="text-xs text-muted-foreground">{!expanded && chartRows.length > 6 ? "3 highest · 3 lowest" : "All available sectors"}</span>
-        <Button variant="none" effect="fade" size="sm" className="min-h-11 px-1 text-xs" data-voice-control-id="kai_market_sector_scope"
-          aria-expanded={expanded} onClick={() => setExpanded((current) => !current)}>
-          {expanded ? "Show highlights" : `All ${chartRows.length} sectors`}
-        </Button>
-      </div> : null}
+      {topSector ? (
+        <p className="text-sm leading-relaxed text-foreground" data-testid="sector-rotation-plain-summary">
+          {periodLabel}, <strong>{topSector.sector}</strong> led ({formatOneMarketPercent(topSector.changePct)})
+          {bottomSector && bottomSector.sector !== topSector.sector ? (
+            <>
+              {" "}while <strong>{bottomSector.sector}</strong> lagged ({formatOneMarketPercent(bottomSector.changePct)})
+            </>
+          ) : null}
+          . Check your Portfolio Allocation tab to see how much of your money sits in these sectors.
+        </p>
+      ) : null}
+      <details className="rounded-xl border border-border/60 bg-muted/20 px-3 py-2">
+        <summary className="cursor-pointer select-none text-xs font-semibold text-muted-foreground hover:text-foreground">
+          Show sector breakdown ({chartRows.length} sectors)
+        </summary>
+        <div className={cn(marketBriefingStyles.sectorRows, "mt-3")}>
+          {visibleRows.map((row) => {
+            const width = row.changePct === 0 ? 0 : Math.max(3, Math.abs(row.changePct) / maximumReturn * 50);
+            return <div key={row.sector} className={marketBriefingStyles.sectorRow}>
+              <span className="text-foreground" title={row.sector}>{row.sector}</span>
+              <div className="relative h-1.5 rounded-full bg-muted" aria-hidden="true">
+                <span className="absolute inset-y-0 left-1/2 w-px bg-border" />
+                <span className="absolute inset-y-0 rounded-full" style={{ width: `${width}%`, left: `${row.changePct >= 0 ? 50 : 50 - width}%`, background: row.changePct >= 0 ? "var(--one-up)" : "var(--one-down)" }} />
+              </div>
+              <span className={cn("text-right font-semibold tabular-nums", row.changePct >= 0 ? "text-[color:var(--one-up)]" : "text-[color:var(--one-down)]")}>{formatOneMarketPercent(row.changePct)}</span>
+            </div>;
+          })}
+        </div>
+        {canExpand ? <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3">
+          <span className="text-xs text-muted-foreground">{!expanded && chartRows.length > 6 ? "3 highest · 3 lowest" : "All available sectors"}</span>
+          <Button variant="none" effect="fade" size="sm" className="min-h-11 px-1 text-xs" data-voice-control-id="kai_market_sector_scope"
+            aria-expanded={expanded} onClick={() => setExpanded((current) => !current)}>
+            {expanded ? "Show highlights" : `All ${chartRows.length} sectors`}
+          </Button>
+        </div> : null}
+      </details>
+      </>)}
       {chartRows[0]?.basis ? <p className="text-xs leading-5 text-muted-foreground">{chartRows[0].basis}</p> : null}
       <ul className="sr-only">{visibleRows.map((row) => <li key={row.sector}>{row.sector}: {row.changePct >= 0 ? "+" : ""}{row.changePct.toFixed(2)}%</li>)}</ul>
     </div>

@@ -909,3 +909,45 @@ async def test_ask_location_agent_fails_closed_for_chat_review_and_governed_jour
     assert res_legacy["status"] == "use_journey"
     assert res_legacy["action_id"] == "location.share_selected"
     assert called["count"] == 0
+
+
+def test_location_chat_proposal_from_result_strips_internal_ui_surface_only():
+    from hushh_mcp.one_adk.location_chat_proposal import location_chat_proposal_from_result
+
+    proposal = propose_location_action("share_live", ["Neelesh"], duration_hours=0.25)
+    assert proposal["status"] == "proposal_ready"
+
+    annotated = {**proposal, "_ui_surface": {"rendered": True}}
+    extracted = location_chat_proposal_from_result(annotated)
+    assert extracted is not None
+    assert extracted["id"] == proposal["id"]
+    assert extracted["action"] == "share_live"
+    assert extracted["people"] == ["Neelesh"]
+    assert extracted["durationHours"] == 0.25
+    assert "_ui_surface" not in extracted
+
+    # Arbitrary untrusted keys remain strictly rejected (extra="forbid").
+    assert location_chat_proposal_from_result({**proposal, "unexpected": "reject"}) is None
+
+
+def test_share_private_and_public_accept_redundant_timed_duration_mode():
+    private = propose_location_action(
+        "share_private",
+        people=["Neelesh"],
+        duration_hours=0.25,
+        duration_mode="timed",
+    )
+    assert private["status"] == "proposal_ready"
+    assert private["action"] == "share_private"
+    assert private["durationHours"] == 0.25
+    assert "durationMode" not in private
+
+    public = propose_location_action(
+        "share_public",
+        duration_hours=1.0,
+        duration_mode="timed",
+    )
+    assert public["status"] == "proposal_ready"
+    assert public["action"] == "share_public"
+    assert public["durationHours"] == 1.0
+    assert "durationMode" not in public
