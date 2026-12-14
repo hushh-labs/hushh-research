@@ -814,7 +814,11 @@ async def test_upfront_send_is_atomic_idempotent_and_requires_owner_consent(
         }
     )
     payload = {k: v for k, v in selection.items() if k != "requester_user_id"}
-    payload.update(idempotency_key=str(uuid4()), price_binding=current_preview["binding"])
+    payload.update(
+        idempotency_key=str(uuid4()),
+        purpose="Review information for a different purchase",
+        price_binding=current_preview["binding"],
+    )
     refused = await ctx.client.post(
         "/api/one/information-requests", json=payload, headers={"X-Contract-Identity": "payer"}
     )

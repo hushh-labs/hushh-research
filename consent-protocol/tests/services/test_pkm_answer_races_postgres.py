@@ -58,8 +58,15 @@ def payments_enabled(monkeypatch):
     clear_runtime_settings_caches()
 
 
-async def _approved(engine, amount=1000, *, prepared=False, processing_runtime=None):
-    service, request_id = await _ask(engine, StubResolver(["attr.travel.trips"]))
+async def _approved(
+    engine,
+    amount=1000,
+    *,
+    prepared=False,
+    processing_runtime=None,
+    question="How much did you spend on travel last year?",
+):
+    service, request_id = await _ask(engine, StubResolver(["attr.travel.trips"]), question=question)
     approved = await service.approve(
         owner_user_id=OWNER,
         request_id=request_id,

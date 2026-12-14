@@ -292,6 +292,11 @@ class _RequestService(InformationRequestService):
         super().__init__(profiles=_Profiles(), consent_db=world.ledger)
         self._world = world
 
+    async def _create_unpriced(self, **selection):
+        # This fixture owns in-memory persistence; the PostgreSQL suite proves
+        # the real transaction and competing-operation boundaries.
+        return await self._create(**selection)
+
     async def _viewer(self, user_id: str):
         if user_id != REQUESTER:
             raise InformationRequestError("Your public profile is not ready.", status_code=409)
@@ -316,6 +321,65 @@ class _RequestService(InformationRequestService):
 
     async def _rows(self, sql: str, params: dict[str, Any]):
         world = self._world
+        lifecycle_actions = {
+            "REQUESTED",
+            "CONSENT_GRANTED",
+            "CONSENT_DENIED",
+            "CANCELLED",
+            "REVOKED",
+            "TIMEOUT",
+        }
+        if "AS creation_complete" in sql:
+            bundle = world.bundles.get(params["bundle"])
+            if bundle is None or bundle["requester_user_id"] != params["requester"]:
+                return []
+            items = world.items.get(params["bundle"], [])
+            return [
+                {
+                    "creation_complete": bundle["cancelled_at"] is not None
+                    or (
+                        len(items) == params["expected"]
+                        and all(
+                            any(
+                                event.get("user_id") == bundle["subject_user_id"]
+                                and event.get("request_id") == item["request_id"]
+                                and event.get("action") in lifecycle_actions
+                                for event in world.ledger.events
+                            )
+                            for item in items
+                        )
+                    )
+                }
+            ]
+        if "SELECT bundle.bundle_id FROM one_information_request_bundles" in sql:
+            now_ms = int(time.time() * 1000)
+            for bundle in world.bundles.values():
+                if (
+                    bundle["requester_user_id"] != params["requester"]
+                    or bundle["request_fingerprint"] != params["fingerprint"]
+                    or bundle["cancelled_at"] is not None
+                ):
+                    continue
+                for item in world.items.get(bundle["bundle_id"], []):
+                    latest = max(
+                        (
+                            event
+                            for event in world.ledger.events
+                            if event.get("user_id") == bundle["subject_user_id"]
+                            and event.get("request_id") == item["request_id"]
+                            and event.get("action") in lifecycle_actions
+                        ),
+                        key=lambda event: (event["issued_at"], event["id"]),
+                        default=None,
+                    )
+                    if latest is None or latest["action"] != "REQUESTED":
+                        continue
+                    deadline = latest.get("poll_timeout_at")
+                    if deadline is None:
+                        deadline = latest.get("expires_at")
+                    if deadline is None or deadline > now_ms:
+                        return [{"bundle_id": bundle["bundle_id"]}]
+            return []
         if "SELECT bundle_id, request_fingerprint FROM one_information_request_bundles" in sql:
             return [
                 {

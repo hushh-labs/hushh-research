@@ -408,7 +408,9 @@ async def test_composition_receipt_binds_exact_approved_work(answer_engine, monk
     if attack == "tamper":
         receipt = receipt[:-1] + ("A" if receipt[-1] != "A" else "B")
     elif attack == "another_request":
-        requests, request, _ = await _approved(answer_engine)
+        requests, request, _ = await _approved(
+            answer_engine, question="How much did you spend on travel this month?"
+        )
     elif attack == "metadata_injection":
         kwargs["source_revisions"] = {receipt_api.COMPOSITION_RECEIPT_KEY: receipt}
     elif attack == "consent_changed":

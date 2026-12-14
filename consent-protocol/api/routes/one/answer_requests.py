@@ -155,7 +155,7 @@ def _http(error: Exception) -> HTTPException:
         else ""
     )
     status = _STATUS.get(code, 503)
-    detail = _DETAIL.get(status, "Answers are temporarily unavailable.")
+    detail: str | dict[str, str] = _DETAIL.get(status, "Answers are temporarily unavailable.")
     if code == "request_already_pending":
         detail = {
             "code": "ANSWER_REQUEST_ALREADY_PENDING",
