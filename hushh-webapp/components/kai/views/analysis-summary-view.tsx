@@ -235,34 +235,70 @@ function resolvePriceTargets(rawCard: Record<string, unknown>): {
 function resolveKeyMetrics(
   rawCard: Record<string, unknown>,
   currency = "USD",
-): Array<{ label: string; value: string }> {
+): Array<{ label: string; value: string; helper: string }> {
   const snapshot = isRecord(rawCard.market_snapshot) ? rawCard.market_snapshot : {};
   const keyMetrics = isRecord(rawCard.key_metrics) ? rawCard.key_metrics : {};
   const valMetrics = isRecord(keyMetrics.valuation) ? keyMetrics.valuation : {};
   const fundMetrics = isRecord(keyMetrics.fundamental) ? keyMetrics.fundamental : {};
   const quantMetrics = isRecord(rawCard.quant_metrics) ? rawCard.quant_metrics : {};
 
-  const items: Array<{ label: string; value: string }> = [];
+  const items: Array<{ label: string; value: string; helper: string }> = [];
 
   const marketCap = readNumber(snapshot.market_cap ?? valMetrics.market_cap ?? fundMetrics.market_cap);
   if (marketCap !== null && marketCap > 0) {
-    items.push({ label: "Market Cap", value: formatNativeCompactNumber(marketCap, currency) });
+    const sizeTier =
+      marketCap >= 200_000_000_000
+        ? "Mega-cap company"
+        : marketCap >= 10_000_000_000
+          ? "Large-cap company"
+          : marketCap >= 2_000_000_000
+            ? "Mid-cap company"
+            : "Smaller company";
+    items.push({
+      label: "Market Cap",
+      value: formatNativeCompactNumber(marketCap, currency),
+      helper: sizeTier,
+    });
   }
 
   const peRatio = readNumber(snapshot.pe_ratio ?? valMetrics.pe_ratio ?? valMetrics.pe ?? fundMetrics.pe_ratio);
   if (peRatio !== null && peRatio >= 0.01 && peRatio < 500) {
-    items.push({ label: "P/E Ratio", value: `${peRatio.toFixed(1)}x` });
+    const peBand =
+      peRatio >= 45
+        ? "Price vs earnings · Very high"
+        : peRatio >= 25
+          ? "Price vs earnings · Above avg"
+          : peRatio >= 10
+            ? "Price vs earnings · Reasonable"
+            : "Price vs earnings · Low";
+    items.push({ label: "P/E Ratio", value: `${peRatio.toFixed(1)}x`, helper: peBand });
   }
 
   const pbRatio = readNumber(snapshot.pb_ratio ?? valMetrics.pb_ratio ?? valMetrics.pb);
   if (pbRatio !== null && pbRatio >= 0.01 && pbRatio < 200) {
-    items.push({ label: "P/B Ratio", value: `${pbRatio.toFixed(1)}x` });
+    items.push({
+      label: "P/B Ratio",
+      value: `${pbRatio.toFixed(1)}x`,
+      helper: "Price vs net assets",
+    });
   }
 
   const revCagr = readNumber(quantMetrics.revenue_cagr_3y);
   if (revCagr !== null) {
     const pct = revCagr * 100;
-    items.push({ label: "3Y Rev CAGR", value: `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` });
+    const growthBand =
+      pct >= 15
+        ? "3-year sales growth · Fast"
+        : pct >= 5
+          ? "3-year sales growth · Steady"
+          : pct >= 0
+            ? "3-year sales growth · Slow"
+            : "3-year sales growth · Shrinking";
+    items.push({
+      label: "3Y Rev CAGR",
+      value: `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`,
+      helper: growthBand,
+    });
   }
 
   const fcfBillions = readNumber(fundMetrics.fcf_billions);
@@ -270,14 +306,22 @@ function resolveKeyMetrics(
     ? fcfBillions * 1_000_000_000
     : readNumber(quantMetrics.free_cash_flow ?? fundMetrics.free_cash_flow);
   if (fcf !== null && Number.isFinite(fcf)) {
-    items.push({ label: "Free Cash Flow", value: formatNativeCompactNumber(fcf, currency) });
+    items.push({
+      label: "Free Cash Flow",
+      value: formatNativeCompactNumber(fcf, currency),
+      helper: fcf >= 0 ? "Cash left after expenses" : "Cash burn after expenses",
+    });
   }
 
   const divYield = readNumber(snapshot.dividend_yield ?? valMetrics.dividend_yield ?? fundMetrics.dividend_yield);
   if (divYield !== null && divYield > 0) {
     const pct = divYield <= 0.25 ? divYield * 100 : divYield;
     if (pct > 0 && pct < 25) {
-      items.push({ label: "Div Yield", value: `${pct.toFixed(2)}%` });
+      items.push({
+        label: "Div Yield",
+        value: `${pct.toFixed(2)}%`,
+        helper: "Yearly cash payout",
+      });
     }
   }
 
@@ -289,21 +333,26 @@ function ScoreBar({
   description,
   value,
   valueLabel,
+  valueHint,
   tone,
 }: {
   label: string;
   description?: string;
   value: number | null;
   valueLabel?: string;
+  valueHint?: string;
   tone: "neutral" | "positive" | "warning" | "negative";
 }) {
   const clamped = value === null ? null : Math.max(0, Math.min(10, value));
   return (
     <div className={cn("space-y-2 border-t border-border", description ? "pt-4" : "pt-2.5")}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold">{label}</p>
-        <p className="text-sm font-medium tabular-nums">
-          {valueLabel || (clamped === null ? "N/A" : `${clamped.toFixed(1)} / 10`)}
+        <p className="inline-flex items-center gap-1.5 text-sm font-medium tabular-nums">
+          <span>{valueLabel || (clamped === null ? "N/A" : `${clamped.toFixed(1)} / 10`)}</span>
+          {valueHint ? (
+            <span className="text-xs font-normal text-muted-foreground">· {valueHint}</span>
+          ) : null}
         </p>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-muted">
@@ -664,6 +713,44 @@ export function AnalysisSummaryView({
       ? Math.round(entry.confidence * 100)
       : null;
 
+  const companyStrengthDisplayLabel =
+    companyStrength === null
+      ? "Unavailable"
+      : companyStrength >= 7.5
+        ? `Strong business (${companyStrength.toFixed(1)}/10)`
+        : companyStrength >= 5.5
+          ? `Solid business (${companyStrength.toFixed(1)}/10)`
+          : companyStrength >= 4.0
+            ? `Mixed fundamentals (${companyStrength.toFixed(1)}/10)`
+            : `Weak fundamentals (${companyStrength.toFixed(1)}/10)`;
+
+  const marketTrendDisplayLabel =
+    marketTrendLower.includes("unavailable")
+      ? marketTrendLabel
+      : marketTrendTone === "positive"
+        ? "Positive momentum"
+        : marketTrendTone === "negative"
+          ? "Negative momentum"
+          : "Steady / mixed mood";
+
+  const fairValueHint =
+    fairValueLower.includes("unavailable")
+      ? undefined
+      : fairValueTone === "positive"
+        ? "Looks attractively priced"
+        : fairValueTone === "negative"
+          ? "Priced high vs fundamentals"
+          : "In line with targets";
+
+  const confidencePlainLabel =
+    confidencePct === null
+      ? null
+      : confidencePct >= 75
+        ? "Strong specialist agreement"
+        : confidencePct >= 55
+          ? "Moderate agreement"
+          : "Mixed signals · review carefully";
+
   return (
     <div
       className={cn(financeStyles.detail, "mx-auto w-full space-y-4 pt-1")}
@@ -740,8 +827,16 @@ export function AnalysisSummaryView({
             {compact ? null : <span className="text-sm font-semibold text-foreground">Plain-English Verdict</span>}
             <div className="flex flex-wrap items-center gap-2">
               {!decisionPresentation.recommendationUnavailable && confidencePct !== null ? (
-                <span className="text-xs font-medium tabular-nums text-muted-foreground">
-                  {confidencePct}% conviction
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-muted-foreground">
+                  <span>{confidencePct}% conviction</span>
+                  {confidencePlainLabel ? (
+                    <span
+                      data-testid="confidence-plain-meaning"
+                      className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground/80"
+                    >
+                      {confidencePlainLabel}
+                    </span>
+                  ) : null}
                 </span>
               ) : null}
               <span className="text-xs font-medium text-muted-foreground">Analysis price as of {updatedAt}</span>
@@ -834,13 +929,22 @@ export function AnalysisSummaryView({
             <ScoreBar
               label="Company Strength"
               value={companyStrength}
-              tone="neutral"
+              valueLabel={companyStrengthDisplayLabel}
+              tone={
+                companyStrength === null
+                  ? "neutral"
+                  : companyStrength >= 7.5
+                    ? "positive"
+                    : companyStrength >= 5.0
+                      ? "warning"
+                      : "negative"
+              }
               description={compact ? undefined : companyStrengthDetail}
             />
             <ScoreBar
               label="Market Trend"
               value={marketTrendScore}
-              valueLabel={marketTrendLabel}
+              valueLabel={marketTrendDisplayLabel}
               tone={marketTrendTone}
               description={compact ? undefined : marketTrendDetail}
             />
@@ -848,6 +952,7 @@ export function AnalysisSummaryView({
               label="Fair Value"
               value={fairValueScore}
               valueLabel={fairValueLabel}
+              valueHint={fairValueHint}
               tone={fairValueTone}
               description={compact ? undefined : fairValueDetail}
             />
@@ -867,6 +972,9 @@ export function AnalysisSummaryView({
                     <p className="text-[11px] font-medium text-muted-foreground">{metric.label}</p>
                     <p className="mt-0.5 text-xs font-semibold tabular-nums text-foreground">
                       {metric.value}
+                    </p>
+                    <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">
+                      {metric.helper}
                     </p>
                   </div>
                 ))}
@@ -955,6 +1063,14 @@ export function AnalysisSummaryView({
               </div>
             ) : null}
 
+            {priceTargets.mean !== null && targetUpsidePct !== null ? (
+              <p className="text-xs leading-relaxed text-foreground/90">
+                Average Wall Street target (
+                <strong>{formatNativeCurrency(priceTargets.mean, targetCurrency)}</strong>) is{" "}
+                <strong>{Math.abs(targetUpsidePct).toFixed(1)}%</strong>{" "}
+                {targetUpsidePct >= 0 ? "above" : "below"} the analysis price ({analysisPriceLabel}).
+              </p>
+            ) : null}
             {priceTargets.source || priceTargets.retrievedAt ? (
               <p className="text-[11px] text-muted-foreground">
                 {[priceTargets.source, priceTargets.retrievedAt ? "Retrieved " + formatTimestamp(priceTargets.retrievedAt) : null].filter(Boolean).join(" · ")}
@@ -978,9 +1094,12 @@ export function AnalysisSummaryView({
           {keyDrivers.length > 0 ? (
             <SurfaceCard>
               <SurfaceCardContent className="space-y-2.5 p-4">
-                <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
-                  <Icon icon={TrendingUp} size="xs" aria-hidden="true" />
-                  <p className="text-xs font-semibold uppercase tracking-wide">Bull Case</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                    <Icon icon={TrendingUp} size="xs" aria-hidden="true" />
+                    <p className="text-xs font-semibold uppercase tracking-wide">Bull Case</p>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground">Why it could grow</span>
                 </div>
                 <ul className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
                   {keyDrivers.map((item, idx) => (
@@ -996,9 +1115,12 @@ export function AnalysisSummaryView({
           {keyRisks.length > 0 ? (
             <SurfaceCard>
               <SurfaceCardContent className="space-y-2.5 p-4">
-                <div className="flex items-center gap-1.5 text-rose-700 dark:text-rose-400">
-                  <Icon icon={AlertTriangle} size="xs" aria-hidden="true" />
-                  <p className="text-xs font-semibold uppercase tracking-wide">Key Risks</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-rose-700 dark:text-rose-400">
+                    <Icon icon={AlertTriangle} size="xs" aria-hidden="true" />
+                    <p className="text-xs font-semibold uppercase tracking-wide">Key Risks</p>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground">What could hurt returns</span>
                 </div>
                 <ul className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
                   {keyRisks.map((item, idx) => (

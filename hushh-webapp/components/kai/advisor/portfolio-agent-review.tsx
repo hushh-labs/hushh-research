@@ -166,7 +166,15 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
             {top5Weight !== null ? `${top5Weight.toFixed(1)}%` : "—"}
           </p>
           <p className="text-[11px] text-muted-foreground">
-            {nonCashPositions.length <= 5 ? "All non-cash holdings" : `Of ${nonCashPositions.length} holdings`}
+            {top5Weight === null
+              ? "Unavailable"
+              : nonCashPositions.length <= 5
+                ? "All non-cash holdings"
+                : top5Weight >= 75
+                  ? `Most money is in top 5 of ${nonCashPositions.length}`
+                  : top5Weight >= 50
+                    ? `Balanced across top 5 of ${nonCashPositions.length}`
+                    : `Broadly spread across ${nonCashPositions.length} holdings`}
           </p>
         </SurfaceCardContent>
       </SurfaceCard>
@@ -178,7 +186,13 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
             {cashShare !== null ? `${cashShare.toFixed(1)}%` : "—"}
           </p>
           <p className="text-[11px] tabular-nums text-muted-foreground">
-            {cashValue > 0 ? money(cashValue) : "Fully invested"}
+            {cashValue <= 0
+              ? "Fully invested · no cash buffer"
+              : cashShare !== null && cashShare > 15
+                ? `${money(cashValue)} · High cash drag`
+                : cashShare !== null && cashShare < 3
+                  ? `${money(cashValue)} · Thin buffer`
+                  : `${money(cashValue)} · Healthy cushion`}
           </p>
         </SurfaceCardContent>
       </SurfaceCard>
@@ -390,7 +404,12 @@ export function PortfolioAgentReview({
             ) : null}
             {review ? (
               <div className={styles.row}>
-                <h3 className="ui-text-section-label">Portfolio score</h3>
+                <div>
+                  <h3 className="ui-text-section-label">Portfolio score</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Overall fit across spread, concentration, and risk comfort
+                  </p>
+                </div>
                 {review.score !== null ? (
                   <PortfolioScoreGauge score={review.score} />
                 ) : missing && preferences ? (
