@@ -534,6 +534,12 @@ _COLUMNS = (
     "term_starts_at, term_ends_at, price_amount_cents, price_currency, consent_request_id, "
     "consent_token, status, created_at, updated_at, revoked_at, expired_at"
 )
+# Both statements are assembled once from the fixed column list above; every
+# value is bound as a numbered parameter, never interpolated.
+_TABLE = "public.information_subscriptions"
+_PLACEHOLDERS = ", ".join(f"${index}" for index in range(1, 18))
+_INSERT_SQL = f"INSERT INTO {_TABLE} ({_COLUMNS}) VALUES ({_PLACEHOLDERS})"  # nosec B608
+_SELECT_SQL = f"SELECT {_COLUMNS} FROM {_TABLE}"  # nosec B608
 
 
 def _row_values(subscription: InformationSubscription) -> tuple[Any, ...]:
@@ -616,11 +622,9 @@ class PostgresSubscriptionStore:
             yield conn
 
     async def insert(self, conn: Any, subscription: InformationSubscription) -> None:
-        placeholders = ", ".join(f"${index}" for index in range(1, 18))
         async with _token_collision_guard():
             await conn.execute(
-                f"INSERT INTO public.information_subscriptions ({_COLUMNS}) "
-                f"VALUES ({placeholders})",
+                _INSERT_SQL,
                 *_row_values(subscription),
             )
 
@@ -660,8 +664,7 @@ class PostgresSubscriptionStore:
         pool = await self._pool()
         async with pool.acquire() as conn:
             row = await conn.fetchrow(
-                f"SELECT {_COLUMNS} FROM public.information_subscriptions "
-                "WHERE subscription_id = $1",
+                _SELECT_SQL + " WHERE subscription_id = $1",
                 key,
             )
         return _from_row(row) if row else None
@@ -670,8 +673,7 @@ class PostgresSubscriptionStore:
         pool = await self._pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                f"SELECT {_COLUMNS} FROM public.information_subscriptions "
-                "WHERE owner_user_id = $1 ORDER BY created_at DESC",
+                _SELECT_SQL + " WHERE owner_user_id = $1 ORDER BY created_at DESC",
                 owner_user_id,
             )
         return [_from_row(row) for row in rows]
@@ -680,8 +682,8 @@ class PostgresSubscriptionStore:
         pool = await self._pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                f"SELECT {_COLUMNS} FROM public.information_subscriptions "
-                "WHERE status = 'active' AND term_ends_at <= $1 ORDER BY term_ends_at LIMIT $2",
+                _SELECT_SQL
+                + " WHERE status = 'active' AND term_ends_at <= $1 ORDER BY term_ends_at LIMIT $2",
                 now,
                 limit,
             )
