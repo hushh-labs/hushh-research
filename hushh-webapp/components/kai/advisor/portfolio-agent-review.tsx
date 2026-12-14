@@ -130,6 +130,8 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
           ? "text-amber-600 dark:text-amber-400"
           : "text-emerald-600 dark:text-emerald-400";
 
+  const canonicalCount = model.hero.holdingsCount || positions.length;
+
   return (
     <div
       className="grid grid-cols-2 gap-2.5 sm:grid-cols-4"
@@ -142,7 +144,7 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
             {totalValue > 0 ? money(totalValue) : "—"}
           </p>
           <p className="text-[11px] text-muted-foreground">
-            {nonCashPositions.length} holding{nonCashPositions.length === 1 ? "" : "s"}
+            {canonicalCount} position{canonicalCount === 1 ? "" : "s"}
           </p>
         </SurfaceCardContent>
       </SurfaceCard>
@@ -206,6 +208,15 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
 
   if (!topPositions.length) return null;
 
+  const largest = topPositions[0]!;
+  const spreadAssessment =
+    largest.weightPct >= 25
+      ? "heavily concentrated in one holding"
+      : largest.weightPct >= 12
+        ? "moderately concentrated"
+        : "well spread out, not concentrated";
+  const showScaleBars = largest.weightPct >= 12;
+
   return (
     <SurfaceCard>
       <SurfaceCardContent className="space-y-3 p-4">
@@ -213,6 +224,10 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
           <h3 className="ui-text-section-label">Position weights &amp; concentration</h3>
           <span className="text-xs text-muted-foreground">Top {topPositions.length} holdings</span>
         </div>
+        <p className="text-sm leading-snug text-foreground" data-testid="position-weights-plain-summary">
+          Your biggest holding is <strong>{largest.name}</strong> at{" "}
+          <strong>{largest.weightPct.toFixed(1)}%</strong>, which is {spreadAssessment}.
+        </p>
         <div className="space-y-2.5">
           {topPositions.map((row) => (
             <div key={row.symbol} className="space-y-1">
@@ -244,19 +259,21 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
                   <span className="font-semibold text-foreground">{row.weightPct.toFixed(1)}%</span>
                 </div>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className={cn(
-                    "h-full rounded-full",
-                    row.weightPct >= 25
-                      ? "bg-rose-500"
-                      : row.weightPct >= 15
-                        ? "bg-amber-500"
-                        : "bg-primary",
-                  )}
-                  style={{ width: `${Math.min(100, Math.max(2, row.weightPct))}%` }}
-                />
-              </div>
+              {showScaleBars ? (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                  <div
+                    className={cn(
+                      "h-full rounded-full",
+                      row.weightPct >= 25
+                        ? "bg-rose-500"
+                        : row.weightPct >= 15
+                          ? "bg-amber-500"
+                          : "bg-primary",
+                    )}
+                    style={{ width: `${Math.min(100, Math.max(0, row.weightPct)).toFixed(2)}%` }}
+                  />
+                </div>
+              ) : null}
             </div>
           ))}
         </div>

@@ -39,6 +39,7 @@ import { useKaiSession } from "@/lib/stores/kai-session-store";
 import { ROUTES } from "@/lib/navigation/routes";
 
 import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
+import { derivePortfolioRiskBucket } from "@/lib/kai/portfolio-risk";
 // =============================================================================
 // TYPES
 // =============================================================================
@@ -102,20 +103,8 @@ function _formatPercent(value: number): string {
   return `${sign}${value.toFixed(2)}%`;
 }
 
-function deriveRiskBucket(holdings: Holding[]): string {
-  if (!holdings || holdings.length === 0) return "unknown";
-  
-  // Simple risk calculation based on concentration
-  const totalValue = holdings.reduce((sum, h) => sum + (h.market_value || 0), 0);
-  if (totalValue === 0) return "unknown";
-  
-  const topHoldingPct = holdings.length > 0 
-    ? ((holdings[0]?.market_value || 0) / totalValue) * 100 
-    : 0;
-  
-  if (topHoldingPct > 30) return "aggressive";
-  if (topHoldingPct > 15) return "moderate";
-  return "conservative";
+function deriveRiskBucket(holdings: Holding[], extraCashBalance = 0): string {
+  return derivePortfolioRiskBucket(holdings, extraCashBalance);
 }
 
 const SpinningLoader = (props: any) => (
@@ -376,8 +365,14 @@ export function ManagePortfolioView() {
               has_portfolio: true,
               holdings_count: holdingsForSave.length,
               total_value: updatedPortfolioData.account_summary?.ending_value || 0,
-              portfolio_risk_bucket: deriveRiskBucket(holdingsForSave),
-              risk_bucket: deriveRiskBucket(holdingsForSave),
+              portfolio_risk_bucket: deriveRiskBucket(
+                holdingsForSave,
+                updatedPortfolioData.account_summary?.cash_balance || 0,
+              ),
+              risk_bucket: deriveRiskBucket(
+                holdingsForSave,
+                updatedPortfolioData.account_summary?.cash_balance || 0,
+              ),
               domain_contract_version: 2,
               intent_map: [
                 "portfolio",

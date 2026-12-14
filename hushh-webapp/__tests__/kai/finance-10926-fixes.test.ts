@@ -49,9 +49,9 @@ describe("Issue #10926 Finance P0 fixes", () => {
       { symbol: "KO", name: "Coca-Cola", market_value: 10_000, sector: "Consumer Staples" },
       { symbol: "JNJ", name: "Johnson & Johnson", market_value: 10_000, sector: "Health Care" },
       { symbol: "PG", name: "Procter & Gamble", market_value: 10_000, sector: "Consumer Staples" },
-      { symbol: "NEE", name: "NextEra Energy", market_value: 10_000, sector: "Utilities" },
-      { symbol: "SCHD", name: "Schwab Dividend ETF", market_value: 10_000, sector: "Dividend Equity ETF" },
-      { symbol: "BND", name: "Vanguard Total Bond ETF", market_value: 10_348.5, asset_type: "fixed_income" },
+      { symbol: "VZ", name: "Verizon Communications", market_value: 10_000, sector: "Communication Services" },
+      { symbol: "T", name: "AT&T Inc.", market_value: 10_000, sector: "Communication Services" },
+      { symbol: "DUK", name: "Duke Energy", market_value: 10_348.5, sector: "Utilities" },
     ];
     expect(derivePortfolioRiskBucket(sixDividendConservative)).toBe("conservative");
   });
