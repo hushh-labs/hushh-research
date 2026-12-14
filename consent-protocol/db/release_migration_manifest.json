@@ -419,7 +419,7 @@
     "486_scheduled_run_notifications.sql",
     "487_stripe_identity_profile_verification.sql",
     "488_one_location_circle_trip_duration_720h.sql",
-    "488_calendar_booking_links.sql"
+    "489_calendar_booking_links.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -899,6 +899,6 @@
     "486_scheduled_run_notifications.sql": "rollback/486_scheduled_run_notifications.rollback.sql",
     "487_stripe_identity_profile_verification.sql": "rollback/487_stripe_identity_profile_verification.rollback.sql",
     "488_one_location_circle_trip_duration_720h.sql": "rollback/488_one_location_circle_trip_duration_720h.rollback.sql",
-    "488_calendar_booking_links.sql": "rollback/488_calendar_booking_links.rollback.sql"
+    "489_calendar_booking_links.sql": "rollback/489_calendar_booking_links.rollback.sql"
   }
 }

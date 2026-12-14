@@ -115,7 +115,7 @@ class BookingStore:
         pool = self.pool or await get_pool()
         async with pool.acquire() as conn, conn.transaction():
             if write:
-                await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,488))", owner)
+                await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1,489))", owner)
                 await conn.execute(
                     "DELETE FROM calendar_booking_records WHERE user_id=$1 AND retire_at<=clock_timestamp()",
                     owner,
