@@ -176,6 +176,7 @@ from api.routes import (  # noqa: E402
     referral_scoring_drain,
     session,
     sse,
+    subscriptions,
     trust,
     website_pwm_research,
 )
@@ -418,6 +419,9 @@ app.include_router(website_pwm_research.router)
 
 # Consent management routes (/api/consent/...)
 app.include_router(consent.router)
+
+# Information Subscription routes (/api/consent/subscriptions/...)
+app.include_router(subscriptions.router)
 
 # Session token routes (/api/consent/issue-token, /api/user/lookup, etc.)
 app.include_router(session.router)

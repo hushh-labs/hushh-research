@@ -1,7 +1,7 @@
 {
   "contract_name": "dev_minimum_schema",
-  "expected_migration_version": 488,
-  "expected_schema_head": 488,
+  "expected_migration_version": 490,
+  "expected_schema_head": 490,
   "migration_version_policy": "minimum",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -2639,6 +2639,25 @@
       "view_count",
       "wiped_at",
       "wrapped_key_b64"
+    ],
+    "information_subscriptions": [
+      "cadence",
+      "consent_request_id",
+      "consent_token",
+      "created_at",
+      "expired_at",
+      "owner_user_id",
+      "piece_ref",
+      "price_amount_cents",
+      "price_currency",
+      "revoked_at",
+      "scope",
+      "status",
+      "subscriber_id",
+      "subscription_id",
+      "term_ends_at",
+      "term_starts_at",
+      "updated_at"
     ],
     "investor_profiles": [
       "admission_status",

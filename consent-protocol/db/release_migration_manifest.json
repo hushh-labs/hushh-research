@@ -418,7 +418,8 @@
     "485_mail_overview_scan_window.sql",
     "486_scheduled_run_notifications.sql",
     "487_stripe_identity_profile_verification.sql",
-    "488_one_location_circle_trip_duration_720h.sql"
+    "488_one_location_circle_trip_duration_720h.sql",
+    "490_information_subscriptions.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -636,7 +637,8 @@
       "475_open_ended_negotiation_escrow_and_push.sql",
       "476_open_ended_answer_revocation_and_disposal.sql",
       "477_unified_shared_ciphertext_envelopes.sql",
-      "478_live_file_grants.sql"
+      "478_live_file_grants.sql",
+      "490_information_subscriptions.sql"
     ],
     "developer": [
       "070_developer_registry.sql",
@@ -899,6 +901,7 @@
     "486_scheduled_run_notifications.sql": "rollback/486_scheduled_run_notifications.rollback.sql",
     "487_stripe_identity_profile_verification.sql": "rollback/487_stripe_identity_profile_verification.rollback.sql",
     "488_one_location_circle_trip_duration_720h.sql": "rollback/488_one_location_circle_trip_duration_720h.rollback.sql",
-    "489_feed_attention.sql": "rollback/489_feed_attention.rollback.sql"
+    "489_feed_attention.sql": "rollback/489_feed_attention.rollback.sql",
+    "490_information_subscriptions.sql": "rollback/490_information_subscriptions.rollback.sql"
   }
 }
