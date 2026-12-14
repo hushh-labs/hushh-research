@@ -1,27 +1,47 @@
 import { DIRECT_MESSAGE_MAX_LENGTH } from "@/lib/direct-messages/limits";
 
-/** Keep repetitive text bounded on phones; result counts and navigation remain message-level. */
+/** Keep repetitive text bounded on phones. Result counts and navigation remain message-level. */
 export const MESSAGE_SEARCH_HIGHLIGHT_LIMIT = 32;
 
-function literalSearchPattern(query: string): RegExp | null {
-  if (query.length > DIRECT_MESSAGE_MAX_LENGTH) return null;
-  const literal = query.trim();
-  return literal ? new RegExp(literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu") : null;
+type Range = { start: number; end: number };
+
+/** Long Unicode regex literals can overflow the engine stack even after escaping.
+ * Find a bounded prefix, then check adjacent chunks at their original UTF-16 offsets. */
+function* literalMatches(text: string, query: string): Generator<Range> {
+  if (query.length > DIRECT_MESSAGE_MAX_LENGTH) return;
+  const chunks = query.trim().match(/.{1,128}/gsu) ?? [];
+  const [prefix, ...suffix] = chunks.map((chunk, i) =>
+    new RegExp(chunk.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), i === 0 ? "giu" : "iyu"),
+  );
+  if (!prefix) return;
+  let hit: RegExpExecArray | null;
+  while ((hit = prefix.exec(text))) {
+    let end = prefix.lastIndex;
+    const matched = suffix.every(part => {
+      part.lastIndex = end;
+      if (!part.test(text)) return false;
+      end = part.lastIndex;
+      return true;
+    });
+    if (matched) {
+      yield { start: hit.index, end };
+      prefix.lastIndex = end;
+    } else {
+      // A later match can start inside this prefix. Advance one code point.
+      prefix.lastIndex = hit.index + (text.codePointAt(hit.index)! > 0xffff ? 2 : 1);
+    }
+  }
 }
 
-/** Indexing needs only the first hit, never an array of every occurrence. */
 export function messageSearchHasMatch(text: string, query: string): boolean {
-  return literalSearchPattern(query)?.test(text) ?? false;
+  return !literalMatches(text, query).next().done;
 }
 
-/** Literal ranges in original text. Remaining occurrences stay unchanged plain text after the render budget. */
-export function messageSearchRanges(text: string, query: string): { start: number; end: number }[] {
-  const pattern = literalSearchPattern(query);
-  if (!pattern) return [];
-  const ranges: { start: number; end: number }[] = [];
-  let match: RegExpExecArray | null;
-  while (ranges.length < MESSAGE_SEARCH_HIGHLIGHT_LIMIT && (match = pattern.exec(text)) !== null) {
-    ranges.push({ start: match.index, end: match.index + match[0].length });
+export function messageSearchRanges(text: string, query: string): Range[] {
+  const ranges: Range[] = [];
+  for (const hit of literalMatches(text, query)) {
+    ranges.push(hit);
+    if (ranges.length === MESSAGE_SEARCH_HIGHLIGHT_LIMIT) break;
   }
   return ranges;
 }
