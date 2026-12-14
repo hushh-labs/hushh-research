@@ -346,6 +346,15 @@ async def _ledger_review(owner: str, conversation: str, action: str, exact: dict
 async def _propose(
     tool_context: ToolContext, action: Literal["share", "trash"], arguments: dict[str, Any]
 ) -> dict[str, Any]:
+    drive_tool_name = (
+        "propose_drive_file_share" if action == "share" else "propose_drive_file_trash"
+    )
+    if getattr(tool_context, "tool_confirmation", None) is not None:
+        from hushh_mcp.one_adk.scheduled_action_approval import (
+            execute_resumed_scheduled_pod_action,
+        )
+
+        return await execute_resumed_scheduled_pod_action(tool_context, tool_name=drive_tool_name)
     owner = await _owner(tool_context)
     conversation = tool_context.state.get("hussh:conversation_id")
     if owner is None or not isinstance(conversation, str) or not conversation:
@@ -401,6 +410,27 @@ async def _propose(
             "expiresAt": issued.expires_at.isoformat(),
         },
     }
+    from hushh_mcp.one_adk.scheduled_action_approval import (
+        is_scheduled_action_surface,
+        park_scheduled_pod_action,
+    )
+
+    if is_scheduled_action_surface(tool_context):
+        return await park_scheduled_pod_action(
+            tool_context,
+            tool_name=drive_tool_name,
+            raw_arguments=arguments,
+            proposal_id=issued.directive_id,
+            connector_id="google_drive",
+            connector_label="Google Drive",
+            tool_label=confirm_label,
+            expires_at=issued.expires_at,
+            display_arguments={
+                "summary": summary,
+                "file": title,
+                **exact,
+            },
+        )
     tool_context.state[DRIVE_REVIEW_DIRECTIVE] = directive
     return {
         "status": "confirmation_required",

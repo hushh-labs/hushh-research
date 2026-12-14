@@ -140,6 +140,7 @@ it.each(["lock", "renewal"] as const)("fences an unsettled setup through %s usin
 
 it("admits only the app-owned HTTPS return for native connector sign-in", () => {
   expect(isNativeCustomConnectorReturnUri("https://one.hushh.ai/one/profile/connectors/oauth/return")).toBe(true);
+  expect(isNativeCustomConnectorReturnUri("https://stage.one.hussh.ai/one/profile/connectors/oauth/return")).toBe(true);
   expect(isNativeCustomConnectorReturnUri("http://localhost:3001/one/profile/connectors/oauth/return")).toBe(false);
   expect(isNativeCustomConnectorReturnUri("https://one.hushh.ai.evil.example/one/profile/connectors/oauth/return")).toBe(false);
   expect(isNativeCustomConnectorReturnUri("https://one.hushh.ai/one/profile/connectors/oauth/return?code=leaked")).toBe(false);

@@ -346,6 +346,95 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   repeated runs. Unit tests prove validators/authority only; the default-off
   rollout is not qualified until live model and real-provider rehearsals pass.
 
+### Declared: Personal context in Chat goal plans
+
+- Owner: the private agent's goal-planning instruction in
+  `hushh_mcp/agents/one/agent.yaml`. It decides which confirmed preferences and
+  constraints matter, and asks the owner when a missing decision changes the plan.
+- Inputs: the current conversation and information admitted to that owner turn.
+  The agent reads the relevant available sources that can change a planning
+  decision. It can use a permitted cash-flow summary or a previously synced
+  private wiki page, Calendar timing, a specific authorized email or file, and
+  fresh public facts when the search tool is available. The existing read
+  boundaries apply. Public queries exclude private details. A balance or
+  transaction snapshot cannot establish how much the owner has set aside,
+  their future income or their spending preference.
+- Output: a targeted question in Chat or the existing `propose_goal_plan`
+  review. In Dev typed Chat, a proposal can include the current draft and one
+  question with two to five possible answers. Choosing an answer sends a user
+  message. The agent decides which tasks to keep or revise in the next draft.
+  The proposal validator bounds the question, answers, steps and dates. The
+  owner confirms any save, and background runs receive no additional access.
+- Dev evaluation: compare the same car goal with two synthetic owners who have
+  different transport preferences and cash flow. Cover a current correction
+  to saved memory, inaccessible or partial finance information, and an unknown
+  spending limit. Expect differentiated tasks with known facts, one question
+  for a material unknown, and no sensitive financial details saved by default.
+
+### Declared: Saved goals and tasks in Chat
+
+- The private agent identifies an explicit request to view, edit, or complete
+  a saved item. Its Dev typed Chat tool returns a review intent and a short
+  search phrase supplied by the owner. The tool never returns record IDs or
+  reads or writes an item.
+- The Chat review loads a fresh encrypted-workspace snapshot for the active
+  owner. Matching happens in the browser. The owner selects a row if there
+  are multiple matches and confirms an edit or completion in Chat.
+- The existing Goals and Tasks writers check the reviewed revision during each
+  merge attempt. The active session must still own the review at effect time.
+  An uncertain response requires a fresh read before another change.
+- Dev acceptance covers duplicate titles, editing a saved goal without
+  creating a second one, and explicit completion of a goal and linked task.
+
+### Declared: Scheduled private-agent runs in Dev Chat
+
+- The private agent decides what the owner wants to run and which details are
+  missing. It returns typed terms through `propose_pod_schedule` and can ask
+  for the first run or the end of a repeating schedule.
+- Chat displays the terms and an inline confirmation for the current
+  authenticated turn. The proposal itself grants no authority. A separate
+  owner confirmation calls the existing scheduler with the displayed terms
+  and one request ID.
+- To view, pause, or resume a run, the private agent supplies only the operation
+  and a search phrase, or a request to refer to the last schedule changed in
+  that conversation. The app resolves the owner-scoped schedule from current
+  records. If there is more than one result, the owner chooses it in Chat.
+  The existing control checks the chosen ID and revision after confirmation.
+  Chat uses the same occurrence read and result as Tasks for a view request.
+- The scheduler admits the same private Pod and current grant, and
+  deduplicates retries for those exact terms. A scheduled Calendar read
+  has to pass the occurrence's own Calendar authorization. Completion and
+  a saved result are verified from the occurrence in Tasks.
+- When an instruction requests an outbound email and names its recipients,
+  a Dev occurrence can prepare the exact Gmail envelope. It uses the private
+  agent's existing Gmail connection and stores the proposal in its sealed
+  journal. The separate Allow once receipt binds the occurrence and action.
+  The Gmail service claims that proposal once and rechecks access before
+  sending. A missing acknowledgement does not authorize another send.
+
+### Declared: Saved task relevance for a goal
+
+- Owner: the existing `one_todo_suggestions` single-turn agent in
+  `hushh_mcp/agents/one/agent.yaml`. It ranks offered saved-task titles against
+  the current goal and can abstain.
+- Output: the existing `TaskSuggestions` schema. The editor uses the ordered
+  `source_ref` values to display the original saved-task records.
+- Opening a Goals editor or Chat plan review with task suggestions requests
+  matching for that editor. The action explains the scope before it opens.
+  Once the goal title, outcome and saved tasks are available, the agent
+  assesses up to 100 unlinked titles. Its reasons accompany the original
+  titles. The owner selects which links to save. Closing the editor or
+  changing owner or vault credentials discards pending results.
+  Validators bound inputs, reject duplicate or
+  unoffered refs, require explicit approval on each request, and revalidate the
+  current owner before returning. The additive request is Dev-only. Shared and
+  owner-direct private placement use their existing admission. The request reads no stored source,
+  writes no links and adds no information to Chat history.
+- Live eval before promotion: compare distinct and ambiguous goals against
+  closely related, superficially similar, and unrelated saved tasks. Include a
+  no-match case, owner edits and prompt-like titles. Verify that closing or
+  changing the review discards late results and saving links only selected tasks.
+
 ### Declared: Drive request package assessment
 
 - Owner: the existing Documents `agent_documents_suggestions` gene, with explicit

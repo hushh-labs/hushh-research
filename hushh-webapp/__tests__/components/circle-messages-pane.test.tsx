@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CircleMessagesPane } from "@/components/connect/circles/circle-messages-pane";
 import { parseLastMessagesSelection, readLastMessagesSelection, writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
+import { dispatchCircleChatChanged } from "@/lib/circle-chat/events";
+import { ONE_LOCATION_STATE_CHANGED_EVENT } from "@/lib/one-location/one-location-state-events";
 
 const mocks = vi.hoisted(() => ({ listCircles: vi.fn(), startChat: vi.fn(), stopChat: vi.fn() }));
 
@@ -135,6 +137,45 @@ describe("CircleMessagesPane saved selection", () => {
     expect(mocks.stopChat).toHaveBeenCalledWith("room");
   });
 
+  it("refreshes live Circle counts and photos without restarting its selected chat", async () => {
+    mocks.listCircles.mockResolvedValueOnce([circle("room")]);
+    const view = render(<CircleMessagesPane active initialCircleId="room" />);
+    await screen.findByTestId("circle-chat");
+    mocks.listCircles.mockResolvedValue([{ ...circle("room"), name: "Updated room", memberCount: 3, photoUrl: "https://example.test/new-circle.png" }]);
+    act(() => window.dispatchEvent(new CustomEvent(ONE_LOCATION_STATE_CHANGED_EVENT, { detail: {
+      userId: "viewer", domains: ["circles"], notificationType: "location_circle_photo_updated", circleId: "room", changedAt: Date.now(),
+    } })));
+    await screen.findByRole("button", { name: "Updated room 3 members" });
+    expect(screen.getByRole("heading", { name: "Updated room" })).toBeVisible();
+    expect(view.container.querySelector("img")).toHaveAttribute("src", "https://example.test/new-circle.png");
+    mocks.listCircles.mockResolvedValue([{ ...circle("room"), memberCount: 4 }]);
+    act(() => dispatchCircleChatChanged("viewer", "room", { membershipChanged: true }));
+    await screen.findByRole("button", { name: "room 4 members" });
+    expect(mocks.startChat).toHaveBeenCalledTimes(1);
+    expect(mocks.stopChat).not.toHaveBeenCalled();
+  });
+
+  it("ignores unrelated metadata events and unsubscribes the directory on unmount", async () => {
+    mocks.listCircles.mockResolvedValue([circle("room")]);
+    const view = render(<CircleMessagesPane active />);
+    await screen.findByRole("button", { name: "room 2 members" });
+    act(() => {
+      dispatchCircleChatChanged("viewer", "room");
+      dispatchCircleChatChanged("viewer", "room", { reactionsChanged: true });
+      dispatchCircleChatChanged("another-owner", "room", { membershipChanged: true });
+      for (const detail of [{ userId: "another-owner", domains: ["circles"] }, { userId: "viewer", domains: ["map_preferences"] }]) {
+        window.dispatchEvent(new CustomEvent(ONE_LOCATION_STATE_CHANGED_EVENT, { detail }));
+      }
+    });
+    expect(mocks.listCircles).toHaveBeenCalledTimes(1);
+    view.unmount();
+    act(() => {
+      dispatchCircleChatChanged("viewer", "room", { membershipChanged: true });
+      window.dispatchEvent(new CustomEvent(ONE_LOCATION_STATE_CHANGED_EVENT, { detail: { userId: "viewer", domains: ["circles"] } }));
+    });
+    expect(mocks.listCircles).toHaveBeenCalledTimes(1);
+  });
+
   it("does not restore stale membership when overlapping refreshes finish out of order", async () => {
     let finishOlder!: (items: ReturnType<typeof circle>[]) => void;
     mocks.listCircles.mockResolvedValueOnce([circle("room")])
@@ -149,6 +190,53 @@ describe("CircleMessagesPane saved selection", () => {
     // An unguarded older response would replace the newer membership here.
     expect(screen.queryByRole("button", { name: "room 2 members" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "family 2 members" })).toBeInTheDocument();
+  });
+
+  it("exposes unlock, retry, empty create/join, search reset, and Circle details header actions without dead ends", async () => {
+    mocks.listCircles.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce([]);
+    render(<CircleMessagesPane active />);
+    await screen.findByText("Circles are unavailable.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No circles yet")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Create a circle" })[0]).toHaveAttribute(
+      "href",
+      "/one/connect?tab=circles&action=create-circle",
+    );
+    expect(screen.getByRole("link", { name: "Join a circle" })).toHaveAttribute(
+      "href",
+      "/one/connect?tab=circles&action=join-circle",
+    );
+
+    mocks.listCircles.mockResolvedValue([circle("room")]);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh circles" }));
+    expect(await screen.findByRole("button", { name: "room 2 members" })).toBeInTheDocument();
+    const search = screen.getByRole("searchbox", { name: "Search circles" });
+    fireEvent.change(search, { target: { value: "missing" } });
+    expect(screen.getByText("No matching circles")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByRole("button", { name: "room 2 members" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "room 2 members" }));
+    await screen.findByTestId("circle-chat");
+    expect(screen.getByRole("link", { name: "Open room circle details" })).toHaveAttribute(
+      "href",
+      "/one/connect?tab=circles&action=circle-detail&circleId=room",
+    );
+    expect(screen.getByRole("link", { name: "Circle details" })).toHaveAttribute(
+      "href",
+      "/one/connect?tab=circles&action=circle-detail&circleId=room",
+    );
+  });
+
+  it("offers an Unlock One CTA when vault credentials are locked", async () => {
+    const { VaultContext } = await import("@/lib/vault/vault-context");
+    render(
+      <VaultContext.Provider value={{ vaultOwnerToken: null, vaultKey: null } as never}>
+        <CircleMessagesPane active />
+      </VaultContext.Provider>,
+    );
+    expect(screen.getByText("Unlock One to view your circles.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unlock One" })).toBeEnabled();
   });
 
 });

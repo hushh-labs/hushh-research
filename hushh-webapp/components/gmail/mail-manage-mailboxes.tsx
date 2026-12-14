@@ -72,8 +72,7 @@ export function MailManageMailboxes({
           <div className={styles.confirm} data-testid="mail-disconnect-confirm">
             <p className={styles.confirmTitle}>Disconnect {pending.email}?</p>
             <p className={styles.confirmBody}>
-              One stops reading this mailbox and deletes its receipts and summaries from Hussh. Your other mailboxes and
-              information saved to private memory stay.
+              One stops reading it and deletes its receipts and summaries. Other mailboxes and private memory stay.
             </p>
             <div className={styles.actions}>
               <button type="button" className={styles.secondary} disabled={working} onClick={() => setPendingId(null)}>

@@ -26,8 +26,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 from hushh_mcp.agents.email.runtime import run_email_gene
 from hushh_mcp.services.email_mail_brief import (
     AnalysisCategory,
-    MailAnalysisAnswer,
+    MailAnalysisWireAnswer,
     mail_analysis_outcome,
+    normalize_mail_analysis_answer,
+)
+from hushh_mcp.services.email_mail_brief import (
+    MailAnalysisAnswer as MailAnalysisAnswer,
 )
 from hushh_mcp.services.gmail_metadata_reader import (
     MAX_ANALYSIS_MESSAGES,
@@ -405,7 +409,7 @@ async def _analyze_rows(
         return [result for task in tasks if (result := task.result()) is not None]
 
     async def extracted(category: AnalysisCategory) -> list[dict[str, Any]]:
-        parsed = MailAnalysisAnswer.model_validate(
+        parsed = normalize_mail_analysis_answer(
             await gene_runner(
                 gene_id="agent_email_read_analyzer",
                 prompt=json.dumps(
@@ -419,7 +423,7 @@ async def _analyze_rows(
                 ),
                 user_id=user_id,
                 consent_token=consent_token,
-                output_schema=MailAnalysisAnswer,
+                output_schema=MailAnalysisWireAnswer,
                 timeout_seconds=25,
             )
         )

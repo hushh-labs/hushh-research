@@ -56,6 +56,9 @@ function locationTablistClass(): string {
     path.join(WEBAPP_ROOT, "components/app-ui/top-shell-tabs.tsx"),
     "utf8",
   );
+  // Wallet has a separate wide rail; Location takes the shared fallback arm.
+  const walletBranch = /tabSet\.id === "wallet"\s*\?\s*"[^"]*"\s*:\s*"([^"]*)"/.exec(source);
+  if (walletBranch) return walletBranch[1];
   // Anchored on the pill's own fill token, which is what makes this element the
   // Location segmented control and appears nowhere else in the file. Anchoring
   // on the width classes instead would make any edit to them throw "not found"
@@ -69,6 +72,14 @@ function locationTablistClass(): string {
 }
 
 const TABLIST_CLASS = locationTablistClass();
+
+// Read the mounted route's shell instead of assuming it still uses `agent`.
+// The old fixture kept passing when the route moved to the narrower reading
+// measure, leaving the tab rail wider than the real cards.
+const LOCATION_SHELL_WIDTH = fs.readFileSync(
+  path.join(WEBAPP_ROOT, "app/one/location/page.tsx"), "utf8",
+).match(/ref=\{locationNativeFrame\}\s+width="(agent|reading)"/)?.[1];
+if (!LOCATION_SHELL_WIDTH) throw new Error("Mounted Location shell width not found");
 
 /** The top bar's frame and the page shell's frame — the two that must agree. */
 const FRAME_CLASS = "mx-auto w-full px-[var(--page-inline-gutter-standard)]";
@@ -84,6 +95,8 @@ function tokenCss(): string {
   const css = fs.readFileSync(path.join(WEBAPP_ROOT, "app/globals.css"), "utf8");
   const agent = /--app-shell-agent:\s*([^;]+);/.exec(css);
   if (!agent) throw new Error("--app-shell-agent not found in globals.css");
+  const reading = /--app-shell-reading:\s*([^;]+);/.exec(css);
+  if (!reading) throw new Error("--app-shell-reading not found in globals.css");
 
   // Every declaration of the gutter, in source order, with the min-width it
   // sits under (the base one has none).
@@ -106,12 +119,13 @@ function tokenCss(): string {
     .sort((a, b) => a.min - b.min);
 
   return [
-    `:root{--app-shell-agent:${agent[1].trim()};--page-inline-gutter-standard:${base.value}}`,
+    `:root{--app-shell-agent:${agent[1].trim()};--app-shell-reading:${reading[1].trim()};--page-inline-gutter-standard:${base.value}}`,
     ...steps.map(
       (g) =>
         `@media (min-width:${g.min}px){:root{--page-inline-gutter-standard:${g.value}}}`,
     ),
     ".app-page-shell[data-app-shell-width=\"agent\"]{max-width:var(--app-shell-agent)}",
+    ".app-page-shell[data-app-shell-width=\"reading\"]{max-width:var(--app-shell-reading)}",
   ].join("\n");
 }
 
@@ -154,7 +168,7 @@ async function buildFixture(): Promise<string> {
     </div>
   </div>
 </div>
-<main class="app-page-shell ${FRAME_CLASS} max-w-[880px]" data-app-shell-width="agent" style="padding-top:56px">
+<main class="app-page-shell ${FRAME_CLASS}" data-app-shell-width="${LOCATION_SHELL_WIDTH}" style="padding-top:56px">
   <div class="w-full min-w-0 space-y-4">
     <div data-testid="card" data-ui-role="grouped-card" style="height:60px;background:#eee;border-radius:24px"></div>
   </div>

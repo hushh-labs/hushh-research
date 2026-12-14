@@ -114,7 +114,7 @@ def finalize_reward_round(cutoff_at: datetime, program_timezone: str) -> Finaliz
             text(
                 """
                 SELECT user_id, SUM(points) AS total
-                  FROM one_referral_score_events e
+                  FROM one_referral_visible_scores e
                  WHERE created_at < :cutoff_at
                    AND NOT EXISTS (
                      SELECT 1 FROM account_deletion_tombstones t

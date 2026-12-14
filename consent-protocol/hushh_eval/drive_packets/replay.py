@@ -44,7 +44,7 @@ OWNER = "eval-replay-owner"
 
 
 async def _replay_owner_placement(user_id: str) -> str:
-    return "shared" if user_id == OWNER else "unknown"
+    return "hussh_pods" if user_id == OWNER else "unknown"
 
 
 def _replay_account_active(user_id: str) -> None:

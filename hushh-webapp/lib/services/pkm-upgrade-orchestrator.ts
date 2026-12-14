@@ -1,5 +1,6 @@
 "use client";
 
+import { resolveAppEnvironment } from "@/lib/app-env";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { AppBackgroundTaskService } from "@/lib/services/app-background-task-service";
@@ -177,7 +178,7 @@ function canUseRehearsalMode(userId: string): boolean {
       ""
   ).trim();
   const rehearsalEnabled = process.env.NEXT_PUBLIC_PKM_UPGRADE_REHEARSAL === "true";
-  const appEnv = String(process.env.NEXT_PUBLIC_APP_ENV || "").trim().toLowerCase();
+  const appEnv = resolveAppEnvironment();
   const rehearsalEligibleEnvironment = appEnv === "development" || appEnv === "uat";
   return rehearsalEnabled && rehearsalEligibleEnvironment && Boolean(reviewerUid) && userId === reviewerUid;
 }

@@ -70,6 +70,7 @@ logger = drive_logger(__name__)
 # Quoted values are opaque: compatibility field translation and operator
 # detection must never rewrite a filename or mistake its words for syntax.
 _QUERY_PARTS = re.compile(r"('(?:\\.|[^'\\])*')")
+_DRIVE_QUERY_OPERATOR = re.compile(r"(?:\b(?:contains|in|has)\b|[!=<>])")
 
 
 def has_full_text_term(query: str) -> bool:
@@ -171,8 +172,18 @@ def rest_query(query: str) -> str:
 
     The live reader only compiles title, fullText, mimeType, sharedWithMe and
     time clauses from validated terms, so only ``title`` and ``owner`` differ.
+    If a caller passes bare keywords with no Drive query operators outside
+    quoted literals, compile them safely as a name/fullText keyword clause
+    instead of forwarding invalid ``q`` syntax to Drive REST v3.
     """
     parts = _QUERY_PARTS.split(query)
+    if not any(_DRIVE_QUERY_OPERATOR.search(part) for part in parts[::2]):
+        term = " ".join(query.split())
+        if term:
+            return (
+                f"((name contains {quote_literal(term)} or fullText contains {full_text_literal(term)}))"
+                " and trashed = false"
+            )
     for index in range(0, len(parts), 2):
         parts[index] = _TITLE.sub(lambda match: f"name {match.group(1)} ", parts[index])
         if (

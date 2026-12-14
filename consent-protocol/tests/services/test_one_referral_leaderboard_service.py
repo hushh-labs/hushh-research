@@ -202,7 +202,7 @@ def test_get_milestone_progress_reports_earned_and_the_nearest_next_milestone(mo
 
     def execute(query, params=None):
         sql = str(query)
-        if "FROM one_referral_relationships" in sql:
+        if "FROM one_referral_visible_relationships" in sql:
             return _Result([SimpleNamespace(total=7)])
         if "FROM one_referral_milestone_entitlements" in sql:
             return _Result([earned_row])
@@ -304,7 +304,7 @@ def test_get_milestone_progress_has_no_next_milestone_once_everything_is_earned(
 
     def execute(query, params=None):
         sql = str(query)
-        if "FROM one_referral_relationships" in sql:
+        if "FROM one_referral_visible_relationships" in sql:
             return _Result([SimpleNamespace(total=20)])
         if "FROM one_referral_milestone_entitlements" in sql:
             return _Result(

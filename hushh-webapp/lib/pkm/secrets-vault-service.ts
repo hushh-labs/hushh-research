@@ -37,6 +37,12 @@ import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { InformationExchangeService } from "@/lib/services/information-exchange-service";
 import { buildWebsiteCredentialItem, parseWebsiteCredentialItem, websiteCredentialSummary, websiteLoginInput, WEBSITE_SECRET_ID,
   WebsiteCredentialError, type WebsiteLoginInput, type WebsiteLoginSummary } from "./website-credential";
+import {
+  normalizeVaultGovernance,
+  serializeVaultGovernance,
+  vaultCategoryForSecretKind,
+  type VaultItemGovernance,
+} from "./vault-governance";
 
 export const SECRETS_DOMAIN = "secrets";
 const ITEMS_BRANCH = "items";
@@ -60,6 +66,17 @@ export type SecretItemSummary = {
   createdAt: string;
   filedTo: Exclude<SecretFileTo, "none"> | null;
   websiteLogin?: boolean;
+  notes?: string;
+  governance?: VaultItemGovernance;
+};
+
+export type ManualSecretInput = {
+  id?: string;
+  label: string;
+  kind: SecretKind;
+  value: string;
+  notes?: string;
+  governance?: Partial<VaultItemGovernance>;
 };
 
 export type SaveSecretCapturesResult =
@@ -89,16 +106,21 @@ function itemsOf(domainData: unknown): Record<string, Record<string, unknown>> {
 function toSummary(id: string, item: Record<string, unknown>): SecretItemSummary {
   const fileTo = String(item.file_to ?? "none");
   const filedTo = String(item.filed_to ?? "");
+  const isLogin = Boolean(parseWebsiteCredentialItem(id, item));
+  const kind = String(item.kind ?? "credential") as SecretKind;
+  const category = vaultCategoryForSecretKind(kind, isLogin);
   return {
     id,
     label: String(item.label ?? "Secret"),
-    kind: String(item.kind ?? "credential") as SecretKind,
+    kind,
     patternId: String(item.pattern_id ?? ""),
-    ...(parseWebsiteCredentialItem(id, item) ? { websiteLogin: true } : {}),
+    ...(isLogin ? { websiteLogin: true } : {}),
     fileTo: (fileTo === "wallet" || fileTo === "kyc_identity_documents" ? fileTo : "none") as SecretFileTo,
     offerNoun: typeof item.offer_noun === "string" ? item.offer_noun : null,
     createdAt: String(item.created_at ?? ""),
     filedTo: filedTo === "wallet" || filedTo === "kyc_identity_documents" ? filedTo : null,
+    ...(typeof item.notes === "string" && item.notes.trim() ? { notes: item.notes.trim() } : {}),
+    governance: normalizeVaultGovernance(item.governance, category),
   };
 }
 
@@ -488,6 +510,87 @@ export class SecretsVaultService {
         unlocked.vaultOwnerToken,
       ).catch(() => undefined);
     }
+    return result.success;
+  }
+
+  /** Manually create or update an encrypted API key, ID number, or secure note in Secrets. */
+  static async saveManualSecret(
+    context: SecretsVaultContext,
+    input: ManualSecretInput,
+  ): Promise<{ ok: boolean; id: string }> {
+    const unlocked = requireUnlocked(context);
+    const label = input.label.trim().slice(0, 128);
+    const value = input.value;
+    if (!label || !value || value.length > 16_384 || input.kind === "card_security_code") {
+      throw new WebsiteCredentialError("SECRET_ITEM_INVALID");
+    }
+    const id = input.id && SECRET_ID.test(input.id)
+      ? input.id
+      : `sec_${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`;
+    const nowIso = new Date().toISOString();
+    const category = vaultCategoryForSecretKind(input.kind, false);
+    const result = await writeItems({
+      context: unlocked,
+      beforeEffect: context.beforeEffect,
+      confirmation: { confirmedByUser: true, source: "secrets_vault", surface: "web" },
+      mutate: (items) => {
+        const existing = items[id];
+        const governance = normalizeVaultGovernance(
+          { ...(isRecord(existing?.governance) ? existing.governance : {}), ...(input.governance ?? {}) },
+          category,
+        );
+        const notes = input.notes?.trim().slice(0, 2048);
+        items[id] = {
+          ...(existing ?? {}),
+          label,
+          kind: input.kind,
+          pattern_id: typeof existing?.pattern_id === "string" && existing.pattern_id
+            ? existing.pattern_id
+            : `manual_${input.kind}`,
+          file_to: existing?.file_to ?? "none",
+          offer_noun: existing?.offer_noun ?? null,
+          value,
+          ...(notes ? { notes } : {}),
+          governance: serializeVaultGovernance(governance),
+          created_at: typeof existing?.created_at === "string" && existing.created_at ? existing.created_at : nowIso,
+          updated_at: nowIso,
+        };
+        if (!notes) delete items[id]!.notes;
+        return items;
+      },
+    });
+    return { ok: result.success, id };
+  }
+
+  /** Update PKM governance flags (Vault-only vs Blind Broker, Consent sharing) on any secret or login. */
+  static async updateSecretGovernance(
+    context: SecretsVaultContext,
+    secretId: string,
+    patch: Partial<VaultItemGovernance>,
+  ): Promise<boolean> {
+    const unlocked = requireUnlocked(context);
+    if (!SECRET_ID.test(secretId)) return false;
+    const nowIso = new Date().toISOString();
+    const result = await writeItems({
+      context: unlocked,
+      beforeEffect: context.beforeEffect,
+      confirmation: { confirmedByUser: true, source: "secrets_vault", surface: "web" },
+      mutate: (items) => {
+        const existing = items[secretId];
+        if (!existing) return items;
+        const isLogin = Boolean(parseWebsiteCredentialItem(secretId, existing));
+        const category = vaultCategoryForSecretKind(String(existing.kind ?? "credential"), isLogin);
+        const current = normalizeVaultGovernance(existing.governance, category);
+        const next = normalizeVaultGovernance({ ...current, ...patch }, category);
+        items[secretId] = {
+          ...existing,
+          governance: serializeVaultGovernance(next),
+          updated_at: nowIso,
+          ...(typeof existing.revision === "number" ? { revision: existing.revision + 1 } : {}),
+        };
+        return items;
+      },
+    });
     return result.success;
   }
 

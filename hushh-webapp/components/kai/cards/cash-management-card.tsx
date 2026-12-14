@@ -28,8 +28,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Icon } from "@/lib/morphy-ux/ui";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
 // =============================================================================
 // TYPES
 // =============================================================================
@@ -192,7 +191,6 @@ export function CashManagementCard({
   cashManagement,
   className,
 }: CashManagementCardProps) {
-  useMarketCurrency();
   const [activeTab, setActiveTab] = useState("transfers");
 
   const checkCount = cashManagement?.checking_activity?.length || 0;

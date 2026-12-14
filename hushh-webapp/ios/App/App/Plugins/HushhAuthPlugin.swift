@@ -315,6 +315,27 @@ public class HushhAuthPlugin: CAPPlugin, CAPBridgedPlugin {
         )
     }
 
+    static func clearPersistedSessionForEnvironmentSwitch() {
+        clearPersistedSessionForNativeReset()
+        OneSystemRequestInvocationCoordinator.shared.cancelRequest()
+    }
+
+    static func persistedCachedIdToken() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainServiceName,
+            kSecAttrAccount as String: "hushh_id_token",
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecSuccess, let data = item as? Data {
+            return String(data: data, encoding: .utf8)
+        }
+        return nil
+    }
+
     private func keychainSet(_ value: String, forKey key: String) {
         guard let data = value.data(using: .utf8) else { return }
         let query: [String: Any] = [
@@ -414,7 +435,7 @@ public class HushhAuthPlugin: CAPPlugin, CAPBridgedPlugin {
         ]
     }
 
-    private func decodeJwtPayload(_ token: String) -> [String: Any]? {
+    static func decodeJwtPayload(_ token: String) -> [String: Any]? {
         let parts = token.split(separator: ".")
         guard parts.count > 1 else { return nil }
 
@@ -433,7 +454,7 @@ public class HushhAuthPlugin: CAPPlugin, CAPBridgedPlugin {
         return json
     }
 
-    private func jwtExpiresAtMillis(_ token: String) -> Int64? {
+    static func jwtExpiresAtMillis(_ token: String) -> Int64? {
         guard let expValue = decodeJwtPayload(token)?["exp"] else {
             return nil
         }
@@ -452,14 +473,54 @@ public class HushhAuthPlugin: CAPPlugin, CAPBridgedPlugin {
         return nil
     }
 
-    private func isUsableCachedIdToken(_ token: String?) -> Bool {
+    static func jwtProjectMatches(_ token: String, expectedProjectId: String?) -> Bool {
+        guard let expected = expectedProjectId?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !expected.isEmpty else {
+            return true
+        }
+        guard let payload = decodeJwtPayload(token),
+              let aud = payload["aud"] as? String,
+              let iss = payload["iss"] as? String else {
+            return false
+        }
+        return aud == expected && iss == "https://securetoken.google.com/\(expected)"
+    }
+
+    static func isUsableCachedIdToken(
+        _ token: String?,
+        expectedProjectId: String?,
+        nowMillis: Double = Date().timeIntervalSince1970 * 1000
+    ) -> Bool {
         guard let token, !token.isEmpty,
+              jwtProjectMatches(token, expectedProjectId: expectedProjectId),
               let expiresAtMs = jwtExpiresAtMillis(token) else {
             return false
         }
 
-        let minRemainingMs = Date().timeIntervalSince1970 * 1000 + 60_000
+        let minRemainingMs = nowMillis + 60_000
         return Double(expiresAtMs) > minRemainingMs
+    }
+
+    private func decodeJwtPayload(_ token: String) -> [String: Any]? {
+        Self.decodeJwtPayload(token)
+    }
+
+    private func jwtExpiresAtMillis(_ token: String) -> Int64? {
+        Self.jwtExpiresAtMillis(token)
+    }
+
+    private func isUsableCachedIdToken(_ token: String?) -> Bool {
+        guard let token, !token.isEmpty else {
+            return false
+        }
+        let expectedProjectId = HushhFirebaseIdentity.app?.options.projectID
+        if !Self.jwtProjectMatches(token, expectedProjectId: expectedProjectId) {
+            currentIdToken = nil
+            currentAccessToken = nil
+            Self.clearPersistedSessionForEnvironmentSwitch()
+            return false
+        }
+        return Self.isUsableCachedIdToken(token, expectedProjectId: expectedProjectId)
     }
 
     private func freshCachedIdToken() -> String? {
@@ -1365,11 +1426,11 @@ public class HushhAuthPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // MARK: - Sign Out
     @objc func signOut(_ call: CAPPluginCall) {
-        let departingUser = Auth.auth().currentUser
+        let departingUser = HushhFirebaseIdentity.auth.currentUser
         Task { @MainActor in
-            guard Auth.auth().currentUser === departingUser else { call.reject("Session changed."); return }
+            guard HushhFirebaseIdentity.auth.currentUser === departingUser else { call.reject("Session changed."); return }
             await CallingCoordinator.shared.prepareSignOut(firebaseUid: departingUser?.uid)
-            guard Auth.auth().currentUser === departingUser else { call.reject("Session changed."); return }
+            guard HushhFirebaseIdentity.auth.currentUser === departingUser else { call.reject("Session changed."); return }
             self.finishNativeSignOut(call)
         }
     }

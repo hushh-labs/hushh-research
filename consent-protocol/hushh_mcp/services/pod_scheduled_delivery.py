@@ -181,10 +181,12 @@ class ResidentScheduledDelivery:
             rows, _ = await runtime.journal.snapshot()
             for row in rows.values():
                 if row.get("state") == "scheduled" and isinstance(row.get("next_run_at"), int):
-                    occ = make_occurrence_id(
-                        row["id"], int(row["revision"]), int(row["next_run_at"])
-                    )
-                    self._arm(row["id"], int(row["revision"]), occ, int(row["next_run_at"]))
+                    # A successful offer advances the journal revision, but the worker
+                    # must receive the exact delivery identity committed before that offer.
+                    revision = row["delivery_revision"]
+                    due_at = row["next_run_at"]
+                    occ = make_occurrence_id(row["id"], revision, due_at)
+                    self._arm(row["id"], revision, occ, due_at)
             self._rehydrated = True
         except Exception:
             return

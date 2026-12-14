@@ -80,7 +80,7 @@
 .moverCompany { --app-tertiary-label: var(--app-secondary-label); }
 @media (min-width: 640px) {
   .moverGroups { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 0; }
-  .moverGroup { grid-row: span 4; grid-template-rows: subgrid; }
+  .moverGroups > .moverGroup { grid-row: span var(--market-mover-tracks); grid-template-rows: subgrid; }
 }
 .newsTitle {
   display: -webkit-box;

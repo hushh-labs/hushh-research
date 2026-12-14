@@ -21,7 +21,7 @@ import { toHoldingViewModel } from "@/components/kai/holdings/holding-view-model
 import { HoldingAcquisitionDateField } from "@/components/kai/holdings/holding-acquisition-date-field";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { cn } from "@/lib/utils";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
 import { Button } from "@/components/ui/button";
 import {
   getTickerUniverseSnapshot,
@@ -59,6 +59,25 @@ function getLocalDateIso(date: Date = new Date()): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
+}
+
+function normalizeEditableAssetType(
+  holding: Partial<Holding>,
+  cashLike: boolean,
+): "equity" | "fixed_income" | "cash_equivalent" | "real_asset" | "other" {
+  if (cashLike) return "cash_equivalent";
+  const raw = String(holding.asset_type || holding.asset_class || "").trim().toLowerCase();
+  if (raw === "cash_equivalent" || raw.includes("cash") || raw.includes("money market") || raw.includes("sweep")) {
+    return "cash_equivalent";
+  }
+  if (raw === "fixed_income" || raw.includes("fixed income") || raw.includes("bond") || raw.includes("treasury") || raw.includes("municipal")) {
+    return "fixed_income";
+  }
+  if (raw === "real_asset" || raw.includes("real asset") || raw.includes("real estate") || raw.includes("reit") || raw.includes("commod") || raw.includes("gold")) {
+    return "real_asset";
+  }
+  if (raw === "other") return "other";
+  return "equity";
 }
 
 function getTickerMetadataLabel(row: TickerUniverseRow): string {
@@ -579,11 +598,17 @@ export function EditHoldingModal({
             </label>
             <select
               id="holding-asset-type"
-              value={
-                formData.asset_type ||
-                (cashLike ? "cash_equivalent" : "equity")
-              }
-              onChange={(e) => handleChange("asset_type", e.target.value)}
+              value={normalizeEditableAssetType(formData, cashLike)}
+              onChange={(e) => {
+                const nextAssetType = e.target.value;
+                setFormData((prev) => ({
+                  ...prev,
+                  asset_type: nextAssetType,
+                  asset_class: nextAssetType,
+                  instrument_kind: nextAssetType,
+                  is_cash_equivalent: nextAssetType === "cash_equivalent",
+                }));
+              }}
               className="w-full h-12 px-4 rounded-xl border border-border bg-background outline-none focus:border-primary transition-colors text-sm"
             >
               <option value="equity">Equities</option>

@@ -8,6 +8,7 @@ import {
   readPendingAttribution,
 } from "@/lib/referral/pending-attribution";
 import { ReferralService } from "@/lib/services/referral-service";
+import { notifyReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 
 /**
  * Redeem a pending referral attribution once the person is signed in.
@@ -24,7 +25,7 @@ import { ReferralService } from "@/lib/services/referral-service";
  * attribution until successful redemption or its existing local expiry.
  */
 export function useRedeemReferralAttribution(): void {
-  const { user, loading } = useAuth();
+  const { user, userId, loading } = useAuth();
 
   useEffect(() => {
     if (loading || !user) return;
@@ -38,6 +39,9 @@ export function useRedeemReferralAttribution(): void {
         const idToken = await user.getIdToken();
         if (cancelled) return;
         const result = await ReferralService.bind({ idToken, attributionId });
+        if (!cancelled && (result.status === "bound" || result.status === "already_referred")) {
+          notifyReferralPresenceEligibilityChanged(userId ?? user.uid);
+        }
         if (!cancelled && result.status !== "unavailable" && readPendingAttribution() === attributionId) clearPendingAttribution();
       } catch { /* Preserve the attribution through transient failures. */ }
       finally { pending = false; }
@@ -47,5 +51,5 @@ export function useRedeemReferralAttribution(): void {
     window.addEventListener("online", retry);
     const timer = window.setInterval(retry, 30_000);
     return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener("online", retry); };
-  }, [loading, user]);
+  }, [loading, user, userId]);
 }

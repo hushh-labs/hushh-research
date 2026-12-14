@@ -104,6 +104,25 @@ async function provisionRecipientKey(params: BootstrapParams, assertCurrent: () 
       strictRecovery: params.strictRecovery,
     });
     assertCurrent();
+    // Skip the redundant POST /keys/register round-trip when the server already
+    // holds this exact vault-synced keypair and encrypted private-key backup.
+    if (
+      resolved.needsRegister === false &&
+      remoteBackup?.keyId === resolved.keyId &&
+      remoteBackup.publicKeyJwk &&
+      remoteBackup.encryptedPrivateKeyJwk
+    ) {
+      return {
+        userId,
+        displayName: "",
+        phoneVerified: true,
+        keyId: resolved.keyId,
+        publicKeyJwk: resolved.publicKeyJwk,
+        keyAlgorithm: resolved.algorithm,
+        keyRegisteredAt: remoteBackup.keyRegisteredAt ?? null,
+        canReceiveLocation: true,
+      };
+    }
     // Register idempotently. The backend upsert keeps the same key active and
     // COALESCEs the blob, so re-registering an already-synced key is a no-op that
     // also backfills the blob when this device generated/holds it.

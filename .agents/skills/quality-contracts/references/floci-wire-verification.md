@@ -26,8 +26,8 @@ Use this reference when selecting backend/multi-cloud tests, auditing storage or
 
 ```bash
 ./bin/hushh protocol floci
-# or inside consent-protocol:
-./bin/consent-protocol floci
+# or inside consent-protocol/:
+cd consent-protocol && ./bin/consent-protocol floci
 ```
 
 ## CI Validation Profile Calibration

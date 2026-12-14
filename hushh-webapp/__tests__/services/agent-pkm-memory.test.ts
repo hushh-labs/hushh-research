@@ -5,7 +5,9 @@ const apiFetchMock = vi.fn();
 vi.mock("@/lib/services/api-service", () => ({
   ApiService: {
     apiFetch: (...args: unknown[]) => apiFetchMock(...args),
-    getPersonalAgentStatusForRouting: async () => ({ hostingMode: "shared" }),
+    ownerPodRequest: (route: string, init?: unknown) =>
+      apiFetchMock(route.startsWith("memory/") ? `/api/pkm/${route}` : `/api/one/pod/${route}`, init),
+    getPersonalAgentStatusForRouting: async () => ({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" }),
   },
 }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: () => ({ uid: "user_1" }) } }));
@@ -21,6 +23,7 @@ vi.mock("@/lib/profile/pkm-agent-lab-capture", () => ({
 vi.mock("@/lib/services/personal-knowledge-model-service", () => ({
   PersonalKnowledgeModelService: {
     getMetadata: (...args: unknown[]) => pkmGetMetadataMock(...args),
+    getMutationSharingImpact: async () => ({ activeGrantCount: 0, affectedAgents: [] }),
   },
 }));
 
@@ -1452,7 +1455,7 @@ describe("agent PKM memory helpers", () => {
       expect.objectContaining({
         method: "POST",
         headers: expect.objectContaining({
-          Authorization: "Bearer vault_token",
+          "Content-Type": "application/json",
         }),
       })
     );

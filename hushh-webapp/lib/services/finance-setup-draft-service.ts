@@ -2,9 +2,16 @@
 
 import { commitStatementPortfolio } from "@/lib/kai/import/commit-statement-portfolio";
 import { DeviceResourceCacheService } from "@/lib/services/device-resource-cache-service";
+import {
+  LocalDeviceKeyService,
+  decryptWithLocalDeviceKey,
+  encryptWithLocalDeviceKey,
+} from "@/lib/services/secure-resource-cache-service";
+import type { EncryptedPayload } from "@/lib/vault/encrypt";
 
 const RESOURCE_KEY = "setup_finance_review_draft:v1";
 const DRAFT_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ephemeralDeviceKeys = new Map<string, Promise<CryptoKey>>();
 
 type FinancialRecord = Record<string, unknown>;
 
@@ -14,10 +21,51 @@ export type FinanceSetupReviewDraft = {
   stagedAt: string;
 };
 
+type SealedFinanceSetupReviewDraft = {
+  sealedVersion: 1;
+  payload: EncryptedPayload;
+};
+
 function asRecord(value: unknown): FinancialRecord {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as FinancialRecord)
     : {};
+}
+
+function isSealedDraft(value: unknown): value is SealedFinanceSetupReviewDraft {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const candidate = value as Partial<SealedFinanceSetupReviewDraft>;
+  return (
+    candidate.sealedVersion === 1 &&
+    Boolean(candidate.payload) &&
+    typeof candidate.payload === "object" &&
+    typeof candidate.payload.ciphertext === "string" &&
+    typeof candidate.payload.iv === "string" &&
+    typeof candidate.payload.tag === "string"
+  );
+}
+
+async function resolveDraftSealingKey(userId: string): Promise<CryptoKey> {
+  const persisted = await LocalDeviceKeyService.ensure(userId).catch(() => null);
+  if (persisted) {
+    return persisted;
+  }
+  const existing = ephemeralDeviceKeys.get(userId);
+  if (existing) {
+    return existing;
+  }
+  if (typeof globalThis.crypto === "undefined" || !globalThis.crypto.subtle) {
+    throw new Error("Local finance draft sealing requires Web Crypto.");
+  }
+  const generated = globalThis.crypto.subtle.generateKey(
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  ephemeralDeviceKeys.set(userId, generated);
+  return generated;
 }
 
 function normalizeDraft(value: unknown): FinanceSetupReviewDraft | null {
@@ -39,8 +87,9 @@ function normalizeDraft(value: unknown): FinanceSetupReviewDraft | null {
  * A bounded bridge between normal Finance setup and the required master vault
  * action. It intentionally accepts only reviewed, structured portfolio
  * information — never a statement file, a Plaid token, a provider credential,
- * or a vault key. The record is user-scoped, expires automatically, and is
- * erased only after its authoritative encrypted PKM commit succeeds.
+ * or a vault key. Payloads are sealed with a non-extractable per-UID AES-GCM
+ * device key before crossing into browser persistence, expire automatically,
+ * and are erased after the authoritative encrypted PKM commit succeeds.
  */
 export class FinanceSetupDraftService {
   static async stage(params: {
@@ -50,28 +99,43 @@ export class FinanceSetupDraftService {
     if (!params.userId) throw new Error("A signed-in user is required.");
 
     // JSON round-tripping rejects non-serializable values and drops UI-only
-    // prototypes before the browser persistence boundary.
+    // prototypes before sealing across the browser persistence boundary.
     const portfolio = JSON.parse(JSON.stringify(params.portfolio)) as FinancialRecord;
-    await DeviceResourceCacheService.write<FinanceSetupReviewDraft>({
+    const draft: FinanceSetupReviewDraft = {
+      version: 1,
+      portfolio,
+      stagedAt: new Date().toISOString(),
+    };
+    const key = await resolveDraftSealingKey(params.userId);
+    const payload = await encryptWithLocalDeviceKey(JSON.stringify(draft), key);
+    await DeviceResourceCacheService.write<SealedFinanceSetupReviewDraft>({
       userId: params.userId,
       resourceKey: RESOURCE_KEY,
       ttlMs: DRAFT_TTL_MS,
       value: {
-        version: 1,
-        portfolio,
-        stagedAt: new Date().toISOString(),
+        sealedVersion: 1,
+        payload,
       },
     });
   }
 
   static async load(userId: string): Promise<FinanceSetupReviewDraft | null> {
     if (!userId) return null;
-    return normalizeDraft(
-      await DeviceResourceCacheService.read<unknown>({
-        userId,
-        resourceKey: RESOURCE_KEY,
-      }),
-    );
+    const stored = await DeviceResourceCacheService.read<unknown>({
+      userId,
+      resourceKey: RESOURCE_KEY,
+    });
+    if (!stored) return null;
+    if (isSealedDraft(stored)) {
+      try {
+        const key = await resolveDraftSealingKey(userId);
+        const plaintext = await decryptWithLocalDeviceKey(stored.payload, key);
+        return normalizeDraft(JSON.parse(plaintext));
+      } catch {
+        return null;
+      }
+    }
+    return normalizeDraft(stored);
   }
 
   static async hasPending(userId: string): Promise<boolean> {
@@ -80,6 +144,7 @@ export class FinanceSetupDraftService {
 
   static async clear(userId: string): Promise<void> {
     if (!userId) return;
+    ephemeralDeviceKeys.delete(userId);
     await DeviceResourceCacheService.invalidateResource(userId, RESOURCE_KEY);
   }
 

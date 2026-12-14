@@ -144,4 +144,47 @@ describe("Messages action count", () => {
     act(() => { dispatchFeedStateChanged("arrived"); window.dispatchEvent(new Event("online")); });
     expect(mocks.unreadCount).toHaveBeenCalledTimes(1);
   });
+
+  it("coalesces passive wake bursts while still invalidating on live message mutations", async () => {
+    const user = owner("owner");
+    const firstWake = deferred<number>();
+    const secondWake = deferred<number>();
+    const afterMutation = deferred<number>();
+    mocks.unreadCount
+      .mockReturnValueOnce(firstWake.promise)
+      .mockReturnValueOnce(secondWake.promise)
+      .mockReturnValueOnce(afterMutation.promise);
+
+    const { result } = renderHook(() => useDirectMessagesUnreadCount(user, user.uid));
+    await waitFor(() => expect(mocks.unreadCount).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("focus"));
+      mocks.subscribeLifecycle.mock.calls[0][0]();
+    });
+    const task = mocks.registerPeriodicTask.mock.calls[0][0];
+    await act(async () => { await task.run(); });
+    expect(mocks.unreadCount).toHaveBeenCalledTimes(1);
+
+    await act(async () => { firstWake.resolve(4); });
+    expect(result.current).toBe(4);
+    expect(mocks.unreadCount).toHaveBeenCalledTimes(1);
+
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    await waitFor(() => expect(mocks.unreadCount).toHaveBeenCalledTimes(2));
+    act(() => {
+      dispatchDirectMessagesUpdated({
+        userId: user.uid,
+        conversationId: "chat",
+        messageId: "m1",
+        source: "sse",
+      });
+    });
+    await act(async () => { secondWake.resolve(4); });
+    await waitFor(() => expect(mocks.unreadCount).toHaveBeenCalledTimes(3));
+    expect(result.current).toBe(4);
+    await act(async () => { afterMutation.resolve(5); });
+    expect(result.current).toBe(5);
+  });
 });

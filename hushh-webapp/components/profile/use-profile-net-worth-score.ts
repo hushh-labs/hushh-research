@@ -17,14 +17,28 @@ export function useProfileNetWorthScore({
   isVaultUnlocked: boolean; vaultKey: string | null | undefined; vaultOwnerToken: string | null | undefined;
   open: () => void; returnPath: () => string;
 }) {
-  const nwsUnlocked = nwsVisible && !!applicationOwnerId && isVaultUnlocked &&
+  const nwsUnlocked = !!applicationOwnerId && isVaultUnlocked &&
     !!vaultKey && !!vaultOwnerToken;
+  const [nwsActivatedOwnerId, setNwsActivatedOwnerId] = useState<string | null>(
+    nwsVisible && applicationOwnerId ? applicationOwnerId : null,
+  );
+  useEffect(() => {
+    if (!applicationOwnerId) {
+      setNwsActivatedOwnerId(null);
+      return;
+    }
+    if (nwsVisible) {
+      setNwsActivatedOwnerId(applicationOwnerId);
+    }
+  }, [applicationOwnerId, nwsVisible]);
+  const nwsResourceEnabled =
+    nwsUnlocked && (nwsVisible || nwsActivatedOwnerId === applicationOwnerId);
   const nwsFinancial = usePkmDomainResource({
     userId: applicationOwnerId ?? "",
     domain: "financial",
     vaultKey,
     vaultOwnerToken,
-    enabled: nwsUnlocked,
+    enabled: nwsResourceEnabled,
   });
   const nwsData = nwsUnlocked && nwsFinancial.data?.key.userId === applicationOwnerId
     ? nwsFinancial.data?.data as FinancialDomain | undefined : undefined;

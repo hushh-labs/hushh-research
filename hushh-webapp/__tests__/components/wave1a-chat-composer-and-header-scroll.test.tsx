@@ -168,6 +168,41 @@ describe("Wave 1A chat composer clickability & header scroll-up expansion", () =
     expect(section.style.getPropertyValue("--one-header-compact")).toBe("1.0000");
   });
 
+  it("retires Cloud's pending header snap when Puppy opens and restores the active scroll position", () => {
+    vi.useFakeTimers();
+    const section = document.createElement("section");
+    section.dataset.oneChatSplitSection = "true";
+    const cloud = document.createElement("div");
+    cloud.dataset.oneTranscriptViewport = "true";
+    const puppy = document.createElement("div");
+    section.append(cloud, puppy);
+    document.body.appendChild(section);
+    const sync = AgentChatWorkspaceModule.syncHeaderScrollCompaction;
+    const compact = () => section.style.getPropertyValue("--one-header-compact");
+    try {
+      section.dataset.agentSurfaceMode = "one";
+      sync(cloud, { reset: true });
+      cloud.scrollTop = 60;
+      sync(cloud);
+      expect(Number(compact())).toBeGreaterThan(0);
+      section.dataset.agentSurfaceMode = "puppy";
+      sync(puppy, { reset: true });
+      sync(cloud, { reset: true });
+      vi.advanceTimersByTime(500);
+      expect(compact()).toBe("0.0000");
+      expect(section.hasAttribute("data-one-scrolled")).toBe(false);
+      puppy.scrollTop = 120;
+      sync(puppy);
+      expect(compact()).toBe("1.0000");
+      section.dataset.agentSurfaceMode = "one";
+      sync(cloud, { reset: true });
+      expect(compact()).toBe("0.6250");
+    } finally {
+      section.remove();
+      vi.useRealTimers();
+    }
+  });
+
   it("distinguishes zero-attendee personal Calendar blocks from external-guest proposals for bare replies", async () => {
     const { isPersonalCalendarBlockProposal } = AgentChatWorkspaceModule;
     const { isBareAffirmativeReviewReply, isBareReviewReply } = await import(

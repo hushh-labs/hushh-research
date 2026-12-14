@@ -682,6 +682,7 @@ def test_edit_reencrypts_and_reaction_is_persisted_for_the_authenticated_partici
     action_row = _action_message()
     calls: list[tuple[str, dict]] = []
     monkeypatch.setattr(service, "_message_action_row", lambda *_args: action_row)
+    monkeypatch.setattr(service, "_require_active_connection", lambda *_args: "conn-1")
 
     def execute_one(sql, params=None):
         calls.append((sql, params or {}))
@@ -729,11 +730,66 @@ def test_edit_preserves_encrypted_attachment_metadata(monkeypatch):
     )
     service = _service(cipher)
     monkeypatch.setattr(service, "_message_action_row", lambda *_args: _action_message())
+    monkeypatch.setattr(service, "_require_active_connection", lambda *_args: "conn-1")
     monkeypatch.setattr(service, "_execute_one", lambda *_args, **_kwargs: {"id": _MESSAGE_ID})
 
     service.edit_message("alice", _CONVERSATION_ID, _MESSAGE_ID, content="new caption")
 
     assert _opened_message_content(cipher.sealed[0][0]) == ("new caption", attachment)
+
+
+def test_edit_preserves_voice_duration_metadata(monkeypatch):
+    cipher = _Cipher()
+    raw = _voice_wav(1000)
+    normalized = normalize_direct_attachment(
+        {
+            "name": "Voice message.wav",
+            "mimeType": "audio/wav",
+            "data": base64.urlsafe_b64encode(raw).decode().rstrip("="),
+        }
+    )
+    monkeypatch.setattr(
+        cipher, "open", lambda _row: _stored_message_content("initial note", normalized)
+    )
+    service = _service(cipher)
+    monkeypatch.setattr(service, "_message_action_row", lambda *_args: _action_message())
+    monkeypatch.setattr(service, "_require_active_connection", lambda *_args: "conn-1")
+    monkeypatch.setattr(service, "_execute_one", lambda *_args, **_kwargs: {"id": _MESSAGE_ID})
+
+    service.edit_message("alice", _CONVERSATION_ID, _MESSAGE_ID, content="updated note")
+
+    assert _opened_message_content(cipher.sealed[0][0]) == (
+        "updated note",
+        {
+            "name": "Voice message.wav",
+            "mimeType": "audio/wav",
+            "kind": "document",
+            "size": normalized["size"],
+            "durationMs": 1000,
+        },
+    )
+
+    doc_cipher = _Cipher()
+    pdf_attachment = {
+        "name": "doc.pdf",
+        "mimeType": "application/pdf",
+        "kind": "document",
+        "size": 99,
+    }
+    monkeypatch.setattr(
+        doc_cipher, "open", lambda _row: _stored_message_content("old pdf note", pdf_attachment)
+    )
+    doc_service = _service(doc_cipher)
+    monkeypatch.setattr(doc_service, "_message_action_row", lambda *_args: _action_message())
+    monkeypatch.setattr(doc_service, "_require_active_connection", lambda *_args: "conn-1")
+    monkeypatch.setattr(doc_service, "_execute_one", lambda *_args, **_kwargs: {"id": _MESSAGE_ID})
+
+    doc_service.edit_message("alice", _CONVERSATION_ID, _MESSAGE_ID, content="new pdf note")
+
+    content, reopened_pdf = _opened_message_content(doc_cipher.sealed[0][0])
+    assert content == "new pdf note"
+    assert reopened_pdf == pdf_attachment
+    assert "durationMs" not in reopened_pdf
 
 
 @pytest.mark.parametrize("emoji", ["❤️", "👍🏽", "👩🏽‍💻", "🇮🇳", "1️⃣", "👨‍👩‍👧‍👦"])
@@ -742,6 +798,7 @@ def test_reaction_adds_a_distinct_emoji_without_replacing_existing_reactions(mon
     action_row = _action_message()
     calls: list[tuple[str, dict]] = []
     monkeypatch.setattr(service, "_message_action_row", lambda *_args: action_row)
+    monkeypatch.setattr(service, "_require_active_connection", lambda *_args: "conn-1")
 
     def execute_one(sql, params=None):
         calls.append((sql, params or {}))
@@ -772,9 +829,29 @@ def test_reaction_rejects_non_catalogue_values_before_storage(monkeypatch, emoji
     assert error.value.code == "DIRECT_MESSAGE_REACTION_INVALID"
 
 
-def test_delete_for_me_uses_the_viewers_participant_visibility_field(monkeypatch):
+@pytest.mark.parametrize("viewer", ["alice", "bob"])
+def test_delete_for_me_uses_the_viewers_participant_visibility_field(monkeypatch, viewer):
+    from contextlib import contextmanager
+
+    monkeypatch.setenv(
+        "DIRECT_MESSAGE_ROUTE_KEY_V1", base64.urlsafe_b64encode(b"\x11" * 32).decode()
+    )
     service = _service()
     calls: list[tuple[str, dict]] = []
+    events = []
+    order = []
+
+    @contextmanager
+    def transaction():
+        yield
+        order.append("committed")
+
+    def notify(owner, event):
+        order.append("notified")
+        events.append((owner, event))
+
+    monkeypatch.setattr(service, "_transaction", transaction)
+    monkeypatch.setattr(service, "_event_notifier", notify)
     monkeypatch.setattr(
         service,
         "_message_action_row",
@@ -786,10 +863,51 @@ def test_delete_for_me_uses_the_viewers_participant_visibility_field(monkeypatch
         lambda sql, params=None: calls.append((sql, params or {})) or {"id": _MESSAGE_ID},
     )
 
-    result = service.delete_message("bob", _CONVERSATION_ID, _MESSAGE_ID, scope="me")
+    result = service.delete_message(viewer, _CONVERSATION_ID, _MESSAGE_ID, scope="me")
 
     assert result == {"scope": "me", "message": None}
-    assert "SET deleted_for_recipient_at = NOW()" in calls[0][0]
+    field = "sender" if viewer == "alice" else "recipient"
+    assert f"SET deleted_for_{field}_at = NOW()" in calls[0][0]
+    assert order == ["committed", "notified"]
+    assert [owner for owner, _event in events] == [viewer]
+    event = events[0][1]
+    assert event["type"] == "direct_message"
+    assert event["conversation_id"] == _CONVERSATION_ID
+    assert event["direct_message_id"] == _MESSAGE_ID
+
+
+@pytest.mark.parametrize("failure", ["write", "notification"])
+def test_private_delete_only_notifies_after_success_and_tolerates_notification_failure(
+    monkeypatch, failure
+):
+    monkeypatch.setenv(
+        "DIRECT_MESSAGE_ROUTE_KEY_V1", base64.urlsafe_b64encode(b"\x11" * 32).decode()
+    )
+    service = _service()
+    events = []
+    monkeypatch.setattr(service, "_message_action_row", lambda *_a, **_k: _action_message())
+
+    def write(*_args, **_kwargs):
+        if failure == "write":
+            raise RuntimeError("Fixture write refused")
+        return {"id": _MESSAGE_ID}
+
+    def notify(owner, _event):
+        events.append(owner)
+        raise RuntimeError("Fixture notification unavailable")
+
+    monkeypatch.setattr(service, "_execute_one", write)
+    monkeypatch.setattr(service, "_event_notifier", notify)
+    if failure == "write":
+        with pytest.raises(DirectMessagesError):
+            service.delete_message("alice", _CONVERSATION_ID, _MESSAGE_ID, scope="me")
+        assert events == []
+    else:
+        assert service.delete_message("alice", _CONVERSATION_ID, _MESSAGE_ID, scope="me") == {
+            "scope": "me",
+            "message": None,
+        }
+        assert events == ["alice"]
 
 
 def test_block_requires_an_existing_relationship_and_persists_a_directed_row(monkeypatch):
@@ -811,3 +929,114 @@ def test_block_requires_an_existing_relationship_and_persists_a_directed_row(mon
 
     assert result["blocked"] is True
     assert any("INSERT INTO direct_message_blocks" in sql for sql, _ in calls)
+
+
+@pytest.mark.parametrize("action", ["edit", "react", "remove_reaction"])
+@pytest.mark.parametrize(
+    ("blocked_row", "active_row", "expected_code"),
+    [
+        ({"blocked": 1}, None, "DIRECT_MESSAGE_BLOCKED"),
+        (None, None, "DIRECT_MESSAGE_CONNECTION_REQUIRED"),
+    ],
+)
+def test_edit_and_reactions_reject_blocked_or_disconnected_pair_before_write(
+    monkeypatch, action, blocked_row, active_row, expected_code
+):
+    service = _service()
+    action_row = _action_message()
+    calls: list[str] = []
+    monkeypatch.setattr(service, "_message_action_row", lambda *_args: action_row)
+
+    def execute_one(sql, _params=None):
+        calls.append(sql)
+        if "FROM direct_message_blocks" in sql:
+            return blocked_row
+        if "FROM connections" in sql:
+            return active_row
+        pytest.fail(f"mutation SQL reached despite {expected_code}: {sql}")
+
+    monkeypatch.setattr(service, "_execute_one", execute_one)
+
+    with pytest.raises(DirectMessagesError) as error:
+        if action == "edit":
+            service.edit_message("alice", _CONVERSATION_ID, _MESSAGE_ID, content="updated")
+        elif action == "react":
+            service.react_to_message("alice", _CONVERSATION_ID, _MESSAGE_ID, emoji="❤️")
+        else:
+            service.remove_reaction("alice", _CONVERSATION_ID, _MESSAGE_ID, emoji="❤️")
+
+    assert error.value.status_code == 403
+    assert error.value.code == expected_code
+    assert not any(
+        token in sql
+        for sql in calls
+        for token in (
+            "UPDATE messages",
+            "INSERT INTO direct_message_reactions",
+            "DELETE FROM direct_message_reactions",
+        )
+    )
+
+
+@pytest.mark.parametrize("action", ["edit", "react", "remove_reaction"])
+def test_edit_and_reactions_lock_connection_graph_before_message_row(monkeypatch, action):
+    from contextlib import contextmanager
+
+    import hushh_mcp.services.direct_messages_service as dm_module
+
+    service = _service()
+    sentinel_conn = object()
+    order: list[object] = []
+
+    @contextmanager
+    def tx():
+        yield sentinel_conn
+
+    def fake_lock(conn, *, user_ids):
+        assert conn is sentinel_conn
+        order.append(("lock_connection_graph_users", sorted(user_ids)))
+
+    def fake_action_row(*_args):
+        order.append("_message_action_row")
+        return _action_message()
+
+    def fake_require_active(viewer, peer):
+        order.append(("_require_active_connection", viewer, peer))
+        return "conn-1"
+
+    def fake_execute_one(sql, _params=None):
+        if "FROM conversations" in sql and "FOR" not in sql:
+            order.append("pair_lookup")
+            return {"participant_a_user_id": "alice", "participant_b_user_id": "bob"}
+        if any(
+            token in sql
+            for token in (
+                "UPDATE messages",
+                "INSERT INTO direct_message_reactions",
+                "DELETE FROM direct_message_reactions",
+            )
+        ):
+            order.append("mutation")
+            return {"id": _MESSAGE_ID, "message_id": _MESSAGE_ID}
+        return None
+
+    monkeypatch.setattr(dm_module, "lock_connection_graph_users", fake_lock)
+    monkeypatch.setattr(service, "_transaction", tx)
+    monkeypatch.setattr(service, "_message_action_row", fake_action_row)
+    monkeypatch.setattr(service, "_require_active_connection", fake_require_active)
+    monkeypatch.setattr(service, "_execute_one", fake_execute_one)
+
+    if action == "edit":
+        service.edit_message("alice", _CONVERSATION_ID, _MESSAGE_ID, content="updated")
+    elif action == "react":
+        service.react_to_message("alice", _CONVERSATION_ID, _MESSAGE_ID, emoji="👍")
+    else:
+        service.remove_reaction("alice", _CONVERSATION_ID, _MESSAGE_ID, emoji="👍")
+
+    assert order[:5] == [
+        "pair_lookup",
+        ("lock_connection_graph_users", ["alice", "bob"]),
+        "_message_action_row",
+        ("_require_active_connection", "alice", "bob"),
+        "mutation",
+    ]

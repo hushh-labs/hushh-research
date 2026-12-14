@@ -350,13 +350,17 @@ export function registerAdvisorReviewChecks(
     await mount(page, 960);
     await toggle.click();
     await expect(takeaway).toBeVisible();
-    await expect(review.getByRole("button", { name: "Allow portfolio review" })).toHaveCount(0);
+    await expect(review.getByRole("button", { name: "Review this portfolio" })).toHaveCount(0);
     await expect(page.locator("body")).not.toHaveAttribute(calls);
 
     await page.getByRole("button", { name: "Update sample portfolio" }).click();
     await expect(takeaway).toHaveCount(0);
-    await expect(review.getByText("Select or save a portfolio to get a review.")).toBeVisible();
+    const confirm = review.getByRole("button", { name: "Review this portfolio" });
+    await expect(confirm).toHaveAccessibleDescription("One uses a summary of the selected portfolio to review it automatically.");
     await expect(page.locator("body")).not.toHaveAttribute(calls);
+    await confirm.click();
+    await expect(takeaway).toBeVisible();
+    await expect(page.locator("body")).toHaveAttribute(calls, "1");
   });
 
   test("Finance review opens advisor discovery only when One recommends it", async ({ page }) => {

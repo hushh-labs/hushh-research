@@ -2,6 +2,7 @@ import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 import { useRedeemReferralAttribution } from "@/lib/referral/use-redeem-referral-attribution";
 import { useDailyAppActivity } from "@/lib/referral/use-daily-app-activity";
+import { subscribeReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 
 const hookAuth = vi.hoisted(() => ({ user: { uid: "owner", getIdToken: vi.fn().mockResolvedValue("id-token") } }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: hookAuth.user, loading: false }) }));
@@ -61,6 +62,36 @@ it("preserves a pending attribution on network failure and redeems it on reconne
   expect(bind).toHaveBeenCalledTimes(2);
   expect(readPendingAttribution()).toBeNull();
   unmount();
+});
+
+it.each(["bound", "already_referred"] as const)("notifies owner presence after canonical attribution returns %s", async status => {
+  rememberPendingAttribution("pending-id");
+  vi.spyOn(ReferralService, "bind").mockResolvedValue({ status });
+  const changed = vi.fn();
+  const unsubscribe = subscribeReferralPresenceEligibilityChanged(changed);
+  let unmount = () => {};
+  try {
+    await act(async () => { ({ unmount } = renderHook(() => useRedeemReferralAttribution())); });
+    expect(changed).toHaveBeenCalledExactlyOnceWith("owner");
+  } finally {
+    unmount();
+    unsubscribe();
+  }
+});
+
+it("does not notify presence for an unavailable attribution bind", async () => {
+  rememberPendingAttribution("pending-id");
+  vi.spyOn(ReferralService, "bind").mockResolvedValue({ status: "unavailable" });
+  const changed = vi.fn();
+  const unsubscribe = subscribeReferralPresenceEligibilityChanged(changed);
+  let unmount = () => {};
+  try {
+    await act(async () => { ({ unmount } = renderHook(() => useRedeemReferralAttribution())); });
+    expect(changed).not.toHaveBeenCalled();
+  } finally {
+    unmount();
+    unsubscribe();
+  }
 });
 
 it("records server attendance on resume even when the device calendar is behind", async () => {

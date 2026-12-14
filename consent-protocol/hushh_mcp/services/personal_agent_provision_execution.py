@@ -172,9 +172,15 @@ async def _finish(
         )
         status = await context.service._collect_key_now(context.user_id) or "connecting"
     else:
-        grant = await context.service._grant.issue_standing_pkm_read(
-            context.user_id, ledger=context.ledger
-        )
+        try:
+            grant = await context.service._grant.issue_standing_pkm_read(
+                context.user_id, ledger=context.ledger
+            )
+        except PermissionError:
+            reapprove = getattr(context.service._grant, "reapprove_standing_pkm_read", None)
+            if not callable(reapprove):
+                raise
+            grant = await reapprove(context.user_id, ledger=context.ledger)
         await context.record("provisioned", handle=handle)
         await context.feed(user_id=context.user_id, event_type=FEED_EVENT_READY)
         expires_at, status = grant.get("expiresAt"), "provisioned"

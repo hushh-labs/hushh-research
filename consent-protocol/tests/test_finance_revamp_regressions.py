@@ -17,11 +17,18 @@ from api.routes.kai._public_market_cache import PublicModuleCache
 from hushh_mcp.agents.kai.debate_engine import DebateEngine
 from hushh_mcp.agents.kai.fundamental_agent import FundamentalInsight
 from hushh_mcp.agents.kai.sentiment_agent import SentimentInsight
-from hushh_mcp.agents.kai.valuation_agent import ValuationInsight
+from hushh_mcp.agents.kai.valuation_agent import (
+    ValuationAgent,
+    ValuationInsight,
+    _deep_valuation_insight,
+)
 from hushh_mcp.operons.kai import fetchers
 from hushh_mcp.services import market_insights_cache as cache_module
 from hushh_mcp.services.market_insights_cache import MarketInsightsCache
-from hushh_mcp.services.market_refresh_policy import us_market_session_opened_at
+from hushh_mcp.services.market_refresh_policy import (
+    MarketPriceRefreshPaused,
+    us_market_session_opened_at,
+)
 from hushh_mcp.services.renaissance_service import RenaissanceService
 
 
@@ -281,7 +288,10 @@ async def test_debate_engine_discounts_degraded_specialist_fallback_weight():
     assert result.confidence == 0
     assert not result.consensus_reached
     assert result.dissenting_opinions == []
-    assert "too limited" in result.final_statement
+    assert (
+        result.final_statement
+        == "Kai could not complete a reliable stock recommendation for this run."
+    )
 
 
 @pytest.mark.asyncio
@@ -334,3 +344,94 @@ def test_losers_replacement_pool_bounds_prompt_universe_size():
     )
     assert len(selected) <= 24
     assert all(row["ticker"] not in {"SYM0", "SYM1"} for row in selected)
+
+
+@pytest.mark.asyncio
+async def test_valuation_retains_analyst_targets_without_a_closed_session_quote(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def fetch_market_data(*args):
+        raise MarketPriceRefreshPaused("market_closed_no_cached_price")
+
+    async def fetch_target_consensus(*args):
+        return {
+            "status": "available",
+            "conservative": 175.0,
+            "base_case": 205.5,
+            "optimistic": 235.0,
+            "source": "Yahoo Finance",
+            "analyst_count": 21,
+            "base_case_basis": "mean",
+            "currency": "USD",
+        }
+
+    async def fetch_peers(*args):
+        pytest.fail("Peer comparisons need a quote with valuation metrics")
+
+    monkeypatch.setattr(fetchers, "fetch_market_data", fetch_market_data)
+    monkeypatch.setattr(fetchers, "fetch_price_target_consensus", fetch_target_consensus)
+    monkeypatch.setattr(fetchers, "fetch_peer_data", fetch_peers)
+    insight = await ValuationAgent.__new__(ValuationAgent).analyze("HSY", "owner", "consent")
+
+    assert insight.analysis_degraded
+    assert insight.market_snapshot is None
+    assert insight.price_targets == {"conservative": 175.0, "base_case": 205.5, "optimistic": 235.0}
+    assert insight.price_target_consensus == {
+        "source": "Yahoo Finance",
+        "analyst_count": 21,
+        "base_case_basis": "mean",
+        "currency": "USD",
+    }
+
+
+def test_deep_valuation_insight_not_degraded_on_closed_session_quote_or_missing_peers():
+    gemini_analysis = {
+        "summary": "Trading modestly below consensus targets.",
+        "valuation_metrics": {"pe_ratio": 26.5},
+        "peer_comparison": {},
+        "price_targets": {"conservative": 175.0, "base_case": 205.5, "optimistic": 235.0},
+        "confidence": 0.78,
+        "recommendation": "undervalued",
+    }
+    closed_session_quote = {
+        "price": 181.89,
+        "pe_ratio": 26.5,
+        "is_stale": True,
+        "peer_coverage": "unavailable",
+        "target_consensus": {"target_mean": 205.5, "analyst_count": 21},
+    }
+    insight = _deep_valuation_insight("HSY", gemini_analysis, closed_session_quote)
+    assert insight.analysis_degraded is False
+
+    no_quote = _deep_valuation_insight(
+        "HSY", gemini_analysis, {**closed_session_quote, "quote_unavailable": True}
+    )
+    assert no_quote.analysis_degraded is True
+
+    no_anchors = _deep_valuation_insight(
+        "HSY",
+        {"summary": "Limited data.", "price_targets": {}},
+        {"price": 181.89, "is_stale": False, "target_consensus": {}},
+    )
+    assert no_anchors.analysis_degraded is True
+
+
+@pytest.mark.asyncio
+async def test_company_facts_filters_near_zero_valuation_multiples_like_brk_b(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def fake_yfinance_quote(symbol: str, **_kwargs):
+        return {
+            "currency": "USD",
+            "company_name": "Berkshire Hathaway Inc.",
+            "market_cap": 1_050_000_000_000.0,
+            "pe_ratio": 21.4,
+            "pb_ratio": 0.0005,
+            "debt_to_equity": 0.0,
+        }
+
+    monkeypatch.setattr(fetchers, "_fetch_yfinance_quote", fake_yfinance_quote)
+    facts = await fetchers._legacy_fetch_market_company_facts("BRK-B")
+    assert facts["pb_ratio"] is None
+    assert facts["pe_ratio"] == 21.4
+    assert facts["debt_to_equity"] == 0.0

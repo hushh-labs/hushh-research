@@ -1,5 +1,6 @@
 {
   "events": {
+    "agent_pkm_save_confirmation_completed": [],
     "analysis_stream_aborted": [],
     "analysis_stream_error": [],
     "analysis_stream_started": [],
@@ -104,7 +105,9 @@
       "nearby_check_in_result",
       "public_link_opened",
       "public_link_shared",
-      "public_link_revoked"
+      "public_link_revoked",
+      "location_permission_requested",
+      "location_setup_started"
     ],
     "one_location_onboarding_completed": [],
     "one_location_public_link_created": [],
@@ -133,6 +136,6 @@
     "recommendation_viewed": [],
     "ria_activation_completed": []
   },
-  "sourceDigest": "7b2243e77282e7d7518352a70883a655de6dd8bd1005bfcac343f5996db5e61f",
+  "sourceDigest": "ba6ff15b6f7e524a574a514a165d2ed68b25c2a6ec58dada21b7e27c86ffcc60",
   "version": 1
 }

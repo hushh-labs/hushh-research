@@ -1,7 +1,6 @@
 """Every hub route under /api/one, /api/kai, /api/pkm and /api/connectors, classified exactly once.
 
-The hub is the control plane. A route classified ``CONTENT`` carries an owner's own
-words, records, prompts or provider content in plaintext, so it must admit its caller
+A ``CONTENT`` route handles owner plaintext and must admit its caller
 through the one hub content guard (``hushh_mcp.services.owner_placement_guard``):
 only a Shared owner (or an anonymous intro visitor) reaches the hub runtime.
 ``tests/test_hub_content_routes_guarded.py`` walks ``server.app.routes`` and fails on
@@ -67,6 +66,7 @@ POST /api/one/finance/advisor-reviews/portfolio-analysis
 POST /api/one/finance/advisor-reviews/{request_id}/meeting/action
 GET,POST /api/connectors/google_drive/sharing/packets/{packet_id}/preview
 POST /api/one/todos/suggestions
+POST /api/one/calendar/booking/owner
 POST /api/one/calendar/board/day
 POST /api/one/calendar/board/range
 POST /api/one/calendar/schedule/brief
@@ -83,6 +83,7 @@ DELETE,GET,POST /api/one/world-model/source-reviews
 POST /api/one/world-model/source-reviews/complete
 POST /api/one/calendar/invitations
 POST /api/one/calendar/invitations/decision
+POST /api/one/calendar/invitations/day-view
 POST /api/one/calendar/schedule/today
 POST /api/one/calendar/schedule/availability
 POST /api/one/calendar/attendance/review
@@ -232,6 +233,7 @@ POST /api/one/mail/overview/search
 POST /api/one/mail/overview/open
 POST /api/one/mail/overview/reply-source
 POST /api/one/mail/overview/brief
+POST /api/one/mail/overview/brief/stream
 POST /api/one/mail/overview/completed
 POST /api/one/voice/mail/open
 GET /api/one/voice/pending-actions
@@ -246,6 +248,8 @@ POST /api/pkm/memory/rewrite
 GET /api/one/answer-requests/runtime
 POST /api/one/answer-requests/{request_id}/pod-composition-receipt
 GET /api/one/finance/shares/active-recipients
+GET /api/one/identity-verification/status
+POST /api/one/identity-verification/session
 GET,PUT /api/one/plg/preferences
 GET,PUT /api/one/plg/attempt-email/preferences
 GET,POST /api/one/plg/attempt-email/unsubscribe
@@ -267,6 +271,7 @@ DELETE /api/one/world-model/invitations/{invitation_id}
 POST /api/one/world-model/claims
 POST /api/connectors/google_drive/collection/processing
 POST /api/connectors/google_drive/sharing/packets/{packet_id}/listing
+POST /api/one/feed/attention/{case_id}/feedback
 POST /api/one/feed/clear
 POST /api/one/feed/{item_id}/dismiss
 POST /api/one/feed/{item_id}/restore
@@ -289,6 +294,7 @@ GET /api/one/pod/custody/sandbox-placement/{hushh_id}
 POST /api/one/pod/custody/storage-token
 POST /api/one/pod/custody/dek
 POST /api/one/pod/schedule-delivery/offer
+POST /api/one/pod/schedule-delivery/notice
 POST /api/one/pod/mcp-approval/consume
 POST /api/one/pod/mcp-approval/issue
 POST /api/one/pod/mcp-approval/rebind
@@ -318,6 +324,7 @@ GET /api/one/finance/advisor-reviews/{request_id}/sandbox-payout
 POST /api/one/finance/advisor-reviews/{request_id}/sandbox-payout/{action}
 GET /api/one/messages/unread-count
 POST /api/one/world-model/invitation-preview
+DELETE,GET,POST /api/one/calendar/booking/public
 POST /api/one/calendar/rescheduling/options
 GET /api/one/source-snapshots/document-request-payments
 [CIPHERTEXT]
@@ -463,6 +470,7 @@ POST /api/one/plg/attempt-email/feedback-state
 POST /api/one/plg/attempt-email/feedback-apply
 POST /api/one/runtime/byoc/attach/retry
 POST /api/kai/gmail/webhook
+POST /api/one/identity-verification/webhook
 GET /api/one/agent-prompt
 POST /api/one/personal-agent/adopt
 POST /api/one/personal-agent/deprovision
@@ -471,6 +479,7 @@ GET /api/one/personal-agent/hosting/inspection
 GET /api/one/personal-agent/endpoint
 POST /api/one/personal-agent/direct-ingress/retry
 POST /api/one/personal-agent/provision
+POST /api/one/personal-agent/standing-read/reapprove
 GET,PUT /api/one/personal-agent/space-name
 GET /api/one/personal-agent/status
 POST /api/one/personal-agent/update/approve
@@ -508,7 +517,6 @@ POST /api/one/runtime/hosting/switch
 GET /api/one/runtime/managed/readiness
 POST /api/one/runtime/managed/select
 POST /api/one/runtime/pooled-sandbox/adopt
-POST /api/one/runtime/shared/select
 POST /api/one/runtime/standby/sync
 POST /api/one/sandbox/claims
 DELETE,GET /api/one/sandbox/claims/{lease_id}

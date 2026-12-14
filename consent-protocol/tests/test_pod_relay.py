@@ -441,3 +441,55 @@ async def test_direct_live_grants_issues_scoped_consent_and_refuses_races():
     with pytest.raises(HTTPException) as race_err:
         await direct_live_grants(**arguments, audit=_RecordingAudit(allow=True))
     assert race_err.value.detail["code"] == "POD_ASSIGNMENT_CHANGED"
+
+
+@pytest.mark.asyncio
+async def test_direct_live_grants_surfaces_reapproval_required_on_renewal_guard():
+    from unittest.mock import AsyncMock
+
+    from fastapi import HTTPException
+
+    from api.routes.one.pod_relay import direct_live_grants
+
+    row = {
+        "user_id": _OWNER,
+        "hushh_id": _HUSHH,
+        "status": "provisioned",
+        "pod_key_id": "synthetic-key",
+        "backend_metadata": {
+            "url": _POD_URL,
+            "serviceUid": "synthetic-incarnation",
+            "ingress": "direct",
+        },
+    }
+    registry = _FakeRegistry({_OWNER: row})
+    endpoint = {"hushhId": _HUSHH, "url": _POD_URL, "podKeyId": "synthetic-key"}
+    bindings = type("Bindings", (), {"endpoint": AsyncMock(return_value=endpoint)})()
+    issuer = AsyncMock(return_value={"invoke": "synthetic-invoke-grant"})
+    base_args = dict(
+        hushh_id=_HUSHH,
+        user_id=_OWNER,
+        registry=registry,
+        bindings=bindings,
+        issuer=issuer,
+    )
+
+    with pytest.raises(HTTPException) as reapproval_err:
+        await direct_live_grants(
+            **base_args,
+            consent_issuer=AsyncMock(
+                side_effect=PermissionError("personal agent renewal authority unavailable")
+            ),
+            audit=_RecordingAudit(allow=True),
+        )
+    assert reapproval_err.value.status_code == 403
+    assert reapproval_err.value.detail["code"] == "POD_LIVE_CONSENT_REAPPROVAL_REQUIRED"
+
+    with pytest.raises(HTTPException) as generic_err:
+        await direct_live_grants(
+            **base_args,
+            consent_issuer=AsyncMock(side_effect=PermissionError("consent lookup unavailable")),
+            audit=_RecordingAudit(allow=True),
+        )
+    assert generic_err.value.status_code == 503
+    assert generic_err.value.detail["code"] == "POD_LIVE_CONSENT_UNAVAILABLE"

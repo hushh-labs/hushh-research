@@ -305,11 +305,14 @@ agent `PageHeader` followed by the registry-backed `TopShellTabs` rail. The
 fixed top shell keeps only navigation, and a tab may own only an assistive
 heading inside its swipe panel.
 
-Persistent top chrome is a plain, solid neutral surface in
-`components/app-ui/ambient-chrome-mask.tsx` that stops at the tab underline
-with no fade band below it. Bottom navigation and the Agent Bar remain separate floating
-controls; no full-width bottom mask fades the page behind them. This applies
-on mobile and desktop.
+Persistent top chrome uses one pixel-anchored neutral canvas dissolve in
+`components/app-ui/ambient-chrome-mask.tsx` across plain and attached-tab
+shells (`44px` dissolve window starting midway through the lowest active header
+or segmented tab row and dissolving across a `22px` trailing skirt below it,
+matched in length on Agent `One` Chat). Bottom navigation and the Agent Bar
+remain separate floating controls; no full-width bottom mask fades the page
+behind them. This applies uniformly across Web, Mobile Web, Native iOS
+WKWebView, and blur-free Native Android WebView.
 
 Persistent chrome text and icons inherit the neutral theme foreground through
 `currentColor`; do not pin descendant `text-foreground` or

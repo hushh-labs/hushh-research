@@ -569,6 +569,9 @@ async def test_hosted_gcp_pod_short_circuits_google_connectors_without_hub_netwo
 
     cal = await calendar_turn_refusal(context)
     assert cal is not None and cal["reason"] == "hosted_pod_unavailable"
+    for result in (mail, docs, cal):
+        assert "Confidential Sandbox" in result["message"]
+        assert "Shared" not in result["message"]
     never_specialist.assert_not_awaited()
 
 
@@ -615,4 +618,7 @@ async def test_hosted_azure_pod_short_circuits_google_connectors_without_hub_net
 
     cal = await calendar_turn_refusal(context)
     assert cal is not None and cal["reason"] == "hosted_pod_unavailable"
+    for result in (mail, docs, cal):
+        assert "Confidential Sandbox" in result["message"]
+        assert "Shared" not in result["message"]
     never_specialist.assert_not_awaited()

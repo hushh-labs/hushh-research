@@ -1,7 +1,12 @@
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
-import { KaiProfileService } from "@/lib/services/kai-profile-service";
+import {
+  KaiProfileService,
+  selectProfileFromFinancialDomain,
+  type KaiProfileV2,
+} from "@/lib/services/kai-profile-service";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
+import { getFinancialCompatibilityView } from "@/lib/kai/brokerage/financial-sources";
 import type { PortfolioSource } from "@/lib/kai/brokerage/portfolio-sources";
 
 const TICKER_SYMBOL_REGEX = /^[A-Z][A-Z0-9.\-]{0,5}$/;
@@ -46,11 +51,27 @@ function extractDebatePortfolioContext(
   source?: Record<string, unknown> | null
 ): Record<string, unknown> | null {
   const cache = CacheService.getInstance();
-  const cached =
+  const rawCached =
     source ??
     cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
     cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
-  if (!cached || typeof cached !== "object" || Array.isArray(cached)) return null;
+  if (!rawCached || typeof rawCached !== "object" || Array.isArray(rawCached)) return null;
+
+  const isFinancialDomainEnvelope =
+    "sources" in rawCached ||
+    "financial_core_v7" in rawCached ||
+    "connections_v1" in rawCached ||
+    "documents" in rawCached;
+  const resolvedActive = isFinancialDomainEnvelope
+    ? (() => {
+        const compat = getFinancialCompatibilityView(rawCached);
+        return compat.activePortfolio ?? compat.statementPortfolio ?? compat.plaidPortfolio;
+      })()
+    : null;
+  const cached: Record<string, unknown> =
+    resolvedActive && typeof resolvedActive === "object"
+      ? (resolvedActive as unknown as Record<string, unknown>)
+      : rawCached;
 
   const holdingsRaw = Array.isArray(cached.holdings)
     ? cached.holdings
@@ -157,9 +178,22 @@ function extractDebatePortfolioContext(
     net_deposits_ytd: pickFirstNumber(accountSummary, ["net_deposits_ytd"]),
   };
 
+  const resolvedCashBalance =
+    toFiniteNumber(cached.cash_balance) ??
+    toFiniteNumber(accountSummary.cash_balance);
+  const resolvedTotalValue =
+    toFiniteNumber(cached.total_value) ??
+    toFiniteNumber(accountSummary.ending_value);
+  const effectiveCashPositionsCount =
+    cashPositionsCount > 0
+      ? cashPositionsCount
+      : typeof resolvedCashBalance === "number" && resolvedCashBalance > 0
+        ? 1
+        : 0;
+
   return {
     holdings,
-    holdings_count: holdings.length,
+    holdings_count: nonCashHoldings.length + effectiveCashPositionsCount,
     account_summary: Object.keys(accountSummary).length > 0 ? accountSummary : undefined,
     asset_allocation:
       cached.asset_allocation && typeof cached.asset_allocation === "object"
@@ -177,16 +211,16 @@ function extractDebatePortfolioContext(
       cached.quality_report_v2 && typeof cached.quality_report_v2 === "object"
         ? cached.quality_report_v2
         : undefined,
-    total_value: toFiniteNumber(cached.total_value),
-    cash_balance: toFiniteNumber(cached.cash_balance),
+    total_value: resolvedTotalValue,
+    cash_balance: resolvedCashBalance,
     debate_context: {
       portfolio_snapshot: {
-        holdings_count: holdings.length,
+        holdings_count: nonCashHoldings.length + effectiveCashPositionsCount,
         non_cash_holdings_count: nonCashHoldings.length,
         investable_holdings_count: investableHoldings.length,
-        cash_positions_count: cashPositionsCount,
-        total_value: toFiniteNumber(cached.total_value),
-        cash_balance: toFiniteNumber(cached.cash_balance),
+        cash_positions_count: effectiveCashPositionsCount,
+        total_value: resolvedTotalValue,
+        cash_balance: resolvedCashBalance,
       },
       coverage: {
         ticker_coverage_pct: tickerCoveragePct,
@@ -220,6 +254,58 @@ function hasRequiredDebateContext(context: Record<string, unknown> | null): bool
   return hasSnapshot && hasCoverage;
 }
 
+function peekInMemoryFinancialDomain(userId: string): Record<string, unknown> | null {
+  const snapshotData = PkmDomainResourceService.peek({
+    userId,
+    domain: "financial",
+  })?.data?.data;
+  if (snapshotData && typeof snapshotData === "object" && !Array.isArray(snapshotData)) {
+    return snapshotData;
+  }
+  const cachedDomain = CacheService.getInstance().peek<Record<string, unknown>>(
+    CACHE_KEYS.DOMAIN_DATA(userId, "financial")
+  )?.data;
+  if (cachedDomain && typeof cachedDomain === "object" && !Array.isArray(cachedDomain)) {
+    return cachedDomain;
+  }
+  const fullBlobFinancial = PersonalKnowledgeModelService.peekCachedFullBlob(userId)?.blob?.financial;
+  if (
+    fullBlobFinancial &&
+    typeof fullBlobFinancial === "object" &&
+    !Array.isArray(fullBlobFinancial)
+  ) {
+    return fullBlobFinancial as Record<string, unknown>;
+  }
+  return null;
+}
+
+function buildProfileContext(
+  userId: string,
+  profile: KaiProfileV2
+): Record<string, unknown> {
+  return {
+    user_name: userId,
+    preferences: {
+      investment_horizon: profile.preferences.investment_horizon,
+      investment_horizon_selected_at:
+        profile.preferences.investment_horizon_selected_at,
+      investment_horizon_anchor_at:
+        profile.preferences.investment_horizon_anchor_at,
+      drawdown_response: profile.preferences.drawdown_response,
+      drawdown_response_selected_at:
+        profile.preferences.drawdown_response_selected_at,
+      volatility_preference: profile.preferences.volatility_preference,
+      volatility_preference_selected_at:
+        profile.preferences.volatility_preference_selected_at,
+      risk_score: profile.preferences.risk_score,
+      risk_profile: profile.preferences.risk_profile,
+      risk_profile_selected_at:
+        profile.preferences.risk_profile_selected_at,
+    },
+    financial_profile: profile,
+  };
+}
+
 export async function prepareStockDebate({
   userId,
   vaultKey,
@@ -237,49 +323,41 @@ export async function prepareStockDebate({
 }): Promise<{ context: Record<string, unknown> | null; effectiveRiskProfile: string }> {
   let context: Record<string, unknown> | null = null;
   let effectiveRiskProfile = riskProfileProp || "balanced";
-  if (vaultKey) {
+
+  const peekedFinancialDomain = peekInMemoryFinancialDomain(userId);
+  let portfolioContext =
+    portfolioContextOverride && typeof portfolioContextOverride === "object"
+      ? portfolioContextOverride
+      : extractDebatePortfolioContext(userId, peekedFinancialDomain ?? undefined);
+
+  const needsRemoteFinancialHydration =
+    !hasRequiredDebateContext(portfolioContext) && !peekedFinancialDomain && Boolean(vaultKey);
+
+  const loadProfile = async (): Promise<KaiProfileV2 | null> => {
+    if (!vaultKey) return null;
+    const cachedProfile = CacheService.getInstance().get<KaiProfileV2>(
+      CACHE_KEYS.KAI_PROFILE(userId)
+    );
+    if (cachedProfile) return cachedProfile;
+    if (peekedFinancialDomain) {
+      return selectProfileFromFinancialDomain(peekedFinancialDomain);
+    }
     try {
-      const profile = await KaiProfileService.getProfile({
+      return await KaiProfileService.getProfile({
         userId,
         vaultKey,
         vaultOwnerToken,
       });
-      effectiveRiskProfile =
-        (profile.preferences.risk_profile as unknown as string | null) ||
-        effectiveRiskProfile;
-      context = {
-        user_name: userId,
-        preferences: {
-          investment_horizon: profile.preferences.investment_horizon,
-          investment_horizon_selected_at:
-            profile.preferences.investment_horizon_selected_at,
-          investment_horizon_anchor_at:
-            profile.preferences.investment_horizon_anchor_at,
-          drawdown_response: profile.preferences.drawdown_response,
-          drawdown_response_selected_at:
-            profile.preferences.drawdown_response_selected_at,
-          volatility_preference: profile.preferences.volatility_preference,
-          volatility_preference_selected_at:
-            profile.preferences.volatility_preference_selected_at,
-          risk_score: profile.preferences.risk_score,
-          risk_profile: profile.preferences.risk_profile,
-          risk_profile_selected_at:
-            profile.preferences.risk_profile_selected_at,
-        },
-        financial_profile: profile,
-      };
     } catch (profileError) {
       console.warn("[Finance debate] Failed to load Kai profile context:", profileError);
+      return null;
     }
-  }
+  };
 
-  let portfolioContext =
-    portfolioContextOverride && typeof portfolioContextOverride === "object"
-      ? portfolioContextOverride
-      : extractDebatePortfolioContext(userId);
-  if (!hasRequiredDebateContext(portfolioContext) && vaultKey) {
+  const loadFinancialDomain = async (): Promise<Record<string, unknown> | null> => {
+    if (!needsRemoteFinancialHydration || !vaultKey) return null;
     try {
-      const financialDomain =
+      return (
         (
           await PkmDomainResourceService.getStaleFirst({
             userId,
@@ -294,17 +372,34 @@ export async function prepareStockDebate({
           domain: "financial",
           vaultKey,
           vaultOwnerToken,
-        }));
-      const hydratedContext =
-        extractDebatePortfolioContext(userId, financialDomain ?? undefined) ??
-        portfolioContext;
-      portfolioContext = hydratedContext;
+        })) ??
+        null
+      );
     } catch (blobError) {
       console.warn(
         "[Finance debate] Failed to hydrate debate context from the financial PKM domain:",
         blobError
       );
+      return null;
     }
+  };
+
+  const [profile, hydratedFinancialDomain] = await Promise.all([
+    loadProfile(),
+    loadFinancialDomain(),
+  ]);
+
+  if (profile) {
+    effectiveRiskProfile =
+      (profile.preferences.risk_profile as unknown as string | null) ||
+      effectiveRiskProfile;
+    context = buildProfileContext(userId, profile);
+  }
+
+  if (hydratedFinancialDomain) {
+    portfolioContext =
+      extractDebatePortfolioContext(userId, hydratedFinancialDomain) ??
+      portfolioContext;
   }
 
   if (portfolioContext) {

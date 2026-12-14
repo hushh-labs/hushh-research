@@ -23,6 +23,7 @@ import { Progress } from "@/components/ui/progress";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { useDailyAppActivity } from "@/lib/referral/use-daily-app-activity";
 import { useReferralStream } from "@/lib/referral/use-referral-stream";
+import { notifyReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 import { formatWeeklyPrizeCountdown } from "@/lib/referral/weekly-prize-clock";
 import { isAirPodsReward, rewardDisplayTitle, referralRewardBoard, referralClaimStatus } from "@/lib/referral/reward-presentation";
 import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
@@ -223,6 +224,10 @@ export function useReferralDashboardModel() {
   const [policyRes, reloadPolicy] = useReferralResource(user, userId, "policy", (idToken) =>
     ReferralService.getPolicy({ idToken }),
   );
+  const scoringPeriodId = policyRes.status === "ready" ? policyRes.data.scoring_period?.period_id : null;
+  useEffect(() => {
+    if (scoringPeriodId && userId) notifyReferralPresenceEligibilityChanged(userId);
+  }, [scoringPeriodId, userId]);
   const [milestonesRes, reloadMilestones] = useReferralResource(user, userId, "milestones", (idToken) =>
     ReferralService.getMilestones({ idToken }),
   );

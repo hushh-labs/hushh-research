@@ -12,12 +12,14 @@ type HoldingLike = {
 };
 
 const STORAGE_PREFIX = "kai_market_region_v1";
+const PORTFOLIO_REGION_PREFIX = "kai_market_portfolio_region_v1";
 
 export function isMarketRegion(value: unknown): value is MarketRegion {
   return value === "US" || value === "IN";
 }
 
 const storageKey = (userId: string) => `${STORAGE_PREFIX}:${userId}`;
+const portfolioRegionKey = (userId: string) => `${PORTFOLIO_REGION_PREFIX}:${userId}`;
 
 export function readSelectedMarketRegion(userId: string | null | undefined): MarketRegion | null {
   if (!userId || typeof window === "undefined") return null;
@@ -35,6 +37,30 @@ export function storeSelectedMarketRegion(userId: string | null | undefined, reg
     window.localStorage.setItem(storageKey(userId), region);
   } catch {
     /* A blocked store only means the choice is not remembered next visit. */
+  }
+}
+
+export function readRememberedPortfolioMarketRegion(
+  userId: string | null | undefined,
+): MarketRegion | null {
+  if (!userId || typeof window === "undefined") return null;
+  try {
+    const value = window.localStorage.getItem(portfolioRegionKey(userId));
+    return isMarketRegion(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function storeRememberedPortfolioMarketRegion(
+  userId: string | null | undefined,
+  region: MarketRegion,
+): void {
+  if (!userId || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(portfolioRegionKey(userId), region);
+  } catch {
+    /* A blocked store only means the inferred portfolio region is not remembered across reload. */
   }
 }
 
@@ -95,9 +121,8 @@ export function resolveMarketRegion(signals: {
   const account = marketFromAccountPhone(signals.phoneNumber);
   if (account) return { region: account, source: "account" };
   const device = marketFromDeviceLocale(signals.localeTag);
-  if (device === "IN") return { region: "IN", source: "device" };
-  const tzRegion = marketFromDeviceTimeZone(signals.timeZone);
-  if (tzRegion === "IN") return { region: "IN", source: "device" };
+  const timeZone = marketFromDeviceTimeZone(signals.timeZone);
+  if (timeZone) return { region: timeZone, source: "device" };
   if (device) return { region: device, source: "device" };
   return { region: "US", source: "default" };
 }

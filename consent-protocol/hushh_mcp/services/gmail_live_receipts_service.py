@@ -158,7 +158,7 @@ _FETCH_CONCURRENCY = 12
 _EXTRACTOR_CONCURRENCY = 3
 _DEADLINE_SECONDS = 55.0
 _EXTRACTOR_TIMEOUT_SECONDS = 15.0
-_BATCH_TIMEOUT_SECONDS = 25.0
+_BATCH_TIMEOUT_SECONDS = 40.0
 _QUARANTINE_CONCURRENCY = 2
 _QUARANTINE_TIMEOUT_SECONDS = 14.0
 _QUARANTINE_MAX_PER_PAGE = 8
@@ -2318,6 +2318,8 @@ class GmailLiveReceiptsService:
         if self._batch_extractor is not None:
             branches = await self._batch_extractor(batch_inputs, authority.user_id, consent_token)
         else:
+            from hushh_mcp.one_adk.pod_chat_transport import has_active_chat_turn
+
             branches = await run_receipt_batches(
                 gene=load_email_gene("agent_email_receipt_batch_extractor"),
                 output_schema=EMAIL_LIVE_RECEIPT_BATCH_EXTRACTOR_SCHEMA,
@@ -2326,6 +2328,7 @@ class GmailLiveReceiptsService:
                 consent_token=consent_token,
                 model=self._model,
                 timeout_seconds=_BATCH_TIMEOUT_SECONDS,
+                max_parallel_batches=1 if has_active_chat_turn(authority.user_id) else None,
             )
 
         quarantine_refs: list[str] = []

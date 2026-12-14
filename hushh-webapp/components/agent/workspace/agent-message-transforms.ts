@@ -1,5 +1,7 @@
 import { compactActivityReceipts, type CompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
+import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
+import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import type { MeetingSelection } from "@/lib/services/calendar-insights-service";
 import type { AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
@@ -70,11 +72,13 @@ export const AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS = 8 * 60_000;
 
 import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
+import type { ConnectorContinuationWirePayload } from "@/lib/connections/connector-adapter-registry";
 import type { LocationConversationScope } from "@/lib/agent/main-chat-location-conversation";
 
 export type AgentMessage = {
   compactActivityReceipts?: CompactActivityReceipt[];
-  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[] };
+  // Live transcript only. Never serialize draft controls or proposals to chat history.
+  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[]; goalDraft?: GoalPlanProposal };
   locationChatProposal?: MainLocationProposal;
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
@@ -130,6 +134,7 @@ export type AgentMessage = {
   sources?: AgentSource[];
   structuredExperience?: AgentStructuredExperience | null;
   structuredExperiences?: AgentStructuredExperienceEntry[];
+  nativeSurfaces?: A2uiSurfaces;
   driveCompilation?: DriveCompilationUiState;
   /** Provider-authored thought summary (`husshThoughtSummary: true`) when generated. */
   thinkingSummary?: string;
@@ -139,6 +144,8 @@ export type AgentMessage = {
   errorNotice?: string;
   /** The stream was lost, not the turn: Retry checks history before resending. */
   lostTurn?: AgentLostTurn;
+  /** The server may still be executing this request. Never offer a blind replay. */
+  stopUnconfirmed?: boolean;
   /** One's 2-3 next questions for this answer; in memory only, shown while it is latest. */
   followUps?: string[];
   reaction?: AgentMessageReaction | null;
@@ -156,6 +163,8 @@ export type AgentMessage = {
   consentAccessEnded?: boolean;
   /** Whose shared information this answer used (`metadata.consentAccess`), names and labels only. */
   consentAccess?: AgentChatConsentAccess;
+  /** Typed hidden continuation user turn (suppressed in live and cached transcripts). */
+  hiddenContinuation?: boolean;
 };
 
 export type AgentLostTurn = { conversationId: string; startedAtMs: number };
@@ -457,6 +466,8 @@ export type AgentRunTurnOptions = {
   attachments?: AgentTextAttachment[];
   /** Encrypted staged media/files sent via out-of-band pod staging handles. */
   mediaAttachments?: AgentMediaAttachment[];
+  /** Typed hidden connector continuation envelope forwarded to server admission. */
+  connectorContinuation?: ConnectorContinuationWirePayload;
   /**
    * Queued messages sent together as this one turn, in order. Each shows as
    * its own bubble; the first one's id identifies the turn's message.
@@ -1440,6 +1451,7 @@ export function storedMessageToAgentMessage(
   seenExperienceIds: Set<string> = new Set(),
 ): AgentMessage | null {
   if (!message || (message.role !== "user" && message.role !== "assistant")) return null;
+  if (message.role === "user" && message.metadata?.hiddenContinuation === true) return null;
   const createdAt = restoredMessageTime(message.created_at);
   const rawContent = typeof message.content === "string" ? message.content : "";
   const rawDisplay =
@@ -1689,6 +1701,40 @@ function toStoredSafeStructuredExperiences(
           },
         });
         break;
+      case "one.a2ui_surface.v1": {
+        const safeComponents = [...exp.surface.components.values()].map((node) =>
+          node.component === "OtpField" || node.component === "PasswordField"
+            ? {
+                id: node.id,
+                component: "StatusBadge" as const,
+                label: "Sensitive code expired",
+                semanticRole: "neutral" as const,
+              }
+            : node,
+        );
+        if (safeComponents.length > 0) {
+          out.push({
+            id: entry.id,
+            activityType: exp.type,
+            content: {
+              type: exp.type,
+              surfaceId: exp.surfaceId,
+              message: {
+                version: "1.0",
+                createSurface: {
+                  surfaceId: exp.surfaceId,
+                  catalogId: "hussh.ai:morphy-one/v1",
+                  components: safeComponents,
+                  ...(Object.keys(exp.surface.dataModel).length > 0
+                    ? { dataModel: exp.surface.dataModel }
+                    : {}),
+                },
+              },
+            },
+          });
+        }
+        break;
+      }
       default:
         break;
     }
@@ -1702,11 +1748,34 @@ export function agentMessagesToStoredMessages(
 ): StoredAgentChatMessage[] {
   const result: StoredAgentChatMessage[] = [];
   for (const message of messages) {
-    if (message.id === "agent-greeting") continue;
+    if (message.id === "agent-greeting" || message.hiddenContinuation) continue;
     const receipts = compactActivityReceipts(message.compactActivityReceipts);
+    const nativeSurfaceExperiences: AgentStructuredExperienceEntry[] =
+      message.role === "assistant" && message.nativeSurfaces?.size
+        ? [...message.nativeSurfaces.entries()]
+            .filter(
+              ([sid]) =>
+                !(message.structuredExperiences ?? []).some(
+                  (e) =>
+                    e.experience.type === "one.a2ui_surface.v1" &&
+                    e.experience.surfaceId === sid,
+                ),
+            )
+            .map(([surfaceId, surface]) => ({
+              id: `native:${message.id}:${surfaceId}`,
+              experience: {
+                type: "one.a2ui_surface.v1" as const,
+                surfaceId,
+                surface,
+              },
+            }))
+        : [];
     const storedExperiences =
       message.role === "assistant"
-        ? toStoredSafeStructuredExperiences(message.structuredExperiences)
+        ? toStoredSafeStructuredExperiences([
+            ...(message.structuredExperiences ?? []),
+            ...nativeSurfaceExperiences,
+          ])
         : [];
     const hasMetadata =
       receipts.length > 0 ||

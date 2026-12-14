@@ -2,7 +2,7 @@ import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import { LEGAL_DOCUMENTS } from "@/lib/legal/legal-documents";
 
 export const PROFILE_LABELS = {
-  account: "Your account", preferences: "Appearance & preferences",
+  account: "Your account", preferences: "Preferences",
   security: "Security & privacy", referrals: "Invite friends",
   support: "Help & feedback", developerTools: "Developer tools",
   accountAccess: "Account access", setup: "Set up One",

@@ -35,7 +35,15 @@ public class HushhOAuthReturnPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "openAuthorization", returnType: CAPPluginReturnPromise)
     ]
 
-    private static let hosts: Set<String> = ["one.hushh.ai", "uat.one.hushh.ai", "dev.one.hushh.ai"]
+    private static let hosts: Set<String> = [
+        "one.hushh.ai",
+        "uat.one.hushh.ai",
+        "dev.one.hushh.ai",
+        "one.hussh.ai",
+        "stage.one.hussh.ai",
+        "uat.one.hussh.ai",
+        "dev.one.hussh.ai",
+    ]
     private static let returnPathSuffix = "/oauth/return"
     private static let customReturnPath = "/one/profile/connectors/oauth/return"
 

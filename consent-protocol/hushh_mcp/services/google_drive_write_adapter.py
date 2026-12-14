@@ -24,6 +24,7 @@ from typing import Any, Literal
 import httpx
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
+from hushh_mcp.runtime_settings import pod_mode
 from hushh_mcp.services.google_drive_adapter import DRIVE_BASE, FILE_ID, DriveReadError
 
 logger = logging.getLogger(__name__)
@@ -341,7 +342,9 @@ class GoogleDriveWriteAdapter:
             json_body={"content": bounded_text(text, limit=MAX_COMMENT_CHARS)},
         )
         identifier = payload.get("id")
-        if not isinstance(identifier, str) or not FILE_ID.fullmatch(identifier):
+        if not isinstance(identifier, str) or not re.fullmatch(
+            r"[A-Za-z0-9_./+=-]{1,200}", identifier
+        ):
             raise DriveWriteError("write_outcome_unknown", outcome_unknown=True)
         created = payload.get("createdTime")
         return {
@@ -457,7 +460,7 @@ class GoogleDriveWriteAdapter:
                 async with (
                     asyncio.timeout(DEADLINE_SECONDS),
                     httpx.AsyncClient(
-                        timeout=15, follow_redirects=False, trust_env=False
+                        timeout=15, follow_redirects=False, trust_env=pod_mode()
                     ) as client,
                 ):
                     dispatched = True

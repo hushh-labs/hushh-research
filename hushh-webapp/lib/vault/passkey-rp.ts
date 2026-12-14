@@ -7,6 +7,12 @@ type ResolvePasskeyRpIdOptions = {
 
 export const CANONICAL_NATIVE_PASSKEY_RP_ID = "one.hushh.ai";
 export type PasskeyEnvironment = keyof typeof domainAliases;
+export const DARK_STAGE_PRODUCTION_PASSKEY_HOSTS: readonly string[] = [
+  "stage.one.hussh.ai",
+  "stage.one.hussh.si",
+  "stage.one.hushh.ai",
+  "stage.one.hushh.si",
+];
 
 function extractHost(input: string | null | undefined): string | null {
   if (!input) return null;
@@ -42,6 +48,9 @@ export function resolvePasskeyEnvironment(
 ): PasskeyEnvironment | null {
   const host = normalizeRpHost(hostname);
   if (!host) return null;
+  if (DARK_STAGE_PRODUCTION_PASSKEY_HOSTS.includes(host)) {
+    return "production";
+  }
   return (
     (Object.keys(domainAliases) as PasskeyEnvironment[]).find((environment) =>
       domainAliases[environment].includes(host),
@@ -67,9 +76,15 @@ export function isPasskeyRpIdCompatibleWithHost(
   if (isLikelyIpAddress(normalizedHost) || isLikelyIpAddress(normalizedRpId)) {
     return false;
   }
+  const productionGroup = [
+    ...domainAliases.production,
+    ...DARK_STAGE_PRODUCTION_PASSKEY_HOSTS,
+  ];
   return (
     normalizedHost === normalizedRpId ||
     normalizedHost.endsWith(`.${normalizedRpId}`) ||
+    (productionGroup.includes(normalizedHost) &&
+      productionGroup.includes(normalizedRpId)) ||
     Object.values(domainAliases).some(
       (pair) => pair.includes(normalizedHost) && pair.includes(normalizedRpId),
     )

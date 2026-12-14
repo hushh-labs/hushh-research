@@ -101,6 +101,10 @@ def invalidate_standing_door_grant_cache(user_id: str | None = None) -> None:
     _STANDING_DOOR_GRANT_CACHE.pop((user_id, True), None)
 
 
+class PersonalAgentConsentLookupUnavailable(PermissionError):
+    """The consent ledger could not establish a grant's status."""
+
+
 class PersonalAgentDisabledError(RuntimeError):
     """Raised when a standing read is requested while the feature is off."""
 
@@ -181,6 +185,61 @@ class PersonalAgentGrantService:
             "agentId": pod_agent_id,
         }
 
+    async def reapprove_standing_pkm_read(
+        self,
+        user_id: str,
+        *,
+        pod_agent_id: str = PERSONAL_AGENT_ID,
+        expires_in_ms: int = DEFAULT_STANDING_READ_EXPIRY_MS,
+        ledger: Optional[_Ledger] = None,
+    ) -> dict[str, Any]:
+        """Explicitly re-approve standing pkm.read after a prior revocation.
+
+        SECURITY: Must ONLY be called from an explicit owner-authenticated
+        action (owner pod provisioning/cutover or explicit owner re-approval
+        click). Writes ``automatic_renewal: False`` with a non-``personal_agent_``
+        ``grant_kind`` so ``guard_personal_agent_renewal()`` recognizes explicit
+        owner re-approval while continuing to block silent background renewals
+        after revocation.
+        """
+        if not personal_agent_enabled():
+            raise PersonalAgentDisabledError(
+                "personal-agent standing read requested while PERSONAL_AGENT_ENABLED is off"
+            )
+        if not user_id:
+            raise ValueError("user_id is required")
+
+        token_obj = issue_token(
+            user_id=user_id,
+            agent_id=pod_agent_id,
+            scope=ConsentScope.PKM_READ,
+            expires_in_ms=expires_in_ms,
+        )
+
+        if ledger is None:
+            from hushh_mcp.services.consent_db import ConsentDBService
+
+            ledger = ConsentDBService()
+
+        await ledger.insert_event(
+            user_id=user_id,
+            agent_id=pod_agent_id,
+            scope=ConsentScope.PKM_READ.value,
+            action="CONSENT_GRANTED",
+            token_id=token_obj.token,
+            expires_at=token_obj.expires_at,
+            scope_description="Personal agent standing read (owner re-approved)",
+            metadata={"grant_kind": "owner_approved_standing_read", "automatic_renewal": False},
+        )
+
+        logger.info("personal_agent.standing_read_reapproved agent_id=%s", pod_agent_id)
+        return {
+            "token": token_obj.token,
+            "expiresAt": token_obj.expires_at,
+            "scope": ConsentScope.PKM_READ.value,
+            "agentId": pod_agent_id,
+        }
+
     async def issue_or_reuse_standing_pkm_read(
         self,
         user_id: str,
@@ -245,7 +304,9 @@ class PersonalAgentGrantService:
             rows = await lookup(user_id, agent_id=pod_agent_id, scope=ConsentScope.PKM_READ.value)
         except Exception as exc:  # noqa: BLE001 - unavailable authority cannot permit minting
             logger.info("personal_agent.standing_read_lookup_failed %s", type(exc).__name__)
-            raise PermissionError("personal agent consent lookup unavailable") from None
+            raise PersonalAgentConsentLookupUnavailable(
+                "personal agent consent lookup unavailable"
+            ) from None
 
         for row in rows or []:
             expires_at = int(row.get("expires_at") or 0)
@@ -375,7 +436,9 @@ class PersonalAgentGrantService:
                 scope.value,
                 type(exc).__name__,
             )
-            raise PermissionError("personal agent consent lookup unavailable") from None
+            raise PersonalAgentConsentLookupUnavailable(
+                "personal agent consent lookup unavailable"
+            ) from None
 
         for row in rows or []:
             expires_at = int(row.get("expires_at") or 0)

@@ -178,10 +178,11 @@ async def test_personal_agent_status_exposes_canonical_connector_custody(
 
     monkeypatch.setattr(
         "api.routes.one.personal_agent.resolve_observed_hosting_mode",
-        AsyncMock(return_value="shared"),
+        AsyncMock(return_value="unplaced"),
     )
-    shared_status = await resolve_personal_agent_status(
-        user_id="shared-user",
+    unplaced_status = await resolve_personal_agent_status(
+        user_id="unplaced-user",
         registry=_FakeRegistry(None),
     )
-    assert shared_status["connectorCustody"] == "shared_hub"
+    assert unplaced_status["hostingMode"] == "unplaced"
+    assert unplaced_status["connectorCustody"] == "private_agent"

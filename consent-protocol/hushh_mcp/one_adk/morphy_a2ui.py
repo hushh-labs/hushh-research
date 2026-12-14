@@ -10,10 +10,15 @@ and zero raw CSS or hex literals.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+import re
+from collections.abc import Mapping, Sequence
+from datetime import date as _dt_date
+from datetime import datetime as _dt_datetime
 from functools import lru_cache
 from typing import Any, Literal
+from urllib.parse import urlparse
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from hushh_mcp.services.generated_contracts import generated_contract_path
 
@@ -253,6 +258,22 @@ def validate_surface_message(message: dict[str, Any]) -> dict[str, Any]:
                                     f"A2UI DataTable cell exceeds 200 chars on {node_id!r}"
                                 )
 
+        if comp_name == "TabsView":
+            tabs = node.get("tabs")
+            if not isinstance(tabs, list) or not tabs:
+                raise ValueError(f"A2UI TabsView on {node_id!r} requires non-empty tabs")
+            local_tab_children: set[str] = set()
+            for tab in tabs:
+                if not isinstance(tab, dict):
+                    raise ValueError(f"A2UI TabsView tab on {node_id!r} must be an object")
+                cid = tab.get("childId")
+                if not isinstance(cid, str) or not cid.strip():
+                    raise ValueError(f"Invalid A2UI TabsView childId on {node_id!r}: {cid!r}")
+                if cid in local_tab_children:
+                    raise ValueError(f"Duplicate A2UI TabsView childId {cid!r} on {node_id!r}")
+                local_tab_children.add(cid)
+                child_refs.append(cid)
+
         if "children" in node and node["children"] is not None:
             children = node["children"]
             if not isinstance(children, list):
@@ -275,6 +296,14 @@ def validate_surface_message(message: dict[str, Any]) -> dict[str, Any]:
     if "root" not in nodes_by_id:
         raise ValueError("A2UI createSurface requires a 'root' component")
 
+    def _node_child_ids(node: dict[str, Any]) -> list[str]:
+        out = list(node.get("children") or [])
+        if node.get("component") == "TabsView":
+            for tab in node.get("tabs") or []:
+                if isinstance(tab, dict) and isinstance(tab.get("childId"), str):
+                    out.append(tab["childId"])
+        return out
+
     # Verify acyclic component graph and enforce SurfaceCard nesting depth <= 1 in O(V + E).
     visiting: set[str] = set()
     subtree_card_depth: dict[str, int] = {}
@@ -287,7 +316,7 @@ def validate_surface_message(message: dict[str, Any]) -> dict[str, Any]:
         visiting.add(nid)
         node = nodes_by_id[nid]
         child_max = 0
-        for cid in node.get("children") or []:
+        for cid in _node_child_ids(node):
             depth = _visit_depth(cid)
             if depth > child_max:
                 child_max = depth
@@ -313,7 +342,7 @@ def validate_surface_message(message: dict[str, Any]) -> dict[str, Any]:
             return has_input_memo[nid]
         node = nodes_by_id[nid]
         result = node.get("component") in _INPUT_COMPONENTS or any(
-            _subtree_has_input(cid) for cid in (node.get("children") or [])
+            _subtree_has_input(cid) for cid in _node_child_ids(node)
         )
         has_input_memo[nid] = result
         return result
@@ -323,7 +352,7 @@ def validate_surface_message(message: dict[str, Any]) -> dict[str, Any]:
             return has_action_row_memo[nid]
         node = nodes_by_id[nid]
         result = node.get("component") == "ActionRow" or any(
-            _subtree_has_action_row(cid) for cid in (node.get("children") or [])
+            _subtree_has_action_row(cid) for cid in _node_child_ids(node)
         )
         has_action_row_memo[nid] = result
         return result
@@ -458,49 +487,156 @@ def _clamp_table_cell(raw: Any, *, max_len: int = 200) -> str:
     return f"{text[: max_len - 1].rstrip()}…"
 
 
+def _safe_open_mail_url(raw: Any) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    candidate = raw.strip()
+    if not candidate or len(candidate) > 512 or any(ch.isspace() for ch in candidate):
+        return None
+    parsed = urlparse(candidate)
+    if parsed.scheme != "https" or not parsed.netloc:
+        return None
+    return candidate
+
+
 def build_mail_brief_surface(
     *,
     items: Sequence[Any],
     title: str = "Mail brief",
     subtitle: str | None = None,
     preview_rows: int = 3,
+    account_labels: Sequence[str] = (),
+    follow_up_chips: Sequence[dict[str, str]] = (),
+    footer_actions: Sequence[dict[str, Any]] | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
     """Compose a validated Editorial Digest card for cited mail findings.
 
     Emits plain two-column rows (``Email``, ``Summary``) with every cell clamped
     to at most 200 characters and never includes opaque ``source_ref`` values.
+    Preserves readable subject, sender, date, snippet, and clickable ``Open mail``
+    URL metadata on ``dataModel.messages`` when provided by structured mail items.
     """
     rows: list[list[str]] = []
+    mail_items: list[dict[str, Any]] = []
+    has_rich_metadata = False
     for item in items:
         if isinstance(item, dict):
-            subject = item.get("subject") or item.get("email") or "Mail"
-            summary = item.get("detail") or item.get("summary") or item.get("state") or ""
+            subject = str(item.get("subject") or item.get("email") or "Mail").strip() or "Mail"
+            sender = str(item.get("from") or item.get("sender") or "").strip()
+            raw_date = item.get("received_at_local") or item.get("received_at") or item.get("date")
+            date_label = (
+                format_human_a2ui_datetime(raw_date)
+                or (str(raw_date).strip() if isinstance(raw_date, str) else "")
+            ).strip()
+            base_detail = str(
+                item.get("detail")
+                or item.get("summary")
+                or item.get("snippet")
+                or item.get("state")
+                or ""
+            ).strip()
+            summary_parts: list[str] = []
+            if sender and (not base_detail or sender.lower() not in base_detail.lower()):
+                summary_parts.append(sender)
+            if date_label and (not base_detail or date_label.lower() not in base_detail.lower()):
+                summary_parts.append(date_label)
+            if base_detail:
+                summary_parts.append(base_detail)
+            summary = " · ".join(summary_parts) if summary_parts else "Matched message"
+            open_url = _safe_open_mail_url(
+                item.get("gmail_web_link") or item.get("open_mail_url") or item.get("url")
+            )
+            if sender or date_label or open_url:
+                has_rich_metadata = True
+            entry: dict[str, Any] = {"subject": _clamp_table_cell(subject, max_len=200)}
+            if sender:
+                entry["sender"] = sender[:120]
+            if date_label:
+                entry["date"] = date_label[:60]
+            if base_detail:
+                entry["snippet"] = base_detail[:240]
+            if open_url:
+                entry["openMailUrl"] = open_url
+                entry["openMailLabel"] = "Open mail"
+            mail_items.append(entry)
         elif isinstance(item, (tuple, list)) and len(item) >= 2:
-            subject = item[0] or "Mail"
-            summary = item[1] or ""
+            subject = str(item[0] or "Mail").strip() or "Mail"
+            summary = str(item[1] or "").strip()
         else:
             raise ValueError("Each mail brief item must be a mapping or (subject, summary) pair")
         rows.append([_clamp_table_cell(subject), _clamp_table_cell(summary)])
     if not rows:
         raise ValueError("Mail brief surface requires at least one cited row")
     safe_preview = max(1, min(20, int(preview_rows)))
+    body_ids: list[str] = []
+    components: list[dict[str, Any]] = []
+    clean_accounts = [str(a).strip()[:80] for a in account_labels if str(a).strip()][:4]
+    if clean_accounts:
+        badge_ids = [f"mail_acct_{idx}" for idx in range(len(clean_accounts))]
+        body_ids.append("mail_accounts")
+        components.append(
+            {
+                "id": "mail_accounts",
+                "component": "SectionStack",
+                "direction": "horizontal",
+                "gap": "tight",
+                "children": badge_ids,
+            }
+        )
+        for idx, label in enumerate(clean_accounts):
+            components.append(
+                {
+                    "id": badge_ids[idx],
+                    "component": "StatusBadge",
+                    "label": label,
+                    "semanticRole": "neutral",
+                }
+            )
+    body_ids.append("findings")
+    components.append(
+        {
+            "id": "findings",
+            "component": "DataTable",
+            "label": "Mail findings",
+            "columns": ["Email", "Summary"],
+            "rows": rows,
+            "previewRows": safe_preview,
+        }
+    )
+    clean_chips = [
+        {
+            "label": str(chip.get("label") or "").strip()[:80],
+            "prompt": str(chip.get("prompt") or "").strip()[:240],
+        }
+        for chip in follow_up_chips
+        if isinstance(chip, dict)
+        and str(chip.get("label") or "").strip()
+        and str(chip.get("prompt") or "").strip()
+    ][:6]
+    if clean_chips:
+        body_ids.append("mail_chips")
+        components.append(
+            {
+                "id": "mail_chips",
+                "component": "FollowUpChips",
+                "chips": clean_chips,
+            }
+        )
+    data_model = (
+        {"surfaceKind": "mail_brief", "messages": mail_items}
+        if has_rich_metadata and mail_items
+        else None
+    )
     return _compose_card_surface(
         surface_id=surface_id or uuid4().hex,
         title=title,
         subtitle=subtitle,
         capability_accent="mail",
-        body_ids=["findings"],
-        components=[
-            {
-                "id": "findings",
-                "component": "DataTable",
-                "label": "Mail findings",
-                "columns": ["Email", "Summary"],
-                "rows": rows,
-                "previewRows": safe_preview,
-            }
-        ],
+        body_ids=body_ids,
+        components=components,
+        footer_actions=footer_actions,
+        data_model=data_model,
     )
 
 
@@ -797,10 +933,10 @@ def build_browser_live_preview_surface(
     title: str,
     origin: str,
     phase: Literal["running", "needs_owner", "halted", "completed"] = "running",
-    status_text: str = "Working inside isolated Confidential Sandbox",
+    status_text: str = "Browsing privately for you",
     surface_id: str | None = None,
 ) -> dict[str, Any]:
-    """Compose the Confidential Sandbox Browser inline LivePreviewFrame A2UI surface."""
+    """Compose the Private Browser inline LivePreviewFrame A2UI surface."""
     sid = surface_id or f"browser_{task_id[:16]}"
     return _compose_card_surface(
         surface_id=sid,
@@ -1025,3 +1161,2031 @@ def build_revoke_answer_confirmation_surface(
             "counterpartName": counterpart_name,
         },
     )
+
+
+_CONNECTOR_METADATA: dict[str, tuple[str, str, str, bool]] = {
+    "gmail": (
+        "Gmail",
+        "mail",
+        "Read mail, summarize threads, and stage drafts within the permissions you grant.",
+        True,
+    ),
+    "calendar": (
+        "Google Calendar",
+        "calendar",
+        "Check availability, surface schedule conflicts, and propose reviewed events.",
+        True,
+    ),
+    "drive": (
+        "Google Drive",
+        "pkm",
+        "Search selected documents, compile notes, and stage reviewed file shares.",
+        True,
+    ),
+    "contacts": (
+        "Google Contacts",
+        "consent",
+        "Look up recipient names and addresses privately when preparing messages or invites.",
+        True,
+    ),
+    "plaid": (
+        "Bank & Investments",
+        "finance",
+        "Sync linked institution balances, cash flow, and investment holdings privately.",
+        True,
+    ),
+    "stripe": (
+        "Payouts",
+        "wallet",
+        "Manage payouts and settlement details for approved requests.",
+        False,
+    ),
+    "location": (
+        "Location",
+        "location",
+        "Share your turn location with One or coordinate trusted-circle check-ins.",
+        False,
+    ),
+    "custom": (
+        "Custom Connections",
+        "marketplace",
+        "Connect external tools and services with your approval before any changes are made.",
+        True,
+    ),
+}
+
+
+def build_connector_status_surface(
+    *,
+    provider: str,
+    status: str = "connect_required",
+    accounts: Sequence[dict[str, Any]] = (),
+    saved_connectors: Sequence[dict[str, Any]] = (),
+    note: str | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a unified Morphy-One A2UI v1.0 Connector card across all 8 connectors."""
+    key = (provider or "").strip().lower()
+    if key not in _CONNECTOR_METADATA:
+        raise ValueError(f"Unsupported connector provider for A2UI surface: {provider!r}")
+    label, accent, purpose, supports_multiple = _CONNECTOR_METADATA[key]
+    norm_status = (status or "connect_required").strip().lower()
+    sid = surface_id or f"connector_{key}_{uuid4().hex[:12]}"
+
+    review_access = norm_status in {"unavailable", "permission_required"}
+    is_connected = norm_status in {"connected", "ok", "api_available", "manage_available", "ready"}
+    is_reconnect = norm_status in {"reconnect_required", "reconnect_needed", "expired"}
+    is_owner_cloud_only = norm_status in {"owner_cloud_required", "unsupported_custody"}
+    is_permission_needed = norm_status in {
+        "needs_location_permission",
+        "not_granted",
+        "denied",
+        "not_provided",
+    }
+
+    if is_owner_cloud_only:
+        badge_label = "Owner cloud required"
+        badge_role = "warning"
+        card_title = f"{label} requires Deploy to Your Own Cloud"
+    elif review_access:
+        badge_label = "Check failed" if norm_status == "unavailable" else "Permission required"
+        badge_role = "warning"
+        card_title = f"Review {label} access"
+    elif is_reconnect:
+        badge_label = "Reconnect required"
+        badge_role = "warning"
+        card_title = f"Reconnect {label} to continue"
+    elif is_permission_needed:
+        badge_label = "Permission required"
+        badge_role = "warning"
+        card_title = f"Enable {label} to continue"
+    elif is_connected:
+        badge_label = "Connected"
+        badge_role = "success"
+        card_title = f"{label} connection"
+    else:
+        badge_label = "Not connected"
+        badge_role = "action"
+        card_title = f"Connect {label} to continue"
+
+    body_ids: list[str] = ["status_badge"]
+    components: list[dict[str, Any]] = [
+        {
+            "id": "status_badge",
+            "component": "StatusBadge",
+            "label": badge_label,
+            "semanticRole": badge_role,
+        }
+    ]
+
+    if is_owner_cloud_only:
+        body_ids.append("custody_alert")
+        components.append(
+            {
+                "id": "custody_alert",
+                "component": "AlertBanner",
+                "title": "Restricted to owner-cloud deployments",
+                "description": (
+                    note.strip()[:480]
+                    if note and note.strip()
+                    else "Google Contacts runs exclusively inside Deploy to Your Own Cloud so directory records stay in your project."
+                ),
+                "semanticRole": "warning",
+            }
+        )
+    elif note and note.strip():
+        body_ids.append("status_note")
+        components.append(
+            {
+                "id": "status_note",
+                "component": "TextBlock",
+                "text": note.strip()[:480],
+                "emphasis": "muted",
+            }
+        )
+
+    roster_rows: list[list[str]] = []
+    for acct in accounts[:12]:
+        if not isinstance(acct, dict):
+            continue
+        acct_name = _clamp_table_cell(
+            acct.get("email")
+            or acct.get("label")
+            or acct.get("institution")
+            or acct.get("name")
+            or label,
+            max_len=80,
+        )
+        acct_raw_state = str(
+            acct.get("status") or ("Primary" if acct.get("primary") else "Connected")
+        ).strip()
+        acct_state = _clamp_table_cell(
+            "Primary"
+            if acct.get("primary")
+            and acct_raw_state.lower() in {"connected", "ok", "active", "primary"}
+            else _humanize_a2ui_status(acct_raw_state),
+            max_len=60,
+        )
+        roster_rows.append([acct_name, acct_state])
+    for item in saved_connectors[:12]:
+        if not isinstance(item, dict):
+            continue
+        srv_name = _clamp_table_cell(item.get("name") or "Custom connection", max_len=80)
+        srv_state = _clamp_table_cell(
+            _humanize_a2ui_status(str(item.get("status") or "Saved")),
+            max_len=60,
+        )
+        roster_rows.append([srv_name, srv_state])
+
+    if roster_rows:
+        body_ids.append("account_roster")
+        components.append(
+            {
+                "id": "account_roster",
+                "component": "DataTable",
+                "label": f"{label} accounts",
+                "columns": ["Account", "Status"],
+                "rows": roster_rows,
+                "previewRows": 5,
+            }
+        )
+    elif not (note and note.strip()):
+        body_ids.append("connector_purpose")
+        components.append(
+            {
+                "id": "connector_purpose",
+                "component": "TextBlock",
+                "text": purpose,
+                "emphasis": "muted",
+            }
+        )
+
+    if is_owner_cloud_only or review_access:
+        actions = [
+            {
+                "label": "Deployment settings" if is_owner_cloud_only else "Review access",
+                "intent": f"connector.open_hub:{key}",
+                "variant": "outline",
+                "density": "default",
+            }
+        ]
+    elif is_reconnect:
+        actions = [
+            {
+                "label": "Refresh status",
+                "intent": f"connector.refresh:{key}",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": f"Reconnect {label}",
+                "intent": f"connector.reconnect:{key}",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ]
+    elif is_connected:
+        actions = [
+            {
+                "label": "Refresh status",
+                "intent": f"connector.refresh:{key}",
+                "variant": "outline",
+                "density": "default",
+            },
+            (
+                {
+                    "label": (
+                        "Link another bank"
+                        if key == "plaid"
+                        else "Add connection"
+                        if key == "custom"
+                        else "Add another account"
+                    ),
+                    "intent": f"connector.add_account:{key}",
+                    "variant": "primary",
+                    "semanticRole": "action",
+                    "density": "default",
+                }
+                if supports_multiple
+                else {
+                    "label": "Manage access",
+                    "intent": f"connector.open_hub:{key}",
+                    "variant": "secondary",
+                    "density": "default",
+                }
+            ),
+        ]
+    else:
+        connect_label = (
+            "Enable location"
+            if key == "location"
+            else "Add connection"
+            if key == "custom"
+            else "Set up payouts"
+            if key == "stripe"
+            else f"Connect {label}"
+        )
+        actions = [
+            {
+                "label": "All connectors",
+                "intent": f"connector.open_hub:{key}",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": connect_label,
+                "intent": f"connector.connect:{key}",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ]
+
+    return _compose_card_surface(
+        surface_id=sid,
+        title=card_title,
+        subtitle="One uses only what you allow, and your sign-in stays private to you.",
+        capability_accent=accent,
+        semantic_role="warning" if (is_reconnect or is_owner_cloud_only or review_access) else None,
+        body_ids=body_ids,
+        components=components,
+        footer_actions=actions,
+        data_model={
+            "surfaceKind": "connector_status",
+            "provider": key,
+            "status": norm_status,
+        },
+    )
+
+
+def build_finance_portfolio_surface(
+    *,
+    section: Literal["holdings", "allocation", "performance", "sources"] = "holdings",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose the client-hydrated Portfolio Editorial Ledger A2UI v1.0 surface.
+
+    Zero plaintext portfolio numbers are serialized on the server: ``@path`` bindings
+    hydrate in 0ms from the unlocked client vault inside ``A2uiSurfaceView``.
+    """
+    if section not in {"holdings", "allocation", "performance", "sources"}:
+        raise ValueError(f"Unsupported portfolio section: {section!r}")
+    sid = surface_id or f"portfolio_{section}_{uuid4().hex[:12]}"
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Portfolio overview",
+        subtitle={"@path": "/portfolio/asOfLabel"},  # type: ignore[arg-type]
+        capability_accent="finance",
+        body_ids=["portfolio_metrics", "portfolio_tabs"],
+        components=[
+            {
+                "id": "portfolio_metrics",
+                "component": "MetricStrip",
+                "items": [
+                    {
+                        "label": "Total value",
+                        "value": {"@path": "/portfolio/totalValue"},
+                        "delta": {"@path": "/portfolio/totalDelta"},
+                    },
+                    {
+                        "label": "Invested",
+                        "value": {"@path": "/portfolio/investedValue"},
+                    },
+                    {
+                        "label": "Cash",
+                        "value": {"@path": "/portfolio/cashValue"},
+                    },
+                    {
+                        "label": "Positions",
+                        "value": {"@path": "/portfolio/positionCount"},
+                    },
+                ],
+            },
+            {
+                "id": "portfolio_tabs",
+                "component": "TabsView",
+                "fieldName": "portfolioSection",
+                "defaultValue": section,
+                "tabs": [
+                    {"value": "holdings", "label": "Holdings", "childId": "tab_holdings"},
+                    {"value": "allocation", "label": "Allocation", "childId": "tab_allocation"},
+                    {"value": "performance", "label": "Performance", "childId": "tab_performance"},
+                    {"value": "sources", "label": "Sources", "childId": "tab_sources"},
+                ],
+            },
+            {
+                "id": "tab_holdings",
+                "component": "DataTable",
+                "label": "Portfolio holdings",
+                "columns": ["Ticker", "Holding", "Shares", "Value", "Weight"],
+                "rows": {"@path": "/portfolio/holdingsRows"},
+                "previewRows": 6,
+            },
+            {
+                "id": "tab_allocation",
+                "component": "AllocationBar",
+                "label": "Asset allocation",
+                "items": {"@path": "/portfolio/allocationItems"},
+            },
+            {
+                "id": "tab_performance",
+                "component": "TimeSeriesChart",
+                "label": "Portfolio performance",
+                "unit": "USD",
+                "points": {"@path": "/portfolio/performancePoints"},
+            },
+            {
+                "id": "tab_sources",
+                "component": "KeyValueList",
+                "title": "Active portfolio source",
+                "rows": [
+                    {"label": "Source", "value": {"@path": "/portfolio/sourceLabel"}},
+                    {"label": "As of", "value": {"@path": "/portfolio/asOfLabel"}},
+                    {"label": "Custody", "value": {"@path": "/portfolio/coverageLabel"}},
+                ],
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Switch source",
+                "intent": "finance.switch_portfolio",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Import statement",
+                "intent": "finance.upload_statement",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Share",
+                "intent": "finance.share_portfolio:connection",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ],
+        data_model={
+            "surfaceKind": "finance_portfolio",
+            "section": section,
+            "portfolio": {
+                "asOfLabel": "Hydrated locally from your unlocked vault",
+                "totalValue": "Loading...",
+                "totalDelta": "Encrypted vault",
+                "investedValue": "--",
+                "cashValue": "--",
+                "positionCount": "--",
+                "holdingsRows": [["--", "Reading active portfolio from vault", "--", "--", "--"]],
+                "allocationItems": [{"name": "Portfolio", "value": 100, "displayValue": "100%"}],
+                "performancePoints": [
+                    {"label": "Prior", "value": 100},
+                    {"label": "Current", "value": 100},
+                ],
+                "sourceLabel": "Private vault record",
+                "coverageLabel": "Zero-knowledge client hydration",
+            },
+        },
+    )
+
+
+def build_plaid_cashflow_surface(
+    *,
+    connected: bool = True,
+    institution_count: int = 0,
+    account_count: int = 0,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose the client-hydrated Plaid Bank Balances & Cash-Flow A2UI v1.0 surface."""
+    sid = surface_id or f"plaid_cashflow_{uuid4().hex[:12]}"
+    safe_inst = max(0, int(institution_count))
+    safe_acct = max(0, int(account_count))
+    default_subtitle = (
+        f"{safe_inst} linked institution{'s' if safe_inst != 1 else ''} in your encrypted vault"
+        if connected and safe_inst > 0
+        else "Link a bank or brokerage via Plaid to track live balances and cash flow"
+    )
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Bank balances and cash flow",
+        subtitle={"@path": "/plaid/statusSubtitle"},  # type: ignore[arg-type]
+        capability_accent="finance",
+        body_ids=["plaid_metrics", "plaid_accounts"],
+        components=[
+            {
+                "id": "plaid_metrics",
+                "component": "MetricStrip",
+                "items": [
+                    {
+                        "label": "Available cash",
+                        "value": {"@path": "/plaid/availableCash"},
+                    },
+                    {
+                        "label": "30d inflows",
+                        "value": {"@path": "/plaid/inflows30d"},
+                        "semanticRole": "success",
+                    },
+                    {
+                        "label": "30d outflows",
+                        "value": {"@path": "/plaid/outflows30d"},
+                        "semanticRole": "warning",
+                    },
+                    {
+                        "label": "Linked accounts",
+                        "value": {"@path": "/plaid/accountCount"},
+                    },
+                ],
+            },
+            {
+                "id": "plaid_accounts",
+                "component": "DataTable",
+                "label": "Linked bank and investment accounts",
+                "columns": ["Institution", "Account", "Type", "Balance"],
+                "rows": {"@path": "/plaid/accountsRows"},
+                "previewRows": 5,
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Refresh balances",
+                "intent": "plaid.refresh",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Link bank account" if connected else "Connect Plaid",
+                "intent": "connector.add_account:plaid" if connected else "connector.connect:plaid",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ],
+        data_model={
+            "surfaceKind": "plaid_cashflow",
+            "connected": bool(connected),
+            "plaid": {
+                "statusSubtitle": default_subtitle,
+                "availableCash": "--" if not connected else "Loading...",
+                "inflows30d": "--",
+                "outflows30d": "--",
+                "accountCount": str(safe_acct) if safe_acct else "--",
+                "accountsRows": [
+                    [
+                        "Plaid",
+                        "Reading linked accounts from vault"
+                        if connected
+                        else "Connect a bank account to view balances",
+                        "--",
+                        "--",
+                    ]
+                ],
+            },
+        },
+    )
+
+
+def build_market_movers_surface(
+    *,
+    view: Literal["gainers", "losers", "movers"] = "movers",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose the U.S. Market Movers A2UI v1.0 surface with live tab switching."""
+    if view not in {"gainers", "losers", "movers"}:
+        raise ValueError(f"Unsupported market movers view: {view!r}")
+    sid = surface_id or f"market_{view}_{uuid4().hex[:12]}"
+    return _compose_card_surface(
+        surface_id=sid,
+        title="U.S. market movers",
+        subtitle={"@path": "/market/sessionLabel"},  # type: ignore[arg-type]
+        capability_accent="finance",
+        body_ids=["market_metrics", "market_tabs"],
+        components=[
+            {
+                "id": "market_metrics",
+                "component": "MetricStrip",
+                "items": [
+                    {
+                        "label": "Top gainer",
+                        "value": {"@path": "/market/topGainer"},
+                        "delta": {"@path": "/market/topGainerDelta"},
+                        "semanticRole": "success",
+                    },
+                    {
+                        "label": "Top loser",
+                        "value": {"@path": "/market/topLoser"},
+                        "delta": {"@path": "/market/topLoserDelta"},
+                        "semanticRole": "danger",
+                    },
+                    {
+                        "label": "Most active",
+                        "value": {"@path": "/market/mostActive"},
+                        "delta": {"@path": "/market/mostActiveDelta"},
+                    },
+                ],
+            },
+            {
+                "id": "market_tabs",
+                "component": "TabsView",
+                "fieldName": "marketView",
+                "defaultValue": view,
+                "tabs": [
+                    {"value": "movers", "label": "Movers", "childId": "tab_movers"},
+                    {"value": "gainers", "label": "Gainers", "childId": "tab_gainers"},
+                    {"value": "losers", "label": "Losers", "childId": "tab_losers"},
+                ],
+            },
+            {
+                "id": "tab_movers",
+                "component": "DataTable",
+                "label": "Top U.S. market movers",
+                "columns": ["Ticker", "Company", "Last", "Change"],
+                "rows": {"@path": "/market/moversRows"},
+                "previewRows": 5,
+            },
+            {
+                "id": "tab_gainers",
+                "component": "DataTable",
+                "label": "Top U.S. market gainers",
+                "columns": ["Ticker", "Company", "Last", "Change"],
+                "rows": {"@path": "/market/gainersRows"},
+                "previewRows": 5,
+            },
+            {
+                "id": "tab_losers",
+                "component": "DataTable",
+                "label": "Top U.S. market losers",
+                "columns": ["Ticker", "Company", "Last", "Change"],
+                "rows": {"@path": "/market/losersRows"},
+                "previewRows": 5,
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Refresh quotes",
+                "intent": "finance.refresh_market",
+                "variant": "outline",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "market_movers",
+            "view": view,
+            "market": {
+                "sessionLabel": "U.S. equities snapshot",
+                "topGainer": "Loading...",
+                "topGainerDelta": "--",
+                "topLoser": "Loading...",
+                "topLoserDelta": "--",
+                "mostActive": "Loading...",
+                "mostActiveDelta": "--",
+                "moversRows": [["--", "Fetching market movers", "--", "--"]],
+                "gainersRows": [["--", "Fetching top gainers", "--", "--"]],
+                "losersRows": [["--", "Fetching top losers", "--", "--"]],
+            },
+        },
+    )
+
+
+def build_stock_preview_surface(
+    *,
+    ticker: str,
+    company_name: str | None = None,
+    price_label: str | None = None,
+    change_label: str | None = None,
+    as_of_label: str | None = None,
+    quality_badge: str | None = None,
+    price_points: list[dict[str, Any]] | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose the single-ticker Stock Preview A2UI v1.0 surface."""
+    clean_ticker = (ticker or "").strip().upper()
+    if not clean_ticker or len(clean_ticker) > 16:
+        raise ValueError(f"Invalid ticker for stock preview: {ticker!r}")
+    intent_ticker = clean_ticker.lower()
+    sid = surface_id or f"stock_{intent_ticker}_{uuid4().hex[:12]}"
+    subtitle_parts: list[str] = []
+    if company_name and company_name.strip():
+        subtitle_parts.append(company_name.strip()[:80])
+    if quality_badge and quality_badge.strip():
+        subtitle_parts.append(quality_badge.strip()[:48])
+    if as_of_label and as_of_label.strip():
+        subtitle_parts.append(as_of_label.strip()[:40])
+    subtitle = (
+        " · ".join(subtitle_parts)[:140]
+        if subtitle_parts
+        else "Confirm before starting multi-horizon Kai analysis."
+    )
+    clean_price = str(price_label or "").strip()[:32] or "Loading..."
+    clean_change = str(change_label or "").strip()[:32] or "--"
+    clean_points = [
+        {"label": str(pt.get("label") or "")[:32], "value": float(pt["value"])}
+        for pt in (price_points or [])
+        if isinstance(pt, dict)
+        and isinstance(pt.get("value"), (int, float))
+        and not isinstance(pt.get("value"), bool)
+        and float(pt["value"]) > 0
+    ]
+    body_ids = ["stock_metrics"]
+    components: list[dict[str, Any]] = [
+        {
+            "id": "stock_metrics",
+            "component": "MetricStrip",
+            "items": [
+                {"label": "Ticker", "value": clean_ticker},
+                {
+                    "label": "Last price",
+                    "value": {"@path": "/stock/price"},
+                    "delta": {"@path": "/stock/change"},
+                },
+                {"label": "Your holding", "value": {"@path": "/stock/positionSummary"}},
+            ],
+        },
+    ]
+    if len(clean_points) >= 2:
+        body_ids.append("stock_chart")
+        components.append(
+            {
+                "id": "stock_chart",
+                "component": "TimeSeriesChart",
+                "label": f"{clean_ticker} price trend",
+                "unit": "USD",
+                "delayed": True,
+                "points": {"@path": "/stock/points"},
+            }
+        )
+    return _compose_card_surface(
+        surface_id=sid,
+        title=f"{clean_ticker} research preview",
+        subtitle=subtitle,
+        capability_accent="finance",
+        body_ids=body_ids,
+        components=components,
+        footer_actions=[
+            {
+                "label": "Refresh quote",
+                "intent": f"finance.refresh_stock:{intent_ticker}",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": f"Analyze {clean_ticker}",
+                "intent": f"finance.start_analysis:{intent_ticker}",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ],
+        data_model={
+            "surfaceKind": "stock_preview",
+            "ticker": clean_ticker,
+            "stock": {
+                "price": clean_price,
+                "change": clean_change,
+                "positionSummary": "Checking vault",
+                "points": clean_points,
+            },
+        },
+    )
+
+
+def build_market_quotes_surface(
+    *,
+    quotes: list[dict[str, Any]],
+    unavailable: list[str] | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a public live-spot MarketSnapshot A2UI v1.0 surface for 1+ quoted tickers.
+
+    Contains strictly public market quotes (spot price, daily change, source, as-of date)
+    kept completely distinct from any saved brokerage statement figures.
+    """
+    valid_quotes = [q for q in quotes if isinstance(q, dict) and str(q.get("ticker") or "").strip()]
+    if not valid_quotes:
+        raise ValueError("build_market_quotes_surface requires at least one valid quote row")
+    sid = surface_id or f"market_quotes_{uuid4().hex[:12]}"
+    metric_items: list[dict[str, Any]] = []
+    rows: list[list[str]] = []
+    as_of_seen = ""
+    for row in valid_quotes[:10]:
+        sym = str(row.get("ticker") or "").strip().upper()[:16]
+        name = str(row.get("name") or sym).strip()[:64]
+        raw_price = row.get("price")
+        price_str = (
+            f"${float(raw_price):,.2f}"
+            if isinstance(raw_price, (int, float)) and raw_price > 0
+            else "N/A"
+        )
+        raw_chg = row.get("change_percent_today")
+        if isinstance(raw_chg, (int, float)):
+            chg_val = float(raw_chg)
+            chg_str = f"{'+' if chg_val > 0 else ''}{chg_val:.2f}%"
+            role = "success" if chg_val > 0 else "danger" if chg_val < 0 else None
+        else:
+            chg_str = "--"
+            role = None
+        source = str(row.get("source") or "live").strip()[:28]
+        as_of = str(row.get("as_of") or "").strip()[:32]
+        if as_of and not as_of_seen:
+            as_of_seen = as_of
+        rows.append([sym, name, price_str, chg_str, source])
+        if len(metric_items) < 3:
+            item: dict[str, Any] = {"label": sym, "value": price_str, "delta": chg_str}
+            if role:
+                item["semanticRole"] = role
+            metric_items.append(item)
+
+    unavail_clean = [
+        str(sym).strip().upper()[:16] for sym in (unavailable or []) if str(sym or "").strip()
+    ]
+    subtitle_bits = [f"Live spot quotes ({len(rows)} ticker{'s' if len(rows) != 1 else ''})"]
+    if as_of_seen:
+        subtitle_bits.append(f"As of {as_of_seen[:19]}")
+    if unavail_clean:
+        subtitle_bits.append(f"Unavailable: {', '.join(unavail_clean[:3])}")
+
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Live market quotes",
+        subtitle=" · ".join(subtitle_bits)[:140],
+        capability_accent="finance",
+        body_ids=["quotes_metrics", "quotes_table"],
+        components=[
+            {
+                "id": "quotes_metrics",
+                "component": "MetricStrip",
+                "items": metric_items,
+            },
+            {
+                "id": "quotes_table",
+                "component": "DataTable",
+                "label": "Public live spot quotes",
+                "columns": ["Ticker", "Company", "Spot Price", "Today", "Source"],
+                "rows": rows,
+                "previewRows": 6,
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Refresh quotes",
+                "intent": "finance.refresh_market",
+                "variant": "outline",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "market_quotes",
+            "quoteCount": len(rows),
+            "asOf": as_of_seen or None,
+        },
+    )
+
+
+def build_portfolio_upload_surface(*, surface_id: str | None = None) -> dict[str, Any]:
+    """Compose the Brokerage Statement Import A2UI v1.0 card."""
+    sid = surface_id or f"portfolio_upload_{uuid4().hex[:12]}"
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Import brokerage statement",
+        subtitle="Select a PDF or CSV statement. Parsing and encryption stay bound to your private vault.",
+        capability_accent="finance",
+        body_ids=["upload_summary"],
+        components=[
+            {
+                "id": "upload_summary",
+                "component": "KeyValueList",
+                "rows": [
+                    {"label": "Accepted formats", "value": "PDF or CSV statement"},
+                    {"label": "Custody", "value": "Encrypted in your personal vault"},
+                ],
+            }
+        ],
+        footer_actions=[
+            {
+                "label": "Link Plaid instead",
+                "intent": "connector.connect:plaid",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Choose statement",
+                "intent": "finance.upload_statement",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ],
+        data_model={"surfaceKind": "portfolio_upload"},
+    )
+
+
+def build_portfolio_picker_surface(
+    *,
+    mode: Literal["switch", "delete"] = "switch",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose the Portfolio Source Picker / Statement Removal A2UI v1.0 card."""
+    if mode not in {"switch", "delete"}:
+        raise ValueError(f"Unsupported portfolio picker mode: {mode!r}")
+    sid = surface_id or f"portfolio_picker_{mode}_{uuid4().hex[:12]}"
+    is_delete = mode == "delete"
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Remove a saved statement" if is_delete else "Switch active portfolio",
+        subtitle=(
+            "Review saved statements in your vault and confirm before removing one."
+            if is_delete
+            else "Choose which imported statement or linked Plaid portfolio is active in Chat."
+        ),
+        capability_accent="finance",
+        semantic_role="warning" if is_delete else None,
+        body_ids=["picker_details"],
+        components=[
+            {
+                "id": "picker_details",
+                "component": "KeyValueList",
+                "rows": [
+                    {"label": "Current active", "value": {"@path": "/portfolio/sourceLabel"}},
+                    {"label": "Saved sources", "value": {"@path": "/portfolio/savedCountLabel"}},
+                ],
+            }
+        ],
+        footer_actions=[
+            {
+                "label": "Review statements" if is_delete else "Choose portfolio",
+                "intent": "finance.delete_portfolio" if is_delete else "finance.switch_portfolio",
+                "variant": "destructive" if is_delete else "primary",
+                "semanticRole": "danger" if is_delete else "action",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "portfolio_picker",
+            "mode": mode,
+            "portfolio": {
+                "sourceLabel": "Active vault portfolio",
+                "savedCountLabel": "Checked locally in your unlocked vault",
+            },
+        },
+    )
+
+
+def build_finance_share_surface(
+    *,
+    audience: Literal["connection", "verified_advisor", "received"] = "connection",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose the consented Portfolio Share / Received Shares A2UI v1.0 surface."""
+    if audience not in {"connection", "verified_advisor", "received"}:
+        raise ValueError(f"Unsupported finance share audience: {audience!r}")
+    sid = surface_id or f"finance_share_{audience}_{uuid4().hex[:12]}"
+    if audience == "received":
+        title = "Portfolios shared with you"
+        subtitle = "Inspect consented portfolio snapshots shared by your connections."
+        primary_label = "Open received shares"
+        intent = "finance.open_received_shares"
+    elif audience == "verified_advisor":
+        title = "Share portfolio with a verified advisor"
+        subtitle = "Choose exact fields and duration before issuing a revocable consent grant."
+        primary_label = "Choose advisor and scopes"
+        intent = "finance.share_portfolio:verified_advisor"
+    else:
+        title = "Share portfolio with a connection"
+        subtitle = "Choose recipient, fields, and expiry before anything leaves your vault."
+        primary_label = "Choose recipient and scopes"
+        intent = "finance.share_portfolio:connection"
+    return _compose_card_surface(
+        surface_id=sid,
+        title=title,
+        subtitle=subtitle,
+        capability_accent="consent",
+        body_ids=["share_summary"],
+        components=[
+            {
+                "id": "share_summary",
+                "component": "KeyValueList",
+                "rows": [
+                    {"label": "Active source", "value": {"@path": "/portfolio/sourceLabel"}},
+                    {
+                        "label": "Access control",
+                        "value": "Scoped, time-bounded, and revocable at any time",
+                    },
+                ],
+            }
+        ],
+        footer_actions=[
+            {
+                "label": primary_label,
+                "intent": intent,
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "finance_share",
+            "audience": audience,
+            "portfolio": {"sourceLabel": "Encrypted vault portfolio"},
+        },
+    )
+
+
+def build_verified_advisors_surface(
+    *,
+    advisors: Sequence[Mapping[str, Any]],
+    query: str = "",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a verified financial advisor directory A2UI v1.0 card with Form ADV fee honesty."""
+    rows: list[list[str]] = []
+    for adv in list(advisors)[:12]:
+        if not isinstance(adv, Mapping):
+            continue
+        name = _clamp_table_cell(adv.get("name") or adv.get("displayName") or "", max_len=80)
+        if not name:
+            continue
+        firm = str(adv.get("firm") or "").strip()
+        raw_specs = adv.get("specialties") or adv.get("services_offered") or []
+        specs = [str(s).strip() for s in raw_specs if str(s).strip()][:2]
+        firm_focus = " · ".join(part for part in (firm, ", ".join(specs)) if part) or "Verified RIA"
+        crd_raw = str(adv.get("crd") or adv.get("crdNumber") or adv.get("crd_number") or "").strip()
+        crd_label = f"CRD {crd_raw}" if crd_raw else "Verified"
+        raw_fee = adv.get("fee_structure") or adv.get("feeStructure")
+        if isinstance(raw_fee, list):
+            fee_str = ", ".join(str(x).strip() for x in raw_fee if str(x).strip())
+        else:
+            fee_str = str(raw_fee or "").strip()
+        if (
+            not fee_str
+            or fee_str in {"$0", "0", "$0.00"}
+            or "prior to engagement" in fee_str.lower()
+        ):
+            fee_str = "Form ADV"
+        rows.append(
+            [
+                _clamp_table_cell(name, max_len=28),
+                _clamp_table_cell(firm_focus, max_len=36),
+                _clamp_table_cell(crd_label, max_len=14),
+                _clamp_table_cell(fee_str, max_len=24),
+            ]
+        )
+    if not rows:
+        raise ValueError("build_verified_advisors_surface requires at least one named advisor")
+    sid = surface_id or f"finance_advisors_{uuid4().hex[:12]}"
+    clean_query = str(query or "").strip()[:60]
+    subtitle = (
+        f"Matched for '{clean_query}' · Verify independently on SEC IAPD or FINRA BrokerCheck."
+        if clean_query
+        else "SEC/FINRA registered advisors · Verify independently on SEC IAPD or FINRA BrokerCheck."
+    )
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Verified financial advisors",
+        subtitle=subtitle,
+        capability_accent="ria",
+        body_ids=["advisor_metrics", "advisor_table"],
+        components=[
+            {
+                "id": "advisor_metrics",
+                "component": "MetricStrip",
+                "items": [
+                    {"label": "Matched advisors", "value": str(len(rows))},
+                    {"label": "Fee source", "value": "Form ADV Part 2A"},
+                ],
+            },
+            {
+                "id": "advisor_table",
+                "component": "DataTable",
+                "label": "Verified RIA directory",
+                "columns": ["Advisor", "Focus", "CRD", "Fees"],
+                "rows": rows,
+                "previewRows": 5,
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Choose advisor and scopes",
+                "intent": "finance.share_portfolio:verified_advisor",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "verified_advisors",
+            "advisorCount": len(rows),
+        },
+    )
+
+
+def build_mail_draft_review_surface(
+    *,
+    to_Summary: str,
+    subject: str,
+    body_preview: str = "",
+    account_email: str | None = None,
+    mode: Literal["compose", "reply", "forward"] = "compose",
+    scheduled_for: str | None = None,
+    draft_id: str | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose an inline Mail Draft Review A2UI v1.0 card (never auto-sends without confirmation)."""
+    sid = surface_id or f"mail_draft_{uuid4().hex[:12]}"
+    mode_title = (
+        "Review reply draft"
+        if mode == "reply"
+        else "Review forwarded draft"
+        if mode == "forward"
+        else "Review email draft"
+    )
+    kv_rows: list[dict[str, Any]] = []
+    if account_email and account_email.strip():
+        kv_rows.append({"label": "From", "value": account_email.strip()[:200]})
+    kv_rows.append({"label": "To", "value": (to_Summary or "Recipient").strip()[:300]})
+    kv_rows.append({"label": "Subject", "value": (subject or "(No subject)").strip()[:300]})
+    if scheduled_for and scheduled_for.strip():
+        kv_rows.append(
+            {
+                "label": "Scheduled send",
+                "value": scheduled_for.strip()[:120],
+                "semanticRole": "action",
+            }
+        )
+    body_ids = ["draft_meta"]
+    components: list[dict[str, Any]] = [
+        {
+            "id": "draft_meta",
+            "component": "KeyValueList",
+            "rows": kv_rows,
+        }
+    ]
+    if body_preview and body_preview.strip():
+        body_ids.append("draft_body")
+        components.append(
+            {
+                "id": "draft_body",
+                "component": "TextBlock",
+                "text": body_preview.strip()[:1200],
+                "emphasis": "body",
+            }
+        )
+    intent_suffix = f":{draft_id}" if draft_id and draft_id.strip() else ""
+    return _compose_card_surface(
+        surface_id=sid,
+        title=mode_title,
+        subtitle="Staged for your review. Nothing is sent until you confirm.",
+        capability_accent="mail",
+        body_ids=body_ids,
+        components=components,
+        footer_actions=[
+            {
+                "label": "Open composer",
+                "intent": f"mail.open_draft{intent_suffix}",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Schedule send" if scheduled_for else "Review and send",
+                "intent": f"mail.review_send{intent_suffix}",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ],
+        data_model={
+            "surfaceKind": "mail_draft",
+            "mode": mode,
+            **({"draftId": draft_id.strip()} if draft_id and draft_id.strip() else {}),
+        },
+    )
+
+
+def build_sensitive_code_surface(
+    *,
+    secret_ref: str,
+    sender_label: str = "Verification email",
+    code_length: int = 6,
+    expires_in_seconds: int = 60,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a client-sealed 60s OTP / verification code reveal card via secretRef."""
+    clean_ref = (secret_ref or "").strip()
+    if not clean_ref or len(clean_ref) < 3 or len(clean_ref) > 64:
+        raise ValueError("Invalid secretRef for sensitive code surface")
+    safe_len = max(4, min(8, int(code_length)))
+    sid = surface_id or f"otp_{uuid4().hex[:12]}"
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Verification code ready",
+        subtitle=f"From {sender_label.strip()[:80]} · Masked after {max(15, int(expires_in_seconds))}s and excluded from history.",
+        capability_accent="mail",
+        semantic_role="warning",
+        input_ids=["otp_code"],
+        components=[
+            {
+                "id": "otp_code",
+                "component": "OtpField",
+                "fieldName": "verificationCode",
+                "label": "One-time code",
+                "secretRef": clean_ref,
+                "length": safe_len,
+                "masked": True,
+            }
+        ],
+        footer_actions=[
+            {
+                "label": "Reveal for 60s",
+                "intent": f"mail.reveal_code:{clean_ref[:32].lower()}",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "sensitive_code",
+            "expiresInSeconds": max(15, int(expires_in_seconds)),
+        },
+    )
+
+
+_TIME_WINDOW_DURATION_RE = re.compile(
+    r"(\d{1,2}:\d{2}\s*[AP]M)\s*-\s*(\d{1,2}:\d{2}\s*[AP]M)",
+    re.IGNORECASE,
+)
+
+
+def _format_duration_minutes(minutes: int) -> str:
+    mins = max(1, int(minutes))
+    hours, rem = divmod(mins, 60)
+    if hours == 0:
+        return f"{rem} min"
+    if rem == 0:
+        return f"{hours} hr"
+    return f"{hours} hr {rem} min"
+
+
+def _compute_duration_label(
+    start_at: str | None,
+    end_at: str | None,
+    *,
+    all_day: bool = False,
+    time_window: str | None = None,
+) -> str | None:
+    if all_day:
+        return "All day"
+    if isinstance(start_at, str) and isinstance(end_at, str):
+        s_raw = start_at.strip()
+        e_raw = end_at.strip()
+        if s_raw and e_raw:
+            try:
+                s_dt = _dt_datetime.fromisoformat(
+                    s_raw[:-1] + "+00:00" if s_raw.endswith("Z") else s_raw
+                )
+                e_dt = _dt_datetime.fromisoformat(
+                    e_raw[:-1] + "+00:00" if e_raw.endswith("Z") else e_raw
+                )
+                diff_min = int(round((e_dt - s_dt).total_seconds() / 60))
+                if diff_min > 0:
+                    return _format_duration_minutes(diff_min)
+            except ValueError:
+                pass
+    if isinstance(time_window, str) and time_window.strip():
+        if "all day" in time_window.lower():
+            return "All day"
+        match = _TIME_WINDOW_DURATION_RE.search(time_window)
+        if match:
+            try:
+                s_t = _dt_datetime.strptime(re.sub(r"\s+", "", match.group(1).upper()), "%I:%M%p")
+                e_t = _dt_datetime.strptime(re.sub(r"\s+", "", match.group(2).upper()), "%I:%M%p")
+                diff_min = int((e_t - s_t).total_seconds() // 60)
+                if diff_min <= 0:
+                    diff_min += 24 * 60
+                if 1 <= diff_min <= 24 * 60:
+                    return _format_duration_minutes(diff_min)
+            except ValueError:
+                pass
+    return None
+
+
+def _combine_local_window(start_label: str, end_label: str | None) -> tuple[str, str]:
+    if " · " in start_label:
+        s_date, s_time = start_label.split(" · ", 1)
+    else:
+        return start_label, ""
+    if not end_label or " · " not in end_label:
+        return s_date, s_time
+    e_date, e_time = end_label.split(" · ", 1)
+    if s_date == e_date and s_time != e_time:
+        # Avoid repeating the same trailing timezone abbreviation on both start and end.
+        s_parts = s_time.rsplit(" ", 1)
+        e_parts = e_time.rsplit(" ", 1)
+        if (
+            len(s_parts) == 2
+            and len(e_parts) == 2
+            and s_parts[1] == e_parts[1]
+            and s_parts[1].upper() not in {"AM", "PM"}
+        ):
+            s_time = s_parts[0]
+        return s_date, f"{s_time} - {e_time}"
+    return s_date, f"{s_time} - {e_date}, {e_time}" if e_time else s_time
+
+
+def build_calendar_proposal_surface(
+    *,
+    action: Literal["create", "reschedule", "cancel"] = "create",
+    title: str,
+    date_label: str,
+    time_window: str,
+    duration_label: str = "30 min",
+    attendees_summary: str | None = None,
+    location_or_meet: str | None = None,
+    conflict_summary: str | None = None,
+    slot_options: Sequence[dict[str, str]] = (),
+    proposal_id: str | None = None,
+    surface_id: str | None = None,
+    time_zone: str | None = None,
+    start_at: str | None = None,
+    end_at: str | None = None,
+    all_day: bool = False,
+) -> dict[str, Any]:
+    """Compose Archetype #4 Visual Time-Block A2UI v1.0 surface for Calendar proposals."""
+    sid = surface_id or f"cal_proposal_{uuid4().hex[:12]}"
+    resolved_date = (date_label or "").strip()
+    resolved_window = (time_window or "").strip()
+    clean_tz = (time_zone or "").strip() or None
+    if start_at:
+        fmt_start = format_human_a2ui_datetime(
+            start_at, all_day_hint=all_day, time_zone=clean_tz, include_tz=bool(clean_tz)
+        )
+        fmt_end = (
+            format_human_a2ui_datetime(
+                end_at, all_day_hint=all_day, time_zone=clean_tz, include_tz=bool(clean_tz)
+            )
+            if end_at
+            else None
+        )
+        if fmt_start:
+            local_date, local_window = _combine_local_window(fmt_start, fmt_end)
+            if local_date:
+                resolved_date = local_date
+            if all_day:
+                resolved_window = "All day"
+            elif local_window:
+                resolved_window = local_window
+    resolved_duration = (duration_label or "").strip()
+    if (
+        not resolved_duration
+        or resolved_duration.casefold() == "event"
+        or (start_at and end_at and resolved_duration in {"30m", "30 min"})
+    ):
+        computed_dur = _compute_duration_label(
+            start_at, end_at, all_day=all_day, time_window=resolved_window
+        )
+        if computed_dur:
+            resolved_duration = computed_dur
+        elif resolved_duration.casefold() == "event":
+            resolved_duration = "All day" if all_day else "30 min"
+    heading = (
+        f"Reschedule: {title}"
+        if action == "reschedule"
+        else f"Cancel event: {title}"
+        if action == "cancel"
+        else title
+    )
+    body_ids: list[str] = ["time_block_metrics"]
+    components: list[dict[str, Any]] = [
+        {
+            "id": "time_block_metrics",
+            "component": "MetricStrip",
+            "items": [
+                {"label": "Date", "value": (resolved_date or "Upcoming")[:60]},
+                {"label": "Window", "value": (resolved_window or "Time TBD")[:60]},
+                {"label": "Duration", "value": (resolved_duration or "30 min")[:60]},
+            ],
+        }
+    ]
+    if conflict_summary and conflict_summary.strip():
+        body_ids.append("conflict_banner")
+        components.append(
+            {
+                "id": "conflict_banner",
+                "component": "AlertBanner",
+                "title": "Schedule overlap detected",
+                "description": conflict_summary.strip()[:450],
+                "semanticRole": "warning",
+            }
+        )
+    kv_rows: list[dict[str, Any]] = []
+    if attendees_summary and attendees_summary.strip():
+        kv_rows.append({"label": "Guests", "value": attendees_summary.strip()[:300]})
+    if location_or_meet and location_or_meet.strip():
+        kv_rows.append({"label": "Location", "value": location_or_meet.strip()[:240]})
+    if kv_rows:
+        body_ids.append("event_details")
+        components.append(
+            {
+                "id": "event_details",
+                "component": "KeyValueList",
+                "rows": kv_rows,
+            }
+        )
+    input_ids: list[str] = []
+    clean_slots = [
+        {
+            "value": str(opt.get("value") or "").strip()[:64],
+            "label": str(opt.get("label") or "").strip()[:100],
+        }
+        for opt in slot_options
+        if isinstance(opt, dict)
+        and str(opt.get("value") or "").strip()
+        and str(opt.get("label") or "").strip()
+    ][:6]
+    if len(clean_slots) >= 2:
+        input_ids.append("slot_choice")
+        components.append(
+            {
+                "id": "slot_choice",
+                "component": "RadioChoice",
+                "fieldName": "selectedSlot",
+                "label": "Choose time slot",
+                "options": clean_slots,
+                "defaultValue": clean_slots[0]["value"],
+            }
+        )
+    # Preserve exact base64url case of gcal_<token> proposal IDs for pod claim verification.
+    clean_proposal_id = proposal_id.strip() if proposal_id and proposal_id.strip() else ""
+    suffix = f":{clean_proposal_id}" if clean_proposal_id else ""
+    primary_label = (
+        "Confirm cancellation"
+        if action == "cancel"
+        else "Confirm reschedule"
+        if action == "reschedule"
+        else "Add to Calendar"
+    )
+    return _compose_card_surface(
+        surface_id=sid,
+        title=heading[:140],
+        subtitle="Calendar proposal · Guests are notified only after you confirm.",
+        capability_accent="calendar",
+        semantic_role="danger"
+        if action == "cancel"
+        else ("warning" if conflict_summary else "action"),
+        body_ids=body_ids,
+        input_ids=input_ids,
+        components=components,
+        footer_actions=[
+            {
+                "label": "Not now",
+                "intent": f"calendar.dismiss_proposal{suffix}",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": primary_label,
+                "intent": f"calendar.confirm_proposal{suffix}",
+                "variant": "destructive" if action == "cancel" else "primary",
+                "semanticRole": "danger" if action == "cancel" else "action",
+                "density": "default",
+            },
+        ],
+        data_model={
+            "surfaceKind": "calendar_proposal",
+            "calendarAction": action,
+            **({"proposalId": clean_proposal_id} if clean_proposal_id else {}),
+            **({"timeZone": clean_tz} if clean_tz else {}),
+        },
+    )
+
+
+_A2UI_STATUS_LABELS: dict[str, str] = {
+    "connected": "Connected",
+    "active": "Connected",
+    "ok": "Connected",
+    "ready": "Connected",
+    "synced": "Connected",
+    "primary": "Primary",
+    "confirmed": "Confirmed",
+    "tentative": "Tentative",
+    "cancelled": "Cancelled",
+    "canceled": "Cancelled",
+    "needs_reauth": "Reconnect needed",
+    "reconnect_needed": "Reconnect needed",
+    "reconnect_required": "Reconnect needed",
+    "expired": "Reconnect needed",
+    "not_connected": "Not connected",
+    "connect_required": "Not connected",
+    "disconnected": "Not connected",
+    "saved": "Saved",
+    "disabled": "Off",
+}
+
+
+def _humanize_a2ui_status(raw: str) -> str:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return "Connected"
+    return _A2UI_STATUS_LABELS.get(cleaned.lower(), cleaned)
+
+
+def format_human_a2ui_datetime(
+    raw: Any,
+    *,
+    all_day_hint: bool = False,
+    time_zone: str | None = None,
+    include_tz: bool = False,
+) -> str | None:
+    """Format Google Calendar dicts, civil dates, or ISO-8601 strings into human date/time copy."""
+    if isinstance(raw, dict):
+        dict_tz = time_zone or (
+            raw.get("timeZone") if isinstance(raw.get("timeZone"), str) else None
+        )
+        if raw.get("dateTime"):
+            return format_human_a2ui_datetime(
+                raw.get("dateTime"),
+                all_day_hint=False,
+                time_zone=dict_tz,
+                include_tz=include_tz or bool(dict_tz),
+            )
+        if raw.get("date"):
+            return format_human_a2ui_datetime(raw.get("date"), all_day_hint=True)
+        return None
+    if not isinstance(raw, str):
+        return None
+    val = raw.strip()
+    if not val:
+        return None
+    # Civil date YYYY-MM-DD
+    if len(val) == 10 and val[4] == "-" and val[7] == "-":
+        try:
+            d = _dt_date.fromisoformat(val)
+            base = f"{d.strftime('%a, %b')} {d.day}"
+            return f"{base} · All day" if all_day_hint else base
+        except ValueError:
+            return val
+    # ISO-8601 timestamp
+    iso_candidate = val[:-1] + "+00:00" if val.endswith("Z") else val
+    try:
+        dt = _dt_datetime.fromisoformat(iso_candidate)
+        tz_applied = False
+        if dt.tzinfo is not None and isinstance(time_zone, str) and time_zone.strip():
+            try:
+                dt = dt.astimezone(ZoneInfo(time_zone.strip()))
+                tz_applied = True
+            except (ValueError, ZoneInfoNotFoundError):
+                pass
+        date_part = f"{dt.strftime('%a, %b')} {dt.day}"
+        hour = dt.hour % 12 or 12
+        ampm = "AM" if dt.hour < 12 else "PM"
+        time_part = f"{hour}:{dt.minute:02d} {ampm}"
+        if (include_tz or tz_applied) and dt.tzinfo is not None:
+            tz_abbr = (dt.tzname() or "").strip()
+            if tz_abbr:
+                time_part = f"{time_part} {tz_abbr}"
+        return f"{date_part} · {time_part}"
+    except ValueError:
+        return val
+
+
+def _format_calendar_event_when(ev: dict[str, Any], *, time_zone: str | None = None) -> str:
+    ev_tz = (
+        time_zone
+        or (ev.get("display_time_zone") if isinstance(ev.get("display_time_zone"), str) else None)
+        or (ev.get("time_zone") if isinstance(ev.get("time_zone"), str) else None)
+    )
+    explicit = ev.get("when") or ev.get("time")
+    if isinstance(explicit, str) and explicit.strip() and not explicit.strip().startswith("{"):
+        formatted = format_human_a2ui_datetime(explicit, time_zone=ev_tz, include_tz=bool(ev_tz))
+        return formatted or explicit.strip()
+
+    start_raw = (
+        ev.get("local_start_at")
+        or (ev.get("start", {}).get("dateTime") if isinstance(ev.get("start"), dict) else None)
+        or ev.get("start_at")
+        or ev.get("start")
+    )
+    end_raw = (
+        ev.get("local_end_at")
+        or (ev.get("end", {}).get("dateTime") if isinstance(ev.get("end"), dict) else None)
+        or ev.get("end_at")
+        or ev.get("end")
+    )
+    all_day_date = ev.get("local_start_date") or (
+        ev.get("start", {}).get("date") if isinstance(ev.get("start"), dict) else None
+    )
+    if isinstance(all_day_date, str) and all_day_date.strip() and not start_raw:
+        return format_human_a2ui_datetime(all_day_date, all_day_hint=True) or "All day"
+
+    start_label = format_human_a2ui_datetime(start_raw, time_zone=ev_tz, include_tz=bool(ev_tz))
+    if not start_label:
+        return "Upcoming"
+    end_label = format_human_a2ui_datetime(end_raw, time_zone=ev_tz, include_tz=bool(ev_tz))
+    if end_label and " · " in start_label and " · " in end_label:
+        s_date, window = _combine_local_window(start_label, end_label)
+        if window:
+            return f"{s_date} · {window}"
+    return start_label
+
+
+def build_calendar_schedule_surface(
+    *,
+    events: Sequence[dict[str, Any]],
+    title: str = "Schedule overview",
+    subtitle: str | None = None,
+    conflict_count: int = 0,
+    free_window_summary: str | None = None,
+    surface_id: str | None = None,
+    time_zone: str | None = None,
+) -> dict[str, Any]:
+    """Compose a read-only Visual Schedule Summary A2UI v1.0 surface."""
+    rows: list[list[str]] = []
+    for ev in events[:25]:
+        if not isinstance(ev, dict):
+            continue
+        when = _clamp_table_cell(_format_calendar_event_when(ev, time_zone=time_zone), max_len=80)
+        ev_title = _clamp_table_cell(
+            ev.get("title") or ev.get("summary") or "Calendar event", max_len=120
+        )
+        raw_loc = str(ev.get("location") or "").strip()
+        raw_status = str(ev.get("status") or "").strip()
+        detail_val = (
+            raw_loc
+            if raw_loc
+            else ("Google Meet" if ev.get("hangoutLink") or ev.get("conferenceData") else "")
+            or _humanize_a2ui_status(raw_status or "Confirmed")
+        )
+        detail = _clamp_table_cell(detail_val, max_len=80)
+        rows.append([when, ev_title, detail])
+    if not rows:
+        raise ValueError("Calendar schedule surface requires at least one event row")
+    sid = surface_id or f"cal_schedule_{uuid4().hex[:12]}"
+    metrics: list[dict[str, Any]] = [
+        {"label": "Events", "value": str(len(rows))},
+        {
+            "label": "Conflicts",
+            "value": str(max(0, int(conflict_count))),
+            "semanticRole": "warning" if conflict_count > 0 else "success",
+        },
+    ]
+    if free_window_summary and free_window_summary.strip():
+        metrics.append({"label": "Next open slot", "value": free_window_summary.strip()[:60]})
+    return _compose_card_surface(
+        surface_id=sid,
+        title=title,
+        subtitle=subtitle,
+        capability_accent="calendar",
+        body_ids=["schedule_metrics", "schedule_table"],
+        components=[
+            {"id": "schedule_metrics", "component": "MetricStrip", "items": metrics},
+            {
+                "id": "schedule_table",
+                "component": "DataTable",
+                "label": "Upcoming events",
+                "columns": ["When", "Event", "Details"],
+                "rows": rows,
+                "previewRows": 5,
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Open Calendar",
+                "intent": "calendar.open_workspace",
+                "variant": "outline",
+                "density": "default",
+            }
+        ],
+        data_model={"surfaceKind": "calendar_schedule"},
+    )
+
+
+def build_drive_share_review_surface(
+    *,
+    file_name: str,
+    recipient_label: str,
+    role_label: str = "Viewer",
+    file_count: int = 1,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a Drive Share Review A2UI v1.0 surface."""
+    sid = surface_id or f"drive_share_{uuid4().hex[:12]}"
+    safe_count = max(1, int(file_count))
+    badge = f"{safe_count} Drive files" if safe_count > 1 else "Google Drive"
+    return _compose_card_surface(
+        surface_id=sid,
+        title=f"Share with {recipient_label.strip()[:80]}",
+        subtitle="Review recipient and access level before granting Google Drive access.",
+        capability_accent="pkm",
+        body_ids=["drive_tile", "drive_meta"],
+        components=[
+            {
+                "id": "drive_tile",
+                "component": "DocumentPreviewTile",
+                "fileName": (file_name or "Selected Drive file").strip()[:180],
+                "subtitle": f"{role_label.strip()[:40]} access for {recipient_label.strip()[:80]}",
+                "badge": badge,
+            },
+            {
+                "id": "drive_meta",
+                "component": "KeyValueList",
+                "rows": [
+                    {"label": "Recipient", "value": recipient_label.strip()[:160]},
+                    {"label": "Permission", "value": role_label.strip()[:60]},
+                ],
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Cancel",
+                "intent": "drive.cancel_share",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Review and share",
+                "intent": "drive.confirm_share",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ],
+        data_model={"surfaceKind": "drive_share_review", "fileCount": safe_count},
+    )
+
+
+def build_goal_plan_surface(
+    *,
+    title: str,
+    target_date: str | None = None,
+    approaches: Sequence[dict[str, str]] = (),
+    milestones: Sequence[str] = (),
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a Goal Plan Review A2UI v1.0 surface."""
+    sid = surface_id or f"goal_plan_{uuid4().hex[:12]}"
+    body_ids: list[str] = []
+    components: list[dict[str, Any]] = []
+    if target_date and target_date.strip():
+        body_ids.append("goal_meta")
+        components.append(
+            {
+                "id": "goal_meta",
+                "component": "KeyValueList",
+                "rows": [{"label": "Target date", "value": target_date.strip()[:80]}],
+            }
+        )
+    clean_steps = [str(m).strip()[:60] for m in milestones if str(m).strip()][:8]
+    if len(clean_steps) >= 2:
+        body_ids.append("goal_steps")
+        components.append(
+            {
+                "id": "goal_steps",
+                "component": "StepTracker",
+                "steps": [
+                    {"label": step, "status": "active" if idx == 0 else "pending"}
+                    for idx, step in enumerate(clean_steps)
+                ],
+            }
+        )
+    elif not body_ids:
+        body_ids.append("goal_fallback")
+        components.append(
+            {
+                "id": "goal_fallback",
+                "component": "TextBlock",
+                "text": "Review your goal plan and select an approach to save.",
+                "emphasis": "muted",
+            }
+        )
+
+    input_ids: list[str] = []
+    clean_approaches = [
+        {
+            "value": str(opt.get("id") or opt.get("value") or f"opt_{idx}").strip()[:64],
+            "label": str(opt.get("title") or opt.get("label") or f"Approach {idx + 1}").strip()[
+                :100
+            ],
+            **(
+                {"description": str(opt.get("summary") or opt.get("description")).strip()[:180]}
+                if (opt.get("summary") or opt.get("description"))
+                else {}
+            ),
+        }
+        for idx, opt in enumerate(approaches[:4])
+        if isinstance(opt, dict)
+    ]
+    if len(clean_approaches) >= 2:
+        input_ids.append("approach_choice")
+        components.append(
+            {
+                "id": "approach_choice",
+                "component": "RadioChoice",
+                "fieldName": "goalApproach",
+                "label": "Select approach",
+                "options": clean_approaches,
+                "defaultValue": clean_approaches[0]["value"],
+            }
+        )
+    return _compose_card_surface(
+        surface_id=sid,
+        title=(title or "Goal plan").strip()[:140],
+        subtitle="Saved to your private goals workspace once you confirm.",
+        capability_accent="pkm",
+        body_ids=body_ids,
+        input_ids=input_ids,
+        components=components,
+        footer_actions=[
+            {
+                "label": "Adjust details",
+                "intent": "goals.edit_plan",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Save goal",
+                "intent": "goals.confirm_plan",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ],
+        data_model={"surfaceKind": "goal_plan"},
+    )
+
+
+def build_schedule_proposal_surface(
+    *,
+    title: str,
+    cadence_label: str,
+    instruction_summary: str,
+    timezone_label: str = "UTC",
+    target_label: str = "Scheduled task",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a Recurring Scheduled Task A2UI v1.0 proposal surface (file or general schedule)."""
+    sid = surface_id or f"schedule_{uuid4().hex[:12]}"
+    return _compose_card_surface(
+        surface_id=sid,
+        title=(title or "Recurring schedule").strip()[:140],
+        subtitle="Runs automatically on the schedule you approve.",
+        capability_accent="pkm",
+        body_ids=["schedule_metrics", "schedule_details"],
+        components=[
+            {
+                "id": "schedule_metrics",
+                "component": "MetricStrip",
+                "items": [
+                    {"label": "Cadence", "value": (cadence_label or "Scheduled").strip()[:60]},
+                    {"label": "Timezone", "value": (timezone_label or "UTC").strip()[:60]},
+                    {"label": "Type", "value": (target_label or "Scheduled task").strip()[:60]},
+                ],
+            },
+            {
+                "id": "schedule_details",
+                "component": "KeyValueList",
+                "rows": [
+                    {
+                        "label": "Task instruction",
+                        "value": (instruction_summary or "Run scheduled check").strip()[:380],
+                    }
+                ],
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Cancel",
+                "intent": "schedules.dismiss_proposal",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Activate schedule",
+                "intent": "schedules.confirm_proposal",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ],
+        data_model={"surfaceKind": "schedule_proposal"},
+    )
+
+
+def build_location_proposal_surface(
+    *,
+    action_label: str,
+    recipients: Sequence[str],
+    duration_label: str | None = None,
+    note: str | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a concise Location Action Proposal A2UI v1.0 card."""
+    sid = surface_id or f"location_{uuid4().hex[:12]}"
+    clean_recipients = [str(r).strip()[:80] for r in recipients if str(r).strip()][:8]
+    rows: list[dict[str, Any]] = [
+        {"label": "Action", "value": (action_label or "Location update").strip()[:120]},
+        {
+            "label": "People",
+            "value": ", ".join(clean_recipients) if clean_recipients else "Trusted circle",
+        },
+    ]
+    if duration_label and duration_label.strip():
+        rows.append({"label": "Duration", "value": duration_label.strip()[:80]})
+    if note and note.strip():
+        rows.append({"label": "Note", "value": note.strip()[:240]})
+    return _compose_card_surface(
+        surface_id=sid,
+        title=(action_label or "Review location action").strip()[:140],
+        subtitle="Location sharing never activates without your confirmation.",
+        capability_accent="location",
+        body_ids=["location_summary"],
+        components=[
+            {
+                "id": "location_summary",
+                "component": "KeyValueList",
+                "rows": rows,
+            }
+        ],
+        footer_actions=[
+            {
+                "label": "Open map review",
+                "intent": "location.open_map_review",
+                "variant": "outline",
+                "density": "default",
+            },
+            {
+                "label": "Confirm",
+                "intent": "location.confirm_proposal",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            },
+        ],
+        data_model={"surfaceKind": "location_proposal"},
+    )
+
+
+def build_compact_activity_receipt_surface(
+    *,
+    label: str,
+    status_label: str = "Completed",
+    capability_accent: str = "neutral",
+    semantic_role: str = "success",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a settled compact activity receipt card (~42px equivalent in transcript history)."""
+    sid = surface_id or f"receipt_{uuid4().hex[:12]}"
+    accent = capability_accent if capability_accent in _ALLOWED_CAPABILITY_ACCENTS else "neutral"
+    role = semantic_role if semantic_role in _ALLOWED_SEMANTIC_ROLES else "neutral"
+    return _compose_card_surface(
+        surface_id=sid,
+        title=(label or "Completed action").strip()[:140],
+        capability_accent=accent,
+        density="compact",
+        body_ids=["receipt_badge"],
+        components=[
+            {
+                "id": "receipt_badge",
+                "component": "StatusBadge",
+                "label": (status_label or "Completed").strip()[:60],
+                "semanticRole": role,
+            }
+        ],
+        data_model={"surfaceKind": "compact_receipt"},
+    )
+
+
+def build_portfolio_optimizer_surface(
+    *,
+    overall_score: int,
+    risk_profile: str = "balanced",
+    currency: str = "USD",
+    observation_date: str | None = None,
+    health_radar: Sequence[Mapping[str, Any]] = (),
+    losers: Sequence[Mapping[str, Any]] = (),
+    plans: Sequence[Mapping[str, Any]] = (),
+    advisor_brief: Mapping[str, Any] | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a zero-hop PortfolioOptimizerSurface Morphy-One A2UI v1.0 message."""
+    sid = surface_id or f"finance_optimizer_{uuid4().hex[:10]}"
+    safe_profile = (
+        risk_profile if risk_profile in {"conservative", "balanced", "growth"} else "balanced"
+    )
+    clean_currency = str(currency or "USD").strip().upper()[:8] or "USD"
+    message = {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": sid,
+            "catalogId": ONE_A2UI_CATALOG_ID,
+            "components": [
+                {
+                    "id": "root",
+                    "component": "PortfolioOptimizerSurface",
+                    "riskProfile": safe_profile,
+                }
+            ],
+            "dataModel": {
+                "surfaceKind": "portfolio_optimizer",
+                "overallScore": max(0, min(100, int(overall_score))),
+                "riskProfile": safe_profile,
+                "currency": clean_currency,
+                "observationDate": str(observation_date or "").strip()[:32] or None,
+                "healthRadar": [dict(row) for row in list(health_radar)[:6]],
+                "losers": [dict(row) for row in list(losers)[:6]],
+                "plans": [dict(row) for row in list(plans)[:4]],
+                "advisorBrief": dict(advisor_brief) if isinstance(advisor_brief, Mapping) else None,
+            },
+        },
+    }
+    return validate_surface_message(message)
+
+
+def build_stock_decision_surface(
+    *,
+    ticker: str,
+    decision: str,
+    conviction: float = 0.65,
+    company_name: str | None = None,
+    price_label: str | None = None,
+    change_label: str | None = None,
+    as_of_label: str | None = None,
+    summary: str = "",
+    pillars: Sequence[Mapping[str, Any]] = (),
+    artifact_id: str | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a zero-hop FinanceStockDecision Morphy-One A2UI v1.0 message."""
+    clean_ticker = str(ticker or "").strip().upper()[:16]
+    if not clean_ticker or not re.fullmatch(r"^[A-Z0-9][A-Z0-9.-]{0,15}$", clean_ticker):
+        raise ValueError(f"Invalid ticker for FinanceStockDecision: {ticker!r}")
+    safe_decision = str(decision or "HOLD").strip().upper()
+    if safe_decision not in {"BUY", "HOLD", "REDUCE"}:
+        safe_decision = "HOLD"
+    sid = surface_id or f"finance_decision_{clean_ticker.lower()}_{uuid4().hex[:8]}"
+    message = {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": sid,
+            "catalogId": ONE_A2UI_CATALOG_ID,
+            "components": [
+                {
+                    "id": "root",
+                    "component": "FinanceStockDecision",
+                    "ticker": clean_ticker,
+                    "decision": safe_decision,
+                }
+            ],
+            "dataModel": {
+                "surfaceKind": "stock_decision",
+                "ticker": clean_ticker,
+                "decision": safe_decision,
+                "conviction": max(0.0, min(1.0, float(conviction))),
+                "companyName": str(company_name or clean_ticker).strip()[:100],
+                "priceLabel": str(price_label or "").strip()[:32] or None,
+                "changeLabel": str(change_label or "").strip()[:32] or None,
+                "asOfLabel": str(as_of_label or "").strip()[:48] or None,
+                "summary": str(summary or "").strip()[:320],
+                "pillars": [dict(row) for row in list(pillars)[:4]],
+                "artifactId": str(artifact_id or "").strip()[:120] or None,
+            },
+        },
+    }
+    return validate_surface_message(message)

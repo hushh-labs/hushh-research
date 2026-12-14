@@ -51,7 +51,7 @@ def require_rsvp_review(plan: dict[str, Any], *, review_id: str, account_id: str
         plan.get("account_id", "default") != account_id
         or plan.get("review_kind") != "rsvp"
         or plan.get("review_id") != review_id
-        or plan.get("response_status") not in {"accepted", "declined"}
+        or plan.get("response_status") not in {"accepted", "declined", "tentative"}
         or plan.get("mail")
         or plan.get("proposed_time")
         or plan.get("mail_only_retry")

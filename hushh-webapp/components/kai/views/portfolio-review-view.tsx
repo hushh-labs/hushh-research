@@ -34,13 +34,12 @@ import { Label } from "@/components/ui/label";
 import { PortfolioReviewHoldingsTable } from "@/components/kai/holdings/portfolio-review-holdings-table";
 import { PortfolioReviewHoldingsFilter, type ReviewHoldingsFilter } from "@/components/kai/holdings/portfolio-review-holdings-filter";
 import { ReviewEntriesSheet } from "@/components/kai/holdings/review-entries-sheet";
-import { toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
+import { holdingHasCompanyLogo, toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
 
 import {
   Accordion,
 } from "@/components/ui/accordion";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
-import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import {
@@ -54,6 +53,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import { VaultService } from "@/lib/services/vault-service";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { EditHoldingModal } from "@/components/kai/modals/edit-holding-modal";
+import { derivePortfolioRiskBucket } from "@/lib/kai/portfolio-risk";
 import { findHoldingValidationIssue, holdingValueIssue, isCashEquivalentHolding, type HoldingValidationIssue } from "@/lib/kai/holding-validation";
 import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import { toInvestorMessage } from "@/lib/copy/investor-language";
@@ -79,7 +79,7 @@ import { ImportProgressStatus } from "./import-progress-view";
 
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 
-import { formatCurrency as formatDisplayCurrency } from "@/lib/kai/market-value-format";
+import { formatReviewMoney, statementCurrencyCode } from "@/lib/kai/import/review-currency";
 import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 // =============================================================================
 // TYPES
@@ -88,6 +88,7 @@ import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 export type Holding = PortfolioHolding & { pending_delete?: boolean };
 
 export interface AccountInfo {
+  currency?: string;
   holder_name?: string;
   account_number?: string;
   account_type?: string;
@@ -222,14 +223,12 @@ export interface PortfolioReviewViewProps {
 type ReviewHoldingRow = Holding & {
   client_id: string;
   source_index: number;
+  showCompanyLogo: boolean;
 };
 
 // =============================================================================
 // HELPER FUNCTIONS
 // =============================================================================
-
-const formatCurrency = (value: number | undefined | null, currency = "USD") =>
-  formatDisplayCurrency(value ?? 0, currency);
 
 function _formatPercent(value: number | undefined | null): string {
   if (value === undefined || value === null) return "0.00%";
@@ -258,25 +257,8 @@ function compareHoldingsByNameAsc<T extends { name?: string; symbol?: string }>(
   });
 }
 
-function deriveRiskBucket(holdings: Holding[]): string {
-  if (!holdings || holdings.length === 0) return "unknown";
-
-  const totalValue = holdings.reduce(
-    (sum, h) => sum + (h.market_value || 0),
-    0
-  );
-  if (totalValue === 0) return "unknown";
-
-  // Sort by value descending
-  const sorted = [...holdings].sort(
-    (a, b) => (b.market_value || 0) - (a.market_value || 0)
-  );
-  const topHoldingPct =
-    sorted.length > 0 ? ((sorted[0]?.market_value || 0) / totalValue) * 100 : 0;
-
-  if (topHoldingPct > 30) return "aggressive";
-  if (topHoldingPct > 15) return "moderate";
-  return "conservative";
+function deriveRiskBucket(holdings: Holding[], extraCashBalance = 0): string {
+  return derivePortfolioRiskBucket(holdings, extraCashBalance);
 }
 
 function inferHoldingIdentifierType(holding: Holding): "ticker" | "cusip" | "derived" {
@@ -722,6 +704,7 @@ export function PortfolioReviewView({
   );
 
   const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [isBackgroundSaveRunning, setIsBackgroundSaveRunning] = useState(false);
   const setBusyOperation = useKaiSession((s) => s.setBusyOperation);
   const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
@@ -859,6 +842,13 @@ export function PortfolioReviewView({
     [holdings]
   );
   const pendingDeleteCount = holdings.length - activeHoldings.length;
+  const declaredCurrency = statementCurrencyCode(accountInfo.currency);
+  const holdingCurrencies = new Set(activeHoldings.map(holding =>
+    statementCurrencyCode(holding.currency || holding.iso_currency_code || declaredCurrency)));
+  const multipleUnits = holdingCurrencies.size > 1;
+  const holdingCurrency = multipleUnits ? undefined : holdingCurrencies.values().next().value ?? declaredCurrency;
+  const reportCurrency = declaredCurrency ?? holdingCurrency;
+  const canDeriveStatementAmounts = !multipleUnits && (!declaredCurrency || declaredCurrency === holdingCurrency);
 
   const reportedCashBalance = useMemo(
     () =>
@@ -900,15 +890,21 @@ export function PortfolioReviewView({
     if (!hasUnsavedChanges && reportedTotalValue !== undefined) {
       return reportedTotalValue;
     }
+    if (!canDeriveStatementAmounts) return undefined;
     if (hasLiveHoldingsMarketValue) return derivedTotal;
     return reportedTotalValue ?? derivedTotal;
   }, [
     activeHoldings,
+    canDeriveStatementAmounts,
     hasUnsavedChanges,
     reportedTotalValue,
     liveCashBalance,
     pendingReceivables,
   ]);
+
+  const holdingWeightTotal = canDeriveStatementAmounts ? totalValue ?? 0 : 0;
+  const reportedCash = reportedCashBalance !== undefined && (!hasUnsavedChanges || deriveCashFromHoldings(activeHoldings) === undefined);
+  const statementCash = reportedCash || canDeriveStatementAmounts ? liveCashBalance : undefined;
 
   const totalUnrealizedGainLoss = useMemo(() => {
     return activeHoldings.reduce(
@@ -917,13 +913,27 @@ export function PortfolioReviewView({
     );
   }, [activeHoldings]);
 
-  const riskBucket = useMemo(() => deriveRiskBucket(activeHoldings), [activeHoldings]);
+  const riskBucket = useMemo(
+    () => deriveRiskBucket(activeHoldings, statementCash ?? 0),
+    [activeHoldings, statementCash],
+  );
+  const unitemizedStatementGap = useMemo(() => {
+    if (!canDeriveStatementAmounts || typeof totalValue !== "number" || !Number.isFinite(totalValue)) {
+      return null;
+    }
+    const holdingsTotal = activeHoldings.reduce((sum, h) => sum + (h.market_value || 0), 0);
+    const cashAlreadyInRows = deriveCashFromHoldings(activeHoldings) !== undefined;
+    const unallocatedCash = cashAlreadyInRows ? 0 : liveCashBalance;
+    const gap = totalValue - (holdingsTotal + unallocatedCash);
+    return Number.isFinite(gap) && Math.abs(gap) >= 1 ? gap : null;
+  }, [activeHoldings, canDeriveStatementAmounts, liveCashBalance, totalValue]);
 
   const displayAssetAllocation = useMemo(() => {
+    if (multipleUnits) return assetAllocation;
     const liveAllocation = deriveAssetAllocationFromHoldings(activeHoldings);
     if (hasAllocationValues(liveAllocation)) return liveAllocation;
     return assetAllocation;
-  }, [activeHoldings, assetAllocation]);
+  }, [activeHoldings, assetAllocation, multipleUnits]);
 
   // Handlers
   const handleDeleteHolding = useCallback((index: number) => {
@@ -1010,32 +1020,61 @@ export function PortfolioReviewView({
   const tableHoldingRows = useMemo(
     () => groupHoldingPositions(holdings.map((holding, index): ReviewHoldingRow => ({
       ...normalizeHoldingForStorage(holding),
+      showCompanyLogo: holdingHasCompanyLogo(holding, declaredCurrency),
+      currency: holding.currency || holding.iso_currency_code || declaredCurrency,
       pending_delete: holding.pending_delete,
       client_id: "holding-" + index,
       source_index: index,
-    }))).sort(compareHoldingsByNameAsc),
-    [holdings]
+    })), declaredCurrency ?? "").sort(compareHoldingsByNameAsc),
+    [declaredCurrency, holdings]
   );
 
-  const holdingTables = useMemo(
-    () => ({
+  const holdingTables = useMemo(() => {
+    const explicitCash = tableHoldingRows.filter((holding) => isCashEquivalentHolding(holding));
+    const cashSweep =
+      explicitCash.length > 0
+        ? explicitCash
+        : liveCashBalance > 0
+          ? groupHoldingPositions(
+              [
+                {
+                  symbol: "CASH",
+                  name: "Cash & Money Market Sweep",
+                  quantity: liveCashBalance,
+                  price: 1,
+                  market_value: liveCashBalance,
+                  cost_basis: liveCashBalance,
+                  unrealized_gain_loss: 0,
+                  unrealized_gain_loss_pct: 0,
+                  is_cash_equivalent: true,
+                  asset_type: "Cash & Cash Equivalents",
+                  sector: "Cash & Cash Equivalents",
+                  currency: declaredCurrency ?? reportCurrency,
+                  pending_delete: false,
+                  originalIndex: -1,
+                  client_id: "statement-cash-balance",
+                },
+              ],
+              declaredCurrency ?? "",
+            )
+          : [];
+    return {
       all: tableHoldingRows,
       analyzeEligible: tableHoldingRows.filter((holding) => isHoldingAnalyzeEligible(holding)),
       nonAnalyzable: tableHoldingRows.filter(
         (holding) => !isHoldingAnalyzeEligible(holding) && !isCashEquivalentHolding(holding)
       ),
-      cashSweep: tableHoldingRows.filter((holding) => isCashEquivalentHolding(holding)),
-    }),
-    [tableHoldingRows]
-  );
+      cashSweep,
+    };
+  }, [declaredCurrency, liveCashBalance, reportCurrency, tableHoldingRows]);
 
   const managedPosition = useMemo(
     () => tableHoldingRows.find((position) => position.client_id === managedPositionId) ?? null,
     [tableHoldingRows, managedPositionId]
   );
   const managedEntries = useMemo(
-    () => (managedPosition?.entries ?? []).map((entry) => toHoldingViewModel(entry, totalValue)),
-    [managedPosition, totalValue]
+    () => (managedPosition?.entries ?? []).map((entry) => toHoldingViewModel(entry, holdingWeightTotal)),
+    [managedPosition, holdingWeightTotal]
   );
 
   const handleAddEntry = useCallback(() => {
@@ -1112,9 +1151,9 @@ export function PortfolioReviewView({
       const stagedPayload: PortfolioData = {
         ...initialData,
         account_info: accountInfo,
-        account_summary: hasUnsavedChanges ? { ...accountSummary, ending_value: totalValue, cash_balance: liveCashBalance } : accountSummary,
+        account_summary: hasUnsavedChanges ? { ...accountSummary, ending_value: totalValue, cash_balance: statementCash } : accountSummary,
         total_value: totalValue,
-        cash_balance: liveCashBalance,
+        cash_balance: statementCash,
         asset_allocation: assetAllocation,
         holdings: holdingsForStorage(activeHoldings),
         income_summary: incomeSummary,
@@ -1202,6 +1241,7 @@ export function PortfolioReviewView({
 
     saveInFlightRef.current = true;
     setIsSaving(true);
+    setSaveError(null);
     let saveTaskId: string | null = null;
 
     try {
@@ -1235,7 +1275,7 @@ export function PortfolioReviewView({
       ] as const;
 
       const savedHoldings = holdingsForStorage(activeHoldings);
-      const savedPositions = groupHoldingPositions(savedHoldings);
+      const savedPositions = groupHoldingPositions(savedHoldings, declaredCurrency ?? "");
       const savePayload: PortfolioData = {
         account_info: accountInfo,
         account_summary: accountSummary,
@@ -1271,68 +1311,25 @@ export function PortfolioReviewView({
       });
 
       const nowIso = new Date().toISOString();
-      const blobLoadStartedAt = nowMs();
-      const {
-        domainData: existingFinancialRaw,
-      } = await runKaiStepWithTimeout(
-        "Vault portfolio load",
-        PkmDomainResourceService.prepareDomainWriteContext({
-          userId,
-          domain: "financial",
-          vaultKey: effectiveVaultKey,
-          vaultOwnerToken: resolvedVaultOwnerToken,
-        })
-      );
-      const existingFinancial = existingFinancialRaw ?? {};
-      logSavePhase("blob load", blobLoadStartedAt);
       const mergeBuildStartedAt = nowMs();
 
       const parsedAccountSummary = sanitizeAccountSummary(accountSummary);
       const parsedAssetAllocation = sanitizeAssetAllocation(assetAllocation);
       const parsedCashBalance =
         toFiniteNumber(initialData.cash_balance) ?? parsedAccountSummary.cash_balance;
-      const holdingsTotal = savedHoldings.reduce(
-        (sum, holding) => sum + (toFiniteNumber(holding.market_value) ?? 0),
-        0
-      );
-      const derivedCashBalance = deriveCashFromHoldings(savedHoldings);
-      const holdingsIncludeCash = derivedCashBalance !== undefined;
+      const derivedCashBalance = canDeriveStatementAmounts ? deriveCashFromHoldings(savedHoldings) : undefined;
 
-      // 3. Append structured statement snapshot (no raw PDF bytes).
-      const existingDocsValue = existingFinancial.documents;
-      const existingDocsSource =
-        existingDocsValue &&
-        typeof existingDocsValue === "object" &&
-        !Array.isArray(existingDocsValue)
-          ? (existingDocsValue as Record<string, unknown>)
-          : {};
-      const existingDocs = { ...existingDocsSource };
-      const existingStatements = existingDocs.statements;
-
-      const statementTotalValue =
-        toFiniteNumber(initialData.total_value) ??
-        parsedAccountSummary.ending_value ??
-        (holdingsTotal > 0
-          ? holdingsTotal +
-            (holdingsIncludeCash ? 0 : parsedCashBalance ?? derivedCashBalance ?? 0) + pendingReceivables
-          : undefined);
-      const resolvedCashBalance = hasUnsavedChanges ? liveCashBalance : parsedCashBalance ?? derivedCashBalance;
-      const resolvedTotalValue =
-        (hasUnsavedChanges ? totalValue : statementTotalValue) ??
-        (holdingsTotal > 0
-          ? holdingsTotal + (holdingsIncludeCash ? 0 : resolvedCashBalance ?? 0) + pendingReceivables
-          : undefined) ??
-        0;
-      const derivedAssetAllocation = deriveAssetAllocationFromHoldings(savedHoldings);
+      const statementTotalValue = reportedTotalValue ?? totalValue;
+      const resolvedCashBalance = hasUnsavedChanges ? statementCash : parsedCashBalance ?? derivedCashBalance;
 
       const resolvedAccountSummary = compactRecord({
         ...parsedAccountSummary,
-        ending_value: resolvedTotalValue > 0 ? resolvedTotalValue : undefined,
+        ending_value: totalValue !== undefined && totalValue > 0 ? totalValue : undefined,
         cash_balance: resolvedCashBalance,
       } satisfies AccountSummary) as AccountSummary;
       const resolvedAssetAllocation = hasAllocationValues(parsedAssetAllocation)
         ? parsedAssetAllocation
-        : derivedAssetAllocation;
+        : canDeriveStatementAmounts ? deriveAssetAllocationFromHoldings(savedHoldings) : {};
 
       const sparseSections: string[] = [];
       if (!hasSummaryValues(parsedAccountSummary)) sparseSections.push("account_summary");
@@ -1344,6 +1341,7 @@ export function PortfolioReviewView({
       const parseFallback = initialData.parse_fallback === true;
 
       const normalizedAccountInfo = compactRecord({
+        currency: declaredCurrency,
         holder_name: accountInfo.holder_name,
         account_number: accountInfo.account_number,
         account_type: accountInfo.account_type,
@@ -1383,7 +1381,7 @@ export function PortfolioReviewView({
           ? normalizedRealizedGainLoss
           : undefined,
         cash_balance: resolvedCashBalance,
-        total_value: resolvedTotalValue,
+        total_value: totalValue,
         parse_fallback: parseFallback,
         domain_intent: {
           primary: "financial",
@@ -1448,17 +1446,6 @@ export function PortfolioReviewView({
           fallback_merge_applied: false,
         },
       };
-      const nextDocsDomain = {
-        schema_version: 1,
-        statements: upsertStatementSnapshot(existingStatements, snapshot),
-        domain_intent: {
-          primary: "financial",
-          secondary: "documents",
-          source: "kai_import_llm",
-          captured_sections: capturedSections,
-          updated_at: nowIso,
-        },
-      };
 
       const lastQuality = initialData.quality_report_v2;
       const lastQualityRawCount =
@@ -1475,30 +1462,6 @@ export function PortfolioReviewView({
         lastQualityRawCount > 0
           ? Number((lastQualityValidatedCount / lastQualityRawCount).toFixed(4))
           : undefined;
-      const existingDocsStatementEnd =
-        typeof existingDocs.last_statement_end === "string"
-          ? (existingDocs.last_statement_end as string)
-          : undefined;
-      const existingDocsBrokerage =
-        typeof existingDocs.last_brokerage === "string"
-          ? (existingDocs.last_brokerage as string)
-          : undefined;
-
-      const docsSummary: Record<string, unknown> = {
-        documents_count: nextDocsDomain.statements.length,
-        last_statement_end:
-          accountInfo.statement_period_end ||
-          existingDocsStatementEnd ||
-          null,
-        last_brokerage:
-          accountInfo.brokerage || existingDocsBrokerage || null,
-        parse_fallback_last_import: parseFallback,
-        sparse_sections_last_import: sparseSections,
-        last_updated: nowIso,
-      };
-      if (lastQualityScore !== undefined) {
-        docsSummary.last_quality_score = lastQualityScore;
-      }
 
       const canonicalPortfolio = {
         ...portfolioToSave,
@@ -1518,75 +1481,143 @@ export function PortfolioReviewView({
         },
       };
 
-      const nextFinancialDomain = {
-        ...existingFinancial,
-        schema_version: 3,
-        domain_intent: {
-          primary: "financial",
-          source: "domain_registry_prepopulate",
-          contract_version: 2,
-          updated_at: nowIso,
-        },
-        portfolio: canonicalPortfolio,
-        analytics: initialData.analytics_v2 || existingFinancial.analytics || null,
-        documents: nextDocsDomain,
-        sources: {
-          ...(
-            existingFinancial.sources &&
-            typeof existingFinancial.sources === "object" &&
-            !Array.isArray(existingFinancial.sources)
-              ? (existingFinancial.sources as Record<string, unknown>)
-              : {}
-          ),
-          active_source: "statement",
-          statement: buildStatementSource(
-            existingFinancial,
-            nextDocsDomain.statements as Record<string, unknown>[],
-            snapshotId,
-            nowIso
-          ),
-        },
-        updated_at: nowIso,
-      };
+      const buildMergedFinancialWrite = (currentDomainData: Record<string, unknown>) => {
+        const existingFinancial =
+          currentDomainData &&
+          typeof currentDomainData === "object" &&
+          !Array.isArray(currentDomainData)
+            ? currentDomainData
+            : {};
 
-      const financialSummary = {
-        ...buildFinancialDomainSummary(nextFinancialDomain as Record<string, unknown>),
-        intent_source: "kai_import_llm",
-        attribute_count: savedHoldings.length,
-        item_count: savedHoldings.length,
-        holdings_count: savedPositions.length,
-        investable_positions_count: savedPositions.filter(
-          (holding) => holding.is_investable
-        ).length,
-        cash_positions_count: savedPositions.filter(
-          (holding) => holding.is_cash_equivalent
-        ).length,
-        allocation_coverage_pct: hasAllocationValues(resolvedAssetAllocation) ? 1 : 0,
-        parser_quality_score:
-          typeof lastQualityScore === "number" ? lastQualityScore : null,
-        last_statement_total_value: resolvedTotalValue,
-        portfolio_risk_bucket: riskBucket,
-        risk_bucket: riskBucket,
-        has_income_data: !!incomeSummary.total_income,
-        has_realized_gains: !!realizedGainLoss.net_realized,
-        parse_fallback_last_import: parseFallback,
-        sparse_sections_last_import: sparseSections,
-        domain_contract_version: 2,
-        intent_map: [
-          "portfolio",
-          "analytics",
-          "profile",
-          "documents",
-          "analysis_history",
-          "runtime",
-          "analysis.decisions",
-        ],
-        ...docsSummary,
-        last_updated: nowIso,
+        // 3. Append structured statement snapshot (no raw PDF bytes).
+        const existingDocsValue = existingFinancial.documents;
+        const existingDocsSource =
+          existingDocsValue &&
+          typeof existingDocsValue === "object" &&
+          !Array.isArray(existingDocsValue)
+            ? (existingDocsValue as Record<string, unknown>)
+            : {};
+        const existingDocs = { ...existingDocsSource };
+        const existingStatements = existingDocs.statements;
+
+        const nextDocsDomain = {
+          schema_version: 1,
+          statements: upsertStatementSnapshot(existingStatements, snapshot),
+          domain_intent: {
+            primary: "financial",
+            secondary: "documents",
+            source: "kai_import_llm",
+            captured_sections: capturedSections,
+            updated_at: nowIso,
+          },
+        };
+
+        const existingDocsStatementEnd =
+          typeof existingDocs.last_statement_end === "string"
+            ? (existingDocs.last_statement_end as string)
+            : undefined;
+        const existingDocsBrokerage =
+          typeof existingDocs.last_brokerage === "string"
+            ? (existingDocs.last_brokerage as string)
+            : undefined;
+
+        const docsSummary: Record<string, unknown> = {
+          documents_count: nextDocsDomain.statements.length,
+          last_statement_end:
+            accountInfo.statement_period_end ||
+            existingDocsStatementEnd ||
+            null,
+          last_brokerage:
+            accountInfo.brokerage || existingDocsBrokerage || null,
+          parse_fallback_last_import: parseFallback,
+          sparse_sections_last_import: sparseSections,
+          last_updated: nowIso,
+        };
+        if (lastQualityScore !== undefined) {
+          docsSummary.last_quality_score = lastQualityScore;
+        }
+
+        const nextFinancialDomain = {
+          ...existingFinancial,
+          schema_version: 3,
+          domain_intent: {
+            primary: "financial",
+            source: "domain_registry_prepopulate",
+            contract_version: 2,
+            updated_at: nowIso,
+          },
+          portfolio: canonicalPortfolio,
+          analytics: initialData.analytics_v2 || existingFinancial.analytics || null,
+          documents: nextDocsDomain,
+          sources: {
+            ...(
+              existingFinancial.sources &&
+              typeof existingFinancial.sources === "object" &&
+              !Array.isArray(existingFinancial.sources)
+                ? (existingFinancial.sources as Record<string, unknown>)
+                : {}
+            ),
+            active_source: "statement",
+            statement: buildStatementSource(
+              existingFinancial,
+              nextDocsDomain.statements as Record<string, unknown>[],
+              snapshotId,
+              nowIso
+            ),
+          },
+          updated_at: nowIso,
+        };
+
+        const financialSummary = {
+          ...buildFinancialDomainSummary(nextFinancialDomain as Record<string, unknown>),
+          intent_source: "kai_import_llm",
+          attribute_count: savedHoldings.length,
+          item_count: savedHoldings.length,
+          holdings_count: savedPositions.length,
+          investable_positions_count: savedPositions.filter(
+            (holding) => holding.is_investable
+          ).length,
+          cash_positions_count: savedPositions.filter(
+            (holding) => holding.is_cash_equivalent
+          ).length,
+          allocation_coverage_pct: hasAllocationValues(resolvedAssetAllocation) ? 1 : 0,
+          parser_quality_score:
+            typeof lastQualityScore === "number" ? lastQualityScore : null,
+          last_statement_total_value: totalValue,
+          portfolio_risk_bucket: multipleUnits ? "unknown" : riskBucket,
+          risk_bucket: multipleUnits ? "unknown" : riskBucket,
+          has_income_data: !!incomeSummary.total_income,
+          has_realized_gains: !!realizedGainLoss.net_realized,
+          parse_fallback_last_import: parseFallback,
+          sparse_sections_last_import: sparseSections,
+          domain_contract_version: 2,
+          intent_map: [
+            "portfolio",
+            "analytics",
+            "profile",
+            "documents",
+            "analysis_history",
+            "runtime",
+            "analysis.decisions",
+          ],
+          ...docsSummary,
+          last_updated: nowIso,
+        };
+
+        return {
+          domainData: nextFinancialDomain as unknown as Record<string, unknown>,
+          summary: financialSummary,
+          mergeDecision: {
+            merge_mode: "replace_domain" as const,
+            target_domain: "financial",
+            match_reason:
+              "Statement import is authoritative for the active financial portfolio projection.",
+          },
+        };
       };
       logSavePhase("merge/build", mergeBuildStartedAt);
 
-      // 4. Store canonical financial domain with full-blob merge semantics.
+      // 4. Store canonical financial domain with a single prepare+merge+encrypt pass.
       const encryptStoreStartedAt = nowMs();
       const storeMergedDomain = async (vaultOwnerTokenToUse: string) =>
         PkmWriteCoordinator.saveMergedDomain({
@@ -1599,16 +1630,8 @@ export function PortfolioReviewView({
             surface: "import",
             source: "kai_portfolio_review_confirm",
           },
-          build: () => ({
-            domainData: nextFinancialDomain as unknown as Record<string, unknown>,
-            summary: financialSummary,
-            mergeDecision: {
-              merge_mode: "replace_domain",
-              target_domain: "financial",
-              match_reason:
-                "Statement import is authoritative for the active financial portfolio projection.",
-            },
-          }),
+          build: ({ currentDomainData }) =>
+            buildMergedFinancialWrite(currentDomainData),
         });
 
       let financialResult;
@@ -1743,14 +1766,18 @@ export function PortfolioReviewView({
           })
         );
       }
+      const friendlySaveError = extractSaveErrorMessage(error, "Failed to save portfolio. Your reviewed holdings are still here so you can retry.");
+      if (isMountedRef.current) {
+        setSaveError(friendlySaveError);
+      }
       if (saveTaskId) {
         AppBackgroundTaskService.failTask(
           saveTaskId,
-          extractSaveErrorMessage(error, "Failed to save portfolio"),
-          "Portfolio save failed. Reopen review and try again."
+          friendlySaveError,
+          "Portfolio save failed. Review stayed open so you can try again."
         );
       }
-      toast.error(extractSaveErrorMessage(error, "Failed to save portfolio"));
+      toast.error(friendlySaveError);
     } finally {
       if (isMountedRef.current) {
         setIsSaving(false);
@@ -1793,11 +1820,36 @@ export function PortfolioReviewView({
     effectiveTotalIncomePeriod !== undefined ||
     effectiveTotalIncomeYtd !== undefined;
 
+  const reportedTotal = !hasUnsavedChanges && reportedTotalValue !== undefined;
+  const displayAmount = (value: number | undefined, reported: boolean) =>
+    multipleUnits && !(reported && declaredCurrency) ? "—" : formatReviewMoney(value, reported ? reportCurrency : holdingCurrency);
+  const allocationCurrency = displayAssetAllocation === assetAllocation ? reportCurrency : holdingCurrency;
+
   return (
     <PortfolioReviewFrame className={className}
       status={<ImportProgressStatus stage="complete" fileName={importFileName} />}
       actions={<ShellActionSurface variant="pill" className="min-h-11 ui-text-compact-button-label motion-step-enter" onClick={handleReimportAttempt}>Start over</ShellActionSurface>}
     >
+      {saveError ? (
+        <div
+          role="alert"
+          data-testid="portfolio-review-save-error"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
+          <p className="min-w-0 flex-1 leading-snug">
+            <strong>Save did not finish:</strong> {saveError} Your reviewed holdings are still open below.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            disabled={isSaving}
+            onClick={() => void handleSave()}
+          >
+            Retry save
+          </Button>
+        </div>
+      ) : null}
       {hasCountMismatch || hasValueMismatch ? (
         <p role="status" className="ui-text-row-description text-muted-foreground">
           {hasCountMismatch ? `Found ${extractedCount} of ${statementCount} securities listed on the statement. ` : null}
@@ -1806,15 +1858,24 @@ export function PortfolioReviewView({
         </p>
       ) : null}
       <PortfolioReviewSummary
-        totalValue={totalValue}
-        unrealizedGainLoss={totalUnrealizedGainLoss}
+        totalValue={displayAmount(totalValue, reportedTotal)}
+        unrealizedGainLoss={multipleUnits ? "—" : `${totalUnrealizedGainLoss > 0 ? "+" : ""}${formatReviewMoney(totalUnrealizedGainLoss, holdingCurrency)}`}
         gainLossAvailable={gainLossCoveredHoldings.length > 0}
         gainLossCoveredCount={gainLossCoveredHoldings.length}
         gainLossEligibleCount={nonCashActiveHoldings.length}
         holdingCount={tableHoldingRows.filter((position) => !position.pending_delete).length}
-        riskBucket={riskBucket}
-        cashBalance={liveCashBalance}
+        riskBucket={multipleUnits ? "Unavailable" : riskBucket}
+        cashBalance={displayAmount(liveCashBalance, reportedCash)}
       />
+      {unitemizedStatementGap !== null ? (
+        <p className="ui-text-helper-text" data-testid="portfolio-review-unitemized-gap">
+          Statement total includes{" "}
+          <strong>{formatReviewMoney(unitemizedStatementGap, reportCurrency || holdingCurrency)}</strong>{" "}
+          in pending receivables, accrued income, or unitemized account balances not listed as individual holdings.
+        </p>
+      ) : null}
+      {!canDeriveStatementAmounts ? <p className="ui-text-helper-text">A common currency is unavailable for some holding totals.</p>
+        : !reportCurrency ? <p className="ui-text-helper-text">Currency not supplied in this statement.</p> : null}
       <Accordion type="multiple" className="w-full min-w-0 space-y-3">
 
         <PortfolioReviewSection value="account" title="Account Information" icon={<Icon icon={Building2} size="sm" aria-hidden="true" />}>
@@ -1899,7 +1960,7 @@ export function PortfolioReviewView({
                         {displayAssetAllocation.cash_pct?.toFixed(1)}%
                       </span>
                       <span className="text-muted-foreground text-sm ml-2">
-                        {formatCurrency(displayAssetAllocation.cash_value)}
+                        {formatReviewMoney(displayAssetAllocation.cash_value, allocationCurrency)}
                       </span>
                     </div>
                   </div>
@@ -1912,7 +1973,7 @@ export function PortfolioReviewView({
                         {displayAssetAllocation.equities_pct?.toFixed(1)}%
                       </span>
                       <span className="text-muted-foreground text-sm ml-2">
-                        {formatCurrency(displayAssetAllocation.equities_value)}
+                        {formatReviewMoney(displayAssetAllocation.equities_value, allocationCurrency)}
                       </span>
                     </div>
                   </div>
@@ -1926,7 +1987,7 @@ export function PortfolioReviewView({
                           {displayAssetAllocation.bonds_pct?.toFixed(1)}%
                         </span>
                         <span className="text-muted-foreground text-sm ml-2">
-                          {formatCurrency(displayAssetAllocation.bonds_value)}
+                          {formatReviewMoney(displayAssetAllocation.bonds_value, allocationCurrency)}
                         </span>
                       </div>
                     </div>
@@ -1940,7 +2001,7 @@ export function PortfolioReviewView({
                           {displayAssetAllocation.real_assets_pct?.toFixed(1)}%
                         </span>
                         <span className="text-muted-foreground text-sm ml-2">
-                          {formatCurrency(displayAssetAllocation.real_assets_value)}
+                          {formatReviewMoney(displayAssetAllocation.real_assets_value, allocationCurrency)}
                         </span>
                       </div>
                     </div>
@@ -1954,7 +2015,7 @@ export function PortfolioReviewView({
                           {displayAssetAllocation.other_pct?.toFixed(1)}%
                         </span>
                         <span className="text-muted-foreground text-sm ml-2">
-                          {formatCurrency(displayAssetAllocation.other_value)}
+                          {formatReviewMoney(displayAssetAllocation.other_value, allocationCurrency)}
                         </span>
                       </div>
                     </div>
@@ -1973,7 +2034,7 @@ export function PortfolioReviewView({
                   <div className="flex justify-between">
                     <span className="text-sm">Dividends</span>
                     <span className="font-medium tabular-nums">
-                      {formatCurrency(incomeSummary.dividends_taxable)}
+                      {formatReviewMoney(incomeSummary.dividends_taxable, reportCurrency)}
                     </span>
                   </div>
                 )}
@@ -1981,7 +2042,7 @@ export function PortfolioReviewView({
                   <div className="flex justify-between">
                     <span className="text-sm">Interest</span>
                     <span className="font-medium tabular-nums">
-                      {formatCurrency(incomeSummary.interest_income)}
+                      {formatReviewMoney(incomeSummary.interest_income, reportCurrency)}
                     </span>
                   </div>
                 )}
@@ -1989,7 +2050,7 @@ export function PortfolioReviewView({
                   <div className="flex justify-between border-t pt-2">
                     <span className="text-sm font-medium">Total Income (Period)</span>
                     <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                      {formatCurrency(effectiveTotalIncomePeriod)}
+                      {formatReviewMoney(effectiveTotalIncomePeriod, reportCurrency)}
                     </span>
                   </div>
                 ) : null}
@@ -1997,7 +2058,7 @@ export function PortfolioReviewView({
                   <div className="flex justify-between border-t pt-2">
                     <span className="text-sm font-medium">Total Income (YTD)</span>
                     <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                      {formatCurrency(effectiveTotalIncomeYtd)}
+                      {formatReviewMoney(effectiveTotalIncomeYtd, reportCurrency)}
                     </span>
                   </div>
                 ) : null}
@@ -2013,7 +2074,7 @@ export function PortfolioReviewView({
             <PortfolioReviewHoldingsTable
               positions={holdingsTab === "all" ? holdingTables.all : holdingsTab === "analyze"
                 ? holdingTables.analyzeEligible : holdingsTab === "cash" ? holdingTables.cashSweep : holdingTables.nonAnalyzable}
-              totalValue={totalValue}
+              totalValue={holdingWeightTotal}
               onManageEntries={setManagedPositionId}
             />
           </div>
@@ -2049,7 +2110,7 @@ export function PortfolioReviewView({
 
       <ReviewEntriesSheet
         open={Boolean(managedPosition) && !editingHolding}
-        position={managedPosition ? toHoldingViewModel(managedPosition, totalValue) : null}
+        position={managedPosition ? toHoldingViewModel(managedPosition, holdingWeightTotal) : null}
         entries={managedEntries}
         onOpenChange={(open) => {
           if (!open) setManagedPositionId(null);

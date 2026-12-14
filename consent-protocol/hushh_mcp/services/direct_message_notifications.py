@@ -11,7 +11,26 @@ from sqlalchemy import text
 from db.db_client import get_db
 from hushh_mcp.services.chat_push_delivery import deliver_chat_push, seal_preview, thumbnail
 from hushh_mcp.services.direct_message_route_cipher import DirectMessageRouteCipher
-from hushh_mcp.services.direct_messages_service import DirectMessageCipher
+from hushh_mcp.services.direct_messages_service import DirectMessageCipher, _opened_message_content
+
+
+def _notification_preview_text(raw_content: str) -> str:
+    """Decode stored direct-message envelopes into human-readable push text."""
+    body, attachment = _opened_message_content(raw_content)
+    if body.strip():
+        return body[:160]
+    if attachment:
+        if attachment.get("mimeType") == "audio/wav" or attachment.get("kind") == "audio":
+            return "Voice message"
+        kind = attachment.get("kind")
+        if kind == "photo":
+            return "Photo"
+        if kind == "video":
+            return "Video"
+        name = str(attachment.get("name") or "").strip()
+        return (name or "Attachment")[:160]
+    return body[:160]
+
 
 logger = logging.getLogger(__name__)
 _wakeup: asyncio.Event | None = None
@@ -135,7 +154,9 @@ def dispatch_direct_message_pushes() -> int:
                 if preview is None:
                     preview = {
                         "sender": str(source["sender_name"] or "Your connection")[:80],
-                        "text": DirectMessageCipher().open(dict(source))[:160],
+                        "text": _notification_preview_text(
+                            DirectMessageCipher().open(dict(source))
+                        ),
                         "senderRef": hashlib.sha256(source["sender_user_id"].encode()).hexdigest(),
                         "avatar": thumbnail(source["sender_photo"]),
                     }

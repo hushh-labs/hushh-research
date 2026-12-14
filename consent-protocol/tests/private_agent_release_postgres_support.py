@@ -85,6 +85,13 @@ def verify_retained_release_records(conn, cp):
         def execute(self, sql, params=None):
             return execute(sql, params)
 
+    # UAT overlay 483 requires the separately installed Matrix reader. Seed its
+    # actual reviewed SQL, as the Matrix replay fixture does; never relax the
+    # migration's ownership, source or predecessor checks for an empty test DB.
+    from tests.test_one_matrix_referral_period_reader_postgres import PAYLOAD
+
+    execute(PAYLOAD.decode("utf-8"))
+
     owners = ("synthetic-release-shared", "synthetic-release-pod", "synthetic-release-cleanup")
     for owner in owners:
         execute(
@@ -157,6 +164,15 @@ def verify_retained_release_records(conn, cp):
     )
     seed_current_cleanup_receipt(execute, owners[2])
     queries = {
+        "matrix_projection_authority": (
+            """SELECT p.oid,p.proowner,p.proacl::text,pg_get_functiondef(p.oid)
+              FROM pg_proc p WHERE p.oid IN (
+                'metrics_dashboard.referral_rankings(integer,uuid)'::regprocedure,
+                'metrics_dashboard.referral_identities(text[])'::regprocedure,
+                'metrics_dashboard.referral_rankings_for_viewer(integer,uuid,text)'::regprocedure)
+              ORDER BY p.oid""",
+            None,
+        ),
         "shared_choice": ("SELECT to_jsonb(v) FROM vault_keys v WHERE user_id=%s", (owners[0],)),
         "pod_registry": (
             "SELECT to_jsonb(v) FROM personal_agent_registry v WHERE user_id=%s",

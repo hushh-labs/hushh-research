@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { PortfolioReviewView } from "@/components/kai/views/portfolio-review-view";
+import { resetMarketCurrency, setMarketCurrencyRate, setMarketCurrencyRegion } from "@/lib/kai/market-currency-store";
 import { DashboardMasterView } from "@/components/kai/views/dashboard-master-view";
 import type { PortfolioData } from "@/components/kai/types/portfolio";
 import { ApiService } from "@/lib/services/api-service";
@@ -42,6 +43,71 @@ it("retains supplied balance observations in the confirmed stored portfolio and 
   const sources = saved.domain?.sources as { statement: { snapshots: Array<{ canonical_v2: unknown }> } };
   expect(sources.statement.snapshots[0]?.canonical_v2).toMatchObject({ historical_values: history });
   await waitFor(() => expect(saved.cache.mock.calls.at(-1)?.[1]).toMatchObject({ historical_values: history }));
+});
+
+it("keeps INR statement totals, holdings, income and saved currency in rupees when an FX rate is active", async () => {
+  saved.domain = null;
+  setMarketCurrencyRegion("synthetic-owner", "IN");
+  setMarketCurrencyRate({ rate: 84, asOf: null, stale: false });
+  try {
+    render(<PortfolioReviewView userId="synthetic-owner" onSaveComplete={vi.fn()} onReimport={vi.fn()}
+      portfolioData={{ account_info: { currency: "INR" }, total_value: 1250, cash_balance: 250,
+        income_summary: { dividends_taxable: 32 }, holdings: [
+          { symbol: "TEST", name: "Example equity", currency: "INR", quantity: 2, price: 450, market_value: 900, unrealized_gain_loss: 45 },
+          { symbol: "OTHER", name: "Second equity", quantity: 1, price: 100, market_value: 100 },
+        ] }} />);
+    expect(screen.getByText("Portfolio value").nextElementSibling).toHaveTextContent("₹1,250.00");
+    expect(screen.getByText("Cash", { selector: "dt" }).nextElementSibling).toHaveTextContent("₹250.00");
+    expect(screen.getByText(/unrealized gain \/ loss/i)).toHaveTextContent("+₹45.00");
+    expect(screen.getByRole("table")).toHaveTextContent("₹100.00");
+    fireEvent.click(screen.getByRole("button", { name: "Asset Allocation" }));
+    expect(screen.getByText("₹1,000.00")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Income Summary/i }));
+    expect(screen.getByText("₹32.00")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Save.*Vault/i }));
+    await waitFor(() => expect(saved.domain?.portfolio).toMatchObject({ account_info: { currency: "INR" }, total_value: 1250 }));
+  } finally { resetMarketCurrency(); }
+});
+
+it("keeps mixed or unlabelled holding amounts out of a converted aggregate", () => {
+  const props = { userId: "synthetic-owner", onSaveComplete: vi.fn(), onReimport: vi.fn() };
+  const holding = { symbol: "TEST", name: "Example", quantity: 1, price: 10, market_value: 10, unrealized_gain_loss: 2 };
+  const { rerender } = render(<PortfolioReviewView {...props} portfolioData={{ holdings: [{ ...holding, currency: "USD" }, holding] }} />);
+  expect(screen.getByText("Portfolio value").nextElementSibling).toHaveTextContent("—");
+  expect(screen.getByText("Positions", { selector: "dt" }).nextElementSibling).toHaveTextContent("2");
+  expect(screen.getByText(/common currency is unavailable/)).toBeInTheDocument();
+  rerender(<PortfolioReviewView key="reported-base" {...props} portfolioData={{ account_info: { currency: "USD" },
+    total_value: 77, cash_balance: 7, holdings: [{ ...holding, currency: "INR" }, { ...holding, currency: "USD" }] }} />);
+  expect(screen.getByText("Portfolio value").nextElementSibling).toHaveTextContent("$77.00");
+  expect(screen.getByText("Cash", { selector: "dt" }).nextElementSibling).toHaveTextContent("$7.00");
+  expect(screen.getByText(/unrealized gain \/ loss/i)).toHaveTextContent("—");
+  rerender(<PortfolioReviewView key="row-unit" {...props} portfolioData={{ holdings: [{ ...holding, iso_currency_code: "INR" }] }} />);
+  expect(screen.getByText("Portfolio value").nextElementSibling).toHaveTextContent("₹10.00");
+  rerender(<PortfolioReviewView key="unlabelled" {...props} portfolioData={{ holdings: [holding] }} />);
+  expect(screen.getByText("Portfolio value").nextElementSibling).toHaveTextContent(/^10$/);
+  expect(screen.getByText("Currency not supplied in this statement.")).toBeInTheDocument();
+});
+
+it("preserves statement cash and holdings gains without summing across their currencies", async () => {
+  saved.domain = null;
+  const props = { userId: "synthetic-owner", onSaveComplete: vi.fn(), onReimport: vi.fn() };
+  const statement = { account_info: { currency: "INR" }, cash_balance: 100,
+    account_summary: { pending_receivables: 50 }, holdings: [
+      { symbol: "TEST", currency: "GBP", name: "Example", quantity: 1, price: 20, market_value: 20, unrealized_gain_loss: 3 },
+    ] };
+  const { rerender } = render(<PortfolioReviewView {...props} portfolioData={statement} />);
+  expect(screen.getByText("Portfolio value").nextElementSibling).toHaveTextContent("—");
+  expect(screen.getByText(/unrealized gain \/ loss/i)).toHaveTextContent("£3.00");
+  expect(screen.getByText("Cash", { selector: "dt" }).nextElementSibling).toHaveTextContent("₹100.00");
+  fireEvent.click(screen.getByRole("button", { name: /Save.*Vault/i }));
+  await waitFor(() => {
+    const portfolio = saved.domain?.portfolio;
+    expect(portfolio).toMatchObject({ cash_balance: 100, account_info: { currency: "INR" } });
+    expect(portfolio).not.toHaveProperty("total_value", expect.anything());
+    expect(portfolio).not.toHaveProperty("account_summary.ending_value", expect.anything());
+  });
+  rerender(<PortfolioReviewView key="declared-total" {...props} portfolioData={{ ...statement, total_value: 1234 }} />);
+  expect(screen.getByText("Portfolio value").nextElementSibling).toHaveTextContent("₹1,234.00");
 });
 
 it("opens the actual invalid entry on portfolio confirmation instead of a generic save error", async () => {

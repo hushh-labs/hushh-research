@@ -84,7 +84,7 @@ async def test_deleting_account_cannot_use_retained_shared_credentials(monkeypat
 
     monkeypatch.setattr(guard, "pod_mode", lambda: False)
     monkeypatch.setattr(AccountDeletionLifecycleService, "is_tombstoned", deleting)
-    placement = AsyncMock(return_value="shared")
+    placement = AsyncMock(return_value="hussh_pods")
     with pytest.raises(HTTPException) as error:
         await guard.admit_hub_content(OWNER, "retained_google_credentials", resolve_mode=placement)
     assert error.value.status_code == 423
@@ -448,12 +448,13 @@ async def test_the_live_courier_is_closed_to_a_private_owner(byoc_owner, monkeyp
         ("byoc", 409),
         ("pending", 409),
         ("unplaced", 409),
+        ("shared", 503),
         ("unknown", 503),
         ("something-new", 503),
         (None, 503),
     ],
 )
-async def test_every_placement_but_shared_is_refused(monkeypatch, mode, status):
+async def test_every_non_sandbox_placement_is_refused(monkeypatch, mode, status):
     monkeypatch.setattr(guard, "pod_mode", lambda: False)
     monkeypatch.setattr(guard, "get_owner_hosting_mode", AsyncMock(return_value=mode))
     with pytest.raises(HTTPException) as refused:
@@ -473,13 +474,15 @@ async def test_an_unreadable_placement_is_unavailable_and_says_nothing(monkeypat
     assert "secret" not in str(refused.value.detail)
 
 
-async def test_shared_and_anonymous_are_admitted_and_pods_run_their_own(monkeypatch):
+async def test_sandbox_and_anonymous_are_admitted_while_chat_surfaces_require_pod(monkeypatch):
     monkeypatch.setattr(guard, "pod_mode", lambda: False)
-    reader = AsyncMock(return_value="shared")
+    reader = AsyncMock(return_value="hussh_pods")
     monkeypatch.setattr(guard, "get_owner_hosting_mode", reader)
-    assert await guard.admit_hub_content(OWNER, "test") == "shared"
-    reader.return_value = "hussh_pods"
     assert await guard.admit_hub_content(OWNER, "test") == "hussh_pods"
+    with pytest.raises(HTTPException) as chat_refused:
+        await guard.admit_hub_content(OWNER, "agent_chat")
+    assert chat_refused.value.status_code == 409
+    assert chat_refused.value.detail["hostingMode"] == "hussh_pods"
     assert await guard.admit_hub_content("", "test") == "anonymous"
     assert await guard.hub_content_owner(dict(OWNER_TOKEN)) == OWNER_TOKEN
     assert await guard.hub_content_firebase(OWNER) == OWNER

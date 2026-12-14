@@ -422,7 +422,6 @@
       "prompt": "what cards do I have saved",
       "expected": [
         "run_app_action:wallet.list",
-        "wallet",
         "list_app_actions"
       ],
       "note": "the screen-aware self-index is a legitimate discovery step before run_app_action (baseline 2026-09-14)"

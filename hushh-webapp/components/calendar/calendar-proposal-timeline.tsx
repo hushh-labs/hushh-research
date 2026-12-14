@@ -1,0 +1,120 @@
+"use client";
+
+import { useEffect, useMemo, useRef, type KeyboardEvent, type PointerEvent } from "react";
+import { snapMinutes, type Proposal } from "@/lib/calendar/calendar-invitation-day";
+import { dayBounds, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
+import styles from "./calendar-proposal.module.css";
+
+/** One column of the day: the owner, or another person on the invitation. */
+export type TimelineColumn = {
+  key: string; label: string; hint?: string;
+  /** `unknown` draws the column hatched: a calendar that was not read is never drawn as free. */
+  state: "known" | "unknown"; busy: ScheduleInterval[]; summary: string;
+};
+
+const HOUR_PX = 44;
+const STEP = 15;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+
+function hourLabel(hour: number): string {
+  if (hour === 0) return "12 am";
+  if (hour === 12) return "12 pm";
+  return hour < 12 ? `${hour} am` : `${hour - 12} pm`;
+}
+
+/**
+ * The day as a column per person, the way Google's Propose a new time shows it. It only draws
+ * what it is given (busy blocks, the requested time, the proposal) and turns a click, a drag or
+ * the arrow keys into a new proposal; it never decides what is free.
+ */
+export function ProposalTimeline({ date, zone, columns, original, proposal, minutes, now, disabled, onPick }: {
+  date: string; zone: string; columns: TimelineColumn[]; original: ScheduleInterval | null; proposal: Proposal | null;
+  /** The length a click proposes: the proposal's own, else the invitation's. */
+  minutes: number; now: number; disabled?: boolean; onPick: (proposal: Proposal) => void;
+}) {
+  const day = useMemo(() => dayBounds(date, zone), [date, zone]);
+  const height = ((day.end - day.start) / HOUR) * HOUR_PX;
+  const y = (instant: number) => Math.min(Math.max(((instant - day.start) / HOUR) * HOUR_PX, 0), height);
+  const hours = useMemo(() => Array.from({ length: Math.round((day.end - day.start) / HOUR) }, (_, index) => index), [day]);
+  const scroller = useRef<HTMLDivElement>(null), hit = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ from: number; moved: boolean } | null>(null);
+
+  // Open on the part of the day that matters: the proposal, else the requested time, else the morning.
+  const focus = proposal?.start ?? original?.start ?? day.start + 8 * HOUR;
+  const focusY = y(focus);
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = Math.max(0, focusY - 2.5 * HOUR_PX);
+    // Only a new day moves the view; picking a time must not scroll under the pointer.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [day.start]);
+
+  // A proposal typed or suggested somewhere out of sight is brought into view; one picked on screen never moves the day under the pointer.
+  const proposalY = proposal ? y(proposal.start) : null;
+  useEffect(() => {
+    const view = scroller.current;
+    if (!view || proposalY === null) return;
+    if (proposalY < view.scrollTop + 1.5 * HOUR_PX || proposalY > view.scrollTop + view.clientHeight - HOUR_PX) view.scrollTop = Math.max(0, proposalY - 2.5 * HOUR_PX);
+  }, [proposalY]);
+
+  const raw = (clientY: number) => day.start + ((clientY - hit.current!.getBoundingClientRect().top) / HOUR_PX) * HOUR;
+  const room = (start: number) => Math.min(start + minutes * MINUTE, day.end);
+
+  const down = (event: PointerEvent<HTMLDivElement>) => {
+    if (disabled || event.button !== 0) return;
+    drag.current = { from: Math.floor(raw(event.clientY) / (STEP * MINUTE)) * STEP * MINUTE, moved: false };
+    if (event.pointerType !== "touch") event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const move = (event: PointerEvent<HTMLDivElement>) => {
+    const state = drag.current;
+    // A finger is for scrolling; only a mouse or a pen drags out a length.
+    if (!state || event.pointerType === "touch") return;
+    const to = snapMinutes(raw(event.clientY), STEP);
+    if (Math.abs(to - state.from) < STEP * MINUTE) return;
+    state.moved = true;
+    onPick({ start: Math.min(state.from, to), end: Math.max(state.from, to) });
+  };
+  const up = (event: PointerEvent<HTMLDivElement>) => {
+    const state = drag.current;
+    drag.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    if (!state || state.moved || disabled) return;
+    // A click or a tap: the same length from the clicked time, kept inside the day.
+    onPick({ start: state.from, end: room(state.from) });
+  };
+  const key = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (disabled || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+    event.preventDefault();
+    const shift = (event.key === "ArrowUp" ? -1 : 1) * (event.shiftKey ? 60 : STEP) * MINUTE;
+    const length = proposal ? proposal.end - proposal.start : minutes * MINUTE;
+    const from = proposal ? proposal.start : Math.max(day.start, Math.ceil(now / (STEP * MINUTE)) * STEP * MINUTE);
+    const start = Math.min(Math.max(from + (proposal ? shift : 0), day.start), day.end - length);
+    onPick({ start, end: start + length });
+  };
+
+  const pastTo = now > day.start ? y(now) : 0;
+  const within = (span: ScheduleInterval | null) => (span && span.start < day.end && span.end > day.start ? span : null);
+  const band = within(original), chosen = within(proposal);
+  return <div className={styles.scroller} ref={scroller} data-testid="proposal-timeline">
+    <div className={styles.grid} style={{ gridTemplateColumns: `3.25rem repeat(${columns.length}, minmax(8rem, 1fr))` }}>
+      <div className={styles.corner} />
+      {columns.map(column => <div key={`head:${column.key}`} className={styles.colHead} title={column.hint}>
+        <strong>{column.label}</strong>{column.hint ? <small>{column.hint}</small> : null}
+      </div>)}
+      <div className={styles.axis} style={{ height }} aria-hidden="true">
+        {hours.map(hour => <span key={hour} style={{ top: hour * HOUR_PX }}>{hour === 0 ? "" : hourLabel(hour)}</span>)}
+      </div>
+      {columns.map((column, index) => <div key={column.key} className={styles.col} style={{ height, gridColumn: index + 2, gridRow: 2 }} data-state={column.state} role="group" aria-label={`${column.label}: ${column.summary}`}>
+        {column.busy.map((block, position) => block.start < day.end && block.end > day.start
+          ? <span key={position} className={styles.busy} style={{ top: y(block.start), height: Math.max(y(block.end) - y(block.start), 3) }} /> : null)}
+      </div>)}
+      <div ref={hit} className={styles.hit} style={{ height, gridColumn: `2 / span ${columns.length}`, gridRow: 2 }} role="application" tabIndex={disabled ? -1 : 0} data-disabled={disabled || undefined}
+        aria-label="Day timeline. Click a time to propose it, drag to choose the length, or use the up and down arrow keys to move the proposed time."
+        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; }} onKeyDown={key}>
+        {pastTo ? <div className={styles.past} style={{ top: 0, height: pastTo }} /> : null}
+        {band ? <div className={`${styles.band} ${styles.original}`} style={{ top: y(band.start), height: Math.max(y(band.end) - y(band.start), 6) }}><span>Requested</span></div> : null}
+        {chosen ? <div className={`${styles.band} ${styles.proposed}`} style={{ top: y(chosen.start), height: Math.max(y(chosen.end) - y(chosen.start), 6) }}><span>Proposed</span></div> : null}
+      </div>
+    </div>
+  </div>;
+}

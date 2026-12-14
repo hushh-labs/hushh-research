@@ -207,6 +207,42 @@ async def test_batch_uses_the_chart_endpoint_and_not_the_401_quote_endpoint(monk
 
 
 @pytest.mark.asyncio
+async def test_brk_class_quotes_reach_the_public_route_under_each_requested_symbol(
+    monkeypatch, isolated_cache, regular_session_clock
+):
+    requested = ["BRK.B", "BRK-B", "BRK.A", "2222.SR", "RELIANCE.NS", "VOD.L", "BAD"]
+    seen = []
+
+    def handler(request):
+        symbol = request.url.path.rsplit("/", 1)[-1]
+        seen.append(symbol)
+        if symbol in ("BRK.B", "BRK.A"):
+            return httpx.Response(404)
+        # A successful response for a different instrument must never supply BAD's price.
+        meta_symbol = "OTHER" if symbol == "BAD" else symbol
+        return httpx.Response(200, json=_chart(meta_symbol, 10.0, 8.0))
+
+    monkeypatch.setattr(httpx, "AsyncClient", _mock_client(handler))
+    monkeypatch.setattr(fetchers, "_get_cached_market_data", lambda key: None)
+    cached_symbols = []
+    monkeypatch.setattr(
+        fetchers,
+        "_set_cached_market_data",
+        lambda key, quote, ttl, timestamp: cached_symbols.append(quote["ticker"]),
+    )
+    monkeypatch.setattr(
+        market_quotes, "fetch_market_data_batch", fetchers._legacy_fetch_market_data_batch
+    )
+    result = await market_quotes.public_market_quotes(symbols=",".join(requested))
+
+    assert [row["symbol"] for row in result["quotes"]] == requested[:-1]
+    assert sorted(seen) == sorted(["BRK-B", "BRK-A", "2222.SR", "RELIANCE.NS", "VOD.L", "BAD"])
+    assert cached_symbols == requested[:-1]
+    assert [row["price"] for row in result["quotes"]] == [10.0] * 6
+    assert (await fetchers._fetch_yahoo_quote_fast("BRK.B"))["ticker"] == "BRK.B"
+
+
+@pytest.mark.asyncio
 async def test_one_bad_symbol_does_not_blank_the_batch(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         if "BAD" in str(request.url):
@@ -469,6 +505,32 @@ async def test_company_facts_dont_inherit_price_cache_placeholders(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_listing_profile_without_price_keeps_native_currency_and_reported_facts(monkeypatch):
+    from types import SimpleNamespace
+
+    import yfinance
+
+    info = {
+        "symbol": "ETERNAL.NS",
+        "currency": "INR",
+        "financialCurrency": "USD",
+        "marketCap": 1_250_000_000,
+        "longBusinessSummary": "Provider company profile.",
+    }
+    monkeypatch.setattr(yfinance, "Ticker", lambda *args, **kwargs: SimpleNamespace(info=info))
+    facts = await fetchers.fetch_market_company_facts("ETERNAL.NS")
+    assert facts["currency"] == "INR"
+    assert facts["market_cap"] == 1_250_000_000
+    assert facts["summary"] == "Provider company profile."
+    assert facts["debt_to_equity"] is None
+    assert facts["financial_period_end"] is None
+    with pytest.raises(RuntimeError, match="yfinance_invalid_quote"):
+        await fetchers._fetch_yfinance_quote("ETERNAL.NS")
+    with pytest.raises(RuntimeError, match="yfinance_symbol_mismatch"):
+        await fetchers.fetch_market_company_facts("SBILIFE.NS")
+
+
+@pytest.mark.asyncio
 async def test_closed_quote_replays_observed_bar_with_postgres_cache_age(
     monkeypatch, isolated_cache
 ):
@@ -517,3 +579,69 @@ async def test_closed_quote_replays_observed_bar_with_postgres_cache_age(
     assert row["change_pct"] == 5
     assert row["as_of"] == row["quoted_at"] == observed.isoformat()
     assert row["is_stale"] is True
+
+
+@pytest.mark.asyncio
+async def test_live_quote_mode_uses_fast_key_and_forwards_index_sparklines(
+    monkeypatch, isolated_cache
+):
+    live_key = market_quotes.quotes_cache_key(["^GSPC", "AAPL"], live=True)
+    batch_key = market_quotes.quotes_cache_key(["^GSPC", "AAPL"], live=False)
+    assert live_key != batch_key
+    assert live_key.startswith(market_insights.MARKET_PRICE_SENSITIVE_PREFIXES)
+
+    async def fake_batch(symbols, user_id, consent_token):
+        return {
+            "^GSPC": {
+                "price": 7082.5,
+                "change_percent": -2.41,
+                "sparkline": [7250.0, 7082.5],
+                "sparkline_points": [
+                    {"t": 1791000000, "p": 7250.0},
+                    {"t": 1791000300, "p": 7082.5},
+                ],
+            },
+            "AAPL": {"price": 344.25, "change_percent": -2.27},
+        }
+
+    monkeypatch.setattr(market_quotes, "fetch_market_data_batch", fake_batch)
+    result = await market_quotes.public_market_quotes(symbols="^GSPC,AAPL", live=True)
+    assert result["success"] is True
+    assert result["quotes"][0]["symbol"] == "^GSPC"
+    assert result["quotes"][0]["sparkline"] == [7250.0, 7082.5]
+    assert len(result["quotes"][0]["sparkline_points"]) == 2
+    assert "sparkline" not in result["quotes"][1]
+
+
+@pytest.mark.asyncio
+async def test_intraday_1d_stock_history_uses_fast_quote_aware_cache_and_2m_interval(
+    monkeypatch, isolated_cache
+):
+    from api.routes.kai import price_history
+
+    async def fake_intraday(symbol: str, *, require_us_listing: bool = False):
+        assert symbol == "AAPL"
+        return {
+            "points": [
+                {"t": 1791000000.0, "p": 345.10},
+                {"t": 1791000120.0, "p": 344.80},
+                {"t": 1791000240.0, "p": 344.25},
+            ],
+            "retrieved_at": "2026-10-22T15:04:00+00:00",
+            "source": "Yahoo Chart (Intraday)",
+        }
+
+    monkeypatch.setattr(price_history, "_fetch_intraday_session_history", fake_intraday)
+    res = await price_history.get_stock_price_history(
+        user_id="user_123",
+        symbol="AAPL",
+        firebase_uid="user_123",
+        market="US",
+        period="1d",
+    )
+    assert res["symbol"] == "AAPL"
+    assert res["currency"] == "USD"
+    assert res["interval"] == "2m"
+    assert res["source"] == "Yahoo Chart (Intraday)"
+    assert len(res["points"]) == 3
+    assert res["points"][-1]["p"] == 344.25

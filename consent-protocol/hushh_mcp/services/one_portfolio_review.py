@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 from weakref import WeakValueDictionary
 
-from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,7 @@ _REVIEW_CACHE: dict[tuple[str, str], tuple[float, "PortfolioReview"]] = {}
 _REVIEW_INFLIGHT_LOCKS: WeakValueDictionary[
     tuple[asyncio.AbstractEventLoop, tuple[str, str]], asyncio.Lock
 ] = WeakValueDictionary()
-_REVIEW_BUDGET_SECONDS = 25
+_REVIEW_BUDGET_SECONDS = 45
 
 
 @lru_cache(maxsize=1)
@@ -102,12 +102,52 @@ class ReviewInput(ReviewModel):
     assessable: StrictBool
 
 
+def _truncate_review_text(value: str, max_length: int) -> str:
+    cleaned = " ".join(value.split()).strip()
+    if len(cleaned) <= max_length:
+        return cleaned
+    window = cleaned[:max_length].rstrip()
+    min_sentence = max(max_length // 2, 1)
+    for sep in (". ", "! ", "? "):
+        idx = window.rfind(sep)
+        if idx + 1 >= min_sentence:
+            return window[: idx + 1].rstrip()
+    if window.endswith((".", "!", "?")):
+        return window
+    clipped = cleaned[: max_length - 1].rstrip()
+    space_idx = clipped.rfind(" ")
+    if space_idx >= min_sentence:
+        clipped = clipped[:space_idx].rstrip(" ,;:-")
+    return f"{clipped}…"
+
+
 class PortfolioReview(ReviewModel):
     score: int | None = Field(ge=0, le=100)
     takeaway: str = Field(min_length=1, max_length=160)
     reason: str = Field(min_length=1, max_length=240)
     next_step: str | None = Field(min_length=1, max_length=200)
     advisor_reason: str | None = Field(min_length=1, max_length=160)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalize_model_output(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        normalized = dict(data)
+        score = normalized.get("score")
+        if type(score) is float and score.is_integer():
+            normalized["score"] = int(score)
+        for field_name, max_len, optional in (
+            ("takeaway", 160, False),
+            ("reason", 240, False),
+            ("next_step", 200, True),
+            ("advisor_reason", 160, True),
+        ):
+            raw = normalized.get(field_name)
+            if isinstance(raw, str):
+                cleaned = _truncate_review_text(raw, max_len)
+                normalized[field_name] = None if (not cleaned and optional) else cleaned
+        return normalized
 
 
 async def run_portfolio_review(
@@ -155,8 +195,7 @@ async def _generate_review(
     check_current: Callable[[], Awaitable[None]],
 ) -> PortfolioReview:
     from hushh_mcp.hushh_adk.single_turn import (
-        SingleTurnEmptyResponseError,
-        SingleTurnInvalidJsonError,
+        SingleTurnDecodeError,
         build_single_turn_agent,
         run_single_turn,
     )
@@ -183,7 +222,7 @@ async def _generate_review(
                 raise ValueError("inconsistent portfolio review")
             review = candidate
             break
-        except (SingleTurnEmptyResponseError, SingleTurnInvalidJsonError) as error:
+        except (SingleTurnDecodeError, ValidationError) as error:
             if attempt:
                 raise
             logger.warning(

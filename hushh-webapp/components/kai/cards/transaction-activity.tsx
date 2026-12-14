@@ -31,8 +31,7 @@ import {
 } from "@/components/app-ui/surfaces";
 import { Icon } from "@/lib/morphy-ux/ui";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
 // =============================================================================
 // TYPES
 // =============================================================================
@@ -177,7 +176,6 @@ export function TransactionActivity({
   maxItems = 5,
   className 
 }: TransactionActivityProps) {
-  useMarketCurrency();
   // Filter out invalid transactions and limit to maxItems
   const validTransactions = (transactions || [])
     .filter(tx => tx.symbol && tx.amount !== undefined)

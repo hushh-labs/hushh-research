@@ -177,6 +177,28 @@ def _build_structured(
     ).model_dump(mode="json")
 
 
+def _format_byte_size(size_bytes: Any) -> str:
+    if not isinstance(size_bytes, int) or isinstance(size_bytes, bool) or size_bytes < 0:
+        return "unknown size"
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    if size_bytes < 1024 * 1024:
+        return f"{max(1, round(size_bytes / 1024))} KB"
+    return f"{size_bytes / (1024 * 1024):.1f} MB"
+
+
+async def _ensure_pod_mail_credentials_loaded() -> None:
+    """Self-heal cold pod credential caches before reading Gmail."""
+    try:
+        from hushh_mcp.runtime_settings import pod_mode
+        from hushh_mcp.services import pod_connector_credentials as pod_store
+
+        if pod_mode():
+            await pod_store.ensure_loaded()
+    except Exception:  # noqa: BLE001 - safe no-op outside pod runtime
+        pass
+
+
 def _live_source_cards(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Bounded display metadata for the live turn's ConnectorReadReceipt UI.
 
@@ -185,6 +207,26 @@ def _live_source_cards(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
     cards: list[dict[str, Any]] = []
     for ordinal, item in enumerate(items[:15], 1):
+        account_email = str(item.get("account_email") or "").strip()[:120]
+        raw_snippet = str(item.get("snippet") or "").strip()
+        if not raw_snippet and isinstance(item.get("body"), str):
+            raw_snippet = " ".join(str(item.get("body") or "").split())[:220]
+        snippet = raw_snippet[:240]
+        received_local = str(item.get("received_at_local") or "").strip()[:80]
+        gmail_link = str(item.get("gmail_web_link") or "").strip()[:512]
+        raw_links = item.get("extracted_links")
+        extracted_links = (
+            [
+                {
+                    "text": str(entry.get("text") or "")[:120],
+                    "url": str(entry.get("url") or "")[:512],
+                }
+                for entry in raw_links[:4]
+                if isinstance(entry, dict) and entry.get("url")
+            ]
+            if isinstance(raw_links, list)
+            else []
+        )
         cards.append(
             {
                 "ordinal": ordinal,
@@ -192,9 +234,14 @@ def _live_source_cards(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "sender": str(item.get("sender") or "Unknown sender")[:120],
                 "subject": str(item.get("subject") or "(no subject)")[:180],
                 "received_at": item.get("received_at"),
+                **({"received_at_local": received_local} if received_local else {}),
+                **({"snippet": snippet} if snippet else {}),
                 "unread": bool(item.get("unread", False)),
                 "has_body": "body" in item,
                 "attachments": list(item.get("attachments") or [])[:4],
+                **({"gmail_web_link": gmail_link} if gmail_link else {}),
+                **({"extracted_links": extracted_links} if extracted_links else {}),
+                **({"account_email": account_email} if account_email else {}),
             }
         )
     return cards
@@ -313,7 +360,106 @@ class _AdditionalHubGmailAccount(GmailReceiptsService):
         return token, row
 
 
+async def _resolve_offer_gmail_service(
+    user_id: str, offer: Any, ordinal: int
+) -> tuple[GmailReceiptsService, str | None] | None:
+    acct_key = offer.account_id_at(ordinal) or "default"
+    if acct_key == "default":
+        expect_acct: str | None = None if offer.ordinal_accounts else offer.account
+        return get_gmail_receipts_service(), expect_acct
+    extra_by_id = {str(a["account_id"]): a for a in await _additional_gmail_accounts(user_id)}
+    meta = extra_by_id.get(acct_key)
+    if meta is None:
+        return None
+    return _make_additional_gmail_service(user_id, meta), None
+
+
+def _make_additional_gmail_service(user_id: str, acct: dict[str, Any]) -> GmailReceiptsService:
+    """Build the appropriate Gmail reader service for an additional connected account."""
+    pod_cred = acct.get("_pod_credential")
+    if pod_cred is not None:
+        from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+
+        return PodGmailConnection(user_id, local_grant=pod_cred)
+    if acct.get("_pod_brokered") is True:
+        from hushh_mcp.services.pod_gmail_local import PodGmailConnection
+
+        return PodGmailConnection(user_id, account_id=str(acct.get("account_id") or ""))
+    return _AdditionalHubGmailAccount(
+        account_id=str(acct["account_id"]),
+        account_email=str(acct.get("google_email") or "").strip(),
+        scope_csv=str(acct.get("scope_csv") or ""),
+    )
+
+
 async def _additional_gmail_accounts(user_id: str) -> list[dict[str, Any]]:
+    # Inside an owner-cloud / hosted-ACE pod, enumerate all connected non-default
+    # Gmail grants directly from the pod's own credential store (and brokered accounts).
+    await _ensure_pod_mail_credentials_loaded()
+    try:
+        from hushh_mcp.services import pod_connector_credentials as pod_store
+        from hushh_mcp.services.pod_gmail_local import (
+            PodGmailConnection,
+            _brokered_gmail_accounts,
+            _satisfies,
+        )
+        from hushh_mcp.services.pod_mail_accounts import public_account_id
+
+        primary_svc = get_gmail_receipts_service()
+        primary_cred_id = ""
+        if isinstance(primary_svc, PodGmailConnection):
+            try:
+                held_primary = primary_svc._credential()
+                primary_cred_id = str(getattr(held_primary, "credential_id", "") or "")
+            except Exception:  # noqa: BLE001
+                primary_cred_id = ""
+        pod_creds = pod_store.mail_account_credentials()
+        if isinstance(primary_svc, PodGmailConnection) or pod_creds:
+            out: list[dict[str, Any]] = []
+            seen_ids: set[str] = set()
+            for cred in pod_creds:
+                if (
+                    not cred.account_id
+                    or (primary_cred_id and cred.credential_id == primary_cred_id)
+                    or cred.status != pod_store.STATUS_CONNECTED
+                    or not _satisfies(cred, "read")
+                ):
+                    continue
+                pub_id = public_account_id(cred)
+                if not pub_id or pub_id in seen_ids:
+                    continue
+                seen_ids.add(pub_id)
+                out.append(
+                    {
+                        "account_id": pub_id,
+                        "google_email": cred.account_email or "",
+                        "connected": True,
+                        "gmail_read_enabled": True,
+                        "scope_csv": " ".join(cred.granted_scopes),
+                        "_pod_credential": cred,
+                    }
+                )
+            for item in _brokered_gmail_accounts():
+                acct_id = str(item.get("accountId") or item.get("account_id") or "").strip()
+                if not acct_id or acct_id == "default" or acct_id in seen_ids:
+                    continue
+                seen_ids.add(acct_id)
+                out.append(
+                    {
+                        "account_id": acct_id,
+                        "google_email": str(
+                            item.get("accountEmail") or item.get("google_email") or ""
+                        ).strip(),
+                        "connected": True,
+                        "gmail_read_enabled": True,
+                        "scope_csv": "",
+                        "_pod_brokered": True,
+                    }
+                )
+            return out
+    except Exception:  # noqa: BLE001 - fall back to hub discovery outside pod runtime
+        pass
+
     try:
         from hushh_mcp.services.google_connection_service import get_google_connection_service
 
@@ -322,7 +468,7 @@ async def _additional_gmail_accounts(user_id: str) -> list[dict[str, Any]]:
         )
     except Exception:  # noqa: BLE001
         return []
-    out: list[dict[str, Any]] = []
+    out = []
     for item in status.get("accounts", []):
         if (
             isinstance(item, dict)
@@ -545,11 +691,13 @@ async def gmail_search_mail(
     except GmailMetadataError as exc:
         return _error_payload(exc.code, tool_context)
 
+    await _ensure_pod_mail_credentials_loaded()
     primary_svc = get_gmail_receipts_service()
     reader = GmailMetadataReader(
         gmail=primary_svc,
         user_id=user_id,
         require_access=_make_require_access(tool_context, user_id),
+        expose_message_links=True,
         timezone_name=tz_name,
     )
     all_extra_accounts = await _additional_gmail_accounts(user_id)
@@ -619,13 +767,10 @@ async def gmail_search_mail(
             acct_id = str(acct["account_id"])
             acct_email = str(acct.get("google_email") or "").strip()
             acct_reader = GmailMetadataReader(
-                gmail=_AdditionalHubGmailAccount(
-                    account_id=acct_id,
-                    account_email=acct_email,
-                    scope_csv=str(acct.get("scope_csv") or ""),
-                ),
+                gmail=_make_additional_gmail_service(user_id, acct),
                 user_id=user_id,
                 require_access=_make_require_access(tool_context, user_id),
+                expose_message_links=True,
                 timezone_name=tz_name,
             )
             extra_tasks.append((acct_id, acct_email, acct_reader))
@@ -836,17 +981,14 @@ async def gmail_read_thread(
                 if meta is None:
                     return _error_payload("reconnect_required", tool_context)
                 acct_email_tag = str(meta.get("google_email") or "").strip() or None
-                svc = _AdditionalHubGmailAccount(
-                    account_id=acct_key,
-                    account_email=acct_email_tag or "",
-                    scope_csv=str(meta.get("scope_csv") or ""),
-                )
+                svc = _make_additional_gmail_service(user_id, meta)
                 expect_acct = None
             reader = GmailMetadataReader(
                 gmail=svc,
                 user_id=user_id,
                 require_access=_make_require_access(tool_context, user_id),
                 expect_account=expect_acct,
+                expose_message_links=True,
                 timezone_name=tz_name,
             )
             last_reader = reader
@@ -924,10 +1066,12 @@ async def gmail_read_thread(
     except GmailMetadataError as exc:
         return _error_payload(exc.code, tool_context)
 
+    await _ensure_pod_mail_credentials_loaded()
     search_reader = GmailMetadataReader(
         gmail=get_gmail_receipts_service(),
         user_id=user_id,
         require_access=_make_require_access(tool_context, user_id),
+        expose_message_links=True,
         timezone_name=tz_name,
     )
     try:
@@ -973,6 +1117,7 @@ async def gmail_read_thread(
         user_id=user_id,
         require_access=_make_require_access(tool_context, user_id),
         expect_account=search_reader.account,
+        expose_message_links=True,
         timezone_name=tz_name,
     )
     try:
@@ -1132,10 +1277,12 @@ async def gmail_scan_receipts(
         probe = extract_receipt_record(item, ordinal=1, timezone_name=tz_name)
         return bool(probe and probe.get("needs_body_hydration"))
 
+    await _ensure_pod_mail_credentials_loaded()
     reader = GmailMetadataReader(
         gmail=get_gmail_receipts_service(),
         user_id=user_id,
         require_access=_make_require_access(tool_context, user_id),
+        expose_message_links=True,
         timezone_name=tz_name,
     )
     all_extra_accounts = await _additional_gmail_accounts(user_id)
@@ -1194,13 +1341,10 @@ async def gmail_scan_receipts(
             acct_id = str(acct["account_id"])
             acct_email = str(acct.get("google_email") or "").strip()
             acct_reader = GmailMetadataReader(
-                gmail=_AdditionalHubGmailAccount(
-                    account_id=acct_id,
-                    account_email=acct_email,
-                    scope_csv=str(acct.get("scope_csv") or ""),
-                ),
+                gmail=_make_additional_gmail_service(user_id, acct),
                 user_id=user_id,
                 require_access=_make_require_access(tool_context, user_id),
+                expose_message_links=True,
                 timezone_name=tz_name,
             )
             extra_tasks.append((acct_id, acct_email, acct_reader))
@@ -1426,11 +1570,17 @@ async def gmail_read_attachment(
             "message": f"Only {len(offer.message_ids)} email(s) were shown.",
         }
 
+    await _ensure_pod_mail_credentials_loaded()
+    resolved_svc = await _resolve_offer_gmail_service(user_id, offer, ordinal)
+    if resolved_svc is None:
+        return _error_payload("reconnect_required", tool_context)
+    gmail_svc, expect_acct = resolved_svc
     reader = GmailMetadataReader(
-        gmail=get_gmail_receipts_service(),
+        gmail=gmail_svc,
         user_id=user_id,
         require_access=_make_require_access(tool_context, user_id),
-        expect_account=offer.account,
+        expect_account=expect_acct,
+        expose_message_links=True,
     )
     try:
         downloaded = await reader.get_attachment_bytes(
@@ -1439,6 +1589,16 @@ async def gmail_read_attachment(
             attachment_index=attachment_index if type(attachment_index) is int else 1,
         )
     except GmailMetadataError as exc:
+        if exc.code == "response_too_large":
+            return {
+                "status": "unresolved",
+                "reason": "attachment_too_large",
+                "filename": str(filename or "").strip(),
+                "message": (
+                    "This attachment exceeds the 4 MB in-chat reading limit. "
+                    "Open the email in Gmail to view or download it."
+                ),
+            }
         return _error_payload(exc.code, tool_context)
     except Exception:  # noqa: BLE001
         logger.exception("one_adk.gmail_read_attachment_download_failed reason=unexpected")
@@ -1449,22 +1609,81 @@ async def gmail_read_attachment(
 
     mime = str(downloaded.get("mime_type") or "").lower()
     fname = str(downloaded.get("filename") or "")
+    size_bytes = downloaded.get("size_bytes")
+    size_label = _format_byte_size(size_bytes)
+    lower_name = fname.lower()
     if mime == "application/octet-stream":
-        if fname.lower().endswith(".pdf"):
+        if lower_name.endswith(".pdf"):
             mime = "application/pdf"
-        elif fname.lower().endswith(".csv"):
+        elif lower_name.endswith(".csv"):
             mime = "text/csv"
+        elif lower_name.endswith((".txt", ".md", ".log")):
+            mime = "text/plain"
+        elif lower_name.endswith(".json"):
+            mime = "application/json"
+        elif lower_name.endswith(".ics"):
+            mime = "text/calendar"
+
+    content = downloaded["content"]
+    if mime in {"text/plain", "text/markdown", "application/json", "text/calendar"}:
+        decoded_text = content.decode("utf-8", errors="replace").strip()
+        truncated = len(decoded_text) > 16000
+        if not decoded_text:
+            return {
+                "status": "unresolved",
+                "source_ref": f"mail:{ordinal}",
+                "filename": fname,
+                "mime_type": mime,
+                "size_bytes": size_bytes,
+                "size_label": size_label,
+                "attachments": downloaded.get("attachments", []),
+                "message": (
+                    f"{fname or 'This attachment'} ({mime}, {size_label}) has no readable text. "
+                    "Open the email in Gmail to inspect the original file."
+                ),
+            }
+        return {
+            "status": "ok",
+            "source_ref": f"mail:{ordinal}",
+            "filename": fname,
+            "mime_type": mime,
+            "size_bytes": size_bytes,
+            "size_label": size_label,
+            "page_count": 1,
+            "text": decoded_text[:16000],
+            "truncated": truncated,
+            "attachments": downloaded.get("attachments", []),
+            "structured": _build_structured(
+                status="ok",
+                items=[
+                    {
+                        "source_ref": f"mail:{ordinal}",
+                        "subject": fname,
+                        "sender": "Attachment",
+                        "received_at": None,
+                    }
+                ],
+                truncated=truncated,
+                metadata_only=False,
+            ),
+        }
+
     if mime not in {"application/pdf", "text/csv", "application/csv"}:
         return {
             "status": "unsupported",
+            "source_ref": f"mail:{ordinal}",
             "filename": fname,
-            "mime_type": mime,
-            "size_bytes": downloaded.get("size_bytes"),
-            "message": "Only PDF and CSV attachments can be read directly right now.",
+            "mime_type": mime or "unknown",
+            "size_bytes": size_bytes,
+            "size_label": size_label,
+            "message": (
+                f"{fname or 'This attachment'} ({mime or 'binary file'}, {size_label}) cannot be "
+                "read inline yet. Only PDF, CSV, and plain-text files can be read directly in "
+                "Chat; open the email in Gmail to view or download this file."
+            ),
             "attachments": downloaded.get("attachments", []),
         }
 
-    content = downloaded["content"]
     parse_mime = "text/csv" if mime == "application/csv" else mime
     try:
         async with asyncio.timeout(15):
@@ -1475,14 +1694,27 @@ async def gmail_read_attachment(
         return {
             "status": "unresolved",
             "filename": fname,
-            "message": "Attachment parsing timed out.",
+            "mime_type": mime,
+            "size_bytes": size_bytes,
+            "size_label": size_label,
+            "message": (
+                f"Parsing {fname or 'this attachment'} ({size_label}) timed out. "
+                "Open the email in Gmail to view it directly."
+            ),
         }
     except Exception:  # noqa: BLE001
         logger.exception("one_adk.gmail_read_attachment_parse_failed reason=unexpected")
         return {
             "status": "unresolved",
             "filename": fname,
-            "message": "This PDF/CSV could not be parsed cleanly (it may be scanned, encrypted, or malformed).",
+            "mime_type": mime,
+            "size_bytes": size_bytes,
+            "size_label": size_label,
+            "message": (
+                f"{fname or 'This attachment'} ({mime}, {size_label}) could not be parsed cleanly "
+                "(it may be scanned, password-protected, or malformed). Open the email in Gmail "
+                "to view it directly."
+            ),
         }
 
     raw_pages = [str(page or "").strip() for page in (getattr(parsed, "pages", []) or [])]
@@ -1505,6 +1737,21 @@ async def gmail_read_attachment(
         )
     else:
         text = selected_pages[0][1] if selected_pages else ""
+    if not text.strip():
+        return {
+            "status": "unresolved",
+            "source_ref": f"mail:{ordinal}",
+            "filename": fname,
+            "mime_type": mime,
+            "size_bytes": size_bytes,
+            "size_label": size_label,
+            "page_count": total_pages,
+            "attachments": downloaded.get("attachments", []),
+            "message": (
+                f"{fname or 'This attachment'} ({mime}, {size_label}) has no selectable text "
+                "(it may be a scanned image). Open the email in Gmail to view it directly."
+            ),
+        }
     truncated = bool(
         getattr(parsed, "truncated", False)
         or len(text) > 16000
@@ -1515,7 +1762,8 @@ async def gmail_read_attachment(
         "source_ref": f"mail:{ordinal}",
         "filename": fname,
         "mime_type": mime,
-        "size_bytes": downloaded.get("size_bytes"),
+        "size_bytes": size_bytes,
+        "size_label": size_label,
         "page_count": total_pages,
         **(
             {"pages_returned": [first_page, last_page]}
@@ -1579,48 +1827,77 @@ async def gmail_mailbox_insights(
                 "unreplied_sent, sender_stats."
             ),
         }
+    await _ensure_pod_mail_credentials_loaded()
     gmail = get_gmail_receipts_service()
+    extra_accounts = await _additional_gmail_accounts(user_id)
+
+    def _candidate_services() -> list[tuple[GmailReceiptsService, str | None]]:
+        services: list[tuple[GmailReceiptsService, str | None]] = [(gmail, None)]
+        for acct in extra_accounts:
+            services.append(
+                (
+                    _make_additional_gmail_service(user_id, acct),
+                    str(acct.get("google_email") or "").strip() or None,
+                )
+            )
+        return services
 
     if cleaned_mode == "counts":
-        reader = GmailMetadataReader(
-            gmail=gmail,
-            user_id=user_id,
-            require_access=_make_require_access(tool_context, user_id),
-            timezone_name=tz_name,
-        )
-        try:
-            counts = await reader.mailbox_counts()
-        except GmailMetadataError as exc:
-            return _error_payload(exc.code, tool_context)
-        except GmailApiError as exc:
-            code = "connect_required" if exc.code == "GMAIL_NOT_CONNECTED" else "reconnect_required"
-            return _error_payload(code, tool_context)
-        except PermissionError:
-            return {"status": "unavailable", "message": "Mail insights are not available here."}
-        except Exception:  # noqa: BLE001
-            logger.exception("one_adk.gmail_mailbox_insights_counts_failed")
-            return _error_payload("retryable", tool_context)
-        return {
-            **counts,
-            "mode": "counts",
-            "structured": _build_structured(
-                status="ok",
-                items=[],
-                truncated=False,
-                metadata_only=True,
-            ),
-        }
+        last_error: str | None = None
+        for svc, svc_email in _candidate_services():
+            reader = GmailMetadataReader(
+                gmail=svc,
+                user_id=user_id,
+                require_access=_make_require_access(tool_context, user_id),
+                expose_message_links=True,
+                timezone_name=tz_name,
+            )
+            try:
+                counts = await reader.mailbox_counts()
+            except GmailMetadataError as exc:
+                last_error = exc.code
+                continue
+            except GmailApiError as exc:
+                last_error = (
+                    "connect_required"
+                    if exc.code == "GMAIL_NOT_CONNECTED"
+                    else "reconnect_required"
+                )
+                continue
+            except PermissionError:
+                return {"status": "unavailable", "message": "Mail insights are not available here."}
+            except Exception:  # noqa: BLE001
+                logger.exception("one_adk.gmail_mailbox_insights_counts_failed")
+                last_error = "retryable"
+                continue
+            return {
+                **counts,
+                **({"account_email": svc_email} if svc_email else {}),
+                "mode": "counts",
+                "structured": _build_structured(
+                    status="ok",
+                    items=[],
+                    truncated=False,
+                    metadata_only=True,
+                ),
+            }
+        return _error_payload(last_error or "connect_required", tool_context)
 
     if cleaned_mode == "status":
         try:
             status_payload = await gmail.get_status(user_id=user_id)
         except Exception:  # noqa: BLE001
             logger.exception("one_adk.gmail_mailbox_insights_status_failed")
-            return _error_payload("retryable", tool_context)
+            if not extra_accounts:
+                return _error_payload("retryable", tool_context)
+            status_payload = {"connected": False, "connection_state": "not_connected"}
         connected = status_payload.get("connected") is True
-        extra_accounts = await _additional_gmail_accounts(user_id)
         connected_accounts: list[dict[str, Any]] = []
+        seen_emails: set[str] = set()
         if connected:
+            primary_email = str(status_payload.get("google_email") or "").strip()
+            if primary_email:
+                seen_emails.add(primary_email.casefold())
             connected_accounts.append(
                 {
                     "account_id": "default",
@@ -1629,14 +1906,27 @@ async def gmail_mailbox_insights(
                 }
             )
         for acct in extra_accounts:
+            acct_email = str(acct.get("google_email") or "").strip()
+            if acct_email and acct_email.casefold() in seen_emails:
+                continue
+            if acct_email:
+                seen_emails.add(acct_email.casefold())
             connected_accounts.append(
                 {
                     "account_id": acct.get("account_id"),
                     "google_email": acct.get("google_email"),
-                    "primary": False,
+                    "primary": not connected and len(connected_accounts) == 0,
                 }
             )
         any_connected = connected or bool(extra_accounts)
+        active_status_payload = status_payload
+        active_svc: GmailReceiptsService = gmail
+        if not connected and extra_accounts:
+            active_svc = _make_additional_gmail_service(user_id, extra_accounts[0])
+            try:
+                active_status_payload = await active_svc.get_status(user_id=user_id)
+            except Exception:  # noqa: BLE001
+                active_status_payload = status_payload
         if not any_connected:
             _emit_gmail_read_connect_directive(
                 tool_context,
@@ -1646,33 +1936,36 @@ async def gmail_mailbox_insights(
             "status": "ok",
             "mode": "status",
             "connected": any_connected,
-            "connection_state": status_payload.get("connection_state"),
+            "connection_state": "connected"
+            if any_connected
+            else status_payload.get("connection_state"),
             "google_email": status_payload.get("google_email")
             if connected
             else (extra_accounts[0].get("google_email") if extra_accounts else None),
             "accounts": connected_accounts,
             "permissions": {
                 "read": any_connected,
-                "send": bool(status_payload.get("send_permission_granted")),
-                "compose_drafts": bool(status_payload.get("compose_permission_granted")),
-                "modify_organize": bool(status_payload.get("modify_permission_granted")),
+                "send": bool(active_status_payload.get("send_permission_granted")),
+                "compose_drafts": bool(active_status_payload.get("compose_permission_granted")),
+                "modify_organize": bool(active_status_payload.get("modify_permission_granted")),
                 "settings_filters_signatures_vacation": bool(
-                    status_payload.get("settings_permission_granted")
+                    active_status_payload.get("settings_permission_granted")
                 ),
             },
             "watch": {
-                "status": status_payload.get("watch_status"),
-                "expires_at": status_payload.get("watch_expires_at"),
+                "status": active_status_payload.get("watch_status"),
+                "expires_at": active_status_payload.get("watch_expires_at"),
             },
-            "last_sync_at": status_payload.get("last_sync_at"),
-            "last_sync_status": status_payload.get("last_sync_status"),
+            "last_sync_at": active_status_payload.get("last_sync_at"),
+            "last_sync_status": active_status_payload.get("last_sync_status"),
         }
-        if connected:
+        if any_connected:
             try:
                 reader = GmailMetadataReader(
-                    gmail=gmail,
+                    gmail=active_svc,
                     user_id=user_id,
                     require_access=_make_require_access(tool_context, user_id),
+                    expose_message_links=True,
                     timezone_name=tz_name,
                 )
                 profile = await reader.get_profile_and_history()
@@ -1686,63 +1979,92 @@ async def gmail_mailbox_insights(
         return out
 
     if cleaned_mode == "history":
-        reader = GmailMetadataReader(
-            gmail=gmail,
-            user_id=user_id,
-            require_access=_make_require_access(tool_context, user_id),
-            timezone_name=tz_name,
-        )
-        try:
-            status_payload = await gmail.get_status(user_id=user_id)
-            hist = await reader.get_profile_and_history(
-                start_history_id=str(start_history_id or "").strip() or None,
-                max_results=max(1, min(int(limit), 100)),
+        last_error = None
+        for svc, _ in _candidate_services():
+            reader = GmailMetadataReader(
+                gmail=svc,
+                user_id=user_id,
+                require_access=_make_require_access(tool_context, user_id),
+                expose_message_links=True,
+                timezone_name=tz_name,
             )
-        except GmailMetadataError as exc:
-            return _error_payload(exc.code, tool_context)
-        except Exception:  # noqa: BLE001
-            logger.exception("one_adk.gmail_mailbox_insights_history_failed")
-            return _error_payload("retryable", tool_context)
-        hist["mode"] = "history"
-        hist["last_sync_at"] = status_payload.get("last_sync_at")
-        hist["watch_status"] = status_payload.get("watch_status")
-        hist["watch_expires_at"] = status_payload.get("watch_expires_at")
-        return hist
+            try:
+                status_payload = await svc.get_status(user_id=user_id)
+                hist = await reader.get_profile_and_history(
+                    start_history_id=str(start_history_id or "").strip() or None,
+                    max_results=max(1, min(int(limit), 100)),
+                )
+            except GmailMetadataError as exc:
+                last_error = exc.code
+                continue
+            except Exception:  # noqa: BLE001
+                logger.exception("one_adk.gmail_mailbox_insights_history_failed")
+                last_error = "retryable"
+                continue
+            hist["mode"] = "history"
+            hist["last_sync_at"] = status_payload.get("last_sync_at")
+            hist["watch_status"] = status_payload.get("watch_status")
+            hist["watch_expires_at"] = status_payload.get("watch_expires_at")
+            return hist
+        return _error_payload(last_error or "connect_required", tool_context)
 
     if cleaned_mode == "unreplied_sent":
         window = str(newer_than or "30d").strip().lower()
         if not re.fullmatch(r"\d{1,3}[dmy]", window):
             window = "30d"
-        reader = GmailMetadataReader(
-            gmail=gmail,
-            user_id=user_id,
-            require_access=_make_require_access(tool_context, user_id),
-            timezone_name=tz_name,
-        )
-        try:
-            scanned = await reader.scan_messages_multipage(
-                query=f"in:sent newer_than:{window} -in:drafts",
-                mailbox="sent",
-                max_pages=2,
-                max_messages=60,
-                max_body_hydrations=0,
+        last_error = None
+        for svc, _ in _candidate_services():
+            reader = GmailMetadataReader(
+                gmail=svc,
+                user_id=user_id,
+                require_access=_make_require_access(tool_context, user_id),
+                expose_message_links=True,
+                timezone_name=tz_name,
             )
-        except GmailMetadataError as exc:
-            return _error_payload(exc.code, tool_context)
-        except Exception:  # noqa: BLE001
-            return _error_payload("retryable", tool_context)
+            try:
+                scanned = await reader.scan_messages_multipage(
+                    query=f"in:sent newer_than:{window} -in:drafts",
+                    mailbox="sent",
+                    max_pages=2,
+                    max_messages=60,
+                    max_body_hydrations=0,
+                )
+                break
+            except PermissionError:
+                return _error_payload("unavailable", tool_context)
+            except GmailMetadataError as exc:
+                last_error = exc.code
+        else:
+            return _error_payload(last_error or "connect_required", tool_context)
+
+        if scanned.get("failed_count"):
+            return _error_payload("unavailable", tool_context)
 
         # Check full-thread inbound replies in the same window so replied sent threads
         # are not falsely reported as unreplied.
         latest_inbound_by_thread: dict[str, str] = {}
         try:
-            inbound_scanned = await reader.scan_messages_multipage(
+            inbound_reader = GmailMetadataReader(
+                gmail=svc,
+                expect_account=reader.account,
+                user_id=user_id,
+                require_access=_make_require_access(tool_context, user_id),
+                expose_message_links=True,
+                timezone_name=tz_name,
+            )
+            inbound_scanned = await inbound_reader.scan_messages_multipage(
                 query=f"-in:sent -in:drafts -in:trash newer_than:{window}",
                 mailbox="anywhere",
                 max_pages=2,
                 max_messages=150,
                 max_body_hydrations=0,
             )
+            await reader.require_current()
+            if inbound_scanned.get("all_matches_scanned") is not True:
+                return {
+                    **_error_payload("unavailable", tool_context),
+                    "message": "I couldn’t check all replies. Try a shorter date range.",
+                }
             for in_msg, in_tid in zip(
                 list(inbound_scanned.get("messages") or []),
                 list(inbound_scanned.get("thread_ids") or []),
@@ -1754,8 +2076,10 @@ async def gmail_mailbox_insights(
                 prev = latest_inbound_by_thread.get(in_tid)
                 if prev is None or in_ts > prev:
                     latest_inbound_by_thread[in_tid] = in_ts
-        except Exception:  # noqa: BLE001
-            latest_inbound_by_thread = {}
+        except PermissionError:
+            return _error_payload("unavailable", tool_context)
+        except GmailMetadataError as exc:
+            return _error_payload(exc.code, tool_context)
 
         msgs = list(scanned.get("messages") or [])
         tids = list(scanned.get("thread_ids") or [])
@@ -1795,6 +2119,11 @@ async def gmail_mailbox_insights(
                     "subject": msg.get("subject"),
                     "sent_at_local": msg.get("received_at_local") or msg.get("received_at"),
                     "snippet": msg.get("snippet", ""),
+                    **(
+                        {"gmail_web_link": msg["gmail_web_link"]}
+                        if msg.get("gmail_web_link")
+                        else {}
+                    ),
                 }
             )
         if offer_mids:
@@ -1834,24 +2163,33 @@ async def gmail_mailbox_insights(
     window = str(newer_than or "30d").strip().lower()
     if not re.fullmatch(r"\d{1,3}[dmy]", window):
         window = "30d"
-    reader = GmailMetadataReader(
-        gmail=gmail,
-        user_id=user_id,
-        require_access=_make_require_access(tool_context, user_id),
-        timezone_name=tz_name,
-    )
-    try:
-        scanned = await reader.scan_messages_multipage(
-            query=f"newer_than:{window} -in:spam -in:trash",
-            mailbox="anywhere",
-            max_pages=3,
-            max_messages=150,
-            max_body_hydrations=0,
+    last_error = None
+    scanned = None
+    for svc, _ in _candidate_services():
+        reader = GmailMetadataReader(
+            gmail=svc,
+            user_id=user_id,
+            require_access=_make_require_access(tool_context, user_id),
+            expose_message_links=True,
+            timezone_name=tz_name,
         )
-    except GmailMetadataError as exc:
-        return _error_payload(exc.code, tool_context)
-    except Exception:  # noqa: BLE001
-        return _error_payload("retryable", tool_context)
+        try:
+            scanned = await reader.scan_messages_multipage(
+                query=f"newer_than:{window} -in:spam -in:trash",
+                mailbox="anywhere",
+                max_pages=3,
+                max_messages=150,
+                max_body_hydrations=0,
+            )
+            break
+        except GmailMetadataError as exc:
+            last_error = exc.code
+            continue
+        except Exception:  # noqa: BLE001
+            last_error = "retryable"
+            continue
+    if scanned is None:
+        return _error_payload(last_error or "connect_required", tool_context)
 
     msgs = list(scanned.get("messages") or [])
     sender_counts: Counter[str] = Counter()
@@ -1915,35 +2253,103 @@ async def gmail_list_needs_reply(
     bounded_limit = limit if type(limit) is int and 1 <= limit <= 25 else 10
     bounded_age = min_age_days if type(min_age_days) is int and 0 <= min_age_days <= 30 else 0
 
+    await _ensure_pod_mail_credentials_loaded()
+    extra_accounts = await _additional_gmail_accounts(user_id)
     reader = GmailMetadataReader(
         gmail=get_gmail_receipts_service(),
         user_id=user_id,
         require_access=_make_require_access(tool_context, user_id),
+        expose_message_links=True,
         timezone_name=tz_name,
     )
     read_args: dict[str, Any] = {"limit": bounded_limit, "mailbox": "inbox"}
     if bounded_age > 0:
         read_args["min_age_days"] = bounded_age
+    primary_error_code: str | None = None
+    result: dict[str, Any] = {"untrusted_external_content": [], "coverage": {}, "truncated": False}
     try:
         result = await reader.read("list_needs_reply", read_args)
     except GmailMetadataError as exc:
-        return _error_payload(exc.code, tool_context)
+        if not extra_accounts:
+            return _error_payload(exc.code, tool_context)
+        primary_error_code = exc.code
     except GmailApiError as exc:
         code = "connect_required" if exc.code == "GMAIL_NOT_CONNECTED" else "reconnect_required"
-        return _error_payload(code, tool_context)
+        if not extra_accounts:
+            return _error_payload(code, tool_context)
+        primary_error_code = code
     except PermissionError:
         return {"status": "unavailable", "message": "Mail chat reads are not available here."}
     except Exception:  # noqa: BLE001
         logger.exception("one_adk.gmail_list_needs_reply_failed reason=unexpected")
-        return _error_payload("retryable", tool_context)
+        if not extra_accounts:
+            return _error_payload("retryable", tool_context)
+        primary_error_code = "retryable"
 
     items = list(result.get("untrusted_external_content") or [])
+    merged_mids = list(reader.offered_message_ids())[: len(items)]
+    merged_tids = list(reader.offered_thread_ids())[: len(items)]
+    ordinal_accounts: list[str] = ["default"] * len(items)
+    offer_account_override: str | None = reader.account
+    if extra_accounts and len(items) < bounded_limit:
+        primary_email = resolve_owner_gmail_address(user_id)
+        if primary_email:
+            for item in items:
+                item.setdefault("account_email", primary_email)
+        any_extra_succeeded = False
+        for acct in extra_accounts:
+            if len(items) >= bounded_limit:
+                break
+            extra_svc = _make_additional_gmail_service(user_id, acct)
+            extra_reader = GmailMetadataReader(
+                gmail=extra_svc,
+                user_id=user_id,
+                require_access=_make_require_access(tool_context, user_id),
+                expose_message_links=True,
+                timezone_name=tz_name,
+            )
+            try:
+                extra_res = await extra_reader.read(
+                    "list_needs_reply",
+                    {**read_args, "limit": max(1, bounded_limit - len(items))},
+                )
+            except Exception:  # noqa: BLE001
+                continue
+            any_extra_succeeded = True
+            acct_id = str(acct["account_id"])
+            if not offer_account_override:
+                offer_account_override = extra_reader.account or f"additional:{acct_id}"
+            acct_email = str(acct.get("google_email") or "").strip()
+            e_items = list(extra_res.get("untrusted_external_content") or [])
+            e_mids = list(extra_reader.offered_message_ids())
+            e_tids = list(extra_reader.offered_thread_ids())
+            for idx, item in enumerate(e_items):
+                if len(items) >= bounded_limit:
+                    break
+                tagged = dict(item)
+                tagged["source_ref"] = f"mail:{len(items) + 1}"
+                if acct_email:
+                    tagged["account_email"] = acct_email
+                items.append(tagged)
+                ordinal_accounts.append(acct_id)
+                merged_mids.append(e_mids[idx] if idx < len(e_mids) else "")
+                merged_tids.append(e_tids[idx] if idx < len(e_tids) else "")
+        if primary_error_code and not any_extra_succeeded:
+            return _error_payload(primary_error_code, tool_context)
+    clean_mids = [mid for mid in merged_mids if mid]
+    clean_tids = [tid for mid, tid in zip(merged_mids, merged_tids, strict=False) if mid and tid]
+    clean_accts = [acct for mid, acct in zip(merged_mids, ordinal_accounts, strict=False) if mid]
+    has_non_default = any(a != "default" for a in clean_accts)
     _remember_mail_offer(
         tool_context,
         reader=reader,
         owner_id=user_id,
         conversation_id=conversation_id,
         mailbox="inbox",
+        message_ids=clean_mids if clean_mids else None,
+        thread_ids=clean_tids if len(clean_tids) == len(clean_mids) and clean_tids else None,
+        ordinal_accounts=clean_accts if has_non_default else None,
+        account_override=offer_account_override,
     )
     return {
         "status": "ok",
@@ -2037,26 +2443,30 @@ async def open_gmail_reply_draft(
             ),
         }
 
+    resolved_svc = await _resolve_offer_gmail_service(user_id, offer, ordinal)
+    if resolved_svc is None:
+        return _error_payload("reconnect_required", tool_context)
+    reply_gmail_svc, reply_expect_acct = resolved_svc
     reply_mode: reply_source_service.ReplyMode = (
         "reply_all" if reply_all else ("follow_up" if follow_up else "reply")
     )
     try:
         try:
             source = await reply_source_service.read_reply_source(
-                gmail=get_gmail_receipts_service(),
+                gmail=reply_gmail_svc,
                 user_id=user_id,
                 message_id=message_id,
-                expected_account=offer.account,
+                expected_account=reply_expect_acct,
                 require_access=_make_require_access(tool_context, user_id),
                 mode=reply_mode,
             )
         except GmailDeliveryError as first_exc:
             if reply_mode == "reply" and first_exc.code == reply_source_service.TARGET_IS_OWNER:
                 source = await reply_source_service.read_reply_source(
-                    gmail=get_gmail_receipts_service(),
+                    gmail=reply_gmail_svc,
                     user_id=user_id,
                     message_id=message_id,
-                    expected_account=offer.account,
+                    expected_account=reply_expect_acct,
                     require_access=_make_require_access(tool_context, user_id),
                     mode="follow_up",
                 )
@@ -2203,11 +2613,16 @@ async def open_gmail_forward_draft(
             "message": f"Only {len(offer.message_ids)} email(s) were shown.",
         }
 
+    resolved_svc = await _resolve_offer_gmail_service(user_id, offer, ordinal)
+    if resolved_svc is None:
+        return _error_payload("reconnect_required", tool_context)
+    fwd_gmail_svc, fwd_expect_acct = resolved_svc
     reader = GmailMetadataReader(
-        gmail=get_gmail_receipts_service(),
+        gmail=fwd_gmail_svc,
         user_id=user_id,
         require_access=_make_require_access(tool_context, user_id),
-        expect_account=offer.account,
+        expect_account=fwd_expect_acct,
+        expose_message_links=True,
         timezone_name=tz_name,
     )
     try:

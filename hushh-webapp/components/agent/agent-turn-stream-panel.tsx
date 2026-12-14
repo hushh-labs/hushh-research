@@ -29,7 +29,6 @@ import { driveOwnerCompileKey, type DriveOwnerCompileWindow } from "@/lib/agent/
 import type { AgentChatToolEvent, AgentSource } from "@/lib/services/agent-chat-client";
 import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
-import { resolveProductionTurnGoogleNote } from "@/lib/agent/production-visitor-posture";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { Activity, AccountProfileIcon, ConnectedSystemsAgentIcon, ConsentAgentIcon, FinanceAgentIcon, Globe, LocationAgentIcon, MemoryAgentIcon, WalletAgentIcon } from "@/components/icons";
 
@@ -233,6 +232,7 @@ export function canonicalAdkToolBadge(toolName: unknown): string | undefined {
     /^(open|run|propose|list|start|continue)_app_(screen|action|actions|goal)$/.test(toolName) ||
     toolName === "open_screen" ||
     toolName === "propose_goal_plan" ||
+    toolName === "review_saved_goal_workspace" ||
     toolName === "propose_style_settings" ||
     toolName === "list_available_models" ||
     toolName === "set_preferred_model" ||
@@ -609,20 +609,15 @@ export function AgentTurnStreamPanel({
     () => (specialistItems.length === 0 ? progressItems : [...progressItems, ...specialistItems]),
     [progressItems, specialistItems],
   );
-  const checkingMail = isStreaming && streamEvents.some((event) =>
-    event.brand === "gmail" && event.status === "running");
   const currentBatchProgress = [...streamEvents].reverse().find((event) =>
     event.status === "running" && event.batchProgress,
   )?.batchProgress;
   // The owner starts a compilation from a completed chat turn. Keep its meter
   // active while the separate authenticated Drive stream is running.
-  const batchIsStreaming = isStreaming || driveCompilation?.status === "running";
-  // Only a visible (slow) preparation row replaces the generic pending line.
-  const preparingPrivateMemory = visibleEvents.some(
-    (event) =>
-      event.id === PRIVATE_MEMORY_PREPARATION_EVENT_ID &&
-      event.status === "running",
-  );
+  const hasResponseText = responseText.trim().length > 0;
+  const showBatchProgress = isStreaming
+    ? showAgentTrace || hasResponseText
+    : driveCompilation?.status === "running";
   const experienceItems = useMemo(
     () =>
       onePerPersonSharedCard(chatStructuredExperienceItems({ structuredExperiences, structuredExperience })),
@@ -631,15 +626,59 @@ export function AgentTurnStreamPanel({
 
   const liveMailActionId = latestMailQuickActionId(experienceItems);
 
-  // One's lead-in ("I'll ask Kushal. Here's what I'd request:") reads before
-  // the ask card it introduces, the way a person talks.
-  const leadsIntoConsentCard = experienceItems.some(({ experience }) =>
-    CONSENT_ASK_EXPERIENCE_TYPES.has(experience.type));
+  // Deduplicate live nativeSurfaces against structuredExperiences (by surfaceId and
+  // by surfaceKind+provider signature) so auto-projected + explicit A2UI cards never double-mount.
+  const experienceSurfaceIds = new Set<string>();
+  const experienceSurfaceSignatures = new Set<string>();
+  for (const { experience } of experienceItems) {
+    if (experience.type === "one.a2ui_surface.v1") {
+      experienceSurfaceIds.add(experience.surfaceId);
+      const kind = typeof experience.surface.dataModel?.surfaceKind === "string"
+        ? experience.surface.dataModel.surfaceKind
+        : "";
+      const prov = typeof experience.surface.dataModel?.provider === "string"
+        ? experience.surface.dataModel.provider
+        : "";
+      if (kind) experienceSurfaceSignatures.add(`${kind}:${prov}`);
+    }
+  }
+  const seenNativeSignatures = new Set<string>();
+  const dedupedNativeSurfaces = nativeSurfaces
+    ? [...nativeSurfaces].filter(([id, surface]) => {
+        if (experienceSurfaceIds.has(id)) return false;
+        const kind = typeof surface.dataModel?.surfaceKind === "string"
+          ? surface.dataModel.surfaceKind
+          : "";
+        const prov = typeof surface.dataModel?.provider === "string"
+          ? surface.dataModel.provider
+          : "";
+        const rootComp = surface.components.get("root")?.component ?? "";
+        const sig = kind ? `${kind}:${prov}` : rootComp !== "SurfaceCard" ? `root:${rootComp}` : "";
+        if (sig) {
+          if (experienceSurfaceSignatures.has(sig) || seenNativeSignatures.has(sig)) {
+            return false;
+          }
+          seenNativeSignatures.add(sig);
+        }
+        return true;
+      })
+    : [];
+
+  // One's lead-in ("I'll ask Kushal. Here's what I'd request:" or 1-2 sentence
+  // executive takeaway) reads before the visual card it introduces.
+  const hasA2uiCard =
+    dedupedNativeSurfaces.length > 0 ||
+    experienceItems.some(({ experience }) => experience.type === "one.a2ui_surface.v1");
+  const leadsIntoConsentCard =
+    hasA2uiCard ||
+    experienceItems.some(({ experience }) =>
+      CONSENT_ASK_EXPERIENCE_TYPES.has(experience.type));
 
   const showElapsedLabel =
     isStreaming &&
     combinedProgressItems.length === 0 &&
-    responseText.trim().length > 0;
+    hasResponseText;
+  const pendingIndicator = <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
 
   return (
     <AppStreamPanel
@@ -647,11 +686,11 @@ export function AgentTurnStreamPanel({
       showActivityTrace={showAgentTrace}
       structuredContentPlacement={leadsIntoConsentCard ? "after" : "before"}
       progressItems={combinedProgressItems}
-      progressValue={batchIsStreaming && currentBatchProgress
+      progressValue={showBatchProgress && currentBatchProgress
         ? driveBatchProgressPercent(currentBatchProgress)
         : null}
       progressIndeterminate={Boolean(
-        batchIsStreaming && currentBatchProgress &&
+        showBatchProgress && currentBatchProgress &&
         (currentBatchProgress.phase === "searching" ||
           (currentBatchProgress.phase === "fetching" && currentBatchProgress.total === 0) ||
           currentBatchProgress.phase === "summarizing" ||
@@ -660,17 +699,15 @@ export function AgentTurnStreamPanel({
       // A running turn shows its elapsed time in an isolated leaf only while
       // prose streams without an active tool trace. A finished turn shows none
       // so live and restored answers match identically.
-      statusMessage={checkingMail
-        ? "Checking your email…"
-        : showElapsedLabel && streamStartedAtMs !== null
+      statusMessage={showElapsedLabel && streamStartedAtMs !== null
           ? <StreamingElapsedLabel startedAtMs={streamStartedAtMs} />
         : undefined}
       responseText={responseText}
       response={response}
       structuredContent={
-        experienceItems.length > 0 || nativeSurfaces?.size ? (
+        experienceItems.length > 0 || dedupedNativeSurfaces.length > 0 ? (
           <div className="space-y-3">
-            {nativeSurfaces && [...nativeSurfaces].map(([id, surface]) => (
+            {dedupedNativeSurfaces.map(([id, surface]) => (
               <A2uiSurfaceView key={id} surfaceId={id} surface={surface}
                 allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
                 financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError
@@ -703,43 +740,23 @@ export function AgentTurnStreamPanel({
                 onDownloadDriveNotes={scopedCompilation ? onDownloadDriveNotes : undefined}
                 driveCompilation={scopedCompilation}
                 onMailQuickAction={id === liveMailActionId ? onMailQuickAction : undefined}
+                onFollowUpPrompt={!isStreaming && !isError ? (onA2uiFollowUpPrompt ?? onMailQuickAction) : undefined}
+                onA2uiSurfaceAction={!isStreaming && !isError ? onA2uiSurfaceAction : undefined}
               />;
             })}
           </div>
         ) : null
       }
-      responsePendingLabel={
-        checkingMail || preparingPrivateMemory || currentBatchProgress
-          ? pendingTrailingAction
-            ? (
-                <div className="flex w-full items-center justify-end">
-                  {pendingTrailingAction}
-                </div>
-              )
-            : undefined
-          : pendingTrailingAction
-            ? (
-                <div className="flex w-full items-center justify-between gap-2">
-                  <OneThinkingIndicator
-                    phase={pendingPhase}
-                    label={pendingLabel}
-                    hideLabel={pendingPhase === "waking" && !pendingLabel}
-                  />
-                  {pendingTrailingAction}
-                </div>
-              )
-            : (
-                <OneThinkingIndicator
-                  phase={pendingPhase}
-                  label={pendingLabel}
-                  hideLabel={pendingPhase === "waking" && !pendingLabel}
-                />
-              )
-      }
+      responsePendingLabel={pendingTrailingAction ? (
+        <div className="flex w-full items-center justify-between gap-2">
+          {pendingIndicator}
+          {pendingTrailingAction}
+        </div>
+      ) : pendingIndicator}
       isStreaming={isStreaming}
       isError={isError}
+      collapseSingleLiveStep
       opportunities={opportunities}
-      footerNote={resolveProductionTurnGoogleNote({ isStreaming, streamEvents, sources, experienceItems, responseText, isError })}
       className={className}
     />
   );

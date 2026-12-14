@@ -14,7 +14,7 @@ The [system overview](../system.md) owns the end-to-end sovereign system topolog
 | --- | --- |
 | [App and native clients](clients.md) | Web, iOS, and Android shell, local vault unlock, and encrypted local read replica |
 | [One and specialists](one.md) | Root Google ADK agent tree, bounded delegation, and external-read quarantine |
-| [Identity, vault and consent](identity.md) | `id.hussh.si` identity proof, client Master Vault Key custody, and revocable PCHP grants |
+| [Identity, vault and consent](identity.md) | `id.hussh.ai` identity proof, client Master Vault Key custody, and revocable PCHP grants |
 | [Memory and PKM](memory.md) | Owner-private agent memory, Personal Wiki, and encrypted PKM authority |
 | [Files and documents](files.md) | Encrypted personal document library (`4 MiB` CAS chunks) and bounded processing workflows |
 | [Connected services](connections.md) | Multi-account OAuth and MCP connectors behind stateless multi-replica Sentinel egress |

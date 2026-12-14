@@ -68,6 +68,24 @@ ONE_CHAT_ARTIFACT = "uat-one-chat-backend-release"
 MANAGED_AI_PROFILE = (
     Path(__file__).resolve().parents[2] / "consent-protocol/config/managed-ai-runtime.json"
 )
+DARK_STAGE_HOLD_FILE = (
+    Path(__file__).resolve().parents[2] / "deploy/production-dark-stage-hold.json"
+)
+
+
+def _active_production_dark_stage_tags(hold_path: Path | None = None) -> list[str]:
+    """Return dark-stage traffic tags to preserve while production dark-stage hold is active."""
+    path = hold_path or DARK_STAGE_HOLD_FILE
+    if not path.is_file():
+        return []
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(payload, dict) or payload.get("active") is not True:
+        return []
+    tag = str(payload.get("dark_stage_tag") or "stage").strip()
+    return [tag] if tag and retention.TAG_RE.fullmatch(tag) else []
 # UAT probed this Vertex project until 2026-10-15; receipts minted then still name it.
 RETIRED_UAT_VERTEX_PROJECTS = frozenset({"hussh-511311"})
 POST_RELEASE_CLEANUP_STEP = "Retire unused production tags after a healthy release"
@@ -2049,6 +2067,9 @@ def maintenance_pass() -> int:
                     phone_anchor=args.phone_anchor if lane == "backend" else None,
                     **({"operational_anchor": args.operational_anchor} if args.operational_anchor else {}),
                 )
+                if args.environment == "production":
+                    for stage_tag in _active_production_dark_stage_tags():
+                        flags += ["--preserve-tag", stage_tag]
             if args.apply:
                 flags += [
                     "--apply",

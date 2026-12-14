@@ -52,6 +52,7 @@ const ORIGINS = [
   "uat.one.hushh.ai",
   "dev.one.hushh.ai",
   "one.hussh.ai",
+  "stage.one.hussh.ai",
   "uat.one.hussh.ai",
   "dev.one.hussh.ai",
 ];

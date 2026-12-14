@@ -24,7 +24,7 @@ export type TopShellBreadcrumbConfig = {
   backHref: string;
   backLabel?: string;
   items: TopShellBreadcrumbItem[];
-  width?: "content" | "profile" | "mutuals";
+  width?: "content" | "profile" | "agent" | "mutuals";
   align?: "start" | "center";
   /**
    * Keep an agent-owned page heading out of the compact top bar even after a
@@ -56,7 +56,9 @@ export function visibleTopShellBreadcrumbItems(
     (item) => typeof item.label === "string" && item.label.trim().length > 0,
   );
   const withoutImplicitRoot =
-    cleaned[0]?.label === "One" ? cleaned.slice(1) : cleaned;
+    cleaned[0]?.label === "One" || cleaned[0]?.label === "Dashboard"
+      ? cleaned.slice(1)
+      : cleaned;
   return withoutImplicitRoot.slice(-2);
 }
 

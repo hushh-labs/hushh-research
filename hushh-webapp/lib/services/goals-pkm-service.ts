@@ -11,7 +11,7 @@ import {
   type GoalStatus,
 } from "@/lib/goals/goal-model";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
-import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
+import { PkmWriteCoordinator, PkmWriteReviewConflict } from "@/lib/services/pkm-write-coordinator";
 import {
   buildTodo,
   TODO_LIST_PKM_DOMAIN,
@@ -19,7 +19,7 @@ import {
   type TodoWriteParams,
 } from "@/lib/services/todo-list-pkm-service";
 
-type GoalWriteParams = TodoWriteParams & { confirmedByUser: true };
+type GoalWriteParams = TodoWriteParams & { confirmedByUser: true; isCurrent?: () => boolean };
 type GoalEditParams = GoalWriteParams & { goalId: string; expectedRevision: number };
 export type GoalPlanInput = GoalInput & { taskIds: string[]; steps?: string[] };
 
@@ -38,10 +38,16 @@ function copyTaskIds(ids: string[]) {
   return taskIds;
 }
 
-function loadDomain({ userId, vaultKey, vaultOwnerToken }: TodoWriteParams) {
-  return PersonalKnowledgeModelService.loadDomainData({
+async function loadDomain({ userId, vaultKey, vaultOwnerToken }: TodoWriteParams) {
+  const domain = await PersonalKnowledgeModelService.loadDomainData({
     userId, vaultKey, vaultOwnerToken, domain: TODO_LIST_PKM_DOMAIN,
   });
+  void import("@/lib/services/pod-goals-plan-sync")
+    .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
+      syncGoalsPlanToPodCustodyBestEffort({ userId, domainData: domain }),
+    )
+    .catch(() => undefined);
+  return domain;
 }
 
 /** Existing task writers preserve this sibling, unlike new fields on task rows. */
@@ -53,6 +59,7 @@ function writeGoals(
 ) {
   if (params.confirmedByUser !== true) throw new GoalContractError("confirmation_required");
   const now = new Date().toISOString();
+  let projectedDomain: Record<string, unknown> | null = null;
   return PkmWriteCoordinator.saveMergedDomain({
     userId: params.userId,
     vaultKey: params.vaultKey,
@@ -60,6 +67,12 @@ function writeGoals(
     domain: TODO_LIST_PKM_DOMAIN,
     confirmation: { confirmedByUser: true, surface: "web", source: "one_goals_owner_confirmed" },
     idempotencyScope: `one_goals:${operationId}`,
+    ...(params.isCurrent && {
+      beforeEffect: async () => {
+        if (!params.isCurrent?.()) throw new DOMException("Session changed", "AbortError");
+      },
+      mayPublish: params.isCurrent,
+    }),
     build: ({ currentDomainData }) => {
       const goals = readGoals(currentDomainData);
       const next = mutate(goals, currentDomainData, now);
@@ -75,16 +88,18 @@ function writeGoals(
         throw new GoalContractError("goal_conflict");
       }
       const tasks = [...steps, ...existingTasks];
+      const nextDomainData = {
+        ...currentDomainData,
+        _private: {
+          ...privateData,
+          ...(steps.length ? { tasks: [...steps, ...rawTasks], updatedAt: now } : {}),
+          goals: { ...envelope, schemaVersion: 1, items: next },
+        },
+      };
+      projectedDomain = nextDomainData;
       return {
         unchanged: next === goals,
-        domainData: {
-          ...currentDomainData,
-          _private: {
-            ...privateData,
-            ...(steps.length ? { tasks: [...steps, ...rawTasks], updatedAt: now } : {}),
-            goals: { ...envelope, schemaVersion: 1, items: next },
-          },
-        },
+        domainData: nextDomainData,
         // Match the existing task metadata contract. Goal details and links
         // stay encrypted; task counters are not evidence of goal completion.
         summary: {
@@ -95,6 +110,18 @@ function writeGoals(
         },
       };
     },
+  }).then((saved) => {
+    if (projectedDomain && saved.success) {
+      const snapshot = projectedDomain;
+      void import("@/lib/services/pod-goals-plan-sync")
+        .then(({ syncGoalsPlanToPodCustodyBestEffort }) => {
+          if (!params.isCurrent || params.isCurrent()) {
+            return syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot });
+          }
+        })
+        .catch(() => undefined);
+    }
+    return saved;
   });
 }
 
@@ -108,6 +135,7 @@ function editGoal(
     const current = goals.find((goal) => goal.id === goalId);
     if (!current || current.status === "deleted" ||
       !Number.isSafeInteger(expectedRevision) || current.revision !== expectedRevision) {
+      if (params.isCurrent) throw new PkmWriteReviewConflict("This goal changed. Refresh it before trying again.");
       throw new GoalContractError("goal_conflict");
     }
     const next = update(current, domain, now);
@@ -118,39 +146,62 @@ function editGoal(
   });
 }
 
+function goalIdForDraft(draftId: string) {
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(draftId)) {
+    throw new GoalContractError("invalid_goal");
+  }
+  return "goal_" + draftId;
+}
+
 /** Owner-confirmed planning only. Scheduling uses its own qualified authority. */
 export const GoalsPkmService = {
   async load(params: TodoWriteParams): Promise<{ goals: Goal[] }> {
     return { goals: readGoals(await loadDomain(params)) };
   },
 
-  async loadWorkspace(params: TodoWriteParams) {
-    const domain = await loadDomain(params);
+  async loadWorkspace(params: TodoWriteParams, options?: { fresh: true }) {
+    const domain = options?.fresh
+      ? (await PersonalKnowledgeModelService.loadDomainSnapshot({
+          ...params, domain: TODO_LIST_PKM_DOMAIN, force: true,
+        })).data
+      : await loadDomain(params);
     return { goals: readGoals(domain), tasks: readTodoListState(domain).tasks };
+  },
+
+  async findByDraft(params: TodoWriteParams & { draftId: string }): Promise<Goal | null> {
+    const goalId = goalIdForDraft(params.draftId);
+    const { userId, vaultKey, vaultOwnerToken } = params;
+    const { data } = await PersonalKnowledgeModelService.loadDomainSnapshot({
+      userId, vaultKey, vaultOwnerToken, domain: TODO_LIST_PKM_DOMAIN, force: true,
+    });
+    return readGoals(data).find(goal => goal.id === goalId) ?? null;
   },
 
   async create(input: GoalInput & { taskIds?: string[]; steps?: string[] }, params: GoalWriteParams & { draftId?: string }) {
     const fields = goalInput(input);
     const taskIds = copyTaskIds(input.taskIds ?? []);
     const draftId = params.draftId ?? crypto.randomUUID();
-    if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(draftId)) {
-      throw new GoalContractError("invalid_goal");
-    }
-    const goalId = `goal_${draftId}`;
+    const goalId = goalIdForDraft(draftId);
     const steps = goalStepTitles(input.steps ?? []).map((title, index) => ({
       id: `todo_goal_${draftId}_${index + 1}`,
       title,
     }));
+    let linkRejected = false;
     const result = await writeGoals(params, `create:${goalId}`, (goals, domain, now) => {
       // A replay must preserve the first accepted plan, even after a later edit or deletion.
       if (goals.some((goal) => goal.id === goalId)) return goals;
-      validateLinks(domain, taskIds);
+      try {
+        validateLinks(domain, taskIds);
+      } catch (error) {
+        linkRejected = error instanceof GoalContractError && error.code === "task_unavailable";
+        throw error;
+      }
       return [...goals, {
         ...fields, id: goalId, status: "active", taskIds: [...taskIds, ...steps.map(step => step.id)], revision: 1,
         createdAt: now, updatedAt: now, completedAt: null, deletedAt: null,
       }];
     }, steps);
-    return { goalId, result };
+    return { goalId, result, ...(linkRejected ? { rejection: "task_unavailable" as const } : {}) };
   },
 
   update(params: GoalEditParams & { update: GoalInput }) {

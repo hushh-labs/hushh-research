@@ -101,9 +101,9 @@ export const ShellActionSurfaceBase = React.forwardRef<
           className={cn(
             "pointer-events-none relative z-10 inline-flex min-w-0 max-w-full items-center justify-center",
             variant === "pill" && "gap-1.5 sm:gap-2",
-            // The photo stays visually 32px while the shared button owns the
-            // full 44px target in both Chat and the ordinary top shell.
-            variant === "avatar" && "h-8 w-8 rounded-full bg-[color:var(--app-accent)] transition-colors duration-[120ms] [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-[color:var(--app-accent-hover)]",
+            // Keep the visual circular avatar 36px (matching the 36px menu icon)
+            // inside the shared 44px touch target, with zero accent halo around photos.
+            variant === "avatar" && "h-9 w-9 rounded-full bg-transparent",
             contentClassName
           )}
         >
@@ -116,7 +116,7 @@ export const ShellActionSurfaceBase = React.forwardRef<
           disabled={props.disabled}
           className={cn(
             "z-10",
-            variant === "avatar" && "inset-[6px] rounded-full",
+            variant === "avatar" && "inset-[4px] rounded-full",
             rippleClassName,
           )}
         /> : null}

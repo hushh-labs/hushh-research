@@ -24,7 +24,7 @@ from hushh_mcp.services.people_message_keys import PeopleKeyError, PeopleMessage
 
 pytestmark = pytest.mark.db
 ROOT = Path(__file__).resolve().parents[1]
-SQL = (ROOT / "db/migrations/480_direct_message_client_keys.sql").read_text(encoding="utf-8")
+SQL = (ROOT / "db/migrations/493_direct_message_client_keys.sql").read_text(encoding="utf-8")
 
 
 def candidate():
@@ -182,7 +182,7 @@ def test_replay_preserves_keys_rollback_refuses_live_recovery_and_account_erasur
         conn.exec_driver_sql(SQL, execution_options={"no_parameters": True})
     assert service.state("alice")["key"] == record
     rollback = (
-        ROOT / "db/migrations/rollback/480_direct_message_client_keys.rollback.sql"
+        ROOT / "db/migrations/rollback/493_direct_message_client_keys.rollback.sql"
     ).read_text(encoding="utf-8")
     with pytest.raises(DBAPIError), db.engine.begin() as conn:
         conn.exec_driver_sql(rollback, execution_options={"no_parameters": True})
@@ -223,7 +223,7 @@ def test_rollback_waits_for_pending_enrollment_before_deciding_recovery_is_empty
     service, db = directory
     record = candidate()
     rollback = (
-        ROOT / "db/migrations/rollback/480_direct_message_client_keys.rollback.sql"
+        ROOT / "db/migrations/rollback/493_direct_message_client_keys.rollback.sql"
     ).read_text(encoding="utf-8")
 
     def rollback_candidate():

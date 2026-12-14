@@ -460,7 +460,7 @@ def shared_owner_placement(monkeypatch, active_account_lifecycle):
     from hushh_mcp.services import owner_placement_guard
 
     monkeypatch.setattr(
-        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="shared")
+        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods")
     )
 
 

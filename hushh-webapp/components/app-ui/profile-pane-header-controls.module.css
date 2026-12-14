@@ -1,5 +1,5 @@
 /* The slot owns placement and the button owns its one circular surface.
- * Keep a 44px touch target; the visible 34.32px circle is 22% smaller. */
+ * Keep a 44px touch target; the visible 36px circle matches the 36px menu and avatar controls. */
 /* Outrank the shared pane-close rule even when its stylesheet loads last. */
 .closeSlot.closeSlot,
 .closeSlot.closeSlot:hover {
@@ -22,7 +22,7 @@
 .action::before {
   content: "";
   position: absolute;
-  inset: 4.84px;
+  inset: 4px;
   border: 1px solid var(--app-glass-border);
   border-radius: 50%;
   background: var(--app-glass-surface);
@@ -38,6 +38,6 @@
 }
 
 .action > .ripple {
-  inset: 4.84px;
+  inset: 4px;
   border-radius: 50%;
 }

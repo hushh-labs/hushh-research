@@ -57,6 +57,16 @@ def test_add_cannot_reuse_a_credential_or_overflow_or_alias_another_connector():
     held = {str(i): mailbox(str(i), f"{i:032x}", f"old-{i}") for i in range(20)}
     with pytest.raises(ValueError, match="LIMIT"):
         connection_slot(held, intent(), "twenty-first")
-    for connector, account in [("drive", "a" * 32), ("gmail", "bad/slot")]:
+    for connector in ("gmail", "calendar", "drive", "contacts"):
+        assert credential_key(connector, "a" * 32) == f"{connector}:{'a' * 32}"
+        cal_default, cal_prev = connection_slot(
+            {},
+            SimpleNamespace(
+                connector_id=connector, mail_account={"mode": "add"}, credential_id="new"
+            ),
+            "workspace-subject",
+        )
+        assert (cal_default, cal_prev) == ("", None)
+    for connector, account in [("google_owner_client", "a" * 32), ("gmail", "bad/slot")]:
         with pytest.raises(ValueError):
             credential_key(connector, account)

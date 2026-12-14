@@ -22,6 +22,7 @@ NOW = datetime(2026, 12, 3, 17, 30, tzinfo=timezone.utc)
 @pytest.fixture(autouse=True)
 def _fresh_caches():
     drafting.forget_voices()
+    drafting.forget_drafts()
     drafting.forget_identities()
     yield
 
@@ -240,7 +241,7 @@ async def test_the_draft_operation_sends_the_verified_context_and_keeps_recipien
             "bcc": ["hidden@example.test"],
             "subject": "Re: Something else",
             "greeting": "Hi Sharu,",
-            "body": "Noted, thank you.",
+            "body": "Approved for that period, thank you.",
             "closing": "Best regards,\nJhumma",
             "suggestions": [
                 {"label": "Approve", "body": "Approved for that period."},
@@ -275,13 +276,16 @@ async def test_the_draft_operation_sends_the_verified_context_and_keeps_recipien
         "to": "sharu@example.test",
         "from": OWNER,
         "subject": "Re: Plan",
-        "body": "Hi Sharu,\n\nNoted, thank you.",
+        "body": "Hi Sharu,\n\nApproved for that period, thank you.",
         "cc": ["ankit@example.test"],
         "reply_all_cc": ["ankit@example.test"],
         # Each suggestion is a whole reply with the same greeting; one that repeats the default or
         # carries a bracketed placeholder is left out. No verified name is known here, so the model's
         # "Jhumma" is never used and nothing hangs under the sign-off.
-        "suggestions": [{"label": "Approve", "body": "Hi Sharu,\n\nApproved for that period."}],
+        "suggestions": [
+            {"label": "Approve", "body": "Hi Sharu,\n\nApproved for that period."},
+            {"label": "Noted", "body": "Hi Sharu,\n\nNoted, thank you."},
+        ],
         "missing": ["Should the dates change?"],
     }
     sent = json.loads(gene.await_args.kwargs["prompt"])
@@ -532,6 +536,7 @@ def test_an_answer_that_is_not_a_reply_is_refused_rather_than_shown():
 
 def test_a_senders_voice_is_remembered_for_a_while_and_only_when_something_was_learned():
     drafting.forget_voices()
+    drafting.forget_drafts()
     voice = {
         "sender": {"address": OWNER, "name": "Jhumma Kumari"},
         "owner_recent_sent_closings": ["Cheers,\nJhumma"],
@@ -549,6 +554,7 @@ def test_a_senders_voice_is_remembered_for_a_while_and_only_when_something_was_l
     )
     assert drafting.remembered_voice(OWNER, "slot-3", now=2.0) is None
     drafting.forget_voices()
+    drafting.forget_drafts()
 
 
 # -- sending now: the approved recipients and the sent email's sealed pointer ---------------------
@@ -826,6 +832,8 @@ async def test_the_owners_account_name_signs_the_draft_and_no_sent_mail_is_read_
     from hushh_mcp.services import gmail_reply_source_service as replies
 
     drafting.forget_voices()
+
+    drafting.forget_drafts()
     rows = [message("Sharu <sharu@example.test>", "11-13", "Please approve the print proof.")]
     reader = SimpleNamespace(
         account="c",
@@ -880,6 +888,8 @@ async def test_a_signer_that_is_not_a_name_is_ignored_rather_than_signed(monkeyp
     from hushh_mcp.services import gmail_reply_source_service as replies
 
     drafting.forget_voices()
+
+    drafting.forget_drafts()
     rows = [message("Sharu <sharu@example.test>", "11-13", "Please approve the print proof.")]
     reader = SimpleNamespace(
         account="c",
@@ -1170,3 +1180,181 @@ async def test_the_reader_asks_gmail_for_exactly_this_addresses_own_display_name
     assert calls == [("/settings/sendAs", {"fields": "sendAs(sendAsEmail,displayName)"})]
     assert await reader.get_send_as_display_name("missing@example.test") is None
     assert await reader.get_send_as_display_name("") is None
+
+
+# -- a reply to an open request has to say something -------------------------------------------------
+
+
+ATLAS = {
+    "mode": "reply",
+    "untrusted_thread": [
+        {"text": "Can you confirm the Atlas demo time? Thursday 10 Dec 11:00. Answer by 9 Dec."}
+    ],
+    "saved_intelligence": [{"title": "Confirm Atlas demo time"}],
+}
+THANKS_ONLY = {
+    "greeting": "Hi Sharukhan,",
+    "body": "Thank you for reaching out about the Atlas demo time.",
+    "closing": "Best regards",
+}
+ANSWERS = {
+    **THANKS_ONLY,
+    "body": "Thank you for reaching out. Could we move the Atlas demo to Friday at 11:00?",
+}
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_only_thanks_for_an_open_request_is_sent_back_once_naming_the_gap():
+    writer = _Writer(THANKS_ONLY, ANSWERS)
+    parts = await drafting.write_reply(ATLAS, writer, name="Sharu")
+    assert len(writer.asked) == 2
+    revision = writer.asked[1]["revision"]
+    assert revision["problems"] == ["no_next_step"]
+    assert "already passed" in revision["fix"] and "new time" in revision["fix"]
+    assert "Could we move the Atlas demo" in parts["body"]
+    assert "missing" not in parts or not parts["missing"]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_still_only_thanks_is_shown_with_what_it_lacks_and_one_real_question():
+    writer = _Writer(THANKS_ONLY, THANKS_ONLY)
+    parts = await drafting.write_reply(ATLAS, writer, name="Sharu")
+    assert len(writer.asked) == 2  # one retry, never a loop
+    assert parts["missing"] == [
+        "The reply only thanks: add the answer, a question or a time before sending."
+    ]
+    [choice] = parts["suggestions"]
+    assert choice["label"] == "Ask for availability"
+    assert "Could you let me know a time that works for you?" in choice["body"]
+    assert choice["body"].startswith("Hi Sharukhan,")
+
+
+@pytest.mark.asyncio
+async def test_no_availability_question_is_offered_when_the_thread_is_not_about_a_time():
+    invoice = {
+        "mode": "reply",
+        "untrusted_thread": [{"text": "Please pay invoice 5521 by 15 Dec."}],
+        "saved_intelligence": [{"title": "Pay invoice"}],
+    }
+    writer = _Writer(THANKS_ONLY, THANKS_ONLY)
+    parts = await drafting.write_reply(invoice, writer, name="Sharu")
+    assert parts["missing"] and not parts["suggestions"]
+
+
+@pytest.mark.asyncio
+async def test_a_thank_you_to_an_approval_is_a_complete_reply_and_is_not_questioned():
+    writer = _Writer(THANKS_ONLY)
+    parts = await drafting.write_reply({"mode": "reply"}, writer, name="Sharu")
+    assert len(writer.asked) == 1
+    assert "Thank you for reaching out" in parts["body"] and not parts["missing"]
+
+
+@pytest.mark.parametrize(
+    ("body", "says_something"),
+    [
+        ("Thank you for reaching out about the Atlas demo time.", False),
+        ("Thanks for the email. I will get back to you.", False),
+        ("Could we do Friday instead?", True),
+        ("Thursday at 11:00 works for me.", True),
+        ("Approved for that period, thank you.", True),
+        ("Noted, thank you.", False),
+        ("I will pay the invoice by 15 Dec.", True),
+        ("I have attached the signed NDA.", True),
+        ("I cannot attend, so please reschedule.", True),
+        ("Which version do you want", False),
+    ],
+)
+def test_what_counts_as_a_next_step(body, says_something):
+    from hushh_mcp.services.mail_card_copy import has_next_step
+
+    assert has_next_step(body) is says_something
+
+
+# --- watching a draft being written -----------------------------------------------------------
+
+
+def test_the_words_so_far_are_read_from_the_writers_json_as_it_grows():
+    text = drafting.partial_reply_text
+    assert text("") == "" and text('{"greeting": "Hi Sh') == ""  # no body yet: nothing to show
+    assert text('{"greeting": "Hi Sharu,", "body": "Thank y') == "Hi Sharu,\n\nThank y"
+    assert text('{"greeting": "Hi Sharu,", "body": "Thank you.\\nSecond \\"line\\"') == (
+        'Hi Sharu,\n\nThank you.\nSecond "line"'
+    )
+    # A cut escape is waited for, not shown half way.
+    assert text('{"body": "Caf\\u00') == "Caf" and text('{"body": "Caf\\u00e9"') == "Café"
+    # The finished answer reads the same as its parts, and the sign-off is not part of it.
+    assert text(json.dumps({**GOOD, "suggestions": [], "delegate": ""})) == (
+        "Hi Sharu,\n\nThank you for the proof."
+    )
+    # A body that mentions the keys never confuses the reader.
+    assert (
+        text('{"body": "He wrote \\"greeting\\": \\"no\\" to me"')
+        == 'He wrote "greeting": "no" to me'
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_watched_draft_reports_each_stage_it_really_moves_through():
+    heard = []
+    token = drafting.bind_progress(lambda kind, data: heard.append((kind, data)))
+    try:
+        await drafting.write_reply({"mode": "reply"}, _Writer(GOOD), name="Sharukhan")
+    finally:
+        drafting.release_progress(token)
+    assert heard == [
+        ("stage", {"stage": "writing", "again": False}),
+        ("stage", {"stage": "reviewing"}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_repair_is_reported_as_writing_again_so_the_words_on_screen_are_replaced():
+    heard = []
+    token = drafting.bind_progress(lambda kind, data: heard.append((kind, data)))
+    try:
+        await drafting.write_reply(
+            {"mode": "reply"},
+            _Writer({**GOOD, "body": "Approved until [date]."}, GOOD),
+            name="Sharukhan",
+        )
+    finally:
+        drafting.release_progress(token)
+    stages = [(data["stage"], data.get("again")) for kind, data in heard if kind == "stage"]
+    assert stages == [
+        ("writing", False),
+        ("reviewing", None),
+        ("writing", True),
+        ("reviewing", None),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_an_unwatched_draft_is_written_exactly_as_before_and_a_broken_watcher_changes_nothing():
+    assert not drafting.watching()
+    plain = await drafting.write_reply({"mode": "reply"}, _Writer(GOOD), name="Sharukhan")
+
+    def broken(kind, data):
+        raise RuntimeError("the screen went away")
+
+    token = drafting.bind_progress(broken)
+    try:
+        watched = await drafting.write_reply({"mode": "reply"}, _Writer(GOOD), name="Sharukhan")
+    finally:
+        drafting.release_progress(token)
+    assert watched == plain
+
+
+def test_copied_phrasing_is_bounded_by_message_and_direction():
+    line = "The updated warehouse layout for the eastern wing"
+    assert drafting._echoes_request(
+        "Here is THE updated warehouse layout, for the eastern wing.",
+        [{"direction": "received", "text": line}],
+    )
+    assert not drafting._echoes_request(line, [{"direction": "sent_by_owner", "text": line}])
+    assert not drafting._echoes_request(
+        line,
+        [
+            {"direction": "received", "text": "The updated warehouse layout for the"},
+            {"direction": "received", "text": "eastern wing"},
+        ],
+    )

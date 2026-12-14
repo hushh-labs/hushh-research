@@ -217,11 +217,10 @@ acknowledgement. Which questions were answered or skipped is app state, not
 memory: it lives in the setup record (`vault_keys.one_chat_onboarding`), never
 in PKM and never in browser storage.
 
-UX reference: [Muse's published design](https://introducing.muse.ai/) describes quiet
-background status, inspectable memory, and explicit approval for consequential
-actions. These are design references, not evidence of Hussh implementation or
-access to Muse's private prompts/configuration. Hussh must retain its own unlocked
-client, encrypted-storage, and consent boundaries.
+Quiet memory design principle: keep background status unobtrusive, keep memory
+inspectable on demand, and require explicit owner approval for consequential
+actions while preserving unlocked client-side vault, encrypted-storage, and
+consent boundaries.
 
 ## Personal Wiki Memory and live ADK boundary (dev pilot)
 

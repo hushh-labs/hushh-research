@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Lightbulb } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
-import { PortfolioDeclineChart } from "@/components/kai/charts/portfolio-decline-chart";
 import { PortfolioHistoryChart } from "@/components/kai/charts/portfolio-history-chart";
 import type { PortfolioData } from "@/components/kai/types/portfolio";
 import { FinancePersonaBadge } from "@/components/kai/onboarding/finance-persona-form";
@@ -57,7 +56,7 @@ export function PortfolioBriefing({ review, preferences, model, netDeposits, onO
             </span>
             <span>Portfolio review</span>
           </span>
-          {preferences ? <FinancePersonaBadge preferences={preferences} /> : null}
+          {preferences ? <FinancePersonaBadge preferences={preferences} model={model} /> : null}
         </header>
         {reviewing && <p role="status" className={styles.description}>Reviewing your portfolio…</p>}
         <PortfolioReviewCarousel takeaway={takeaway} model={model} netDeposits={netDeposits} missing={missing} onOpen={onOpen} />
@@ -215,11 +214,10 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
                 </ShellActionSurface>
               ))}
             </div>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2" aria-live="polite">
-              <span className="ui-text-row-description">Estimated portfolio change</span>
-              <strong className="ui-text-row-label-emphasized tabular-nums">{estimate}</strong>
-            </div>
-            <PortfolioDeclineChart drop={drop} />
+            <p className="rounded-xl border border-border/60 bg-muted/35 px-3 py-2.5 text-sm leading-relaxed text-foreground" aria-live="polite" data-testid="downside-plain-sentence">
+              <strong>Hypothetical stress check (not a real loss):</strong> If {scenarioSubject || "your investments"} fell{" "}
+              <strong>{drop}%</strong>, your overall portfolio would drop by roughly <strong>{estimate}</strong>.
+            </p>
             <p className={styles.description}>{scenario.assumptions}</p>
           </SurfaceCardContent>
         </SurfaceCard>

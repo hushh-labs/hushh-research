@@ -175,9 +175,16 @@ type ConnectorListEntry = {
  * Native detail scenes extend this port, not the underlying service authority. */
 export type ConnectorDetailAction = { label: string; disabled: boolean; run: () => void; destructive?: boolean };
 /** Feature facts and existing commands, not a native UI schema or service port. */
+export type PrivateGoogleAccountRow = {
+  key: string;
+  email: string;
+  status: string;
+  primaryAction: ConnectorDetailAction;
+};
 export type ConnectorDetailPresentation =
   | { kind: "private-google" | "private-stripe"; status: string; purpose: string; message: string; notes: readonly string[];
       busy: boolean; actions: readonly ConnectorDetailAction[]; permissions?: readonly CalendarPermission[];
+      accounts?: readonly PrivateGoogleAccountRow[];
       background?: { enabled: boolean | null; description: string; busy: boolean; change: (next: boolean) => void } | null }
   | { kind: "social"; network: "instagram" | "linkedin"; link: string; current: () => boolean; inputRevision: () => number; changeLink: (link: string, expectedRevision?: number) => boolean }
   | { kind: "drive"; account: string; status: string; message: string; notes: readonly string[]; connected: boolean; busy: boolean; mutationPending: () => boolean;

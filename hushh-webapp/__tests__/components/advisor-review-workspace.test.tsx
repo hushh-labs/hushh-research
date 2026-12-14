@@ -42,14 +42,21 @@ vi.mock("@/components/app-ui/kai-control-surface", () => ({
     children,
     footer,
     open = true,
+    onOpenChange,
   }: {
     title: ReactNode;
     children: ReactNode;
     footer?: ReactNode;
     open?: boolean;
+    onOpenChange?: (open: boolean) => void;
   }) => open ? (
     <section role="dialog" aria-label="Advisor review">
       <h1>{title}</h1>
+      {onOpenChange ? (
+        <button type="button" aria-label="Dismiss dialog" onClick={() => onOpenChange(false)}>
+          Close
+        </button>
+      ) : null}
       {children}
       {footer}
     </section>
@@ -216,18 +223,111 @@ it("loads All continuously, deduplicates rows, and ignores a late response after
   vi.unstubAllGlobals();
 });
 
-it("filters recommendations on the server before the five-result limit and keeps empty results honest", async () => {
-  mocks.profile.mockResolvedValue({ preferences: { ...preferences, advisor_service: "portfolio_management" } });
+it("opens directly on All with verified advisors, deduplicates identical profiles, and exposes Recommend advisor on every tab", async () => {
+  const dupA = {
+    ...suggested,
+    userId: "u1",
+    personRef: "66666666-6666-4666-8666-666666666666",
+    name: "Andrew Garrett Kirkland",
+    crd: "",
+    bio: "Official IAPD records list Andrew Garrett Kirkland",
+  };
+  const dupB = {
+    ...dupA,
+    userId: "u2",
+    personRef: "77777777-7777-4777-8777-777777777777",
+  };
+  mocks.request.mockResolvedValue({ items: [dupA, dupB], hasMore: false, directory: null });
+  render(<AdvisorDiscovery context={context} onChoose={vi.fn()} />);
+  expect(screen.getByRole("tab", { name: "All", exact: true })).toHaveAttribute("aria-selected", "true");
+  expect(screen.getByTestId("advisor-recommend-banner")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Recommend advisor" })).toBeVisible();
+  await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
+  fireEvent.click(screen.getByRole("tab", { name: "Network", exact: true }));
+  expect(screen.getByRole("button", { name: "Recommend advisor" })).toBeVisible();
+});
+
+it("filters recommendations on the server, surfaces available verified fallback advisors honestly when zero offer the chosen service, and scans location + network", async () => {
+  mocks.profile.mockResolvedValue({ preferences: { ...preferences, advisor_service: "estate_planning" } });
   mocks.request.mockImplementation(async (_ctx, _path, _method, body) => ({
     items: body.scope === "recommended" ? [] : [suggested], directory: null, hasMore: false,
   }));
   await openAll();
   fireEvent.click(screen.getByRole("button", { name: "Recommend advisor" }));
   await screen.findByText(/No advisors offering this service/);
-  expect(screen.queryByText(suggested.name)).toBeNull();
+  expect(await screen.findByText("Available verified advisors")).toBeVisible();
+  expect(screen.getByText(suggested.name)).toBeVisible();
+  expect(screen.getByRole("button", { name: /Match Portfolio Management \(1\)/ })).toBeVisible();
+
+  fireEvent.change(screen.getByRole("combobox", { name: "Recommendation country" }), { target: { value: "US" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Recommendation ZIP or PIN code" }), { target: { value: "98033" } });
+  fireEvent.click(screen.getByRole("button", { name: "Apply location" }));
+  await waitFor(() => expect(mocks.request).toHaveBeenCalledWith(
+    context, "/candidates", "POST",
+    { scope: "nearby", postalCode: "98033", radiusMiles: 25, page: 1 }, expect.any(AbortSignal),
+  ));
+
   fireEvent.change(screen.getByRole("textbox", { name: "Advisor name" }), { target: { value: "Late advisor" } });
   await waitFor(() => expect(mocks.request).toHaveBeenCalledWith(context, "/candidates", "POST",
-    { scope: "recommended", service: "portfolio_management", query: "Late advisor" }, expect.any(AbortSignal)));
+    { scope: "recommended", service: "estate_planning", query: "Late advisor" }, expect.any(AbortSignal)));
+  await waitFor(() => expect(screen.queryByText(suggested.name)).toBeNull());
+});
+
+it("deduplicates same-CRD network and directory profiles, matches network services directly, keeps primary match on name search, and preserves active state when Change choice is dismissed", async () => {
+  const dirKirkland = {
+    ...suggested,
+    userId: "dir-kirkland",
+    personRef: "88888888-8888-4888-8888-888888888881",
+    name: "Andrew Garrett Kirkland",
+    crd: "7413463",
+    servicesOffered: ["Portfolio Management"],
+  };
+  const netKirkland = {
+    ...suggested,
+    userId: "net-kirkland",
+    personRef: "88888888-8888-4888-8888-888888888882",
+    name: "Andrew Garrett Kirkland",
+    crd: "7413463",
+    bio: "Official IAPD records list Andrew Garrett Kirkland under CRD 7413463.",
+    servicesOffered: ["Tax Planning", "Portfolio Management"],
+  };
+  mocks.profile.mockResolvedValue({ preferences: { ...preferences, advisor_service: "tax_planning" } });
+  mocks.request.mockImplementation(async (_ctx, _path, _method, body) => {
+    if (body.scope === "recommended") {
+      // Simulate directory recommended missing non-public network account & name query miss
+      return { items: body.service === "portfolio_management" && !body.query ? [dirKirkland] : [], directory: null, hasMore: false };
+    }
+    if (body.scope === "connections") {
+      return { items: [netKirkland], directory: null, hasMore: false };
+    }
+    return { items: [dirKirkland], directory: null, hasMore: false };
+  });
+
+  await openAll();
+  fireEvent.click(screen.getByRole("button", { name: "Recommend advisor" }));
+
+  // Tax Planning matches netKirkland directly as a primary match (no false fallback banner!)
+  await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
+  expect(screen.queryByTestId("advisor-recommend-fallback-notice")).toBeNull();
+  expect(screen.getByText(/In your network · Lists Tax Planning among their services\./)).toBeVisible();
+
+  // Opening Change choice and dismissing it keeps Recommend advisor ON with Tax Planning active
+  fireEvent.click(screen.getByRole("button", { name: "Change choice" }));
+  await screen.findByText("What do you need help with?");
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss dialog" }));
+  expect(screen.getByRole("button", { name: "Recommend advisor" })).toHaveAttribute("aria-pressed", "true");
+  await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
+
+  // Switching to Portfolio Management via Change choice deduplicates same-CRD into 1 row
+  fireEvent.click(screen.getByRole("button", { name: "Change choice" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Managing my investments" }));
+  await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
+  expect(screen.queryByText("Other verified advisors available")).toBeNull();
+
+  // Typing "Andrew" in Filter matched advisors keeps Andrew as the primary match
+  fireEvent.change(screen.getByRole("textbox", { name: "Advisor name" }), { target: { value: "Andrew" } });
+  await waitFor(() => expect(screen.getAllByTestId("advisor-person-row")).toHaveLength(1));
+  expect(screen.queryByTestId("advisor-recommend-fallback-notice")).toBeNull();
 });
 
 afterEach(() => {

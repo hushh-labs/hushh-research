@@ -17,6 +17,9 @@ pg_bin="${HUSHH_CI_TEST_PG_BIN:-$(pg_config --bindir)}"
   echo "Set HUSHH_CI_TEST_PG_BIN to PostgreSQL 17 server binaries." >&2
   exit 1
 }
+if [ "${HUSSH_DISPOSABLE_PG_OWNER:-}" != "$$" ]; then
+  exec "$python" "$repo_root/consent-protocol/tests/helpers/postgres_budget.py" "$@"
+fi
 task_root="$(mktemp -d /tmp/hussh-ci-test-pg.XXXXXX)"
 task_root="$(cd "$task_root" && pwd -P)"
 task_start_attempted=0
@@ -55,6 +58,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir -m 700 "$task_root/socket"
+: > "$task_root/.metadata_never_index"
 
 unset PGHOST PGHOSTADDR PGPORT PGUSER PGSERVICE PGSERVICEFILE PGOPTIONS PGPASSWORD PGDATABASE
 unset DATABASE_URL DATABASE_DIRECT_URL POSTGRES_URL
@@ -69,10 +73,10 @@ with socket.socket() as sock:
     print(sock.getsockname()[1])
 PY
 )"
-"$pg_bin/initdb" -D "$task_root/data" --auth=trust --no-locale --encoding=UTF8 >/dev/null
+"$pg_bin/initdb" -D "$task_root/data" --auth=trust --no-sync --no-locale --encoding=UTF8 >/dev/null
 task_start_attempted=1
 "$pg_bin/pg_ctl" -D "$task_root/data" -l "$task_root/postgres.log" \
-  -o "-h 127.0.0.1 -k $task_root/socket -p $task_port -c fsync=off" -w start >/dev/null
+  -o "-h 127.0.0.1 -k $task_root/socket -p $task_port ${HUSSH_DISPOSABLE_PG_OPTIONS:?}" -w start >/dev/null
 task_pid="$(head -n 1 "$task_root/data/postmaster.pid")"
 actual_data="$("$pg_bin/psql" -h "$task_root/socket" -p "$task_port" -d postgres -Atqc 'SHOW data_directory')"
 [ "$actual_data" = "$task_root/data" ] || { echo "Unexpected PostgreSQL server." >&2; exit 1; }

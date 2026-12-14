@@ -466,7 +466,7 @@ class CalendarChatRequest(ToolInput):
     request: str = Field(
         min_length=1,
         max_length=2000,
-        description="The owner's original invitation request, preserving their meeting and decision context.",
+        description="The owner's original Calendar request, preserving their scheduling or invitation context.",
     )
     event_ordinal: int | None = Field(
         default=None,
@@ -533,7 +533,7 @@ async def continue_calendar_in_chat(ctx: ToolContext, args: CalendarChatRequest)
         needs="client_step",
         client_step=step,
         spoken_facts=[
-            "Continue in this conversation to review the invitation. Nothing has been changed or sent."
+            "Continue in this conversation to review your Calendar request. Nothing has been changed or sent."
         ],
     )
 
@@ -546,7 +546,7 @@ TOOLS: tuple[ToolSpec, ...] = (
         input_model=CalendarChatRequest,
         output_model=CalendarChatResult,
         handler=continue_calendar_in_chat,
-        description="For pending invitations, accept, decline, or ask an organizer for another time: continue the owner's original request in existing One Chat. No RSVP or Mail is executed. Use event_ordinal only for an explicitly selected offered event. The browser owns exact confirmation.",
+        description="Continue booking links, booking requests, working hours, availability schedules or invitation decisions in One Chat with the owner's original request. No RSVP or Mail is executed. Use event_ordinal only for an explicitly selected offered event. The browser owns exact confirmation.",
     ),
     ToolSpec(
         name="read_calendar",

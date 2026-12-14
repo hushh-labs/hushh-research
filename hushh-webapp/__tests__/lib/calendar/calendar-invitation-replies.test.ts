@@ -172,6 +172,23 @@ describe("a shared owner's email", () => {
     mocks.review.mockResolvedValue(review({ conflicts: [{ title: "Busy" }] }));
     await expect(draftEmail(ctx("shared"), { reason: "x", opening })).rejects.toMatchObject({ reasonCode: "calendar_hold_conflict" });
   });
+
+  it("offers the length the owner typed, which need not be the invitation's own", async () => {
+    mocks.review.mockResolvedValue(review());
+    await draftEmail(ctx("shared"), { reason: "x", opening: { start_at: "2030-10-15T13:00:00Z", end_at: "2030-10-15T13:45:00Z" } });
+    expect(mocks.review.mock.calls[0]![0]).toMatchObject({ date: "2030-10-15", startTime: "13:00", endTime: "13:45", durationMinutes: 45 });
+  });
+
+  it("ends a proposal at midnight as 24:00 of that day, in the review and in an edited re-review, and refuses one that runs past it", async () => {
+    mocks.review.mockResolvedValue(review());
+    const late = { start_at: "2030-10-15T23:30:00Z", end_at: "2030-10-16T00:00:00Z" };
+    const drafted = await draftEmail(ctx("shared"), { reason: "x", opening: late });
+    expect(mocks.review.mock.calls[0]![0]).toMatchObject({ date: "2030-10-15", startTime: "23:30", endTime: "24:00", durationMinutes: 30 });
+    mocks.review.mockClear();
+    await sendEmailReply(ctx("shared"), { ...drafted, opening: late }, "Edited note");
+    expect(mocks.review.mock.calls[0]![0]).toMatchObject({ date: "2030-10-15", startTime: "23:30", endTime: "24:00", durationMinutes: 30 });
+    await expect(draftEmail(ctx("shared"), { reason: "x", opening: { start_at: "2030-10-15T23:30:00Z", end_at: "2030-10-16T00:30:00Z" } })).rejects.toMatchObject({ reasonCode: "calendar_invalid_time" });
+  });
 });
 
 describe("what counts as Mail being unable to send", () => {

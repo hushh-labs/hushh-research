@@ -92,7 +92,7 @@ CONNECTOR_SCOPES: dict[str, dict[str, tuple[tuple[str, ...], ...]]] = {
         "read_calendar_list": ((POD_CALENDAR_LIST_SCOPE,),),
     },
     "drive": {
-        "read": ((_G + "drive.readonly",), (_G + "drive",)),
+        "read": ((_G + "drive",), (_G + "drive.readonly",)),
         "manage": ((_G + "drive",),),
     },
     "contacts": {
@@ -238,6 +238,14 @@ def _authorization_code(body: Mapping[str, Any], connector_id: str) -> dict[str,
         prefix = match.group(1) if match else ""
         if not redirect_uri.startswith(f"com.googleusercontent.apps.{prefix}:/"):
             raise _refuse(BAD_ENVELOPE)
+    if profile == "hussh_android":
+        match = _GOOGLE_CLIENT_RE.fullmatch(client_id)
+        prefix = match.group(1) if match else ""
+        if redirect_uri not in {
+            f"com.googleusercontent.apps.{prefix}:/oauth2redirect",
+            "com.hussh.app:/oauth2redirect",
+        }:
+            raise _refuse(BAD_ENVELOPE)
     if profile != "owner_client":
         from hushh_mcp.services.pod_google_oauth import (  # noqa: PLC0415
             GoogleOAuthError,
@@ -301,7 +309,7 @@ def _parse_plaintext(raw: bytes, *, kind: str, connector_id: str) -> dict[str, A
         from hushh_mcp.services.pod_mail_accounts import ACCOUNT_ID
 
         if (
-            connector_id != "gmail"
+            connector_id not in GOOGLE_CONNECTORS
             or kind != KIND_AUTHORIZATION_CODE
             or not isinstance(mail_account, dict)
         ):

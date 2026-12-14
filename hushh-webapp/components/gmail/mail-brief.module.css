@@ -65,6 +65,19 @@
   background: var(--app-card-surface-default-solid);
   box-shadow: inset 0 0 0 1px var(--app-card-border-standard);
 }
+/* Open, the chip is the same glass as the menu under it, so the two read as one piece. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .chip[data-state="open"] {
+    background: rgb(255 255 255 / 0.5);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+    box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.85), 0 1px 4px rgb(15 23 42 / 0.08);
+  }
+  :global(.dark) .chip[data-state="open"] {
+    background: rgb(255 255 255 / 0.14);
+    box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.22), 0 1px 4px rgb(0 0 0 / 0.3);
+  }
+}
 .chevron { transition: transform 160ms ease; }
 .chip[data-state="open"] .chevron { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
@@ -78,40 +91,85 @@
 .accountMenu[data-slot="dropdown-menu-content"] {
   width: min(340px, calc(100vw - 32px));
   padding: 8px;
-  border: 1px solid rgb(255 255 255 / 0.66);
-  border-radius: 26px;
-  background: linear-gradient(180deg, rgb(255 255 255 / 0.9), rgb(255 255 255 / 0.82));
+  border: 0.5px solid rgb(255 255 255 / 0.7);
+  border-radius: 28px;
+  color: var(--foreground);
+  /* Without blur support the veil is solid enough to read. */
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.94), rgb(247 247 250 / 0.9));
   box-shadow:
-    0 22px 56px -16px rgb(15 23 42 / 0.3),
-    0 2px 10px rgb(15 23 42 / 0.06),
-    inset 0 1px 0 rgb(255 255 255 / 0.85),
-    inset 0 -1px 0 rgb(15 23 42 / 0.04);
+    0 28px 64px -18px rgb(15 23 42 / 0.34),
+    0 2px 12px rgb(15 23 42 / 0.08),
+    inset 0 1px 0 rgb(255 255 255 / 0.9),
+    inset 0 0 0 0.5px rgb(255 255 255 / 0.5),
+    inset 0 -1px 0 rgb(15 23 42 / 0.05);
 }
+/*
+ * Where the browser can blur, the veil is mostly clear: a light sheen from the lit top left corner,
+ * a faint cool tint, and the page behind it blurred and a little more saturated, the way an iOS menu is.
+ */
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .accountMenu[data-slot="dropdown-menu-content"] {
-    background: linear-gradient(180deg, rgb(255 255 255 / 0.66), rgb(255 255 255 / 0.5));
-    -webkit-backdrop-filter: blur(34px) saturate(180%);
-    backdrop-filter: blur(34px) saturate(180%);
+    background:
+      linear-gradient(135deg, rgb(255 255 255 / 0.62) 0%, rgb(255 255 255 / 0.2) 42%, rgb(255 255 255 / 0.08) 100%),
+      rgb(246 247 252 / 0.3);
+    -webkit-backdrop-filter: blur(40px) saturate(190%) brightness(1.04);
+    backdrop-filter: blur(40px) saturate(190%) brightness(1.04);
   }
 }
 :global(.dark) .accountMenu[data-slot="dropdown-menu-content"] {
-  border-color: rgb(255 255 255 / 0.14);
-  background: linear-gradient(180deg, rgb(44 44 48 / 0.92), rgb(28 28 32 / 0.88));
+  border-color: rgb(255 255 255 / 0.16);
+  background: linear-gradient(180deg, rgb(44 44 48 / 0.94), rgb(28 28 32 / 0.9));
   box-shadow:
-    0 22px 56px -16px rgb(0 0 0 / 0.7),
-    0 2px 10px rgb(0 0 0 / 0.3),
-    inset 0 1px 0 rgb(255 255 255 / 0.1);
+    0 28px 64px -18px rgb(0 0 0 / 0.72),
+    0 2px 12px rgb(0 0 0 / 0.3),
+    inset 0 1px 0 rgb(255 255 255 / 0.14),
+    inset 0 0 0 0.5px rgb(255 255 255 / 0.06);
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :global(.dark) .accountMenu[data-slot="dropdown-menu-content"] {
-    background: linear-gradient(180deg, rgb(52 52 58 / 0.6), rgb(30 30 34 / 0.5));
+    background:
+      linear-gradient(135deg, rgb(255 255 255 / 0.18) 0%, rgb(255 255 255 / 0.05) 45%, rgb(255 255 255 / 0.02) 100%),
+      rgb(28 28 32 / 0.42);
   }
 }
 .accountMenu [role="menuitem"],
-.accountMenu [role="menuitemradio"] { transition: background-color 120ms ease; }
+.accountMenu [role="menuitemradio"] {
+  color: var(--foreground);
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+/*
+ * The row under the pointer or the keyboard is a lighter glass pill, and its words stay dark. The base
+ * menu item turns its words to the accent foreground (white) on focus, which on a light veil left the
+ * address unreadable: the colour is set here, on the same states, so it can never go pale.
+ */
 .accountMenu [role="menuitem"][data-highlighted],
-.accountMenu [role="menuitemradio"][data-highlighted] { background: rgb(120 120 128 / 0.16); }
-.accountMenu [role="menuitemradio"][data-state="checked"] { background: var(--app-accent-tint); }
+.accountMenu [role="menuitemradio"][data-highlighted],
+.accountMenu [role="menuitem"]:focus,
+.accountMenu [role="menuitemradio"]:focus {
+  background: rgb(255 255 255 / 0.5);
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.85), 0 1px 3px rgb(15 23 42 / 0.07);
+}
+.accountMenu [role="menuitemradio"][data-state="checked"] {
+  background: rgb(0 122 255 / 0.14);
+  box-shadow: inset 0 0 0 0.5px rgb(0 122 255 / 0.22);
+}
+.accountMenu [role="menuitemradio"][data-state="checked"][data-highlighted] { background: rgb(0 122 255 / 0.2); }
+:global(.dark) .accountMenu [role="menuitem"][data-highlighted],
+:global(.dark) .accountMenu [role="menuitemradio"][data-highlighted],
+:global(.dark) .accountMenu [role="menuitem"]:focus,
+:global(.dark) .accountMenu [role="menuitemradio"]:focus {
+  background: rgb(255 255 255 / 0.12);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.18);
+}
+:global(.dark) .accountMenu [role="menuitemradio"][data-state="checked"] { background: rgb(10 132 255 / 0.28); }
+/* The count in a row is a small clear pill, not a solid chip. */
+.accountMenu .count {
+  background: rgb(120 120 128 / 0.18);
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.5);
+}
+:global(.dark) .accountMenu .count { background: rgb(255 255 255 / 0.16); }
 .menuRule { margin: 6px 8px; background: rgb(60 60 67 / 0.16); }
 :global(.dark) .menuRule { background: rgb(255 255 255 / 0.14); }
 .accountRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -154,19 +212,25 @@
 .addAccount:disabled { opacity: 0.6; }
 .addAccount:active { opacity: 0.7; }
 .chipEmail { overflow: hidden; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
-.badge {
-  display: inline-grid;
+/* The number beside a mailbox. Its own class: the card badge below also says .badge, and its padding and
+   clipping used to land on this pill and cut the second digit off. The digits sit in the middle, both ways. */
+.count {
+  display: inline-flex;
   min-width: 24px;
   height: 24px;
+  box-sizing: border-box;
   flex: none;
-  place-items: center;
-  padding-inline: 7px;
+  align-items: center;
+  justify-content: center;
+  padding-inline: 8px;
   border-radius: 999px;
   background: var(--app-accent);
   color: var(--app-accent-fg);
   font-size: 13px;
-  line-height: 24px;
+  line-height: 1;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 .avatar {
   display: grid;
@@ -250,6 +314,31 @@
   /* A card sits above the page: a hairline edge and a soft, wide shadow, not a flat outline. */
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -20px rgb(16 24 40 / 0.28);
 }
+/* The top row: who it is from, and in the opposite corner the one badge that says how much it matters. */
+.cardTop { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 10px; }
+.cardTop .cardLabel { flex: 1; min-width: 0; }
+.badge {
+  flex: none;
+  max-width: 55%;
+  min-height: 24px;
+  margin-block: -2px;
+  padding: 2px 10px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  background: var(--app-neutral-fill);
+  color: var(--app-secondary-label);
+  font: inherit;
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.badge:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.badge:active { opacity: 0.7; }
 .cardLabel {
   margin: 0;
   overflow: hidden;
@@ -274,6 +363,8 @@
   overflow: hidden;
 }
 .rule { height: 1px; margin: 0; border: 0; background: var(--app-separator); }
+/* One finished line under the title: who asked, what is owed, the stated amount and date. */
+.cardSummary { margin: 0; color: var(--app-secondary-label); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
 /* Every card has the same two rows: what it is waiting on, then who and Why this? */
 .meta { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .metaFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
@@ -340,7 +431,7 @@
 .card .rule { margin-top: auto; }
 .card .pill { min-height: 44px; padding-inline: 15px; }
 
-.card .link, .card .pill, .card .moreButton { position: relative; z-index: 1; }
+.card .link, .card .pill, .card .moreButton, .card .badge { position: relative; z-index: 1; }
 /* The draft button and the card's "…" menu share one row, the menu at the far edge. */
 .actionRow { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .moreButton {
@@ -359,15 +450,6 @@
 }
 .moreButton:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .moreButton:active { opacity: 0.7; }
-/* A mark from the owner's mailbox (a star, an emoji reaction) is a hint, drawn quietly. */
-.priorityDot { width: 6px; height: 6px; flex: none; margin: 7px 5px 0; border-radius: 999px; background: var(--app-warning); }
-.fact[data-level="urgent"] .priorityDot,
-.priorityNote[data-level="urgent"] .priorityDot { background: var(--app-destructive); }
-.priorityNote { display: flex; align-items: flex-start; margin: 2px 0 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
-.priorityNote .priorityDot { margin: 6px 6px 0 0; }
-.priorityNote > span:last-child { min-width: 0; overflow-wrap: anywhere; }
-.signalDot { width: 6px; height: 6px; flex: none; margin: 7px 5px 0; border-radius: 999px; background: var(--app-accent); }
-.fact[data-signal="starred"] > svg { color: #ff9f0a; }
 .pillPrimary { background: var(--app-accent); color: var(--app-accent-fg); }
 .note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
 .note .link { min-height: 32px; font-size: 13px; line-height: 18px; }
@@ -392,7 +474,12 @@
   gap: 4px 14px;
   padding-block: 16px;
 }
-.row + .row { border-top: 1px solid var(--app-separator); }
+.row + .row,
+.rowShell + .rowShell,
+.rowShell + .row,
+.row + .rowShell { border-top: 1px solid var(--app-separator); }
+/* A Recent update that can be held and moved: the list item around the sliding row. */
+.rowShell { display: block; }
 /*
  * Recent updates paginate at ten. The footer is one quiet line inside the same card: where the owner is
  * (Showing 10 of 23) on the left, the next step on the right. It reuses the link style of Show all.
@@ -435,6 +522,10 @@
   --foundation-headline-tracking: normal;
   overflow-wrap: anywhere;
 }
+/* An update's title and its one badge, the same pill an attention card wears. */
+.rowHead { display: flex; min-width: 0; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.rowHead .rowTitle { flex: 1; min-width: 0; }
+.rowHead .badge { margin-block: 0; }
 .rowLine { margin: 2px 0 0; color: var(--app-secondary-label); font-size: var(--type-row-description-size); line-height: var(--type-row-description-line); overflow-wrap: anywhere; }
 .rowStamp { margin: 4px 0 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; }
 .rowAction { grid-area: action; display: flex; flex-direction: column; align-items: flex-end; gap: 0; }
@@ -513,6 +604,23 @@
 .whyLoading, .whySection { display: flex; flex-direction: column; gap: 8px; }
 .whySection { padding: 14px 16px; border: 1px solid var(--app-card-border-standard); border-radius: 16px; background: var(--app-card-surface-compact); }
 .whyLabel { margin: 0; color: var(--app-secondary-label); font-size: 13px; line-height: 18px; font-weight: 600; }
+/* The history under an email, folded until asked for, in a quiet block with a rule on its left edge. */
+.quotedRegion { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.quotedBlock {
+  width: 100%;
+  padding-left: 12px;
+  border-left: 2px solid var(--app-card-border-standard);
+  color: var(--app-secondary-label);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 20px;
+}
+/* Attachments as plain rows: the name, then its size. */
+.fileList { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.fileRow { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 15px; line-height: 22px; }
+.fileName { min-width: 0; overflow-wrap: anywhere; }
+.fileSize { flex: none; color: var(--app-secondary-label); font-size: 13px; }
 .skeletonLine {
   display: block;
   height: 14px;
@@ -524,6 +632,19 @@
 @keyframes briefPulse { 50% { opacity: 0.5; } }
 @media (prefers-reduced-motion: reduce) { .skeletonLine { animation: none; } }
 .mark { border-radius: 4px; background: var(--app-accent-surface); color: inherit; padding-inline: 2px; }
+/* A link inside an email: short, blue and underlined, wrapping only after a slash. */
+.mailLink {
+  color: var(--app-accent);
+  font-weight: inherit;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  overflow-wrap: break-word;
+  word-break: normal;
+  -webkit-tap-highlight-color: transparent;
+}
+.mailLink:active { opacity: 0.7; }
+.mailLink:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; border-radius: 4px; }
 
 /* ── Phone and narrow widths ── */
 @media (max-width: 900px) {

@@ -9,18 +9,26 @@ export const PORTFOLIO_REVIEW_DISCLOSURE = "One uses a summary of the selected p
 
 type ReviewAuthorization = { version: 1; sourceFence: string };
 
-/** Called after the existing, disclosed save or source selection has committed. */
-export async function authorizeSelectedPortfolioReview(context: FinanceShareContext, source: FinanceSource) {
+/** An explicit review must still refer to the same source the owner saw. */
+export async function authorizeSelectedPortfolioReview(
+  context: FinanceShareContext,
+  source: FinanceSource,
+  confirmation?: { sourceFence: string; signal: AbortSignal },
+) {
   const [{ sourceFence }, expected] = await Promise.all([
-    readSavedFinance(context, source, true, { requireActiveSource: true }),
+    readSavedFinance(context, source, true, { requireActiveSource: true, ownerPortfolioReview: true }),
     SecureDurableResourceService.version(context.userId, RESOURCE_KEY),
   ]);
+  if (confirmation && (confirmation.sourceFence !== sourceFence || confirmation.signal.aborted)) {
+    throw new Error("The selected portfolio changed before confirmation.");
+  }
   await SecureDurableResourceService.write<ReviewAuthorization>({
     userId: context.userId,
     vaultKey: context.vaultKey,
     resourceKey: RESOURCE_KEY,
     expected,
     isCurrent: context.isCurrent,
+    signal: confirmation?.signal,
     value: { version: 1, sourceFence },
   });
   if (context.isCurrent()) {

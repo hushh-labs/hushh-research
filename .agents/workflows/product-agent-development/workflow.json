@@ -14,6 +14,7 @@
     "consent-protocol/docs/reference/agent-development.md"
   ],
   "required_reads": [
+    "docs/architecture/modules/one.md",
     "consent-protocol/docs/reference/agent-development.md",
     "docs/architecture/one/one-agent-hierarchy.md",
     "AGENTS.md"

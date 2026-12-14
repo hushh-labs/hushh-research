@@ -96,7 +96,7 @@ beforeEach(() => {
     detachedPriorHost: true,
   });
   mocks.switchHostingMode.mockResolvedValue({
-    hostingMode: "shared",
+    hostingMode: "unplaced",
     detachedPriorHost: true,
   });
 });
@@ -253,7 +253,7 @@ describe("owner hosting and software settings", () => {
     expect(mocks.approve).not.toHaveBeenCalled();
   });
 
-  it("keeps a confirmed BYOC pod selected and presents the three hosting choices", () => {
+  it("keeps a confirmed BYOC pod selected and presents Confidential Sandbox without Hussh Shared", () => {
     status("byoc", {
       featureEnabled: true,
       cloudProject: "owner-project",
@@ -264,31 +264,12 @@ describe("owner hosting and software settings", () => {
     expect(screen.getByText("Your cloud")).toBeTruthy();
     expect(screen.getByText("owner-project · us-central1")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Files and storage/ })).toBeNull();
-    expect(screen.getByText("Hussh Shared")).toBeTruthy();
-    expect(screen.getByText("Hussh Pods")).toBeTruthy();
-    expect(
-      screen.getByText("Unavailable for new setups."),
-    ).toBeTruthy();
+    expect(screen.queryByText("Hussh Shared")).toBeNull();
+    expect(screen.getAllByText("Hussh Confidential Sandbox").length).toBeGreaterThanOrEqual(1);
     fireEvent.click(
       screen.getByRole("button", { name: /Bring your own cloud/ }),
     );
     expect(mocks.push).toHaveBeenCalledWith("/one/setup/cloud?return_to=%2Fone%2Fprofile%2Fhosting&from=%2Fone%2Fprofile%2Fhosting");
-  });
-
-  it("shows automatic Shared updates without pod install controls or duplicate build fields", () => {
-    status("shared", {
-      installedRelease: {
-        version: "Managed service 5d6a7ba5751e",
-        sourceRevision: "5d6a7ba5751e1234567890",
-      },
-    });
-    render(<AgentSettingsPanel userId="owner" kind="software-updates" />);
-
-    expect(screen.getByText("Updated automatically by Hussh")).toBeTruthy();
-    expect(screen.getByText("Managed build 5d6a7ba5751e")).toBeTruthy();
-    expect(screen.getAllByText("Current version")).toHaveLength(1);
-    expect(screen.queryByText("Build")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Update now" })).toBeNull();
   });
 
   it.each(["byoc", "hussh_pods"])(
@@ -863,18 +844,18 @@ describe("owner hosting and software settings", () => {
     );
   });
 
-  it("enables switching from transitional Shared state to Personal Sandbox or Bring your own cloud directly in Profile Hosting", async () => {
+  it("enables switching from unplaced state to Personal Sandbox or Bring your own cloud directly in Profile Hosting", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     mocks.reconnect.mockResolvedValue({});
-    status("shared", { featureEnabled: true });
+    status("unplaced", { featureEnabled: true });
 
     render(<AgentSettingsPanel userId="owner" kind="hosting" />);
     expect(screen.queryByTestId("hosting-choice-shared")).toBeNull();
-    expect(screen.getByTestId("current-hosting-row")).toHaveTextContent("Confidential Sandbox transition");
+    expect(screen.getByTestId("current-hosting-row")).toHaveTextContent("Not chosen yet");
 
     fireEvent.click(screen.getByTestId("hosting-choice-own-cloud").querySelector("button")!);
     expect(mocks.push).toHaveBeenCalledWith(
-      "/one/setup/cloud?return_to=%2Fone%2Fprofile%2Fhosting&from=%2Fone%2Fprofile%2Fhosting&intent=own",
+      "/one/setup/cloud?return_to=%2Fone%2Fprofile%2Fhosting&from=%2Fone%2Fprofile%2Fhosting",
     );
 
     fireEvent.click(screen.getByTestId("hosting-choice-pods").querySelector("button")!);
@@ -907,7 +888,7 @@ describe("owner hosting and software settings", () => {
     unmount();
 
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
-    status("shared", { featureEnabled: false });
+    status("unplaced", { featureEnabled: false });
     render(<AgentSettingsPanel userId="owner" kind="hosting" />);
     expect(screen.getByTestId("hosting-choice-own-cloud")).toHaveTextContent("Coming soon");
   });

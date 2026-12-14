@@ -65,7 +65,7 @@ def lifetime_qualified_count(connection, user_id: str) -> int:
         text(
             """
             SELECT COUNT(*) AS total
-              FROM one_referral_relationships
+              FROM one_referral_visible_relationships
              WHERE referrer_user_id = :uid AND status = 'qualified'
             """
         ),
@@ -77,7 +77,7 @@ def lifetime_qualified_count(connection, user_id: str) -> int:
 def lifetime_joined_count(connection, user_id: str) -> int:
     row = connection.execute(
         text(f"""SELECT COUNT(DISTINCT r.referred_user_id) AS total
-          FROM one_referral_relationships r
+          FROM one_referral_visible_relationships r
           WHERE r.referrer_user_id=:uid AND {JOINED_REFERRAL_PREDICATE}"""),  # nosec B608 # Authored constant predicate; owner ID is bound.
         {"uid": user_id},
     ).fetchone()

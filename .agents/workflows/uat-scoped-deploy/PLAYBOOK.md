@@ -10,7 +10,7 @@ Run the smallest safe UAT deploy scope and prove the result with GitHub Actions,
 
 1. Start with `repo-operations`; use `uat-scoped-deploy` after the task is narrowed to UAT deploy scope.
 2. Default to `scope=auto`; record the resolver's requested and resolved scope against each service's currently deployed SHA. Force a narrower or broader scope only with target-to-deployed-service delta proof.
-3. Follow `.agents/skills/repo-operations/references/admin-release-sop.md` for queue/Admin authority, then trigger `deploy-uat.yml` only from its exact green landed `main` SHA.
+3. Follow `.agents/skills/repo-operations/references/admin-release-sop.md` for queue/Admin authority, then dispatch `deploy-uat.yml` from `--ref main` passing only an exact qualified SHA from protected `uat` history.
 4. Treat the standalone `consent-protocol` repository as an optional mirror. Its sync, push, and CI state must never block a monorepo merge, post-merge smoke, or UAT deploy.
 5. Watch the run to terminal state and record skipped deploy lanes from the job steps.
 6. Discover Cloud Run service regions with the helper before any `gcloud run services describe`.

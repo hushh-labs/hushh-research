@@ -185,14 +185,30 @@ describe("google native connect", () => {
     expect(apiFetch).not.toHaveBeenCalled();
   });
 
-  it('requests Other Contacts only on an explicit upgrade and carries the intent through phone handoff', async () => {
+  it('requests Other Contacts only when explicitly enabled via env and never emits drive.readonly', async () => {
     const scope = 'https://www.googleapis.com/auth/contacts.other.readonly';
     const request = { client: nativeGoogleClient('ios')!, connector: 'contacts' as const, challenge: 'challenge', state: 'state' };
-    const base = new URL(googleAuthorizationUrl(request));
-    const upgrade = new URL(googleAuthorizationUrl({ ...request, includeOtherContacts: true }));
-    expect(base.searchParams.get('scope')?.split(' ')).not.toContain(scope);
-    expect(upgrade.searchParams.get('scope')?.split(' ')).toContain(scope);
-    expect(upgrade.searchParams.get('include_granted_scopes')).toBe('false');
+    const driveUrl = new URL(googleAuthorizationUrl({ ...request, connector: 'drive' }));
+    expect(driveUrl.searchParams.get('scope')?.split(' ')).toContain('https://www.googleapis.com/auth/drive');
+    expect(driveUrl.searchParams.get('scope')?.split(' ')).not.toContain('https://www.googleapis.com/auth/drive.readonly');
+
+    const prevEnv = process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED;
+    delete process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED;
+    try {
+      const base = new URL(googleAuthorizationUrl(request));
+      const gatedUpgrade = new URL(googleAuthorizationUrl({ ...request, includeOtherContacts: true }));
+      expect(base.searchParams.get('scope')?.split(' ')).not.toContain(scope);
+      expect(gatedUpgrade.searchParams.get('scope')?.split(' ')).not.toContain(scope);
+
+      process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED = 'true';
+      const upgrade = new URL(googleAuthorizationUrl({ ...request, includeOtherContacts: true }));
+      expect(upgrade.searchParams.get('scope')?.split(' ')).toContain(scope);
+      expect(upgrade.searchParams.get('include_granted_scopes')).toBe('false');
+    } finally {
+      if (prevEnv === undefined) delete process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED;
+      else process.env.NEXT_PUBLIC_GOOGLE_OTHER_CONTACTS_SCOPE_ENABLED = prevEnv;
+    }
+
     const outcome = await connectGoogleConnector('contacts', { platform: 'web', includeOtherContacts: true });
     expect(outcome).toMatchObject({ ok: false, code: 'PHONE_HANDOFF_REQUIRED' });
     if (outcome.ok || !('handoff' in outcome)) throw new Error('expected handoff');
@@ -233,7 +249,9 @@ describe("google native connect", () => {
   });
   it('accepts only connector intent in a QR, without any owner, endpoint or OAuth material', () => {
     expect(parseGoogleConnectorIntent('hushh://one/connect/google/gmail/add')).toEqual({ connector: 'gmail', addMailbox: true });
-    expect(parseGoogleConnectorIntent('hushh://one/connect/google/drive/add')).toBeNull();
+    expect(parseGoogleConnectorIntent('hushh://one/connect/google/drive/add')).toEqual({ connector: 'drive', addMailbox: true });
+    expect(parseGoogleConnectorIntent('hushh://one/connect/google/calendar/add')).toEqual({ connector: 'calendar', addMailbox: true });
+    expect(parseGoogleConnectorIntent('hushh://one/connect/google/contacts/add')).toEqual({ connector: 'contacts', addMailbox: true });
     expect(parseGoogleConnectorIntent('hushh://one/connect/google/gmail/add?accountId=owner')).toBeNull();
     expect(googleConnectorIntent('hushh://one/connect/google/drive')).toBe('drive');
     for (const suffix of ['?code=secret', '?owner=user', '?endpoint=https://evil', '#verifier']) {
@@ -241,34 +259,41 @@ describe("google native connect", () => {
     }
     expect(googleConnectorIntent('https://evil/connect/google/drive')).toBeNull();
   });
-  it('keeps Android closed without explicit dev opt-in and accepts the dev lane runtime identity', () => {
-    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID', IOS_CLIENT);
-    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI', 'com.hussh.app:/oauth2redirect');
-    vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'uat');
-    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED', 'false');
+  it('resolves Android public PKCE client across dev, uat, stage_dark, and production with reversed-client default and custom-scheme override', () => {
+    const reversedScheme = `com.googleusercontent.apps.${IOS_CLIENT.replace(/\.apps\.googleusercontent\.com$/, '')}`;
+    const reversedRedirect = `${reversedScheme}:/oauth2redirect`;
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID', '');
     expect(nativeGoogleClient('android')).toBeNull();
-    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED', 'true');
-    // The governed dev resource profile deliberately uses UAT runtime identity.
-    for (const environment of ['uat', 'dev', 'development']) {
+
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID', IOS_CLIENT);
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI', '');
+    for (const environment of ['dev', 'development', 'uat', 'production']) {
       vi.stubEnv('NEXT_PUBLIC_APP_ENV', environment);
       expect(nativeGoogleClient('android')).toEqual({
-        profile: 'hussh_android', clientId: IOS_CLIENT,
-        redirectUri: 'com.hussh.app:/oauth2redirect',
+        profile: 'hussh_android',
+        clientId: IOS_CLIENT,
+        redirectUri: reversedRedirect,
       });
     }
-    for (const environment of ['production', 'unknown']) {
-      vi.stubEnv('NEXT_PUBLIC_APP_ENV', environment);
-      expect(nativeGoogleClient('android')).toBeNull();
-    }
+
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI', 'com.hussh.app:/oauth2redirect');
+    expect(nativeGoogleClient('android')).toEqual({
+      profile: 'hussh_android',
+      clientId: IOS_CLIENT,
+      redirectUri: 'com.hussh.app:/oauth2redirect',
+    });
+
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI', 'https://evil.example/callback');
+    expect(nativeGoogleClient('android')).toBeNull();
   });
-  it('forwards the same explicit dev qualification to the existing native adapter', async () => {
+  it('forwards authorization request cleanly to the native adapter across environments', async () => {
     const authorizationUrl = 'https://accounts.google.com/o/oauth2/v2/auth';
     const redirectUri = 'com.hussh.app:/oauth2redirect';
     nativeOpen.mockResolvedValue({ redirectUrl: redirectUri });
     for (const [environment, flag, devEnabled] of [
       ['uat', 'true', true],
       ['uat', 'false', false],
-      ['production', 'true', false],
+      ['production', '', true],
     ] as const) {
       vi.stubEnv('NEXT_PUBLIC_APP_ENV', environment);
       vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED', flag);

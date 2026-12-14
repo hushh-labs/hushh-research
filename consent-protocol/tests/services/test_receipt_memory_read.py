@@ -68,7 +68,7 @@ def _read(index, plan=None, *, cursor=None, zone=UTC_ZONE, now=NOW):
     )
 
 
-def test_answer_uses_the_muse_layout_with_only_saved_facts():
+def test_answer_uses_the_structured_layout_with_only_saved_facts():
     index = _index(
         [
             _txn(

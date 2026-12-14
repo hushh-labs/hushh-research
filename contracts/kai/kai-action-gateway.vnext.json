@@ -11,6 +11,7 @@
     "hushh-webapp/app/one/feed/page.voice-action-contract.json",
     "hushh-webapp/app/one/files/page.voice-action-contract.json",
     "hushh-webapp/app/one/gmail/page.voice-action-contract.json",
+    "hushh-webapp/app/one/identity-verification/page.voice-action-contract.json",
     "hushh-webapp/app/one/kai/analysis/page.voice-action-contract.json",
     "hushh-webapp/app/one/location/page.voice-action-contract.json",
     "hushh-webapp/app/one/messages/page.voice-action-contract.json",
@@ -330,6 +331,30 @@
         "context_policy": null,
         "trust_boundary": null,
         "delegation_policy": null
+      }
+    },
+    {
+      "schema_version": "kai.local_action_contract.v1",
+      "surface_id": "identity_verification",
+      "surface_title": "Identity verification",
+      "docs_references": [
+        "app/one/identity-verification/identity-verification-page-client.tsx"
+      ],
+      "contract_file": "hushh-webapp/app/one/identity-verification/page.voice-action-contract.json",
+      "defaults": {
+        "reachability": {
+          "active_personas": [
+            "investor",
+            "ria"
+          ]
+        }
+      },
+      "search": {},
+      "orchestration": {
+        "instruction_id": null,
+        "context_policy": null,
+        "trust_boundary": "consent",
+        "delegation_policy": "one_action_gate"
       }
     },
     {
@@ -1394,6 +1419,7 @@
           ],
           "screens": [
             "app",
+            "chat",
             "one_agents",
             "one_wallet"
           ],
@@ -5108,6 +5134,206 @@
       }
     },
     {
+      "action_id": "feed.attention.view",
+      "surface_id": "one_feed",
+      "label": "Choose Feed view",
+      "aliases": [],
+      "search_keywords": [],
+      "meaning": "Owner-operated Feed presentation control. Available only when the UAT attention view is enabled. Does not send, pay, share or approve.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/feed"
+        ],
+        "screens": [
+          "one_feed"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Requires the person to tap the visible Feed control.",
+        "intended_handler": "FeedAttentionView.setView"
+      },
+      "control_ids": [
+        "feed.attention.for_you",
+        "feed.attention.needs_you",
+        "feed.attention.all_activity",
+        "feed.attention.digest"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/feed"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.feed.attention.view",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "feed.attention.view",
+            "label": "Choose Feed view",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "feed.attention.feedback",
+      "surface_id": "one_feed",
+      "label": "Manage Feed presentation",
+      "aliases": [],
+      "search_keywords": [],
+      "meaning": "Owner-operated Feed presentation control. Available only when the UAT attention view is enabled. Does not send, pay, share or approve.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/feed"
+        ],
+        "screens": [
+          "one_feed"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Requires the person to tap the visible Feed control.",
+        "intended_handler": "FeedAttentionView.feedback"
+      },
+      "control_ids": [
+        "feed.attention.options",
+        "feed.attention.dismiss",
+        "feed.attention.mute_person",
+        "feed.attention.mute_category",
+        "feed.attention.not_interested",
+        "feed.attention.snooze"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/feed"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.feed.attention.feedback",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "feed.attention.feedback",
+            "label": "Manage Feed presentation",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
       "action_id": "route.one_files",
       "surface_id": "one_files",
       "label": "Open Files",
@@ -6338,6 +6564,400 @@
             "action_id": "profile.gmail.restore_saved_receipts",
             "label": "Open saved receipts again",
             "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "identity_verification.open",
+      "surface_id": "identity_verification",
+      "label": "Open KYC",
+      "aliases": [],
+      "search_keywords": [],
+      "meaning": "Opens optional U.S. identity verification from the signed-in One roster when the KYC tile is available.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one"
+        ],
+        "screens": [
+          "one_agents"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "The KYC tile is visible in the enabled build."
+        ],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Opening the KYC tile is an owner gesture gated by roster availability.",
+        "intended_handler": "OneAgentRosterBody"
+      },
+      "control_ids": [
+        "open_identity_verification_from_roster"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "app/one/identity-verification/identity-verification-page-client.tsx",
+        "components/dashboard/one-agent-roster.tsx"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.identity_verification.open",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "identity_verification.open",
+            "label": "Open KYC",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "identity_verification.continue",
+      "surface_id": "identity_verification",
+      "label": "Continue to Stripe",
+      "aliases": [],
+      "search_keywords": [],
+      "meaning": "Starts or resumes Stripe-hosted verification after the owner chooses to continue.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/identity-verification"
+        ],
+        "screens": [
+          "identity_verification"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "The owner is signed in and the Stripe button is visible."
+        ],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "high",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Only the visible owner-operated button may open Stripe.",
+        "intended_handler": "continueToStripe"
+      },
+      "control_ids": [
+        "identity_verification_continue"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "app/one/identity-verification/identity-verification-page-client.tsx"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/identity-verification"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.identity_verification.continue",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "identity_verification.continue",
+            "label": "Continue to Stripe",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "identity_verification.check_status",
+      "surface_id": "identity_verification",
+      "label": "Check status",
+      "aliases": [],
+      "search_keywords": [],
+      "meaning": "Refreshes the signed-in owner's identity verification status.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/identity-verification"
+        ],
+        "screens": [
+          "identity_verification"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "The Check status button is visible."
+        ],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The screen requests a fresh authenticated status read when the owner taps Check status.",
+        "intended_handler": "checkStatus"
+      },
+      "control_ids": [
+        "identity_verification_check_status"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "app/one/identity-verification/identity-verification-page-client.tsx"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/identity-verification"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.identity_verification.check_status",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "identity_verification.check_status",
+            "label": "Check status",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "identity_verification.leave",
+      "surface_id": "identity_verification",
+      "label": "Back to One",
+      "aliases": [],
+      "search_keywords": [],
+      "meaning": "Leaves optional identity verification for the One roster without advancing the check.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/identity-verification"
+        ],
+        "screens": [
+          "identity_verification"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/one"
+      },
+      "control_ids": [
+        "identity_verification_leave"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "app/one/identity-verification/identity-verification-page-client.tsx"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.identity_verification.leave",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "identity_verification.leave",
+            "label": "Back to One",
+            "failure_behavior": "stop",
+            "settlement_target": {
+              "route": "/one",
+              "screen": "identity_verification"
+            }
           }
         ],
         "progress_contract": {
@@ -14976,6 +15596,104 @@
               "route": "/one/connect",
               "screen": "one_messages"
             }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "messages.start_voice_call",
+      "surface_id": "one_messages",
+      "label": "Start voice call",
+      "aliases": [],
+      "search_keywords": [
+        "messages",
+        "voice call"
+      ],
+      "meaning": "Starts an encrypted voice call to the selected accepted People connection when calling is available.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/messages"
+        ],
+        "screens": [
+          "one_messages"
+        ],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Signed-in user; destination retains its existing access checks."
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "high",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The selected People header owns the explicit call gesture, connection admission and microphone permission.",
+        "intended_handler": "DirectCallTrigger"
+      },
+      "control_ids": [
+        "messages-start-voice-call"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/messages"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.messages.start_voice_call",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "messages.start_voice_call",
+            "label": "Start voice call",
+            "failure_behavior": "stop"
           }
         ],
         "progress_contract": {
@@ -32279,6 +32997,7 @@
         ],
         "screens": [
           "app",
+          "chat",
           "one_agents",
           "one_wallet"
         ],
@@ -32389,6 +33108,7 @@
         ],
         "screens": [
           "app",
+          "chat",
           "one_agents",
           "one_wallet"
         ],
@@ -32505,6 +33225,7 @@
         ],
         "screens": [
           "app",
+          "chat",
           "one_agents",
           "one_wallet"
         ],

@@ -530,6 +530,9 @@ async def test_existing_same_account_mail_keeps_its_sync_settings_when_send_is_a
 
 @pytest.mark.asyncio
 async def test_mail_consent_is_per_account_across_a_b_and_c(one_consent_pg):
+    from hushh_mcp.services.google_calendar_account_status import MAX_CALENDAR_ACCOUNTS
+    from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+
     service, engine = one_consent_pg
     await _consent(service, subject="synthetic-a", granted=_FULL, additional=False)
     _, b = await _consent(service, subject="synthetic-b", granted=_NO_MAIL, additional=True)
@@ -541,13 +544,17 @@ async def test_mail_consent_is_per_account_across_a_b_and_c(one_consent_pg):
     )
     assert await account.selected_mail_status(user_id=OWNER, account_id=c["completed_account_id"])
     assert _row(engine, "SELECT count(*) AS n FROM calendar_email_followup_monitors")["n"] == 0
-    _, d = await _consent(service, subject="synthetic-d", granted=_FULL, additional=True)
-    _, e = await _consent(service, subject="synthetic-e", granted=_FULL, additional=True)
-    assert await account.selected_mail_status(user_id=OWNER, account_id=d["completed_account_id"])
-    assert await account.selected_mail_status(user_id=OWNER, account_id=e["completed_account_id"])
-    # Five accounts is the limit; a sixth consent is refused before any grant is written.
-    with pytest.raises(Exception, match="up to five"):
-        await _consent(service, subject="synthetic-f", granted=_FULL, additional=True)
+
+    with pytest.raises(GoogleConnectionError) as refused:
+        await _consent(service, subject="synthetic-d", granted=_FULL, additional=True)
+    assert refused.value.status_code == 409
+    assert refused.value.reason_code == "account_cap_exceeded"
+    additional_count = _row(
+        engine,
+        "SELECT count(*) AS n FROM google_calendar_additional_accounts WHERE user_id=:o",
+        o=OWNER,
+    )["n"]
+    assert 1 + additional_count == MAX_CALENDAR_ACCOUNTS == 3
 
 
 def _prepare_pwm_replay(engine):

@@ -113,6 +113,23 @@ MANUAL_STATIC_SOURCE_PROFILES = {
         PUBLICATION: ("aa583855b133bdd83089efdfd3a1f515951c4f20", 30966),
         "scripts/ci/retention_pass_diagnostics.py": ("855d2f936eb49d67c4f4e1c58847e0da40f183dc", 6576),
     },
+    # Main c0684364 (failed attempt 47945652223/1): same static manual guard
+    # refusing at stage=publication_guard before restore_state or provider access,
+    # matching reviewed immutable four-blob tuple 1c5e37c2b0.
+    "c0684364f59f1d7424ba0f570dbf46a59795a896": {
+        base.OWNER: ("95a69b4401789bcceb216dafc046bde4be4528e5", 100893),
+        base.WORKFLOW: ("d3f33618aa93361afea1cf99dadd8717ef263cd3", 22339),
+        PUBLICATION: ("e747e1a3a2adcfb651eefe06679481770ffd48d7", 34465),
+        "scripts/ci/retention_pass_diagnostics.py": ("86ffd27e4c189c63ec493a662b9e843b815996ed", 6608),
+    },
+}
+RESTORE_TEMPLATE_PREPARE_COMMAND = (
+    *PREPARE_COMMAND[:5],
+    'if [[ "${RESTORE_SERVING_TEMPLATE:-}" = true ]]; then flags+=(--restore-serving-template); fi',
+    *PREPARE_COMMAND[5:],
+)
+MANUAL_STATIC_PREPARE_COMMANDS = {
+    "c0684364f59f1d7424ba0f570dbf46a59795a896": RESTORE_TEMPLATE_PREPARE_COMMAND,
 }
 
 # GitHub prints this setup action input's multi-line default without line stamps.
@@ -433,6 +450,9 @@ def qualify_guard_run(
                 expected_diagnostic_sha256=diagnostic_hash,
                 clock_bound=clock_bound_manual,
                 allow_clock_records=clock_bound_manual,
+                prepare_command=MANUAL_STATIC_PREPARE_COMMANDS.get(
+                    checkout, PREPARE_COMMAND
+                ),
             )):
         return None
     return {

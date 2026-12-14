@@ -74,6 +74,7 @@ Alongside the top-level App Router screen manifest (`cache-coherence-screen-mani
 | Private Plaid Connector | `lib/pkm/pkm-domain-resource.ts` | PKM domain resource (`5m` fresh / `15m` stale) | Unlock warm orchestrator | Vault epoch advance, financial PKM mutation |
 | Left Chat History Drawer | `lib/agent/agent-chat-history-cache.ts` | Encrypted IndexedDB SWR (`5m` fresh / `30m` stale) | Unlock warm orchestrator | Vault epoch advance, thread create/rename/delete |
 | Right Profile Side Pane | `components/app-ui/profile-pane.tsx` | Retained DOM + Memory L1 SWR (`60s` fresh) | Avatar pointer/focus prewarm | Vault epoch advance, user invalidation |
+| Puppy saved chats | `lib/agent/puppy-conversations.ts` | Owner-encrypted `chat-history:puppy:v1` index and latest per-thread page | On Puppy selection, revalidate on the private pod | Owner or vault epoch change clears rendered state. Delete evicts the thread page. Wait for the pod revision before sending. |
 | Cloud / Local (Puppy One) Stage | `components/agent/agent-chat-workspace.tsx` | Retained zero-network DOM shell (`active=false`) | Idle callback when enabled on build | `active=false` stops loopback polling; owner change remounts |
 | One Voice Readiness | `lib/one-voice/readiness.ts` | Live readiness store (event-driven) | Root shell boot + hosting switch | Auth / hosting transition |
 | Scope Pricing Badges | `lib/services/scope-commerce-service.ts` | Batched Memory L1 SWR (`5m` fresh) | Batched catalog read | Consent mutation (`CacheSyncService`) |

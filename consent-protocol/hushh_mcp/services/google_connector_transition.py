@@ -92,6 +92,28 @@ def _legacy_token(record: LegacyCredential) -> str:
             )
         return token or ""
     service = get_gmail_receipts_service()
+    row_owner = str(row.get("user_id") or "")
+    from hushh_mcp.services.gmail_receipts_service import GmailReceiptsService
+
+    if isinstance(service, GmailReceiptsService):
+        token = service._unseal_token(
+            row.get("refresh_token_ciphertext"),
+            row.get("refresh_token_iv"),
+            row.get("refresh_token_tag"),
+            user_id=row_owner,
+            field="refresh",
+        )
+        return (
+            token
+            or service._unseal_token(
+                row.get("access_token_ciphertext"),
+                row.get("access_token_iv"),
+                row.get("access_token_tag"),
+                user_id=row_owner,
+                field="access",
+            )
+            or ""
+        )
     token = service._decrypt_token(
         row.get("refresh_token_ciphertext"),
         row.get("refresh_token_iv"),

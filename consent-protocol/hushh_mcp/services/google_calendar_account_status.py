@@ -10,7 +10,14 @@ from hushh_mcp.services.google_oauth_attempt import connection_generation
 
 # The most Google accounts any Calendar runtime may connect. A runtime that
 # supports fewer reports its own smaller ``account_limit`` in status.
-CALENDAR_ACCOUNT_LIMIT = 5
+MAX_CALENDAR_ACCOUNTS = 3
+CALENDAR_ACCOUNT_LIMIT = MAX_CALENDAR_ACCOUNTS  # Existing route and schema imports.
+
+
+def account_coverage(count: int, limit: int = MAX_CALENDAR_ACCOUNTS) -> dict[str, Any]:
+    if count <= limit:
+        return {}
+    return {"over_limit": True, "reason_code": "account_cap_exceeded", "complete": False}
 
 
 def calendar_account_capacity(status: dict[str, Any] | None) -> int:
@@ -164,4 +171,5 @@ async def calendar_accounts_status(
         # cannot act through its authorization.
         "accounts": accounts,
         "account_limit": CALENDAR_ACCOUNT_LIMIT,
+        **account_coverage(len(accounts)),
     }

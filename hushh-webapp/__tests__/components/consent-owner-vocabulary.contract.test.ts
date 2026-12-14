@@ -153,10 +153,11 @@ function surfaceText(surface: Surface, source: string): string {
 function bannedWords(): string[] {
   const yaml = readFileSync(AGENT_YAML, "utf8");
   // Match the authored owner-vocabulary rule, not older wording of that rule.
-  // Stop at its sentence boundary so later agent instructions are not scanned.
-  const match = yaml.match(/Use everyday words to the owner, never ([^.]+)\./);
+  // Stop at its sentence or clause boundary so later agent instructions are not scanned.
+  const match = yaml.match(/Use everyday words(?: to the owner)?, never ([^.;]+)[.;]/);
   if (!match?.[1]) return [];
   return match[1]
+    .replace(/`/g, "")
     .replace(/\s+/g, " ")
     .split(/,|\bor\b/)
     .map((word) => word.trim().toLowerCase())

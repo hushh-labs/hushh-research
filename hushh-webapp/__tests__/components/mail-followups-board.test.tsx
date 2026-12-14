@@ -147,6 +147,16 @@ describe("Follow-ups board", () => {
   });
 });
 
+describe("the board and the Overview do not contradict each other", () => {
+  it("does not explain how its count differs from the Overview", () => {
+    render(<MailFollowupsBoard tasks={[]} mailboxes={[box]} onTrack={vi.fn()} onEvidence={vi.fn()} onAction={vi.fn()} />);
+    expect(screen.getByText("0 need you · 0 waiting")).toBeVisible();
+    expect(screen.queryByTestId("followups-overview-note")).toBeNull();
+    expect(screen.queryByText(/Overview lists/)).toBeNull();
+    expect(screen.queryByText(/This board shows only/)).toBeNull();
+  });
+});
+
 describe("each conversation is its own card", () => {
   it("never shares one container between conversations, so no line runs between them", () => {
     mount();

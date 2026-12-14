@@ -13,6 +13,7 @@ if [[ -n "${_CLOUD_RUN_CAPACITY:-}" ]]; then
     case "${_key}" in
       max) _CLOUD_RUN_MAX_INSTANCES="${_value}" ;;
       min) _CLOUD_RUN_MIN_INSTANCES="${_value}" ;;
+      rev_min) backend_revision_min_instances="${_value}" ;;
       no_traffic) _CLOUD_RUN_NO_TRAFFIC="${_value}" ;;
       cpu) _CLOUD_RUN_CPU="${_value}" ;;
       concurrency) _CLOUD_RUN_CONCURRENCY="${_value}" ;;
@@ -27,6 +28,18 @@ if [[ -n "${_CLOUD_RUN_CAPACITY:-}" ]]; then
   done
   export _CLOUD_RUN_MAX_INSTANCES _CLOUD_RUN_MIN_INSTANCES _CLOUD_RUN_NO_TRAFFIC _CLOUD_RUN_CPU _CLOUD_RUN_CONCURRENCY
 fi
+
+if [[ "${_CLOUD_RUN_MIN_INSTANCES:-}" == *:* ]]; then
+  backend_revision_min_instances="${_CLOUD_RUN_MIN_INSTANCES#*:}"
+  _CLOUD_RUN_MIN_INSTANCES="${_CLOUD_RUN_MIN_INSTANCES%%:*}"
+  export _CLOUD_RUN_MIN_INSTANCES
+fi
+backend_revision_min_instances="${backend_revision_min_instances:-0}"
+if ! [[ "${backend_revision_min_instances}" =~ ^[01]$ ]]; then
+  echo "backend_revision_min_instances must be 0 or 1." >&2
+  exit 1
+fi
+export backend_revision_min_instances
 
 target="${_CLOUD_RUN_SCALING_CONCURRENCY_TARGET:-}"
 if [[ -n "$target" ]] && ! [[ "$target" =~ ^0\.(1[0-9]?|[2-8][0-9]?|9[0-5]?)$ ]]; then

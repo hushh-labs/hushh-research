@@ -108,7 +108,7 @@ _SERVICE_SCOPES: dict[GoogleService, dict[str, tuple[str, ...]]] = {
         ),
     },
     "contacts": {"read": ("https://www.googleapis.com/auth/contacts.readonly",)},
-    "drive": {"read": ("https://www.googleapis.com/auth/drive.readonly",)},
+    "drive": {"read": ("https://www.googleapis.com/auth/drive",)},
 }
 
 
@@ -1002,7 +1002,9 @@ class GoogleConnectionService:
                     current and current["status"] != "disconnected"
                 ):
                     raise GoogleConnectionError(
-                        "Calendar supports up to five connected accounts.", status_code=409
+                        f"Calendar supports up to {CALENDAR_ACCOUNT_LIMIT} connected accounts.",
+                        status_code=409,
+                        reason_code="account_cap_exceeded",
                     )
                 upsert_additional_calendar_account(
                     connection,
@@ -1237,7 +1239,9 @@ class GoogleConnectionService:
                         ).scalar_one()
                         if additional_count >= CALENDAR_ACCOUNT_LIMIT:
                             raise GoogleConnectionError(
-                                "Calendar supports up to five connected accounts.", status_code=409
+                                f"Calendar supports up to {CALENDAR_ACCOUNT_LIMIT} connected accounts.",
+                                status_code=409,
+                                reason_code="account_cap_exceeded",
                             )
                 attempt = connection.execute(
                     text(

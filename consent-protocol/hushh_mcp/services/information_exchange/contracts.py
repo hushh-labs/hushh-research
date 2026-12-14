@@ -13,13 +13,13 @@ import os
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 INFORMATION_EXCHANGE_FLAG = "INFORMATION_EXCHANGE_UNIFIED_ENABLED"
 MAX_PDF_BYTES = 4_194_304  # 4 MiB hard cap per candidate PDF
 MAX_EXCERPT_BYTES = 20_480  # 20 KiB hard cap per extracted text excerpt
 MAX_READ_CONCURRENCY = 3
-INLINE_CANDIDATE_THRESHOLD = 3
+MAX_QUERY_LENGTH = 200
 
 ENVELOPE_STATUSES = frozenset({"escrowed", "released", "cancelled", "revoked", "expired", "wiped"})
 EXCHANGE_KINDS = ("personal_details", "connected_answer", "document_copy", "secret_item")
@@ -110,11 +110,16 @@ class CoverageAssessment(StrictExchangeModel):
 
 class PreparationRequest(StrictExchangeModel):
     request_id: str = Field(min_length=4, max_length=128)
-    query: str = Field(min_length=2, max_length=500)
+    query: str = Field(min_length=2, max_length=MAX_QUERY_LENGTH)
     requested_periods: list[str] = Field(default_factory=list, max_length=24)
     connector: Literal["google_drive"] = "google_drive"
     page_token: str | None = Field(default=None, max_length=1024)
     max_candidates: int = Field(default=10, ge=1, le=25)
+
+    @field_validator("query", mode="before")
+    @classmethod
+    def trim_query(cls, value: Any) -> Any:
+        return value.strip() if isinstance(value, str) else value
 
 
 class SealedArtifactPayload(StrictExchangeModel):

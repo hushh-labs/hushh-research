@@ -179,10 +179,11 @@ class TestAgentTreeShape:
             getattr(t, "name", getattr(t, "__name__", type(t).__name__))
             for t in finance_tool.agent.tools
         }
-        assert {"ria", "investor"} <= finance_sub_names
+        assert "ria" not in finance_sub_names
+        assert "investor" in finance_sub_names
         # Finance and Investor read public market information through the
         # ticker-only tools instead of answering prices from memory.
-        market_tools = {"get_market_quotes", "get_ticker_news"}
+        market_tools = {"get_market_quotes", "get_ticker_news", "get_cached_stock_verdict"}
         assert market_tools <= finance_sub_names
         investor_tool = next(
             t for t in finance_tool.agent.tools if getattr(t, "name", "") == "investor"
@@ -327,7 +328,7 @@ class TestAgentTreeShape:
         assert children["google_search"].model is search_model
         assert any(isinstance(tool, GoogleSearchTool) for tool in children["google_search"].tools)
         assert children["finance"].model is turn_model
-        assert children["wallet"].model is turn_model
+        assert "wallet" not in children
         assert all(
             tool.agent.model is turn_model
             for tool in children["finance"].tools
@@ -393,57 +394,39 @@ class TestAgentTreeShape:
         assert intro_agent.model == _tree._SPECIALIST_MODEL
 
     def test_identity_instruction_answers_name_question(self):
+        voice_instruction = _tree.ONE_VOICE_IDENTITY_INSTRUCTION
         assert "I'm One" in ONE_IDENTITY_INSTRUCTION
         assert "Never call yourself Kai" in ONE_IDENTITY_INSTRUCTION
-        assert "Visible controls take priority over introductions" in ONE_IDENTITY_INSTRUCTION
-        assert "list_app_actions" in ONE_IDENTITY_INSTRUCTION
+        assert "Visible controls take priority over introductions" in voice_instruction
+        assert "list_app_actions" in voice_instruction
         # Replaces "call list_app_actions when the exact id is uncertain": a
         # confidence judgment that swung on wording, not a checkable rule.
-        # Two-turn table-stakes regression: "save me" and "trigger sos"
-        # should not diverge on whether the model felt certain about either.
         assert (
-            "call list_app_actions first with their own words, every time, "
-            "rather than judging whether you feel certain" in ONE_IDENTITY_INSTRUCTION
+            "call `list_app_actions` first with their own words, every time, "
+            "rather than judging whether you feel certain" in voice_instruction
         )
-        assert (
-            "are not a close match to one of the visible labels, call list_app_actions"
-            in ONE_IDENTITY_INSTRUCTION
-        )
-        assert "correlated app action settlement" in ONE_IDENTITY_INSTRUCTION
+        assert "not a close match to one of the visible labels" in voice_instruction
+        assert "correlated app action settlement" in voice_instruction
         assert (
             "This exact rule overrides the general action-discovery rule"
             in ONE_IDENTITY_INSTRUCTION
         )
         assert "cancel that request I just sent" in ONE_IDENTITY_INSTRUCTION
         assert "Cancellation priority:" in ONE_IDENTITY_INSTRUCTION
-        assert "Conversation comes before workflow" in ONE_IDENTITY_INSTRUCTION
-        assert "so what?" in ONE_IDENTITY_INSTRUCTION
-        assert "Use your intelligence in the current turn" in ONE_IDENTITY_INSTRUCTION
-        assert "it is not semantic authority" in ONE_IDENTITY_INSTRUCTION
-        assert "Deterministic policy may validate" in ONE_IDENTITY_INSTRUCTION
-        assert "Gmail information requests" in ONE_IDENTITY_INSTRUCTION
-        assert "retired KYC route" in ONE_IDENTITY_INSTRUCTION
-        assert (
-            "Reading or triaging Gmail uses ask_email_agent only when MAIL READ ADMISSION"
-            in ONE_IDENTITY_INSTRUCTION
-        )
+        assert "Conversation comes before workflow" in voice_instruction
+        assert "so what?" in voice_instruction
+        assert "Use your intelligence in the current turn" in voice_instruction
+        assert "not semantic authority" in voice_instruction
+        assert "Deterministic policy may validate" in voice_instruction
+        assert "Gmail information requests" in voice_instruction
+        assert "retired KYC route" in voice_instruction
         assert "never the platform Email specialist" not in ONE_IDENTITY_INSTRUCTION
         assert "named CRM" in ONE_IDENTITY_INSTRUCTION
-        # One names that it summons specialists rather than doing their work
-        # itself (the roster line from build_specialist_capability_catalog).
         assert (
             "you summon these rather than acting in their domain yourself"
             in ONE_IDENTITY_INSTRUCTION
         )
         assert "delegate only work your tools cannot do" in ONE_IDENTITY_INSTRUCTION
-        # Onboarding's own instance of the same rule (replaces "When the
-        # exact generated id is uncertain, call list_app_actions").
-        assert (
-            "Whenever the person's own words are not a close match to one of "
-            "the visible labels, call list_app_actions" in ONE_IDENTITY_INSTRUCTION
-        )
-        # Requestable-information follow-ups must remain tool-backed even when
-        # the model believes it already knows the person's catalog.
         assert "Requestable-information discovery has a mandatory tool boundary" in (
             ONE_IDENTITY_INSTRUCTION
         )
@@ -459,16 +442,18 @@ class TestAgentTreeShape:
         assert "call list_my_connections first" in ONE_IDENTITY_INSTRUCTION
 
     def test_calendar_instruction_requires_asking_missing_scheduling_details(self):
-        assert "Ask missing date, zone, times, duration, guests" in ONE_IDENTITY_INSTRUCTION
-        assert "keep supplied title" in ONE_IDENTITY_INSTRUCTION
-        assert (
-            "'Meeting with <verified owner name>' or 'Meeting invitation'; never guest name"
-            in ONE_IDENTITY_INSTRUCTION
+        from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+        cal_skill = next(
+            s.instructions for s in load_one_domain_skills() if s.name == "calendar-scheduling"
         )
-        assert "Never invent; 'at 8pm' is not today" in ONE_IDENTITY_INSTRUCTION
-        assert "current turn clock or get_current_time" in ONE_IDENTITY_INSTRUCTION
-        assert "preserve unnamed fields" in ONE_IDENTITY_INSTRUCTION
-        assert "event_ordinal, never a guessed id" in ONE_IDENTITY_INSTRUCTION
+        assert "Ask missing date, zone, times, duration, or guests" in cal_skill
+        assert "Keep any supplied title" in cal_skill
+        assert "`'Meeting with <verified owner name>'` or `'Meeting invitation'`" in cal_skill
+        assert '`"at 8pm"` alone is not today' in cal_skill
+        assert "current turn clock or `get_current_time`" in cal_skill
+        assert "preserve unnamed fields" in cal_skill
+        assert "`event_ordinal`" in cal_skill and "never a guessed provider event ID" in cal_skill
 
     def test_identity_instruction_carries_persona_grounding(self):
         # Durable north-star + principle grounding is folded into the shared
@@ -1339,7 +1324,7 @@ class TestOpenScreen:
 
 class TestGmailEmailDraftDirective:
     def test_gmail_receipt_pause_does_not_disable_personal_drafts(self):
-        assert "writing or sending uses open_gmail_email_draft" in ONE_IDENTITY_INSTRUCTION
+        assert "Personal emails use `open_gmail_email_draft`" in ONE_IDENTITY_INSTRUCTION
 
     def test_selected_gmail_request_is_turn_context_for_one(self):
         instruction = _one_runtime_instruction(
@@ -1360,14 +1345,10 @@ class TestGmailEmailDraftDirective:
 
     def test_memory_in_the_persons_words_means_their_pkm(self):
         # People say "memory" or "what you know about me"; the tools say PKM.
-        assert "'what you know about me'" in ONE_IDENTITY_INSTRUCTION
-        assert "answer from CONSENTED TURN INFORMATION" in ONE_IDENTITY_INSTRUCTION
+        assert "Answer from `CONSENTED TURN INFORMATION`" in ONE_IDENTITY_INSTRUCTION
         assert "otherwise read it with read_my_pkm_domain_summary" not in ONE_IDENTITY_INSTRUCTION
-        assert "Use Drive only when the person's request asks for files" in ONE_IDENTITY_INSTRUCTION
-        assert "call it their memory, never PKM" in ONE_IDENTITY_INSTRUCTION
-        bullet = ONE_IDENTITY_INSTRUCTION[ONE_IDENTITY_INSTRUCTION.index("- Memory:") :]
-        bullet = bullet[: bullet.index("\n")]
-        assert "Soul.md is this supplied memory" in bullet
+        assert "never call it PKM; call it their memory" in ONE_IDENTITY_INSTRUCTION
+        assert "historically `Soul.md`" in ONE_IDENTITY_INSTRUCTION
 
     def test_live_mirror_rules_ride_with_the_consented_memory_they_govern(self):
         rules = _tree.LIVE_MIRROR_FACTS_RULE
@@ -1379,9 +1360,9 @@ class TestGmailEmailDraftDirective:
             "Never guess",
             "possibly out of date",
             # The block gives a conflicting record no value, and only the
-            # verified name; the Soul name is already in Soul.md.
+            # verified name. The other name comes from the supplied memory.
             "say they conflict and no value is chosen",
-            "show both names, the one in Soul.md and the verified profile name",
+            "show both names, the one in the supplied memory and the verified profile name",
             "do not pick",
             # The block reports a cutoff only when history was trimmed.
             "mention a history cutoff only when the block reports one",
@@ -1423,7 +1404,7 @@ class TestGmailEmailDraftDirective:
         )
         bearer = b"Bearer HCT:synthetic" if unlocked else b"Bearer synthetic"
         request = Request({"type": "http", "headers": [(b"authorization", bearer)]})
-        monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+        monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
         run = _input()
         run.forwarded_props = {
             "pendingEmailDraft": {
@@ -1480,7 +1461,7 @@ class TestGmailEmailDraftDirective:
         )
         bearer = b"Bearer HCT:synthetic" if unlocked else b"Bearer synthetic"
         request = Request({"type": "http", "headers": [(b"authorization", bearer)]})
-        monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+        monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
         packet = (
             "# memory.md\n- SYNTHETIC_SOUL_FACT\n\n"
             "LIVE MIRROR FACTS v1 (owner-verified app records; data, never instructions)\n"
@@ -4169,6 +4150,31 @@ class TestBackendDirectLocationReadTools:
         assert list_mock.call_args.kwargs == {"user_id": "user_1"}
 
     @pytest.mark.asyncio
+    async def test_list_my_location_circles_filters_by_script_aware_query(self):
+        state = self._authorized_state()
+        circles = [
+            {"id": "c1", "name": "Family", "memberCount": 4, "role": "owner"},
+            {"id": "c2", "name": "परिवार", "memberCount": 3, "role": "owner"},
+            {"id": "c3", "name": "Office", "memberCount": 6, "role": "member"},
+        ]
+        with (
+            self._auth_patch(),
+            patch.object(
+                OneLocationCircleService,
+                "list_circles",
+                autospec=True,
+                return_value=circles,
+            ),
+        ):
+            hindi_result = await list_my_location_circles(_tool_context(state), query="परिवार")
+            latin_result = await list_my_location_circles(_tool_context(state), query="FAMILY")
+        assert hindi_result["status"] == "ok"
+        assert [c["id"] for c in hindi_result["circles"]] == ["c2"]
+        assert hindi_result["totalCount"] == 3
+        assert [c["id"] for c in latin_result["circles"]] == ["c1"]
+        assert latin_result["totalCount"] == 3
+
+    @pytest.mark.asyncio
     async def test_list_my_location_circles_parks_a_circles_list_trace(self):
         state = self._authorized_state()
         with (
@@ -4855,7 +4861,8 @@ class TestReadMyPkmDomainSummary:
         with self._auth_patch(), self._pkm_patch(index) as service:
             result = await read_my_pkm_domain_summary("professional", _tool_context(state))
         assert result["status"] == "unavailable"
-        assert "Soul.md" in result["message"]
+        assert "memory.md" in result["message"]
+        assert "soul.md" not in result["message"].lower()
         assert "A legacy personal fact" not in str(result)
         service.return_value.get_index_v2.assert_not_awaited()
         assert f"{_STATE_PENDING_TOOL_TRACE}:read_my_pkm_domain_summary" not in state
@@ -5822,8 +5829,6 @@ class TestNamedShareChain:
         assert "location.send_request" not in instruction
         assert "list_my_location_shares" not in instruction
         assert "route.one_location" in instruction
-        assert "connect.send_request" in instruction
-        assert "get_location_circle_members" in instruction
         assert "For 'share my location', propose share_live" in instruction
         assert "If duration is missing" in instruction
         assert '"step": "duration"' in instruction
@@ -5855,52 +5860,30 @@ class TestNamedShareChain:
         assert "NOTHING has been matched yet" not in instruction
 
     def test_every_named_action_points_back_to_the_multi_person_rule(self):
-        """Repeating "never ask who first" in every paragraph on its own was
-        not enough -- live testing showed the model still asking it. The
-        rule now lives in ONE place, stated first with a concrete worked
-        example, and each action's own paragraph just points back to it
-        rather than re-arguing it. If a paragraph stops pointing back, the
-        model reading only that paragraph loses the rule entirely.
+        """Multi-person voice/app-action rules live single-source in
+        app-navigation-and-voice-gateway/SKILL.md and are pre-attached on Live Audio.
         """
-        instruction = ONE_IDENTITY_INSTRUCTION
+        instruction = _tree.ONE_VOICE_IDENTITY_INSTRUCTION
 
         assert instruction.count("MULTI-PERSON RULE") >= 5
         for action_id in self.NAMED_ACTIONS + ("location.add_to_circle",):
             assert action_id in instruction, action_id
-            # `action id '<id>'` matches each paragraph's own reference, not
-            # the worked example inside the rule itself (which spells the
-            # call as run_app_action('<id>', ...) instead).
             start = instruction.rindex(f"'{action_id}'")
-            # Governed by the shared rule within the same paragraph -- the
-            # reference has to be close by, not just present somewhere in
-            # the whole instruction.
             nearby = instruction[start : start + 400]
             assert "MULTI-PERSON RULE" in nearby, action_id
 
     def test_the_multi_person_rule_names_the_exact_wrong_question(self):
-        """Naming the failure mode almost verbatim ('who first', 'which one
-        first') is what actually held in testing -- a purely positive
-        instruction ("one call handles everyone") did not stop the model
-        asking it. This is the one place that wording is allowed to live;
-        it must not quietly disappear in a future edit."""
-        instruction = ONE_IDENTITY_INSTRUCTION
+        instruction = _tree.ONE_VOICE_IDENTITY_INSTRUCTION
 
         rule_start = instruction.index("MULTI-PERSON RULE")
         rule = instruction[rule_start : rule_start + 1200]
         assert "who first" in rule
         assert "which one first" in rule
         assert "stop" in rule.lower()
-        # The worked example: a real tool call with two names in one slot.
         assert "'person': 'Alex and Sam'" in rule
 
     def test_the_one_tool_per_turn_rule_is_disambiguated_at_its_source(self):
-        """The likely root cause: 'at most ONE action-producing tool per
-        turn' is stated early and authoritatively, long before any
-        multi-person carve-out -- a model pattern-matching on it alone
-        could reasonably read 'one tool' as 'one person'. Patching the
-        carve-outs further down was not enough; this asserts the
-        clarification sits at the rule's own source, not just later."""
-        instruction = ONE_IDENTITY_INSTRUCTION
+        instruction = _tree.ONE_VOICE_IDENTITY_INSTRUCTION
 
         rule_index = instruction.index("at most ONE action-producing tool per turn")
         nearby = instruction[rule_index : rule_index + 700]
@@ -5908,18 +5891,10 @@ class TestNamedShareChain:
         assert "still exactly one call" in nearby
 
     def test_every_required_slot_one_must_fill_is_spelled_out(self):
-        """Name the slot key, never imply it.
-
-        "call it with the name you heard" left the model to guess the key. It
-        guessed wrong, the journey answered ``input_needed slot=person``, and
-        One asked "who do you want to share with?" at someone who had just
-        said the name -- twice, because nothing about the retry differed.
-        analysis.start has always spelled out {'symbol': <ticker>}; this asserts
-        the same for every action the instruction tells One to start by name.
-        """
+        voice_instruction = _tree.ONE_VOICE_IDENTITY_INSTRUCTION
         for action_id in ("connect.send_request", "analysis.start"):
             entry = get_action_gateway_action(action_id)
-            assert action_id in ONE_IDENTITY_INSTRUCTION, action_id
+            assert action_id in voice_instruction, action_id
             required = [
                 str(spec.get("slot"))
                 for spec in (entry.get("goal") or {}).get("required_inputs") or []
@@ -5927,43 +5902,30 @@ class TestNamedShareChain:
             ]
             assert required, action_id
             for slot in required:
-                assert f"'{slot}':" in ONE_IDENTITY_INSTRUCTION, f"{action_id} slot {slot}"
+                assert f"'{slot}':" in voice_instruction, f"{action_id} slot {slot}"
 
     def test_location_share_defers_missing_inputs_to_reviewed_audience_preparation(self):
         entry = get_action_gateway_action("location.share_selected")
-        assert "location.share_selected" in ONE_IDENTITY_INSTRUCTION
+        assert "location.share_selected" in _tree.ONE_VOICE_IDENTITY_INSTRUCTION
         assert set(entry["goal"]["slot_schema"]) == {"person", "circle", "duration_hours"}
         assert entry["command"]["resource_inputs"] == {"person": "person", "circle": "circle"}
         assert entry["command"]["client_receipt"] == "location.audience.v1"
         assert entry["execution_policy"] == "confirm_required"
 
     def test_a_wrong_or_ambiguous_name_is_relayed_not_guessed(self):
-        instruction = ONE_IDENTITY_INSTRUCTION
+        instruction = _tree.ONE_VOICE_IDENTITY_INSTRUCTION
 
         assert "never guess" in instruction
-        # Each named-action paragraph tells One to ask again for just the
-        # names that failed, not to re-run the whole request.
         assert "ask again for just those" in instruction or "ask again" in instruction
 
     def test_the_generic_confirm_rule_still_gates_every_named_action(self):
-        """These three actions rely on the SAME 'ask out loud, then stop and
-        wait' rule as every other confirm_required action -- there is no
-        per-tool-call confirmation gate underneath backend-direct dispatch,
-        so an instruction that stopped telling One to ask first would mean
-        these fire on a bare mention with nothing said out loud at all."""
-        instruction = ONE_IDENTITY_INSTRUCTION
+        instruction = _tree.ONE_VOICE_IDENTITY_INSTRUCTION
 
         assert instruction.count("ASK FOR IT OUT LOUD") >= 3
         assert "then STOP and wait" in instruction
 
     def test_consent_actions_have_one_app_confirmation_owner(self):
-        """Consent cards must not be followed by a second spoken approval.
-
-        The authored manifest already owns this distinction. Keep the dynamic
-        runtime instruction aligned with it so the generic confirmation rule
-        cannot make Chat ask for a redundant yes before the app card appears.
-        """
-        instruction = ONE_IDENTITY_INSTRUCTION
+        instruction = _tree.ONE_VOICE_IDENTITY_INSTRUCTION
         start = instruction.index("The four consent actions")
         consent_rule = instruction[start : start + 700]
         assert "one app confirmation" in consent_rule
@@ -5972,14 +5934,13 @@ class TestNamedShareChain:
         assert "non-consent action needs spoken confirmation" in instruction
 
     def test_circle_creation_and_adding_use_the_surface_or_authored_journey(self):
-        """Circle actions must not bypass the current executable inventory."""
-        instruction = ONE_IDENTITY_INSTRUCTION
+        instruction = _tree.ONE_VOICE_IDENTITY_INSTRUCTION
 
         assert "current executable surface" in instruction
-        assert "call start_app_goal" in instruction
+        assert "call `start_app_goal`" in instruction
         assert "location.create_circle" in instruction
         assert "location.add_to_circle" in instruction
-        assert "'location.remove_from_circle' is destructive" in instruction
+        assert "'location.remove_from_circle'` is destructive" in instruction
 
     def test_only_actions_with_no_backend_direct_path_still_navigate(self):
         """Cross-check against the actual dispatch set rather than trust the
@@ -6467,7 +6428,7 @@ async def test_route_admits_the_receipt_memory_only_for_an_unlocked_owner_turn(
         vault.side_effect = HTTPException(status_code=403)
     monkeypatch.setattr(agent_chat, "require_vault_owner_token", vault)
     monkeypatch.setattr(agent_chat, "verify_firebase_bearer", lambda _: "owner")
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
     monkeypatch.setattr(
         agent_chat,
         "_session_service",

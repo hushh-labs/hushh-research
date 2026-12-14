@@ -93,66 +93,35 @@ describe("voice compute follows verified owner hosting with ADK-native pod live"
   });
 
   it.each([
-    ["byoc", "pod_live"],
-    ["shared", "shared_live"],
-    ["pending", "none"],
-    ["unknown", "none"],
-    ["hussh_pods", "none"],
-    [undefined, "none"],
+    ["byoc", "user_gcp", "pod_live"],
+    ["hussh_pods", "ace", "pod_live"],
+    ["hussh_pods", "gcp", "pod_live"],
+    ["unplaced", undefined, "none"],
+    ["pending", "user_gcp", "none"],
+    ["unknown", "user_gcp", "none"],
+    [undefined, undefined, "none"],
   ])(
-    "selects %s without falling back to Shared or legacy pod_commands",
-    async (hostingMode, expected) => {
-      hosting.mockResolvedValue({ hostingMode, deploymentTarget: "user_gcp" });
+    "selects %s (%s) -> %s without falling back to Hub voice or legacy pod_commands",
+    async (hostingMode, deploymentTarget, expected) => {
+      hosting.mockResolvedValue({ hostingMode, deploymentTarget });
       render(view());
       await screen.findByText(expected);
+      expect(readiness).not.toHaveBeenCalled();
     },
   );
 
-  it("refreshes placement even with a cached ready hub and after focus", async () => {
-    window.sessionStorage.setItem(
-      "one_voice_readiness_v1:owner-a",
-      JSON.stringify({
-        at: Date.now(),
-        value: {
-          status: "resolved",
-          liveEnabled: true,
-          serverStatus: "ready",
-          model: "gemini-3.8-live",
-          location: "us-central1",
-          wsPath: "/api/one/voice/live",
-        },
-      }),
-    );
+  it("refreshes placement after focus without consulting any Hub voice readiness cache", async () => {
     hosting
-      .mockResolvedValueOnce({ hostingMode: "shared" })
+      .mockResolvedValueOnce({ hostingMode: "unplaced" })
       .mockResolvedValue({ hostingMode: "byoc", deploymentTarget: "user_gcp" });
     render(view());
-    await screen.findByText("shared_live");
+    await screen.findByText("none");
     act(() => {
       window.dispatchEvent(new Event("focus"));
     });
     await screen.findByText("pod_live");
     expect(hosting).toHaveBeenCalledTimes(2);
     expect(readiness).not.toHaveBeenCalled();
-  });
-
-  it("does not extend provider-cache lifetime when focus reuses it", async () => {
-    let now = 1_000_000;
-    vi.spyOn(Date, "now").mockImplementation(() => now);
-    hosting.mockResolvedValue({ hostingMode: "shared" });
-    render(view());
-    await screen.findByText("shared_live");
-    now += 9 * 60_000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
-    await waitFor(() => expect(hosting).toHaveBeenCalledTimes(2));
-    expect(readiness).toHaveBeenCalledOnce();
-    now += 2 * 60_000;
-    act(() => {
-      window.dispatchEvent(new Event("focus"));
-    });
-    await waitFor(() => expect(readiness).toHaveBeenCalledTimes(2));
   });
 
   it("refuses unavailable placement without arming either microphone", async () => {
@@ -190,7 +159,7 @@ describe("voice compute follows verified owner hosting with ADK-native pod live"
     mounted.rerender(view());
     await screen.findByText("pod_live");
     await act(async () => {
-      settle({ hostingMode: "shared" });
+      settle({ hostingMode: "unplaced" });
     });
     expect(screen.getByText("pod_live")).toBeTruthy();
   });

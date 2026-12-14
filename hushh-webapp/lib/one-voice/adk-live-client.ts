@@ -433,11 +433,33 @@ export class PodAdkLiveClient implements VoiceLiveClientLike {
       response = await mintLocalFlociPodSession(this.podBaseUrl, this.userId);
     } else {
       const { ApiService } = await import("@/lib/services/api-service");
-      response = await ApiService.ownerPodRequest("live/session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({}),
-      });
+      try {
+        response = await ApiService.ownerPodRequest("live/session", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+      } catch (error) {
+        if (error instanceof VoiceUnavailableError) throw error;
+        const code =
+          error && typeof error === "object" && "code" in error
+            ? String((error as { code?: unknown }).code || "")
+            : "";
+        const message = error instanceof Error ? error.message : "";
+        if (
+          code.includes("POD_LIVE_CONSENT_REAPPROVAL_REQUIRED") ||
+          message.includes("POD_LIVE_CONSENT_REAPPROVAL_REQUIRED")
+        ) {
+          throw new VoiceUnavailableError("consent_reapproval_required", {
+            code: "consent_reapproval_required",
+            status: 403,
+            cause: error,
+          });
+        }
+        throw new VoiceUnavailableError("provider_unavailable", {
+          cause: error,
+        });
+      }
     }
 
     if (!response.ok) {

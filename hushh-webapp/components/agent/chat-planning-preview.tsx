@@ -12,9 +12,12 @@ export type ChatPlanningOutcome =
   | { kind: "goal"; state: "saved"; goalId: string }
   | { kind: "goal"; state: "dismissed" }
   | { kind: "files"; state: "dismissed" }
-  | { kind: "files"; state: "scheduled" | "running" | "completed"; taskId: string };
+  | { kind: "files" | "schedule"; state: "scheduled" | "running" | "completed"; taskId: string }
+  | { kind: "schedule_view"; taskId?: string }
+  | { kind: "schedule_control"; state: "paused" | "scheduled" | "pending_delivery" | "cancelled" | "cancelling"; taskId: string };
 
 export function ChatPlanningReceipt({ outcome }: { outcome: ChatPlanningOutcome }) {
+  if (outcome.kind === "schedule_view") return null;
   if (outcome.kind === "goal") return (
     <p className="my-2 flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
       <span>{outcome.state === "saved" ? "Goal saved" : "Goal proposal dismissed"}</span>
@@ -23,7 +26,17 @@ export function ChatPlanningReceipt({ outcome }: { outcome: ChatPlanningOutcome 
       ) : null}
     </p>
   );
-  const label = { dismissed: "File schedule dismissed", scheduled: "File organization scheduled",
+  const label = outcome.kind === "schedule_control"
+    ? {
+        paused: "Run paused",
+        scheduled: "Run resumed",
+        pending_delivery: "Resuming run. Delivery is pending.",
+        cancelled: "Run cancelled",
+        cancelling: "Stopping run",
+      }[outcome.state]
+    : outcome.kind === "schedule"
+    ? { scheduled: "Run scheduled", running: "Run started", completed: "Run completed" }[outcome.state]
+    : { dismissed: "File schedule dismissed", scheduled: "File organization scheduled",
         running: "File run started", completed: "File run completed" }[outcome.state];
   const href = "taskId" in outcome
     ? scheduledTaskHref(outcome.taskId) : ROUTES.ONE_TASKS;
@@ -39,10 +52,11 @@ const reviewActions = {
   files: { label: "Choose file", dismiss: "Dismiss" },
 } as const;
 
-export function ChatPlanningPreview({ kind, title, description, onReview, onDismiss }: {
+export function ChatPlanningPreview({ kind, title, description, reviewLabel, onReview, onDismiss }: {
   kind: keyof typeof reviewActions;
   title: string;
   description: string;
+  reviewLabel?: string;
   onReview: () => void;
   onDismiss: () => void;
 }) {
@@ -58,13 +72,13 @@ export function ChatPlanningPreview({ kind, title, description, onReview, onDism
           { id: "root", component: "SurfaceCard", title, subtitle: description,
             children: ["actions"] },
           { id: "actions", component: "ActionRow", actions: [
-            { intent: "review", label: action.label, variant: "primary", requiresConfirmation: true },
+            { intent: "review", label: reviewLabel ?? action.label, variant: "primary", requiresConfirmation: true },
             { intent: "dismiss", label: action.dismiss, variant: "ghost" },
           ] },
         ],
       },
     }).get(surfaceId);
-  }, [description, kind, surfaceId, title]);
+  }, [description, kind, reviewLabel, surfaceId, title]);
 
   if (!surface) return null;
   return <A2uiSurfaceView surfaceId={surfaceId} surface={surface} hostOnly

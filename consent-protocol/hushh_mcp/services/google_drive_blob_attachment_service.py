@@ -171,6 +171,11 @@ class GoogleDriveBlobAttachmentService:
         except Exception:
             raise _invalid("Drive grant could not be verified", 503) from None
         row = result.data[0] if result.data else None
+        granted_scopes = set(str(row.get("scope_csv") or "").split()) if row else set()
+        accepted_drive_read_scopes = {
+            *GoogleConnectionService.scopes("drive", "read"),
+            "https://www.googleapis.com/auth/drive.readonly",
+        }
         if (
             not row
             or row.get("connection_status") != "connected"
@@ -183,9 +188,7 @@ class GoogleDriveBlobAttachmentService:
             or not isinstance(row.get("refresh_token_ciphertext"), str)
             or not row["refresh_token_ciphertext"]
             or not row.get("grant_updated_at")
-            or not set(GoogleConnectionService.scopes("drive", "read")).issubset(
-                str(row.get("scope_csv") or "").split()
-            )
+            or not (granted_scopes & accepted_drive_read_scopes)
         ):
             raise _invalid("Drive grant is no longer active", 403)
         try:

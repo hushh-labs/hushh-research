@@ -37,6 +37,10 @@ def test_stage_hub_audience_matches_exact_host_and_ignores_forwarded_host(
     stage_req = _make_request({"host": "stage---consent-protocol-rpphvsc3tq-uc.a.run.app"})
     assert expected_pod_hub_audience_for_request(stage_req) == stage_url
 
+    stage_api_req = _make_request({"host": "stage.api.hussh.ai"})
+    assert expected_pod_hub_audience_for_request(stage_api_req) == stage_url
+    assert pod_hub_stage_audience_for_host("stage.api.hussh.si") == stage_url
+
     live_req = _make_request(
         {
             "host": "consent-protocol-rpphvsc3tq-uc.a.run.app",
@@ -44,7 +48,11 @@ def test_stage_hub_audience_matches_exact_host_and_ignores_forwarded_host(
         }
     )
     assert expected_pod_hub_audience_for_request(live_req) == live_url
+    assert pod_hub_stage_audience_for_host("api.hussh.ai") is None
     assert pod_hub_stage_audience_for_host("evil.example.com") is None
+
+    monkeypatch.delenv("HUSSH_STAGE_HUB_BASE_URL", raising=False)
+    assert pod_hub_stage_audience_for_host("stage.api.hussh.ai") is None
 
 
 def test_prefix_gateway_base_url_pairs_with_dark_stage_host(
@@ -64,9 +72,12 @@ def test_prefix_gateway_base_url_pairs_with_dark_stage_host(
         _resolve_prefix_gateway_base_url("stage---consent-protocol-rpphvsc3tq-uc.a.run.app")
         == stage_prefix
     )
+    assert _resolve_prefix_gateway_base_url("stage.api.hussh.ai") == stage_prefix
+    assert _resolve_prefix_gateway_base_url("stage.api.hussh.si") == stage_prefix
     assert (
         _resolve_prefix_gateway_base_url("consent-protocol-rpphvsc3tq-uc.a.run.app") == live_prefix
     )
+    assert _resolve_prefix_gateway_base_url("api.hussh.ai") == live_prefix
     assert _resolve_prefix_gateway_base_url(None) == live_prefix
 
 
@@ -218,3 +229,56 @@ async def test_edge_gateway_and_virgin_standby_propagate_production_deploy_env(
         runtime.stop()
         os.environ.clear()
         os.environ.update(saved_env)
+
+
+def test_production_cors_includes_dark_stage_and_capacitor_origins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import server as consent_server
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    monkeypatch.setenv("CORS_ALLOWED_ORIGINS", "https://one.hushh.ai")
+
+    origins = consent_server._parse_cors_allowed_origins()
+    for expected in (
+        "https://one.hushh.ai",
+        "https://stage.one.hussh.si",
+        "https://stage.one.hussh.ai",
+        "https://stage.one.hushh.si",
+        "https://stage.one.hushh.ai",
+        "app://localhost",
+        "capacitor://localhost",
+        "ionic://localhost",
+        "https://localhost",
+    ):
+        assert expected in origins
+    assert "*" not in origins
+
+
+def test_explicit_production_passkey_rp_allowlist_merges_dark_stage_hosts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.vault_keys_service import VaultKeysService
+    from hushh_mcp.services.webauthn_service import get_webauthn_settings
+
+    monkeypatch.setenv(
+        "PASSKEY_ALLOWED_RP_IDS",
+        "localhost,127.0.0.1,one.hushh.ai,one.hussh.ai,one.hussh.si",
+    )
+    allowed = VaultKeysService._get_allowed_passkey_rp_ids()
+    for host in (
+        "one.hushh.ai",
+        "stage.one.hussh.ai",
+        "stage.one.hussh.si",
+        "stage.one.hushh.ai",
+        "stage.one.hushh.si",
+    ):
+        assert host in allowed
+    assert "uat.one.hushh.ai" not in allowed
+
+    monkeypatch.delenv("WEBAUTHN_ORIGINS", raising=False)
+    monkeypatch.delenv("WEBAUTHN_RP_ID", raising=False)
+    webauthn = get_webauthn_settings()
+    assert "https://stage.one.hussh.ai" in webauthn.origins
+    assert "https://stage.one.hussh.si" in webauthn.origins

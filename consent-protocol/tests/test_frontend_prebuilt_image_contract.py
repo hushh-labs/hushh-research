@@ -118,7 +118,7 @@ def test_image_build_steps_stay_identical_to_the_combined_build() -> None:
 
 
 def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract():
-    """Only the reviewed SDK and staging Location build arguments may differ."""
+    """Replay each reviewed change and reject any other recovery recipe drift."""
     source = "84b80bcab6b5b7a4de21a5a992d3c969dacba5b9"
     runtime = _steps(FRONTEND_IMAGE_BUILD)["resolve-google-contacts-client-config"]
     assert re.fullmatch(
@@ -144,6 +144,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
                 step["name"], step["env"] = runtime["name"], runtime["env"]
                 changed += 1
         historical["substitutions"]["_ONE_MAIN_CHAT_LOCATION_ENABLED"] = "false"
+        historical["substitutions"]["_PUPPY_ONE_ENABLED"] = ""
         build_step = next(
             step for step in historical["steps"] if step["id"] == "build-frontend-image"
         )
@@ -156,6 +157,10 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
         assert body.count(cache_note) == 1
         body = body.replace(cache_note, "")
         line_end = " " + chr(92) + "\n"
+        environment_arg = "  --build-arg NEXT_PUBLIC_APP_ENV=${_APP_ENV}" + line_end
+        puppy_arg = "  --build-arg NEXT_PUBLIC_PUPPY_ONE_ENABLED=${_PUPPY_ONE_ENABLED}" + line_end
+        assert body.count(environment_arg) == 1
+        body = body.replace(environment_arg, environment_arg + puppy_arg)
         check_in_arg = "  --build-arg NEXT_PUBLIC_ONE_LOCATION_NEARBY_CHECK_IN=${_ONE_LOCATION_NEARBY_CHECK_IN}"
         location_arg = "  --build-arg NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=${_ONE_MAIN_CHAT_LOCATION_ENABLED}"
         assert body.count(check_in_arg + line_end) == 1
@@ -163,6 +168,44 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             check_in_arg + line_end, check_in_arg + line_end + location_arg + line_end
         )
         if path == FRONTEND_BUILD:
+            resolve_step = next(
+                step
+                for step in historical["steps"]
+                if step["id"] == "resolve-google-contacts-client-config"
+            )
+            old_resolve_min_block = (
+                'require_non_negative_int "_CLOUD_RUN_MIN_INSTANCES" "${_CLOUD_RUN_MIN_INSTANCES}"\n'
+                'require_positive_int "_CLOUD_RUN_MAX_INSTANCES" "${_CLOUD_RUN_MAX_INSTANCES}"\n'
+                'require_positive_int "_CLOUD_RUN_CONCURRENCY" "${_CLOUD_RUN_CONCURRENCY}"\n'
+                'require_positive_int "_CLOUD_RUN_TIMEOUT_SECONDS" "${_CLOUD_RUN_TIMEOUT_SECONDS}"\n'
+                'if [[ "${_CLOUD_RUN_MAX_INSTANCES}" -lt "${_CLOUD_RUN_MIN_INSTANCES}" ]]; then\n'
+                '  echo "_CLOUD_RUN_MAX_INSTANCES must be greater than or equal to _CLOUD_RUN_MIN_INSTANCES." >&2\n'
+                "  exit 1\n"
+                "fi"
+            )
+            new_resolve_min_block = (
+                'min_instances_raw="${_CLOUD_RUN_MIN_INSTANCES}"\n'
+                'min_instances_service="$${min_instances_raw%%:*}"\n'
+                'if [[ "$${min_instances_raw}" == *:* ]]; then\n'
+                '  min_instances_revision="$${min_instances_raw#*:}"\n'
+                '  if [[ "$${min_instances_revision}" != "0" && "$${min_instances_revision}" != "1" ]]; then\n'
+                "    echo \"_CLOUD_RUN_MIN_INSTANCES revision minScale must be 0 or 1, got '$${min_instances_revision}'.\" >&2\n"
+                "    exit 1\n"
+                "  fi\n"
+                "fi\n"
+                'require_non_negative_int "_CLOUD_RUN_MIN_INSTANCES" "$${min_instances_service}"\n'
+                'require_positive_int "_CLOUD_RUN_MAX_INSTANCES" "${_CLOUD_RUN_MAX_INSTANCES}"\n'
+                'require_positive_int "_CLOUD_RUN_CONCURRENCY" "${_CLOUD_RUN_CONCURRENCY}"\n'
+                'require_positive_int "_CLOUD_RUN_TIMEOUT_SECONDS" "${_CLOUD_RUN_TIMEOUT_SECONDS}"\n'
+                'if [[ "${_CLOUD_RUN_MAX_INSTANCES}" -lt "$${min_instances_service}" ]]; then\n'
+                '  echo "_CLOUD_RUN_MAX_INSTANCES must be greater than or equal to _CLOUD_RUN_MIN_INSTANCES." >&2\n'
+                "  exit 1\n"
+                "fi"
+            )
+            assert resolve_step["args"][1].count(old_resolve_min_block) == 1
+            resolve_step["args"][1] = resolve_step["args"][1].replace(
+                old_resolve_min_block, new_resolve_min_block
+            )
             deploy_step = next(
                 step for step in historical["steps"] if step["id"] == "deploy-frontend"
             )
@@ -201,6 +244,35 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             deploy_step["args"][1] = deploy_step["args"][1].replace(
                 mail_env_tail, 'MAIL_API_ENDPOINT=${_MAIL_API_ENDPOINT}${stage_backend_env}"'
             )
+            cmd_anchor = "cmd=(\n  gcloud run deploy"
+            min_parse_prefix = (
+                'if [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then\n'
+                '  frontend_raw_min="${_CLOUD_RUN_MIN_INSTANCES}"\n'
+                "  frontend_min_flags=(\n"
+                '    "--min=$${frontend_raw_min%%:*}"\n'
+                '    "--min-instances=$${frontend_raw_min#*:}"\n'
+                "  )\n"
+                "else\n"
+                "  frontend_min_flags=(\n"
+                '    "--min=${_CLOUD_RUN_MIN_INSTANCES}"\n'
+                '    "--min-instances=0"\n'
+                "  )\n"
+                "fi\n\n"
+            )
+            assert deploy_step["args"][1].count(cmd_anchor) == 1
+            deploy_step["args"][1] = deploy_step["args"][1].replace(
+                cmd_anchor, min_parse_prefix + cmd_anchor
+            )
+            old_min_block = (
+                '  "--min=${_CLOUD_RUN_MIN_INSTANCES}"\n'
+                '  "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}"\n'
+                '  "--min-instances=0"\n'
+            )
+            new_min_block = (
+                '  "$${frontend_min_flags[@]}"\n  "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}"\n'
+            )
+            assert deploy_step["args"][1].count(old_min_block) == 1
+            deploy_step["args"][1] = deploy_step["args"][1].replace(old_min_block, new_min_block)
         assert historical == reviewed
     assert changed == 3
 

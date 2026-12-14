@@ -11,7 +11,11 @@ from api.middlewares.rate_limit import limiter
 from api.utils.private_no_store import PRIVATE_NO_STORE_HEADERS, PrivateNoStoreRoute
 from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
 from hushh_mcp.runtime_settings import one_todo_suggestions_enabled
-from hushh_mcp.services.one_todo_suggestions import TaskSuggestionRequest, suggest_tasks
+from hushh_mcp.services.one_todo_suggestions import (
+    TaskSuggestionInput,
+    suggest_tasks,
+    task_suggestion_input_enabled,
+)
 from hushh_mcp.services.owner_placement_guard import hub_content_owner, require_hub_content_current
 
 logger = logging.getLogger(__name__)
@@ -48,10 +52,10 @@ async def task_suggestion_status(owner: dict = Depends(require_vault_owner_token
 @limiter.limit("3/minute")
 async def todo_suggestions(
     request: Request,
-    body: TaskSuggestionRequest,
+    body: TaskSuggestionInput,
     owner: dict = Depends(hub_content_owner),
 ) -> JSONResponse:
-    if not one_todo_suggestions_enabled():
+    if not task_suggestion_input_enabled(body):
         raise HTTPException(503, "Task suggestions are not available yet.")
     user_id, token = owner["user_id"], owner.get("token", "")
 

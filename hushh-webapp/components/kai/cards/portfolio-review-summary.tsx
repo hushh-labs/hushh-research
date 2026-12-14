@@ -1,13 +1,12 @@
-import { formatCurrency } from "@/lib/kai/market-value-format";
 import { Card, CardContent } from "@/lib/morphy-ux/card";
 import { formatImportNumber } from "@/lib/kai/import/extraction-progress";
 
 interface PortfolioReviewSummaryProps {
-  totalValue: number;
-  unrealizedGainLoss: number;
+  totalValue?: string;
+  unrealizedGainLoss?: string;
   holdingCount: number;
   riskBucket: string;
-  cashBalance: number;
+  cashBalance?: string;
   loading?: boolean;
   gainLossAvailable?: boolean;
   gainLossCoveredCount?: number;
@@ -27,7 +26,6 @@ export function PortfolioReviewSummary({
   gainLossEligibleCount,
   preview,
 }: PortfolioReviewSummaryProps) {
-  const formattedGainLoss = `${unrealizedGainLoss > 0 ? "+" : ""}${formatCurrency(unrealizedGainLoss)}`;
   const partialCoverageNote =
     typeof gainLossCoveredCount === "number" &&
     typeof gainLossEligibleCount === "number" &&
@@ -36,9 +34,9 @@ export function PortfolioReviewSummary({
       ? ` (covers ${gainLossCoveredCount} of ${gainLossEligibleCount} investments)`
       : "";
   const facts = [
-    { label: "Portfolio value", value: formatCurrency(totalValue), partial: formatImportNumber(preview?.totalValue, preview?.currency) },
+    { label: "Portfolio value", value: totalValue, partial: formatImportNumber(preview?.totalValue, preview?.currency) },
     { label: loading && preview ? "Positions found" : "Positions", value: holdingCount.toLocaleString(), partial: preview?.positionsFound?.toLocaleString() },
-    { label: "Cash", value: formatCurrency(cashBalance), partial: formatImportNumber(preview?.cashBalance, preview?.currency) },
+    { label: "Cash", value: cashBalance, partial: formatImportNumber(preview?.cashBalance, preview?.currency) },
     { label: "Portfolio risk", value: riskBucket, className: "capitalize" },
   ];
   return (
@@ -56,7 +54,7 @@ export function PortfolioReviewSummary({
         </dl>
         {
           <p className="ui-text-row-description mt-3 border-t border-border pt-2 text-muted-foreground">
-            {loading ? <span aria-hidden="true" className="block h-4 w-40 rounded bg-muted motion-safe:animate-pulse" /> : <span className="motion-step-enter">{gainLossAvailable ? `${formattedGainLoss} unrealized gain / loss${partialCoverageNote}` : "Unrealized gain / loss not supplied"}</span>}
+            {loading ? <span aria-hidden="true" className="block h-4 w-40 rounded bg-muted motion-safe:animate-pulse" /> : <span className="motion-step-enter">{gainLossAvailable ? `${unrealizedGainLoss} unrealized gain / loss${partialCoverageNote}` : "Unrealized gain / loss not supplied"}</span>}
           </p>
         }
       </CardContent>

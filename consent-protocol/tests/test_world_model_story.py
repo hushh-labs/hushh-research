@@ -216,7 +216,7 @@ def story(monkeypatch, active_account_lifecycle):
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
     monkeypatch.setattr(
         "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode",
-        AsyncMock(return_value="shared"),
+        AsyncMock(return_value="hussh_pods"),
     )
     monkeypatch.setattr(jobs, "validate_first_party_owner_token", AsyncMock(return_value=object()))
     monkeypatch.setattr(jobs, "one_profile_research_enabled", lambda: True)

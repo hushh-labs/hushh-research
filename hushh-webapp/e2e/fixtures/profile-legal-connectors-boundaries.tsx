@@ -126,7 +126,7 @@ export function ProfilePage({ paneLocation }: { paneLocation?: ProfilePaneLocati
         rootContent={
           <div className="flex flex-col gap-6 pt-6">
             <SettingsGroup title="Your settings" separatorInset>
-              <SettingsRow title="Appearance & preferences" chevron testId="profile-preferences-row" onClick={() => updateView({ panel: "preferences", detail: null }, "push")} />
+              <SettingsRow title="Preferences" chevron testId="profile-preferences-row" onClick={() => updateView({ panel: "preferences", detail: null }, "push")} />
               <SettingsRow title="Account" chevron testId="profile-account-row" onClick={() => updateView({ panel: "account", detail: null }, "push")} />
               <SettingsRow
                 title="Connectors"

@@ -92,6 +92,9 @@ const CURATED_EQUITY_SECTORS: Record<string, string> = {
   // Consumer Discretionary
   AMZN: "Consumer Discretionary",
   TSLA: "Consumer Discretionary",
+  CCL: "Consumer Discretionary",
+  RCL: "Consumer Discretionary",
+  NCLH: "Consumer Discretionary",
   HD: "Consumer Discretionary",
   MCD: "Consumer Discretionary",
   NKE: "Consumer Discretionary",
@@ -100,7 +103,34 @@ const CURATED_EQUITY_SECTORS: Record<string, string> = {
   TJX: "Consumer Discretionary",
   BKNG: "Consumer Discretionary",
   ABNB: "Consumer Discretionary",
+  EXPE: "Consumer Discretionary",
+  MAR: "Consumer Discretionary",
+  HLT: "Consumer Discretionary",
+  MGM: "Consumer Discretionary",
+  WYNN: "Consumer Discretionary",
+  CMG: "Consumer Discretionary",
+  YUM: "Consumer Discretionary",
+  DRI: "Consumer Discretionary",
+  DPZ: "Consumer Discretionary",
+  LULU: "Consumer Discretionary",
+  ROST: "Consumer Discretionary",
+  BURL: "Consumer Discretionary",
+  ULTA: "Consumer Discretionary",
+  BBY: "Consumer Discretionary",
+  EBAY: "Consumer Discretionary",
+  ETSY: "Consumer Discretionary",
+  AZO: "Consumer Discretionary",
+  ORLY: "Consumer Discretionary",
+  TSCO: "Consumer Discretionary",
+  DHI: "Consumer Discretionary",
+  LEN: "Consumer Discretionary",
+  PHM: "Consumer Discretionary",
+  RIVN: "Consumer Discretionary",
+  LCID: "Consumer Discretionary",
   BABA: "Consumer Discretionary",
+  JD: "Consumer Discretionary",
+  PDD: "Consumer Discretionary",
+  MELI: "Consumer Discretionary",
   GM: "Consumer Discretionary",
   F: "Consumer Discretionary",
   // Consumer Staples
@@ -114,6 +144,18 @@ const CURATED_EQUITY_SECTORS: Record<string, string> = {
   CL: "Consumer Staples",
   MDLZ: "Consumer Staples",
   TGT: "Consumer Staples",
+  KR: "Consumer Staples",
+  SYY: "Consumer Staples",
+  GIS: "Consumer Staples",
+  KHC: "Consumer Staples",
+  HSY: "Consumer Staples",
+  STZ: "Consumer Staples",
+  MNST: "Consumer Staples",
+  KDP: "Consumer Staples",
+  EL: "Consumer Staples",
+  KVUE: "Consumer Staples",
+  DG: "Consumer Staples",
+  DLTR: "Consumer Staples",
   // Health Care
   LLY: "Health Care",
   UNH: "Health Care",
@@ -169,9 +211,20 @@ const CURATED_EQUITY_SECTORS: Record<string, string> = {
   UNP: "Industrials",
   RTX: "Industrials",
   LMT: "Industrials",
+  NOC: "Industrials",
+  GD: "Industrials",
   DE: "Industrials",
   UPS: "Industrials",
+  FDX: "Industrials",
   BA: "Industrials",
+  DAL: "Industrials",
+  UAL: "Industrials",
+  AAL: "Industrials",
+  LUV: "Industrials",
+  CSX: "Industrials",
+  NSC: "Industrials",
+  WM: "Industrials",
+  RSG: "Industrials",
   ETN: "Industrials",
   MMM: "Industrials",
   // Utilities
@@ -287,7 +340,18 @@ export function resolveEquitySector({
     .toUpperCase();
   const strippedSymbol = normalizedSymbol.replace(/\.(NS|BO)$/i, "");
 
-  // Broad-market index ETFs (e.g. VTI, VOO, SPY) should not be mislabelled as Financials
+  // Authoritative GICS mapping takes precedence for well-known stocks & broad ETFs
+  // so corrupted statement/provider sector tags (e.g. CCL mislabeled Utilities, SPY mislabeled Financials)
+  // never distort a user's sector breakdown.
+  if (normalizedSymbol) {
+    const curated =
+      CURATED_EQUITY_SECTORS[normalizedSymbol] ??
+      CURATED_EQUITY_SECTORS[normalizedSymbol.replace(/\./g, "-")] ??
+      CURATED_EQUITY_SECTORS[normalizedSymbol.replace(/-/g, ".")] ??
+      CURATED_EQUITY_SECTORS[strippedSymbol];
+    if (curated) return curated;
+  }
+
   if (
     BROAD_ETF_OVERRIDES.has(strippedSymbol) &&
     (!isSpecificSectorLabel(holdingSector) ||
@@ -306,13 +370,6 @@ export function resolveEquitySector({
   if (normalizedSymbol) {
     const universeSector = lookupTickerUniverseSector(normalizedSymbol);
     if (universeSector) return universeSector;
-
-    const curated =
-      CURATED_EQUITY_SECTORS[normalizedSymbol] ??
-      CURATED_EQUITY_SECTORS[normalizedSymbol.replace(/\./g, "-")] ??
-      CURATED_EQUITY_SECTORS[normalizedSymbol.replace(/-/g, ".")] ??
-      CURATED_EQUITY_SECTORS[strippedSymbol];
-    if (curated) return curated;
   }
 
   if (isSpecificSectorLabel(assetType)) {

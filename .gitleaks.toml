@@ -9,6 +9,24 @@ useDefault = true
     regex = '''(?i)(hushh_secret_|hushh_token_|pkm_key_)[a-z0-9\-_\.=]{16,64}'''
     tags = ["key", "api", "hushh", "secret"]
 
+[[rules]]
+    id = "google-oauth-access-token"
+    description = "Detected a Google OAuth 2.0 Access Token (ya29.*)"
+    regex = '''ya29\.[0-9A-Za-z\-_]{30,}'''
+    tags = ["key", "oauth", "google", "casa"]
+
+[[rules]]
+    id = "google-oauth-refresh-token"
+    description = "Detected a Google OAuth 2.0 Refresh Token (1//*)"
+    regex = '''1//[0-9A-Za-z\-_]{30,}'''
+    tags = ["key", "oauth", "google", "casa"]
+
+[[rules]]
+    id = "google-oauth-client-secret"
+    description = "Detected a Google OAuth Client Secret (GOCSPX-*)"
+    regex = '''GOCSPX-[0-9A-Za-z\-_]{20,}'''
+    tags = ["key", "oauth", "google", "casa"]
+
 # Source-aware exceptions for exact findings independently verified by Gitleaks
 # 8.24.2 history and current-tree reports. Rule, path, and source context must
 # all match; historical fixture exceptions also require their exact commit.

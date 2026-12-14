@@ -3,6 +3,7 @@
 import { canonicalJson } from "@/lib/services/owner-pod-crypto";
 import { base64AnyDecode, base64UrlEncode } from "@/lib/one/ai-selection-seal";
 import { SecretsVaultService, type SecretsVaultContext } from "./secrets-vault-service";
+import { normalizeVaultGovernance } from "./vault-governance";
 import { WebsiteCredentialError, type WebsiteCredentialItemV1 } from "./website-credential";
 
 export type BrowserLoginLeaseKey = Readonly<{ id: string; publicKey: string; expiresAt: number }>;
@@ -18,6 +19,9 @@ const credentialPlaintext = (item: WebsiteCredentialItemV1) => canonicalJson({ u
   ...(item.totp_secret ? { totpSecret: item.totp_secret } : {}) });
 /** Browser fill is narrower than Secrets storage. This check never changes the saved item. */
 export function assertBrowserCredentialFillEligible(item: WebsiteCredentialItemV1): void {
+  if (normalizeVaultGovernance(item.governance, "login").agentAccess === "never") {
+    throw new WebsiteCredentialError("WEBSITE_BROWSER_MANUAL_REQUIRED");
+  }
   const encoder = new TextEncoder();
   for (const value of [item.credential.username, item.value]) {
     const bytes = encoder.encode(value);

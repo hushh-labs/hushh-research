@@ -233,6 +233,7 @@ GET /api/one/referrals/circle-wars/leaderboard
 POST /api/one/referrals/circle-wars/participation
 GET /api/one/referrals/milestones
 GET /api/one/referrals/engagement
+POST /api/one/referrals/presence
 POST /api/one/capabilities/execute
 GET /api/one/commands/location/circle-name/active
 POST /api/one/commands/location/circle-name/{run_id}/submit
@@ -255,6 +256,9 @@ GET /api/one/connections/{counterpart_user_id}/context
 GET /api/one/connections/{counterpart_user_id}/information-scopes
 GET /api/one/connections/{counterpart_user_id}/scope-catalog
 GET /api/one/feed
+GET /api/one/feed/attention
+GET /api/one/feed/attention/capabilities
+GET /api/one/feed/attention/{case_id}
 GET /api/one/feed/live
 POST /api/one/feed/search
 POST /api/one/feed/funding-history

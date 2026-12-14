@@ -31,7 +31,7 @@ Rotation retains immutable historical backups. Owner deletion fences writes and
 cascades all versions. Responses and validation failures are private, uncached
 and do not echo key material. Request bodies are bounded before parsing.
 
-Migration480 registers the table and its lifecycle with the existing release
+Migration 493 registers the table and its lifecycle with the existing release
 manifest, environment schema contracts and runtime topology. It installs the
 canonical account-deletion guards. SQL rollback locks the table before checking
 for recovery records and refuses a nonempty table. Application rollback keeps

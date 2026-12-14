@@ -95,6 +95,7 @@ export function OneVoiceControl({
   const { user } = useAuth();
   const inputId = useId();
   const stackRef = useRef<HTMLDivElement | null>(null);
+  const suppressLaunchClickRef = useRef(false);
   const dock = useAgentDockSurface();
   const voiceExtrasVisible = !dock?.composerVisible && !dock?.suppressed;
 
@@ -175,7 +176,22 @@ export function OneVoiceControl({
   }, [focusPendingCard]);
 
   const start = useCallback(
-    (source: string) => {
+    (source: string, pointerId?: number) => {
+      if (typeof pointerId === "number" && typeof window !== "undefined") {
+        suppressLaunchClickRef.current = true;
+        const clear = (ev: PointerEvent) => {
+          if (ev.pointerId === pointerId) {
+            window.removeEventListener("pointerup", clear, true);
+            window.removeEventListener("pointercancel", clear, true);
+            // Release after any synthetic click dispatched on the same tap finishes.
+            window.setTimeout(() => {
+              suppressLaunchClickRef.current = false;
+            }, 0);
+          }
+        };
+        window.addEventListener("pointerup", clear, true);
+        window.addEventListener("pointercancel", clear, true);
+      }
       void session.start({ source }).catch(() => undefined);
     },
     [session],
@@ -302,7 +318,7 @@ export function OneVoiceControl({
           <form
             data-testid="one-voice-type-form"
             onSubmit={submitTyped}
-            className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center gap-2 px-[7px]"
+            className={AGENT_DOCK_ROW_CLASSNAME}
           >
             <button
               type="button"
@@ -400,7 +416,19 @@ export function OneVoiceControl({
             </div>
           </form>
         ) : active ? (
-          <div className="flex min-h-[calc(var(--agent-dock-resting-height,3.75rem)-2px)] w-full min-w-0 items-center px-[7px]">
+          <div
+            className="flex min-h-[calc(var(--agent-dock-resting-height,3rem)-2px)] w-full min-w-0 items-center py-px px-[var(--agent-dock-inline-padding,0.25rem)]"
+            onPointerDownCapture={() => {
+              suppressLaunchClickRef.current = false;
+            }}
+            onClickCapture={(event) => {
+              if (suppressLaunchClickRef.current) {
+                suppressLaunchClickRef.current = false;
+                event.preventDefault();
+                event.stopPropagation();
+              }
+            }}
+          >
             <VoiceStatePill
               phase={state.phase}
               speaking={state.speaking}
@@ -450,13 +478,13 @@ export function OneVoiceControl({
               aria-label="Talk to One"
               disabled={!session.enabled}
               onPointerDown={(event) => {
-                if (event.button === 0 && (event.isPrimary || !event.pointerType)) start("agent_bar");
+                if (event.button === 0 && (event.isPrimary || !event.pointerType)) start("agent_bar", event.pointerId);
               }}
               onClick={(event) => {
                 // Pointer starts on press, never again on the following click.
                 if (event.detail === 0) start("agent_bar");
               }}
-              className="agent-bar-voice-launcher group relative flex h-11 min-w-0 flex-1 touch-manipulation select-none items-center gap-2.5 rounded-l-full pl-0 pr-1 text-left text-[15.5px] font-normal tracking-[-0.01em] text-[color:var(--app-secondary-label)] transition-colors duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-60"
+              className="agent-bar-voice-launcher group relative flex h-11 min-w-0 flex-1 touch-manipulation select-none items-center gap-2 rounded-l-full pl-0 pr-1 text-left text-[15px] font-normal tracking-[-0.01em] text-[color:var(--app-secondary-label)] transition-colors duration-[var(--motion-popover-enter-duration,150ms)] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:text-[color:var(--app-label)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)] disabled:opacity-60"
             >
               <span
                 aria-hidden="true"

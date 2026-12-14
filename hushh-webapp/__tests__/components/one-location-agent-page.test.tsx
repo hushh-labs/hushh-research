@@ -2411,7 +2411,7 @@ describe("OneLocationAgentPage", () => {
       within(primary).getByRole("button", { name: "Share location" }),
     ).toHaveClass(
       "h-auto",
-      "min-h-9",
+      "min-h-11",
       "w-full",
       "max-w-[244px]",
       "mr-auto",
@@ -3633,6 +3633,9 @@ describe("OneLocationAgentPage", () => {
 
     expect(screen.queryByText("Ready for private sharing")).toBeNull();
     expect(screen.getByText("Connected · Location receiving unavailable")).toBeTruthy();
+    expect(
+      screen.getByTestId("one-location-share-send-link-fallback"),
+    ).toBeEnabled();
 
     fireEvent.click(
       screen.getByRole("button", {
@@ -10357,5 +10360,53 @@ describe("OneLocationAgentPage", () => {
 
     expect(await screen.findByText("Temporary link")).toBeTruthy();
     expect(screen.getByText("Duration")).toBeTruthy();
+  });
+
+  it("keeps the primary Now Share location CTA at a 44px minimum touch target", async () => {
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    await waitFor(() => expect(mockGetState).toHaveBeenCalled());
+
+    const shareButton = screen.getByRole("button", { name: /^Share location$/i });
+    expect(shareButton.className).toContain("min-h-11");
+  });
+
+  it("strips unrecognized ?action= slugs cleanly back to ?view=now", async () => {
+    mockLocationSearchParams("action=nonexistent-retired-slug");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    await waitFor(() =>
+      expect(mockRouterReplace).toHaveBeenCalledWith(
+        "/one/location?view=now",
+        { scroll: false },
+      ),
+    );
+  });
+
+  it("supports legacy ?tab=people deep links and normalizes them to ?view=people", async () => {
+    mockLocationSearchParams("tab=people");
+    mockGetState.mockResolvedValue({
+      ...locationState(),
+      ownerGrants: [],
+    });
+
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    await waitFor(() =>
+      expect(mockRouterReplace).toHaveBeenCalledWith(
+        "/one/location?view=people",
+        { scroll: false },
+      ),
+    );
   });
 });

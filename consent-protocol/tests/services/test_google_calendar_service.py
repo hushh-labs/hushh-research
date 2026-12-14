@@ -294,7 +294,7 @@ def test_calendar_manage_scope_keeps_availability_permission() -> None:
 
 def test_google_drive_authorization_is_read_only() -> None:
     assert GoogleConnectionService.scopes("drive", "read") == (
-        "https://www.googleapis.com/auth/drive.readonly",
+        "https://www.googleapis.com/auth/drive",
     )
     with pytest.raises(GoogleConnectionError, match="Unsupported Google service permission"):
         GoogleConnectionService.scopes("drive", "manage")

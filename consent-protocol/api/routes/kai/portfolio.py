@@ -1088,7 +1088,7 @@ def _derive_account_metadata_from_filename(filename: str) -> dict[str, Any]:
     name = str(filename or "").strip()
     if not name:
         return {}
-    stem = re.sub(r"\.(pdf|csv)$", "", name, flags=re.IGNORECASE).strip()
+    stem = re.sub(r"\.(pdf|csv|xlsx)$", "", name, flags=re.IGNORECASE).strip()
     stem = stem.replace("_", " ").replace("  ", " ")
 
     inferred: dict[str, Any] = {}
@@ -2679,21 +2679,33 @@ async def _portfolio_import_stream_generator(
 
     extraction_model = _resolve_portfolio_import_model()
 
-    async def current() -> None:
+    auth_cache_window_seconds = 2.5
+    last_authority_verified_at: float | None = None
+
+    async def current(*, force: bool = False) -> None:
+        nonlocal last_authority_verified_at
         if await request.is_disconnected():
             raise asyncio.CancelledError
+
+        if (
+            not force
+            and last_authority_verified_at is not None
+            and (time.monotonic() - last_authority_verified_at) < auth_cache_window_seconds
+        ):
+            return
 
         async def owner_active() -> None:
             if await validate_first_party_owner_token(user_id, consent_token) is None:
                 raise HTTPException(403, {"code": "IMPORT_AUTHORITY_EXPIRED"})
 
         await require_hub_content_current(user_id, "portfolio_import", owner_active)
+        last_authority_verified_at = time.monotonic()
         if await request.is_disconnected():
             raise asyncio.CancelledError
 
     try:
         async with asyncio.timeout(hard_timeout_seconds):
-            await current()
+            await current(force=True)
             yield stream.event(
                 "stage",
                 {
@@ -2907,7 +2919,7 @@ async def _portfolio_import_stream_generator(
                 detailed_holdings_raw if isinstance(detailed_holdings_raw, list) else []
             )
             if len(detailed_holdings) == 0:
-                await current()
+                await current(force=True)
                 yield stream.event(
                     "error",
                     {
@@ -3211,7 +3223,7 @@ async def _portfolio_import_stream_generator(
 
             parse_fallback_used = False
             if not quality_gate_allows_continue:
-                await current()
+                await current(force=True)
                 yield stream.event(
                     "aborted",
                     {
@@ -3287,7 +3299,7 @@ async def _portfolio_import_stream_generator(
                 total_value,
             )
 
-            await current()
+            await current(force=True)
             yield stream.event(
                 "complete",
                 {
@@ -3378,17 +3390,29 @@ async def start_portfolio_import_run(
 
     filename_lower = file.filename.lower()
     content_type = (file.content_type or "").lower()
-    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type
+    is_xlsx_upload = filename_lower.endswith(".xlsx") or "spreadsheetml.sheet" in content_type
+    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type or is_xlsx_upload
     is_pdf_upload = filename_lower.endswith(".pdf") or "pdf" in content_type
     if not (is_pdf_upload or is_csv_upload):
         raise HTTPException(
             status_code=400,
-            detail="Invalid file type. Please upload a PDF or CSV statement.",
+            detail="Invalid file type. Please upload a PDF, CSV, or XLSX statement.",
         )
 
     content = await file.read()
     if len(content) > _MAX_IMPORT_FILE_BYTES:
         raise HTTPException(status_code=400, detail=_MAX_IMPORT_FILE_SIZE_MESSAGE)
+
+    if is_xlsx_upload:
+        from hushh_mcp.agents.portfolio_import.parsers.xlsx_converter import (
+            InvalidXlsxStatementError,
+            convert_xlsx_to_csv_bytes,
+        )
+
+        try:
+            content = convert_xlsx_to_csv_bytes(content)
+        except InvalidXlsxStatementError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     state, run = await _IMPORT_RUN_MANAGER.start_or_get_active(
         user_id=user_id,
@@ -3520,17 +3544,29 @@ async def import_portfolio_stream(
 
     filename_lower = file.filename.lower()
     content_type = (file.content_type or "").lower()
-    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type
+    is_xlsx_upload = filename_lower.endswith(".xlsx") or "spreadsheetml.sheet" in content_type
+    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type or is_xlsx_upload
     is_pdf_upload = filename_lower.endswith(".pdf") or "pdf" in content_type
     if not (is_pdf_upload or is_csv_upload):
         raise HTTPException(
             status_code=400,
-            detail="Invalid file type. Please upload a PDF or CSV statement.",
+            detail="Invalid file type. Please upload a PDF, CSV, or XLSX statement.",
         )
 
     content = await file.read()
     if len(content) > _MAX_IMPORT_FILE_BYTES:
         raise HTTPException(status_code=400, detail=_MAX_IMPORT_FILE_SIZE_MESSAGE)
+
+    if is_xlsx_upload:
+        from hushh_mcp.agents.portfolio_import.parsers.xlsx_converter import (
+            InvalidXlsxStatementError,
+            convert_xlsx_to_csv_bytes,
+        )
+
+        try:
+            content = convert_xlsx_to_csv_bytes(content)
+        except InvalidXlsxStatementError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     state, run = await _IMPORT_RUN_MANAGER.start_or_get_active(
         user_id=user_id,

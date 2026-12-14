@@ -41,18 +41,25 @@ const vaultCheckInflight = new Map<
   Promise<{ status: number; payload: { hasVault: boolean; cached?: boolean; degraded?: boolean; error?: string; code?: string; hint?: string } }>
 >();
 
-function readFreshVaultCheck(userId: string): boolean | null {
-  const cached = vaultCheckCache.get(userId);
+function readFreshVaultCheck(cacheKey: string): boolean | null {
+  const cached = vaultCheckCache.get(cacheKey);
   if (!cached) return null;
   if (Date.now() - cached.cachedAt > ROUTE_CACHE_TTL_MS) {
-    vaultCheckCache.delete(userId);
+    vaultCheckCache.delete(cacheKey);
     return null;
   }
   return cached.hasVault;
 }
 
-function writeVaultCheck(userId: string, hasVault: boolean): void {
-  vaultCheckCache.set(userId, {
+function writeVaultCheck(cacheKey: string, hasVault: boolean): void {
+  // Never cache negative vault existence on the proxy: a fresh user setting up
+  // a vault (e.g. after switching environments) must observe hasVault=true on
+  // the very next request without waiting 60s for a stale negative TTL.
+  if (!hasVault) {
+    vaultCheckCache.delete(cacheKey);
+    return;
+  }
+  vaultCheckCache.set(cacheKey, {
     hasVault,
     cachedAt: Date.now(),
   });
@@ -91,6 +98,16 @@ export async function GET(request: NextRequest) {
           reason: validation.error,
           userId,
         });
+        if (validation.unavailable) {
+          return withRequestIdJson(
+            requestId,
+            {
+              error: "Authentication service temporarily unavailable",
+              code: "AUTH_SERVICE_UNAVAILABLE",
+            },
+            { status: 503 }
+          );
+        }
         return withRequestIdJson(
           requestId,
           {
@@ -100,14 +117,30 @@ export async function GET(request: NextRequest) {
           { status: 401 }
         );
       }
+
+      if (validation.userId && validation.userId !== userId) {
+        logSecurityEvent("VAULT_CHECK_REJECTED", {
+          reason: "user_id_mismatch",
+          userId,
+        });
+        return withRequestIdJson(
+          requestId,
+          { error: "Access denied for requested user", code: "AUTH_FORBIDDEN" },
+          { status: 403 }
+        );
+      }
     }
 
-    const cached = readFreshVaultCheck(userId);
+    const backendUrl = getPythonApiUrl(request);
+    const cacheKey = `${backendUrl}:${userId}`;
+    const forceFresh = searchParams.get("fresh") === "1";
+
+    const cached = forceFresh ? null : readFreshVaultCheck(cacheKey);
     if (cached !== null) {
       return withRequestIdJson(requestId, { hasVault: cached, cached: true });
     }
 
-    const existing = vaultCheckInflight.get(userId);
+    const existing = forceFresh ? undefined : vaultCheckInflight.get(cacheKey);
     if (existing) {
       const deduped = await existing;
       return withRequestIdJson(
@@ -124,7 +157,7 @@ export async function GET(request: NextRequest) {
       // a single timeout while the DB pool warms up. Only timeouts (AbortError)
       // and 5xx responses are retried; 404 and 4xx return immediately.
       const attempt = async (timeoutMs: number) =>
-        fetch(`${getPythonApiUrl(request)}/db/vault/check`, {
+        fetch(`${backendUrl}/db/vault/check`, {
           method: "POST",
           headers: createUpstreamHeaders(requestId, {
             "Content-Type": "application/json",
@@ -159,7 +192,7 @@ export async function GET(request: NextRequest) {
         .catch(async () => ({ error: await response.text().catch(() => "") }));
 
       if (response.status === 404) {
-        writeVaultCheck(userId, false);
+        writeVaultCheck(cacheKey, false);
         return {
           status: 200,
           payload: { hasVault: false },
@@ -189,22 +222,22 @@ export async function GET(request: NextRequest) {
       }
 
       const hasVault = Boolean(payload?.hasVault);
-      writeVaultCheck(userId, hasVault);
+      writeVaultCheck(cacheKey, hasVault);
       return {
         status: 200,
         payload: { hasVault },
       };
     })().finally(() => {
-      if (vaultCheckInflight.get(userId) === load) {
-        vaultCheckInflight.delete(userId);
+      if (vaultCheckInflight.get(cacheKey) === load) {
+        vaultCheckInflight.delete(cacheKey);
       }
     });
 
-    vaultCheckInflight.set(userId, load);
+    vaultCheckInflight.set(cacheKey, load);
     const result = await load;
 
     if (result.status !== 200) {
-      const cached = readFreshVaultCheck(userId);
+      const cached = readFreshVaultCheck(cacheKey);
       if (result.status >= 500 && cached !== null) {
         return withRequestIdJson(
           requestId,
@@ -228,7 +261,7 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const userId = searchParams.get("userId");
     if (userId) {
-      const cached = readFreshVaultCheck(userId);
+      const cached = readFreshVaultCheck(`${getPythonApiUrl(request)}:${userId}`);
       if (cached !== null) {
         return withRequestIdJson(
           requestId,

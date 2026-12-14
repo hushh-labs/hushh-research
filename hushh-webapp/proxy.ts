@@ -208,6 +208,30 @@ function routeRequest(request: NextRequest) {
 /** Indexing protection supplements, and never replaces, auth/vault checks. */
 export function proxy(request: NextRequest) {
   const response = routeRequest(request);
+  if (!response.headers.has("X-Content-Type-Options")) {
+    response.headers.set("X-Content-Type-Options", "nosniff");
+  }
+  if (!response.headers.has("X-Frame-Options")) {
+    response.headers.set("X-Frame-Options", "SAMEORIGIN");
+  }
+  if (!response.headers.has("Referrer-Policy")) {
+    response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  }
+  const forwardedProto = (request.headers.get("x-forwarded-proto") || "")
+    .split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  if (
+    !response.headers.has("Strict-Transport-Security") &&
+    (process.env.NODE_ENV === "production" ||
+      request.nextUrl.protocol === "https:" ||
+      forwardedProto === "https")
+  ) {
+    response.headers.set(
+      "Strict-Transport-Security",
+      "max-age=31536000; includeSubDomains",
+    );
+  }
   const deploySha = String(process.env.HUSHH_DEPLOY_SHA || "").trim();
   if (/^[a-f0-9]{40}$/.test(deploySha)) {
     response.headers.set("x-hushh-web-release", deploySha);

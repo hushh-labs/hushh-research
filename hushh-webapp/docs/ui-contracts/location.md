@@ -24,6 +24,13 @@ legacy Activity/trips block and standalone places-history components must not
 be counted as additional current tabs merely because their code or tests exist.
 Reachability and retained compatibility surfaces are identified below.
 
+Location's web workspace and query-based task screens use the shared `agent`
+measure. The top shell consumes that same measure, so the tab rail and body
+share their left and right edges at desktop and phone widths. Links uses the
+shared row-title and row-description typography roles in draft and live states;
+supporting text wraps on narrow screens. Tabbed top chrome has no fade extension
+below its reserved boundary, keeping the first content block clear of the blur.
+
 Exact app-authored literals are quoted. `{values}` mean values supplied by the
 current person, recipient, server, provider, locale, clock or model. OS permission
 prompts, native share targets, Google map/provider responses and generated agent
@@ -695,7 +702,7 @@ Map markers refresh on shared visible idle clock5s, outgoing share count30s; vis
 | Outgoing person in header or tray | Name; header pin match shows **On your map**; accessible **Show {name} on your map** or **Manage your location share with {name}** | Matching incoming pin (case-insensitive display-label match) focuses it; otherwise closes map to Location root. No selected-person/grant query is carried on this fallback. Do not claim stable-ID match. |
 | Tray toggle | **Show people** / **Hide people**, `aria-expanded` | Local expand/collapse only, no API. Collapsed badge caps display **9+**, not a product member cap; expanded avatar preview uses at most3 identities. |
 | Tray header | With presence `{N} nearby · {M} sharing`, `{N} nearby`, `{M} sharing · none nearby`, **No one nearby**; without presence `{M} on your map` or **No one sharing yet** | Counts incoming markers and active Nearby attendees separately; local projection. |
-| Search | Hidden label **Find a person**, placeholder **Search** | Local A–Z/relevance filter shared by both incoming markers and Nearby attendee list; no API. No match **No matches.** |
+| Search | Hidden label **Find a person**, placeholder **Search people** | Local A–Z/relevance filter shared by both incoming markers and Nearby attendee list; no API. No match **No matches.** |
 | Incoming people | List **Live locations shared with you**; button **Show {person} on the map**; title `{person} — live now` | Selects marker, clears search, collapses tray, moves camera to coordinate zoom15. Stale subtitle `last seen just now`, `last seen {M}m ago`, `last seen {H}h ago`, `last seen {D}d ago`; exact stale accessible template **Show {person} on the map. Last seen {lastSeen}.** and title `{person} — last seen {lastSeen}` where helper already includes `last seen` (source currently repeats phrase). |
 | Empty incoming | **Pins appear when someone shares.** | No invented pin or map permission error. |
 | Selected strip | Name; non-self **Sharing now** | Informational; no detail/remove/directions menu. |

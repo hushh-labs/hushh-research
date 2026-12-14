@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from api.utils.private_no_store import PrivateNoStoreRoute
@@ -202,6 +202,8 @@ async def run_mail_todos(**door: Any) -> dict:
             "scope": "recent_threads",
         }
     except GmailMetadataError as exc:
+        if exc.code in {"connect_required", "reconnect_required"}:
+            raise _refuse(409, "MAIL_CONNECTION_REQUIRED") from None
         raise _refuse(503 if exc.code == "retryable" else 409, "MAIL_READ_UNAVAILABLE") from None
 
 
@@ -320,7 +322,7 @@ async def task_suggestions_route(
     authorization: str | None = Header(default=None),
 ) -> JSONResponse:
     from api.routes.one.pod_commands import _admitted
-    from hushh_mcp.services.one_todo_suggestions import TaskSuggestionRequest
+    from hushh_mcp.services.one_todo_suggestions import TaskSuggestionInput
 
     door = await _door(x_consent_token, authorization)
     await _suggestion_owner(door)
@@ -334,7 +336,7 @@ async def task_suggestions_route(
                 if len(raw) > 160_000:
                     raise _refuse(413, "TASK_REQUEST_TOO_LARGE")
         try:
-            body = TaskSuggestionRequest.model_validate_json(raw)
+            body = TypeAdapter(TaskSuggestionInput).validate_json(raw)
         except (ValidationError, ValueError):
             raise _refuse(422, "INVALID_TASK_REQUEST") from None
         # Existing bounded execution, drain admission, disconnect cancellation and cleanup.

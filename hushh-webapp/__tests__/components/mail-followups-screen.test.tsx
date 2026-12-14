@@ -4,10 +4,11 @@
  * caused it, and a draft the Overview asked for creates nothing until it is saved.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MailFollowupsScreen, type MailDraftRequest } from "@/components/gmail/mail-followups-screen";
+import { checkMailFollowup } from "@/components/gmail/mail-followups-session-watch";
 import type { MailFollowup } from "@/lib/mail/mail-followup-model";
 import { SendRefused, SendUnconfirmed } from "@/lib/services/mail-followups-service";
 
@@ -99,6 +100,37 @@ describe("a draft the Overview asked for", () => {
     expect(mail.draft).toHaveBeenLastCalledWith(box, request.sourceId, request.expectation, expect.anything(), expect.objectContaining({ onNotes: expect.any(Function) }));
   });
 
+  it("shows the real stage and the words as they are written, then the draft in their place", async () => {
+    const mail = services();
+    let finish: (value: { to: string; subject: string; body: string }) => void = () => undefined;
+    mail.draft.mockImplementationOnce((async (_box: unknown, _source: unknown, _ask: unknown, _signal: unknown, extra: { onProgress?: (p: unknown) => void }) => {
+      extra.onProgress?.({ stage: "reading", again: false, text: "" });
+      extra.onProgress?.({ stage: "writing", again: false, text: "Hi Morgan,\n\nThirty days" });
+      return new Promise((resolve) => { finish = resolve as typeof finish; });
+    }) as never);
+    render(<MailFollowupsScreen session={session} account={box.account} connection={box.connection}
+      verifiedAddress={box.address} savedTasks={Promise.resolve({tasks: []}) as never}
+      draftRequest={request} mail={mail as never} onDraftSaved={vi.fn()} />);
+    expect(await screen.findByTestId("draft-words")).toHaveTextContent("Hi Morgan, Thirty days");
+    expect(screen.getByRole("status")).toHaveTextContent("Writing your reply…");
+    act(() => finish({ to: "morgan@example.test", subject: "Re: Payment terms", body: "Hi Morgan,\n\nThirty days works for us." }));
+    expect(await screen.findByLabelText("Message")).toHaveValue("Hi Morgan,\n\nThirty days works for us.");
+    expect(screen.queryByTestId("draft-words")).toBeNull();
+  });
+
+  it("says it is writing again when a repair replaces the words", async () => {
+    const mail = services();
+    mail.draft.mockImplementationOnce((async (_b: unknown, _s: unknown, _a: unknown, _sig: unknown, extra: { onProgress?: (p: unknown) => void }) => {
+      extra.onProgress?.({ stage: "writing", again: true, text: "Hi Morgan, a new try" });
+      return new Promise(() => undefined);
+    }) as never);
+    render(<MailFollowupsScreen session={session} account={box.account} connection={box.connection}
+      verifiedAddress={box.address} savedTasks={Promise.resolve({tasks: []}) as never}
+      draftRequest={request} mail={mail as never} onDraftSaved={vi.fn()} />);
+    expect(await screen.findByText("Writing it again to fix a detail…")).toBeVisible();
+    expect(screen.getByTestId("draft-words")).toHaveTextContent("Hi Morgan, a new try");
+  });
+
   it("opens for review and creates no Task until it is saved", async () => {
     const { mail } = mount();
     expect(await screen.findByRole("heading", { name: "Review draft" })).toBeVisible();
@@ -144,6 +176,38 @@ describe("a draft the Overview asked for", () => {
     expect(change.sent.source).toBe(sid("sentmail"));
     expect(change.keepOpen).toBeUndefined();
     expect(screen.queryByRole("heading", { name: "Review draft" })).toBeNull();
+  });
+
+  it("sends a message for the person who must act as itself, and leaves the sender's request open", async () => {
+    const mail = services();
+    mail.draft.mockResolvedValue({ to: "raj@example.test", subject: "Missed call", body: "Hi Raj,\n\nCould you share times with Frieda?", delegate: true } as never);
+    mount(mail);
+    expect(await screen.findByRole("heading", { name: "Review draft" })).toBeVisible();
+    expect(screen.getByText("raj@example.test")).toBeVisible();
+    // Saving or scheduling would bind this message to the sender's email: neither is offered.
+    expect(screen.queryByRole("button", { name: "Save for review" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve and schedule" })).toBeNull();
+    expect(screen.queryByLabelText("Keep this open until they reply")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send now" }));
+    await waitFor(() => expect(screen.getByText("Sent. This request stays open until you have what you need.")).toBeVisible());
+    expect(mail.sendReply.mock.calls[0]![1]).toMatchObject({ draft: expect.objectContaining({ to: "raj@example.test", delegate: true }) });
+    // The card is not recorded as answered, and the outcome is never looked for in the original thread.
+    expect(todos.updateMail).not.toHaveBeenCalled();
+    expect(mail.reconcileSend).not.toHaveBeenCalled();
+  });
+
+  it("cannot send a message for the person who must act when no address was found, and says why", async () => {
+    const mail = services();
+    mail.draft.mockImplementation((async (...args: unknown[]) => {
+      (args[4] as { onNotes?: (n: unknown) => void }).onNotes?.({ missing: ["I could not find Raj's email address in this conversation or your mailbox."], replyAllCc: [], suggestions: [] });
+      return { to: "", subject: "Missed call", body: "Hi Raj,\n\nCould you share times with Frieda?", delegate: true };
+    }) as never);
+    mount(mail);
+    expect(await screen.findByRole("heading", { name: "Review draft" })).toBeVisible();
+    expect(screen.getByText("No address yet")).toBeVisible();
+    expect(screen.getByTestId("draft-missing")).toHaveTextContent("could not find Raj's email address");
+    expect(screen.getByRole("button", { name: "Send now" })).toBeDisabled();
+    expect(screen.getByLabelText("Message")).toHaveValue("Hi Raj,\n\nCould you share times with Frieda?");
   });
 
   it("shows Sending… while it works and ignores a second click", async () => {
@@ -324,6 +388,24 @@ it("opens a completed text reply directly and drafts against the received messag
   fireEvent.click(screen.getByRole("button", {name: "Draft reply"}));
   await screen.findByLabelText("Message");
   expect(mail.draft).toHaveBeenCalledWith(box, received.source, expect.stringContaining("acknowledgement"), expect.anything(), expect.objectContaining({ onNotes: expect.any(Function) }));
+});
+
+it("shows a long link in the opened email as one short blue link that opens the whole address", async () => {
+  const tracking = "Ab1/".repeat(110);
+  const address = `https://pehchaan-dr.hdfc.bank.in:443/kycengine/ekyc?jid=${tracking}=`;
+  const { mail, rerenderWith } = mount(services(), null);
+  mail.open.mockResolvedValueOnce({ subject: "KYC pending", sender: "HDFC Bank", body: `Click on the link below to proceed:\n\n${address}\n\nWarm regards,`, files: [], body_truncated: false });
+  const received = { source: sid("received-kit"), filename: null };
+  const task = { id: KEY, title: finding.title, status: "done", sourceAgent: "gmail", revision: 2, mailFollowup: { ...finding, received } };
+  rerenderWith(Promise.resolve({ tasks: [task] }));
+  fireEvent.click(await screen.findByRole("button", { name: "View reply" }));
+  const link = await screen.findByRole("link");
+  expect(link).toHaveTextContent("pehchaan-dr.hdfc.bank.in/kycengine/ekyc");
+  expect(link).toHaveAttribute("href", new URL(address).href);
+  expect(link).toHaveAttribute("target", "_blank");
+  expect(link).toHaveAttribute("rel", "noopener noreferrer");
+  expect(link.textContent!.length).toBeLessThanOrEqual(40);
+  expect(screen.queryByText(new RegExp(tracking.slice(0, 16)))).toBeNull();
 });
 
 describe("a draft for an email that is already tracked, or about to be", () => {
@@ -865,5 +947,61 @@ describe("files on a reply", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send now" }));
     await waitFor(() => expect(mail.sendReply).toHaveBeenCalledTimes(2));
     expect(mail.reconcileSend).not.toHaveBeenCalled();
+  });
+});
+
+describe("the mailbox check and the draft for a task run together", () => {
+  const owed = { id: KEY, title: finding.title, status: "pending", sourceAgent: "gmail", revision: 1, mailFollowup: finding };
+  const check = vi.mocked(checkMailFollowup);
+  async function open() {
+    const view = mount(services(), null);
+    view.rerenderWith(Promise.resolve({ tasks: [owed] }));
+    fireEvent.click(await screen.findByRole("button", { name: "Draft reply" }));
+    expect(await screen.findByLabelText("What would you like to say?")).toBeInTheDocument();
+    return view;
+  }
+  const pending = <T,>() => {
+    let settle!: (value: T) => void;
+    const promise = new Promise<T>((resolve) => (settle = resolve));
+    return { promise, settle };
+  };
+
+  it("asks the writer at once instead of after the mailbox check, and shows the draft when nothing arrived", async () => {
+    const { mail } = await open();
+    const slow = pending<boolean>();
+    check.mockReturnValueOnce(slow.promise as never);
+    fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
+
+    // The check has not answered, and the writer is already working.
+    await waitFor(() => expect(mail.draft).toHaveBeenCalledTimes(1));
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(screen.queryByLabelText("Message")).toBeNull();
+
+    slow.settle(false);
+    expect(await screen.findByLabelText("Message")).toHaveValue("Thirty days works for us.");
+  });
+
+  it("throws the draft away and says the reply arrived when the check finds it", async () => {
+    const { mail } = await open();
+    const slow = pending<boolean>();
+    check.mockReturnValueOnce(slow.promise as never);
+    todos.load.mockResolvedValue({ tasks: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
+    await waitFor(() => expect(mail.draft).toHaveBeenCalledTimes(1));
+    const writerSignal = mail.draft.mock.calls[0]![3] as unknown as AbortSignal;
+
+    slow.settle(true);
+    expect(await screen.findByText("The requested reply arrived.")).toBeVisible();
+    expect(writerSignal.aborted).toBe(true);
+    expect(screen.queryByLabelText("Message")).toBeNull();
+  });
+
+  it("cancels the writer when the check itself fails, and shows that failure", async () => {
+    const { mail } = await open();
+    check.mockRejectedValueOnce(new Error("Mailbox temporarily unavailable."));
+    fireEvent.click(screen.getByRole("button", { name: "Draft reply" }));
+    await waitFor(() => expect(mail.draft).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("Mailbox temporarily unavailable.")).toBeVisible();
+    expect((mail.draft.mock.calls[0]![3] as unknown as AbortSignal).aborted).toBe(true);
   });
 });

@@ -72,7 +72,7 @@ WITH teams AS (
 ), scores AS (
   SELECT cr.circle_id, count(*)::int AS score, max(cr.contributed_at) AS reached_at
     FROM one_referral_circle_contributions cr
-    JOIN one_referral_relationships r ON r.id = cr.relationship_id AND r.status = 'qualified'
+    JOIN one_referral_visible_relationships r ON r.id = cr.relationship_id AND r.status = 'qualified'
    WHERE cr.round_id = CAST(:week AS UUID)
    GROUP BY cr.circle_id
 ), totals AS (

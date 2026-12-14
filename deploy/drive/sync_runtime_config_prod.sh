@@ -12,6 +12,13 @@ esac
 case "${PRODUCTION_DRIVE_ACTIVE:-}" in true|false) ;; *) exit 1 ;; esac
 nearby_mode=""
 if [[ -n "${NEARBY_CHECK_IN_COHORT:-}" ]]; then nearby_mode=production; fi
+connector_audience_flags=(--connector-production-all-users "true")
+if [[ -n "${CONNECTOR_PRODUCTION_OWNER_COHORT:-}" ]]; then
+  connector_audience_flags=(
+    --connector-production-all-users "false"
+    --connector-production-owner-cohort "${CONNECTOR_PRODUCTION_OWNER_COHORT}"
+  )
+fi
 "${PROTOCOL_PYTHON:?protocol runtime required}" scripts/ops/sync_backend_runtime_secrets.py "${candidate_flags[@]}" \
   --project "${GCP_PROJECT_ID}" \
   --environment production \
@@ -42,7 +49,7 @@ if [[ -n "${NEARBY_CHECK_IN_COHORT:-}" ]]; then nearby_mode=production; fi
   --drive-document-sharing "${PRODUCTION_DRIVE_ACTIVE:?Drive mode required}" \
   --gmail-chat-reads "true" \
   --google-drive-chat-reads "${PRODUCTION_DRIVE_ACTIVE:?Drive mode required}" \
-  --connector-production-all-users "true" \
+  "${connector_audience_flags[@]}" \
   --curated-mcp-connectors "$PROD_CURATED_MCP_CONNECTORS" \
   --production-drive-candidate-secret "${DRIVE_CANDIDATE_RUNTIME_SECRET}" \
   --one-location-read-only-state-enabled "false" \

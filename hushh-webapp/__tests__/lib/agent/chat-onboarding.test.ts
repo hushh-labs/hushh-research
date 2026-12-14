@@ -105,8 +105,7 @@ describe("chat onboarding sequence", () => {
 });
 
 describe("custom name and tone saving", () => {
-  it("accepts a custom name only in the explicit field and retries a failed save", () => {
-    expect(run(start().state, { type: "custom_name", name: "Atlas", anchor: null }).effects).toEqual([]);
+  it("takes a typed name as the answer while the name question is open, and retries a failed save", () => {
     const field = chip(start().state, "name_other").state;
     expect(lastAssistant(field).customName).toBe(true);
     const saving = run(field, { type: "custom_name", name: "Atlas", anchor: null });
@@ -115,6 +114,25 @@ describe("custom name and tone saving", () => {
     expect(failed.state.progress.questions.name).toBe("pending");
     expect(chip(failed.state, "retry_save").effects).toEqual(saving.effects);
     expect(chip(failed.state, "dont_save").state.progress.questions.name).toBe("skipped");
+    // The question stays open after a failed save, so a retyped name answers it.
+    expect(run(failed.state, { type: "custom_name", name: "Max", anchor: null }).effects)
+      .toEqual([{ type: "save_agent_name", name: "Max" }]);
+  });
+
+  it("answers the name question from free text exactly as typed, then continues to the next question", () => {
+    // No chip and no "Choose another name": the person just types the name.
+    const typed = run(start().state, { type: "custom_name", name: "sharuk jr", anchor: null });
+    expect(typed.effects).toEqual([{ type: "save_agent_name", name: "sharuk jr" }]);
+    expect(typed.state.turns.filter((turn) => turn.role === "user").map((turn) => turn.text)).toEqual(["sharuk jr"]);
+    const named = run(typed.state, { type: "save_result", ok: true, anchor: null, today: TODAY });
+    expect(named.state.progress.questions.name).toBe("answered");
+    expect(named.state.step).toBe("focus");
+    expect(lastAssistant(named.state).text).toBe("You can call me sharuk jr. What should I help with first?");
+
+    // Negative control: once the question has moved on, typed text is not a name.
+    const later = run(named.state, { type: "custom_name", name: "Atlas", anchor: null });
+    expect(later.effects).toEqual([]);
+    expect(later.state).toBe(named.state);
   });
 
   it("confirms only the tone after the name step has ended", () => {
@@ -152,8 +170,10 @@ describe("what to help with first", () => {
     expect(connectors).toContain('accessLevel: "read" | "manage" = "manage"');
     expect(connectors).toContain('purpose: "full" | "send" | "compose" | "modify" = "full"');
     expect(connectors).toContain('createGmailOAuthPopupAttempt(applicationOwnerId, purpose === "send" ? "send" : "read")');
-    expect(workspace).toMatch(/if \(provider === "calendar"\) \{\s*calendarChatRecoveryRef\.current\(\);/);
-    expect(workspace).not.toMatch(/if \(provider === "calendar"\) \{\s*router\.push\(ROUTES\.CALENDAR\);/);
+    expect(workspace).toMatch(
+      /if \(adapter\?\.supportsInlineDirectiveConnect\) \{[\s\S]*?connectorContinueRef\.current\(adapter\.provider\);[\s\S]*?connectorInlineConnectRef\.current\(adapter\.provider\);/,
+    );
+    expect(workspace).not.toMatch(/if \(provider === "calendar"\) \{[\s\S]*?router\.push\(ROUTES\.CALENDAR\);/);
   });
 
   it.each(CHAT_ONBOARDING_FOCUS)("waits for a continuation before asking the tone after %s", (focus) => {

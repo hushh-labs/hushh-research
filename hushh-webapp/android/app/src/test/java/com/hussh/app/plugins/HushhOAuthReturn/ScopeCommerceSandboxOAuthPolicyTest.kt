@@ -20,4 +20,31 @@ class ScopeCommerceSandboxOAuthPolicyTest {
             assertFalse(policy.admits(badReturn, pin, policy.packageName, true))
         }
     }
+
+    @Test
+    fun admitsCanonicalAndDarkStagingAppLinkHostsOnly() {
+        for (allowed in listOf(
+            "one.hussh.si",
+            "stage.one.hussh.si",
+            "uat.one.hussh.si",
+            "dev.one.hussh.si",
+            "one.hushh.si",
+            "stage.one.hushh.si",
+            "uat.one.hushh.si",
+            "dev.one.hushh.si",
+            "one.hushh.ai",
+            "stage.one.hushh.ai",
+            "uat.one.hushh.ai",
+            "dev.one.hushh.ai",
+            "one.hussh.ai",
+            "stage.one.hussh.ai",
+            "uat.one.hussh.ai",
+            "dev.one.hussh.ai",
+        )) {
+            assertTrue(NativeOAuthReturnHostPolicy.admitsHost(allowed))
+        }
+        for (blocked in listOf(null, "", "evil.example", "stage.one.hussh.ai.evil.example", "localhost")) {
+            assertFalse(NativeOAuthReturnHostPolicy.admitsHost(blocked))
+        }
+    }
 }

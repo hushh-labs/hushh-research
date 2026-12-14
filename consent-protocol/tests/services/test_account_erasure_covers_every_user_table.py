@@ -43,6 +43,9 @@ _DROP = re.compile(r'DROP TABLE (?:IF EXISTS )?"?([a-z_0-9]+)"?', re.I)
 # Every edge is checked against the creating migration below. The parent must
 # itself be deleted or lead to another checked cascade edge.
 _CASCADE_PARENT = {
+    "feed_attention_activations": "actor_profiles",
+    "feed_attention_case_state": "actor_profiles",
+    "feed_attention_preferences": "actor_profiles",
     "calendar_email_followup_monitors": "actor_profiles",
     "calendar_email_followup_conversations": "calendar_email_followup_monitors",
     "calendar_email_followup_requests": "calendar_email_followup_conversations",
@@ -51,6 +54,7 @@ _CASCADE_PARENT = {
     "drive_rest_call_leases": "drive_rest_owner_admission",
     "google_calendar_additional_accounts": "actor_profiles",
     "calendar_attendance_reviews": "actor_profiles",
+    "calendar_booking_records": "actor_profiles",
     "calendar_holds": "actor_profiles",
     "calendar_sync_cursors": "actor_profiles",
     "calendar_event_index": "actor_profiles",
@@ -59,12 +63,15 @@ _CASCADE_PARENT = {
     "pkm_answer_payment_orders": "pkm_answer_requests",
     "circle_chat_reactions": "actor_profiles",
     "one_referral_activity_days": "actor_profiles",
+    "one_referral_activity_receipts": "actor_profiles",
     "one_referral_circle_contributions": "actor_profiles",
     "one_referral_circle_selections": "actor_profiles",
+    "one_referral_completions": "actor_profiles",
     "one_referral_display_handles": "actor_profiles",
     "one_referral_leaderboard_snapshot_entries": "actor_profiles",
     "one_referral_milestone_entitlements": "actor_profiles",
     "one_referral_network_members": "actor_profiles",
+    "one_referral_presence_progress": "actor_profiles",
     "one_referral_score_events": "actor_profiles",
     "one_referral_scoring_jobs": "actor_profiles",
     "one_referral_streak_state": "actor_profiles",

@@ -1,14 +1,13 @@
-"""Zero-friction 1-minute Subagent Discovery Email service (One Email Collection).
+"""Strict Tier 4 opt-in 1-minute Subagent Discovery Email service (One Email Collection).
 
-Automatically enrolls verified owners by default (`ON`, while strictly honoring
-any prior opt-out or hard bounce), records the owner's first interaction with
-each subagent (click/open, started/incomplete attempt, or completed action)
-across Web, iOS, and Android, and delivers the matching One Email Collection
-guide from `Hussh One <one@hushh.ai>` just after 1 minute (`>= 60s`).
+Requires explicit Tier 4 opt-in (`one_lifecycle_email_preferences.nudges_and_guides_enabled = TRUE`)
+before queueing or sending any subagent discovery guide. Never auto-enrolls
+missing preference rows into marketing updates or discovery guides.
 
-Uses the already-installed `one_attempt_email_preferences` and
-`one_attempt_email_outbox` PostgreSQL tables (`450` / `451`), preserving all
-cryptographically pinned account-reset and account-erasure triggers.
+Uses the installed `one_attempt_email_preferences` and `one_attempt_email_outbox`
+PostgreSQL tables (`450` / `451`), preserving all cryptographically pinned
+account-reset and account-erasure triggers, and enforces the shared 24h email
+ceiling and user-local IANA quiet hours from `one_lifecycle_reminder_service`.
 """
 
 from __future__ import annotations
@@ -20,14 +19,13 @@ import logging
 import os
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from email.message import EmailMessage
 from typing import Any
 from uuid import UUID, uuid4
 
 from hushh_mcp.services.account_deletion_lifecycle_service import (
     AccountDeletionLifecycleService,
-    account_deletion_user_hash,
 )
 from hushh_mcp.services.one_email_collection_templates import (
     TemplateKey,
@@ -410,7 +408,15 @@ async def ensure_default_subagent_email_enrollment(
     *,
     verified_email: str,
 ) -> dict[str, Any]:
-    """Auto-enroll `owner_id` with default `enabled=TRUE` unless previously opted out or bounced."""
+    """Verify explicit Tier 4 opt-in for `owner_id` (NEVER auto-enrolls absent rows).
+
+    Under the strict 4-tier Email vs Push policy (#10554):
+    - Missing preference row strictly evaluates to ``enrolled = False``.
+    - Never creates or enables rows in ``one_marketing_preferences``.
+    - Requires explicit ``one_lifecycle_email_preferences.nudges_and_guides_enabled = TRUE``
+      (when the lifecycle table is installed) or an already-opted-in
+      ``one_attempt_email_preferences`` row, and never overrides a bounce/block.
+    """
     from db.connection import get_pool
 
     cleaned_owner = str(owner_id or "").strip()
@@ -419,7 +425,6 @@ async def ensure_default_subagent_email_enrollment(
         return {"enrolled": False, "reason": "invalid_identity"}
 
     addr_hash = _email_hash(cleaned_email)
-    owner_hash = account_deletion_user_hash(cleaned_owner)
 
     pool = await get_pool()
     async with pool.acquire(timeout=5) as conn, conn.transaction():
@@ -436,18 +441,53 @@ async def ensure_default_subagent_email_enrollment(
         if cleaned_owner not in active:
             return {"enrolled": False, "reason": "account_unavailable"}
 
-        await conn.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended($1, 370))",
-            cleaned_owner,
-            timeout=5,
-        )
+        # Canonical advisory lock order: 448 -> 476
         await conn.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended($1, 448))",
             cleaned_owner,
             timeout=5,
         )
+        has_lifecycle_table = bool(
+            await conn.fetchval(
+                "SELECT to_regclass('public.one_lifecycle_email_preferences') IS NOT NULL",
+                timeout=5,
+            )
+        )
+        lifecycle_row = None
+        if has_lifecycle_table:
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 476))",
+                cleaned_owner,
+                timeout=5,
+            )
+            lifecycle_row = await conn.fetchrow(
+                "SELECT * FROM public.one_lifecycle_email_preferences WHERE user_id=$1 FOR UPDATE",
+                cleaned_owner,
+                timeout=5,
+            )
 
-        # Ensure FK parent rows exist cleanly for brand-new sign-ups
+        current = await conn.fetchrow(
+            "SELECT * FROM one_attempt_email_preferences WHERE user_id=$1 FOR UPDATE",
+            cleaned_owner,
+            timeout=5,
+        )
+
+        # Zero-trust Tier 4 gate: missing row or disabled flag -> never enroll.
+        if has_lifecycle_table:
+            if lifecycle_row is None:
+                return {"enrolled": False, "reason": "not_opted_in"}
+            if lifecycle_row["delivery_blocked"] or not bool(
+                lifecycle_row["nudges_and_guides_enabled"]
+            ):
+                return {"enrolled": False, "reason": "opted_out_or_blocked"}
+        else:
+            if current is None or not current["enabled"] or current["delivery_blocked"]:
+                return {"enrolled": False, "reason": "not_opted_in"}
+
+        if current is not None and current["delivery_blocked"]:
+            return {"enrolled": False, "reason": "opted_out_or_blocked"}
+
+        # Owner explicitly opted into Tier 4: ensure FK parent & epoch exist and sync attempt pref.
         await conn.execute(
             "INSERT INTO actor_profiles(user_id) VALUES($1) ON CONFLICT(user_id) DO NOTHING",
             cleaned_owner,
@@ -461,66 +501,6 @@ async def ensure_default_subagent_email_enrollment(
             cleaned_owner,
             timeout=5,
         )
-
-        has_mkt_table = bool(
-            await conn.fetchval(
-                "SELECT to_regclass('public.one_marketing_preferences') IS NOT NULL",
-                timeout=5,
-            )
-        )
-        mkt_row = None
-        if has_mkt_table:
-            mkt_row = await conn.fetchrow(
-                "SELECT * FROM one_marketing_preferences WHERE user_id=$1 FOR UPDATE",
-                cleaned_owner,
-                timeout=5,
-            )
-
-        current = await conn.fetchrow(
-            "SELECT * FROM one_attempt_email_preferences WHERE user_id=$1 FOR UPDATE",
-            cleaned_owner,
-            timeout=5,
-        )
-
-        # Strictly honor any prior opt-out in Email updates OR Attempt emails, or hard bounce
-        if mkt_row is not None and not mkt_row["enabled"]:
-            if current is not None and current["enabled"]:
-                await conn.execute(
-                    """UPDATE one_attempt_email_preferences
-                       SET enabled=FALSE, revision=revision+1, chosen_at=NOW()
-                       WHERE user_id=$1 AND enabled""",
-                    cleaned_owner,
-                    timeout=5,
-                )
-            return {"enrolled": False, "reason": "opted_out_or_blocked"}
-
-        if current is not None and (not current["enabled"] or current["delivery_blocked"]):
-            # Declining discovery does not revoke the existing marketing choice.
-            # Preserve its locked authority for the welcome unsubscribe link.
-            return {
-                "enrolled": False,
-                "reason": "opted_out_or_blocked",
-                "marketing_generation": mkt_row["generation"] if mkt_row is not None else None,
-                "consent_at": mkt_row["consent_at"] if mkt_row is not None else None,
-            }
-
-        if has_mkt_table and mkt_row is None:
-            mkt_row = await conn.fetchrow(
-                """INSERT INTO one_marketing_preferences
-                   (user_id, user_hash, enabled, frequency, revision, generation,
-                    disclosure_version, email_hash, consent_at, surface)
-                   VALUES($1, $2, TRUE, 'weekly', 1, $3, $4, $5, NOW(), 'setup')
-                   ON CONFLICT(user_id) DO UPDATE SET user_id=EXCLUDED.user_id
-                   RETURNING *""",
-                cleaned_owner,
-                owner_hash,
-                uuid4(),
-                _DISCLOSURE_MARKETING,
-                addr_hash,
-                timeout=5,
-            )
-            if mkt_row is not None and not mkt_row["enabled"]:
-                return {"enrolled": False, "reason": "opted_out_or_blocked"}
 
         if current is None:
             current = await conn.fetchrow(
@@ -536,10 +516,15 @@ async def ensure_default_subagent_email_enrollment(
                 _DISCLOSURE_ATTEMPT,
                 timeout=5,
             )
-        elif current["activity_generation"] != epoch or current["email_hash"] != addr_hash:
+        elif (
+            not current["enabled"]
+            or current["activity_generation"] != epoch
+            or current["email_hash"] != addr_hash
+        ):
             current = await conn.fetchrow(
                 """UPDATE one_attempt_email_preferences
-                   SET activity_generation=$2,
+                   SET enabled=TRUE,
+                       activity_generation=$2,
                        email_hash=$3,
                        revision=revision+1,
                        chosen_at=NOW()
@@ -551,26 +536,14 @@ async def ensure_default_subagent_email_enrollment(
                 timeout=5,
             )
 
-        consent_stamps = [
-            dt
-            for dt in (
-                mkt_row["consent_at"] if mkt_row is not None else None,
-                current["consent_at"],
-            )
-            if isinstance(dt, datetime)
-        ]
-        max_consent_at = max(consent_stamps) if consent_stamps else None
-
         return {
             "enrolled": True,
-            "marketing_generation": (
-                mkt_row["generation"] if (mkt_row is not None and mkt_row["enabled"]) else None
-            ),
+            "marketing_generation": None,
             "permission_generation": current["generation"],
             "permission_revision": int(current["revision"]),
             "activity_generation": current["activity_generation"],
             "email_hash": str(current["email_hash"]),
-            "consent_at": max_consent_at,
+            "consent_at": current["consent_at"],
         }
 
 
@@ -646,31 +619,35 @@ async def record_subagent_touch(
         if cleaned_owner not in active:
             return {"queued": False, "reason": "account_unavailable"}
 
-        has_mkt_table = bool(
-            await conn.fetchval(
-                "SELECT to_regclass('public.one_marketing_preferences') IS NOT NULL",
-                timeout=5,
-            )
-        )
-        if has_mkt_table:
-            await conn.execute(
-                "SELECT pg_advisory_xact_lock(hashtextextended($1, 370))",
-                cleaned_owner,
-                timeout=5,
-            )
-            mkt_enabled = await conn.fetchval(
-                "SELECT enabled FROM one_marketing_preferences WHERE user_id=$1",
-                cleaned_owner,
-                timeout=5,
-            )
-            if mkt_enabled is False:
-                return {"queued": False, "reason": "opted_out_or_blocked"}
-
         await conn.execute(
             "SELECT pg_advisory_xact_lock(hashtextextended($1, 448))",
             cleaned_owner,
             timeout=5,
         )
+        has_lifecycle = bool(
+            await conn.fetchval(
+                "SELECT to_regclass('public.one_lifecycle_email_preferences') IS NOT NULL",
+                timeout=5,
+            )
+        )
+        if has_lifecycle:
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtextextended($1, 476))",
+                cleaned_owner,
+                timeout=5,
+            )
+            tier4_pref = await conn.fetchrow(
+                "SELECT nudges_and_guides_enabled, delivery_blocked FROM public.one_lifecycle_email_preferences WHERE user_id=$1",
+                cleaned_owner,
+                timeout=5,
+            )
+            if (
+                tier4_pref is None
+                or tier4_pref["delivery_blocked"]
+                or not bool(tier4_pref["nudges_and_guides_enabled"])
+            ):
+                return {"queued": False, "reason": "not_opted_in"}
+
         inserted_row = await conn.fetchrow(
             """INSERT INTO one_attempt_email_outbox
                (user_id, activity_generation, attempt_key, permission_generation,
@@ -784,7 +761,7 @@ def build_subagent_email_message(
                 "Live subagent email delivery is restricted to UAT and Production."
             )
         envelope_to = recipient
-    subject = rendered.subject
+    subject = " ".join(re.sub(r"[\x00-\x1f\x7f]+", " ", rendered.subject).split()).strip()
 
     msg = EmailMessage()
     msg["To"] = envelope_to
@@ -831,9 +808,9 @@ async def drain_due_subagent_emails(
         if not has_outbox:
             return {"sent": 0, "suppressed": 0, "uncertain": 0, "skipped": 0}
 
-        has_mkt_table = bool(
+        has_lifecycle_table = bool(
             await conn.fetchval(
-                "SELECT to_regclass('public.one_marketing_preferences') IS NOT NULL",
+                "SELECT to_regclass('public.one_lifecycle_email_preferences') IS NOT NULL",
                 timeout=5,
             )
         )
@@ -885,17 +862,17 @@ async def drain_due_subagent_emails(
                         timeout=5,
                     )
                     continue
-                if has_mkt_table:
-                    await conn.execute(
-                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 370))",
-                        leg_uid,
-                        timeout=5,
-                    )
                 await conn.execute(
                     "SELECT pg_advisory_xact_lock(hashtextextended($1, 448))",
                     leg_uid,
                     timeout=5,
                 )
+                if has_lifecycle_table:
+                    await conn.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 476))",
+                        leg_uid,
+                        timeout=5,
+                    )
                 locked = await conn.fetchrow(
                     """SELECT o.id, o.user_id, o.activity_generation,
                               o.permission_generation, o.permission_revision,
@@ -927,15 +904,18 @@ async def drain_due_subagent_emails(
                 if retired_id is None:
                     continue
 
-                mkt_enabled = True
-                if has_mkt_table:
-                    mkt_state = await conn.fetchval(
-                        "SELECT enabled FROM one_marketing_preferences WHERE user_id=$1",
+                tier4_opted_in = True
+                if has_lifecycle_table:
+                    lc_pref = await conn.fetchrow(
+                        "SELECT nudges_and_guides_enabled, delivery_blocked FROM public.one_lifecycle_email_preferences WHERE user_id=$1",
                         leg_uid,
                         timeout=5,
                     )
-                    if mkt_state is False:
-                        mkt_enabled = False
+                    tier4_opted_in = (
+                        lc_pref is not None
+                        and not lc_pref["delivery_blocked"]
+                        and bool(lc_pref["nudges_and_guides_enabled"])
+                    )
 
                 mapped_key = resolve_subagent_template_key(
                     str(locked["action_id"])
@@ -947,7 +927,7 @@ async def drain_due_subagent_emails(
                     and bool(locked["unexpired"])
                     and bool(locked["enabled"])
                     and not bool(locked["delivery_blocked"])
-                    and mkt_enabled
+                    and tier4_opted_in
                     and locked["activity_generation"] == locked["current_epoch"]
                     and locked["pref_epoch"] == locked["current_epoch"]
                     and locked["permission_generation"] == locked["current_permission"]
@@ -1080,29 +1060,29 @@ async def drain_due_subagent_emails(
                 )
                 suppressed = True
             else:
-                has_mkt = bool(
-                    await conn.fetchval(
-                        "SELECT to_regclass('public.one_marketing_preferences') IS NOT NULL",
-                        timeout=5,
-                    )
-                )
-                mkt_row = None
-                if has_mkt:
-                    await conn.execute(
-                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 370))",
-                        uid,
-                        timeout=5,
-                    )
-                    mkt_row = await conn.fetchrow(
-                        "SELECT enabled, generation, consent_at FROM one_marketing_preferences WHERE user_id=$1",
-                        uid,
-                        timeout=5,
-                    )
                 await conn.execute(
                     "SELECT pg_advisory_xact_lock(hashtextextended($1, 448))",
                     uid,
                     timeout=5,
                 )
+                has_lifecycle = bool(
+                    await conn.fetchval(
+                        "SELECT to_regclass('public.one_lifecycle_email_preferences') IS NOT NULL",
+                        timeout=5,
+                    )
+                )
+                lifecycle_row = None
+                if has_lifecycle:
+                    await conn.execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 476))",
+                        uid,
+                        timeout=5,
+                    )
+                    lifecycle_row = await conn.fetchrow(
+                        "SELECT nudges_and_guides_enabled, delivery_blocked, quiet_hours_enabled, time_zone FROM public.one_lifecycle_email_preferences WHERE user_id=$1",
+                        uid,
+                        timeout=5,
+                    )
                 row = await conn.fetchrow(
                     """SELECT o.status, o.activity_generation,
                               o.permission_generation, o.permission_revision,
@@ -1123,13 +1103,17 @@ async def drain_due_subagent_emails(
                     uid,
                     timeout=5,
                 )
-                mkt_disabled = mkt_row is not None and not mkt_row["enabled"]
+                tier4_blocked = has_lifecycle and (
+                    lifecycle_row is None
+                    or lifecycle_row["delivery_blocked"]
+                    or not bool(lifecycle_row["nudges_and_guides_enabled"])
+                )
                 if not row or row["status"] != "pending":
                     pass
                 elif (
                     not row["enabled"]
                     or row["delivery_blocked"]
-                    or mkt_disabled
+                    or tier4_blocked
                     or row["activity_generation"] != row["current_epoch"]
                     or row["pref_epoch"] != row["current_epoch"]
                     or row["permission_generation"] != row["current_permission"]
@@ -1144,41 +1128,66 @@ async def drain_due_subagent_emails(
                     )
                     suppressed = True
                 else:
-                    updated_id = await conn.fetchval(
-                        """UPDATE one_attempt_email_outbox
-                           SET status='sending',
-                               claim_id=$2,
-                               claimed_at=NOW(),
-                               submission_attempts=submission_attempts+1
-                           WHERE id=$1 AND status='pending'
-                             AND submission_attempts < 3
-                             AND expires_at > NOW()
-                           RETURNING id""",
-                        delivery_id,
-                        claim_id,
-                        timeout=5,
+                    # Enforce shared global 24h cap and user-local IANA quiet hours
+                    from hushh_mcp.services.one_lifecycle_reminder_service import (
+                        DAILY_NON_URGENT_CAP,
+                        DAILY_TOTAL_CAP,
+                        _count_owner_24h_delivered_emails,
+                        compute_quiet_hours_defer_until,
                     )
-                    claimed = updated_id is not None
-                    if claimed:
-                        claimed_att_gen = row["current_permission"]
-                        claimed_mkt_gen = (
-                            mkt_row["generation"]
-                            if (mkt_row is not None and mkt_row["enabled"])
-                            else None
+
+                    now_utc = datetime.now(timezone.utc)
+                    quiet_wake = (
+                        compute_quiet_hours_defer_until(
+                            quiet_hours_enabled=bool(lifecycle_row["quiet_hours_enabled"]),
+                            time_zone=lifecycle_row["time_zone"],
+                            now=now_utc,
                         )
-                        stamps = [
-                            dt
-                            for dt in (
-                                mkt_row["consent_at"] if mkt_row is not None else None,
-                                row["pref_consent_at"],
+                        if lifecycle_row is not None
+                        else None
+                    )
+                    if quiet_wake is not None:
+                        pass
+                    else:
+                        total_24h, non_urgent_24h = (
+                            await _count_owner_24h_delivered_emails(conn, owner_id=uid, now=now_utc)
+                            if await conn.fetchval(
+                                "SELECT to_regclass('public.one_lifecycle_email_outbox') IS NOT NULL",
+                                timeout=5,
                             )
-                            if isinstance(dt, datetime)
-                        ]
-                        if stamps:
-                            claimed_stamp_us = max(
-                                claimed_stamp_us,
-                                int(max(stamps).timestamp() * 1_000_000) + 1,
+                            else (0, 0)
+                        )
+                        if total_24h >= DAILY_TOTAL_CAP or non_urgent_24h >= DAILY_NON_URGENT_CAP:
+                            await conn.execute(
+                                "UPDATE one_attempt_email_outbox SET status='suppressed' WHERE id=$1",
+                                delivery_id,
+                                timeout=5,
                             )
+                            suppressed = True
+                        else:
+                            updated_id = await conn.fetchval(
+                                """UPDATE one_attempt_email_outbox
+                                   SET status='sending',
+                                       claim_id=$2,
+                                       claimed_at=NOW(),
+                                       submission_attempts=submission_attempts+1
+                                   WHERE id=$1 AND status='pending'
+                                     AND submission_attempts < 3
+                                     AND expires_at > NOW()
+                                   RETURNING id""",
+                                delivery_id,
+                                claim_id,
+                                timeout=5,
+                            )
+                            claimed = updated_id is not None
+                            if claimed:
+                                claimed_att_gen = row["current_permission"]
+                                claimed_mkt_gen = None
+                                if isinstance(row["pref_consent_at"], datetime):
+                                    claimed_stamp_us = max(
+                                        claimed_stamp_us,
+                                        int(row["pref_consent_at"].timestamp() * 1_000_000) + 1,
+                                    )
 
         if suppressed:
             counts["suppressed"] += 1

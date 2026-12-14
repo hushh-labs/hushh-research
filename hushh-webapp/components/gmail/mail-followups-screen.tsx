@@ -8,8 +8,10 @@ import mailStyles from "./mail-workspace.module.css";
 import styles from "./mail-brief.module.css";
 import ui from "./mail-followup-dialog.module.css";
 import { MailFollowupDocument } from "./mail-followup-document";
+import { MailLinkedText } from "./mail-linked-text";
 import { MailFollowupNextStep } from "./mail-followup-next-step";
 import { MailDraftRecipients } from "./mail-draft-recipients";
+import { MailDraftWait } from "./mail-draft-wait";
 import { MailDraftAttachments } from "./mail-draft-attachments";
 import { MailSmartReplies } from "./mail-smart-replies";
 import { MailTrackDialog } from "./mail-track-dialog";
@@ -26,7 +28,7 @@ import {
   evidenceSchema,
   followupSend,
 } from "@/lib/mail/mail-followup-model";
-import { MailFollowupsService, SendRefused, SendUnconfirmed, type DraftNotes, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
+import { MailFollowupsService, SendRefused, SendUnconfirmed, type DraftNotes, type DraftObligation, type DraftProgress, type KnownPromise } from "@/lib/services/mail-followups-service";
 import { usableSavedDraft } from "@/lib/mail/mail-draft-text";
 import { forgetAttempt, recallAttempt, rememberAttempt } from "@/lib/mail/mail-send-attempts";
 import { attemptWords, chosenFiles, sentFiles } from "@/lib/mail/mail-attachments";
@@ -132,6 +134,10 @@ export function MailFollowupsScreen({
   // The message as the writer produced it, so a suggestion never silently replaces the owner's edits.
   const generatedBody = useRef("");
   const [draftNotes, setDraftNotes] = useState<DraftNotes>({ missing: [], replyAllCc: [], suggestions: [] });
+  // What the pod really reports while a draft is written (stage and words so far), and whether the
+  // mailbox check that runs beside the writer is still out. Both only inform the wait.
+  const [draftProgress, setDraftProgress] = useState<DraftProgress>();
+  const [checking, setChecking] = useState(false);
   const [notice, setNotice] = useState("");
   const [box, setBox] = useState<FollowupMailbox>();
   const [items, setItems] = useState<TodoItem[]>([]);
@@ -513,29 +519,55 @@ export function MailFollowupsScreen({
     if (!box) return;
     setAsking(false);
     lastPrepare.current = { task, instruction };
+    setDraftProgress(undefined);
     void run(
       async (signal) => {
-        if (await check(task, signal))
-          return { saved: await tasks.load(session) };
         const next = item.received;
-        if (item.arrived || (next?.filename && !item.reviewed))
-          throw new Error("Review the received document first.");
-        return {
-          draft:
-            usableSavedDraft(item.draft) ??
-            (await mail.draft(
-              box,
-              next?.source ?? item.source,
-              next?.filename
-                ? "Prepare a reply after my review of the received document."
-                : next ? "Draft an acknowledgement of the received reply."
-                : instruction ??
-                  (item.waiting_on === "owner" ? "Reply to this message: " : "Ask for this outstanding item: ") +
-                    item.fulfilment,
-              signal,
-              { onNotes: setDraftNotes, signer: ownerName },
-            )),
-        };
+        const mustReview = Boolean(item.arrived || (next?.filename && !item.reviewed));
+        const kept = usableSavedDraft(item.draft);
+        // The writer starts at once instead of after the mailbox check, so the owner waits for the
+        // slower of the two, not both. It only prepares text and saves nothing; when the check finds
+        // the reply already arrived, the draft is cancelled and thrown away.
+        const writer = new AbortController();
+        const stop = () => writer.abort();
+        signal.addEventListener("abort", stop, { once: true });
+        const drafting =
+          mustReview || kept
+            ? null
+            : mail.draft(
+                box,
+                next?.source ?? item.source,
+                next?.filename
+                  ? "Prepare a reply after my review of the received document."
+                  : next ? "Draft an acknowledgement of the received reply."
+                  : instruction ??
+                    (item.waiting_on === "owner" ? "Reply to this message: " : "Ask for this outstanding item: ") +
+                      item.fulfilment,
+                writer.signal,
+                {
+                  onNotes: setDraftNotes,
+                  signer: ownerName,
+                  onProgress: (progress) => { if (!signal.aborted) setDraftProgress(progress); },
+                },
+              );
+        // A cancelled or failed writer is reported only if its answer is the one being waited for.
+        drafting?.catch(() => undefined);
+        setChecking(true);
+        try {
+          if (await check(task, signal)) {
+            writer.abort();
+            setDraftNotes({ missing: [], replyAllCc: [], suggestions: [] });
+            return { saved: await tasks.load(session) };
+          }
+        } catch (error) {
+          writer.abort();
+          throw error;
+        } finally {
+          setChecking(false);
+          signal.removeEventListener("abort", stop);
+        }
+        if (mustReview) throw new Error("Review the received document first.");
+        return { draft: kept ?? (await drafting!) };
       },
       (result) => {
         if (result.saved) {
@@ -680,7 +712,10 @@ export function MailFollowupsScreen({
       // Words sent before whose outcome was never learned: settled first, never sent over.
       const words = attemptWords(reviewed.body, reviewed.attachments);
       const files = sentFiles(reviewed.attachments);
-      const earlier = recallAttempt(owner, mailbox.connection, source, words);
+      // A message for the person who must act is not in the original conversation: its outcome is
+      // never reconciled against that conversation's sent mail, and it is never recorded on the card.
+      const forSomeoneElse = reviewed.delegate === true;
+      const earlier = forSomeoneElse ? undefined : recallAttempt(owner, mailbox.connection, source, words);
       if (earlier) {
         const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since: earlier.since, files }, controller.signal)
           .catch(() => { throw new SendUnconfirmed(lost); });
@@ -706,6 +741,7 @@ export function MailFollowupsScreen({
             forgetAttempt(owner, mailbox.connection, source, words);
             throw cause;
           }
+          if (forSomeoneElse) throw new SendUnconfirmed(lost);
           const found = await mail.reconcileSend(mailbox, { source, body: reviewed.body, since, files }, new AbortController().signal)
             .catch(() => null);
           if (found?.state === "sent") outcome = { source: found.source ?? null };
@@ -730,9 +766,11 @@ export function MailFollowupsScreen({
       // The email is out. Putting it on the card is bookkeeping, built from what is already known (no
       // model) and retried quietly. If it still cannot be saved the attempt stays on record, so the next
       // Send now finds the delivered email, records it and never sends it again.
-      const recorded = await recordQuietly(mailbox, reviewed, sent, controller.signal);
+      // A message for someone else leaves the card as it was: the sender's request is not answered by it.
+      const recorded = forSomeoneElse ? { saved: null, done: true } : await recordQuietly(mailbox, reviewed, sent, controller.signal);
       if (recorded.done) forgetAttempt(owner, mailbox.connection, source, words);
-      if (isVaultSessionEpochCurrent(epoch)) settled(recorded.saved, reviewed, wait ? "Sent. Waiting for their reply." : "Sent.");
+      if (isVaultSessionEpochCurrent(epoch))
+        settled(recorded.saved, reviewed, forSomeoneElse ? "Sent. This request stays open until you have what you need." : wait ? "Sent. Waiting for their reply." : "Sent.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "This reply could not be sent. Nothing was sent. Try again.");
     } finally {
@@ -811,6 +849,7 @@ export function MailFollowupsScreen({
     setNotice("");
     setPendingDraft({ sourceId: draftRequest.sourceId, title: draftRequest.title, expectation: draftRequest.expectation, known: draftRequest.known });
     setDraft(undefined);
+    setDraftProgress(undefined);
     setDraftNotes({ missing: [], replyAllCc: [], suggestions: [] });
     if (!onDraftSaved) setView("draft");
     // A draft already saved for this email is shown at once, with no model call.
@@ -826,6 +865,7 @@ export function MailFollowupsScreen({
           obligations: draftRequest.obligations,
           onNotes: setDraftNotes,
           signer: ownerName,
+          onProgress: (progress) => { if (!signal.aborted) setDraftProgress(progress); },
         }),
       (prepared) => {
         generatedBody.current = prepared.body;
@@ -916,10 +956,9 @@ export function MailFollowupsScreen({
           </div>
         </form>
       ) : preparing ? (
-        <div className={ui.skeleton} role="status" aria-label="Preparing your draft">
-          <i /><i /><i />
-          <p className={ui.progress}>Preparing your draft…</p>
-        </div>
+        <MailDraftWait progress={draftProgress} checking={checking} />
+      ) : onDraftSaved && !draft && !error && box && tasksReady && draftProgress ? (
+        <MailDraftWait progress={draftProgress} checking={checking} label="Preparing your reply" />
       ) : (busy || (!error && !(box && tasksReady))) && view !== "plan" && view !== "draft" ? (
         <p role="status" className={ui.progress}>{statusText}</p>
       ) : null}
@@ -980,7 +1019,7 @@ export function MailFollowupsScreen({
           <div className={styles.letter}>
             <MailDraftRecipients draft={draft} replyAllCc={draftNotes.replyAllCc} onChange={editDraft}>
               <dl className={styles.draftEnvelope}>
-                <dt>To</dt><dd>{draft.to}</dd>
+                <dt>To</dt><dd>{draft.to || "No address yet"}</dd>
                 <dt>From</dt><dd>{box.address}</dd>
               </dl>
             </MailDraftRecipients>
@@ -1063,7 +1102,7 @@ export function MailFollowupsScreen({
             {activeTask && previousSend?.kind === "failed" && (
               <p className={ui.hint}>The last send did not go through. Check your Sent mail before sending again.</p>
             )}
-            {scheduleMode && activeTask ? (
+            {draft.delegate ? null : scheduleMode && activeTask ? (
               <button
                 type="button"
                 className={ui.cta}
@@ -1116,7 +1155,7 @@ export function MailFollowupsScreen({
             )}
             {showSendNow && (
               <>
-                {(activeTask ? activeTask.mailFollowup?.waiting_on === "owner" : !pendingDraft?.expectation.startsWith("Ask for this outstanding item")) && (
+                {!draft.delegate && (activeTask ? activeTask.mailFollowup?.waiting_on === "owner" : !pendingDraft?.expectation.startsWith("Ask for this outstanding item")) && (
                   <label className={ui.hint} style={{ display: "flex", gap: 8, alignItems: "center" }}>
                     <input type="checkbox" checked={keepOpen} onChange={(event) => setKeepOpen(event.target.checked)} disabled={sendingNow} />
                     Keep this open until they reply
@@ -1125,7 +1164,7 @@ export function MailFollowupsScreen({
                 <button
                   type="button"
                   className={ui.link}
-                  disabled={busy || sendingNow || attaching || !draft.body.trim()}
+                  disabled={busy || sendingNow || attaching || !draft.body.trim() || !draft.to}
                   aria-busy={sendingNow}
                   onClick={() => void sendNow()}
                 >
@@ -1149,7 +1188,7 @@ export function MailFollowupsScreen({
         <article className={ui.body}>
           <h3 className={ui.letterHeading}>{evidence.subject}</h3>
           <p className={ui.from}>{evidence.sender}</p>
-          <p className={ui.mailText}>{evidence.body}</p>
+          <p className={ui.mailText}><MailLinkedText text={evidence.body} /></p>
           {evidence.body_truncated && <p className={ui.hint}>Showing part of this email.</p>}
           {replyTask && (
             <div className={ui.footer}>

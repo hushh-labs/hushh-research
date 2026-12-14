@@ -1,0 +1,707 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Hussh
+"use client";
+
+import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
+import type { A2uiProgressiveEditorRequest } from "@/components/a2ui/a2ui-progressive-editor-sheet";
+import {
+  downloadChatAttachment,
+  parseDeliverableA2uiIntent,
+  promoteChatAttachmentToFiles,
+  unpromoteChatAttachmentFromFiles,
+} from "@/lib/agent/chat-attachments";
+import { morphyToast } from "@/lib/morphy-ux/morphy";
+import {
+  openProfilePane,
+  profileConnectorsLocation,
+} from "@/lib/navigation/profile-pane";
+import { buildKaiImportRoute, buildKaiMarketRoute, ROUTES } from "@/lib/navigation/routes";
+import {
+  isConnectorContinuationProvider,
+  type ConnectorContinuationProvider,
+} from "@/lib/connections/connector-adapter-registry";
+import type { GoogleConnector } from "@/lib/one/connector-credential-seal";
+import type { A2uiSurfaceFieldValues } from "./agent-bridge";
+import type { A2uiSurface } from "./surface-store";
+
+export type A2uiVaultAccessContext = {
+  userId: string;
+  vaultKey?: string | null;
+  vaultOwnerToken: string;
+  getFirebaseIdToken?: () => Promise<string | null>;
+};
+
+export type A2uiIntentDispatchContext = {
+  surfaceId: string;
+  intent: string;
+  surface?: A2uiSurface | null;
+  fieldValues?: A2uiSurfaceFieldValues;
+  secretRefsPresent?: string[];
+  conversationId?: string | null;
+  messageId?: string;
+  vaultAccess?: A2uiVaultAccessContext | null;
+  onFollowUpPrompt?: (prompt: string) => void;
+  onContinueConnector?: (provider: ConnectorContinuationProvider) => boolean | void;
+  onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void> | void;
+  onOpenConnections?: (
+    provider: WorkspaceConnectorProvider,
+    trigger: HTMLButtonElement,
+  ) => void;
+  onOpenProgressiveEditor?: (request: A2uiProgressiveEditorRequest) => void;
+  onPreviewDeliverable?: (input: {
+    fileId: string;
+    fileName: string;
+    mimeType?: string;
+  }) => Promise<void> | void;
+  onRevealSecretCode?: (secretRef: string) => Promise<boolean>;
+  navigate?: (href: string) => void;
+  notifySuccess?: (message: string) => void;
+  notifyError?: (message: string) => void;
+};
+
+export type A2uiIntentDispatchOutcome =
+  | { handled: true; domain: string; action: string; target?: string }
+  | { handled: false };
+
+const WORKSPACE_CONNECTORS = new Set<WorkspaceConnectorProvider>([
+  "gmail",
+  "calendar",
+  "drive",
+]);
+
+const GOOGLE_OAUTH_PROVIDERS = new Set<GoogleConnector>([
+  "gmail",
+  "calendar",
+  "drive",
+  "contacts",
+]);
+
+function stringDataField(surface: A2uiSurface | null | undefined, key: string): string {
+  const val = surface?.dataModel?.[key];
+  return typeof val === "string" ? val : "";
+}
+
+const CONNECTOR_DETAIL_MAP: Record<string, string | null> = {
+  gmail: "gmail",
+  calendar: "calendar",
+  drive: "drive",
+  contacts: "contacts",
+  plaid: "plaid",
+  stripe: "stripe",
+  location: null,
+  custom: null,
+};
+
+const CONNECTOR_LABELS: Record<string, string> = {
+  gmail: "Gmail",
+  calendar: "Google Calendar",
+  drive: "Google Drive",
+  contacts: "Google Contacts",
+  plaid: "Plaid",
+  stripe: "Stripe",
+  location: "Location",
+  custom: "Custom connection",
+};
+
+function currentOriginPathAndSearch(): { pathname: string; search: string; href: string } {
+  if (typeof window === "undefined") {
+    return { pathname: ROUTES.HOME, search: "", href: ROUTES.HOME };
+  }
+  const pathname = window.location.pathname || ROUTES.HOME;
+  const search = window.location.search || "";
+  return { pathname, search, href: `${pathname}${search}` };
+}
+
+function defaultNavigate(href: string): void {
+  if (typeof window === "undefined") return;
+  window.location.assign(href);
+}
+
+function resolveTriggerButton(): HTMLButtonElement | null {
+  if (typeof document === "undefined") return null;
+  const active = document.activeElement;
+  if (active && typeof HTMLButtonElement !== "undefined" && active instanceof HTMLButtonElement) {
+    return active;
+  }
+  if (typeof document.createElement === "function") {
+    return document.createElement("button");
+  }
+  return null;
+}
+
+function openConnectorHub(
+  provider: string,
+  ctx: A2uiIntentDispatchContext,
+): void {
+  const cleanProvider = provider.trim().toLowerCase();
+  if (
+    WORKSPACE_CONNECTORS.has(cleanProvider as WorkspaceConnectorProvider) &&
+    ctx.onOpenConnections
+  ) {
+    const trigger = resolveTriggerButton();
+    if (trigger) {
+      trigger.dataset.connectorAction = "manage";
+      ctx.onOpenConnections(cleanProvider as WorkspaceConnectorProvider, trigger);
+      return;
+    }
+  }
+  const detailId =
+    cleanProvider in CONNECTOR_DETAIL_MAP ? CONNECTOR_DETAIL_MAP[cleanProvider] : cleanProvider;
+  const { pathname, search } = currentOriginPathAndSearch();
+  openProfilePane(pathname, search, profileConnectorsLocation(detailId), {
+    returnsToOrigin: true,
+  });
+}
+
+function emitFollowUp(ctx: A2uiIntentDispatchContext, prompt: string): boolean {
+  if (!ctx.onFollowUpPrompt) return false;
+  ctx.onFollowUpPrompt(prompt);
+  return true;
+}
+
+function emitConnectorContinuation(
+  ctx: A2uiIntentDispatchContext,
+  provider: string,
+  fallbackPrompt: string,
+): boolean {
+  const normalized = provider.trim().toLowerCase();
+  if (ctx.onContinueConnector && isConnectorContinuationProvider(normalized)) {
+    const handled = ctx.onContinueConnector(normalized);
+    if (handled !== false) return true;
+  }
+  return emitFollowUp(ctx, fallbackPrompt);
+}
+
+export async function dispatchA2uiSurfaceIntent(
+  ctx: A2uiIntentDispatchContext,
+): Promise<A2uiIntentDispatchOutcome> {
+  const rawIntent = String(ctx.intent || "").trim();
+  if (!rawIntent) return { handled: false };
+
+  // 1. Encrypted deliverables (preview / download / promote to One Files)
+  const deliverable = parseDeliverableA2uiIntent(rawIntent);
+  if (deliverable) {
+    const rawName = ctx.surface?.dataModel?.fileName;
+    const rawMime = ctx.surface?.dataModel?.mimeType;
+    const fileName = typeof rawName === "string" && rawName ? rawName : "deliverable";
+    const mimeType = typeof rawMime === "string" && rawMime ? rawMime : undefined;
+    if (deliverable.action === "save_to_files") {
+      try {
+        await promoteChatAttachmentToFiles({
+          fileId: deliverable.fileId,
+          threadId: ctx.conversationId ?? "",
+          messageId: ctx.messageId ?? "",
+        });
+        ctx.notifySuccess?.(`Saved "${fileName}" to One Files.`);
+        morphyToast.success(`Saved "${fileName}" to One Files.`, {
+          duration: 6000,
+          action: {
+            label: "Undo",
+            onClick: () => {
+              void unpromoteChatAttachmentFromFiles({ fileId: deliverable.fileId })
+                .then(() => {
+                  morphyToast.info(`Removed "${fileName}" from One Files.`);
+                })
+                .catch(() => {
+                  morphyToast.error("Could not undo saving deliverable.");
+                });
+            },
+          },
+        });
+      } catch {
+        ctx.notifyError?.("Could not save deliverable to One Files.");
+      }
+      return {
+        handled: true,
+        domain: "deliverable",
+        action: "save_to_files",
+        target: deliverable.fileId,
+      };
+    }
+    if (deliverable.action === "preview" && ctx.onPreviewDeliverable) {
+      try {
+        await ctx.onPreviewDeliverable({
+          fileId: deliverable.fileId,
+          fileName,
+          mimeType,
+        });
+      } catch {
+        ctx.notifyError?.("Could not preview this encrypted deliverable.");
+      }
+      return {
+        handled: true,
+        domain: "deliverable",
+        action: "preview",
+        target: deliverable.fileId,
+      };
+    }
+    try {
+      await downloadChatAttachment({
+        fileId: deliverable.fileId,
+        fileName,
+        download: deliverable.action === "download",
+      });
+    } catch {
+      ctx.notifyError?.("Could not open this encrypted deliverable.");
+    }
+    return {
+      handled: true,
+      domain: "deliverable",
+      action: deliverable.action,
+      target: deliverable.fileId,
+    };
+  }
+
+  const colonIdx = rawIntent.indexOf(":");
+  const head = colonIdx >= 0 ? rawIntent.slice(0, colonIdx) : rawIntent;
+  const rawTarget = colonIdx >= 0 ? rawIntent.slice(colonIdx + 1) : "";
+  const target = rawTarget.trim();
+  const navigate = ctx.navigate ?? defaultNavigate;
+  const { pathname, search, href } = currentOriginPathAndSearch();
+
+  // 2. Unified 8-Connector actions (`connector.<action>:<provider>`)
+  if (head.startsWith("connector.") || head === "plaid.connect") {
+    const action = head === "plaid.connect" ? "connect" : head.slice("connector.".length);
+    const provider = head === "plaid.connect" ? "plaid" : (target.toLowerCase() || "custom");
+    const label = CONNECTOR_LABELS[provider] ?? "connector";
+    if (action === "refresh") {
+      emitConnectorContinuation(ctx, provider, `Refresh my ${label} status and continue.`);
+      return { handled: true, domain: "connector", action, target: provider };
+    }
+    if (provider === "location" && (action === "connect" || action === "reconnect")) {
+      if (ctx.vaultAccess) {
+        try {
+          const { Capacitor } = await import("@capacitor/core");
+          if (Capacitor.isNativePlatform()) {
+            const { HushhLocation } = await import("@/lib/capacitor");
+            const state = await HushhLocation.requestLocationPermission();
+            if (state.state === "denied") {
+              await HushhLocation.openAppSettings();
+            } else if (state.state === "unavailable") {
+              await HushhLocation.openLocationSettings();
+            }
+          } else if (typeof navigator !== "undefined" && navigator.geolocation) {
+            await new Promise<void>((resolve) => {
+              navigator.geolocation.getCurrentPosition(
+                () => resolve(),
+                () => resolve(),
+                { timeout: 5_000, maximumAge: 120_000 },
+              );
+            });
+          }
+        } catch {
+          // Proceed to continuation prompt
+        }
+      }
+      if (!emitConnectorContinuation(ctx, "location", "Check my location permission for this turn and continue.")) {
+        openConnectorHub(provider, ctx);
+      }
+      return { handled: true, domain: "connector", action, target: provider };
+    }
+    // Inline single-account & multi-account Google OAuth directly inside Agent Chat
+    if (
+      (action === "connect" || action === "reconnect" || action === "add_account") &&
+      GOOGLE_OAUTH_PROVIDERS.has(provider as GoogleConnector) &&
+      ctx.vaultAccess?.vaultOwnerToken
+    ) {
+      try {
+        const { connectGoogleConnector, connectRefusalMessage } = await import(
+          "@/lib/one/google-native-connect"
+        );
+        const outcome = await connectGoogleConnector(provider as GoogleConnector, {
+          ...(action === "add_account" ? { mailAccount: { mode: "add" } } : {}),
+          ...(provider === "calendar" ? { includeCalendarList: true } : {}),
+          vaultOwnerCapability: ctx.vaultAccess.vaultOwnerToken,
+        });
+        if (outcome.ok || outcome.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
+          ctx.notifySuccess?.(
+            action === "add_account" ? `Added another ${label} account.` : `Connected ${label}.`,
+          );
+          emitConnectorContinuation(
+            ctx,
+            provider,
+            action === "add_account"
+              ? `Refresh my ${label} accounts and continue.`
+              : `Continue my pending ${label} request.`,
+          );
+          return { handled: true, domain: "connector", action, target: provider };
+        }
+        if ("handoff" in outcome || outcome.code === "CONTACTS_OWNER_CLOUD_ONLY") {
+          openConnectorHub(provider, ctx);
+          return { handled: true, domain: "connector", action, target: provider };
+        }
+        ctx.notifyError?.(connectRefusalMessage(outcome.code, label));
+      } catch {
+        openConnectorHub(provider, ctx);
+      }
+      return { handled: true, domain: "connector", action, target: provider };
+    }
+    // Inline Plaid Link directly inside Chat (`connect` or `add_account`)
+    if (
+      provider === "plaid" &&
+      (action === "connect" || action === "add_account") &&
+      ctx.vaultAccess?.userId &&
+      ctx.vaultAccess?.vaultKey &&
+      ctx.vaultAccess?.vaultOwnerToken
+    ) {
+      try {
+        const { connectVaultPlaid } = await import("@/lib/kai/plaid-vault/vault-sync");
+        const linked = await connectVaultPlaid({
+          userId: ctx.vaultAccess.userId,
+          vaultKey: ctx.vaultAccess.vaultKey,
+          vaultOwnerToken: ctx.vaultAccess.vaultOwnerToken,
+          originSurface: "agentone_chat",
+        });
+        if (linked.status === "connected") {
+          ctx.notifySuccess?.(
+            linked.institutionName
+              ? `Connected ${linked.institutionName}.`
+              : "Connected your bank account.",
+          );
+          emitConnectorContinuation(ctx, "plaid", "Refresh my Plaid balances and continue.");
+        }
+        return { handled: true, domain: "connector", action, target: provider };
+      } catch {
+        openConnectorHub(provider, ctx);
+        return { handled: true, domain: "connector", action, target: provider };
+      }
+    }
+    // Inline Stripe Connect Express onboarding returning straight back to Chat
+    if (
+      provider === "stripe" &&
+      (action === "connect" || action === "reconnect") &&
+      ctx.vaultAccess?.vaultOwnerToken
+    ) {
+      try {
+        const { ApiService } = await import("@/lib/services/api-service");
+        const resp = await ApiService.apiFetch("/api/pkm/payouts/onboarding", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "X-Hushh-Consent": ctx.vaultAccess.vaultOwnerToken,
+          },
+          body: JSON.stringify({ return_path: href }),
+        });
+        const data = (await resp.json().catch(() => null)) as { url?: string } | null;
+        if (resp.ok && typeof data?.url === "string" && data.url.startsWith("https://")) {
+          const { Capacitor } = await import("@capacitor/core");
+          if (Capacitor.isNativePlatform()) {
+            const { Browser } = await import("@capacitor/browser");
+            await Browser.open({ url: data.url });
+          } else if (typeof window !== "undefined") {
+            window.open(data.url, "_blank", "noopener,noreferrer");
+          }
+          return { handled: true, domain: "connector", action, target: provider };
+        }
+      } catch {
+        // Fall through to connector hub
+      }
+    }
+    if (
+      action === "connect" ||
+      action === "add_account" ||
+      action === "reconnect" ||
+      action === "open_hub"
+    ) {
+      openConnectorHub(provider, ctx);
+      return { handled: true, domain: "connector", action, target: provider };
+    }
+  }
+
+  // 3. Finance, Portfolio, Plaid, Market Movers & Stock Analysis
+  if (head === "plaid.refresh") {
+    emitFollowUp(ctx, "Refresh my Plaid balances and cash flow.");
+    return { handled: true, domain: "plaid", action: "refresh" };
+  }
+  if (head.startsWith("finance.")) {
+    const action = head.slice("finance.".length);
+    const ticker = target.toUpperCase();
+    if (action === "upload_statement") {
+      navigate(buildKaiImportRoute(href));
+      return { handled: true, domain: "finance", action };
+    }
+    if (action === "switch_portfolio") {
+      if (!emitFollowUp(ctx, "Switch my active portfolio source.")) {
+        navigate(buildKaiMarketRoute("portfolio"));
+      }
+      return { handled: true, domain: "finance", action };
+    }
+    if (action === "delete_portfolio") {
+      emitFollowUp(ctx, "Remove a saved statement portfolio after my confirmation.");
+      return { handled: true, domain: "finance", action };
+    }
+    if (action === "share_portfolio") {
+      const audience = target || "connection";
+      if (
+        !emitFollowUp(
+          ctx,
+          audience === "verified_advisor"
+            ? "Prepare a scoped portfolio share for a verified advisor."
+            : "Prepare a scoped portfolio share for a connection.",
+        )
+      ) {
+        openProfilePane(pathname, search, { panel: "my-data", detail: "sharing" }, {
+          returnsToOrigin: true,
+        });
+      }
+      return { handled: true, domain: "finance", action, target: audience };
+    }
+    if (action === "open_received_shares") {
+      openProfilePane(pathname, search, { panel: "my-data", detail: "sharing" }, {
+        returnsToOrigin: true,
+      });
+      return { handled: true, domain: "finance", action };
+    }
+    if (action === "refresh_market") {
+      emitFollowUp(ctx, "Refresh today's U.S. market movers.");
+      return { handled: true, domain: "finance", action };
+    }
+    if (action === "refresh_stock") {
+      emitFollowUp(
+        ctx,
+        ticker ? `Refresh the latest snapshot for ${ticker}.` : "Refresh this stock snapshot.",
+      );
+      return { handled: true, domain: "finance", action, target: ticker };
+    }
+    if (action === "start_analysis") {
+      const confirmation = ticker
+        ? `Start the deep stock analysis for ${ticker}.`
+        : "Start the deep stock analysis.";
+      if (ctx.onConfirmFinanceAnalysis) {
+        await ctx.onConfirmFinanceAnalysis(confirmation);
+      } else {
+        emitFollowUp(ctx, confirmation);
+      }
+      return { handled: true, domain: "finance", action, target: ticker };
+    }
+  }
+
+  // 4. Mail draft review & 60s in-memory sensitive code reveal
+  if (head.startsWith("mail.")) {
+    const action = head.slice("mail.".length);
+    if (action === "open_draft") {
+      if (ctx.onOpenProgressiveEditor) {
+        ctx.onOpenProgressiveEditor({
+          kind: "mail",
+          surfaceId: ctx.surfaceId,
+          target,
+          title: "Edit email draft",
+          accountEmail:
+            (typeof ctx.fieldValues?.accountEmail === "string" && ctx.fieldValues.accountEmail) ||
+            stringDataField(ctx.surface, "accountEmail"),
+          to:
+            (typeof ctx.fieldValues?.to === "string" && ctx.fieldValues.to) ||
+            stringDataField(ctx.surface, "to"),
+          subject:
+            (typeof ctx.fieldValues?.subject === "string" && ctx.fieldValues.subject) ||
+            stringDataField(ctx.surface, "subject"),
+          body:
+            (typeof ctx.fieldValues?.body === "string" && ctx.fieldValues.body) ||
+            stringDataField(ctx.surface, "body") ||
+            stringDataField(ctx.surface, "bodyPreview"),
+        });
+        return { handled: true, domain: "mail", action, target };
+      }
+      emitFollowUp(
+        ctx,
+        target
+          ? `Let me edit mail draft ${target} before sending.`
+          : "Let me edit this mail draft before sending.",
+      );
+      return { handled: true, domain: "mail", action, target };
+    }
+    if (action === "review_send") {
+      const proposalId = target || stringDataField(ctx.surface, "proposalId");
+      if (ctx.vaultAccess && /^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) {
+        try {
+          const { confirmPrivateGoogleAction } = await import(
+            "@/lib/services/private-google-connections"
+          );
+          await confirmPrivateGoogleAction(proposalId, "gmail_mailbox");
+          ctx.notifySuccess?.("Gmail change confirmed.");
+          return { handled: true, domain: "mail", action, target };
+        } catch (err) {
+          ctx.notifyError?.(
+            err instanceof Error ? err.message : "Could not confirm this Gmail action.",
+          );
+          return { handled: true, domain: "mail", action, target };
+        }
+      }
+      emitFollowUp(
+        ctx,
+        target
+          ? `Confirm and send reviewed mail draft ${target}.`
+          : "Confirm and send this reviewed mail draft.",
+      );
+      return { handled: true, domain: "mail", action, target };
+    }
+    if (action === "reveal_code") {
+      const secretRef =
+        target ||
+        ctx.secretRefsPresent?.[0] ||
+        stringDataField(ctx.surface, "secretRef") ||
+        stringDataField(ctx.surface, "revealRef");
+      if (secretRef && ctx.onRevealSecretCode) {
+        const revealed = await ctx.onRevealSecretCode(secretRef);
+        if (!revealed) {
+          ctx.notifyError?.("Could not reveal verification code. Unlock your vault and try again.");
+        }
+        return { handled: true, domain: "mail", action, target };
+      }
+      emitFollowUp(
+        ctx,
+        target
+          ? `Reveal verification code from message ${target} for this session only.`
+          : "Reveal the verification code from that message for this session only.",
+      );
+      return { handled: true, domain: "mail", action, target };
+    }
+  }
+
+  // 5. Calendar proposals & schedule workspace
+  if (head.startsWith("calendar.")) {
+    const action = head.slice("calendar.".length);
+    if (action === "confirm_proposal") {
+      const proposalId = target || stringDataField(ctx.surface, "proposalId");
+      if (ctx.vaultAccess && /^gcal_[A-Za-z0-9_-]{16,64}$/.test(proposalId)) {
+        try {
+          const { confirmPrivateGoogleAction } = await import(
+            "@/lib/services/private-google-connections"
+          );
+          await confirmPrivateGoogleAction(proposalId, "calendar", 1);
+          ctx.notifySuccess?.("Calendar event confirmed.");
+          return { handled: true, domain: "calendar", action, target };
+        } catch (err) {
+          ctx.notifyError?.(
+            err instanceof Error ? err.message : "Could not confirm this Calendar event.",
+          );
+          return { handled: true, domain: "calendar", action, target };
+        }
+      }
+      emitFollowUp(
+        ctx,
+        target
+          ? `Confirm and apply calendar proposal ${target}.`
+          : "Confirm and apply this calendar proposal.",
+      );
+      return { handled: true, domain: "calendar", action, target };
+    }
+    if (action === "edit_proposal") {
+      if (ctx.onOpenProgressiveEditor) {
+        ctx.onOpenProgressiveEditor({
+          kind: "calendar",
+          surfaceId: ctx.surfaceId,
+          target,
+          title: "Edit calendar proposal",
+          accountEmail: stringDataField(ctx.surface, "accountEmail"),
+          subject: stringDataField(ctx.surface, "title"),
+          startTime: stringDataField(ctx.surface, "startAt") || stringDataField(ctx.surface, "when"),
+          durationMinutes: stringDataField(ctx.surface, "durationMinutes") || "30",
+        });
+        return { handled: true, domain: "calendar", action, target };
+      }
+    }
+    if (action === "dismiss_proposal") {
+      emitFollowUp(
+        ctx,
+        target ? `Dismiss calendar proposal ${target}.` : "Dismiss this calendar proposal.",
+      );
+      return { handled: true, domain: "calendar", action, target };
+    }
+    if (action === "open_workspace") {
+      if (!emitFollowUp(ctx, "Show my full calendar agenda for this week.")) {
+        openConnectorHub("calendar", ctx);
+      }
+      return { handled: true, domain: "calendar", action };
+    }
+  }
+
+  // 6. Drive share review
+  if (head.startsWith("drive.")) {
+    const action = head.slice("drive.".length);
+    if (action === "confirm_share") {
+      const proposalId = target || stringDataField(ctx.surface, "proposalId");
+      if (ctx.vaultAccess && /^[a-z]{3,6}_[A-Za-z0-9_-]{12,64}$/.test(proposalId)) {
+        try {
+          const { ApiService } = await import("@/lib/services/api-service");
+          const resp = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, {
+            method: "POST",
+          });
+          if (resp.ok) {
+            ctx.notifySuccess?.("Google Drive change confirmed.");
+            return { handled: true, domain: "drive", action };
+          }
+        } catch {
+          // Fall back to conversational confirmation if pod proposal ID belongs to hub ledger
+        }
+      }
+      emitFollowUp(ctx, "Confirm and share the selected Google Drive files.");
+      return { handled: true, domain: "drive", action };
+    }
+    if (action === "cancel_share") {
+      emitFollowUp(ctx, "Cancel this Google Drive share proposal.");
+      return { handled: true, domain: "drive", action };
+    }
+  }
+
+  // 7. Goals, Schedules & Location proposals
+  if (head.startsWith("goals.")) {
+    const action = head.slice("goals.".length);
+    if (action === "confirm_plan") {
+      emitFollowUp(ctx, "Save and activate this goal plan.");
+      return { handled: true, domain: "goals", action };
+    }
+    if (action === "edit_plan") {
+      if (ctx.onOpenProgressiveEditor) {
+        ctx.onOpenProgressiveEditor({
+          kind: "goals",
+          surfaceId: ctx.surfaceId,
+          target,
+          title: stringDataField(ctx.surface, "title") || "Edit goal plan",
+          cadence: stringDataField(ctx.surface, "cadence"),
+          milestones: stringDataField(ctx.surface, "summary"),
+        });
+        return { handled: true, domain: "goals", action };
+      }
+      emitFollowUp(ctx, "Adjust the milestones and cadence on this goal plan.");
+      return { handled: true, domain: "goals", action };
+    }
+  }
+
+  if (head.startsWith("schedules.")) {
+    const action = head.slice("schedules.".length);
+    if (action === "confirm_proposal") {
+      emitFollowUp(ctx, "Confirm and activate this recurring schedule.");
+      return { handled: true, domain: "schedules", action };
+    }
+    if (action === "dismiss_proposal") {
+      emitFollowUp(ctx, "Cancel this recurring schedule proposal.");
+      return { handled: true, domain: "schedules", action };
+    }
+  }
+
+  if (head.startsWith("location.")) {
+    const action = head.slice("location.".length);
+    if (action === "confirm_proposal") {
+      emitFollowUp(ctx, "Confirm and save this location update.");
+      return { handled: true, domain: "location", action };
+    }
+    if (action === "open_map_review") {
+      if (ctx.onOpenProgressiveEditor) {
+        ctx.onOpenProgressiveEditor({
+          kind: "location",
+          surfaceId: ctx.surfaceId,
+          target,
+          title: "Review place details",
+          placeLabel: stringDataField(ctx.surface, "label") || stringDataField(ctx.surface, "title"),
+          notes: stringDataField(ctx.surface, "summary"),
+        });
+        return { handled: true, domain: "location", action };
+      }
+      emitFollowUp(ctx, "Review this place on my map before saving.");
+      return { handled: true, domain: "location", action };
+    }
+  }
+
+  return { handled: false };
+}

@@ -5,7 +5,7 @@ export type CalendarInvitationHandoff = {
   accountId?: string;
   calendarId: string;
   eventId: string;
-  decision?: "view" | "accepted" | "declined" | "offer_times";
+  decision?: "view" | "accepted" | "declined" | "tentative" | "offer_times";
   timeZone?: string;
   request?: string;
   startAt?: string;

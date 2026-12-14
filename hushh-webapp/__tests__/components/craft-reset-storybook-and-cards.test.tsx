@@ -58,7 +58,7 @@ describe("Core design system craft reset & Reference-Design Storybook", () => {
       "@[460px]:items-center",
       "@[460px]:justify-between",
     );
-    expect(screen.getByTestId("one-stream-event-badge")).toHaveTextContent("Encrypted");
+    expect(screen.queryByTestId("one-stream-event-badge")).toBeNull();
     expect(screen.getByText("Kushal Trivedi shared access")).toBeVisible();
     expect(
       screen.getByText("Financial · Investment Portfolio · 7 days · Decrypted on this device"),

@@ -275,7 +275,12 @@ describe("private-agent chat shell contract", () => {
     expect(workspace).toContain("{puppyEverOpened ? (");
     expect(workspace).toContain("puppyLiveOnBuild ? (");
     expect(workspace).toContain('data-testid="puppy-coming-soon-surface"');
-    expect(workspace).toContain("active={isPuppySurface}");
+    // Surface switches retain a session. Locking the vault or changing
+    // owners must prevent the previous session from retaining private turns.
+    const surface = workspace.match(/<PuppyOneSurface\s[\s\S]*?\/>/)?.[0];
+    expect(surface).toContain("active={isPuppySurface && isVaultUnlocked && (!isCanonicalChatRoute || isCanonicalChatActive)}");
+    expect(surface).toContain('key={`${applicationOwnerId}:${vaultSessionEpoch}`}');
+    expect(surface).toContain("pickerHost={puppyPickerHost}");
     // Lazily, so a workspace that never opens Puppy costs the loopback
     // gateway and the trusted-device list nothing.
     expect(workspace).toContain("setPuppyEverOpened(true);");
@@ -316,7 +321,7 @@ describe("private-agent chat shell contract", () => {
     expect(workspace).toContain("onKaiBottomChromeScroll(clampedForChrome, maxScrollTop)");
     expect(shell).toContain("agentBarHidden?: boolean");
     expect(shell).not.toContain("const agentBarVisible = !model.agentBarHidden");
-    expect(shell).toContain("<AgentDockVoiceBoundary>");
+    expect(shell).toContain("<AgentDockVoiceBoundary");
     expect(workspace).toContain("<AgentDockPortal enabled={isCanonicalChatRoute} active={!isPuppySurface}");
     expect(workspace).toContain('<AgentBar layout="slot" />');
     expect(workspace).toContain("<AgentBarSurface");

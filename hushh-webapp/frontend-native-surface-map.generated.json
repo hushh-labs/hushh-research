@@ -824,6 +824,59 @@
       "thread_and_consent_contract": null
     },
     {
+      "route": "/calendar/book",
+      "page_file": "app/calendar/book/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "hidden",
+        "exemption_reason": "Standalone guest booking with a scoped capability.",
+        "shell_verification_file": null,
+        "shell_verification_includes": [],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.calendar.book",
+          "purpose": "Reserve an available time without signing in.",
+          "screen": "app",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain that the offered availability could not be checked.",
+            "cancelled": "Keep the meeting unchanged.",
+            "failed": "Ask the sender for another link without claiming any free time.",
+            "timeout": "Offer to check the same reviewed alternatives again.",
+            "callback_error": "No sign-in callback is required; ask the sender for a valid link.",
+            "route_mismatch": "Use only this capability reader; never open the logged-in Calendar homepage."
+          },
+          "completion_boundary": "Only a successful provider receipt confirms a meeting.",
+          "next_route": null,
+          "return_policy": "stay",
+          "out_of_scope_behavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+        }
+      },
+      "native": {
+        "route": "/calendar/book",
+        "classification": "excluded-web-only",
+        "reason": "Guests book and manage a meeting through a private browser link without installing an app."
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": null,
+      "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
       "route": "/calendar/reschedule",
       "page_file": "app/calendar/reschedule/page.tsx",
       "physical_page_exists": true,
@@ -3413,6 +3466,8 @@
       },
       "voice_action_contract_file": "app/one/feed/page.voice-action-contract.json",
       "voice_action_contract_ids": [
+        "feed.attention.feedback",
+        "feed.attention.view",
         "feed.search_activity"
       ],
       "api_dependencies": [],
@@ -3639,6 +3694,79 @@
       },
       "voice_action_contract_file": null,
       "voice_action_contract_ids": [],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
+      "route": "/one/identity-verification",
+      "page_file": "app/one/identity-verification/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "app/one/identity-verification/identity-verification-page-client.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "AppPageHeaderRegion",
+          "AppPageContentRegion",
+          "PageHeader",
+          "SurfaceStack"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.identity_verification",
+          "purpose": "Explain optional U.S. identity verification and show the signed-in owner's verification status.",
+          "screen": "identity_verification",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain that the identity verification screen is available in enabled builds for signed-in owners.",
+            "cancelled": "Respect the owner's choice to leave the verification screen.",
+            "failed": "Point to the visible status or retry control and keep provider input on Stripe.",
+            "timeout": "The owner can check status again or return later.",
+            "callback_error": "Check the signed-in owner's status using the visible status control.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Only a verified result from the authenticated status endpoint confirms identity verification.",
+          "next_route": "/one",
+          "return_policy": "external_callback",
+          "out_of_scope_behavior": "Keep government ID, selfie and Social Security number collection on Stripe. Do not request these in One."
+        }
+      },
+      "native": {
+        "route": "/one/identity-verification",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fidentity-verification",
+        "expectedMarker": "native-route-identity-verification",
+        "expectedRoute": "/one/identity-verification",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded",
+          "empty-valid",
+          "unavailable-valid"
+        ]
+      },
+      "shell": {
+        "app_page_shell": false,
+        "page_header": false,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": "app/one/identity-verification/page.voice-action-contract.json",
+      "voice_action_contract_ids": [
+        "identity_verification.check_status",
+        "identity_verification.continue",
+        "identity_verification.leave",
+        "identity_verification.open"
+      ],
       "api_dependencies": [],
       "native_plugin_dependencies": [],
       "thread_and_consent_contract": null
@@ -5481,6 +5609,7 @@
       "voice_action_contract_file": "app/one/messages/page.voice-action-contract.json",
       "voice_action_contract_ids": [
         "messages.copy_text",
+        "messages.start_voice_call",
         "route.messages_connections"
       ],
       "api_dependencies": [],
@@ -11710,5 +11839,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "07dbddcdff2a1538a62de774f6a0713f3943c8372e8f51a162e6ab26fe290a22"
+  "content_sha256": "cf60fa0fcd90ec9daa50c0b4e65e766cbfb400102ea411743e2c6af9ff5f3fb5"
 }

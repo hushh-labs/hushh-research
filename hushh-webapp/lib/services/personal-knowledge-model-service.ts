@@ -2052,7 +2052,6 @@ export class PersonalKnowledgeModelService {
           ttlMs: this.METADATA_DEVICE_TTL_MS,
         });
       }
-      console.log("[PersonalKnowledgeModelService] Cached metadata for", userId);
 
       return result;
     })();

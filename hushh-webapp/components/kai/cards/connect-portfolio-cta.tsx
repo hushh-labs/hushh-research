@@ -6,9 +6,13 @@ import Link from "next/link";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { Button } from "@/lib/morphy-ux/button";
 import { Icon } from "@/lib/morphy-ux/ui";
-import { ROUTES } from "@/lib/navigation/routes";
+import { buildKaiMarketRoute, ROUTES } from "@/lib/navigation/routes";
 
-export function ConnectPortfolioCta() {
+interface ConnectPortfolioCtaProps {
+  onDismiss?: () => void;
+}
+
+export function ConnectPortfolioCta({ onDismiss }: ConnectPortfolioCtaProps = {}) {
   return (
     <SurfaceCard accent="emerald">
       <SurfaceCardContent className="space-y-4 p-6 text-center">
@@ -33,16 +37,30 @@ export function ConnectPortfolioCta() {
           </Link>
         </Button>
 
-        <Button
-          variant="link"
-          effect="fill"
-          size="sm"
-          fullWidth
-          asChild
-          showRipple={false}
-        >
-          <Link href={ROUTES.KAI_HOME}>Or continue exploring</Link>
-        </Button>
+        {onDismiss ? (
+          <Button
+            type="button"
+            variant="link"
+            effect="fill"
+            size="sm"
+            fullWidth
+            showRipple={false}
+            onClick={onDismiss}
+          >
+            Or continue exploring
+          </Button>
+        ) : (
+          <Button
+            variant="link"
+            effect="fill"
+            size="sm"
+            fullWidth
+            asChild
+            showRipple={false}
+          >
+            <Link href={buildKaiMarketRoute("market")}>Or continue exploring</Link>
+          </Button>
+        )}
       </SurfaceCardContent>
     </SurfaceCard>
   );

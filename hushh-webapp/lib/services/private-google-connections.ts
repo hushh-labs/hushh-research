@@ -2,7 +2,10 @@ import { ApiService } from './api-service';
 import { isFilesWakingError } from '@/lib/files/local-error';
 import type { GoogleConnector } from '@/lib/one/connector-credential-seal';
 
-const POD_CONNECTOR_WAKE_DELAYS_MS = [1_200, 2_000, 3_000, 4_000, 5_000, 5_000, 5_000] as const;
+// A pod that is waking is usually ready within a second or two, so the first looks are quick and the
+// waits then lengthen. The whole budget is a little more than before (26.4 s against 25.2 s), so a slow
+// pod is waited for just as long and a fast one is found about a second sooner.
+const POD_CONNECTOR_WAKE_DELAYS_MS = [400, 800, 1_200, 2_000, 3_000, 4_000, 5_000, 5_000, 5_000] as const;
 
 function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
@@ -63,10 +66,33 @@ export async function readOwnerConnectorWithWake(read: () => Promise<Response>, 
 
 // No grant or mailbox identifiers are exposed to other browser surfaces.
 export const PRIVATE_MAIL_GRANTS_CHANGED = 'one:private-mail-grants-changed';
+export const PRIVATE_GOOGLE_CONNECTOR_CHANGED = 'one:private-google-connector-changed';
+
+export type PrivateGoogleConnectorChangedDetail = {
+  connector: GoogleConnector;
+  reason: 'changed' | 'recheck';
+};
 
 /** Read failures ask for verification. Completed grant mutations invalidate immediately. */
 export function notifyMailGrantsChanged(reason: 'changed' | 'recheck' = 'changed') {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(PRIVATE_MAIL_GRANTS_CHANGED, { detail: reason }));
+}
+
+/** Immediate cross-surface invalidation across Chat cards, status caches, and Connectors panels. */
+export function notifyPrivateGoogleConnectorChanged(
+  connector: GoogleConnector,
+  reason: 'changed' | 'recheck' = 'changed',
+) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<PrivateGoogleConnectorChangedDetail>(PRIVATE_GOOGLE_CONNECTOR_CHANGED, {
+        detail: { connector, reason },
+      }),
+    );
+  }
+  if (connector === 'gmail') {
+    notifyMailGrantsChanged(reason);
+  }
 }
 
 export class PrivateGoogleUnsupportedError extends Error {
@@ -90,40 +116,70 @@ export type PrivateGoogleStatus = {
   capabilities: { read: boolean; manage: boolean; readOther?: boolean; calendarList?: boolean };
   /** The owner's own Google address. Reported for Calendar only, never for another connector. */
   accountEmail?: string;
+  unsupportedAccountCount?: number;
 };
 
-export type PrivateMailAccount = PrivateGoogleStatus & {
+export type PrivateGoogleAccount = PrivateGoogleStatus & {
   accountId: string; credentialId: string; email: string | null; provider: 'google'; isDefault: boolean; receiptSyncAvailable?: boolean;
 };
 
-export async function privateMailAccounts(signal?: AbortSignal): Promise<PrivateMailAccount[]> {
-  const response = await ownerPodConnectorGetWithWake('connectors/gmail/accounts', signal);
-  if (!response.ok) throw new Error('Your private agent could not load your mailboxes. Update your agent if this continues.');
+export type PrivateMailAccount = PrivateGoogleAccount;
+
+export async function privateGoogleAccounts(
+  connector: GoogleConnector,
+  signal?: AbortSignal,
+): Promise<PrivateGoogleAccount[]> {
+  const response = await ownerPodConnectorGetWithWake(`connectors/${connector}/accounts`, signal);
+  if (!response.ok) throw new Error(`Your private agent could not load your ${connector} accounts. Update your agent if this continues.`);
   const value: unknown = await response.json();
   const accounts = (value as { accounts?: unknown } | null)?.accounts;
-  if (!Array.isArray(accounts) || accounts.length > 20) throw new Error('Unsupported mailbox list.');
+  if (!Array.isArray(accounts) || accounts.length > 20) throw new Error('Unsupported account list.');
   const ids = new Set<string>();
-  return accounts.map((item: Omit<PrivateMailAccount, 'connectorId'>) => {
+  return accounts.map((item: Omit<PrivateGoogleAccount, 'connectorId'>) => {
     if (!item || !/^[a-f0-9]{32}$/.test(item.accountId) || ids.has(item.accountId) ||
         !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(item.credentialId) ||
         item.provider !== 'google' || !['connected', 'needs_reauth'].includes(item.status) ||
         typeof item.isDefault !== 'boolean' || (item.email !== null && typeof item.email !== 'string'))
-      throw new Error('Unsupported mailbox list.');
+      throw new Error('Unsupported account list.');
     ids.add(item.accountId);
-    return { ...item, connectorId: 'gmail', capabilities: { read: item.status === 'connected' && item.capabilities?.read === true, manage: item.status === 'connected' && item.capabilities?.manage === true } };
+    const connected = item.status === 'connected';
+    return {
+      ...item,
+      connectorId: connector,
+      capabilities: {
+        read: connected && item.capabilities?.read === true,
+        manage: connected && item.capabilities?.manage === true,
+        ...(connector === 'contacts' && { readOther: connected && item.capabilities?.readOther === true }),
+        ...(connector === 'calendar' && { calendarList: connected && item.capabilities?.calendarList === true }),
+      },
+    };
   });
 }
 
-export async function disconnectPrivateMailAccount(accountId: string, credentialId: string): Promise<{ disconnected: boolean; providerRevoked: boolean | null }> {
-  if (!/^[a-f0-9]{32}$/.test(accountId)) throw new Error('Unsupported mailbox.');
-  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(credentialId)) throw new Error('Unsupported mailbox connection.');
-  const response = await ApiService.ownerPodRequest(`connectors/gmail/accounts/${accountId}?credential_id=${credentialId}`, { method: 'DELETE' });
-  if (!response.ok) throw new Error('Your private agent could not disconnect this mailbox.');
+export async function privateMailAccounts(signal?: AbortSignal): Promise<PrivateMailAccount[]> {
+  return privateGoogleAccounts('gmail', signal);
+}
+
+export async function disconnectPrivateGoogleAccount(
+  connector: GoogleConnector,
+  accountId: string,
+  credentialId: string,
+): Promise<{ disconnected: boolean; providerRevoked: boolean | null }> {
+  if (!/^[a-f0-9]{32}$/.test(accountId)) throw new Error('Unsupported account.');
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(credentialId)) throw new Error('Unsupported account connection.');
+  const response = await ApiService.ownerPodRequest(`connectors/${connector}/accounts/${accountId}?credential_id=${credentialId}`, { method: 'DELETE' });
+  if (!response.ok) throw new Error('Your private agent could not disconnect this account.');
   const value = await response.json() as { accountId?: string; status?: string; providerRevoked?: unknown };
   if (value.accountId !== accountId || !['absent', 'connected', 'needs_reauth'].includes(value.status ?? '') ||
-      ![true, false, null].includes(value.providerRevoked as boolean | null)) throw new Error('Your private agent could not confirm the disconnect. Refresh Mail.');
-  if (value.status === 'absent' || value.status === 'needs_reauth') notifyMailGrantsChanged();
+      ![true, false, null].includes(value.providerRevoked as boolean | null)) throw new Error('Your private agent could not confirm the disconnect. Refresh and try again.');
+  if (value.status === 'absent' || value.status === 'needs_reauth') {
+    notifyPrivateGoogleConnectorChanged(connector);
+  }
   return { disconnected: value.status === 'absent', providerRevoked: value.providerRevoked as boolean | null };
+}
+
+export async function disconnectPrivateMailAccount(accountId: string, credentialId: string): Promise<{ disconnected: boolean; providerRevoked: boolean | null }> {
+  return disconnectPrivateGoogleAccount('gmail', accountId, credentialId);
 }
 
 /** Display only grants confirmed by the owner-authenticated pod response. */
@@ -136,6 +192,8 @@ export async function privateGoogleStatus(connector: GoogleConnector, signal?: A
   const connected = value.status === 'connected';
   return {
     connectorId: connector, status: value.status!,
+    ...(connector === 'calendar' && Number.isSafeInteger(value.unsupportedAccountCount) && value.unsupportedAccountCount! > 0
+      ? { unsupportedAccountCount: value.unsupportedAccountCount } : {}),
     accessLevel: connected && (value.accessLevel === 'read' || value.accessLevel === 'manage') ? value.accessLevel : null,
     capabilities: {
       read: connected && value.capabilities?.read === true,
@@ -151,19 +209,25 @@ export async function privateGoogleStatus(connector: GoogleConnector, signal?: A
 export async function disconnectPrivateGoogle(connector: GoogleConnector): Promise<void> {
   const response = await ApiService.ownerPodRequest(`connectors/${connector}`, { method: 'DELETE' });
   if (!response.ok) throw new Error('Your private agent could not disconnect Google.');
-  if (connector === 'gmail') notifyMailGrantsChanged();
+  notifyPrivateGoogleConnectorChanged(connector);
 }
 
-export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1): Promise<Record<string, unknown>> {
+export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, accountId?: string): Promise<Record<string, unknown>> {
   const prefix = kind === 'calendar' ? 'gcal' : 'gmod';
   if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) throw new Error('This action belongs to a different agent. Ask your private agent again.');
   const response = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, {
     method: 'POST',
-    ...(kind === 'calendar' && reviewContract === 1 ? {
+    ...(kind === 'calendar' && (reviewContract === 1 || accountId !== undefined) ? {
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ review_contract: 1 }),
+      body: JSON.stringify({ review_contract: reviewContract, account_id: accountId }),
     } : {}),
   });
+  if (kind === 'calendar' && response.status === 409) {
+    const code = (await response.json().catch(() => null))?.detail?.code;
+    if (code === 'calendar_cancelled_requires_review' || code === 'calendar_diverged_requires_review') {
+      throw Object.assign(new Error('The existing booking changed or was cancelled. Review it again.'), { reasonCode: code });
+    }
+  }
   if (!response.ok) throw new Error('Your private agent could not confirm this change. Check the provider before trying again.');
   const value = await response.json() as { proposalId?: string; kind?: string; result?: unknown };
   if (value.proposalId !== proposalId || value.kind !== kind || !value.result || typeof value.result !== 'object' || Array.isArray(value.result))

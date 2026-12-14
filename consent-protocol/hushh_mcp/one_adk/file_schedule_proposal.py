@@ -10,6 +10,7 @@ _FILE_SCHEDULE_REPEAT = frozenset({"daily", "weekdays", "weekly", "monthly"})
 def propose_file_schedule(
     run_at: str = "",
     repeat: Literal["once", "daily", "weekdays", "weekly", "monthly"] = "once",
+    monthly_rule: Literal["last_day"] | None = None,
 ) -> dict[str, str | None]:
     """Offer a review for organizing one private Files library upload later.
 
@@ -18,11 +19,15 @@ def propose_file_schedule(
     8601 with an explicit offset or leave it empty when unknown. Supply the
     requested recurrence. Use weekdays for Monday through Friday, or weekly
     for another weekly pattern and let the owner choose days in review.
+    Use monthly with monthly_rule set to last_day for an explicit month-end
+    request. Leave monthly_rule unset for a fixed numbered day.
     The owner picks the file and confirms the timing and end in Chat. Say the draft is
     ready for review. This tool reads and schedules nothing. Never substitute
     immediate organization or Google Drive. If unavailable, explain that the
     current runtime cannot prepare the schedule.
     """
+    if monthly_rule is not None and (repeat != "monthly" or monthly_rule != "last_day"):
+        return {"status": "invalid_argument"}
     instant = None
     if isinstance(run_at, str) and len(run_at) <= 40:
         try:
@@ -34,6 +39,8 @@ def propose_file_schedule(
     result = {"status": "proposal_ready", "type": "files.schedule_organization", "run_at": instant}
     if repeat in _FILE_SCHEDULE_REPEAT:
         result["repeat"] = repeat
+    if monthly_rule is not None:
+        result["monthly_rule"] = monthly_rule
     return result
 
 
@@ -72,4 +79,8 @@ def file_schedule_proposal_from_result(result: object) -> dict[str, str | None] 
         if not isinstance(repeat, str) or repeat not in _FILE_SCHEDULE_REPEAT:
             return None
         proposal["repeat"] = repeat
+    if "monthly_rule" in payload:
+        if proposal.get("repeat") != "monthly" or payload["monthly_rule"] != "last_day":
+            return None
+        proposal["monthly_rule"] = "last_day"
     return proposal

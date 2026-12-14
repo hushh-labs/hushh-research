@@ -300,6 +300,7 @@ export const AGENT_ICON_MAP = {
   gmail: GmailAgentIcon,
   calendar: CalendarAgentIcon,
   email: KycAgentIcon,
+  "identity-verification": KycAgentIcon,
   pkm: MemoryAgentIcon,
   files: FolderRowIcon,
   consent: ConsentAgentIcon,

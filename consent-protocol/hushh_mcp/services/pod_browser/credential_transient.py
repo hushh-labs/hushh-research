@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from hushh_mcp.services import pod_sealed_envelope as sealed
 
 from .contracts import BrowserRefused
-from .credential_contracts import CredentialLease
+from .credential_contracts import CredentialLease, PaymentCardLease
 
 PURPOSE = sealed.SealPurpose(
     name="website_credential_use",
@@ -43,6 +43,28 @@ PURPOSE = sealed.SealPurpose(
         }
     ),
     max_ciphertext_bytes=24576,
+)
+
+PAYMENT_CARD_PURPOSE = sealed.SealPurpose(
+    name="wallet_card_checkout_use",
+    hkdf_info=b"hussh/wallet-card-checkout-use/v1",
+    aad_keys=frozenset(
+        {
+            "purpose",
+            "ownerId",
+            "cardId",
+            "podId",
+            "leaseKeyId",
+            "taskId",
+            "incarnation",
+            "controlEpoch",
+            "origin",
+            "operationId",
+            "expiresAt",
+            "nonce",
+        }
+    ),
+    max_ciphertext_bytes=16384,
 )
 
 
@@ -190,6 +212,107 @@ async def open_worker_lease(keys, binding, request, envelope, *, check):
         yield lease
     except (ValueError, TypeError, KeyError):
         raise BrowserRefused("BROWSER_CREDENTIAL_TRANSIENT_REFUSED") from None
+    finally:
+        if lease:
+            lease.clear()
+        raw[:] = b"\0" * len(raw)
+        body.clear()
+
+
+def check_payment_card_aad(binding, request, envelope, *, clock=None):
+    import re
+
+    try:
+        _, _, _, aad = sealed.parse_envelope(envelope, purpose=PAYMENT_CARD_PURPOSE)
+        sealed.check_uuid4(aad["nonce"], purpose=PAYMENT_CARD_PURPOSE)
+        if (
+            aad["purpose"],
+            aad["ownerId"],
+            aad["podId"],
+            aad["taskId"],
+            aad["incarnation"],
+            aad["controlEpoch"],
+            aad["origin"],
+            aad["operationId"],
+            aad["cardId"],
+        ) != (
+            PAYMENT_CARD_PURPOSE.name,
+            binding.owner_id,
+            binding.pod_id,
+            binding.task_id,
+            binding.incarnation,
+            request.control_epoch,
+            request.origin,
+            request.operation_id,
+            request.handle,
+        ):
+            raise ValueError()
+        if not re.fullmatch(r"card_[A-Za-z0-9_-]{8,128}", aad["cardId"]):
+            raise ValueError()
+        if any(type(aad[k]) is not int or aad[k] < 1 for k in ("controlEpoch", "expiresAt")):
+            raise ValueError()
+        now = (clock or time.time)()
+        if not now < aad["expiresAt"] <= min(now + 60, binding.expires_at):
+            raise ValueError()
+        if not isinstance(aad["leaseKeyId"], str) or not re.fullmatch(
+            r"lease_[a-f0-9]{32}", aad["leaseKeyId"]
+        ):
+            raise ValueError()
+        return aad
+    except (ValueError, TypeError, KeyError):
+        raise BrowserRefused("BROWSER_PAYMENT_CARD_TRANSIENT_REFUSED") from None
+
+
+@asynccontextmanager
+async def open_worker_payment_card_lease(keys, binding, request, envelope, *, check):
+    import re
+
+    lease, raw, body = None, bytearray(), {}
+    aad = check_payment_card_aad(binding, request, envelope)
+    private = keys.claim(request, aad)
+    try:
+        opened, authenticated = sealed.open_envelope(
+            envelope, purpose=PAYMENT_CARD_PURPOSE, pod_private_key=private
+        )
+        raw.extend(opened)
+        del opened, private
+        if authenticated != aad:
+            raise ValueError()
+        body = sealed.parse_json_object(raw, purpose=PAYMENT_CARD_PURPOSE)
+        allowed_keys = {"cardholderName", "pan", "expiryMonth", "expiryYear"}
+        if set(body) not in (allowed_keys, allowed_keys | {"cvv"}):
+            raise ValueError()
+        cardholder = body.get("cardholderName")
+        pan = body.get("pan")
+        exp_month = body.get("expiryMonth")
+        exp_year = body.get("expiryYear")
+        cvv = body.get("cvv")
+        if (
+            not isinstance(cardholder, str)
+            or not 1 <= len(cardholder.strip()) <= 160
+            or not isinstance(pan, str)
+            or not re.fullmatch(r"[0-9]{12,19}", pan)
+            or not isinstance(exp_month, str)
+            or not re.fullmatch(r"(?:0[1-9]|1[0-2])", exp_month)
+            or not isinstance(exp_year, str)
+            or not re.fullmatch(r"(?:[0-9]{2}|20[0-9]{2})", exp_year)
+        ):
+            raise ValueError()
+        if cvv is not None and (not isinstance(cvv, str) or not re.fullmatch(r"[0-9]{3,4}", cvv)):
+            raise ValueError()
+        lease = PaymentCardLease(
+            cardholder_name=bytearray(cardholder.strip().encode()),
+            pan=bytearray(pan.encode()),
+            expiry_month=bytearray(exp_month.encode()),
+            expiry_year=bytearray(exp_year.encode()),
+            recheck=check,
+            cvv=bytearray(cvv.encode()) if cvv else None,
+        )
+        body.clear()
+        await check()
+        yield lease
+    except (ValueError, TypeError, KeyError):
+        raise BrowserRefused("BROWSER_PAYMENT_CARD_TRANSIENT_REFUSED") from None
     finally:
         if lease:
             lease.clear()

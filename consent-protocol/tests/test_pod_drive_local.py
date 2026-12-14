@@ -125,3 +125,90 @@ def test_the_roster_carries_the_connector_tools_only_in_an_owner_cloud_agent(age
         "propose_gmail_mailbox_change",
         "search_my_contacts",
     } <= names
+
+
+async def test_pod_discover_drive_tools_returns_rest_schemas_without_preview_mcp_egress(agent):
+    from hushh_mcp.services.google_drive_rest_transport import REST_TOOLS
+    from hushh_mcp.services.pod_drive import discover_drive_tools
+
+    _log, tokens, google = agent
+    tools = await discover_drive_tools(token_source=tokens)
+    assert {tool["name"] for tool in tools} == set(REST_TOOLS)
+    search_schema = next(tool for tool in tools if tool["name"] == "search_files")["inputSchema"]
+    assert {"text", "mimeType", "owner", "folderId", "query"} <= set(search_schema["properties"])
+    assert tokens.asks == [("drive", "read")]
+    assert google.requests == []
+
+
+async def test_pod_drive_search_compiles_bare_keywords_and_surfaces_drive_read_error_code(agent):
+    _log, _tokens, google = agent
+    result = await drive_tools.read_google_drive(
+        "search_files", {"query": "Hussh OAuth Verification Brief"}, h.tool_context()
+    )
+    assert result["status"] == "ok", result
+    params = dict(google.requests[-1].url.params)
+    assert "name contains 'Hussh OAuth Verification Brief'" in params["q"]
+    assert "fullText contains '\"Hussh OAuth Verification Brief\"'" in params["q"]
+    assert "orderBy" not in params
+
+    # Negative control: a Drive 400 error returns structured unavailable status via error.code
+    # instead of raising AttributeError.
+    google.on("GET", FILES, {"error": {"message": "Invalid query"}}, status=400)
+    failed = await drive_tools.read_google_drive("list_recent_files", {}, h.tool_context())
+    assert failed["status"] == "unavailable"
+    assert failed["reason"] == "provider_response_invalid"
+
+
+async def test_information_exchange_reads_the_actual_pod_drive_transport(agent, monkeypatch):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import pod_session_authority
+    from hushh_mcp.services.information_exchange.connector_reader import ConnectorReader
+    from hushh_mcp.services.information_exchange.contracts import PreparationRequest
+    from hushh_mcp.services.information_exchange.preparation_dispatcher import PreparationDispatcher
+
+    log, tokens, google = agent
+    authority = pod_session_authority.active_session_authority()
+    monkeypatch.setattr(
+        pod_session_authority,
+        "active_session_authority",
+        lambda: SimpleNamespace(
+            hushh_id=h.OWNER_HUSHH,
+            store=SimpleNamespace(_log=log),
+            require_held=authority.require_held,
+        ),
+    )
+    metadata = {
+        "id": "f1",
+        "name": "Plan",
+        "mimeType": "text/plain",
+        "trashed": False,
+        "version": "4",
+        "modifiedTime": "2026-12-12T08:00:00Z",
+        "capabilities": {"canDownload": True},
+        "size": "16",
+    }
+    google.on(
+        "GET",
+        FILES + "/f1",
+        lambda req: "Plan 2026-12" if req.url.params.get("alt") == "media" else metadata,
+    )
+    page = await ConnectorReader().search_and_inspect(owner_user_id=h.OWNER_UID, query="Plan")
+    [file] = page.candidates
+    assert file.file_id == "f1"
+    assert file.source_revision == "4"
+    assert "Plan 2026-12" in file.excerpt_text
+    assert file.source_sha256 is None
+    assert tokens.asks == [("drive", "read")] * 3
+
+    result = await PreparationDispatcher().prepare(
+        owner_user_id=h.OWNER_UID,
+        request=PreparationRequest(
+            request_id="request", query=" Plan ", requested_periods=["2026-12"]
+        ),
+    )
+    assert result.hosting_mode == "byoc"
+    assert result.status == "ready"
+    assert result.assessment.coverage_status == "matched"
+    assert result.assessment.covered_periods == ["2026-12"]
+    assert tokens.asks == [("drive", "read")] * 6

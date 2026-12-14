@@ -88,11 +88,19 @@ export type DirectMessageSendResult = {
 
 export class DirectMessagesServiceRequestError extends Error {
   readonly status: number;
+  readonly code?: string;
+  readonly preflight: boolean;
 
-  constructor(status: number, message: string) {
+  constructor(
+    status: number,
+    message: string,
+    options?: { code?: string; preflight?: boolean },
+  ) {
     super(message);
     this.name = "DirectMessagesServiceRequestError";
     this.status = status;
+    this.code = options?.code;
+    this.preflight = Boolean(options?.preflight);
   }
 }
 
@@ -399,22 +407,50 @@ export class DirectMessagesService {
     attachment?: File;
   }): Promise<DirectMessageSendResult> {
     const recipientPersonRef = String(input.recipientPersonRef || "").trim();
-    if (!recipientPersonRef) throw new Error("Choose one connected recipient before sending.");
+    if (!recipientPersonRef) {
+      throw new DirectMessagesServiceRequestError(
+        400,
+        "Choose one connected recipient before sending.",
+        { code: "DIRECT_MESSAGE_VALIDATION_FAILED", preflight: true },
+      );
+    }
     let attachment: { name: string; mimeType: string; data: string } | undefined;
     if (input.attachment) {
       if (!input.attachment.size || input.attachment.size > MAX_CHAT_IMAGE_BYTES) {
-        throw new Error("Choose a file up to 5 MB.");
+        throw new DirectMessagesServiceRequestError(
+          422,
+          "Choose a file up to 5 MB.",
+          { code: "DIRECT_MESSAGE_VALIDATION_FAILED", preflight: true },
+        );
       }
       const bytes = new Uint8Array(await input.attachment.arrayBuffer());
-      if (input.attachment.type === "audio/wav") inspectVoiceMessage(bytes);
-      else validateChatAttachmentBytes(bytes, input.attachment.type);
+      try {
+        if (input.attachment.type === "audio/wav") inspectVoiceMessage(bytes);
+        else validateChatAttachmentBytes(bytes, input.attachment.type);
+      } catch (error) {
+        throw new DirectMessagesServiceRequestError(
+          422,
+          error instanceof Error ? error.message : "Choose a valid file.",
+          { code: "DIRECT_MESSAGE_VALIDATION_FAILED", preflight: true },
+        );
+      }
       attachment = { name: input.attachment.name, mimeType: input.attachment.type, data: encodeBase64Url(bytes) };
+    }
+    let content: string;
+    try {
+      content = normalizeDirectMessageContent(input.content, Boolean(attachment));
+    } catch (error) {
+      throw new DirectMessagesServiceRequestError(
+        422,
+        error instanceof Error ? error.message : "Write a message before sending.",
+        { code: "DIRECT_MESSAGE_VALIDATION_FAILED", preflight: true },
+      );
     }
     const response = await ApiService.apiFetch("/api/one/messages", {
       method: "POST",
       headers: authHeaders(input.idToken),
       body: JSON.stringify({
-        content: normalizeDirectMessageContent(input.content, Boolean(attachment)),
+        content,
         recipientPersonRef,
         ...(attachment ? { attachment } : {}),
         ...(input.replyToMessageId?.trim()

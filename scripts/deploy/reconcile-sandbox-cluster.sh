@@ -46,6 +46,7 @@ case "${PROJECT_ID}" in
     ;;
 esac
 
+
 CLUSTER_NAME="${HUSSH_GKE_CLUSTER:-${DEFAULT_CLUSTER}}"
 EDGE_SA="${HUSSH_SANDBOX_EDGE_SA:-${DEFAULT_EDGE_SA}}"
 POD_REPO="${HUSSH_POD_REPO:-us-central1-docker.pkg.dev/${PROJECT_ID}/one-pod-release/consent-protocol-pod}"
@@ -641,6 +642,16 @@ if [[ "${DEPLOY_ENV}" == "uat" ]] && kctl -n hussh-agents get secret uat-private
 fi
 
 TEMPLATE_MANIFEST="${WORK_DIR}/sandbox-template-and-pool.yaml"
+# The gateway and the pool must agree before an owner can open a relay.
+PUPPY_RELAY=0
+case "${DEPLOY_ENV}:${PUPPY_ONE_ENABLED:-}" in
+  dev:|dev:1) PUPPY_RELAY=1 ;;
+  uat:1|production:1) PUPPY_RELAY="${DEPLOY_ENV}" ;;
+esac
+SANDBOX_NOTICES_ENV=""
+if [[ "${DEPLOY_ENV}" == "dev" && "${HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED:-false}" == "true" ]]; then
+  SANDBOX_NOTICES_ENV=$'\n            - name: HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED\n              value: "true"'
+fi
 cat > "${TEMPLATE_MANIFEST}" <<EOF
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
@@ -694,8 +705,10 @@ spec:
           env:
             - name: HUSSH_POD_MODE
               value: "1"
+            - name: HUSSH_PUPPY_SANDBOX_RELAY_ENABLED
+              value: "${PUPPY_RELAY}"
             - name: HUSSH_SANDBOX_PROFILE
-              value: virgin_pool_v1
+              value: virgin_pool_v1${SANDBOX_NOTICES_ENV}
             - name: TMPDIR
               value: /run/hussh-tmp
             - name: HTTP_PROXY
@@ -794,6 +807,7 @@ ENV_FILE="${WORK_DIR}/edge-env.yaml"
 cat > "${ENV_FILE}" <<EOF
 CORS_ALLOWED_ORIGINS: "${CORS_ORIGINS}"
 HUSHH_DEPLOY_ENV: "${DEPLOY_ENV}"
+HUSSH_PUPPY_SANDBOX_RELAY_ENABLED: "${PUPPY_RELAY}"
 HUSHH_SCHEDULER_CALLER_EMAILS: "consent-protocol-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
 HUSSH_HUB_URL: "${HUB_URL}"
 HUSSH_K8S_API_SERVER: "https://${ENDPOINT}"
@@ -813,7 +827,7 @@ SENTINEL_MODEL_GATEWAY_URL: "http://sentinel-egress-proxy.hussh-sandbox-system.s
 EOF
 
 EDGE_SECRETS="HUSSH_EDGE_ADMIN_TOKEN=sandbox-edge-admin-token:latest,HUSSH_SANDBOX_IDENTITY_MASTER_KEY=sandbox-edge-identity-master-key:latest,SENTINEL_CONTROL_TOKEN=sentinel-control-token:latest"
-for pub_secret in CONSENT_ED25519_PUBLIC_KEYS OWNER_FEED_ED25519_PUBLIC_KEYS GOOGLE_IOS_CONNECTOR_CLIENT_ID; do
+for pub_secret in CONSENT_ED25519_PUBLIC_KEYS OWNER_FEED_ED25519_PUBLIC_KEYS GOOGLE_IOS_CONNECTOR_CLIENT_ID GOOGLE_ANDROID_CONNECTOR_CLIENT_ID; do
   if gcloud secrets describe "${pub_secret}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
     EDGE_SECRETS="${EDGE_SECRETS},${pub_secret}=${pub_secret}:latest"
   fi
@@ -821,6 +835,11 @@ done
 
 EDGE_CPU="1"
 EDGE_MEMORY="1Gi"
+EDGE_TIMEOUT=300
+if [[ "${DEPLOY_ENV}" == "dev" || "${DEPLOY_ENV}" == "uat" ]]; then
+  # Dev and UAT schedule workers receive Cloud Tasks requests with a 1000s deadline.
+  EDGE_TIMEOUT=1000
+fi
 if [[ "${DEPLOY_ENV}" == "production" ]]; then
   EDGE_CPU="2"
   EDGE_MEMORY="2Gi"
@@ -843,7 +862,7 @@ gcloud run deploy "${EDGE_SERVICE}" \
   --cpu="${EDGE_CPU}" \
   --memory="${EDGE_MEMORY}" \
   --cpu-boost \
-  --timeout=300 \
+  --timeout="${EDGE_TIMEOUT}" \
   --concurrency=80 \
   --port=8080 \
   --allow-unauthenticated \

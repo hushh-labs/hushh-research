@@ -586,3 +586,42 @@ def test_calendar_handoff_is_discoverable_without_admitting_provider_writes(utte
     )
     assert plan.mode == "end_to_end"
     assert plan.steps[0].slots == {"request": utterance}
+
+
+@pytest.mark.asyncio
+async def test_semantic_agent_places_static_catalog_in_system_instruction_for_prefix_caching():
+    """Static catalog + knowledge live in system_instruction so Gemini prefix caching hits."""
+
+    answer = SemanticAssessment(
+        steps=[{"action_id": "location.open_now", "inputs": []}],
+        clarification=None,
+        unsupported=False,
+        intent_summary="Open Location.",
+    ).model_dump_json()
+    model = FakeCommandModel(responses=[answer, answer])
+    brain = LocationCommandBrain(client=object(), adk_model=model)
+    _, actions = catalog()
+    knowledge = {"schema_version": "location.knowledge.v1", "rules": ["static-rule"]}
+
+    await brain.assess(
+        query="open my location",
+        context={"vault_ready": True, "turn": 1},
+        catalog=actions,
+        knowledge=knowledge,
+    )
+    await brain.assess(
+        query="show location hub",
+        context={"vault_ready": True, "turn": 2},
+        catalog=actions,
+        knowledge=knowledge,
+    )
+
+    assert len(model.requests) == 2
+    sys_first = model.requests[0].config.system_instruction
+    sys_second = model.requests[1].config.system_instruction
+    assert sys_first == sys_second
+    assert '"capabilities":' in sys_first
+    assert '"location_knowledge":' in sys_first
+    user_payload = json.loads(model.requests[0].contents[-1].parts[0].text)
+    assert set(user_payload.keys()) == {"request", "current_state"}
+    assert user_payload["request"] == "open my location"

@@ -10,6 +10,7 @@ import { usePathname } from "next/navigation";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { groupHoldingPositions, prepareHoldingEntryEdit } from "@/lib/kai/holding-positions";
 import { applyStatementHoldingsEdit } from "@/lib/kai/brokerage/statement-holdings-edit";
+import { getStatementPortfolio } from "@/lib/kai/brokerage/financial-sources";
 import {
   Building2,
   Plus,
@@ -45,13 +46,17 @@ import { allocationColor } from "@/lib/kai/allocation-colors";
 import { nativeColorTokenHex, useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 import { symbolAvatarFallback } from "@/components/kai/shared/symbol-avatar";
 import { normalizePriceHistory } from "@/lib/kai/price-history";
+import { useStockHistoryLoader } from "@/lib/kai/stock-history-resource";
 import { PortfolioOverview, portfolioOverviewLayout } from "@/components/kai/views/portfolio-overview";
 import { portfolioBriefingFacts, PortfolioBriefing } from "@/components/kai/views/portfolio-briefing";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";
 import { usePortfolioReview } from "@/lib/finance-sharing/use-portfolio-review";
 import { authorizeSelectedPortfolioReview, PORTFOLIO_REVIEW_DISCLOSURE } from "@/lib/finance-sharing/portfolio-review-authorization";
 import { AdvisorReviewHub } from "@/components/kai/advisor/advisor-review-hub";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import {
+  formatSavedPortfolioMoney,
+  resolvePortfolioCurrency,
+} from "@/lib/kai/market-value-format";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { AllocationSection } from "@/components/kai/charts/allocation-section";
 import { PortfolioAllocationBreakdown } from "@/components/kai/charts/portfolio-allocation-breakdown";
@@ -60,7 +65,6 @@ import { HoldingDetailsDrawer } from "@/components/kai/holdings/holding-details-
 import { finiteNumber, toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
 import { HoldingGainLoss } from "@/components/kai/holdings/holding-gain-loss";
 import { holdingTableColumns } from "@/components/kai/holdings/holding-table-columns";
-import { ApiService } from "@/lib/services/api-service";
 import { EditHoldingModal } from "@/components/kai/modals/edit-holding-modal";
 import { findHoldingValidationIssue, holdingValueIssue, isCashEquivalentHolding, type HoldingValidationIssue } from "@/lib/kai/holding-validation";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
@@ -96,6 +100,7 @@ import {
   preloadTickerUniverse,
 } from "@/lib/kai/ticker-universe-cache";
 import { resolveEquitySector } from "@/lib/kai/sector-classification";
+import { derivePortfolioRiskBucket } from "@/lib/kai/portfolio-risk";
 import { trackEvent } from "@/lib/observability/client";
 import { type PortfolioSource } from "@/lib/kai/brokerage/portfolio-sources";
 import {
@@ -119,7 +124,6 @@ import {
   type KaiPortfolioSection,
 } from "@/lib/navigation/routes";
 
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 export type PortfolioDashboardSection = "overview" | KaiPortfolioSection;
 
 interface DashboardMasterViewProps {
@@ -144,6 +148,7 @@ interface ComparableHolding {
   market_value: number;
   cost_basis: number | null;
   acquisition_date: string;
+  asset_type: string;
 }
 
 const portfolioChipClassName =
@@ -191,22 +196,8 @@ function compareHoldingsByMarketValueDesc<
   });
 }
 
-function deriveRiskBucket(holdings: ManagedHolding[]): string {
-  if (!holdings.length) return "unknown";
-  const totalValue = holdings.reduce(
-    (sum, holding) => sum + (holding.market_value || 0),
-    0,
-  );
-  if (totalValue <= 0) return "unknown";
-  const largestHolding = holdings
-    .slice()
-    .sort((a, b) => (b.market_value || 0) - (a.market_value || 0))[0];
-  const largestWeight = largestHolding
-    ? ((largestHolding.market_value || 0) / totalValue) * 100
-    : 0;
-  if (largestWeight >= 30) return "aggressive";
-  if (largestWeight >= 15) return "moderate";
-  return "conservative";
+function deriveRiskBucket(holdings: ManagedHolding[], extraCashBalance = 0): string {
+  return derivePortfolioRiskBucket(holdings, extraCashBalance);
 }
 
 function inferEquityTypeFromName(
@@ -314,6 +305,41 @@ function classifyNonEquityBucket({
   return "Other";
 }
 
+function normalizeComparableAssetType(holding: Partial<PortfolioHolding>): string {
+  const raw = String(holding.asset_type || holding.asset_class || "").trim().toLowerCase();
+  if (
+    raw === "equity" ||
+    raw === "fixed_income" ||
+    raw === "cash_equivalent" ||
+    raw === "real_asset" ||
+    raw === "other"
+  ) {
+    return raw;
+  }
+  const normalizedHolding: PortfolioHolding = {
+    symbol: String(holding.symbol || ""),
+    name: String(holding.name || ""),
+    quantity: Number(holding.quantity) || 0,
+    price: Number(holding.price) || 0,
+    market_value: Number(holding.market_value) || 0,
+    is_cash_equivalent: holding.is_cash_equivalent,
+    asset_type: holding.asset_type,
+    asset_class: holding.asset_class,
+    sector: holding.sector,
+  };
+  if (isCashEquivalentHolding(normalizedHolding)) return "cash_equivalent";
+  if (raw.includes("cash") || raw.includes("money market") || raw.includes("sweep")) {
+    return "cash_equivalent";
+  }
+  if (raw.includes("fixed income") || raw.includes("bond") || raw.includes("treasury") || raw.includes("municipal")) {
+    return "fixed_income";
+  }
+  if (raw.includes("real asset") || raw.includes("real estate") || raw.includes("reit") || raw.includes("commod") || raw.includes("gold")) {
+    return "real_asset";
+  }
+  return "equity";
+}
+
 function toComparableHolding(
   holding: Partial<PortfolioHolding>,
 ): ComparableHolding {
@@ -331,6 +357,7 @@ function toComparableHolding(
       : 0,
     cost_basis: finiteNumber(holding.cost_basis),
     acquisition_date: String(holding.acquisition_date || "").trim(),
+    asset_type: normalizeComparableAssetType(holding),
   };
 }
 
@@ -345,7 +372,8 @@ function comparableHoldingsEqual(
     Math.abs(a.price - b.price) < 0.0001 &&
     Math.abs(a.market_value - b.market_value) < 0.01 &&
     (a.cost_basis === b.cost_basis || (a.cost_basis !== null && b.cost_basis !== null && Math.abs(a.cost_basis - b.cost_basis) < 0.01)) &&
-    a.acquisition_date === b.acquisition_date
+    a.acquisition_date === b.acquisition_date &&
+    a.asset_type === b.asset_type
   );
 }
 
@@ -397,7 +425,6 @@ export function DashboardMasterView({
   const [nativePage, setNativePage] = useState({ key: "", page: 0 });
   const presentation = { view: presentationView, change: setPresentationView };
   useEffect(() => { setPresentationView(null); setChartsOpen(false); }, [userId, section, portfolioPaneSelected]);
-  useMarketCurrency();
   const router = useRouter();
   const pathname = normalizeStaticExportPathname(usePathname() ?? "/one/kai");
   const { vaultKey } = useVault();
@@ -455,6 +482,15 @@ export function DashboardMasterView({
   const [isHoldingsEditing, setIsHoldingsEditing] = useState(false);
   const holdingsEditBaseRef = useRef<PortfolioData | null>(null);
   const holdingsEditSnapshotRef = useRef<string | null>(null);
+  const lastCommittedHoldingsPortfolioRef = useRef<{
+    snapshotId: string | null;
+    portfolio: PortfolioData;
+  } | null>(null);
+  const [committedHoldingsOverride, setCommittedHoldingsOverride] = useState<{
+    snapshotId: string | null;
+    baseRefAtCommit: PortfolioData | null;
+    portfolio: PortfolioData;
+  } | null>(null);
   const [holdingsSearch, setHoldingsSearch] = useState("");
   const [selectedHoldingId, setSelectedHoldingId] = useState<string | null>(null);
   const [entriesOpenedFrom, setEntriesOpenedFrom] = useState<"list" | "details" | null>(null);
@@ -481,12 +517,19 @@ export function DashboardMasterView({
     activeControlId: activeVoiceControlId,
     lastInteractedControlId: lastVoiceControlId,
   } = useVoiceSurfaceControlTracking();
-  const statementEditablePortfolio =
+  const rawStatementEditablePortfolio =
     statementPortfolio ?? portfolioData ?? null;
+  const statementEditablePortfolio =
+    committedHoldingsOverride &&
+    committedHoldingsOverride.snapshotId === activeStatementSnapshotId &&
+    rawStatementEditablePortfolio === committedHoldingsOverride.baseRefAtCommit
+      ? committedHoldingsOverride.portfolio
+      : rawStatementEditablePortfolio;
   const canEditStatement =
     activeSource === "statement" && Boolean(statementEditablePortfolio);
   const displayedPortfolio =
     activeSource === "statement" ? statementEditablePortfolio : activePortfolio;
+  const portfolioCurrency = resolvePortfolioCurrency(displayedPortfolio);
   const portfolioSource = useMemo(() => ({
     kind: activeSource, snapshotId: activeSource === "statement" ? activeStatementSnapshotId : null,
   }), [activeSource, activeStatementSnapshotId]);
@@ -806,12 +849,18 @@ export function DashboardMasterView({
     [deleteStatementSnapshot, isDeletingStatementSnapshot],
   );
 
+  const [plaidLinkError, setPlaidLinkError] = useState<string | null>(null);
+
   const openPlaidLinkFlow = useCallback(
     async (itemId?: string) => {
       if (!vaultOwnerToken) {
-        toast.error("Please unlock your Vault and try again.");
+        const msg = "Please unlock your Vault and try again.";
+        setPlaidLinkError(msg);
+        toast.error(msg);
         return;
       }
+
+      setPlaidLinkError(null);
 
       if (!itemId) {
         // New connections are sealed in the person's vault: the token and
@@ -821,6 +870,7 @@ export function DashboardMasterView({
         try {
           const result = await connectVaultPlaid({ userId, vaultKey, vaultOwnerToken });
           if (result.status === "connected") {
+            setPlaidLinkError(null);
             toast.success(
               result.institutionName
                 ? `${result.institutionName} connected.`
@@ -828,10 +878,16 @@ export function DashboardMasterView({
             );
             void reload();
           } else if (result.status === "blocked") {
+            setPlaidLinkError(result.reason);
             toast.error(result.reason);
           }
-        } catch {
-          toast.error("Could not connect that bank.");
+        } catch (error) {
+          const msg =
+            error instanceof Error && error.message.trim()
+              ? error.message.trim()
+              : "Could not open Plaid right now. Try again or upload a statement instead.";
+          setPlaidLinkError(msg);
+          toast.error(msg);
         } finally {
           setIsLinkingPlaid(false);
         }
@@ -843,13 +899,20 @@ export function DashboardMasterView({
       try {
         const result = await relinkVaultPlaid({ userId, vaultKey, vaultOwnerToken, itemId });
         if (result.status === "repaired") {
+          setPlaidLinkError(null);
           toast.success("Plaid connection updated.");
           void reload();
         } else if (result.status === "blocked") {
+          setPlaidLinkError(result.reason);
           toast.error(result.reason);
         }
-      } catch {
-        toast.error("Could not update this Plaid connection.");
+      } catch (error) {
+        const msg =
+          error instanceof Error && error.message.trim()
+            ? error.message.trim()
+            : "Could not update this Plaid connection.";
+        setPlaidLinkError(msg);
+        toast.error(msg);
       } finally {
         setIsLinkingPlaid(false);
       }
@@ -903,15 +966,43 @@ export function DashboardMasterView({
         .filter(Boolean),
     );
 
-    return positions.filter((holding) =>
+    const filtered = positions.filter((holding) =>
       selectedSymbols.has(
         String(holding.symbol || "")
           .trim()
           .toUpperCase(),
       ),
     );
+    // If the user selected the Cash filter and cash is counted in the portfolio total
+    // (via account_summary.cash_balance) without an explicit holding row, synthesize a
+    // read-only Cash & Sweep row so the Cash tab never says "No results found".
+    if (selectedAllocationName === "Cash" && filtered.length === 0) {
+      const cashAmount = model.canonicalModel.totals.cashValue;
+      if (Number.isFinite(cashAmount) && cashAmount > 0) {
+        const syntheticCashEntry: ManagedHolding = {
+          client_id: "synthetic-cash-balance",
+          symbol: "CASH",
+          name: "Cash & Money Market Sweep",
+          quantity: cashAmount,
+          price: 1,
+          market_value: cashAmount,
+          cost_basis: cashAmount,
+          unrealized_gain_loss: 0,
+          unrealized_gain_loss_pct: 0,
+          is_cash_equivalent: true,
+          asset_type: "Cash & Cash Equivalents",
+          sector: "Cash & Cash Equivalents",
+          currency: resolvePortfolioCurrency(displayedPortfolio),
+          pending_delete: false,
+        };
+        return groupHoldingPositions([syntheticCashEntry]);
+      }
+    }
+    return filtered;
   }, [
+    displayedPortfolio,
     model.canonicalModel.positions,
+    model.canonicalModel.totals.cashValue,
     selectedAllocationName,
     sourceHoldingRows,
   ]);
@@ -1172,6 +1263,7 @@ export function DashboardMasterView({
 
       const nowIso = new Date().toISOString();
       const riskBucket = deriveRiskBucket(holdingsForSave as ManagedHolding[]);
+      let savedDomainSnapshot: Record<string, unknown> | null = null;
       const result = await PkmWriteCoordinator.saveMergedDomain({
         userId,
         domain: "financial",
@@ -1185,9 +1277,16 @@ export function DashboardMasterView({
         build: (context) => {
           const existingFinancial =
             (context.currentDomainData as Record<string, unknown> | null) ?? {};
+          const nextDomainData = applyStatementHoldingsEdit(
+            existingFinancial,
+            updatedPortfolioData,
+            holdingsEditBaseRef.current || statementEditablePortfolio,
+            holdingsEditSnapshotRef.current,
+            nowIso,
+          );
+          savedDomainSnapshot = nextDomainData;
           return {
-            domainData: applyStatementHoldingsEdit(existingFinancial, updatedPortfolioData,
-              holdingsEditBaseRef.current || statementEditablePortfolio, holdingsEditSnapshotRef.current, nowIso),
+            domainData: nextDomainData,
             mergeDecision: { merge_mode: "replace_domain" },
             summary: {
               intent_source: "kai_dashboard_holdings",
@@ -1208,20 +1307,36 @@ export function DashboardMasterView({
         throw new Error("Failed to save holdings");
       }
 
+      const canonicalSavedPortfolio =
+        (savedDomainSnapshot ? getStatementPortfolio(savedDomainSnapshot) : null) ??
+        updatedPortfolioData;
+      const canonicalHoldings = (canonicalSavedPortfolio.holdings ||
+        holdingsForSave) as PortfolioHolding[];
+
       setCachePortfolioData(
         userId,
-        updatedPortfolioData as CachedPortfolioData,
+        canonicalSavedPortfolio as CachedPortfolioData,
       );
       CacheSyncService.onPortfolioUpserted(
         userId,
-        updatedPortfolioData as CachedPortfolioData,
+        canonicalSavedPortfolio as CachedPortfolioData,
       );
-      void reload();
+      holdingsEditBaseRef.current = canonicalSavedPortfolio;
+      lastCommittedHoldingsPortfolioRef.current = {
+        snapshotId: activeStatementSnapshotId,
+        portfolio: canonicalSavedPortfolio,
+      };
+      setCommittedHoldingsOverride({
+        snapshotId: activeStatementSnapshotId,
+        baseRefAtCommit: rawStatementEditablePortfolio,
+        portfolio: canonicalSavedPortfolio,
+      });
       const { managed, baselineBySource } =
-        buildManagedHoldingsFromSource(holdingsForSave);
+        buildManagedHoldingsFromSource(canonicalHoldings);
       baselineBySourceRef.current = baselineBySource;
       setHoldingsDraft(managed);
       setIsHoldingsEditing(false);
+      await reload({ force: true }).catch(() => undefined);
       toast.success("Holdings updated");
     } catch (error) {
       console.error("[DashboardMasterView] Failed to save holdings:", error);
@@ -1231,7 +1346,9 @@ export function DashboardMasterView({
     }
   }, [
     activeHoldings,
+    activeStatementSnapshotId,
     holdingsDraft,
+    rawStatementEditablePortfolio,
     reload,
     setCachePortfolioData,
     statementEditablePortfolio,
@@ -1555,8 +1672,7 @@ export function DashboardMasterView({
     const position = groupHoldingPositions(sourceHoldingRows).find(row => row.client_id === selectedHoldingId);
     return (position?.entries ?? []).map(row => toHoldingViewModel(row, holdingsTableDenominator));
   }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator]);
-  const loadHoldingHistory = useCallback((symbol: string, signal: AbortSignal) =>
-    ApiService.getKaiStockPriceHistory(userId, symbol, signal), [userId]);
+  const loadHoldingHistory = useStockHistoryLoader(userId);
 
   const openHoldingEntries = useCallback((holdingId: string) => {
     setSelectedHoldingId(holdingId);
@@ -2119,7 +2235,9 @@ export function DashboardMasterView({
             canChangePortfolioSource={canChangePortfolioSource}
             isChangingSource={isChangingSource}
             isChangingStatementSnapshot={isChangingStatementSnapshot}
-            isRefreshing={isPlaidRefreshing || isLinkingPlaid}
+            isRefreshing={isPlaidRefreshing}
+            isLinkingPlaid={isLinkingPlaid}
+            plaidError={plaidLinkError}
             isDeletingPortfolio={isDeletingImportedData}
             isDeletingStatementSnapshot={isDeletingStatementSnapshot}
           />
@@ -2149,11 +2267,19 @@ export function DashboardMasterView({
               invested={overviewFacts(model, displayedPortfolio).invested}
               cash={overviewFacts(model, displayedPortfolio).cash}
               period={model.hero.statementPeriod || "Current portfolio snapshot"}
+              currency={portfolioCurrency}
             />
             {model.quality.historyReady && model.history.length >= 2 ? (
               <SurfaceCard className="min-w-0">
                 <SurfaceCardContent className="p-4">
-                  <PortfolioHistoryChart data={model.history} height={220} />
+                  <PortfolioHistoryChart
+                    data={model.history}
+                    height={220}
+                    currency={portfolioCurrency}
+                    formatValue={(value, compact) =>
+                      formatSavedPortfolioMoney(value, portfolioCurrency, compact)
+                    }
+                  />
                 </SurfaceCardContent>
               </SurfaceCard>
             ) : null}
@@ -2171,6 +2297,7 @@ export function DashboardMasterView({
                 <PortfolioAllocationBreakdown
                   data={model.allocation}
                   totalValue={model.hero.totalValue}
+                  currency={portfolioCurrency}
                   selectedName={selectedAllocationName}
                   onSelectionChange={setSelectedAllocationName}
                 />
@@ -2180,6 +2307,7 @@ export function DashboardMasterView({
                   embedded
                   className="min-w-0"
                   holdings={equitySectorChartHoldings}
+                  currency={portfolioCurrency}
                   title="Equity sectors"
                   subtitle={equitySectorCoveragePct < 1 ? "Some equity holdings have no sector listed." : undefined}
                 />
@@ -2189,6 +2317,7 @@ export function DashboardMasterView({
                   embedded
                   className="min-w-0"
                   holdings={nonEquityAllocationChartHoldings}
+                  currency={portfolioCurrency}
                   title="Other assets"
                 />
               ) : null}
@@ -2236,7 +2365,11 @@ export function DashboardMasterView({
                       effect="fade"
                       size="sm"
                       onClick={() => {
-                        holdingsEditBaseRef.current = statementEditablePortfolio;
+                        const committed = lastCommittedHoldingsPortfolioRef.current;
+                        holdingsEditBaseRef.current =
+                          committed && committed.snapshotId === activeStatementSnapshotId
+                            ? committed.portfolio
+                            : statementEditablePortfolio;
                         holdingsEditSnapshotRef.current = activeStatementSnapshotId;
                         setIsHoldingsEditing(true);
                       }}
@@ -2249,34 +2382,50 @@ export function DashboardMasterView({
 
               {isHoldingsEditing ? (
                 <SurfaceInset className="px-4 py-3 text-[12px] leading-5 text-muted-foreground">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-foreground">
-                      Change summary
-                    </span>
-                    <span
-                      className={cn(
-                        portfolioChipClassName,
-                        portfolioChipTones.green,
-                      )}
-                    >
-                      Added: {holdingsChangeSummary.added}
-                    </span>
-                    <span
-                      className={cn(
-                        portfolioChipClassName,
-                        portfolioChipTones.blue,
-                      )}
-                    >
-                      Edited: {holdingsChangeSummary.edited}
-                    </span>
-                    <span
-                      className={cn(
-                        portfolioChipClassName,
-                        portfolioChipTones.orange,
-                      )}
-                    >
-                      Deleted: {holdingsChangeSummary.deleted}
-                    </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-foreground">
+                        Change summary
+                      </span>
+                      <span
+                        className={cn(
+                          portfolioChipClassName,
+                          portfolioChipTones.green,
+                        )}
+                      >
+                        Added: {holdingsChangeSummary.added}
+                      </span>
+                      <span
+                        className={cn(
+                          portfolioChipClassName,
+                          portfolioChipTones.blue,
+                        )}
+                      >
+                        Edited: {holdingsChangeSummary.edited}
+                      </span>
+                      <span
+                        className={cn(
+                          portfolioChipClassName,
+                          portfolioChipTones.orange,
+                        )}
+                      >
+                        Deleted: {holdingsChangeSummary.deleted}
+                      </span>
+                    </div>
+                    {hasHoldingsChanges ? (
+                      <MorphyButton
+                        variant="blue-gradient"
+                        effect="fade"
+                        size="sm"
+                        onClick={() => void persistHoldingsChanges()}
+                        disabled={isSavingHoldings}
+                        className="h-9 rounded-full bg-black px-3.5 text-xs font-semibold text-white hover:bg-black/90 dark:bg-white dark:text-black dark:hover:bg-white/90"
+                        data-testid="holdings-top-save-btn"
+                      >
+                        <Icon icon={Save} size="sm" className="mr-1.5" />
+                        {isSavingHoldings ? "Saving..." : "Save changes"}
+                      </MorphyButton>
+                    ) : null}
                   </div>
                 </SurfaceInset>
               ) : null}
@@ -2292,63 +2441,72 @@ export function DashboardMasterView({
                 />
               </div>
 
-              <SettingsGroup
-                embedded
-                separatorInset
-                className="md:hidden"
-                testId="portfolio-holdings-mobile-list"
-              >
-                {mobileHoldingRows.map((holding) => {
-                  const view = toHoldingViewModel(holding, holdingsTableDenominator);
-                  return (
-                    <SettingsRow
-                      key={holding.client_id}
-                      leading={
-                        <SymbolAvatar
-                          symbol={holding.symbol}
-                          name={holding.name}
-                          isCash={holding.is_cash_equivalent === true}
-                          size="sm"
-                        />
-                      }
-                      title={holding.symbol || "Holding"}
-                      description={`${holding.name || "Unnamed security"}${holding.entries.length > 1 ? ` · ${holding.entries.length} entries` : ""}`}
-                      trailing={
-                        showManageEntries ? (
-                          <ShellActionSurface
-                            variant="icon"
-                            className="size-11 border-transparent bg-transparent shadow-none"
-                            aria-label={`Manage entries for ${holding.symbol || "holding"}`}
-                            aria-haspopup="dialog"
-                            onClick={() => openHoldingEntries(holding.client_id)}
-                          >
-                            <MoreHorizontal className="size-4" aria-hidden="true" />
-                          </ShellActionSurface>
-                        ) : (
-                          <span className="text-right">
-                            <span className="block text-sm font-medium tabular-nums text-foreground">
-                              {formatCurrency(view.marketValue, view.currency)}
+              {mobileHoldingRows.length > 0 ? (
+                <SettingsGroup
+                  embedded
+                  separatorInset
+                  className="md:hidden"
+                  testId="portfolio-holdings-mobile-list"
+                >
+                  {mobileHoldingRows.map((holding) => {
+                    const view = toHoldingViewModel(holding, holdingsTableDenominator);
+                    return (
+                      <SettingsRow
+                        key={holding.client_id}
+                        leading={
+                          <SymbolAvatar
+                            symbol={holding.symbol}
+                            name={holding.name}
+                            isCash={holding.is_cash_equivalent === true}
+                            size="sm"
+                          />
+                        }
+                        title={holding.symbol || "Holding"}
+                        description={`${holding.name || "Unnamed security"}${holding.entries.length > 1 ? ` · ${holding.entries.length} entries` : ""}`}
+                        trailing={
+                          showManageEntries ? (
+                            <ShellActionSurface
+                              variant="icon"
+                              className="size-11 border-transparent bg-transparent shadow-none"
+                              aria-label={`Manage entries for ${holding.symbol || "holding"}`}
+                              aria-haspopup="dialog"
+                              onClick={() => openHoldingEntries(holding.client_id)}
+                            >
+                              <MoreHorizontal className="size-4" aria-hidden="true" />
+                            </ShellActionSurface>
+                          ) : (
+                            <span className="text-right">
+                              <span className="block text-sm font-medium tabular-nums text-foreground">
+                                {formatSavedPortfolioMoney(view.marketValue, view.currency || portfolioCurrency)}
+                              </span>
+                              <span className="block text-[11px] tabular-nums text-muted-foreground">
+                                {formatPercent(view.portfolioWeightPct)}
+                              </span>
+                              {!view.isCash && <HoldingGainLoss holding={view} className="block text-[12px] font-medium leading-4 tabular-nums" />}
                             </span>
-                            <span className="block text-[11px] tabular-nums text-muted-foreground">
-                              {formatPercent(view.portfolioWeightPct)}
-                            </span>
-                            {!view.isCash && <HoldingGainLoss holding={view} className="block text-[12px] font-medium leading-4 tabular-nums" />}
-                          </span>
-                        )
-                      }
-                      trailingInteractive={showManageEntries}
-                      onClick={() => setSelectedHoldingId(holding.client_id)}
-                      ariaLabel={`View details for ${holding.symbol || "holding"}`}
-                      className={cn(
-                        financeStyles.mobileHoldingRow,
-                        selectedHoldingId === holding.client_id && [financeStyles.interactiveRow, financeStyles.selectedRow],
-                        holding.pending_delete &&
-                          "bg-rose-500/5 opacity-60",
-                      )}
-                    />
-                  );
-                })}
-              </SettingsGroup>
+                          )
+                        }
+                        trailingInteractive={showManageEntries}
+                        onClick={() => setSelectedHoldingId(holding.client_id)}
+                        ariaLabel={`View details for ${holding.symbol || "holding"}`}
+                        className={cn(
+                          financeStyles.mobileHoldingRow,
+                          selectedHoldingId === holding.client_id && [financeStyles.interactiveRow, financeStyles.selectedRow],
+                          holding.pending_delete &&
+                            "bg-rose-500/5 opacity-60",
+                        )}
+                      />
+                    );
+                  })}
+                </SettingsGroup>
+              ) : (
+                <div
+                  className="md:hidden rounded-[var(--app-card-radius-standard)] border border-border/70 bg-[color:var(--app-card-surface-default-solid)] px-4 py-8 text-center text-sm text-muted-foreground"
+                  data-testid="portfolio-holdings-mobile-empty"
+                >
+                  No results found
+                </div>
+              )}
 
               <HoldingDetailsDrawer
                 open={Boolean(selectedHolding) && !isModalOpen && !entriesOpenedFrom}
@@ -2357,7 +2515,11 @@ export function DashboardMasterView({
                 canManageHoldings={canEditStatement}
                 onManageEntries={() => {
                   if (!isHoldingsEditing) {
-                    holdingsEditBaseRef.current = statementEditablePortfolio;
+                    const committed = lastCommittedHoldingsPortfolioRef.current;
+                    holdingsEditBaseRef.current =
+                      committed && committed.snapshotId === activeStatementSnapshotId
+                        ? committed.portfolio
+                        : statementEditablePortfolio;
                     holdingsEditSnapshotRef.current = activeStatementSnapshotId;
                     setIsHoldingsEditing(true);
                   }
@@ -2414,7 +2576,7 @@ export function DashboardMasterView({
                   fullWidth
                   onClick={() => void persistHoldingsChanges()}
                   disabled={isSavingHoldings}
-                  className="bg-black text-white hover:bg-black/90 dark:bg-white dark:text-black dark:hover:bg-white/90"
+                  className="mb-20 bg-black text-white hover:bg-black/90 md:mb-0 dark:bg-white dark:text-black dark:hover:bg-white/90"
                   data-voice-control-id="save_holdings_changes"
                 >
                   <Icon icon={Save} size="sm" className="mr-2" />
@@ -2439,6 +2601,7 @@ export function DashboardMasterView({
                 positions={model.canonicalModel.positions}
                 metrics={model.summaryMetrics}
                 showStatementMetrics={activeSource === "statement" && statementSnapshotRows.length > 0}
+                currency={portfolioCurrency}
                 onOpenHolding={setSelectedHoldingId}
               />
               <HoldingDetailsDrawer
@@ -2488,16 +2651,16 @@ export function DashboardMasterView({
   else if (!displayedPortfolio) sections.push({ key: "no-source", rows: [
     { key: "source-empty", label: "Choose how you want to begin." },
     { key: "bank-connect", label: plaidConfigured === false ? "Bank connection unavailable" : isLinkingPlaid ? "Opening Plaid connection" : "Bank account (via Plaid)", detail: plaidConfigured === false ? "Use a statement instead" : "Read-only account sync", enabled: plaidConfigured !== false && !isLinkingPlaid, web: true, run: openPlaidLinkFlow },
-    { key: "upload", label: "Upload a statement", detail: "PDF or CSV from your brokerage", run: onReupload },
+    { key: "upload", label: "Upload a statement", detail: "PDF, CSV, or XLSX from your brokerage", run: onReupload },
     { key: "sharing-history", label: "Sharing", web: true, run: () => setPresentationView("history") },
   ] });
   else {
     const facts = overviewFacts(model, displayedPortfolio);
     if (["overview", "performance", "analysis"].includes(section)) sections.push({ key: "portfolio-value", title: "Portfolio value", rows: [
-      { key: "total-value", label: formatCurrency(model.hero.totalValue), detail: `${model.hero.holdingsCount} positions · ${model.hero.portfolioConcentrationLabel}` },
-      { key: "cash", label: "Cash", detail: facts.cash === null ? "Unavailable" : formatCurrency(facts.cash) },
-      { key: "invested", label: "Invested", detail: facts.invested === null ? "Unavailable" : formatCurrency(facts.invested) },
-      { key: "change", label: "Period balance change · includes cash flows", detail: facts.change === null ? "Unavailable" : `${formatCurrency(facts.change)}${facts.changePct === null ? "" : ` · ${facts.changePct.toFixed(2)}%`}` },
+      { key: "total-value", label: formatSavedPortfolioMoney(model.hero.totalValue, portfolioCurrency), detail: `${model.hero.holdingsCount} positions · ${model.hero.portfolioConcentrationLabel}` },
+      { key: "cash", label: "Cash", detail: facts.cash === null ? "Unavailable" : formatSavedPortfolioMoney(facts.cash, portfolioCurrency) },
+      { key: "invested", label: "Invested", detail: facts.invested === null ? "Unavailable" : formatSavedPortfolioMoney(facts.invested, portfolioCurrency) },
+      { key: "change", label: "Period balance change · includes cash flows", detail: facts.change === null ? "Unavailable" : `${formatSavedPortfolioMoney(facts.change, portfolioCurrency)}${facts.changePct === null ? "" : ` · ${facts.changePct.toFixed(2)}%`}` },
       { key: "history-ready", label: model.quality.historyReady ? "Dated portfolio balances are available to review." : "Dated balance history is unavailable for this source." },
     ] });
     if (section === "overview") {
@@ -2505,9 +2668,9 @@ export function DashboardMasterView({
       const briefing = portfolioBriefingFacts(model, displayedPortfolio);
       sections.splice(1);
       sections.push({ key: "portfolio-value", rows: [{ key: "value", label: `${sourceDisplayLabel} portfolio value`, finance: {
-        kind: "balance", value: formatCurrency(model.hero.totalValue), ...(facts.change === null ? {} : { change: `${formatCurrency(facts.change)}${facts.changePct === null ? "" : ` · ${facts.changePct.toFixed(2)}%`}` }),
+        kind: "balance", value: formatSavedPortfolioMoney(model.hero.totalValue, portfolioCurrency), ...(facts.change === null ? {} : { change: `${formatSavedPortfolioMoney(facts.change, portfolioCurrency)}${facts.changePct === null ? "" : ` · ${facts.changePct.toFixed(2)}%`}` }),
         points: model.quality.historyReady ? normalizePriceHistory(model.history) : [], period,
-        invested: facts.invested === null ? "Unavailable" : formatCurrency(facts.invested), cash: facts.cash === null ? "Unavailable" : formatCurrency(facts.cash),
+        invested: facts.invested === null ? "Unavailable" : formatSavedPortfolioMoney(facts.invested, portfolioCurrency), cash: facts.cash === null ? "Unavailable" : formatSavedPortfolioMoney(facts.cash, portfolioCurrency),
       } }, ...actions.slice(0, 1)] }, { key: "briefing", rows: [{ key: "briefing", label: "Portfolio review", finance: {
         kind: "briefing", ...(briefing.largest ? { name: briefing.largest.name, ...(briefing.largest.symbol ? { symbol: briefing.largest.symbol } : {}), percent: briefing.largest.weightPct } : {}),
         cash: briefing.cashShare === null ? "Unavailable" : `${briefing.cashShare.toFixed(1)}%`, ...(briefing.leadingSector ? { sector: `${briefing.leadingSector.sector} share · ${briefing.leadingSector.pct.toFixed(1)}%` } : {}),
@@ -2516,7 +2679,7 @@ export function DashboardMasterView({
         : portfolioReview.state.status === "reviewing" ? [{ key: "review-progress", label: "Reviewing your portfolio…", pending: true }] : []),
         { key: "analysis", label: "View analysis", run: () => router.push(buildKaiPortfolioSectionRoute("analysis")) }] },
       { key: "performance", title: "Performance", rows: [
-        { key: "balance-change", label: "Reported balance change", detail: facts.change === null ? "Unavailable" : formatCurrency(facts.change) },
+        { key: "balance-change", label: "Reported balance change", detail: facts.change === null ? "Unavailable" : formatSavedPortfolioMoney(facts.change, portfolioCurrency) },
         { key: "dated-history", label: "Dated history", detail: model.quality.historyReady ? "Available" : "Not provided" },
         { key: "investment-return", label: "Investment return", detail: "Unavailable" },
         { key: "performance", label: "View performance", detail: "Balance changes can include cash flows; investment return is unavailable.", run: () => router.push(buildKaiPortfolioSectionRoute("performance")) },
@@ -2527,7 +2690,7 @@ export function DashboardMasterView({
       { key: "top-holdings", title: "Holdings", rows: [{ key: "holdings", label: `All ${model.hero.holdingsCount}`, run: () => router.push(buildKaiPortfolioSectionRoute("holdings")) },
         ...(positions.length ? positions.slice(0, 3).map(position => ({ key: `position:${position.id}`, label: position.name || position.displaySymbol,
           finance: { kind: "security" as const, style: "holding" as const, symbol: position.displaySymbol || position.name, artwork: { ...symbolAvatarFallback(position.displaySymbol || position.name), glyph: (position.displaySymbol || position.name).slice(0, 2).toUpperCase() },
-            price: formatCurrency(position.marketValue), metadata: [position.displaySymbol, position.sector].filter(Boolean).join(" · ") || position.name,
+            price: formatSavedPortfolioMoney(position.marketValue, position.currency || portfolioCurrency), metadata: [position.displaySymbol, position.sector].filter(Boolean).join(" · ") || position.name,
             ...(model.hero.totalValue > 0 ? { note: `${(position.marketValue / model.hero.totalValue * 100).toFixed(1)}% of portfolio` } : {}) },
           run: () => router.push(buildKaiPortfolioSectionRoute("holdings")) })) : [{ key: "holdings-empty", label: "No positions are available in this source." }]),
       ] });
@@ -2549,22 +2712,27 @@ export function DashboardMasterView({
       sections.push({ key: "sources", rows });
     }
     if (section === "holdings") {
-      if (canEditStatement) actions.push({ key: "edit-holdings", label: "Edit", web: true, run: () => { holdingsEditBaseRef.current = statementEditablePortfolio; holdingsEditSnapshotRef.current = activeStatementSnapshotId; setIsHoldingsEditing(true); } });
+      if (canEditStatement) actions.push({ key: "edit-holdings", label: "Edit", web: true, run: () => {
+        const committed = lastCommittedHoldingsPortfolioRef.current;
+        holdingsEditBaseRef.current = committed && committed.snapshotId === activeStatementSnapshotId ? committed.portfolio : statementEditablePortfolio;
+        holdingsEditSnapshotRef.current = activeStatementSnapshotId;
+        setIsHoldingsEditing(true);
+      } });
       const key = `${activeSource}:${activeStatementSnapshotId}:${holdingsSearch}`, page = nativePage.key === key ? Math.min(nativePage.page, Math.max(0, Math.ceil(mobileHoldingRows.length / 40) - 1)) : 0;
-      const rows: NativeWorkspaceSurfaceRow[] = mobileHoldingRows.slice(page * 40, (page + 1) * 40).map(holding => ({ key: `holding:${holding.client_id}`, label: holding.symbol || "Holding", detail: `${holding.name || "Unnamed security"}${holding.entries.length > 1 ? ` · ${holding.entries.length} entries` : ""} · ${formatCurrency(Number(holding.market_value || 0))} · ${formatPercent(holdingsTableDenominator > 0 ? Number(holding.market_value || 0) / holdingsTableDenominator * 100 : 0)}`, web: true, run: () => setSelectedHoldingId(holding.client_id) }));
+      const rows: NativeWorkspaceSurfaceRow[] = mobileHoldingRows.slice(page * 40, (page + 1) * 40).map(holding => ({ key: `holding:${holding.client_id}`, label: holding.symbol || "Holding", detail: `${holding.name || "Unnamed security"}${holding.entries.length > 1 ? ` · ${holding.entries.length} entries` : ""} · ${formatSavedPortfolioMoney(Number(holding.market_value || 0), holding.currency || holding.iso_currency_code || portfolioCurrency)} · ${formatPercent(holdingsTableDenominator > 0 ? Number(holding.market_value || 0) / holdingsTableDenominator * 100 : 0)}`, web: true, run: () => setSelectedHoldingId(holding.client_id) }));
       if (!rows.length) rows.push({ key: "holdings-empty", label: holdingsSearch ? "No matching holdings." : "No positions are available in this source." });
       if (page > 0) rows.push({ key: "holdings-previous", label: "Previous holdings", run: () => setNativePage({ key, page: page - 1 }) });
       if ((page + 1) * 40 < mobileHoldingRows.length) rows.push({ key: "holdings-next", label: "More holdings", run: () => setNativePage({ key, page: page + 1 }) });
       sections.push({ key: "holdings", title: isPlaidView ? "Brokerage holdings · read-only snapshot" : "Current holdings", rows });
     }
     if (section === "allocation" || section === "analysis") {
-      sections.push({ key: "allocation", title: "Allocation", rows: model.quality.allocationReady && model.allocation.length ? model.allocation.map(row => ({ key: `allocation:${row.name}`, label: row.name, detail: `${formatCurrency(row.value)}${model.hero.totalValue > 0 ? ` · ${(row.value / model.hero.totalValue * 100).toFixed(1)}%` : ""}`, selected: selectedAllocationName === row.name,
+      sections.push({ key: "allocation", title: "Allocation", rows: model.quality.allocationReady && model.allocation.length ? model.allocation.map(row => ({ key: `allocation:${row.name}`, label: row.name, detail: `${formatSavedPortfolioMoney(row.value, portfolioCurrency)}${model.hero.totalValue > 0 ? ` · ${(row.value / model.hero.totalValue * 100).toFixed(1)}%` : ""}`, selected: selectedAllocationName === row.name,
         ...(section === "allocation" ? { run: () => setSelectedAllocationName(value => value === row.name ? null : row.name) } : {}) })) : [{ key: "allocation-empty", label: "Allocation is unavailable for this source." }] });
       if (section === "analysis" && model.quality.sectorReady) sections.push({ key: "equity-sectors", title: `Equity sectors · ${(model.allocation_quality.equityCoveragePct * 100).toFixed(0)}% of eligible equity holdings mapped`, rows: model.equity_sector_allocation.slice(0, 5).map(row => ({ key: `sector:${row.sector}`, label: row.sector, detail: `${row.pct.toFixed(1)}% of portfolio` })) });
     }
     if (section === "analysis" || section === "performance") {
       sections.push({ key: "history", title: "Value history", rows: [{ key: "history-status", label: model.quality.historyReady ? `${model.history.length} saved observations` : "Dated balance history is unavailable for this source.", detail: "Saved balance changes may include deposits and withdrawals; they are not investment returns." }] });
-      if (section === "analysis") sections.push({ key: "concentration", title: "Position concentration", rows: model.canonicalModel.positions.length && model.hero.totalValue > 0 ? [...model.canonicalModel.positions].sort((a, b) => b.marketValue - a.marketValue).slice(0, 5).map(position => ({ key: `concentration:${position.id}`, label: position.name || position.displaySymbol, detail: `${formatCurrency(position.marketValue)}${model.hero.totalValue > 0 ? ` · ${(position.marketValue / model.hero.totalValue * 100).toFixed(1)}%` : ""}` })) : [{ key: "concentration-unavailable", label: "Position concentration is unavailable for this source." }] });
+      if (section === "analysis") sections.push({ key: "concentration", title: "Position concentration", rows: model.canonicalModel.positions.length && model.hero.totalValue > 0 ? [...model.canonicalModel.positions].sort((a, b) => b.marketValue - a.marketValue).slice(0, 5).map(position => ({ key: `concentration:${position.id}`, label: position.name || position.displaySymbol, detail: `${formatSavedPortfolioMoney(position.marketValue, position.currency || portfolioCurrency)}${model.hero.totalValue > 0 ? ` · ${(position.marketValue / model.hero.totalValue * 100).toFixed(1)}%` : ""}` })) : [{ key: "concentration-unavailable", label: "Position concentration is unavailable for this source." }] });
     }
     if (section === "analysis") sections.push({ key: "source-limitations", rows: [
       { key: "basis", label: `Based on ${sourceDisplayLabel.toLowerCase()} information · ${period}.` },

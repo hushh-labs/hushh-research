@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
+from sqlalchemy import text
+
 from db.db_client import get_db
 from hushh_mcp.consent.scope_generator import rank_scope_matches
 from hushh_mcp.consent.scope_labels import human_domain_label, human_scope_label
@@ -184,7 +186,31 @@ class PersonProfileService:
                        AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'uat-qa%'
                        AND COALESCE(ria.display_name, '') NOT ILIKE '%dev/uat%'
                      LIMIT 1
-                   ) AS verified_ria_display_name
+                   ) AS verified_ria_display_name,
+                   (
+                     SELECT jsonb_build_object(
+                       'riaProfileId', to_jsonb(ria)->>'id',
+                       'crd', COALESCE(
+                         NULLIF(to_jsonb(ria)->>'individual_crd', ''),
+                         NULLIF(to_jsonb(ria)->>'finra_crd', ''),
+                         NULLIF(to_jsonb(ria)->>'license_number', '')
+                       ),
+                       'regulator', COALESCE(NULLIF(to_jsonb(ria)->>'regulator', ''), 'SEC / FINRA'),
+                       'bio', LEFT(COALESCE(to_jsonb(ria)->>'bio', ''), 300),
+                       'servicesOffered', COALESCE(to_jsonb(ria)->'services_offered', '[]'::jsonb),
+                       'feeStructure', COALESCE(to_jsonb(ria)->'fee_structure', '[]'::jsonb),
+                       'minEngagementAmount', NULLIF(to_jsonb(ria)->>'min_engagement_amount', '')
+                     )
+                     FROM ria_profiles ria
+                     WHERE ria.user_id = profile.user_id
+                       AND ria.verification_status IN ('active', 'verified', 'finra_verified')
+                       AND COALESCE(to_jsonb(ria)->>'advisory_status', ria.verification_status, 'draft') <> 'bypassed'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', to_jsonb(ria)->>'finra_crd', '') NOT ILIKE 'dev_uat%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', to_jsonb(ria)->>'finra_crd', '') NOT ILIKE 'dev-uat%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', to_jsonb(ria)->>'finra_crd', '') NOT ILIKE 'uat-qa%'
+                       AND COALESCE(ria.display_name, '') NOT ILIKE '%dev/uat%'
+                     LIMIT 1
+                   ) AS verified_ria_details
             FROM actor_profiles profile
             LEFT JOIN actor_identity_cache identity ON identity.user_id = profile.user_id
             WHERE profile.public_person_ref = CAST(:public_person_ref AS UUID)
@@ -200,7 +226,103 @@ class PersonProfileService:
         )
         if not row:
             raise PersonProfileNotFoundError("Person profile was not found.")
+        self._enrich_verified_ria_details(row)
         return row
+
+    @staticmethod
+    def _enrich_verified_ria_details(row: dict[str, Any]) -> None:
+        if not row.get("is_verified_ria"):
+            return
+        details = row.get("verified_ria_details")
+        if not isinstance(details, dict):
+            return
+        user_id = str(row.get("user_id") or "").strip()
+        if not user_id:
+            return
+        engine = getattr(get_db(), "engine", None)
+        if engine is None:
+            return
+        try:
+            with engine.connect() as conn:
+                flags = (
+                    conn.execute(
+                        text(
+                            "SELECT"
+                            " EXISTS (SELECT 1 FROM information_schema.columns"
+                            "   WHERE table_schema = current_schema()"
+                            "     AND table_name = 'ria_business_contacts'"
+                            "     AND column_name = 'city') AS has_contacts,"
+                            " EXISTS (SELECT 1 FROM information_schema.columns"
+                            "   WHERE table_schema = current_schema()"
+                            "     AND table_name = 'marketplace_public_profiles'"
+                            "     AND column_name = 'location_hint') AS has_mp,"
+                            " (EXISTS (SELECT 1 FROM information_schema.columns"
+                            "   WHERE table_schema = current_schema()"
+                            "     AND table_name = 'ria_firm_memberships'"
+                            "     AND column_name = 'firm_id')"
+                            "  AND EXISTS (SELECT 1 FROM information_schema.columns"
+                            "   WHERE table_schema = current_schema()"
+                            "     AND table_name = 'ria_firms'"
+                            "     AND column_name = 'legal_name')) AS has_firms"
+                        )
+                    )
+                    .mappings()
+                    .first()
+                )
+                if not flags:
+                    return
+                locality: str | None = None
+                if flags["has_contacts"]:
+                    bc = (
+                        conn.execute(
+                            text(
+                                "SELECT NULLIF(CONCAT_WS(', ', NULLIF(city, ''), NULLIF(area_locality, '')), '') AS city_area,"
+                                " NULLIF(country_code, '') AS country_code"
+                                " FROM ria_business_contacts WHERE user_id = :uid LIMIT 1"
+                            ),
+                            {"uid": user_id},
+                        )
+                        .mappings()
+                        .first()
+                    )
+                    if bc:
+                        locality = bc["city_area"] or bc["country_code"]
+                if not locality and flags["has_mp"]:
+                    mp = (
+                        conn.execute(
+                            text(
+                                "SELECT NULLIF(location_hint, '') AS location_hint"
+                                " FROM marketplace_public_profiles WHERE user_id = :uid LIMIT 1"
+                            ),
+                            {"uid": user_id},
+                        )
+                        .mappings()
+                        .first()
+                    )
+                    if mp:
+                        locality = mp["location_hint"]
+                if locality:
+                    details["locality"] = locality
+                ria_profile_id = str(details.get("riaProfileId") or "").strip()
+                if ria_profile_id and flags["has_firms"]:
+                    firm = (
+                        conn.execute(
+                            text(
+                                "SELECT NULLIF(rf.legal_name, '') AS legal_name"
+                                " FROM ria_firm_memberships fm"
+                                " JOIN ria_firms rf ON rf.id = fm.firm_id"
+                                " WHERE fm.ria_profile_id = :pid"
+                                " ORDER BY fm.created_at DESC LIMIT 1"
+                            ),
+                            {"pid": ria_profile_id},
+                        )
+                        .mappings()
+                        .first()
+                    )
+                    if firm and firm["legal_name"]:
+                        details["firmName"] = firm["legal_name"]
+        except Exception:
+            return
 
     def _live_profile_row(self, public_person_ref: str) -> dict[str, Any]:
         # Older provider-side deletions can predate the local tombstone contract.
@@ -221,13 +343,52 @@ class PersonProfileService:
         advisor_display = (
             str(row.get("verified_ria_display_name") or "").strip() if is_verified else ""
         )
-        return {
+        raw_details = row.get("verified_ria_details") if is_verified else None
+        advisor_details: dict[str, Any] | None = None
+        if isinstance(raw_details, dict):
+            fee_list = [
+                str(item).strip()
+                for item in (raw_details.get("feeStructure") or [])
+                if str(item).strip()
+            ]
+            min_raw = raw_details.get("minEngagementAmount")
+            fee_parts = list(fee_list)
+            if min_raw:
+                try:
+                    min_val = float(min_raw)
+                    if min_val > 0:
+                        fee_parts.append(
+                            f"${min_val / 1000:.0f}K min"
+                            if min_val >= 1000
+                            else f"${min_val:,.0f} min"
+                        )
+                except (TypeError, ValueError):
+                    pass
+            advisor_details = {
+                "crd": str(raw_details.get("crd") or "").strip() or None,
+                "regulator": str(raw_details.get("regulator") or "").strip() or "SEC / FINRA",
+                "firmName": str(raw_details.get("firmName") or "").strip() or None,
+                "locality": str(raw_details.get("locality") or "").strip() or None,
+                "feeSummary": " · ".join(fee_parts) if fee_parts else "Fee schedule per Form ADV",
+                "servicesOffered": [
+                    str(s).strip()
+                    for s in (raw_details.get("servicesOffered") or [])
+                    if str(s).strip()
+                ],
+                "bio": str(raw_details.get("bio") or "").strip() or None,
+                "rating": None,
+                "reviewCount": 0,
+            }
+        projection: dict[str, Any] = {
             "personRef": str(row.get("public_person_ref") or ""),
             "displayName": advisor_display
             or label_from_identity_row(row, allow_email_handle=False, fallback="Hussh member"),
             "photoUrl": str(row.get("photo_url") or "").strip() or None,
             "verifiedRole": "Registered investment adviser" if is_verified else None,
         }
+        if advisor_details is not None:
+            projection["advisorDetails"] = advisor_details
+        return projection
 
     def get_public_profile(self, public_person_ref: str) -> dict[str, Any]:
         return self._public_projection(self._live_profile_row(public_person_ref))

@@ -8,6 +8,7 @@ owns every request, revocation check and consequential network dispatch.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import socket
 from collections.abc import Awaitable, Callable
@@ -17,7 +18,9 @@ from .connected_transport import ConnectedBrowserTransport
 from .contracts import (
     BrowserAction,
     BrowserBinding,
+    BrowserCursorKind,
     BrowserExecutionScope,
+    BrowserFocusedInput,
     BrowserFrame,
     BrowserRefused,
     BrowserRequest,
@@ -47,7 +50,7 @@ _RECOVERABLE_CREDENTIAL_CHECK_ERRORS = frozenset(
         "BROWSER_CREDENTIAL_TARGET_CHANGED",
     }
 )
-_RECOVERABLE_NON_FATAL_OPERATIONS = frozenset({"list_tabs", "session_export"})
+_RECOVERABLE_NON_FATAL_OPERATIONS = frozenset({"list_tabs", "session_export", "probe_cursor"})
 _RECOVERABLE_TAB_ERRORS = frozenset(
     {"BROWSER_TAB_NOT_FOUND", "BROWSER_NAVIGATION_TIMEOUT", "BROWSER_NO_HISTORY"}
 )
@@ -91,6 +94,36 @@ class ConnectedBrowserExecutor:
         self._requests = 0
         self._scope: BrowserExecutionScope | None = None
         self._cached_tabs: tuple[BrowserTabInfo, ...] = ()
+        self._screencast_sink: Callable[[int, int, int, bytes], None] | None = None
+
+    def bind_screencast_sink(self, sink: Callable[[int, int, int, bytes], None] | None) -> None:
+        self._screencast_sink = sink
+
+    async def probe_hover_cursor(
+        self, x: int, y: int
+    ) -> tuple[BrowserCursorKind, BrowserFocusedInput | None] | None:
+        if (
+            self._shutdown is not None
+            or self._scope is not None
+            or not hasattr(self, "_channel")
+            or self._channel._closed
+            or self._channel._queued > 0
+        ):
+            return None
+        result = await self._call("probe_cursor", action=None, x=int(x), y=int(y), timeout=5)
+        raw_cursor = result.get("cursor")
+        cursor: BrowserCursorKind = (
+            raw_cursor
+            if raw_cursor in {"default", "pointer", "text", "not-allowed", "grab"}
+            else "default"
+        )
+        raw_focused = result.get("focused_input")
+        focused = (
+            BrowserFocusedInput.model_validate(raw_focused)
+            if isinstance(raw_focused, dict)
+            else None
+        )
+        return cursor, focused
 
     def list_tabs(self) -> tuple[BrowserTabInfo, ...]:
         return self._cached_tabs
@@ -136,6 +169,27 @@ class ConnectedBrowserExecutor:
 
     async def _fetch(self, payload: dict) -> dict:
         try:
+            if "screencast" in payload:
+                _bound(payload, self._binding, {"screencast"})
+                sc = payload["screencast"]
+                if (
+                    isinstance(sc, dict)
+                    and isinstance(sc.get("seq"), int)
+                    and isinstance(sc.get("width"), int)
+                    and isinstance(sc.get("height"), int)
+                    and isinstance(sc.get("jpeg_b64"), str)
+                    and 8 <= len(sc["jpeg_b64"]) <= 2 * 1024 * 1024
+                    and self._screencast_sink is not None
+                ):
+                    try:
+                        jpeg = base64.b64decode(sc["jpeg_b64"], validate=True)
+                        if jpeg.startswith(b"\xff\xd8\xff"):
+                            self._screencast_sink(
+                                int(sc["seq"]), int(sc["width"]), int(sc["height"]), jpeg
+                            )
+                    except Exception:
+                        pass
+                return {"ack": True}
             _bound(
                 payload,
                 self._binding,
@@ -312,6 +366,37 @@ class ConnectedBrowserExecutor:
             self._broker.bind_credential_check(None)
             self._broker.bind_credential_authority(None)
 
+    async def verify_payment_card_targets(self, request) -> dict:
+        result = await self._call("payment_card_verify", request=request.model_dump(mode="json"))
+        if result.get("verified") is not True or set(result) != {"verified", "target"}:
+            raise BrowserRefused("BROWSER_PAYMENT_CARD_TARGET_REFUSED")
+        return result["target"]
+
+    async def prepare_payment_card_lease(self, request, *, binding=None) -> dict:
+        result = await self._call("payment_card_prepare", request=request.model_dump(mode="json"))
+        if set(result) != {"id", "public_key", "expires_at"}:
+            raise BrowserRefused("BROWSER_PAYMENT_CARD_EXECUTOR_UNAVAILABLE")
+        return result
+
+    async def fill_payment_card(self, request, lease, *, scope, check) -> dict:
+        if not isinstance(lease.envelope, dict):
+            raise BrowserRefused("BROWSER_PAYMENT_CARD_TRANSIENT_REQUIRED")
+        await check()
+        self._scope = scope
+        self._broker.bind_credential_check(check)
+        try:
+            return await self._call(
+                "payment_card_fill",
+                request=request.model_dump(mode="json"),
+                envelope=lease.envelope,
+                target=lease.expected_target,
+                scope=scope.model_dump(mode="json"),
+                timeout=scope.remaining(),
+            )
+        finally:
+            self._scope = None
+            self._broker.bind_credential_check(None)
+
     async def import_session(
         self, state: RememberedState, approved_origins: frozenset[str]
     ) -> None:
@@ -375,7 +460,7 @@ class ConnectedBrowserWorker:
             raise BrowserRefused("BROWSER_BINDING_REFUSED")
         # Pages load many assets together. Backpressure belongs before the
         # transport queue; a normal burst must not look like a lost dispatch.
-        if self._network_requests >= 512:
+        if self._network_requests >= 2048:
             raise BrowserRefused("BROWSER_NETWORK_REFUSED")
         self._network_requests += 1
         try:
@@ -423,9 +508,15 @@ class ConnectedBrowserWorker:
                     fields.add("scope")
                 elif payload.get("operation") == "login_harvest":
                     fields = {"operation", "action", "promote_pending"}
+                elif payload.get("operation") == "probe_cursor":
+                    fields = {"operation", "action", "x", "y"}
                 elif payload.get("operation") == "credential_fill":
                     fields = {"operation", "request", "envelope", "scope", "target"}
                 elif payload.get("operation") in {"credential_verify", "credential_prepare"}:
+                    fields = {"operation", "request"}
+                elif payload.get("operation") == "payment_card_fill":
+                    fields = {"operation", "request", "envelope", "scope", "target"}
+                elif payload.get("operation") in {"payment_card_verify", "payment_card_prepare"}:
                     fields = {"operation", "request"}
                 _bound(payload, self._binding, fields)
                 return await self._dispatch(executor, payload)
@@ -443,6 +534,32 @@ class ConnectedBrowserWorker:
 
         try:
             self._channel = await ConnectedBrowserTransport.connect(connection, command)
+            bind_sc = getattr(executor, "bind_screencast_sink", None)
+            if callable(bind_sc):
+
+                async def _forward_screencast(
+                    seq: int, width: int, height: int, b64_data: str
+                ) -> None:
+                    ch = self._channel
+                    if ch is None or ch._closed or ch._queued >= 2:
+                        return
+                    try:
+                        await ch.exchange(
+                            {
+                                "binding": self._binding.model_dump(mode="json"),
+                                "screencast": {
+                                    "seq": int(seq),
+                                    "width": int(width),
+                                    "height": int(height),
+                                    "jpeg_b64": b64_data,
+                                },
+                            },
+                            timeout=5,
+                        )
+                    except Exception:
+                        return
+
+                bind_sc(_forward_screencast)
             async with asyncio.timeout(20 * 60):
                 await self._channel.wait_closed()
         finally:
@@ -464,6 +581,24 @@ class ConnectedBrowserWorker:
                 fn = getattr(executor, "list_tabs", None)
                 tabs = tuple(fn()) if callable(fn) else ()
                 return {"tabs": [tab.model_dump(mode="json") for tab in tabs[:6]]}
+            case "probe_cursor" if (
+                payload["action"] is None
+                and type(payload.get("x")) is int
+                and type(payload.get("y")) is int
+                and 0 <= payload["x"] <= 1919
+                and 0 <= payload["y"] <= 1079
+            ):
+                probe_fn = getattr(executor, "probe_hover_cursor", None)
+                if not callable(probe_fn):
+                    return {"cursor": "default", "focused_input": None}
+                probed = await probe_fn(payload["x"], payload["y"])
+                if not probed:
+                    return {"cursor": "default", "focused_input": None}
+                c_kind, f_input = probed
+                return {
+                    "cursor": c_kind,
+                    "focused_input": f_input.model_dump(mode="json") if f_input else None,
+                }
             case "execute":
                 action = BrowserAction.model_validate_json(json.dumps(payload["action"]))
                 scope = (
@@ -503,6 +638,22 @@ class ConnectedBrowserWorker:
 
                 request = CredentialUseRequest.model_validate_json(json.dumps(payload["request"]))
                 target = await executor.verify_credential_targets(request)
+                return {"verified": True, "target": target}
+            case "payment_card_fill":
+                from .credential_bridge import worker_fill_payment_card
+
+                return await worker_fill_payment_card(executor, payload, keys=self._lease_keys)
+            case "payment_card_prepare":
+                from .credential_contracts import PaymentCardUseRequest
+
+                request = PaymentCardUseRequest.model_validate(payload["request"])
+                await executor.verify_payment_card_targets(request)
+                return self._lease_keys.prepare(request)
+            case "payment_card_verify":
+                from .credential_contracts import PaymentCardUseRequest
+
+                request = PaymentCardUseRequest.model_validate_json(json.dumps(payload["request"]))
+                target = await executor.verify_payment_card_targets(request)
                 return {"verified": True, "target": target}
             case "session_import":
                 origins = _origins(payload["origins"])

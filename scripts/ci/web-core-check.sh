@@ -16,7 +16,7 @@ mail_result=0
 # The standalone mail API's One sender is an authentication boundary.
 (
   cd "$REPO_ROOT/deploy/mail-api" || exit 126
-  npm ci --ignore-scripts --no-audit --no-fund || exit 126
+  local_npm_ci --ignore-scripts --no-audit --no-fund || exit 126
   npm test
 ) || mail_result=$?
 validation_record "Mail authentication" "$mail_result"

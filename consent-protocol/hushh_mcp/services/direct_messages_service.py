@@ -417,6 +417,11 @@ def _stored_message_content(content: str, attachment: dict[str, Any] | None) -> 
             if content.startswith((ATTACHMENT_CONTENT_PREFIX, ESCAPED_TEXT_PREFIX))
             else content
         )
+    duration_ms = attachment.get("durationMs")
+    preserve_voice_duration = type(duration_ms) is int and (
+        attachment["kind"] == "audio"
+        or (attachment.get("mimeType") == "audio/wav" and 0 < duration_ms <= 60_000)
+    )
     return ATTACHMENT_CONTENT_PREFIX + json.dumps(
         {
             "text": content,
@@ -427,11 +432,7 @@ def _stored_message_content(content: str, attachment: dict[str, Any] | None) -> 
                 # rollout. New clients recognize voice from WAV + duration.
                 "kind": "document" if attachment["kind"] == "audio" else attachment["kind"],
                 "size": attachment["size"],
-                **(
-                    {"durationMs": attachment["durationMs"]}
-                    if attachment["kind"] == "audio"
-                    else {}
-                ),
+                **({"durationMs": duration_ms} if preserve_voice_duration else {}),
             },
         },
         separators=(",", ":"),
@@ -1468,7 +1469,21 @@ class DirectMessagesService:
                         """SELECT id, conversation_id, sender_user_id, content_ciphertext,
                                   content_iv, content_algorithm, created_at, read_at, delivered_at, reply_to_message_id,
                                   edited_at, deleted_for_sender_at, deleted_for_recipient_at,
-                                  deleted_for_everyone_at
+                                  deleted_for_everyone_at,
+                                  COALESCE((
+                                    SELECT jsonb_agg(jsonb_build_object(
+                                      'emoji', reaction_summary.emoji,
+                                      'count', reaction_summary.count,
+                                      'reactedByViewer', reaction_summary.reacted_by_viewer
+                                    ) ORDER BY reaction_summary.emoji)
+                                    FROM (
+                                      SELECT reaction.emoji, COUNT(*)::INTEGER AS count,
+                                        BOOL_OR(reaction.user_id = :sender_user_id) AS reacted_by_viewer
+                                      FROM direct_message_reactions reaction
+                                      WHERE reaction.message_id = messages.id
+                                      GROUP BY reaction.emoji
+                                    ) AS reaction_summary
+                                  ), '[]'::JSONB) AS reactions
                            FROM messages WHERE id=CAST(:message_id AS UUID)
                              AND conversation_id=CAST(:conversation_id AS UUID)
                              AND sender_user_id=:sender_user_id""",
@@ -1681,8 +1696,10 @@ class DirectMessagesService:
             )
         return row
 
-    def _notify_message_action(self, row: dict[str, Any]) -> None:
-        """Wake both participants after an already-committed message mutation."""
+    def _notify_message_action(
+        self, row: dict[str, Any], *, owner_user_id: str | None = None
+    ) -> None:
+        """Wake admitted participants after an already-committed message mutation."""
 
         conversation_id = str(row.get("conversation_id") or "").strip()
         message_id = str(row.get("id") or "").strip()
@@ -1690,10 +1707,13 @@ class DirectMessagesService:
             return
         from hushh_mcp.services.direct_message_route_cipher import DirectMessageRouteCipher
 
-        for participant in {
+        participants = {
             str(row.get("participant_a_user_id") or "").strip(),
             str(row.get("participant_b_user_id") or "").strip(),
-        } - {""}:
+        } - {""}
+        if owner_user_id is not None:
+            participants &= {owner_user_id}
+        for participant in participants:
             try:
                 self._event_notifier(
                     participant,
@@ -1722,6 +1742,53 @@ class DirectMessagesService:
                 status_code=403,
             )
 
+    def _require_active_message_row(
+        self,
+        connection: Any,
+        viewer_user_id: str,
+        conversation_id: str,
+        message_id: str,
+        *,
+        require_sender: bool = False,
+        deleted_error_message: str,
+    ) -> dict[str, Any]:
+        """Acquire connection-graph lock before locking a message row and enforce active edge."""
+        if connection is not None:
+            pair = self._execute_one(
+                """
+                SELECT participant_a_user_id, participant_b_user_id
+                FROM conversations
+                WHERE id = CAST(:conversation_id AS UUID)
+                  AND :viewer_user_id IN (participant_a_user_id, participant_b_user_id)
+                LIMIT 1
+                """,
+                {"conversation_id": conversation_id, "viewer_user_id": viewer_user_id},
+            )
+            if not pair:
+                raise DirectMessagesError(
+                    "DIRECT_MESSAGE_NOT_FOUND",
+                    "Message was not found.",
+                    status_code=404,
+                )
+            lock_connection_graph_users(
+                connection,
+                user_ids=[viewer_user_id, self._peer_user_id(pair, viewer_user_id)],
+            )
+        current = self._message_action_row(viewer_user_id, conversation_id, message_id)
+        if require_sender:
+            self._require_message_sender(current, viewer_user_id)
+        if current.get("deleted_for_everyone_at") is not None:
+            raise DirectMessagesError(
+                "DIRECT_MESSAGE_DELETED",
+                deleted_error_message,
+                status_code=409,
+            )
+        self._require_active_connection(
+            viewer_user_id,
+            self._peer_user_id(current, viewer_user_id),
+        )
+        return current
+
     def edit_message(
         self,
         viewer_user_id: str,
@@ -1735,15 +1802,15 @@ class DirectMessagesService:
         message_key = self._normalize_message_id(message_id)
         normalized_content = self._normalize_content(content)
         try:
-            with self._transaction():
-                current = self._message_action_row(viewer, conversation_key, message_key)
-                self._require_message_sender(current, viewer)
-                if current.get("deleted_for_everyone_at") is not None:
-                    raise DirectMessagesError(
-                        "DIRECT_MESSAGE_DELETED",
-                        "A deleted message cannot be edited.",
-                        status_code=409,
-                    )
+            with self._transaction() as connection:
+                current = self._require_active_message_row(
+                    connection,
+                    viewer,
+                    conversation_key,
+                    message_key,
+                    require_sender=True,
+                    deleted_error_message="A deleted message cannot be edited.",
+                )
                 _, attachment = _opened_message_content(self._cipher.open(current))
                 envelope = self._cipher.seal(
                     _stored_message_content(normalized_content, attachment),
@@ -1901,6 +1968,8 @@ class DirectMessagesService:
             ) from exc
         if result["scope"] == "everyone":
             self._notify_message_action(updated)
+        else:
+            self._notify_message_action(current, owner_user_id=viewer)
         return result
 
     def react_to_message(
@@ -1922,14 +1991,14 @@ class DirectMessagesService:
                 status_code=422,
             )
         try:
-            with self._transaction():
-                current = self._message_action_row(viewer, conversation_key, message_key)
-                if current.get("deleted_for_everyone_at") is not None:
-                    raise DirectMessagesError(
-                        "DIRECT_MESSAGE_DELETED",
-                        "A deleted message cannot be reacted to.",
-                        status_code=409,
-                    )
+            with self._transaction() as connection:
+                self._require_active_message_row(
+                    connection,
+                    viewer,
+                    conversation_key,
+                    message_key,
+                    deleted_error_message="A deleted message cannot be reacted to.",
+                )
                 # PUT is intentionally idempotent: a retry after a lost
                 # response must not remove a reaction that was already saved.
                 # The widened key lets the same participant add other emojis.
@@ -1979,14 +2048,14 @@ class DirectMessagesService:
                 "DIRECT_MESSAGE_REACTION_INVALID", "Choose a valid reaction.", status_code=422
             )
         try:
-            with self._transaction():
-                current = self._message_action_row(viewer, conversation_key, message_key)
-                if current.get("deleted_for_everyone_at") is not None:
-                    raise DirectMessagesError(
-                        "DIRECT_MESSAGE_DELETED",
-                        "A deleted message cannot be reacted to.",
-                        status_code=409,
-                    )
+            with self._transaction() as connection:
+                self._require_active_message_row(
+                    connection,
+                    viewer,
+                    conversation_key,
+                    message_key,
+                    deleted_error_message="A deleted message cannot be reacted to.",
+                )
                 changed = self._execute_one(
                     """DELETE FROM direct_message_reactions
                        WHERE message_id=CAST(:message_id AS UUID)

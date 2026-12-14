@@ -96,6 +96,26 @@ describe("web system-notification click bridge", () => {
       followup_request_id: "javascript:bad",
     })).toBe("/one/calendar");
   });
+  it.each([true, false])("validates the exact scheduled occurrence for a warm tap (%s)", async valid => {
+    await prepareFCMListeners();
+    const schedule = `schedule_${"a".repeat(32)}`;
+    const occurrence = "b".repeat(32);
+    mocks.serviceWorkerMessageListener?.({
+      data: {
+        type: "hushh:fcm_notification_clicked", click_id: "scheduled-run-click",
+        url: "https://evil.example/redirect",
+        data: {
+          type: "scheduled_run_update", schedule_id: schedule,
+          occurrence_id: valid ? occurrence : "newer/run",
+        },
+      },
+      source: { postMessage: vi.fn() },
+    } as unknown as MessageEvent);
+    expect(mocks.requestInternalAppNavigation).toHaveBeenCalledWith({
+      href: valid ? `/one/tasks?scheduled=${schedule}&occurrence=${occurrence}` : "/one/feed",
+      scroll: false,
+    });
+  });
 
   it("builds a document-review route from only an allowlisted type and UUID", () => {
     const requestId = "11111111-1111-4111-8111-111111111111";

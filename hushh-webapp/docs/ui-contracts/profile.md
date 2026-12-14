@@ -88,6 +88,11 @@ Sources: [workspace](../../components/profile/profile-workspace-page.tsx),
 
 ## Home menu and identity
 
+The signed-in avatar and web Profile show an **Identity verified** check when
+the owner’s authenticated identity verification status is `verified`. The badge
+uses an in-memory snapshot scoped to the active owner and sign-in generation.
+The KYC tile in development and UAT opens [Stripe identity verification](../../../consent-protocol/docs/reference/stripe-identity-verification.md).
+
 The authored [menu model](../../components/profile/profile-menu-model.ts)
 owns the labels and order. Rows open the panel in the table above, except:
 

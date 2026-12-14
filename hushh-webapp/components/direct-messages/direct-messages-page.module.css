@@ -454,6 +454,39 @@
   outline: none;
 }
 
+.threadSearchResults {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 0.5rem;
+  padding-inline: 1rem;
+  border-bottom: 1px solid var(--one-chat-divider);
+}
+
+.threadSearchNavigation {
+  display: flex;
+  margin-left: auto;
+}
+
+.threadSearchNavigation button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.messageSearchHighlight {
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--app-accent) 20%, transparent);
+  color: inherit;
+}
+
+.messageList [data-search-current="true"] .messageSearchHighlight {
+  background: color-mix(in oklab, var(--app-accent) 38%, transparent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .messageList {
   /* Transcript-local action layers stay below the sibling latest control. */
   isolation: isolate;
@@ -1090,6 +1123,15 @@ form.composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px a
 .selectThread svg,
 .unauthenticated svg {
   color: var(--app-accent);
+}
+
+.emptyThreadActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
 }
 
 .loadOlder {
@@ -1888,6 +1930,8 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
 .newChatSearch::placeholder { color: var(--chat-muted); }
 .newChatResults { max-height: min(50dvh, 420px); overflow-y: auto; display: grid; gap: 2px; }
 .newChatResults > p { padding: 16px; color: var(--chat-muted); font-size: 13px; }
+.newChatEmpty { display: grid; justify-items: center; gap: 0.5rem; padding: 16px; text-align: center; }
+.newChatEmpty p { color: var(--chat-muted); font-size: 13px; }
 .newChatPerson { width: 100%; min-height: 56px; display: flex; align-items: center; gap: 12px; padding: 7px 10px; border-radius: 12px; text-align: left; font-size: 14px; line-height: 21px; font-weight: 550; }
 .newChatPerson:hover, .newChatPerson:focus-visible { background: color-mix(in srgb, var(--chat-ios-accent) 9%, transparent); outline: none; }
 .newChatPerson:is(:disabled, [data-disabled=true]) { opacity: .5; cursor: not-allowed; }
@@ -2018,7 +2062,8 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
 .page .voiceButton, .page .sendButton { min-width: var(--messages-control-size); min-height: var(--messages-control-size); height: var(--messages-control-size); }
 .page .threadIdentity { flex: 1 1 auto; }
 .page .threadTitle { min-width: 0; }
-.newChatDialog .newChatResults > p { font-size: 13px; line-height: 18px; font-weight: 400; }
+.newChatDialog .newChatResults > p,
+.newChatDialog .newChatEmpty p { font-size: 13px; line-height: 18px; font-weight: 400; }
 .attachmentMenu .attachmentLimit { font-size: 13px; line-height: 18px; font-weight: 400; }
 .messageMenu [role="menuitem"], .attachmentMenu [role="menuitem"] { font-size: 13px; line-height: 21px; font-weight: 550; }
 .newChatDialog .newChatSearch { font-family: var(--font-app-body); font-size: 14px; line-height: 22px; font-weight: 400; }
@@ -2160,6 +2205,8 @@ article[data-message-role="peer"] .messageActionError { grid-row: 3; }
   background: var(--chat-surface); color: var(--chat-text);
   font-size: var(--messages-reaction-size); line-height: 18px;
 }
-.reactionChip { place-items: center; }
+/* Attach the badge to its bubble edge; keep the remaining 44px target below it. */
+.reactionChip { place-items: start; }
+article[data-message-role="user"] .reactionChip { justify-items: end; }
 .reactionChip[data-reacted-by-viewer="true"] .reactionBadge { border-color: var(--chat-accent); background: var(--chat-blue-tint); }
 .messageDeliveryState svg { width: var(--messages-receipt-icon-size); height: var(--messages-receipt-icon-size); }

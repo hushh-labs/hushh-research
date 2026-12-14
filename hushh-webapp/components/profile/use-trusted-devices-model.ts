@@ -1,5 +1,8 @@
 "use client";
 
+import { resolveAppEnvironment } from "@/lib/app-env";
+import { deadlineSignal, whileNotAborted } from "@/lib/agent/puppy-abort";
+import { isPuppyLiveOnBuild, supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
 import { AuthService } from "@/lib/services/auth-service";
 import { PhoneRecoveryService } from "@/lib/services/phone-recovery-service";
@@ -27,11 +30,14 @@ export interface TrustedDevice extends DeviceSyncFields {
 const UNLINK_WARNING = "Stops new account access. Pod access and device sealing still need confirmation. Reconnecting requires approving this device again.";
 export { UNLINK_WARNING };
 let nextReadScope = 0;
+const environment = resolveAppEnvironment();
+export const PUPPY_SETUP = `On your Mac, run /hussh-one connect ${environment === "development" ? "dev" : environment} in Hermes. Approve this account and start the local Puppy relay. Refresh devices, then enable Puppy to send model requests to your Mac.`;
+
 function createReadScope(ownerId: string | null, epoch: number, enabled: boolean, authGeneration: number | undefined,
   ..._credentials: unknown[]) {
   // Credentials invalidate the visit without retaining another copy.
   return { active: false, ownerId, epoch, enabled, authGeneration, request: ++nextReadScope, actionGeneration: 0,
-    pending: null as symbol | null, mutation: 0, readStarted: 0, readSucceeded: 0,
+    probe: null as ReturnType<typeof deadlineSignal> | null, pending: null as symbol | null, mutation: 0, readStarted: 0, readSucceeded: 0,
     attemptedOperations: new Set<string>(), deliveredPods: new Set<string>(), receipts: [] as RevocationReceipt[], auth: snapshotValidatedAuthSessionOwner() };
 }
 
@@ -44,7 +50,7 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
   const authGeneration = snapshotValidatedAuthSessionOwner()?.generation;
   const scope = useMemo(() => createReadScope(ownerId, epoch, enabled, authGeneration, vaultOwnerToken),
     [ownerId, epoch, enabled, vaultOwnerToken, authGeneration]);
-  useLayoutEffect(() => { scope.active = true; return () => { scope.active = false; }; }, [scope]);
+  useLayoutEffect(() => { scope.active = true; return () => { scope.active = false; scope.probe?.cancel(); }; }, [scope]);
   const actionGeneration = scope.actionGeneration;
   const current = useCallback(() => enabled && scope.active && !!scope.auth && scope.auth.userId === ownerId &&
     scope.auth.generation === scope.authGeneration && isValidatedAuthSessionOwnerCurrent(scope.auth) &&
@@ -56,7 +62,7 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
   };
   const cacheKey = CACHE_KEYS.TRUSTED_DEVICES(ownerId || "anonymous");
   const emptyStatus = useCallback(() => ({ scope, confirmation: null as string | null, busy: false, error: "", uncertain: false,
-    unlinked: [] as readonly string[], puppyAccess: {} as Record<string, boolean>, byocReady: false,
+    unlinked: [] as readonly string[], puppyAccess: {} as Record<string, boolean>, puppyReady: false,
     changingPuppy: null as string | null, puppyNotice: "", pendingPuppyWithdrawal: [] as string[], pendingPodRevocations: [] as string[],
     currentBrowserDeviceId: null as string | null, pruningWeb: false, pruneWebConfirmOpen: false, pruneNotice: "" }), [scope]);
   const [local, setLocal] = useState(emptyStatus);
@@ -103,17 +109,49 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
     if (!current() || !vaultOwnerToken) return;
     let cancelled = false;
     void ApiService.getPersonalAgentStatus().then(value => {
-      if (!cancelled && current()) patch({ byocReady: value.hostingMode === "byoc" && value.state === "active" });
-    }).catch(() => { if (!cancelled && current()) patch({ byocReady: false }); });
-    void Promise.all(puppyDeviceIds.split(",").filter(Boolean).map(async id => [id, await ApiService.getPuppyAccess(id, vaultOwnerToken)] as const))
-      .then(entries => { if (!cancelled && current()) patch({ puppyAccess: Object.fromEntries(entries) }); })
-      .catch(() => { if (!cancelled && current()) patch({ puppyAccess: {} }); });
+      if (!cancelled && current()) patch({ puppyReady: isPuppyLiveOnBuild() && supportsPuppyRelay(value) && value.state === "active" });
+    }).catch(() => { if (!cancelled && current()) patch({ puppyReady: false }); });
+    const generation = scope.actionGeneration;
+    void Promise.allSettled(puppyDeviceIds.split(",").filter(Boolean).map(async id =>
+      [id, await ApiService.getPuppyAccess(id, vaultOwnerToken)] as const
+    )).then(results => {
+      if (cancelled || !current() || generation !== scope.actionGeneration) return;
+      // A failed lookup leaves only that Mac unknown. Other grants remain revocable.
+      patch({ puppyAccess: Object.fromEntries(results.flatMap(result =>
+        result.status === "fulfilled" ? [result.value] : []
+      )) });
+    });
     return () => { cancelled = true; };
-  }, [current, patch, vaultOwnerToken, puppyDeviceIds]);
+  }, [current, patch, vaultOwnerToken, puppyDeviceIds, scope]);
+  const showPuppyAccess = (id: string) => status.puppyReady || status.puppyAccess[id] === true || status.pendingPuppyWithdrawal.includes(id);
+  const testPuppyRelay = async (id: string) => {
+    if (!canAct() || scope.pending || status.uncertain || !status.puppyReady || !vaultOwnerToken ||
+        !status.puppyAccess[id] || !devices.some(device => device.device_id === id && device.platform === "macos" && device.status === "active")) return;
+    const request = Symbol();
+    scope.pending = request;
+    const deadline = deadlineSignal(90_000);
+    scope.probe = deadline;
+    patch({ changingPuppy: id, puppyNotice: "Connecting to your Mac and testing its default model…" });
+    try {
+      const result = await whileNotAborted(ApiService.testPuppyRelay(id, vaultOwnerToken, deadline.signal, canAct), deadline.signal);
+      if (canAct()) patch({ puppyNotice: result === "ready" ? "Your Mac answered the test. Open Puppy to chat."
+        : result === "busy" ? "Your Mac is busy. Try again when it finishes."
+        : "No response from the local model. Check Hermes and try again." });
+    } catch (error) {
+      if (canAct()) patch({ puppyNotice: error instanceof Error && error.message === "LOCAL_MODEL_OVERLOADED"
+        ? "Your Mac is busy. Try again when it finishes." : "Couldn’t reach Puppy. Check that your Mac is awake and Hermes is running." });
+    } finally {
+      deadline.clear();
+      scope.probe = null;
+      if (scope.pending === request) scope.pending = null;
+      patch({ changingPuppy: null });
+    }
+  };
   const changePuppyAccess = async (id: string) => {
-    if (!canAct() || scope.pending || status.uncertain || !status.byocReady || !vaultOwnerToken || !ownerId ||
+    if (!canAct() || scope.pending || status.uncertain || !showPuppyAccess(id) || !vaultOwnerToken || !ownerId ||
         status.puppyAccess[id] === undefined || !devices.some(device => device.device_id === id && device.status === "active" && device.platform === "macos")) return;
     const enabled = status.pendingPuppyWithdrawal.includes(id) ? false : !status.puppyAccess[id];
+    if (enabled && !status.puppyReady) return;
     const request = Symbol(); scope.pending = request; scope.actionGeneration += 1;
     const admittedGeneration = scope.actionGeneration;
     const admittedCurrent = () => {
@@ -127,7 +165,7 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
       if (!admittedCurrent()) return;
       patch({ puppyAccess: { ...status.puppyAccess, [id]: outcome.enabled },
         pendingPuppyWithdrawal: outcome.revocationPending ? [...new Set([...status.pendingPuppyWithdrawal, id])] : status.pendingPuppyWithdrawal.filter(value => value !== id),
-        puppyNotice: outcome.revocationPending ? "New Puppy access is disabled. Existing pod access still needs withdrawal; retry when your pod reconnects." : outcome.enabled ? "Puppy is enabled." : "Puppy is disabled." });
+        puppyNotice: outcome.revocationPending ? "New Puppy access is disabled. Retry withdrawal when your pod reconnects." : outcome.enabled ? "Access approved. Test the local model on your Mac." : "Puppy is disabled." });
     } catch (error) { if (current()) patch({ puppyNotice: puppyAccessError(error, enabled) }); }
     finally { if (scope.pending === request) scope.pending = null; patch({ changingPuppy: null }); }
   };
@@ -265,7 +303,7 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
       patch({ pruningWeb: false });
     }
   };
-  return { puppyAccess: status.puppyAccess, byocReady: status.byocReady, changingPuppy: status.changingPuppy, puppyNotice: status.puppyNotice,
+  return { testPuppyRelay, showPuppyAccess, puppyAccess: status.puppyAccess, puppyReady: status.puppyReady, changingPuppy: status.changingPuppy, puppyNotice: status.puppyNotice,
     pendingPuppyWithdrawal: status.pendingPuppyWithdrawal, pendingPodRevocations: status.pendingPodRevocations, changePuppyAccess, devices, confirmation, busy: status.busy, uncertain: status.uncertain,
     currentBrowserDeviceId: status.currentBrowserDeviceId, pruningWeb: status.pruningWeb, pruneWebConfirmOpen: status.pruneWebConfirmOpen, pruneNotice: status.pruneNotice,
     openPruneWebConfirm, closePruneWebConfirm, confirmPruneWebBrowsers,

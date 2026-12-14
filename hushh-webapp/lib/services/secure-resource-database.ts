@@ -51,12 +51,22 @@ export async function openSecureResourceDb(): Promise<IDBDatabase | null> {
     };
 
     request.onsuccess = () => {
-      if (blocked) { request.result.close(); return; }
+      if (blocked) {
+        request.result.close();
+        return;
+      }
       request.result.onversionchange = () => request.result.close();
       resolve(request.result);
     };
     request.onerror = () =>
       reject(request.error ?? new Error("Failed to open secure resource cache"));
-    request.onblocked = () => { blocked = true; reject(new Error("Encrypted storage upgrade is blocked. Close older app tabs and try again.")); };
+    request.onblocked = () => {
+      blocked = true;
+      reject(
+        new Error(
+          "Encrypted storage upgrade is blocked. Close older app tabs and try again.",
+        ),
+      );
+    };
   });
 }
