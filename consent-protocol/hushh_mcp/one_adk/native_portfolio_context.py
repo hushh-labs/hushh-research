@@ -154,7 +154,21 @@ class NativePortfolioContext:
         )
 
     def _can_serve_in_pod(self, request: dict[str, Any]) -> bool:
-        return self.has_in_pod_mirror_path and request.get("source") == "active"
+        if not self.has_in_pod_mirror_path or request.get("source") != "active":
+            return False
+        if self._prefetched_mirror is not None:
+            snapshot = self._prefetched_mirror.get("portfolio_snapshot")
+            if not isinstance(snapshot, dict):
+                return False
+            section = request["section"]
+            section_data = snapshot.get(section)
+            if section_data is None:
+                return False
+            if section == "holdings" and (
+                not isinstance(section_data, dict) or not section_data.get("positions")
+            ):
+                return False
+        return True
 
     def offer(self, event: Event) -> bytes | None:
         if event.author != "one" or event.partial:
