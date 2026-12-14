@@ -532,20 +532,40 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
         except Exception:  # noqa: BLE001 - ordinary mirror absence falls back cleanly to device bridge
             in_pod_financial_mirror = None
 
+    portfolio_snapshot_obj = (
+        in_pod_financial_mirror.get("portfolio_snapshot")
+        if isinstance(in_pod_financial_mirror, dict)
+        else None
+    )
+    portfolio_holdings_obj = (
+        portfolio_snapshot_obj.get("holdings") if isinstance(portfolio_snapshot_obj, dict) else None
+    )
+    has_in_pod_portfolio_positions = isinstance(portfolio_holdings_obj, dict) and bool(
+        portfolio_holdings_obj.get("positions")
+    )
+    portfolio_mirror = in_pod_financial_mirror if has_in_pod_portfolio_positions else None
+    plaid_mirror = (
+        in_pod_financial_mirror
+        if isinstance(in_pod_financial_mirror, dict)
+        and (
+            isinstance(in_pod_financial_mirror.get("financial.derived_v1"), dict)
+            or isinstance(in_pod_financial_mirror.get("nws_report"), dict)
+        )
+        else None
+    )
+
     portfolio = None
     if input.portfolio_context:
         state[STATE_PORTFOLIO_CONTEXT_ENABLED] = 2
         state[STATE_NATIVE_PORTFOLIO_READ] = True
-        if in_pod_financial_mirror is not None and in_pod_financial_mirror.get(
-            "portfolio_snapshot"
-        ):
-            state[STATE_IN_POD_PORTFOLIO_MIRROR] = in_pod_financial_mirror
+        if portfolio_mirror is not None:
+            state[STATE_IN_POD_PORTFOLIO_MIRROR] = portfolio_mirror
         portfolio = NativePortfolioContext(
             owner.owner,
             input.thread_id,
             input.run_id,
             _portfolio_binding(owner),
-            prefetched_mirror=in_pod_financial_mirror,
+            prefetched_mirror=portfolio_mirror,
         )
     plaid = None
     if input.plaid_context:
@@ -557,7 +577,7 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
             input.thread_id,
             input.run_id,
             _portfolio_binding(owner),
-            prefetched_mirror=in_pod_financial_mirror,
+            prefetched_mirror=plaid_mirror,
         )
     turn = AdmittedNativePodTurn(
         input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid

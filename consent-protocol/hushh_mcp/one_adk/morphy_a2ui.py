@@ -2150,8 +2150,12 @@ def build_verified_advisors_surface(
             fee_str = ", ".join(str(x).strip() for x in raw_fee if str(x).strip())
         else:
             fee_str = str(raw_fee or "").strip()
-        if not fee_str or fee_str in {"$0", "0", "$0.00"}:
-            fee_str = "Disclosed in advisor plan prior to engagement"
+        if (
+            not fee_str
+            or fee_str in {"$0", "0", "$0.00"}
+            or "prior to engagement" in fee_str.lower()
+        ):
+            fee_str = "In advisor plan (Form ADV)"
         rows.append(
             [
                 name,
