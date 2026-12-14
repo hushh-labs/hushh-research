@@ -1422,3 +1422,36 @@ def test_puppy_prefill_cuts_whole_blocks_and_preserves_current_tool_exchange():
     # if the request cannot fit the loaded window.
     chat_memory._fit_puppy_history(req, chat_memory.ContextBudget(128, 64), 64, size)
     assert req.contents == tail
+
+
+def test_puppy_final_cut_keeps_latest_pair_when_a_four_turn_step_would_erase_it():
+    from google.adk.models.llm_request import LlmRequest
+
+    from hushh_mcp.one_adk import chat_memory
+
+    contents = [
+        genai_types.Content(role=role, parts=[genai_types.Part(text=f"{i} " + "a" * 3998)])
+        for i in range(4)
+        for role in ("user", "model")
+    ]
+    contents.append(genai_types.Content(role="user", parts=[genai_types.Part(text="continue")]))
+    request = LlmRequest(model="local", contents=contents)
+    size, _ = chat_memory._fit_puppy_history(
+        request,
+        chat_memory.ContextBudget(128217, 2048),
+        2048,
+        chat_memory.estimate_request_tokens(request),
+    )
+    assert len(request.contents) == 3
+    assert request.contents[0].parts[-1].text == contents[-3].parts[0].text
+    assert request.contents[-2:] == contents[-2:]
+    assert size == chat_memory.estimate_request_tokens(request)
+    # Fit the exact same history a second time with room for the pair only.
+    request.contents = contents
+    chat_memory._fit_puppy_history(
+        request,
+        chat_memory.ContextBudget(10400, 2048),
+        2048,
+        chat_memory.estimate_request_tokens(request),
+    )
+    assert request.contents == contents[-3:]

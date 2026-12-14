@@ -336,13 +336,20 @@ def _fit_puppy_history(
     if body <= limit:
         return total, prefix + body
 
-    cut = 0
-    while cut < active:
-        cut = min(active, cut + HORIZON_CACHE_STEP_TURNS)
+    # Prefer stable four-turn cuts. At the last block retain the newest
+    # complete exchange whenever possible, even if only that pair fits.
+    cuts = list(range(HORIZON_CACHE_STEP_TURNS, active - 1, HORIZON_CACHE_STEP_TURNS))
+    if active > 1:
+        cuts.append(active - 1)
+    cuts.append(active)
+    for cut in cuts:
         removed = [item for group in groups[:cut] for item in group]
         kept = [item for group in groups[cut:] for item in group]
         candidate = digest_trimmed_history(removed, kept)
         size = len(_json(candidate).encode())
+        if size > limit and cut == active - 1:
+            candidate = kept
+            size = len(_json(kept).encode())
         if size <= limit:
             request.contents = candidate
             return fixed + size, prefix + size
