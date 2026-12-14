@@ -195,31 +195,59 @@ export function AdvisorDiscovery({ context, onChoose }: {
     ? primaryMatchedRows.length + fallbackRecommendedRows.length
     : browseRows.length;
 
-  const renderPersonRow = ({ person, description }: { person: AdvisorCandidate; description: string }) => (
-    <ConnectPersonRow
-      key={person.personRef}
-      testId="advisor-person-row"
-      leadingInteractive
-      leading={<ConnectionPersonAvatar label={person.name} personRef={person.personRef} verified={person.verified} size="compact" />}
-      title={person.name}
-      description={<span className="ui-text-helper-text">{person.ready ? description : "Secure introduction unavailable"}</span>}
-      onOpen={() => router.push(buildPersonProfileRoute(person.personRef, { from: pathname }))}
-      openLabel={`Open ${person.name} profile`}
-      trailing={
-        <ShellActionSurface
-          variant="pill"
-          className={styles.discoveryAction}
-          disabled={!person.ready || loading}
-          aria-label={`Review introduction with ${person.name}`}
-          onClick={() => {
-            if (recommendations.clear()) onChoose(person);
-          }}
-        >
-          Review
-        </ShellActionSurface>
-      }
-    />
-  );
+  const renderPersonRow = ({ person, description }: { person: AdvisorCandidate; description: string }) => {
+    const regLabel = person.crd
+      ? `CRD ${person.crd}`
+      : person.regulator
+        ? `${person.regulator} verified`
+        : "Verified advisor";
+    const feeLabel = person.feeSummary || (person.feeStructure?.length ? person.feeStructure.join(", ") : "Fee schedule per Form ADV");
+    const ratingLabel =
+      typeof person.rating === "number" && Number.isFinite(person.rating) && (person.reviewCount ?? 0) > 0
+        ? `★ ${person.rating.toFixed(1)} (${person.reviewCount})`
+        : "Verified · No reviews yet";
+    const trustParts = [
+      regLabel,
+      feeLabel,
+      person.locality || null,
+      ratingLabel,
+    ].filter(Boolean);
+
+    return (
+      <ConnectPersonRow
+        key={person.personRef}
+        testId="advisor-person-row"
+        leadingInteractive
+        leading={<ConnectionPersonAvatar label={person.name} personRef={person.personRef} verified={person.verified} size="compact" />}
+        title={person.name}
+        description={
+          <span className="block space-y-1">
+            <span className="block text-[11px] font-medium text-foreground/80" data-testid="advisor-trust-metadata">
+              {trustParts.join(" · ")}
+            </span>
+            <span className="block ui-text-helper-text">
+              {person.ready ? description : "Secure introduction unavailable"}
+            </span>
+          </span>
+        }
+        onOpen={() => router.push(buildPersonProfileRoute(person.personRef, { from: pathname }))}
+        openLabel={`Open ${person.name} profile`}
+        trailing={
+          <ShellActionSurface
+            variant="pill"
+            className={styles.discoveryAction}
+            disabled={!person.ready || loading}
+            aria-label={`Review introduction with ${person.name}`}
+            onClick={() => {
+              if (recommendations.clear()) onChoose(person);
+            }}
+          >
+            Review
+          </ShellActionSurface>
+        }
+      />
+    );
+  };
 
   if (!context.isCurrent()) return null;
 

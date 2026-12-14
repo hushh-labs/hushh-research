@@ -1637,7 +1637,7 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     assert table_comp["rows"][0][0] == "Elena Vance, CFA"
     assert table_comp["rows"][0][2] == "CRD 847934"
     # Never fabricate "$0" as a fee disclosure, and keep table cell compact to avoid scrollbars.
-    assert table_comp["rows"][1][3] == "In advisor plan (Form ADV)"
+    assert table_comp["rows"][1][3] == "Form ADV"
 
     # 3. propose_wallet_card_action("list") emits canonical client_directive SSE frame for wallet.list.
     wallet_state: dict[str, object] = {"hussh:user_id": "owner-q8-test"}

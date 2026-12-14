@@ -1,4 +1,4 @@
-const DEFAULT_KAI_STEP_TIMEOUT_MS = 90_000;
+const DEFAULT_KAI_STEP_TIMEOUT_MS = 30_000;
 
 function parsePositiveTimeoutMs(raw: string | undefined, fallbackMs: number): number {
   if (typeof raw !== "string") return fallbackMs;
