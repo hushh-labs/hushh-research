@@ -16,6 +16,22 @@ describe("the Location review surface", () => {
     expect(source).toContain("locationChatReviewEnabled && message.locationChatProposal");
     expect(source).not.toMatch(/(?:locationChatReviewEnabled|MAIN_CHAT_LOCATION_ENABLED)\s*&&\s*isMainChatTurn/);
   });
+
+  it("preserves conversational Location composer authority on retry and mirrored live streams", () => {
+    const retryHandler = source.slice(
+      source.indexOf("const handleRetryAssistantResponse ="),
+      source.indexOf("const handleRetryAssistantResponseRef ="),
+    );
+    expect(retryHandler).toContain("directLocationComposer: directLocationRetry");
+    expect(retryHandler).toContain("locationShareSubmission");
+
+    const mirrorCall = source.slice(
+      source.indexOf("attachPodChatLiveStream({"),
+      source.indexOf("onThinkingSummary:", source.indexOf("attachPodChatLiveStream({")),
+    );
+    expect(mirrorCall).toContain("locationChatReview: locationChatReviewEnabled");
+    expect(mirrorCall).toContain("onLocationProposal:");
+  });
 });
 
 describe("chat consent review boundary", () => {
