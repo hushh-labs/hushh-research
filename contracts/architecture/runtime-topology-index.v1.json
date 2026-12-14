@@ -7678,7 +7678,7 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "077bcc6aed9a7a20be76596566f0802272e7030f4efa1b24affcbe47edfde10a",
+    "action_gateway": "6a2045a54683752bb817fc7fdf9d95453d39bde44736c635e638feb6fb2abdf3",
     "agent_registry": "68e3841da65f5702f3f5e6941e01c64f19d8585dfea3a62f77357f2efd3bfbe9",
     "cache_manifest": "f222d77cab16ade2f154af3bae0ae0a681e40a67c0a8d3d2ccf4b71f151b387c",
     "data_plane": "cf381685259e695a21400f495a4642e079fd33f189c6619cb35d1e900c2dea9f",
@@ -7686,13 +7686,13 @@
     "one_specialist_tools": "b20ad03f47ab580f59d2fc86dab58f983abbb563c22b3e06bd5fed55bf1f5289",
     "route_index": "2bcabb259f421930806d179305c9be98b37bcbce05a3b30126e9d173e79f193b",
     "route_layout": "70b595e6d8acf58503a76a5f1200d498bfe5e75f0d0c0c8570a6daa0e3e03029",
-    "surface_map": "77c8a202a29dfb849a80605cf4f1fdc526bb95018170bd50fe2275159b87c441",
+    "surface_map": "898de7d2220383f5929a3b9d8a805a6b136fc63b472c14a197b53f915b2d40f0",
     "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 366,
+    "actions": 367,
     "agents": 24,
     "aliases": 4,
     "decision_required": 2,
