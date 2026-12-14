@@ -52,7 +52,7 @@ exchange-calendars==4.13.2
 fastapi==0.136.0
 fastavro==1.13.1
 fastembed==0.9.1
-filelock==4.2.4
+filelock==4.3.0
 filetype==1.2.0
 firebase-admin==7.1.0
 flask==3.1.3

@@ -287,7 +287,7 @@
     "google-gax": "4.6.1",
     "hono": "4.12.8",
     "http-proxy-agent": "7.0.2",
-    "protobufjs": "7.6.5",
+    "protobufjs": "7.6.6",
     "proto3-json-serializer": "3.0.5",
     "retry-request": "8.0.2",
     "tar": "7.5.24",
@@ -307,14 +307,14 @@
     },
     "rimraf": "6.1.4",
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "^11.0.8"
+      "minimatch": "^11.0.10"
     },
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.1",
     "glob": {
       ".": "14.0.6",
-      "minimatch": "11.0.8"
+      "minimatch": "11.0.10"
     },
-    "websocket-driver": "0.8.2"
+    "websocket-driver": "0.8.3"
   },
   "engines": {
     "node": ">=22.12.0"
