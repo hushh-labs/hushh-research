@@ -291,6 +291,40 @@ def test_managed_relay_never_mints_for_unselected_device(calls, monkeypatch):
     assert not minted
 
 
+@pytest.mark.parametrize("provider_fails", [False, True])
+def test_managed_relay_consumes_proof_even_when_provider_fails(calls, monkeypatch, provider_fails):
+    from hushh_mcp.services.direct_call_cloudflare import CloudflareRelay
+
+    _service, _engine, invoke = calls
+    call = ring(invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TURN_PROVIDER", "cloudflare")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID", "fakekey")
+    monkeypatch.setenv("DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN", "fake-token")
+    nonce = uuid4()
+    monkeypatch.setattr(sys.modules[__name__], "uuid4", lambda: nonce)
+    minted = []
+
+    def mint(self, **kwargs):
+        minted.append(True)
+        if provider_fails:
+            raise CallError("CALL_RELAY_UNAVAILABLE", "Calling relay is unavailable.", 503)
+        return {"expiresAt": int(time.time()) + 30, "iceTransportPolicy": "relay", "iceServers": []}
+
+    monkeypatch.setattr(CloudflareRelay, "credentials", mint)
+    if provider_fails:
+        with pytest.raises(CallError, match="unavailable"):
+            invoke("tdv_alice", "credentials", {"callId": call["id"]})
+    else:
+        assert (
+            invoke("tdv_alice", "credentials", {"callId": call["id"]})["iceTransportPolicy"]
+            == "relay"
+        )
+    with pytest.raises(CallError) as replay:
+        invoke("tdv_alice", "credentials", {"callId": call["id"]})
+    assert replay.value.code == "CALL_PROOF_REPLAYED"
+    assert len(minted) == 1
+
+
 def test_busy_and_block_boundaries_preserve_existing_history(calls):
     _service, engine, invoke = calls
     call = ring(invoke)
