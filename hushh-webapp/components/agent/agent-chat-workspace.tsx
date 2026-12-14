@@ -3953,14 +3953,25 @@ export function AgentChatWorkspace({
     const scope = applicationOwnerId && thread && origin?.id === proposalId && origin.current()
       ? { ownerId: applicationOwnerId, vaultEpoch: vaultSessionEpoch, conversationId: thread } : undefined;
     if (handlingLocationReply.current === proposalId) handlingLocationReply.current = null;
-    setMessages(current => {
+    const applyLocationText = (current: AgentMessage[]) => {
       const answer = current.findLast(message => message.role === "assistant" &&
         (message.locationReplyFor === proposalId || message.locationChatProposal?.id === proposalId));
       if (!answer || answer.locationChatText === text || answer.receiptRedacted) return current;
       return current.map(message => message === answer ? { ...message, locationChatText: text,
         locationTextScope: scope,
         ...(message.locationReplyFor ? { text } : {}) } : message);
-    });
+    };
+    const activeSession = applicationOwnerId
+      ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
+      : null;
+    if (activeSession && applicationOwnerId) {
+      applyActiveAgentTurnMessages<AgentMessage>(
+        applicationOwnerId,
+        activeSession.turnToken,
+        applyLocationText,
+      );
+    }
+    setMessages(applyLocationText);
   }, [applicationOwnerId, vaultSessionEpoch]);
   const lastCachedLocationText = useRef("");
   const openLocationHub = useCallback(() => router.push(ROUTES.ONE_LOCATION), [router]);
