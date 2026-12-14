@@ -10,7 +10,7 @@ vi.mock("@/lib/services/api-service", () => ({
   ApiService: { apiFetch: mocks.apiFetch, ownerPodRequest: mocks.ownerPodRequest },
 }));
 
-import { AnswerRequestService } from "@/lib/services/answer-request-service";
+import { AnswerRequestService, AnswerRequestAlreadyPendingError } from "@/lib/services/answer-request-service";
 
 const REQUEST = "11111111-2222-3333-4444-555555555555";
 
@@ -30,6 +30,16 @@ beforeEach(() => {
 // endpoint returning 200 and no Drive request existing at all, so the lane
 // boundary is pinned here at the transport the CTA actually calls.
 describe("Request scope submits to its own lane", () => {
+  it("reports a duplicate request as already waiting instead of suggesting another send", async () => {
+    mocks.apiFetch.mockResolvedValue({
+      ok: false, status: 409,
+      json: async () => ({ detail: { code: "ANSWER_REQUEST_ALREADY_PENDING" } }),
+    });
+    await expect(AnswerRequestService.create("id-token", "person-ref", {
+      question: "Please share the signed agreement.",
+    })).rejects.toBeInstanceOf(AnswerRequestAlreadyPendingError);
+    expect(mocks.apiFetch).toHaveBeenCalledTimes(1);
+  });
   it("posts the question to the answer-request endpoint, never a Drive one", async () => {
     const result = await AnswerRequestService.create("id-token", "person-ref", {
       question: "What is your age?",

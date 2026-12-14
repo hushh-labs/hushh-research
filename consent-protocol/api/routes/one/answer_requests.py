@@ -81,6 +81,7 @@ _STATUS = {
     "invalid_question": 422,
     "invalid_request_key": 422,
     "retry_conflict": 409,
+    "request_already_pending": 409,
     "invalid_period": 422,
     "invalid_price": 422,
     "invalid_envelope": 422,
@@ -155,6 +156,11 @@ def _http(error: Exception) -> HTTPException:
     )
     status = _STATUS.get(code, 503)
     detail = _DETAIL.get(status, "Answers are temporarily unavailable.")
+    if code == "request_already_pending":
+        detail = {
+            "code": "ANSWER_REQUEST_ALREADY_PENDING",
+            "message": "This request is already waiting for a response.",
+        }
     return HTTPException(status_code=status, detail=detail, headers={"Cache-Control": "no-store"})
 
 

@@ -23,6 +23,7 @@ import {
 } from "@/lib/vault/session-epoch";
 import {
   AnswerRequestService,
+  AnswerRequestAlreadyPendingError,
   type AnswerFormatPreference,
 } from "@/lib/services/answer-request-service";
 import {
@@ -71,6 +72,7 @@ import {
   formatAnswerRequestReference,
   formatInfoRequestReference,
   formatLocationShareReference,
+  peopleShareMessageId,
 } from "@/lib/direct-messages/shared-content-contract";
 import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 
@@ -151,40 +153,41 @@ export function DirectMessageAnswerRequestDialog({
   peerDisplayName: string;
   onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
 }) {
-  const { user } = useAuth();
+  const { user, userId } = useAuth();
   const [question, setQuestion] = useState("");
   const [formatPreference, setFormatPreference] =
     useState<AnswerFormatPreference>("either");
   const [submitting, setSubmitting] = useState(false);
+  const [alreadyRequested, setAlreadyRequested] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Keep one idempotent request+message pair per unchanged draft so retry never duplicates.
+  // Retain the request key through failures. The returned request UUID also
+  // identifies its one chat card, including a request reused by another device.
   const idempotencyRef = useRef<{
     fingerprint: string;
     clientRequestId: string;
-    clientMessageId: string;
   } | null>(null);
 
   useEffect(() => {
     if (!open) {
       setError(null);
+      setAlreadyRequested(false);
       return;
     }
   }, [open]);
 
   const trimmed = question.trim();
-  const canSubmit = trimmed.length >= 6 && trimmed.length <= 500 && !submitting;
+  const canSubmit = trimmed.length >= 6 && trimmed.length <= 500 && !submitting && !alreadyRequested;
 
   const handleSubmit = async () => {
-    if (!user || !canSubmit) return;
+    if (!user || !userId || !canSubmit) return;
     const fingerprint = `${peerPersonRef}:${formatPreference}:${trimmed}`;
     if (idempotencyRef.current?.fingerprint !== fingerprint) {
       idempotencyRef.current = {
         fingerprint,
         clientRequestId: stableUuid(),
-        clientMessageId: stableUuid(),
       };
     }
-    const { clientRequestId, clientMessageId } = idempotencyRef.current;
+    const { clientRequestId } = idempotencyRef.current;
     setSubmitting(true);
     setError(null);
     try {
@@ -204,12 +207,16 @@ export function DirectMessageAnswerRequestDialog({
       );
       await onSendOpaqueMessage(
         formatAnswerRequestReference(requestId),
-        clientMessageId,
+        peopleShareMessageId(userId, peerPersonRef, formatAnswerRequestReference(requestId)),
       );
       idempotencyRef.current = null;
       setQuestion("");
       onOpenChange(false);
     } catch (caught) {
+      if (caught instanceof AnswerRequestAlreadyPendingError) {
+        idempotencyRef.current = null;
+        setAlreadyRequested(true);
+      }
       setError(
         caught instanceof Error && caught.message
           ? caught.message
@@ -238,6 +245,7 @@ export function DirectMessageAnswerRequestDialog({
                 onChange={(event) => {
                   setQuestion(event.target.value);
                   setError(null);
+                  setAlreadyRequested(false);
                 }}
                 disabled={submitting}
                 rows={3}
@@ -257,9 +265,11 @@ export function DirectMessageAnswerRequestDialog({
                 ariaLabel="Preferred format"
                 value={formatPreference}
                 options={FORMAT_OPTIONS}
-                onValueChange={(value) =>
-                  setFormatPreference(value as AnswerFormatPreference)
-                }
+                onValueChange={(value) => {
+                  setFormatPreference(value as AnswerFormatPreference);
+                  setAlreadyRequested(false);
+                  setError(null);
+                }}
                 size="sm"
               />
             </fieldset>

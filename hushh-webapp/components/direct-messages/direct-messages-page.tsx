@@ -1621,6 +1621,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     if (!user || !userId || !recipientPersonRef) {
       throw new Error("Open a connected conversation to send this request.");
     }
+    // An already-created live request may be returned after reopening its
+    // dialog. Reuse the visible legacy card as well as canonical new message
+    // IDs, rather than inserting another bubble for the same authority.
+    if (messagesRef.current.some((message) =>
+      message.conversationId === thread.conversation?.id &&
+      message.senderIsViewer && !message.deletedForEveryoneAt &&
+      message.content === opaqueContent
+    )) {
+      toast.info("This request is already in this chat.");
+      return;
+    }
     const idToken = await user.getIdToken();
     const result = await DirectMessagesService.sendMessage({
       idToken,

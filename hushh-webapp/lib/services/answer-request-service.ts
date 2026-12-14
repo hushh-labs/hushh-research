@@ -25,6 +25,14 @@ const REQUEST_UUID =
 export const MIN_ANSWER_PRICE_CENTS = 100;
 export const MAX_ANSWER_PRICE_CENTS = 50_000;
 
+export class AnswerRequestAlreadyPendingError extends Error {
+  readonly code = "ANSWER_REQUEST_ALREADY_PENDING";
+  constructor() {
+    super("This request is already waiting for a response.");
+    this.name = "AnswerRequestAlreadyPendingError";
+  }
+}
+
 export const ANSWER_REQUEST_HELPER =
   "They approve the question, the exact information it uses, and the price before you pay.";
 
@@ -768,6 +776,14 @@ export class AnswerRequestService {
       if (code === 403)
         throw new Error("You need an active connection with this person.");
       if (code === 422) throw new Error("Check the request details.");
+      if (code === 409) {
+        const body = await readJson(response);
+        if (body.detail && typeof body.detail === "object" &&
+            (body.detail as Record<string, unknown>).code === "ANSWER_REQUEST_ALREADY_PENDING") {
+          throw new AnswerRequestAlreadyPendingError();
+        }
+        throw new Error("The request choices changed. Close this form and try again.");
+      }
       throw new Error("This request could not be sent. Try again.");
     }
     const value = await readJson(response);

@@ -3,6 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
+  DirectMessageAnswerRequestDialog,
   DirectMessageInfoRequestLauncher,
   DirectMessageLocationShareDialog,
   DirectMessageWalletShareDialog,
@@ -10,8 +11,10 @@ import {
 import {
   formatInfoRequestReference,
   formatLocationShareReference,
+  peopleShareMessageId,
 } from "@/lib/direct-messages/shared-content-contract";
 import { PersonProfileService } from "@/lib/services/person-profile-service";
+import { AnswerRequestService, AnswerRequestAlreadyPendingError } from "@/lib/services/answer-request-service";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
@@ -121,6 +124,47 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
   afterEach(() => {
     cleanup();
     OneLocationStateResource.discardAll();
+  });
+
+  it("retries a document request and its card with the same scoped identities after a lost send acknowledgement", async () => {
+    const create = vi.spyOn(AnswerRequestService, "create").mockResolvedValue({ requestId: UUID_V7_BUNDLE });
+    const onSendOpaqueMessage = vi.fn().mockRejectedValueOnce(new Error("Send acknowledgement lost.")).mockResolvedValue(undefined);
+    const props = {
+      open: true,
+      onOpenChange: vi.fn(),
+      peerPersonRef: "peer-ref-1",
+      peerDisplayName: "Bob",
+      onSendOpaqueMessage,
+    };
+    render(<DirectMessageAnswerRequestDialog {...props} />);
+    fireEvent.change(screen.getByTestId("dm-answer-request-input"), {
+      target: { value: "Please share the signed agreement." },
+    });
+    fireEvent.click(screen.getByTestId("dm-answer-request-submit"));
+    await screen.findByText("Send acknowledgement lost.");
+    fireEvent.click(screen.getByTestId("dm-answer-request-submit"));
+    await waitFor(() => expect(props.onOpenChange).toHaveBeenCalledWith(false));
+    expect(create.mock.calls[1][3]?.clientRequestId).toBe(create.mock.calls[0][3]?.clientRequestId);
+    const first = onSendOpaqueMessage.mock.calls[0];
+    expect(onSendOpaqueMessage.mock.calls[1]).toEqual(first);
+    expect(first[0]).toBe(`[answer-request:${UUID_V7_BUNDLE}]`);
+    expect(first[1]).not.toBe(UUID_V7_BUNDLE);
+    expect(first[1]).not.toBe(peopleShareMessageId("other-owner", "peer-ref-1", first[0]));
+    expect(first[1]).not.toBe(peopleShareMessageId("user-owner", "other-peer", first[0]));
+  });
+
+  it("explains an already-pending document request and blocks another card until the selection changes", async () => {
+    vi.spyOn(AnswerRequestService, "create").mockRejectedValue(new AnswerRequestAlreadyPendingError());
+    const onSendOpaqueMessage = vi.fn();
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={vi.fn()} peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSendOpaqueMessage} />);
+    const field = screen.getByTestId("dm-answer-request-input");
+    fireEvent.change(field, { target: { value: "Please share the signed agreement." } });
+    fireEvent.click(screen.getByTestId("dm-answer-request-submit"));
+    await screen.findByText("This request is already waiting for a response.");
+    expect((screen.getByTestId("dm-answer-request-submit") as HTMLButtonElement).disabled).toBe(true);
+    expect(onSendOpaqueMessage).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: "Please share a different document." } });
+    expect((screen.getByTestId("dm-answer-request-submit") as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("reuses the created info-request bundle on retry and displays a visible error when posting the chat card fails", async () => {

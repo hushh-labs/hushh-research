@@ -397,6 +397,121 @@ async def test_question_retry_is_atomic_and_does_not_reopen_or_duplicate_feed(an
     assert second["requestId"] != operation
 
 
+async def test_identical_pending_questions_from_different_operations_are_not_accepted_twice(
+    answer_engine,
+):
+    from uuid import uuid4
+
+    service = PkmAnswerRequestService(_db(answer_engine))
+    terms = {
+        "requester_user_id": REQUESTER,
+        "owner_user_id": OWNER,
+        "question": "Please share the signed agreement.",
+        "engagement_mode": "owner_deferred",
+        "format_preference": "pdf",
+    }
+    results = await asyncio.gather(
+        service.create(**terms, client_request_id=str(uuid4())),
+        service.create(**terms, client_request_id=str(uuid4())),
+        return_exceptions=True,
+    )
+    accepted = [result for result in results if isinstance(result, dict)]
+    rejected = [result for result in results if isinstance(result, AnswerRequestError)]
+    assert len(accepted) == len(rejected) == 1
+    assert str(rejected[0]) == "request_already_pending"
+    first = accepted[0]
+    with answer_engine.begin() as connection:
+        assert (
+            connection.execute(text("SELECT count(*) FROM pkm_answer_requests")).scalar_one() == 1
+        )
+        assert connection.execute(text("SELECT count(*) FROM feed_events")).scalar_one() == 1
+        connection.execute(
+            text("UPDATE pkm_answer_requests SET status='cancelled',cancelled_at=clock_timestamp()")
+        )
+    replay = await service.create(**terms, client_request_id=first["requestId"])
+    assert replay["requestId"] == first["requestId"] and replay["status"] == "cancelled"
+    replacement = await service.create(**terms, client_request_id=str(uuid4()))
+    assert replacement["requestId"] != first["requestId"]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"format_preference": "pdf"},
+        {"engagement_mode": "owner_deferred"},
+    ],
+)
+async def test_question_retry_key_cannot_change_reviewed_terms(answer_engine, changes):
+    from uuid import uuid4
+
+    service = PkmAnswerRequestService(_db(answer_engine))
+    terms = {
+        "requester_user_id": REQUESTER,
+        "owner_user_id": OWNER,
+        "question": "Please share the signed agreement.",
+        "client_request_id": str(uuid4()),
+    }
+    await service.create(**terms)
+    with pytest.raises(AnswerRequestError, match="retry_conflict"):
+        await service.create(**{**terms, **changes})
+
+
+async def test_question_retry_preserves_current_owner_negotiation_and_reminder_choices(
+    answer_engine,
+):
+    from uuid import uuid4
+
+    service = PkmAnswerRequestService(_db(answer_engine))
+    terms = {
+        "requester_user_id": REQUESTER,
+        "owner_user_id": OWNER,
+        "question": "Please share the signed agreement.",
+        "client_request_id": str(uuid4()),
+        "engagement_mode": "owner_deferred",
+        "offered_amount_cents": 100,
+    }
+    first = await service.create(**terms)
+    # These are current owner-reviewed fields, not immutable intake terms.
+    with answer_engine.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE pkm_answer_requests SET offered_amount_cents=200,remind_monthly=true,negotiation_state='countered_by_owner'"
+            )
+        )
+    replay = await service.create(**terms)
+    assert replay["requestId"] == first["requestId"]
+    assert replay["negotiationState"] == "countered_by_owner"
+    with pytest.raises(AnswerRequestError, match="request_already_pending"):
+        await service.create(**{**terms, "client_request_id": str(uuid4())})
+    with answer_engine.begin() as connection:
+        current = connection.execute(
+            text("SELECT offered_amount_cents,remind_monthly FROM pkm_answer_requests")
+        ).one()
+        assert current.offered_amount_cents == 200 and current.remind_monthly is True
+
+
+async def test_changed_format_and_expired_pending_request_allow_a_new_operation(answer_engine):
+    from uuid import uuid4
+
+    service = PkmAnswerRequestService(_db(answer_engine))
+    terms = {
+        "requester_user_id": REQUESTER,
+        "owner_user_id": OWNER,
+        "question": "Please share the signed agreement.",
+    }
+    first = await service.create(**terms, client_request_id=str(uuid4()))
+    other_format = await service.create(
+        **terms, format_preference="pdf", client_request_id=str(uuid4())
+    )
+    assert first["requestId"] != other_format["requestId"]
+    with answer_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE pkm_answer_requests SET expires_at=clock_timestamp()-INTERVAL '1 second'")
+        )
+    after_expiry = await service.create(**terms, client_request_id=str(uuid4()))
+    assert after_expiry["requestId"] not in {first["requestId"], other_format["requestId"]}
+
+
 async def _ask(
     engine, resolver, *, dated=True, question="How much did you spend on travel last year?"
 ):
