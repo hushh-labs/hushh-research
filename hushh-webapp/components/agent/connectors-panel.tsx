@@ -843,6 +843,7 @@ function OwnerConnectorsPanel({
     curatedLock.current = false;
     queuedNativeReconcile.current = null;
     queuedNativePickerReconcile.current = null;
+    restorePickerFocus.current = false;
     changesInFlight.current.clear();
     curatedDisconnectId.current = null;
     setDriveBusy(backgroundWrite.current !== null);
@@ -1003,12 +1004,15 @@ function OwnerConnectorsPanel({
   }, [pending, open, updatePendingSelection, setActiveConnector]);
   useEffect(() => {
     if (!open || driveBusy || !restorePickerFocus.current) return;
-    restorePickerFocus.current = false;
     const frame = requestAnimationFrame(() => {
-      (
-        pendingRef.current?.querySelector<HTMLButtonElement>("button") ??
-        chooseRef.current
-      )?.focus();
+      // Reconciliation may cancel this frame before the button becomes usable.
+      restorePickerFocus.current = false;
+      const target =
+        pendingRef.current?.querySelector<HTMLButtonElement>("button") ?? chooseRef.current;
+      // A native return can restore a selection before the file list was opened.
+      const disclosure = target?.closest("details");
+      if (disclosure) disclosure.open = true;
+      target?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [open, driveBusy, pending]);
