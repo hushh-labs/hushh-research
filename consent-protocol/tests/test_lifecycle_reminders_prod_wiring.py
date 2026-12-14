@@ -11,6 +11,9 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.helpers.deployment_cli import frontend_release as _frontend_release
+from tests.helpers.deployment_cli import uat_build_module as _uat_build_module
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -50,6 +53,26 @@ def test_backend_deploy_script_emits_optional_lifecycle_reminders_env() -> None:
         'append_optional_env "ONE_LIFECYCLE_REMINDERS_ENABLED" "${_ONE_LIFECYCLE_REMINDERS_ENABLED}"'
         in script
     )
+    for secret_name in (
+        "OMNIGATEWAY_CLIENT_ID",
+        "OMNIGATEWAY_CLIENT_SECRET",
+        "OMNIGATEWAY_EXT_CRM_CLIENT_ID",
+        "OMNIGATEWAY_EXT_CRM_CLIENT_SECRET",
+    ):
+        assert f"append_optional_secret {secret_name} {secret_name}" in script
+
+
+def test_combined_uat_build_stays_within_cloud_build_substitution_and_env_limits() -> None:
+    module = _uat_build_module()
+    backend_raw = yaml.safe_load(_read("deploy/backend.cloudbuild.yaml"))
+    backend = module.candidate_parallel_config(backend_raw)
+    frontend = yaml.safe_load(_read("deploy/frontend.cloudbuild.yaml"))
+    release = _frontend_release()
+    backend_values = {key: release[key] for key in module.SHARED_SUBSTITUTIONS}
+    combined = module.frontend_parallel_config(backend, frontend, backend_values, release)
+    assert len(combined["substitutions"]) <= 200
+    deploy_step = next(step for step in backend_raw["steps"] if step.get("id") == "deploy-backend")
+    assert len(deploy_step["env"]) <= 100
 
 
 def test_dev_and_uat_workflows_do_not_override_lifecycle_reminders_substitution() -> None:
