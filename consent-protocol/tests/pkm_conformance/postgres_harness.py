@@ -30,6 +30,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from tests.helpers.postgres_budget import TEST_SERVER_OPTIONS, cluster_lease
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRELUDE = Path(__file__).with_name("prelude.sql")
 REHEARSAL = REPO_ROOT / "db" / "verify" / "pkm_v7_zero_loss_rehearsal.sql"
@@ -145,6 +147,7 @@ class TempPostgres:
         self.port = self._free_port()
         self._as_postgres = os.geteuid() == 0 and _postgres_user_exists()
         self._conn: Any = None
+        self._lease = None
 
     @staticmethod
     def _free_port() -> int:
@@ -167,7 +170,7 @@ class TempPostgres:
         boot = self._run(
             f"{self.bin}/initdb -D {shlex.quote(data)} -U hushh --no-sync --no-locale --encoding=UTF8 -A trust >/dev/null 2>&1 && "
             f'{self.bin}/pg_ctl -D {shlex.quote(data)} -o "-k {self.dir} -p {self.port} '
-            f"-c listen_addresses='' -c fsync=off\" -l {shlex.quote(f'{self.dir}/log')} -w start"
+            f"-c listen_addresses='' {TEST_SERVER_OPTIONS}\" -l {shlex.quote(f'{self.dir}/log')} -w start"
         )
         if boot.returncode != 0:
             raise RuntimeError(f"postgres failed to start: {boot.stdout} {boot.stderr}")
@@ -175,7 +178,7 @@ class TempPostgres:
     def _boot_existing(self, data: str) -> None:
         boot = self._run(
             f'{self.bin}/pg_ctl -D {shlex.quote(data)} -o "-k {self.dir} -p {self.port} '
-            f"-c listen_addresses='' -c fsync=off\" -l {shlex.quote(f'{self.dir}/log')} -w start"
+            f"-c listen_addresses='' {TEST_SERVER_OPTIONS}\" -l {shlex.quote(f'{self.dir}/log')} -w start"
         )
         if boot.returncode != 0:
             raise RuntimeError(
@@ -247,14 +250,7 @@ class TempPostgres:
                     f"failed to store postgres template dir: {moved.stdout} {moved.stderr}"
                 )
         finally:
-            if builder._conn is not None:
-                builder._conn.close()
-                builder._conn = None
-            if Path(builder_data).exists():
-                builder._run(
-                    f"{builder.bin}/pg_ctl -D {shlex.quote(builder_data)} -m immediate stop >/dev/null 2>&1"
-                )
-            shutil.rmtree(builder.dir, ignore_errors=True)
+            builder.stop()
 
         _TEMPLATE_DATA_DIRS[cache_key] = template_data
         return template_data
@@ -264,6 +260,16 @@ class TempPostgres:
         recipe_key: str,
         populate: Optional[Callable[["TempPostgres"], None]] = None,
     ) -> None:
+        if self._lease is not None:
+            raise RuntimeError("Disposable server already started")
+        self._lease = cluster_lease()
+        try:
+            self._start_with_recipe(recipe_key, populate)
+        except BaseException:
+            self.stop()
+            raise
+
+    def _start_with_recipe(self, recipe_key, populate):
         data = f"{self.dir}/data"
         if not template_cache_enabled():
             self._init_and_boot_fresh(data)
@@ -363,5 +369,14 @@ class TempPostgres:
             if self._conn is not None:
                 self._conn.close()
         finally:
-            self._run(f"{self.bin}/pg_ctl -D {self.dir}/data -m immediate stop >/dev/null 2>&1")
+            data = Path(self.dir) / "data"
+            if (data / "postmaster.pid").exists():
+                stopped = self._run(
+                    f"{self.bin}/pg_ctl -D {shlex.quote(str(data))} -m fast -w stop"
+                )
+                if stopped.returncode:
+                    raise RuntimeError(f"Could not stop owned PostgreSQL at {data}")
+            if self._lease is not None:
+                self._lease.close()
+                self._lease = None
             shutil.rmtree(self.dir, ignore_errors=True)

@@ -32,6 +32,7 @@ from db.migration_authority import (
     load_preservation_evidence,
     manifest_checksum,
 )
+from tests.helpers.postgres_budget import TEST_SERVER_OPTIONS, cluster_lease
 
 
 @pytest.fixture
@@ -92,43 +93,44 @@ def referral_replay_postgres():
             timeout=30,
         )
 
-    try:
-        run(
-            "initdb",
-            "-D",
-            data,
-            "-A",
-            "trust",
-            "-U",
-            "referral_fixture_owner",
-            "--no-locale",
-            "--encoding=UTF8",
-        )
-        run(
-            "pg_ctl",
-            "-D",
-            data,
-            "-l",
-            directory / "server.log",
-            "-o",
-            f"-k {directory} -h '' -p {port}",
-            "-w",
-            "-t",
-            "20",
-            "start",
-        )
-        started = True
-        conn = psycopg2.connect(
-            host=str(directory), port=port, dbname="postgres", user="referral_fixture_owner"
-        )
+    with cluster_lease():
         try:
-            yield conn, conn.dsn
+            run(
+                "initdb",
+                "-D",
+                data,
+                "-A",
+                "trust",
+                "-U",
+                "referral_fixture_owner",
+                "--no-locale",
+                "--encoding=UTF8",
+            )
+            run(
+                "pg_ctl",
+                "-D",
+                data,
+                "-l",
+                directory / "server.log",
+                "-o",
+                f"-k {directory} -h '' -p {port} {TEST_SERVER_OPTIONS}",
+                "-w",
+                "-t",
+                "20",
+                "start",
+            )
+            started = True
+            conn = psycopg2.connect(
+                host=str(directory), port=port, dbname="postgres", user="referral_fixture_owner"
+            )
+            try:
+                yield conn, conn.dsn
+            finally:
+                conn.close()
         finally:
-            conn.close()
-    finally:
-        if started:
-            run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "20", "stop")
-        shutil.rmtree(directory)
+            if started or (data / "postmaster.pid").exists():
+                run("pg_ctl", "-D", data, "-m", "fast", "-w", "-t", "20", "stop")
+            shutil.rmtree(directory)
 
 
 def test_referral_v2_replay_accepts_only_an_intact_later_lineage(referral_replay_postgres):

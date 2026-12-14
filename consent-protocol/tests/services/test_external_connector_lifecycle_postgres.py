@@ -41,6 +41,7 @@ from hushh_mcp.services.external_connector_registry_service import (
     ExternalMcpConnectorDefinition,
 )
 from tests.helpers.isolated_postgres import is_isolated_command_url
+from tests.helpers.postgres_budget import TEST_SERVER_OPTIONS, cluster_lease
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "db" / "migrations"
 
@@ -95,44 +96,45 @@ def connector_postgres_url():
             timeout=30,
         )
 
-    try:
-        run(
-            "initdb",
-            "-D",
-            data,
-            "-A",
-            "trust",
-            "-U",
-            "connector_test",
-            "--no-locale",
-            "--encoding=UTF8",
-        )
-        run(
-            "pg_ctl",
-            "-D",
-            data,
-            "-l",
-            directory / "server.log",
-            "-o",
-            f"-k {directory} -h '' -p 16581",
-            "-w",
-            "-t",
-            "20",
-            "start",
-        )
-        started = True
-        yield URL.create(
-            "postgresql+psycopg2",
-            username="connector_test",
-            database="postgres",
-            query={"host": str(directory), "port": "16581"},
-        )
-    finally:
-        if started or (data / "postmaster.pid").exists():
-            run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "20", "stop")
-            assert run("pg_ctl", "-D", data, "status", check=False).returncode == 3
-        shutil.rmtree(directory)
-        shutil.rmtree(data_directory)
+    with cluster_lease():
+        try:
+            run(
+                "initdb",
+                "-D",
+                data,
+                "-A",
+                "trust",
+                "-U",
+                "connector_test",
+                "--no-locale",
+                "--encoding=UTF8",
+            )
+            run(
+                "pg_ctl",
+                "-D",
+                data,
+                "-l",
+                directory / "server.log",
+                "-o",
+                f"-k {directory} -h '' -p 16581 {TEST_SERVER_OPTIONS}",
+                "-w",
+                "-t",
+                "20",
+                "start",
+            )
+            started = True
+            yield URL.create(
+                "postgresql+psycopg2",
+                username="connector_test",
+                database="postgres",
+                query={"host": str(directory), "port": "16581"},
+            )
+        finally:
+            if started or (data / "postmaster.pid").exists():
+                run("pg_ctl", "-D", data, "-m", "fast", "-w", "-t", "20", "stop")
+                assert run("pg_ctl", "-D", data, "status", check=False).returncode == 3
+            shutil.rmtree(directory)
+            shutil.rmtree(data_directory)
 
 
 @pytest.fixture
