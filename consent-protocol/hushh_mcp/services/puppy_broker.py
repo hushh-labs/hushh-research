@@ -36,6 +36,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 from uuid import uuid4
 
+from hushh_mcp.services.sandbox_timing import pod_phase
+
 logger = logging.getLogger(__name__)
 
 MAX_FRAME_BYTES = 1_048_576
@@ -408,6 +410,7 @@ class PuppyBroker:
         link.pending[request_id] = queue
         link.busy_request_id = request_id
         deadline = _InferenceResponseDeadline()
+        first_frame = True
         finished = False
         try:
             await link.send(frame)
@@ -415,6 +418,7 @@ class PuppyBroker:
                 try:
                     response = await deadline.receive(queue)
                 except asyncio.TimeoutError:
+                    pod_phase("relay_timeout", deadline.started)
                     await self._deliver_stop(link, request_id)
                     finished = True
                     yield {
@@ -424,7 +428,17 @@ class PuppyBroker:
                     }
                     return
                 await self._require_current(incarnation)
+                if first_frame:
+                    pod_phase("relay_first_frame", deadline.started)
+                    first_frame = False
                 finished = str(response.get("type") or "") in _TERMINAL
+                if finished:
+                    pod_phase(
+                        "relay_error"
+                        if response.get("type") == "inference.error"
+                        else "relay_finished",
+                        deadline.started,
+                    )
                 yield response
                 if finished:
                     return

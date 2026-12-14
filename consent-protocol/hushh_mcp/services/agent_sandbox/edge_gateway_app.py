@@ -37,6 +37,7 @@ from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
     SandboxClaimPort,
     SentinelControlClient,
 )
+from hushh_mcp.services.sandbox_timing import EdgeRequestTiming, edge_failure, edge_phase
 
 logger = logging.getLogger(__name__)
 
@@ -420,6 +421,7 @@ class SandboxEdgeGatewayManager:
         priv_b64, pub_b64, pod_key_id = derive_owner_pod_identity(
             bytes(self._master_seed), hushh_id
         )
+        edge_phase("activation")
         base_url = f"{_endpoint_scheme(endpoint)}://{endpoint.pod_ip}:{endpoint.port}"
         payload: dict[str, str] = {
             "hushh_id": hushh_id,
@@ -561,6 +563,7 @@ class SandboxEdgeGatewayManager:
                     raise SandboxStandbyUnreachableError(str(last_exc)) from last_exc
                 raise last_exc
 
+            edge_phase("health")
             last_pod_check_s = 0.0
             health_timeout = httpx.Timeout(2.5, connect=0.20)
             deadline = time.monotonic() + max(2.0, self.health_poll_timeout_s)
@@ -668,6 +671,7 @@ class SandboxEdgeGatewayManager:
         async with self._lock_for(clean_id):
             await self._finish_retirement(clean_id)
             now_s = self._clock_s()
+            edge_phase("lease_check")
             existing = self._leases.get(clean_id)
             if existing is not None:
                 claim_shutdown_s = self._claim_shutdown_seconds()
@@ -754,6 +758,7 @@ class SandboxEdgeGatewayManager:
                     return existing
 
             claim_shutdown_s = self._claim_shutdown_seconds()
+            edge_phase("claim")
             surrogate_ttl = (
                 max(14400, min(28800, int(self.idle_timeout_s * 8)))
                 if self.sentinel_control is not None
@@ -944,6 +949,7 @@ def create_sandbox_edge_gateway_app(
             await manager.aclose()
 
     gateway = FastAPI(title="Hussh Sandbox Edge Gateway", lifespan=_lifespan)
+    gateway.add_middleware(EdgeRequestTiming)
     gateway.state.manager = manager
 
     @gateway.get("/healthz")
@@ -1275,10 +1281,12 @@ def create_sandbox_edge_gateway_app(
 
         for attempt in range(2):
             try:
+                edge_phase("lease")
                 lease = await manager.ensure_owner_lease(hushh_id)
             except HTTPException:
                 raise
             except SandboxActivationError as exc:
+                edge_failure(exc)
                 return _unavailable_response(
                     request,
                     code=exc.code,
@@ -1286,10 +1294,7 @@ def create_sandbox_edge_gateway_app(
                     message="Personal sandbox could not finish starting. Try again shortly.",
                 )
             except (TimeoutError, httpx.HTTPError, RuntimeError) as exc:
-                logger.warning(
-                    "sandbox_edge.proxy_waking phase=ensure_lease error_type=%s",
-                    type(exc).__name__,
-                )
+                edge_failure(exc)
                 return _waking_response(request)
 
             lease.active_http_count += 1
@@ -1310,24 +1315,25 @@ def create_sandbox_edge_gateway_app(
                         **built.extensions["timeout"],
                         "read": float(DISPATCH_DEADLINE_SECONDS),
                     }
+                edge_phase("upstream_headers")
                 upstream = await client.send(built, stream=True)
+                edge_phase("body")
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 lease.active_http_count = max(0, lease.active_http_count - 1)
                 await manager.invalidate_lease(hushh_id, expected_lease_id=lease.lease_id)
                 if attempt == 0:
                     continue
-                logger.warning(
-                    "sandbox_edge.proxy_waking phase=upstream_connect error_type=%s",
-                    type(exc).__name__,
-                )
+                edge_failure(exc)
                 return _waking_response(request)
-            except httpx.RemoteProtocolError:
+            except httpx.RemoteProtocolError as exc:
+                edge_failure(exc)
                 lease.active_http_count = max(0, lease.active_http_count - 1)
                 if attempt == 0 and request.method.upper() in {"GET", "HEAD", "OPTIONS"}:
                     await manager.invalidate_lease(hushh_id, expected_lease_id=lease.lease_id)
                     continue
                 return _waking_response(request)
-            except httpx.HTTPError:
+            except httpx.HTTPError as exc:
+                edge_failure(exc)
                 lease.active_http_count = max(0, lease.active_http_count - 1)
                 return _waking_response(request)
             except BaseException:
@@ -1346,6 +1352,7 @@ def create_sandbox_edge_gateway_app(
             if content_type.startswith("text/event-stream"):
                 resp_headers.setdefault("Cache-Control", "no-cache, no-store, no-transform")
                 resp_headers.setdefault("X-Accel-Buffering", "no")
+                edge_phase("stream")
 
                 async def _stream_sse(
                     upstream_resp: httpx.Response = upstream,
