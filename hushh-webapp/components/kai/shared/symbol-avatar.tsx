@@ -168,6 +168,9 @@ export function SymbolAvatar({
   const state = useArtworkState(source);
   const markerGlyph = getMarkerGlyph(symbol, isCash);
   const sizeClasses = SIZE_CLASSES[size];
+  // Never paint a blank white circle while a remote logo is pending or blocked:
+  // show the crisp branded monogram until the image actually decodes cleanly.
+  const showLoadedLogo = Boolean(source && state === "loaded");
 
   return (
     <span
@@ -175,33 +178,39 @@ export function SymbolAvatar({
       data-symbol-artwork={state}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border",
-        state !== "fallback"
+        showLoadedLogo
           ? !localMark && DARK_BACKING_LOGO_SYMBOLS.has(normalizedSymbol)
             ? "border-slate-700/60 bg-slate-900"
             : "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
-          : "text-white/85 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
+          : "font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
         sizeClasses.shell,
         sizeClasses.text,
-        state === "fallback"
-          ? "font-bold uppercase tracking-wide"
-          : undefined,
         className,
       )}
-      style={state === "fallback" ? getIconStyle(symbol || name || "holding", isCash) : undefined}
+      style={!showLoadedLogo ? getIconStyle(symbol || name || "holding", isCash) : undefined}
       aria-hidden="true"
     >
-      {state === "fallback" && <span>{markerGlyph}</span>}
+      {!showLoadedLogo && <span>{markerGlyph}</span>}
       {source && state !== "fallback" ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           key={source}
           src={source}
           alt=""
-          className={cn("absolute object-contain", sizeClasses.image)}
+          className={cn(
+            "absolute object-contain transition-opacity duration-150",
+            sizeClasses.image,
+            showLoadedLogo ? "opacity-100" : "opacity-0",
+          )}
           loading={loading}
           decoding="async"
           referrerPolicy="no-referrer"
-          onLoad={event => settleArtwork(source, event.currentTarget.naturalWidth > 0)}
+          onLoad={event =>
+            settleArtwork(
+              source,
+              event.currentTarget.naturalWidth > 4 && event.currentTarget.naturalHeight > 4,
+            )
+          }
           onError={() => settleArtwork(source, false)}
         />
       ) : null}

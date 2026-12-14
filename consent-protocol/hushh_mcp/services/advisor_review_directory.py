@@ -75,9 +75,31 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 conn,
                 """SELECT p.public_person_ref,r.display_name,r.bio,
                 COALESCE(to_jsonb(r)->'services_offered', '[]'::jsonb) AS services_offered,
-                COALESCE(to_jsonb(r)->>'individual_crd',r.finra_crd) AS crd,
+                COALESCE(to_jsonb(r)->'fee_structure', '[]'::jsonb) AS fee_structure,
+                COALESCE(to_jsonb(r)->'certifications', '[]'::jsonb) AS certifications,
+                COALESCE(
+                    NULLIF(to_jsonb(r)->>'individual_crd', ''),
+                    NULLIF(r.finra_crd, ''),
+                    NULLIF(to_jsonb(r)->>'license_number', '')
+                ) AS crd,
+                NULLIF(to_jsonb(r)->>'regulator', '') AS regulator,
+                NULLIF(to_jsonb(r)->>'min_engagement_amount', '') AS min_engagement_amount,
+                COALESCE(NULLIF(to_jsonb(r)->>'min_engagement_currency', ''), 'USD') AS min_engagement_currency,
+                COALESCE(
+                    NULLIF(CONCAT_WS(', ', NULLIF(bc.city, ''), NULLIF(bc.area_locality, '')), ''),
+                    NULLIF(mp.location_hint, ''),
+                    NULLIF(bc.country_code, '')
+                ) AS locality,
+                NULLIF(f.legal_name, '') AS firm_name,
                 k.key_id,k.public_key_jwk
                 FROM ria_profiles r JOIN actor_profiles p ON p.user_id=r.user_id
+                LEFT JOIN ria_business_contacts bc ON bc.user_id=r.user_id
+                LEFT JOIN marketplace_public_profiles mp ON mp.user_id=r.user_id
+                LEFT JOIN LATERAL(
+                    SELECT rf.legal_name FROM ria_firm_memberships fm
+                    JOIN ria_firms rf ON rf.id=fm.firm_id
+                    WHERE fm.ria_profile_id=r.id ORDER BY fm.created_at DESC LIMIT 1
+                ) f ON true
                 LEFT JOIN LATERAL(SELECT key_id,public_key_jwk FROM one_location_recipient_keys
                     WHERE user_id=r.user_id AND status='active' ORDER BY created_at DESC LIMIT 1) k ON true
                 WHERE r.user_id=:uid AND NOT EXISTS(SELECT 1 FROM direct_message_blocks
@@ -93,12 +115,41 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 name_lower = str(row["display_name"] or "").strip().lower()
                 if crd_key.startswith(("dev_uat", "dev-uat", "uat-qa")) or "dev/uat" in name_lower:
                     continue
+                fee_list = [
+                    str(item).strip() for item in (row["fee_structure"] or []) if str(item).strip()
+                ]
+                min_eng_raw = row["min_engagement_amount"]
+                fee_parts = list(fee_list)
+                if min_eng_raw:
+                    try:
+                        min_val = float(min_eng_raw)
+                        if min_val > 0:
+                            min_label = (
+                                f"${min_val / 1000:.0f}K min"
+                                if min_val >= 1000
+                                else f"${min_val:,.0f} min"
+                            )
+                            fee_parts.append(min_label)
+                    except (TypeError, ValueError):
+                        pass
+                fee_summary = " · ".join(fee_parts) if fee_parts else "Fee schedule per Form ADV"
+                certs = [
+                    str(item).strip() for item in (row["certifications"] or []) if str(item).strip()
+                ]
                 candidate = {
                     "userId": uid,
                     "personRef": person_ref,
                     "name": row["display_name"],
                     "bio": (row["bio"] or "")[:250],
-                    "crd": row["crd"],
+                    "crd": crd_raw or None,
+                    "regulator": row["regulator"] or "SEC / FINRA",
+                    "firmName": row["firm_name"] or None,
+                    "locality": row["locality"] or None,
+                    "feeStructure": fee_list,
+                    "feeSummary": fee_summary,
+                    "certifications": certs,
+                    "rating": None,
+                    "reviewCount": 0,
                     "verified": True,
                     "servicesOffered": list(row["services_offered"] or []),
                     "keyId": row["key_id"],
