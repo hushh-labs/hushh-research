@@ -95,6 +95,7 @@ const ONE_LOCATION_ACTION_LABELS: Record<string, string> = {
   "join-circle": "Join circle",
   "circle-detail": "Circle",
   "invite-circle": "Invite to circle",
+  "live-share-duration": "Live share duration",
   ratings: "Ratings",
 };
 
