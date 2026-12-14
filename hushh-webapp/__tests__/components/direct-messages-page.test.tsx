@@ -728,13 +728,131 @@ describe("DirectMessagesPage", () => {
     expect(screen.queryByRole("button", { name: "❤️ reaction, 1" })).not.toBeInTheDocument();
   });
 
-  it("hides reaction chips on legacy tombstones", async () => {
+  it("hides Edited and reaction chips on legacy tombstones while retaining live edit labels", async () => {
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation,
-      items: [{ ...visibleMessage, content: "This message was deleted.", deletedForEveryoneAt: "2026-11-09T10:00:00Z",
+      items: [{ ...visibleMessage, id: "live-edited", content: "A live edited message", editedAt: "2026-11-08T10:00:00Z" },
+        { ...visibleMessage, content: "This message was deleted.", deletedForEveryoneAt: "2026-11-09T10:00:00Z", editedAt: "2026-11-08T10:00:00Z",
         reactions: [{ emoji: "❤️", count: 1, reactedByViewer: true }] }], canSend: true, nextBefore: null });
     renderConnectionThread();
     await screen.findByText("This message was deleted.");
+    expect(screen.getAllByText("Edited", { exact: true })).toHaveLength(1);
+    expect(within(screen.getByText("A live edited message").closest<HTMLElement>("[data-chat-message]")!).getByText("Edited")).toBeVisible();
+    expect(within(screen.getByText("This message was deleted.").closest<HTMLElement>("[data-chat-message]")!).queryByText("Edited")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "❤️ reaction, 1" })).not.toBeInTheDocument();
+  });
+
+  it.each(["me", "everyone"] as const)("refreshes the authoritative inbox after deleting the latest message for %s", async (scope) => {
+    const removed = { ...visibleMessage, senderIsViewer: true, content: "Synthetic latest message to remove" };
+    const tombstone = { ...removed, content: "", deletedForEveryoneAt: "2026-11-09T10:00:00Z" };
+    const previous = { ...visibleMessage, id: "previous-message", content: "Synthetic previous message", createdAt: "2026-10-06T10:00:00.000Z" };
+    let finishInbox!: (value: unknown) => void;
+    mocks.listConversations.mockReset()
+      .mockResolvedValueOnce({ items: [{ ...mocks.conversation, latestMessage: removed }], unreadCount: 0 })
+      .mockReturnValueOnce(new Promise(resolve => { finishInbox = resolve; }));
+    mocks.getConversationMessages.mockResolvedValue({ conversation: { ...mocks.conversation, latestMessage: removed },
+      items: [removed], canSend: true, nextBefore: "older-history" });
+    mocks.deleteMessage.mockReset().mockResolvedValue({ scope, message: scope === "everyone" ? tombstone : null });
+    const invalidate = vi.spyOn(CacheSyncService, "onDirectMessagesMutated");
+    renderConnectionThread();
+    fireEvent.click(await screen.findByText(removed.content));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: scope === "me" ? "Delete for me" : "Delete for everyone" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete", exact: true }));
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+    expect(invalidate).toHaveBeenCalledWith("viewer-1");
+    const row = screen.getByRole("group", { name: "Ankit Kumar Singh chat" });
+    expect(within(row).getByText("Message deleted")).toBeVisible();
+    expect(within(row).queryByText(`You: ${removed.content}`)).not.toBeInTheDocument();
+    expect(mocks.deleteConversation).not.toHaveBeenCalled();
+    await act(async () => finishInbox({ items: [{ ...mocks.conversation, latestMessage: scope === "me" ? previous : tombstone }], unreadCount: 0 }));
+    expect(within(row).getByText(scope === "me" ? previous.content : "Message deleted")).toBeVisible();
+  });
+
+  it("keeps a newer inbox preview while deleting an older message", async () => {
+    const removed = { ...visibleMessage, senderIsViewer: true, content: "Synthetic older message to remove" };
+    const latest = { ...visibleMessage, id: "newest-message", content: "Synthetic latest preview to retain", createdAt: "2026-10-06T10:02:00.000Z" };
+    mocks.listConversations.mockReset().mockResolvedValue({ items: [{ ...mocks.conversation, latestMessage: latest }], unreadCount: 0 });
+    mocks.getConversationMessages.mockResolvedValue({ conversation: { ...mocks.conversation, latestMessage: latest }, items: [removed], canSend: true, nextBefore: null });
+    mocks.deleteMessage.mockReset().mockResolvedValue({ scope: "me", message: null });
+    renderConnectionThread();
+    fireEvent.click(await screen.findByText(removed.content));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete for me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete", exact: true }));
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+    expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByText(latest.content)).toBeVisible();
+    expect(mocks.deleteConversation).not.toHaveBeenCalled();
+  });
+
+  it.each(["tail", "newer-head", "stale-target", "wrong-conversation", "wrong-peer", "wrong-latest-conversation", "failed-target", "owner-change", "route-change"] as const)(
+    "reconciles a removed preview outside the refreshed inbox head: %s", async (outcome) => {
+      const removed = { ...visibleMessage, senderIsViewer: true, content: "Synthetic paginated message to remove" };
+      const previous = { ...visibleMessage, id: "previous-preview", content: "Synthetic canonical previous preview" };
+      const newer = { ...visibleMessage, id: "newer-preview", content: "Synthetic newer head preview" };
+      const target = { ...mocks.conversation, latestMessage: removed };
+      const head = { ...mocks.conversation, id: "head-conversation", peerPersonRef: "head-person", peerDisplayName: "Head connection" };
+      let finishTarget!: (value: unknown) => void;
+      let failTarget!: (error: Error) => void;
+      mocks.listConversations.mockReset()
+        .mockResolvedValueOnce({ items: [head, target], unreadCount: 0, nextCursor: "older-inbox" })
+        .mockResolvedValueOnce({ items: outcome === "newer-head" ? [head, { ...target, latestMessage: newer }] : [head], unreadCount: 0 });
+      mocks.getConversationMessages.mockReset()
+        .mockResolvedValueOnce({ conversation: target, items: [removed], canSend: true, nextBefore: "older-history" })
+        .mockReturnValueOnce(new Promise((resolve, reject) => { finishTarget = resolve; failTarget = reject; }));
+      mocks.deleteMessage.mockReset().mockResolvedValue({ scope: "me", message: null });
+      const view = renderConnectionThread();
+      fireEvent.click(await screen.findByText(removed.content));
+      fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Delete for me" }));
+      fireEvent.click(screen.getByRole("button", { name: "Yes, delete", exact: true }));
+      await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(mocks.getConversationMessages).toHaveBeenLastCalledWith({ idToken: "test-token", conversationId: target.id, limit: 1 }));
+      const row = screen.getByRole("group", { name: "Ankit Kumar Singh chat" });
+      if (outcome === "newer-head") await within(row).findByText(newer.content);
+      else expect(within(row).getByText("Message deleted")).toBeVisible();
+      if (outcome === "owner-change" || outcome === "route-change") {
+        const nextConversation = { ...mocks.conversation, id: "next-conversation", peerPersonRef: "next-person", peerDisplayName: "New active peer" };
+        mocks.getConversationWithPerson.mockResolvedValue({ conversation: nextConversation, peerPersonRef: "next-person", peerDisplayName: "New active peer", canSend: true, disconnectedNotice: null });
+        mocks.getConversationMessages.mockResolvedValue({ conversation: nextConversation, items: [], canSend: true, nextBefore: null });
+        if (outcome === "owner-change") {
+          mocks.listConversations.mockResolvedValue({ items: [nextConversation], unreadCount: 0 });
+          mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("next-owner-token") };
+        } else mocks.search = "person=next-person";
+        view.rerender(connectionThread());
+        await screen.findByRole("heading", { name: "New active peer", exact: true });
+      }
+      await act(async () => {
+        if (outcome === "failed-target") failTarget(new Error("Synthetic metadata read failure"));
+        else finishTarget({ conversation: { ...target, id: outcome === "wrong-conversation" ? "unrelated-conversation" : target.id,
+          peerPersonRef: outcome === "wrong-peer" ? "unrelated-person" : target.peerPersonRef,
+          latestMessage: outcome === "stale-target" ? removed : { ...previous,
+            conversationId: outcome === "wrong-latest-conversation" ? "unrelated-conversation" : target.id } }, items: [previous], canSend: true, nextBefore: null });
+      });
+      if (outcome === "tail") expect(within(row).getByText(previous.content)).toBeVisible();
+      else {
+        expect(screen.queryByText(previous.content)).not.toBeInTheDocument();
+        if (outcome === "newer-head") expect(within(row).getByText(newer.content)).toBeVisible();
+        else if (outcome !== "owner-change") expect(within(row).getByText("Message deleted")).toBeVisible();
+      }
+      expect(mocks.deleteConversation).not.toHaveBeenCalled();
+    },
+  );
+
+  it("preserves the inbox preview and cache when deleting a message fails", async () => {
+    const removed = { ...visibleMessage, senderIsViewer: true, content: "Synthetic message whose deletion fails" };
+    mocks.listConversations.mockReset().mockResolvedValue({ items: [{ ...mocks.conversation, latestMessage: removed }], unreadCount: 0 });
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [removed], canSend: true, nextBefore: null });
+    mocks.deleteMessage.mockReset().mockRejectedValueOnce(new Error("Synthetic delete failure"));
+    const invalidate = vi.spyOn(CacheSyncService, "onDirectMessagesMutated");
+    renderConnectionThread();
+    fireEvent.click(await screen.findByText(removed.content));
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete for me" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, delete", exact: true }));
+    await screen.findByText("Couldn’t delete this message. Try again.");
+    expect(mocks.listConversations).toHaveBeenCalledTimes(1);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(within(screen.getByRole("group", { name: "Ankit Kumar Singh chat" })).getByText(`You: ${removed.content}`)).toBeVisible();
   });
 
   it("loads older conversations once, deduplicates them and retries a failed page", async () => {
