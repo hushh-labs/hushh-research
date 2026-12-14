@@ -520,7 +520,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [newChatError, setNewChatError] = useState(false);
   const [lane, setLane] = useState<"people" | "circles">(restoredSelection?.lane ?? "people");
   const [circleThreadOpen, setCircleThreadOpen] = useState(false);
-  const [circleCount, setCircleCount] = useState(0);
+  const circleCountScope = useMemo(() => ({ userId, token: vault?.vaultOwnerToken, key: vault?.vaultKey }),
+    [userId, vault?.vaultOwnerToken, vault?.vaultKey]);
+  const [circleCountState, setCircleCountState] = useState<{ scope: object; value: number | null } | null>(null);
+  const setCircleCount = useCallback((value: number | null) => setCircleCountState({ scope: circleCountScope, value }), [circleCountScope]);
+  const circleCount = circleCountState?.scope === circleCountScope ? circleCountState.value : null;
   const [loadingInbox, setLoadingInbox] = useState(false);
   const [inboxError, setInboxError] = useState<string | null>(null);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -2075,8 +2079,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         {
           value: "circles",
           label: "Circles",
-          accessibleLabel: `Circles ${circleCount}`,
-          badge: circleCount,
+          accessibleLabel: circleCount === null ? "Circles count unavailable" : `Circles ${circleCount}`,
+          badge: circleCount ?? "—",
         },
       ]}
     />

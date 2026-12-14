@@ -1158,7 +1158,7 @@ describe("DirectMessagesPage", () => {
       .getByRole("tablist", { name: "Message lanes" });
     const laneTabs = within(lanes);
     expect(laneTabs.getByRole("tab", { name: "People 1" })).toHaveAttribute("aria-selected", "true");
-    expect(laneTabs.getByRole("tab", { name: "Circles 0" })).toHaveAttribute("aria-selected", "false");
+    expect(laneTabs.getByRole("tab", { name: "Circles count unavailable" })).toHaveAttribute("aria-selected", "false");
     expect(screen.getByLabelText("Search conversations")).toBeVisible();
     expect(screen.getByText("Select a conversation to see the chat here.")).toBeVisible();
     expect(screen.queryByRole("textbox", { name: "Message" })).not.toBeInTheDocument();
