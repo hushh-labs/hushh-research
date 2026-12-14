@@ -861,12 +861,15 @@ describe("DirectMessagesPage", () => {
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce({ items: [mocks.conversation, { ...mocks.conversation, id: "older", peerDisplayName: "Oldest unread" }], unreadCount: 1, nextCursor: null });
     renderConnectionThread();
-    fireEvent.click(await screen.findByRole("button", { name: "Load more chats" }));
+    const more = await screen.findByRole("button", { name: "Load more chats" });
+    expect(screen.getByRole("tab", { name: "People 1 loaded, more available" })).toHaveTextContent("1+");
+    fireEvent.click(more);
     fireEvent.click(await screen.findByRole("button", { name: "Retry loading chats" }));
     await screen.findByRole("button", { name: "Oldest unread", exact: true });
     expect(screen.getAllByRole("button", { name: "Ankit Kumar Singh", exact: true })).toHaveLength(1);
     expect(mocks.listConversations).toHaveBeenLastCalledWith({ idToken: "test-token", cursor: "page-2" });
     expect(screen.queryByRole("button", { name: "Load more chats" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "People 2", exact: true })).toBeVisible();
   });
 
   it("searches remaining pages before declaring no matches and stops on repeated cursors", async () => {
@@ -2462,4 +2465,85 @@ describe("DirectMessagesPage", () => {
     fireEvent.click(retry);
     await screen.findByText("Draft before token glitch");
   });
+
+  it.each(["empty", "populated", "failed"] as const)("keeps the People count unknown until the current inbox read is admitted: %s", async (outcome) => {
+    mocks.search = "";
+    let finish!: (value: unknown) => void;
+    let fail!: (error: Error) => void;
+    mocks.listConversations.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+    renderConnectionThread();
+    const unknown = screen.getByRole("tab", { name: "People count unavailable" });
+    expect(unknown).toHaveTextContent("—");
+    expect(screen.queryByRole("tab", { name: "People 0", exact: true })).toBeNull();
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(1));
+    await act(async () => {
+      if (outcome === "failed") fail(new Error("Synthetic count read failure"));
+      else finish({ items: outcome === "empty" ? [] : [mocks.conversation], unreadCount: 0 });
+    });
+    expect(screen.getByRole("tab", { name: outcome === "failed" ? "People count unavailable" : `People ${outcome === "empty" ? 0 : 1}`, exact: true })).toBeVisible();
+  });
+
+  it.each(["success", "failure"] as const)("shows real refresh feedback while preserving the admitted People count: %s", async (outcome) => {
+    mocks.search = "";
+    const tail = { ...mocks.conversation, id: "tail-chat", peerPersonRef: "tail-person", peerDisplayName: "Loaded tail" };
+    const newest = { ...mocks.conversation, id: "newest-chat", peerPersonRef: "newest-person", peerDisplayName: "Newest chat" };
+    let finish!: (value: unknown) => void;
+    let fail!: (error: Error) => void;
+    mocks.listConversations.mockReset()
+      .mockResolvedValueOnce({ items: [mocks.conversation, tail], unreadCount: 0, nextCursor: "remaining-page" })
+      .mockImplementationOnce(() => new Promise((resolve, reject) => { finish = resolve; fail = reject; }));
+    renderConnectionThread();
+    await screen.findByRole("tab", { name: "People 2 loaded, more available" });
+    const refresh = screen.getByRole("button", { name: "Refresh conversations", exact: true });
+    fireEvent.click(refresh);
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+    expect(refresh).toBeDisabled();
+    expect(refresh).toHaveAttribute("aria-busy", "true");
+    expect(refresh.querySelector("svg")).toHaveClass("animate-spin");
+    expect(screen.getByText("Refreshing conversations…")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "People 2 loaded, more available" })).toHaveTextContent("2+");
+    expect(screen.getByRole("button", { name: "Loaded tail", exact: true })).toBeVisible();
+    fireEvent.click(refresh);
+    expect(mocks.listConversations).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      if (outcome === "failure") fail(new Error("Synthetic refresh failure"));
+      else finish({ items: [newest, mocks.conversation], unreadCount: 0, nextCursor: "new-head-page" });
+    });
+    expect(refresh).toBeEnabled();
+    expect(refresh).toHaveAttribute("aria-busy", "false");
+    expect(refresh.querySelector("svg")).not.toHaveClass("animate-spin");
+    expect(screen.queryByText("Refreshing conversations…")).toBeNull();
+    expect(screen.getByRole("button", { name: "Loaded tail", exact: true })).toBeVisible();
+    expect(screen.getByRole("tab", { name: `People ${outcome === "success" ? 3 : 2} loaded, more available` })).toHaveTextContent(outcome === "success" ? "3+" : "2+");
+  });
+
+  it("does not let a retired owner's refresh settle the current owner's count or spinner", async () => {
+    mocks.search = "";
+    let finishOld!: (value: unknown) => void;
+    let finishNew!: (value: unknown) => void;
+    mocks.listConversations.mockReset().mockResolvedValueOnce({ items: [mocks.conversation], unreadCount: 0 })
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+    const view = renderConnectionThread();
+    await screen.findByRole("tab", { name: "People 1", exact: true });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh conversations" }));
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(2));
+    mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("new-owner-token") };
+    view.rerender(connectionThread());
+    expect(screen.getByRole("tab", { name: "People count unavailable" })).toBeVisible();
+    await waitFor(() => expect(mocks.listConversations).toHaveBeenCalledTimes(3));
+    await act(async () => finishOld({ items: [mocks.conversation], unreadCount: 0 }));
+    const refresh = screen.getByRole("button", { name: "Refresh conversations" });
+    expect(refresh).toBeDisabled();
+    expect(refresh).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("tab", { name: "People count unavailable" })).toBeVisible();
+    const current = { ...mocks.conversation, id: "current-chat", peerDisplayName: "Current owner chat" };
+    await act(async () => finishNew({ items: [current], unreadCount: 0 }));
+    expect(refresh).toBeEnabled();
+    expect(refresh).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("tab", { name: "People 1", exact: true })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Current owner chat", exact: true })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Ankit Kumar Singh", exact: true })).toBeNull();
+  });
+
 });
