@@ -174,12 +174,28 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
         CAPPluginMethod(name: "getInitialChatState", returnType: CAPPluginReturnPromise)
     ]
     
-    // URLSession with timeouts matching Android (Kai analysis can take 2+ minutes)
+    // URLSession with HTTP/2 connection pooling and timeouts matching Android
     private lazy var urlSession: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 150  // Match Android readTimeout
         config.timeoutIntervalForResource = 170 // Match Android callTimeout
+        config.httpMaximumConnectionsPerHost = 6
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
         return URLSession(configuration: config)
+    }()
+
+    // Shared streaming URLSession: preserves HTTP/2 and TLS session reuse across
+    // portfolio import and stock analysis streams without leaking per-call sessions.
+    private lazy var sharedStreamSession: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 180
+        config.timeoutIntervalForResource = 3600
+        config.httpMaximumConnectionsPerHost = 6
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
+        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
     
     // Streaming: session with delegate to receive incremental SSE data (WKWebView buffers fetch otherwise)
@@ -585,21 +601,26 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
     private static let kKaiStreamEvent = "kaiStreamEvent"
     
     private func makeStreamSession() -> URLSession {
-        let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 180
-        config.timeoutIntervalForResource = 3600
-        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        return sharedStreamSession
     }
     
-    private func emitPortfolioEvent(_ data: [String: Any]) {
+    private func emitPortfolioEvents(_ events: [[String: Any]]) {
+        guard !events.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.notifyListeners(KaiPlugin.kPortfolioStreamEvent, data: data)
+            guard let self = self else { return }
+            for data in events {
+                self.notifyListeners(KaiPlugin.kPortfolioStreamEvent, data: data)
+            }
         }
     }
 
-    private func emitKaiEvent(_ data: [String: Any]) {
+    private func emitKaiEvents(_ events: [[String: Any]]) {
+        guard !events.isEmpty else { return }
         DispatchQueue.main.async { [weak self] in
-            self?.notifyListeners(KaiPlugin.kKaiStreamEvent, data: data)
+            guard let self = self else { return }
+            for data in events {
+                self.notifyListeners(KaiPlugin.kKaiStreamEvent, data: data)
+            }
         }
     }
     
@@ -638,33 +659,30 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
     }
 
     private func parseSSEBlocksAndEmit(isKai: Bool) {
+        var batchedEvents: [[String: Any]] = []
         while let range = streamBuffer.range(of: "\n\n") {
             let block = String(streamBuffer[..<range.lowerBound])
             streamBuffer = String(streamBuffer[range.upperBound...])
             let parsed = parseSSEBlock(block)
             guard let payload = parsed.payload else { continue }
             let eventType = parsed.eventName ?? "message"
-
-            if isKai {
-                emitKaiEvent([
-                    "event": eventType,
-                    "data": payload,
-                    "id": parsed.eventId ?? "",
-                ])
-            } else {
-                emitPortfolioEvent([
-                    "event": eventType,
-                    "data": payload,
-                    "id": parsed.eventId ?? "",
-                ])
-            }
+            batchedEvents.append([
+                "event": eventType,
+                "data": payload,
+                "id": parsed.eventId ?? "",
+            ])
+        }
+        if isKai {
+            emitKaiEvents(batchedEvents)
+        } else {
+            emitPortfolioEvents(batchedEvents)
         }
     }
     
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
         // A detached stream may finish after a new attachment starts. Never let
-        // a stale URLSession emit into, or settle, the newer attachment.
-        guard let activeSession = streamSession, session === activeSession else { return }
+        // a stale dataTask emit into, or settle, the newer attachment.
+        guard let activeTask = streamTask, dataTask === activeTask else { return }
         if let str = String(data: data, encoding: .utf8) {
             let normalized = str.replacingOccurrences(of: "\r\n", with: "\n")
             if let statusCode = (dataTask.response as? HTTPURLResponse)?.statusCode,
@@ -691,9 +709,9 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
     }
     
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        // See didReceive: this callback belongs to the URLSession that created
-        // it, not implicitly to whichever attachment is current now.
-        guard let activeSession = streamSession, session === activeSession else { return }
+        // See didReceive: this callback belongs to the active dataTask,
+        // not implicitly to whichever attachment is current now.
+        guard let activeTask = streamTask, task === activeTask else { return }
         let call = streamCall
         streamCall = nil
         streamTask = nil
@@ -916,7 +934,6 @@ public class KaiPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDelegate {
         streamTask = nil
         streamBuffer = ""
         streamErrorBodyExceededLimit = false
-        streamSession?.invalidateAndCancel()
         streamSession = nil
         activeTask.cancel()
 

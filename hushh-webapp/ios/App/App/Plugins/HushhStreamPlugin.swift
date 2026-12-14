@@ -53,7 +53,10 @@ public class HushhStreamPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDeleg
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = HushhStreamPlugin.requestTimeout
         config.timeoutIntervalForResource = HushhStreamPlugin.resourceTimeout
+        config.httpMaximumConnectionsPerHost = 6
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
         return URLSession(configuration: config, delegate: self, delegateQueue: nil)
     }()
 
