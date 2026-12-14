@@ -1,6 +1,7 @@
 import base64
 import json
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -59,19 +60,50 @@ def test_named_task_contains_only_call_and_expiry(config, monkeypatch):
     monkeypatch.setattr(direct_call_tasks.google.auth, "default", lambda **_: (object(), None))
     monkeypatch.setattr(direct_call_tasks, "AuthorizedSession", Session)
     call_id, delivery_id = str(uuid4()), str(uuid4())
-    direct_call_tasks.enqueue(call_id, 123, delivery_id)
+    now = int(time.time())
+    expires = now + 30
+    direct_call_tasks.enqueue(call_id, expires, delivery_id)
     url, kwargs = sent[0]
     task = kwargs["json"]["task"]
     assert url.endswith(config.queue + "/tasks")
-    assert task["name"].endswith(delivery_id)
+    assert task["name"].endswith(delivery_id + "-initial")
+    assert len(sent) == 2
+    assert sent[1][1]["json"]["task"]["name"].endswith(delivery_id + "-recovery")
+    recovery = sent[1][1]["json"]["task"]
+    scheduled = datetime.fromisoformat(recovery["scheduleTime"].replace("Z", "+00:00"))
+    assert now + 14 <= scheduled.timestamp() <= datetime.now(timezone.utc).timestamp() + 16
+    assert scheduled.timestamp() < expires
     assert json.loads(base64.b64decode(task["httpRequest"]["body"])) == {
         "callId": call_id,
-        "expiresAt": 123,
+        "expiresAt": expires,
     }
     assert task["httpRequest"]["oidcToken"] == {
         "serviceAccountEmail": config.worker,
         "audience": config.origin,
     }
+
+
+@pytest.mark.parametrize("statuses", [(409,), (201, 409), (201, 503)])
+def test_task_conflict_is_not_assumed_to_be_a_live_delivery(config, monkeypatch, statuses):
+    responses = iter(statuses)
+
+    class Session:
+        def __init__(self, _credentials):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def post(self, *_args, **_kwargs):
+            return SimpleNamespace(status_code=next(responses))
+
+    monkeypatch.setattr(direct_call_tasks.google.auth, "default", lambda **_: (object(), None))
+    monkeypatch.setattr(direct_call_tasks, "AuthorizedSession", Session)
+    with pytest.raises(CallError, match="unavailable"):
+        direct_call_tasks.enqueue(str(uuid4()), int(time.time()) + 30, str(uuid4()))
 
 
 def test_task_config_refuses_cross_environment_origin(config, monkeypatch):

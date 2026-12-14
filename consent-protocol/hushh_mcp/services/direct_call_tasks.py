@@ -8,7 +8,9 @@ from __future__ import annotations
 import base64
 import json
 import os
+import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from uuid import UUID
 
 import google.auth
@@ -75,9 +77,7 @@ def enqueue(call_id: str, expires_at: int, delivery_id: str) -> None:
         json.dumps({"callId": call_id, "expiresAt": expires_at}).encode()
     ).decode()
     task = {
-        # Each signed offer attempt gets a different name. An earlier task can
-        # exhaust its retries while a rolled-back offer is being retried.
-        "name": f"{config.queue}/tasks/call-{delivery_id}",
+        "name": f"{config.queue}/tasks/call-{delivery_id}-initial",
         "dispatchDeadline": "30s",
         "httpRequest": {
             "httpMethod": "POST",
@@ -91,15 +91,27 @@ def enqueue(call_id: str, expires_at: int, delivery_id: str) -> None:
         credentials, _ = google.auth.default(
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
         )
+        # A second, delayed task revisits committed pending work if the first
+        # task exhausts its retries. Both must be accepted before commit.
+        delay = min(15, max(0, expires_at - int(time.time()) - 5))
+        recovery = {
+            **task,
+            "name": f"{config.queue}/tasks/call-{delivery_id}-recovery",
+            "scheduleTime": datetime.fromtimestamp(time.time() + delay, timezone.utc)
+            .isoformat()
+            .replace("+00:00", "Z"),
+        }
         with AuthorizedSession(credentials) as session:
-            response = session.post(
-                f"https://cloudtasks.googleapis.com/v2/{config.queue}/tasks",
-                json={"task": task},
-                timeout=5,
-                allow_redirects=False,
-            )
-        if response.status_code not in {200, 201, 409}:
-            raise ValueError("task unavailable")
+            for item in (task, recovery):
+                response = session.post(
+                    f"https://cloudtasks.googleapis.com/v2/{config.queue}/tasks",
+                    json={"task": item},
+                    timeout=5,
+                    allow_redirects=False,
+                )
+                # A conflict may be a tombstone, not a live delivery.
+                if response.status_code not in {200, 201}:
+                    raise ValueError("task unavailable")
     except Exception:
         # Never include provider response bodies, credentials or task bodies in errors.
         raise CallError("CALL_VOIP_UNAVAILABLE", "Calling delivery is unavailable.", 503) from None

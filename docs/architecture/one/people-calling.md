@@ -194,11 +194,18 @@ cd consent-protocol
 python -m hushh_mcp.services.direct_call_voip --watch
 ```
 
-With `DIRECT_CALLS_TASKS_ENABLED=1`, the API instead creates a named Cloud Task
-before committing an offer with iOS recipients. Task creation failure rolls back
-the offer. An early task retries until the committed call and outbox are visible;
-the worker rechecks canonical state and stops at the call deadline. Each signed
-offer attempt has a distinct delivery ID. Task and retention endpoints accept
+With `DIRECT_CALLS_TASKS_ENABLED=1`, the API creates an initial and a delayed
+recovery Cloud Task before committing an offer with iOS recipients. Failure to
+create either task rolls back the offer. A new delivery ID is generated for each
+transaction attempt, including a retry of the same signed offer. An early worker
+waits for the offer transaction and checks the committed outbox again; tasks
+recheck canonical state and stop at the call deadline. Both tasks and provider
+attempts are bounded: prolonged outages can exhaust them before a wake succeeds,
+so this is not a guaranteed independent recovery sweep. Delivery is at least once:
+an APNs acceptance followed by a database failure can produce a duplicate push,
+and a worker request can outlive its Cloud Tasks deadline while processing a
+batch. Duplicate delivery, prolonged outage and actual device behavior must be
+qualified before rollout. Task and retention endpoints accept
 only their respective environment-bound Google OIDC identities. Configure the
 reviewed origin with `DIRECT_CALLS_TASK_ORIGIN`; install the separate scheduler
 only after its endpoint and identity are deployed. Neither configuration alone nor
@@ -267,7 +274,9 @@ environment's `DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID` and
 `DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN`. The server requests bounded short-lived
 credentials, filters the response to approved TURN endpoints and rechecks the
 device, relationship and live call before returning them. Provider credentials
-and identifiers never appear in application logs. Leave the existing UAT relay
+and identifiers never appear in application logs. A request timeout does not
+cancel a DNS lookup already running in the resolver executor; saturation and
+shutdown behavior need operational qualification. Leave the existing UAT relay
 unchanged until managed TURN is qualified on the deployed candidate. Defaults
 remain unavailable. These are admission
 controls, not qualification evidence. Message encryption qualification is tracked

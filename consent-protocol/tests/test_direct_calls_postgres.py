@@ -6,6 +6,7 @@ Uses the canonical CI PostgreSQL fixture; never points at an application DB.
 import base64
 import os
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -431,6 +432,116 @@ def test_task_publication_and_offer_commit_together(calls, monkeypatch, fail):
         assert conn.execute(text("SELECT state FROM direct_calls")).scalar_one() == (
             "preparing" if fail else "ringing"
         )
+
+
+def test_rolled_back_offer_retry_uses_a_fresh_task_id(calls, monkeypatch):
+    from hushh_mcp.services import direct_call_tasks
+
+    _service, engine, invoke = calls
+    native_tokens(monkeypatch, invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "1")
+    created = invoke(
+        "tdv_alice", "create", {"callId": str(uuid4()), "conversationId": CONVERSATION}
+    )
+    directory = invoke("tdv_alice", "directory", {"conversationId": CONVERSATION})
+    offers = [
+        {
+            "deviceId": item["deviceId"],
+            "keyId": item["keyId"],
+            "algorithm": "HPKE-P256-SHA256-AES256GCM-v1",
+            "enc": "A" * 88,
+            "ciphertext": "A" * 24,
+        }
+        for item in directory["items"]
+        if item["userId"] == "bob"
+    ]
+    ids = []
+
+    def enqueue(_call_id, _expires_at, delivery_id):
+        ids.append(delivery_id)
+        if len(ids) == 1:
+            raise CallError("CALL_VOIP_UNAVAILABLE", "Calling delivery is unavailable.", 503)
+
+    monkeypatch.setattr(direct_call_tasks, "enqueue", enqueue)
+    nonce = uuid4()
+    monkeypatch.setattr(sys.modules[__name__], "uuid4", lambda: nonce)
+    payload = {"callId": created["id"], "offers": offers}
+    with pytest.raises(CallError):
+        invoke("tdv_alice", "offer", payload)
+    assert invoke("tdv_alice", "offer", payload)["state"] == "ringing"
+    assert len(ids) == 2 and ids[0] != ids[1]
+    with engine.connect() as conn:
+        assert conn.execute(text("SELECT count(*) FROM direct_call_voip_outbox")).scalar_one() == 2
+
+
+def test_early_task_sees_offer_after_commit(calls, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes.one import direct_call_worker as worker
+    from hushh_mcp.services import direct_call_tasks, direct_call_voip
+
+    service, engine, invoke = calls
+    native_tokens(monkeypatch, invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "1")
+    monkeypatch.setenv("DIRECT_CALLS_TASK_ORIGIN", "https://api.uat.hushh.ai")
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+    config = direct_call_tasks.TaskConfig.load()
+    monkeypatch.setattr(
+        worker,
+        "_verify",
+        lambda *_: {
+            "email": config.worker,
+            "email_verified": True,
+            "aud": config.origin,
+            "iss": "https://accounts.google.com",
+        },
+    )
+    apns = SyntheticAPNS()
+    original_drain, original_pending = direct_call_voip.drain, direct_call_voip.pending
+    waiting = threading.Event()
+
+    def pending(call_id):
+        waiting.set()
+        return original_pending(call_id, db=service.db)
+
+    monkeypatch.setattr(worker.direct_call_voip, "pending", pending)
+    monkeypatch.setattr(
+        worker.direct_call_voip,
+        "drain",
+        lambda **kwargs: original_drain(service.db, client=apns, **kwargs),
+    )
+    app = FastAPI()
+    app.include_router(worker.router)
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        dispatched = []
+
+        def enqueue(call_id, expires_at, _delivery_id):
+            dispatched.append(
+                pool.submit(
+                    client.post,
+                    "/api/internal/direct-calls/dispatch",
+                    json={"callId": call_id, "expiresAt": expires_at},
+                    headers={"Authorization": "Bearer synthetic"},
+                )
+            )
+            assert waiting.wait(5), "worker did not reach the uncommitted offer"
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline:
+                with engine.connect() as conn:
+                    blocked = conn.execute(
+                        text("SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted)")
+                    ).scalar_one()
+                if blocked:
+                    break
+                time.sleep(0.01)
+            assert blocked, "worker did not wait for the offer transaction lock"
+
+        monkeypatch.setattr(direct_call_tasks, "enqueue", enqueue)
+        assert ring(invoke)["state"] == "ringing"
+        assert dispatched[0].result(timeout=10).status_code == 200
+    assert len(apns.requests) == 2
 
 
 @pytest.mark.parametrize("transient", [False, True])

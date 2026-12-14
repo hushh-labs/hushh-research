@@ -294,7 +294,16 @@ def pending(call_id: str, *, db=None) -> bool:
 
     # A task may arrive before its offer transaction commits. Preparing or
     # missing is retryable until the task's bounded call expiry.
-    with (db or get_db()).engine.connect() as conn:
+    with (db or get_db()).engine.begin() as conn:
+        # The offer holds this row until its outbox commits. An early task
+        # waits briefly for that transaction rather than burning retries.
+        conn.execute(text("SET LOCAL lock_timeout = '9s'"))
+        conn.execute(
+            text("SELECT id FROM direct_calls WHERE id=CAST(:id AS UUID) FOR UPDATE"),
+            {"id": call_id},
+        ).first()
+        # Use a fresh READ COMMITTED snapshot after acquiring the lock so an
+        # outbox inserted by the transaction we waited for is visible.
         row = (
             conn.execute(
                 text("""SELECT state,expires_at>clock_timestamp() AS alive,

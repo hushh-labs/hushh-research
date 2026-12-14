@@ -86,6 +86,11 @@ async def dispatch(request: Request, response: Response):
     try:
         await run_in_threadpool(direct_call_voip.drain, call_id=call_id)
         pending = await run_in_threadpool(direct_call_voip.pending, call_id)
+        if pending:
+            # The first read may have raced an uncommitted offer. Recheck
+            # immediately once the service has waited for its call-row lock.
+            await run_in_threadpool(direct_call_voip.drain, call_id=call_id)
+            pending = await run_in_threadpool(direct_call_voip.pending, call_id)
     except Exception:
         raise HTTPException(503, "Delivery unavailable.", headers=_HEADERS) from None
     if pending and expires > int(time.time()):

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 
@@ -31,10 +33,53 @@ _REQUIRED = frozenset(
 )
 _REQUEST_BUDGET = 10
 _MAX_RESPONSE = 16384
+_loop = None
+_loop_thread = None
+_loop_lock = threading.Lock()
 
 
 def _unavailable() -> CallError:
     return CallError("CALL_RELAY_UNAVAILABLE", "Calling relay is unavailable.", 503)
+
+
+def _relay_loop():
+    """Reuse a daemon loop so resolver shutdown cannot block the request thread."""
+    global _loop, _loop_thread
+    with _loop_lock:
+        if _loop is None or _loop_thread is None or not _loop_thread.is_alive():
+            _loop = asyncio.new_event_loop()
+            _loop_thread = threading.Thread(target=_loop.run_forever, daemon=True)
+            _loop_thread.start()
+        return _loop
+
+
+async def _mint(key_id: str, token: str, ttl: int) -> bytes:
+    """Cancel the entire request, including slow headers and bodies, at the deadline."""
+    url = f"https://rtc.live.cloudflare.com/v1/turn/keys/{key_id}/credentials/generate-ice-servers"
+    chunks = bytearray()
+    with suppress_instrumentation():
+        async with asyncio.timeout(_REQUEST_BUDGET):
+            async with httpx.AsyncClient(timeout=5, follow_redirects=False) as client:
+                async with client.stream(
+                    "POST",
+                    url,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "User-Agent": "hussh-consent-protocol/1.0",
+                        "Accept-Encoding": "identity",
+                    },
+                    json={"ttl": ttl},
+                ) as response:
+                    if (
+                        response.status_code != 201
+                        or response.headers.get("content-encoding", "identity") != "identity"
+                    ):
+                        raise _unavailable()
+                    async for chunk in response.aiter_raw():
+                        chunks.extend(chunk)
+                        if len(chunks) > _MAX_RESPONSE:
+                            raise _unavailable()
+    return bytes(chunks)
 
 
 @dataclass(frozen=True)
@@ -56,35 +101,12 @@ class CloudflareRelay:
             raise CallError("CALL_EXPIRED", "This call has expired.")
         started = time.monotonic()
         install_sensitive_log_filter()
-        url = f"https://rtc.live.cloudflare.com/v1/turn/keys/{self.key_id}/credentials/generate-ice-servers"
+        future = None
         try:
-            with (
-                suppress_instrumentation(),
-                httpx.Client(timeout=5, follow_redirects=False) as client,
-            ):
-                with client.stream(
-                    "POST",
-                    url,
-                    headers={
-                        "Authorization": f"Bearer {self.token}",
-                        "User-Agent": "hussh-consent-protocol/1.0",
-                        "Accept-Encoding": "identity",
-                    },
-                    json={"ttl": ttl},
-                ) as response:
-                    if (
-                        response.status_code != 201
-                        or response.headers.get("content-encoding", "identity") != "identity"
-                    ):
-                        raise _unavailable()
-                    chunks = bytearray()
-                    for chunk in response.iter_raw(chunk_size=1024):
-                        chunks.extend(chunk)
-                        if (
-                            len(chunks) > _MAX_RESPONSE
-                            or time.monotonic() - started > _REQUEST_BUDGET
-                        ):
-                            raise _unavailable()
+            future = asyncio.run_coroutine_threadsafe(
+                _mint(self.key_id, self.token, ttl), _relay_loop()
+            )
+            chunks = future.result(timeout=_REQUEST_BUDGET)
             if time.monotonic() - started > _REQUEST_BUDGET:
                 raise _unavailable()
             body = json.loads(chunks)
@@ -116,5 +138,7 @@ class CloudflareRelay:
             if not _REQUIRED.issubset(found):
                 raise ValueError("missing relay")
             return {"iceTransportPolicy": "relay", "expiresAt": now + ttl, "iceServers": result}
-        except (httpx.HTTPError, httpx.StreamError, ValueError, TypeError, KeyError):
+        except (TimeoutError, httpx.HTTPError, httpx.StreamError, ValueError, TypeError, KeyError):
+            if future is not None:
+                future.cancel()
             raise _unavailable() from None

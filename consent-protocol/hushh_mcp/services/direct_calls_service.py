@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from uuid import uuid4
 
 from sqlalchemy import text
 
@@ -120,7 +121,9 @@ class DirectCallsService:
             ):
                 # Publish the named task before commit. If enqueue fails, the
                 # offer rolls back; an early worker retries until it can see it.
-                tasks.enqueue(result["id"], result["expiresAt"], proof["nonce"])
+                # The signed nonce rolls back if this transaction fails. A new
+                # delivery ID for every attempt avoids reusing a spent task.
+                tasks.enqueue(result["id"], result["expiresAt"], str(uuid4()))
                 if int(time.time()) >= result["expiresAt"]:
                     raise CallError("CALL_EXPIRED", "This call has expired.")
             return result
