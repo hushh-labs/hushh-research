@@ -2130,6 +2130,90 @@ def build_finance_share_surface(
     )
 
 
+def build_verified_advisors_surface(
+    *,
+    advisors: Sequence[Mapping[str, Any]],
+    query: str = "",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a verified financial advisor directory A2UI v1.0 card with Form ADV fee honesty."""
+    rows: list[list[str]] = []
+    for adv in list(advisors)[:12]:
+        if not isinstance(adv, Mapping):
+            continue
+        name = _clamp_table_cell(adv.get("name") or adv.get("displayName") or "", max_len=80)
+        if not name:
+            continue
+        firm = str(adv.get("firm") or "").strip()
+        raw_specs = adv.get("specialties") or adv.get("services_offered") or []
+        specs = [str(s).strip() for s in raw_specs if str(s).strip()][:2]
+        firm_focus = " · ".join(part for part in (firm, ", ".join(specs)) if part) or "Verified RIA"
+        crd_raw = str(adv.get("crd") or adv.get("crdNumber") or adv.get("crd_number") or "").strip()
+        crd_label = f"CRD {crd_raw}" if crd_raw else "Verified"
+        raw_fee = adv.get("fee_structure") or adv.get("feeStructure")
+        if isinstance(raw_fee, list):
+            fee_str = ", ".join(str(x).strip() for x in raw_fee if str(x).strip())
+        else:
+            fee_str = str(raw_fee or "").strip()
+        if not fee_str or fee_str in {"$0", "0", "$0.00"}:
+            fee_str = "Disclosed in advisor plan prior to engagement"
+        rows.append(
+            [
+                name,
+                _clamp_table_cell(firm_focus, max_len=90),
+                _clamp_table_cell(crd_label, max_len=24),
+                _clamp_table_cell(fee_str, max_len=110),
+            ]
+        )
+    if not rows:
+        raise ValueError("build_verified_advisors_surface requires at least one named advisor")
+    sid = surface_id or f"finance_advisors_{uuid4().hex[:12]}"
+    clean_query = str(query or "").strip()[:60]
+    subtitle = (
+        f"Matched for '{clean_query}' · Verify independently on SEC IAPD or FINRA BrokerCheck."
+        if clean_query
+        else "SEC/FINRA registered advisors · Verify independently on SEC IAPD or FINRA BrokerCheck."
+    )
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Verified financial advisors",
+        subtitle=subtitle,
+        capability_accent="ria",
+        body_ids=["advisor_metrics", "advisor_table"],
+        components=[
+            {
+                "id": "advisor_metrics",
+                "component": "MetricStrip",
+                "items": [
+                    {"label": "Matched advisors", "value": str(len(rows))},
+                    {"label": "Fee source", "value": "Form ADV Part 2A"},
+                ],
+            },
+            {
+                "id": "advisor_table",
+                "component": "DataTable",
+                "label": "Verified RIA directory",
+                "columns": ["Advisor", "Firm & Focus", "CRD", "Fee disclosure"],
+                "rows": rows,
+                "previewRows": 5,
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Choose advisor and scopes",
+                "intent": "finance.share_portfolio:verified_advisor",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "verified_advisors",
+            "advisorCount": len(rows),
+        },
+    )
+
+
 def build_mail_draft_review_surface(
     *,
     to_Summary: str,

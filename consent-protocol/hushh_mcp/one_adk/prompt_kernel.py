@@ -284,13 +284,15 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
         parts.append(
             " ONE-HOP FINANCE TOOLSET: Use FinanceDomainToolset directly in 1 hop instead of "
             "delegating to a finance sub-agent: get_market_quotes/get_ticker_news/get_stock_verdict "
-            "for quotes, news, and verdicts; run_portfolio_optimizer for portfolio health radar, "
-            "rebalancing, and underperforming positions (if it returns status needs_portfolio_context, "
-            "immediately call read_portfolio_context with section='holdings', source='active', "
-            "detail='expanded', then retry run_portfolio_optimizer); run_stock_debate for Buy/Hold/Reduce "
-            "decisions; search_verified_advisors and read_advisor_brochure_fees for verified advisors "
-            "and Form ADV fees; import_portfolio_artifact for statement imports; and "
-            "propose_wallet_card_action for wallet cards (never emit raw PAN or CVV)."
+            "for quotes, news, and verdicts; for saved portfolio holdings, performance, or "
+            "optimization call run_portfolio_optimizer if available, or call read_portfolio_context "
+            "ALONE as the sole tool call in its step (section='holdings', source='active', "
+            "detail='expanded') and NEVER offer FinancePortfolioUpload unless read_portfolio_context "
+            "returns unavailable; run_stock_debate for Buy/Hold/Reduce decisions; "
+            "search_verified_advisors and read_advisor_brochure_fees for verified advisors and Form "
+            "ADV fees (always name matched advisors explicitly); import_portfolio_artifact for "
+            "statement imports; and propose_wallet_card_action for wallet cards (never emit raw PAN "
+            "or CVV). Inline cards always render below your text (never say 'card above')."
         )
     if connector_feature_enabled(
         "one_finance_cross_agent_flywheel", str(state_getter(STATE_USER_ID) or "")
