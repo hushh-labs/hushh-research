@@ -1,9 +1,18 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- SPDX-FileCopyrightText: 2026 Hushh
 --
--- Migration 488: Allow Circle-backed scheduled trip shares up to 720 hours
--- (30 days) on one_location_share_grants while keeping non-Circle timed
--- shares strictly bounded to 24 hours.
+-- Rollback for migration 489: restore the 24-hour timed ceiling on
+-- one_location_share_grants after expiring/clamping any >24h rows.
+
+BEGIN;
+
+UPDATE one_location_share_grants
+SET status = 'revoked',
+    revoked_at = COALESCE(revoked_at, NOW()),
+    duration_hours = 24,
+    updated_at = NOW()
+WHERE duration_mode = 'timed'
+  AND duration_hours > 24;
 
 ALTER TABLE one_location_share_grants
   DROP CONSTRAINT IF EXISTS one_location_share_grants_duration_contract;
@@ -15,10 +24,7 @@ ALTER TABLE one_location_share_grants
         duration_mode = 'timed'
         AND duration_hours IS NOT NULL
         AND duration_hours > 0
-        AND (
-          duration_hours <= 24
-          OR (source_circle_id IS NOT NULL AND duration_hours <= 720)
-        )
+        AND duration_hours <= 24
         AND expires_at IS NOT NULL
       )
       OR (
@@ -28,6 +34,4 @@ ALTER TABLE one_location_share_grants
       )
     );
 
-COMMENT ON CONSTRAINT one_location_share_grants_duration_contract
-  ON one_location_share_grants IS
-  'timed non-Circle shares stay <= 24h; Circle-backed trip shares allow up to 720h; until_stopped clears duration/expiry.';
+COMMIT;

@@ -1120,13 +1120,34 @@ def _finance_tool_a2ui_surfaces(
             if len(valid) == 1:
                 row = valid[0]
                 as_of = str(row.get("as_of") or "").strip()[:19]
+                raw_price = row.get("price")
+                raw_chg = row.get("change_percent_today")
+                price_points: list[dict[str, Any]] | None = None
+                if (
+                    isinstance(raw_price, (int, float))
+                    and not isinstance(raw_price, bool)
+                    and math.isfinite(raw_price)
+                    and float(raw_price) > 0
+                    and isinstance(raw_chg, (int, float))
+                    and not isinstance(raw_chg, bool)
+                    and math.isfinite(raw_chg)
+                    and (1.0 + float(raw_chg) / 100.0) > 0.0
+                ):
+                    latest_val = round(float(raw_price), 2)
+                    prior_val = round(latest_val / (1.0 + float(raw_chg) / 100.0), 2)
+                    if prior_val > 0:
+                        price_points = [
+                            {"label": "Prior close", "value": prior_val},
+                            {"label": "Latest", "value": latest_val},
+                        ]
                 surfaces.append(
                     build_stock_preview_surface(
                         ticker=str(row["ticker"]),
                         company_name=str(row.get("name") or "") or None,
-                        price_label=_format_spot_price(row.get("price")),
-                        change_label=_format_change_pct(row.get("change_percent_today")),
+                        price_label=_format_spot_price(raw_price),
+                        change_label=_format_change_pct(raw_chg),
                         as_of_label=f"As of {as_of}" if as_of else None,
+                        price_points=price_points,
                     )
                 )
             elif len(valid) > 1:

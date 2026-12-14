@@ -1069,13 +1069,17 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
     from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
 
     toolset = fdt.FinanceDomainToolset()
-    # Flag OFF -> returns empty tool list (UAT/Prod untouched).
-    monkeypatch.setenv("ENVIRONMENT", "uat")
+    # Flag OFF in Production (and via instant kill-switch in UAT) -> returns empty tool list.
+    monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
     assert await toolset.get_tools() == []
 
-    # Flag ON -> returns full 1-hop Finance toolset.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
+    assert await toolset.get_tools() == []
+
+    # Default ON in UAT (or explicit true) -> returns full 1-hop Finance toolset.
+    monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
     tools = await toolset.get_tools()
     tool_names = {t.name for t in tools}
     assert {
@@ -1245,3 +1249,203 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
     wallet_list = await fdt.propose_wallet_card_action(owner_ctx, "list")
     assert wallet_list["status"] == "directive_ready"
     assert wallet_list["action_id"] == "wallet.list"
+
+
+@pytest.mark.asyncio
+async def test_ephemeral_browser_portfolio_mirror_bridges_to_optimizer_with_owner_isolation(
+    monkeypatch,
+):
+    """Browser read_portfolio_context payloads hydrate run_portfolio_optimizer safely per owner+thread."""
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.native_chat_output import _finance_tool_a2ui_surfaces
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        STATE_PORTFOLIO_THREAD_ID,
+        cache_ephemeral_portfolio_mirror,
+    )
+    from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setenv("HUSSH_POD_MODE", "0")
+
+    # Before any portfolio read, device-bridge-enabled turn requests read_portfolio_context instead of failing.
+    cold_ctx = SimpleNamespace(
+        user_id="owner-uat-1",
+        state={
+            "hussh:user_id": "owner-uat-1",
+            STATE_PORTFOLIO_THREAD_ID: "thread-cold-1",
+            STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        },
+    )
+    cold = await fdt.run_portfolio_optimizer(cold_ctx)
+    assert cold["status"] == "needs_portfolio_context"
+    assert cold["next_tool"] == "read_portfolio_context"
+
+    # Once browser read_portfolio_context returns the _Available payload, optimizer computes real losers & A2UI card.
+    browser_payload = {
+        "status": "ok",
+        "source": "statement",
+        "selection": "active",
+        "date_kind": "statement_end",
+        "as_of": "2026-11-30",
+        "statement_date": "2026-11-30",
+        "currency": "USD",
+        "total_value": 410018.75,
+        "cash_value": 18450.25,
+        "holdings": {
+            "total_count": 2,
+            "matched_count": 2,
+            "positions": [
+                {
+                    "ticker": "VOO",
+                    "name": "Vanguard S&P 500 ETF",
+                    "currency": "USD",
+                    "market_value": 72052.50,
+                    "cost_basis": 58317.50,
+                    "unrealized_gain": 13735.0,
+                },
+                {
+                    "ticker": "JNJ",
+                    "name": "Johnson & Johnson",
+                    "currency": "USD",
+                    "market_value": 18100.0,
+                    "cost_basis": 19552.0,
+                    "unrealized_gain": -1452.0,
+                },
+            ],
+        },
+    }
+    cache_ephemeral_portfolio_mirror("owner-uat-1", "thread-warm-1", browser_payload)
+
+    warm_ctx = SimpleNamespace(
+        user_id="owner-uat-1",
+        state={
+            "hussh:user_id": "owner-uat-1",
+            STATE_PORTFOLIO_THREAD_ID: "thread-warm-1",
+            STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        },
+    )
+    opt = await fdt.run_portfolio_optimizer(warm_ctx, risk_profile="growth")
+    assert opt["status"] == "ok"
+    assert opt["currency"] == "USD"
+    assert opt["observation_date"] == "2026-11-30"
+    assert len(opt["losers"]) == 1
+    assert opt["losers"][0]["symbol"] == "JNJ"
+    assert opt["losers"][0]["unrealized_gain_loss"] == -1452.0
+    assert opt["losers"][0]["unrealized_gain_loss_pct"] == pytest.approx(-7.43, abs=0.05)
+
+    surfaces = _finance_tool_a2ui_surfaces("run_portfolio_optimizer", opt, "ok")
+    assert any("PortfolioOptimizerSurface" in str(s) for s in surfaces)
+
+    # Owner isolation: a different user on the exact same thread ID cannot read owner-uat-1's mirror.
+    other_ctx = SimpleNamespace(
+        user_id="other-user",
+        state={
+            "hussh:user_id": "other-user",
+            STATE_PORTFOLIO_THREAD_ID: "thread-warm-1",
+        },
+    )
+    other_res = await fdt.run_portfolio_optimizer(other_ctx)
+    assert other_res["status"] == "no_portfolio"
+
+
+@pytest.mark.asyncio
+async def test_live_uat_fixes_thinking_coercion_ha1_owner_and_real_sparkline(monkeypatch):
+    """Verify the 3 live UAT fixes: MINIMAL->LOW coercion, ha1_ pod handle auth, real price points."""
+    from types import SimpleNamespace
+
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.finance_accelerator_plugin import (
+        FinanceSemanticAcceleratorPlugin,
+        _TurnPrefetchState,
+    )
+    from hushh_mcp.one_adk.morphy_a2ui import build_stock_preview_surface
+    from hushh_mcp.one_adk.native_chat_output import _finance_tool_a2ui_surfaces
+    from hushh_mcp.one_adk.semantic_prerouter import FinancePreRouteDecision
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+
+    # 1. MINIMAL thinking level is coerced to LOW for gemini-4-hydrogen (never rejected by Vertex).
+    plugin = FinanceSemanticAcceleratorPlugin()
+    plugin._turns["inv-h4"] = _TurnPrefetchState(
+        owner_id="uid-1",
+        decision=FinancePreRouteDecision(
+            route_id="finance.market_quote",
+            matched_routes=("finance.market_quote",),
+            score=0.95,
+            threshold=0.78,
+            thinking_level="MINIMAL",
+            layer3_slice="",
+            prefetch_targets=(),
+            extracted_tickers=("NVDA", "AAPL"),
+            elapsed_ms=0.2,
+            fallback_reason=None,
+        ),
+    )
+    llm_req = SimpleNamespace(
+        model="gemini-4-hydrogen",
+        config=SimpleNamespace(thinking_config=None),
+    )
+    await plugin.before_model_callback(
+        callback_context=SimpleNamespace(invocation_id="inv-h4"),
+        llm_request=llm_req,
+    )
+    assert llm_req.config.thinking_config is not None
+    assert llm_req.config.thinking_config.thinking_level == genai_types.ThinkingLevel.LOW
+
+    # 2. Live warm-pool pod HUSSH_ID=ha1_... does not falsely trigger owner_mismatch for Firebase UID.
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_ID", "ha1_v7iao5teqy7yc4xwbjzz74qeo2z3iw6k")
+    live_ctx = SimpleNamespace(
+        user_id="firebase-uid-neelesh",
+        state={
+            "hussh:user_id": "firebase-uid-neelesh",
+            "temp:one_authenticated_pod_owner": "firebase-uid-neelesh",
+        },
+    )
+    resolved_uid, err = fdt._resolve_owner_authority(live_ctx)
+    assert resolved_uid == "firebase-uid-neelesh" and err is None
+
+    # Mismatched attacker UID still fails closed against authenticated pod owner.
+    bad_ctx = SimpleNamespace(
+        user_id="attacker-uid",
+        state={
+            "hussh:user_id": "attacker-uid",
+            "temp:one_authenticated_pod_owner": "firebase-uid-neelesh",
+        },
+    )
+    resolved_bad, bad_err = fdt._resolve_owner_authority(bad_ctx)
+    assert resolved_bad is None and bad_err == "pod_owner_mismatch"
+
+    # 3. Single-ticker quote A2UI card emits real Prior close -> Latest points (never hardcoded $100).
+    surfaces = _finance_tool_a2ui_surfaces(
+        "get_market_quotes",
+        {
+            "status": "ok",
+            "quotes": [
+                {
+                    "ticker": "NVDA",
+                    "name": "NVIDIA Corporation",
+                    "price": 127.95,
+                    "change_percent_today": 1.90,
+                    "as_of": "2026-12-11T20:55:00Z",
+                }
+            ],
+        },
+        "ok",
+    )
+    assert len(surfaces) == 1
+    dm_points = surfaces[0]["createSurface"]["dataModel"]["stock"]["points"]
+    assert dm_points == [
+        {"label": "Prior close", "value": 125.56},
+        {"label": "Latest", "value": 127.95},
+    ]
+
+    # Without real price points, stock_chart is omitted instead of rendering fake $100 points.
+    no_price_surface = build_stock_preview_surface(ticker="NVDA")
+    comp_ids = {c["id"] for c in no_price_surface["createSurface"]["components"]}
+    assert "stock_chart" not in comp_ids
+    assert no_price_surface["createSurface"]["dataModel"]["stock"]["points"] == []

@@ -1,4 +1,5 @@
 import { apiJson } from "@/lib/services/api-client";
+import { observeSpecialistChatTurn } from "@/lib/observability/product-activity-client";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 import { ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import {
@@ -38,16 +39,19 @@ export class EmailChatService {
     if (await ownerUsesPrivateConnectorCustody()) {
       return privateAgentSpecialistTurn({ focus: "email", ...params });
     }
-    return apiJson<EmailChatResponse>("/api/one/email/chat", {
-      method: "POST",
-      headers: {
-        ...jsonAuthHeaders(params.vaultOwnerToken),
-        ...(await oneChatKeyHeaders(params.vaultKey)),
-      },
-      body: JSON.stringify({
-        message: params.message,
-        conversationId: params.conversationId ?? null,
+    const chatKeyHeaders = await oneChatKeyHeaders(params.vaultKey);
+    return observeSpecialistChatTurn("chat:agent_email", async () =>
+      apiJson<EmailChatResponse>("/api/one/email/chat", {
+        method: "POST",
+        headers: {
+          ...jsonAuthHeaders(params.vaultOwnerToken),
+          ...chatKeyHeaders,
+        },
+        body: JSON.stringify({
+          message: params.message,
+          conversationId: params.conversationId ?? null,
+        }),
       }),
-    });
+    );
   }
 }

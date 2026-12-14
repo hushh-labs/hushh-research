@@ -660,25 +660,26 @@ def test_finance_chat_semantic_brain_switch_defaults_hydration_and_kill_switch(m
     monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
     monkeypatch.delenv("ENVIRONMENT", raising=False)
 
-    # Default OFF when environment is unset, UAT, or production.
+    # Default OFF when environment is unset, production, test, or local.
     assert runtime_settings.one_finance_chat_semantic_brain_enabled() is False
-    for closed_env in ("uat", "production", "test", "local"):
+    for closed_env in ("production", "test", "local"):
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", closed_env)
         assert runtime_settings.one_finance_chat_semantic_brain_enabled() is False
 
-    # Default ON in Dev.
-    for dev_env in ("dev", "development"):
-        monkeypatch.setenv("HUSHH_DEPLOY_ENV", dev_env)
+    # Default ON in Dev and UAT.
+    for open_env in ("dev", "development", "uat"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", open_env)
         assert runtime_settings.one_finance_chat_semantic_brain_enabled() is True
 
-    # Instant zero-downtime kill-switch overrides Dev default.
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
-    assert runtime_settings.one_finance_chat_semantic_brain_enabled() is False
+    # Instant zero-downtime kill-switch overrides Dev and UAT defaults.
+    for open_env in ("dev", "uat"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", open_env)
+        monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
+        assert runtime_settings.one_finance_chat_semantic_brain_enabled() is False
 
-    # Structured runtime config hydration works for UAT/Dev promotion toggles.
+    # Structured runtime config hydration works for Production promotion toggles.
     monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
     monkeypatch.setenv(
         "BACKEND_RUNTIME_CONFIG_JSON",
         json.dumps({"one_finance_chat_semantic_brain": "true"}),
