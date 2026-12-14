@@ -133,7 +133,7 @@ describe("top shell breadcrumbs", () => {
   it("uses the shared top-left back affordance for Calendar", () => {
     expect(resolveTopShellBreadcrumb("/one/calendar")).toEqual({
       backHref: "/one",
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [{ label: "Dashboard", href: "/one" }, { label: "Calendar" }],
     });
