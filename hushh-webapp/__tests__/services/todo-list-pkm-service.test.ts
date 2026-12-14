@@ -238,10 +238,18 @@ describe("Goals sharing the encrypted task domain", () => {
   it("checks new plan links on the same revision as the rest of the edit", async () => {
     const save = mockSuccessfulWrite();
     const plan = { title: "Updated outcome", outcome: goal.outcome, taskIds: [task.id] };
-    await GoalsPkmService.savePlan({ ...goalEdit, plan });
+    const steps = ["Collect", "Submit", "Verify"];
+    await GoalsPkmService.savePlan({ ...goalEdit, plan: { ...plan, steps } });
     const build = save.mock.calls[0]![0].build;
     const updated = await build({ ...coordinatorContext, currentDomainData: goalDomain() });
-    expect(readGoals(updated.domainData)[0]).toMatchObject({ ...plan, revision: 2 });
+    const rows = readTodoListState(updated.domainData).tasks.slice(0, 3);
+    expect(rows.map(row => row.title)).toEqual(steps);
+    const expected = { ...plan, revision: 2, taskIds: [task.id, ...rows.map(row => row.id)] };
+    expect(readGoals(updated.domainData)[0]).toMatchObject(expected);
+    const retry = await build({ ...coordinatorContext, attempt: 1, currentDomainData: goalDomain() });
+    expect(readGoals(retry.domainData)[0]).toMatchObject(expected);
+    expect(() => build({ ...coordinatorContext, attempt: 2, currentDomainData: updated.domainData }))
+      .toThrow("goal_conflict");
     expect(() => build({ ...coordinatorContext, attempt: 1, currentDomainData: goalDomain([goal], []) }))
       .toThrow("task_unavailable");
   });

@@ -389,7 +389,10 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   reads or writes an item.
 - The Chat review loads a fresh encrypted-workspace snapshot for the active
   owner. Matching happens in the browser. The owner selects a row if there
-  are multiple matches and confirms an edit or completion in Chat.
+  are multiple matches and confirms an edit or completion in Chat. New steps
+  are reviewed together and committed with the selected goal revision.
+  Derive progress and the next step from its ordered links. If a step is
+  missing, report incomplete data instead of inventing a count.
 - The existing Goals and Tasks writers check the reviewed revision during each
   merge attempt. The active session must still own the review at effect time.
   An uncertain response requires a fresh read before another change.
@@ -401,6 +404,9 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
 - Dev, UAT and production use the same typed review for new and saved
   schedules. Display times in the proposed IANA zone. The client checks
   the owner, vault session and current message before showing controls.
+  A linked run requires the One capability, an active goal in the owner's
+  Pod, a current grant and background access. Review availability never
+  enables the delivery worker or changes custody.
 - A generic visual preview carries no approval. Never convert a schedule
   confirmation, dismissal or goal save into a new user message. A stale
   preview needs a fresh bound review. A schedule is confirmed only by the

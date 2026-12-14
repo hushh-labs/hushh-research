@@ -37,6 +37,7 @@ class SavedGoalEdits(TypedDict, total=False):
     outcome: str
     category: str
     target_date: str
+    steps: list[str]
 
 
 def goal_conversation_enabled(state_get: Callable[..., object]) -> bool:
@@ -428,7 +429,8 @@ def review_saved_goal_workspace(
     Use a short title or phrase from the owner's request for query. An empty
     query shows the collection. Edit is supported for goals. Completion is
     supported for goals and tasks. When editing, include only the new values
-    the owner requested. For a date the owner wants to change, use YYYY-MM-DD
+    the owner requested. To add steps to an existing goal, supply only new titles
+    together in updates.steps. Never recreate the goal. For a date use YYYY-MM-DD
     or an empty string to clear it. The tool does not read or write any record.
     """
     if tool_context is None or tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
@@ -472,7 +474,10 @@ def _valid_goal_edits(updates: object) -> bool:
         "outcome",
         "category",
         "target_date",
+        "steps",
     }:
+        return False
+    if "steps" in updates and (not updates["steps"] or not _valid_steps(updates["steps"])):
         return False
     for key, limit in (("title", 240), ("outcome", 4_000), ("category", 80)):
         if key not in updates:

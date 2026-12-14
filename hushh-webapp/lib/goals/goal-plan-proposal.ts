@@ -12,12 +12,14 @@ export type GoalPlanProposal = GoalPlanInput & {
   clarification?: GoalPlanQuestion;
 };
 
+type GoalEdits = Partial<GoalInput> & { steps?: string[] };
+
 export type GoalWorkspaceOffer = {
   workspace: {
     target: "goal" | "task";
     intent: "view" | "edit" | "complete";
     query: string;
-    updates?: Partial<GoalInput>;
+    updates?: GoalEdits;
   };
 };
 
@@ -50,9 +52,15 @@ export function readGoalChatProposal(
   return { workspace: { target, intent, query: query.trim(), ...(updates ? { updates } : {}) } };
 }
 
-function readGoalEdits(value: unknown): Partial<GoalInput> | null {
+function readGoalEdits(value: unknown): GoalEdits | null {
   if (!isGoalRecord(value)) return null;
-  const changes: Partial<GoalInput> = {};
+  const changes: GoalEdits = {};
+  if (value.steps !== undefined) {
+    try {
+      changes.steps = goalStepTitles(value.steps);
+      if (!changes.steps.length) return null;
+    } catch { return null; }
+  }
   for (const [key, max] of [["title", 240], ["outcome", 4_000], ["category", 80]] as const) {
     const edited = value[key];
     if (edited === undefined) continue;

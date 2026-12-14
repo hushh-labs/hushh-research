@@ -1,5 +1,6 @@
 "use client";
 
+import { differenceInCalendarDays, parseISO } from "date-fns";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/lib/morphy-ux/button";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -22,8 +23,35 @@ function isGoal(item: SavedItem): item is Goal {
 }
 
 function itemDetail(item: SavedItem): string | null {
-  const status = item.status === "completed" || item.status === "done" ? "Completed" : null;
+  const status = item.status === "completed" || item.status === "done" ? "Completed" : isGoal(item) ? item.status === "active" ? "Active" : "Archived" : null;
   return [status, isGoal(item) ? item.targetDate : item.date].filter(Boolean).join(" · ") || null;
+}
+
+function GoalProgress({ goal, tasks }: { goal: Goal; tasks: TodoItem[] }) {
+  // Keep plan order even when the task store sorts by the last edit.
+  const byId = new Map(tasks.filter(task => task.status !== "deleted").map(task => [task.id, task]));
+  const linked = goal.taskIds.map(id => byId.get(id)).filter((task): task is TodoItem => !!task);
+  const done = linked.filter(task => task.status === "done").length;
+  const complete = linked.length === goal.taskIds.length;
+  const next = goal.status === "active" && complete ? linked.find(task => task.status === "pending") : undefined;
+  const days = goal.targetDate && goal.status === "active" ? differenceInCalendarDays(parseISO(goal.targetDate), new Date()) : null;
+  return (
+    <div className="space-y-1 text-sm">
+      <p>{!complete ? "Some linked tasks are unavailable. Progress is unconfirmed." :
+        linked.length ? `${done} of ${linked.length} steps complete` : "No steps yet"}
+        {days !== null && Number.isFinite(days) && (
+          <span> · {days === 0 ? "Due today" :
+            `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"} ${days > 0 ? "left" : "overdue"}`}</span>
+        )}
+      </p>
+      {linked.length > 0 && (
+        <ol aria-label="Linked tasks" className="list-decimal space-y-1 pl-5">
+          {linked.map(task => <li key={task.id}>{task === next && <strong>Next · </strong>}
+            {task.title}{task.status === "done" ? " · Done" : ""}</li>)}
+        </ol>
+      )}
+    </div>
+  );
 }
 
 export function ChatSavedGoalsCard({
@@ -193,12 +221,7 @@ export function ChatSavedGoalsCard({
               {isGoal(selected) && (
                 <>
                   <p className="text-sm">{selected.outcome}</p>
-                  {selected.taskIds.length > 0 && (
-                    <ul aria-label="Linked tasks" className="list-disc space-y-1 pl-5 text-sm">
-                      {workspace?.tasks.filter(task => selected.taskIds.includes(task.id) && task.status !== "deleted")
-                        .map(task => <li key={task.id}>{task.title}{task.status === "done" ? " · Done" : ""}</li>)}
-                    </ul>
-                  )}
+                  <GoalProgress goal={selected} tasks={workspace?.tasks ?? []} />
                 </>
               )}
               <div className="flex flex-wrap gap-2">

@@ -82,7 +82,7 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!saving && plan.title.trim() && plan.outcome.trim()) {
-      onSave({ ...plan, steps: editing ? undefined : draftTasks.map(task => task.title.trim()).filter(Boolean) });
+      onSave({ ...plan, steps: editing && !initial.steps ? undefined : draftTasks.map(task => task.title.trim()).filter(Boolean) });
     }
   }
 
@@ -111,7 +111,7 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
           <Input id={id + "-target-date"} type="date" value={plan.targetDate ?? ""}
             onChange={event => setPlan({ ...plan, targetDate: event.target.value || null })} />
         </div>
-        {!editing ? (
+        {!editing || initial.steps ? (
           <fieldset className="min-w-0 space-y-2">
             <legend className="ui-text-form-label">{initial.steps ? "Proposed tasks" : "New tasks"}</legend>
             {draftTasks.map((task, index) => (

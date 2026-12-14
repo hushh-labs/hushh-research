@@ -142,6 +142,7 @@ function writeGoals(
 function editGoal(
   params: GoalEditParams,
   update: (goal: Goal, domain: Record<string, unknown>, now: string) => Goal,
+  steps: ReadonlyArray<{ id: string; title: string }> = [],
 ) {
   const { goalId, expectedRevision } = params;
   const operationId = crypto.randomUUID();
@@ -157,7 +158,7 @@ function editGoal(
     return goals.map((goal) => goal.id === current.id
       ? { ...next, revision: current.revision + 1, updatedAt: now }
       : goal);
-  });
+  }, steps);
 }
 
 function goalIdForDraft(draftId: string) {
@@ -283,10 +284,13 @@ export const GoalsPkmService = {
   savePlan(params: GoalEditParams & { plan: GoalPlanInput }) {
     const fields = goalInput(params.plan);
     const taskIds = copyTaskIds(params.plan.taskIds);
+    // Allocate once per reviewed edit, outside the coordinator's merge retries.
+    const steps = goalStepTitles(params.plan.steps ?? []).map(title => ({ id: `todo_goal_${crypto.randomUUID()}`, title }));
     return editGoal(params, (goal, domain) => {
       validateLinks(domain, taskIds, goal.taskIds);
-      return { ...goal, ...fields, taskIds };
-    });
+      if (steps.length && goal.status !== "active") throw new GoalContractError("goal_conflict");
+      return { ...goal, ...fields, taskIds: [...taskIds, ...steps.map(step => step.id)] };
+    }, steps);
   },
 
   setStatus(params: GoalEditParams & { status: GoalStatus }) {

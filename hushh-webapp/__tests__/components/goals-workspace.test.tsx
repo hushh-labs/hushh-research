@@ -112,14 +112,17 @@ describe("Goals workspace", () => {
     );
     const request = readGoalChatProposal("review_saved_goal_workspace", {
       status: "workspace_requested", type: "goals.workspace",
-      workspace: { target: "goal", intent: "edit", query: goal.title, updates: { title: "Launch checklist reviewed" } },
+      workspace: { target: "goal", intent: "edit", query: goal.title, updates: { title: "Launch checklist reviewed", steps: ["Collect", "Submit", "Verify"] } },
     });
     if (!request || !("workspace" in request)) throw new Error("Expected a saved-goal edit offer");
     const view = render(card(request.workspace));
     const match = await screen.findByRole("button", { name: /Plan launch.*2028-06-01/ });
     expect(mocks.savePlan).not.toHaveBeenCalled();
     fireEvent.click(match);
+    expect(screen.getByText(/0 of 1 steps complete/)).toBeVisible();
+    expect(screen.getByRole("list", { name: "Linked tasks" })).toHaveTextContent(/Next.*Draft agenda/);
     fireEvent.click(screen.getByRole("button", { name: "Edit goal", exact: true }));
+    expect(screen.getByLabelText("Task 3")).toHaveValue("Verify");
     expect(screen.getByLabelText("Goal name")).toHaveValue("Launch checklist reviewed");
     expect(mocks.savePlan).not.toHaveBeenCalled();
     const form = screen.getByRole("form", { name: "Edit goal" });
@@ -130,7 +133,7 @@ describe("Goals workspace", () => {
     await screen.findByText("Goal updated.");
     expect(mocks.savePlan).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       goalId: secondGoal.id, expectedRevision: 4, confirmedByUser: true,
-      plan: expect.objectContaining({ title: revised.title }),
+      plan: expect.objectContaining({ title: revised.title, steps: ["Collect", "Submit", "Verify"] }),
     }));
     expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Edit goal" }));
