@@ -7512,7 +7512,7 @@ export function AgentChatWorkspace({
       } catch {
         if (!isCurrent()) return;
         appendMessage({ id: `meeting-request-${Date.now()}`, role: "user", text, calendarMeeting: options.calendarMeeting, ...stampNow(), status: "done" });
-        appendMessage({ id: `meeting-access-${Date.now()}`, role: "assistant", text: "Meeting access changed or could not be verified. Open Calendar and check the meeting again.", ...stampNow(), status: "done", renderAsPlainAssistantMessage: true });
+        appendMessage({ id: `meeting-access-${Date.now()}`, role: "assistant", text: "Meeting access changed or could not be verified. Open Calendar and check the meeting again.", ...stampNow(), status: "error", renderAsPlainAssistantMessage: true });
         return;
       } finally {
         pkmAbortControllersRef.current.delete(controller);
