@@ -624,6 +624,21 @@
       "expected_row_growth": "frozen_pending_device_owned_reader"
     },
     {
+      "id": "calendar_booking_records",
+      "owner": "backend-runtime-governance",
+      "data_class": "personal_encrypted",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "calendar_booking_records"
+      ],
+      "primary_access_path": "Owner Calendar booking routes and the public guest booker. A guest reaches one record only through a sealed capability, and every owner read and write is scoped to the owner. Competing writes for one owner are serialized with a transaction advisory lock.",
+      "retention_policy": "One row per availability schedule, booking link, reservation or one-time review receipt. A row that carries retire_at stops being readable once that time passes and is deleted on the owner's next write session. A row without retire_at stays until the owner removes it or deletes the account.",
+      "deletion_behavior": "The owner can remove a record at any time. Owner deletion removes every row through the actor_profiles cascade, and the migration refreshes the account deletion write guards.",
+      "trust_boundary": "Every record body, including link and guest capabilities, is authenticated ciphertext bound to the owner, record kind and record id, so a row cannot be replayed under another owner or kind. The table holds no provider token, vault key or plaintext guest detail. Guest input is untrusted and cannot itself execute tools, send mail or write PKM.",
+      "plaintext_posture": "owner_kind_record_id_and_retirement_time_only_with_all_content_sealed",
+      "expected_row_growth": "bounded_by_each_owner_s_schedules_links_and_reservations_with_review_receipts_and_holds_retired_by_time"
+    },
+    {
       "id": "calendar_incremental_sync_state",
       "owner": "backend-runtime-governance",
       "data_class": "personal_metadata",

@@ -16,6 +16,7 @@
         "hub_doors": [],
         "one_tool_names": [
           "calendar_availability",
+          "calendar_booking_links",
           "calendar_calendars",
           "calendar_changes",
           "calendar_event_detail",
@@ -26,12 +27,15 @@
           "calendar_invitations",
           "calendar_meeting_notes",
           "calendar_opening_detail",
+          "calendar_schedules",
           "calendar_shared_free_slots",
           "calendar_summary",
           "open_calendar_invitation",
+          "propose_calendar_booking_link",
           "propose_calendar_cancellation",
           "propose_calendar_event",
-          "propose_calendar_reschedule"
+          "propose_calendar_reschedule",
+          "propose_calendar_schedule"
         ],
         "pod_agent_tool": false,
         "pod_dispatchable": false,

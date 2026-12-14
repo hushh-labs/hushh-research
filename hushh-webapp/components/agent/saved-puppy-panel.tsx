@@ -69,7 +69,7 @@ export function SavedPuppyPanel({ row, owner, onSaved, refresh, onBusy, ...panel
 
   return (
     <>
-      {error ? <div role="status" className="flex items-center gap-2 text-sm">{error}
+      {panel.active && error ? <div data-puppy-chat-notice={panel.sharedDock || undefined} role="status" className="flex items-center gap-2 text-sm">{error}
         <Button variant="ghost" onClick={() => setAttempt(n => n + 1)}>Try again</Button></div> : null}
       {page ? <PrivatePuppyInferencePanel {...panel}
         key={hydration}
@@ -102,7 +102,7 @@ export function SavedPuppyPanel({ row, owner, onSaved, refresh, onBusy, ...panel
             setLoadingMore(false);
           }
         } : undefined}
-      /> : !error ? <p role="status" className="p-4 text-sm">Opening Puppy chat…</p> : null}
+      /> : panel.active && !error ? <p data-puppy-chat-notice={panel.sharedDock || undefined} role="status" className="p-4 text-sm">Opening Puppy chat…</p> : null}
     </>
   );
 }

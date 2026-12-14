@@ -1656,3 +1656,80 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     assert len(frames) == 1
     assert "event: client_directive" in frames[0]
     assert '"actionId":"wallet.list"' in frames[0]
+
+    # 4. Browser readPortfolioContext payloads carrying unrealized_gain_pct on holdings
+    # and holdings_market_value/cash_value/receivables_value on performance pass strict validation.
+    import json
+
+    from hushh_mcp.one_adk.portfolio_context_contract import validate_portfolio_context_result
+
+    js_holdings = json.loads(
+        json.dumps(
+            {
+                "status": "ok",
+                "source": "statement",
+                "selection": "active",
+                "as_of": "2026-11-30",
+                "date_kind": "statement_end",
+                "stale_days": 14,
+                "is_stale": False,
+                "is_synthetic_test": False,
+                "currency": "USD",
+                "holdings": {
+                    "positions": [
+                        {
+                            "ticker": "JNJ",
+                            "name": "JOHNSON & JOHNSON",
+                            "currency": "USD",
+                            "market_value": 18148,
+                            "quantity": 120,
+                            "unit_price": 151.23,
+                            "cost_basis": 19600,
+                            "unrealized_gain": -1452,
+                            "unrealized_gain_pct": -7.41,
+                        }
+                    ],
+                    "total_count": 1,
+                    "matched_count": 1,
+                    "investment_rows": 1,
+                    "unique_tickers": 1,
+                },
+            }
+        )
+    )
+    validated_h = validate_portfolio_context_result(
+        {"section": "holdings", "source": "active", "detail": "expanded"}, js_holdings
+    )
+    assert validated_h["holdings"]["positions"][0]["unrealized_gain_pct"] == -7.41
+
+    js_perf = json.loads(
+        json.dumps(
+            {
+                "status": "ok",
+                "source": "statement",
+                "selection": "active",
+                "as_of": "2026-11-30",
+                "date_kind": "statement_end",
+                "stale_days": 14,
+                "is_stale": False,
+                "is_synthetic_test": False,
+                "currency": "USD",
+                "performance": {
+                    "value": 410018.75,
+                    "holdings_market_value": 391568.5,
+                    "cash_value": 18450.25,
+                    "receivables_value": 0,
+                    "unrealized_gain": 87149.75,
+                    "unrealized_percent": 28.63,
+                    "covered": 12,
+                    "eligible": 12,
+                    "history_available": False,
+                },
+            }
+        )
+    )
+    validated_p = validate_portfolio_context_result(
+        {"section": "performance", "source": "active", "detail": "expanded"}, js_perf
+    )
+    assert validated_p["performance"]["holdings_market_value"] == 391568.5
+    assert validated_p["performance"]["cash_value"] == 18450.25

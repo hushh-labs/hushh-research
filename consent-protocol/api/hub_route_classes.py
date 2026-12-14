@@ -66,6 +66,7 @@ POST /api/one/finance/advisor-reviews/portfolio-analysis
 POST /api/one/finance/advisor-reviews/{request_id}/meeting/action
 GET,POST /api/connectors/google_drive/sharing/packets/{packet_id}/preview
 POST /api/one/todos/suggestions
+POST /api/one/calendar/booking/owner
 POST /api/one/calendar/board/day
 POST /api/one/calendar/board/range
 POST /api/one/calendar/schedule/brief
@@ -323,6 +324,7 @@ GET /api/one/finance/advisor-reviews/{request_id}/sandbox-payout
 POST /api/one/finance/advisor-reviews/{request_id}/sandbox-payout/{action}
 GET /api/one/messages/unread-count
 POST /api/one/world-model/invitation-preview
+DELETE,GET,POST /api/one/calendar/booking/public
 POST /api/one/calendar/rescheduling/options
 GET /api/one/source-snapshots/document-request-payments
 [CIPHERTEXT]

@@ -208,7 +208,7 @@ function PuppyChatSurface({
     localBridge === null ? null : localBridge ? (
       <HermesChatPanel active={activePanel} sharedDock={sharedDock} composerDisabled={composerDisabled || !activePanel} accessory={sheet} className={panelClassName} />
     ) : (
-      <PrivatePuppyInferencePanel active={activePanel} sharedDock={sharedDock} className={panelClassName} accessory={sheet} composerDisabled={composerDisabled || !activePanel} />
+      <PrivatePuppyInferencePanel active={activePanel} sharedDock={sharedDock} className={panelClassName} pickerHost={pickerHost} accessory={sheet} composerDisabled={composerDisabled || !activePanel} />
     );
   return (
     <div
@@ -220,9 +220,13 @@ function PuppyChatSurface({
         // underneath the navigation. The fallback covers a mount outside the
         // workspace, where the variable is not defined.
         "flex min-h-0 flex-1 flex-col overflow-hidden",
-        sharedDock ? "pt-[calc(var(--agent-chat-header-height,56px)+0.5rem)]" : "pt-0",
-        localBridge ? "px-4 sm:px-6" : "px-3 sm:px-5",
-        "pb-[var(--agent-chat-composer-bottom,0.75rem)] focus-within:pb-[var(--agent-chat-composer-focused-bottom,0.75rem)]",
+        // In main chat the scroll region owns both insets, including the
+        // measured native keyboard and multiline dock clearance.
+        sharedDock && localBridge && "pt-[var(--agent-chat-header-height)]",
+        (!sharedDock || localBridge) && [
+          localBridge ? "px-4 sm:px-6" : "px-3 sm:px-5",
+          "pb-[var(--agent-chat-composer-bottom,0.75rem)] focus-within:pb-[var(--agent-chat-composer-focused-bottom,0.75rem)]",
+        ],
         className,
       )}
       inert={!active}
@@ -234,13 +238,13 @@ function PuppyChatSurface({
           viewport. The wrapper repeats the flex chain on purpose: an inert
           wrapper here would let the chat panel's flex-1 basis collapse. */}
       <div className={cn("mx-auto flex min-h-0 w-full flex-1 flex-col gap-3",
-        localBridge ? "max-w-3xl" : "max-w-[var(--app-bottom-shell-max-width)]")}>
+        localBridge ? "max-w-3xl" : !sharedDock && "max-w-[var(--app-bottom-shell-max-width)]")}>
         {/* Said once, and only to someone with no machine yet. The workspace
             header cannot carry it (its subtitle is hidden below sm, and the
             unlinked empty state below names an install without ever saying
             what the thing is). `/one/puppy` already says this in its own page
             header, so the claim still appears exactly once per screen. */}
-        {link?.state === "unlinked" ? (
+        {!sharedDock && link?.state === "unlinked" ? (
           <p className={cn("shrink-0", CHAT_WELCOME_COPY_CLASSNAME)}>
             A local model on your trusted machine. Requests and replies travel
             through your private pod.
@@ -257,14 +261,14 @@ function PuppyChatSurface({
             active={active && (localBridge === null || (conversations !== undefined && !conversations.some(conversation => conversation.id === activeConversationId)))}
             visible={false} suppressed
           >{null}</AgentDockPortal>
-          {history?.error ? <div role="status" className="text-sm">{history.error}
+          {history?.error ? <div data-puppy-chat-notice={sharedDock || undefined} role="status" className="p-4 text-sm">{history.error}
             <Button variant="ghost" onClick={history.refresh}>Try again</Button></div> : null}
           {history?.owner ? history.conversations.filter(row => row.id === activeConversationId || running.includes(row.id)).map(row => {
             const selected = row.id === activeConversationId;
             return <SavedPuppyPanel key={row.id} owner={history.owner!} row={row} onSaved={history.saved}
               refresh={history.refresh} onBusy={onBusy} conversationId={row.id} active={active && selected}
               sharedDock={sharedDock} composerDisabled={composerDisabled || !active || !selected}
-              accessory={selected ? sheet : undefined} pickerHost={pickerHost} className={cn(!selected && "hidden")} />;
+              accessory={selected && pickerHost === undefined ? sheet : undefined} pickerHost={pickerHost} className={cn(!selected && "hidden")} />;
           }) : conversations === undefined ? panel(active) : (
             <>
               {conversations.length === 0 ? (
@@ -283,6 +287,7 @@ function PuppyChatSurface({
                 />
               ) : (
                 <PrivatePuppyInferencePanel
+                  pickerHost={pickerHost}
                   key={conversation.id}
                   conversationId={conversation.id}
                   active={active && activeConversationId === conversation.id}

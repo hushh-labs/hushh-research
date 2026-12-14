@@ -26,11 +26,14 @@ _ROUTES = {
     "api/one/pod/gmail/followups/brief": "mail_brief",
     "api/one/pod/tasks/worker": "scheduled",
 }
-_pod_request: ContextVar[str] = ContextVar("sandbox_pod_request", default="")
+# Keep the random correlation number distinct from UID-like string arguments
+# throughout logging. Only the edge wire format can populate this context.
+_pod_request: ContextVar[int | None] = ContextVar("sandbox_pod_request", default=None)
 
 
 def bind_pod_request(request_id: str):
-    return _pod_request.set(request_id if re.fullmatch(r"edge_[0-9a-f]{32}", request_id) else "")
+    match = re.fullmatch(r"edge_([0-9a-f]{32})", request_id)
+    return _pod_request.set(int(match[1], 16) if match else None)
 
 
 def reset_pod_request(token) -> None:
@@ -39,9 +42,9 @@ def reset_pod_request(token) -> None:
 
 def pod_phase(phase: str, started: float, *, records: int | None = None) -> None:
     request_id = _pod_request.get()
-    if request_id:
+    if request_id is not None:
         logger.info(
-            "sandbox_pod.phase request_id=%s phase=%s elapsed_ms=%d records=%s",
+            "sandbox_pod.phase request_id=edge_%032x phase=%s elapsed_ms=%d records=%s",
             request_id,
             phase,
             (time.monotonic() - started) * 1000,
@@ -114,8 +117,8 @@ class EdgeRequestTiming:
         route = _ROUTES.get(scope["path"].split("/", 3)[-1].rstrip("/"), "other")
         trace = _Trace()
         token = _current.set(trace)
-        request_id = "edge_" + secrets.token_hex(16)
-        header = (b"x-request-id", request_id.encode("ascii"))
+        request_id = secrets.randbits(128)
+        header = (b"x-request-id", f"edge_{request_id:032x}".encode("ascii"))
         status = 0
         complete = False
 
@@ -150,7 +153,7 @@ class EdgeRequestTiming:
                 else logger.info
             )
             log(
-                "sandbox_edge.request request_id=%s route=%s phase=%s outcome=%s status=%d attempts=%d elapsed_ms=%d milestones_ms=%s",
+                "sandbox_edge.request request_id=edge_%032x route=%s phase=%s outcome=%s status=%d attempts=%d elapsed_ms=%d milestones_ms=%s",
                 request_id,
                 route,
                 trace.phase,

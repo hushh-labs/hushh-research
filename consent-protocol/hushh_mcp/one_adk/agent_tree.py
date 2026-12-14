@@ -43,6 +43,12 @@ from google.genai import types as genai_types
 from hushh_mcp.adk_bridge.contract import A2AAuthorityContext, A2ATask
 from hushh_mcp.adk_bridge.delegation import validate_first_party_owner_token
 from hushh_mcp.adk_bridge.dispatch import dispatch
+from hushh_mcp.agents.calendar.booking_tools import (
+    calendar_booking_links,
+    calendar_schedules,
+    propose_calendar_booking_link,
+    propose_calendar_schedule,
+)
 from hushh_mcp.agents.calendar.evidence_tools import (
     calendar_evidence_check,
     calendar_meeting_notes,
@@ -2250,6 +2256,10 @@ def _one_roster_tools(
         calendar_events,
         calendar_event_detail,
         calendar_availability,
+        calendar_schedules,
+        calendar_booking_links,
+        propose_calendar_schedule,
+        propose_calendar_booking_link,
         calendar_free_slots,
         calendar_shared_free_slots,
         calendar_opening_detail,

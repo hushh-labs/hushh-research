@@ -68,6 +68,13 @@ async def calendar_shared_free_slots(
             "accounts": accounts,
             "openings": [],
         }
+        if result.get("over_limit"):
+            return {
+                **public,
+                "over_limit": True,
+                "reason_code": "account_cap_exceeded",
+                "message": "Disconnect extra Calendar accounts before checking shared free time.",
+            }
         if not result["complete"]:
             return {
                 **public,

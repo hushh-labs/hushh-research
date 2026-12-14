@@ -14,6 +14,7 @@ from api.middleware import (
 from api.middlewares.observability import get_request_id
 from api.middlewares.rate_limit import limiter
 from api.routes.one.calendar import _http
+from api.routes.one.calendar_booking_links import router as booking_router
 from api.routes.one.calendar_workspace_models import (
     CalendarAttendanceConfirm,
     CalendarAttendanceReview,
@@ -65,6 +66,7 @@ from hushh_mcp.services.owner_placement_guard import (
 )
 
 router = APIRouter(prefix="/api/one/calendar", tags=["One Calendar Workspace"])
+router.include_router(booking_router)
 
 
 # Schedule reads require Firebase identity and the owner's Google Calendar grant.

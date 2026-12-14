@@ -5,6 +5,9 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-li
 
 const api = vi.hoisted(() => ({
   list: vi.fn(),
+  token: null as string | null,
+  probe: vi.fn(),
+  change: vi.fn(),
   revoke: vi.fn(),
   pruneWeb: vi.fn(),
   readback: vi.fn(),
@@ -14,6 +17,13 @@ vi.mock("@/lib/services/auth-service", () => ({ AuthService: { getCurrentUser: (
 vi.mock("@/lib/services/phone-recovery-service", () => ({ PhoneRecoveryService: {revocationStatus: api.readback} }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: {
   listTrustedDevices: api.list,
+  getPersonalAgentStatus: async () => ({ hostingMode: "byoc", state: "active" }),
+  getPuppyAccess: async (id: string) => {
+    if (id === "unavailable") throw new Error("offline");
+    return id === "linked";
+  },
+  testPuppyRelay: api.probe,
+  setPuppyAccess: api.change,
   pruneWebTrustedDevices: api.pruneWeb,
   revokeTrustedDeviceEverywhere: async (...args: unknown[]) => ({ hub: (args[3] as { receipt?: Response })?.receipt ?? await api.revoke(...args), pod: { delivered: true, pending: null } }),
 } }));
@@ -26,7 +36,7 @@ vi.mock("@/lib/services/owner-pod-endpoint", async () => {
 });
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => false }, registerPlugin: () => ({}) }));
 vi.mock("@/components/profile/use-device-revocation-proof", () => ({ useDeviceRevocationProof: () => ({ view: { codeSent: true }, ownsOperation: () => false, clear: vi.fn(async () => null), proof: async () => ({ operation_id: "proof-for-owner-test", confirmed: true, test_code: "synthetic" }) }) }));
-vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultOwnerToken: null }) }));
+vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultOwnerToken: api.token }) }));
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CacheService } from "@/lib/services/cache-service";
 import { detectBrowserDeviceLabel } from "@/lib/services/owner-pod-endpoint";
@@ -43,9 +53,32 @@ import {
 
 const NOW = 1_700_000_000_000;
 
-afterEach(() => { api.currentBrowserId = null; publishValidatedAuthSessionOwner(null); CacheService.getInstance().clear(); vi.clearAllMocks(); });
+afterEach(() => { vi.unstubAllEnvs(); api.token = null; api.currentBrowserId = null; publishValidatedAuthSessionOwner(null); CacheService.getInstance().clear(); vi.clearAllMocks(); });
 
 describe("trusted-device operation owner", () => {
+  it.each(["unlinked", "unavailable"])("keeps withdrawal available on a disabled build with a second %s Mac", async other => {
+    vi.stubEnv("NEXT_PUBLIC_PUPPY_ONE_ENABLED", "0");
+    publishValidatedAuthSessionOwner("device-owner");
+    api.token = "synthetic-owner";
+    api.list.mockImplementation(async () => Response.json({
+      devices: ["linked", other].map(id => ({ device_id: id, device_name: id, platform: "macos", status: "active" })),
+    }));
+    api.change.mockResolvedValue({ enabled: false, revocationPending: false });
+    const view = renderHook(() => useTrustedDevicesModel("device-owner", true));
+    await waitFor(() => expect(view.result.current.puppyAccess).toEqual(other === "unlinked" ? { linked: true, unlinked: false } : { linked: true }));
+    expect(view.result.current.puppyReady).toBe(false);
+    expect(view.result.current.showPuppyAccess("linked")).toBe(true);
+    expect(view.result.current.showPuppyAccess(other)).toBe(false);
+    await act(() => view.result.current.testPuppyRelay("linked"));
+    await act(() => view.result.current.changePuppyAccess(other));
+    expect(api.probe).not.toHaveBeenCalled();
+    expect(api.change).not.toHaveBeenCalled();
+    await act(() => view.result.current.changePuppyAccess("linked"));
+    expect(api.change).toHaveBeenCalledWith("linked", false, api.token, expect.any(Function), "device-owner");
+    expect(view.result.current.showPuppyAccess("linked")).toBe(false);
+    view.unmount();
+  });
+
   it("keeps a pending device dialog out of the preparing Profile body while preserving inline web confirmation", async () => {
     publishValidatedAuthSessionOwner("device-owner");
     api.list.mockImplementation(async () => Response.json({ devices: [{ device_id: "public-device", device_name: "Public synthetic device", platform: "macos", status: "active" }] }));

@@ -17,9 +17,17 @@ from hushh_mcp.services import sandbox_timing
 from hushh_mcp.services.agent_sandbox import edge_gateway_app as edge
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import InMemorySandboxClaimClient
 from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+from mcp_modules.log_redaction import SensitiveLogFilter
 
 _MARKER = "private-marker-do-not-log"
 _PATH = f"/u/{_MARKER}/api/one/pod/agent-chat"
+
+
+@pytest.fixture(autouse=True)
+def runtime_log_policy(caplog):
+    # Exercise production redaction even when this file runs before server imports.
+    with caplog.filtering(SensitiveLogFilter()):
+        yield
 
 
 def _gateway():

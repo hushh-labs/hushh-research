@@ -58515,7 +58515,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "6fffbe7e40e9216e2fd6e56143297f00d1999078b9a9ef52e7ef70930c9a3fc3",
+      "projection_digest": "a0ae953253c36c289f7d642b7e40b04328d39e552dd666058cfe07264650fdf8",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -58534,7 +58534,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "5e3eb64d00720cde",
+      "source_revision": "a32cbafb440d4169",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -60052,7 +60052,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "5e3eb64d00720cde",
+    "source_revision": "a32cbafb440d4169",
     "web": {
       "actions": [
         {
@@ -60095,7 +60095,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "6f6f46db3db78c6e6ec68b54eb905ca0690eb79afbf73b8effdde7b3be5ab3ed",
+      "projection_digest": "60e77daf5f27aaef9643541e2546dee905f8046bc763de9ad8bf9d7f0742d818",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60114,7 +60114,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "5e3eb64d00720cde",
+      "source_revision": "a32cbafb440d4169",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -61671,7 +61671,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "5e3eb64d00720cde",
+  "revision": "a32cbafb440d4169",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -61723,6 +61723,15 @@
       "kind": "screen",
       "label": "app",
       "route_pattern": "/c/[token]",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [],
+      "capability_id": "screen:/calendar/book",
+      "kind": "screen",
+      "label": "app",
+      "route_pattern": "/calendar/book",
       "telemetry_event": "app_intelligence.navigation",
       "version": 1
     },
@@ -63759,12 +63768,14 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "screens:screen:/calendar/book"
+    ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "9a7cf8661130af69",
     "migrated": [],
     "removed": []
   },
@@ -66143,13 +66154,13 @@
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "6bb112a6a55bfeda03a6a8cb8fd19a8135cc8f0a0135def2e298b775501dddab",
-    "route_orchestration_index": "2bcabb259f421930806d179305c9be98b37bcbce05a3b30126e9d173e79f193b",
+    "product_agent_registry": "cee884420c9281071ded3b6f5fcbc63bd8ba25e640cb81b6b5d529202f8eff57",
+    "route_orchestration_index": "071d4654fef6adb5ab526099b62404bb58042b9314f6194f5e1661348c689442",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "5e3eb64d00720cde",
+  "source_revision": "a32cbafb440d4169",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "5e3eb64d00720cde",
+    "current_graph_revision": "a32cbafb440d4169",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
