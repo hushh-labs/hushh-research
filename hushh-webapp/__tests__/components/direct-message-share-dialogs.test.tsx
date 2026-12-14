@@ -192,7 +192,7 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
     expect(onSendOpaqueMessage.mock.calls[1]).toEqual([firstToken, firstClientMsgId]);
   });
 
-  it("shares encrypted live location in-thread with persisted precision and idempotent retry without redirecting", async () => {
+  it.each(["timed", "until_stopped"] as const)("shares encrypted live location (%s) in-thread with persisted precision and idempotent retry without redirecting", async (durationMode) => {
     vi.spyOn(OneLocationService, "listRecipientsPage").mockResolvedValue({
       items: [
         {
@@ -228,9 +228,9 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
           status: "active",
           consentScope: "location.live",
           capabilityScopes: [],
-          durationMode: "timed",
-          durationHours: 1,
-          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          durationMode,
+          durationHours: durationMode === "timed" ? 1 : null,
+          expiresAt: durationMode === "timed" ? new Date(Date.now() + 3_600_000).toISOString() : null,
         },
       } as Awaited<ReturnType<typeof OneLocationService.createGrantWithEnvelope>>);
 
@@ -255,6 +255,11 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       expect((submitButton as HTMLButtonElement).disabled).toBe(false);
     });
 
+    if (durationMode === "until_stopped") {
+      fireEvent.click(screen.getByRole("radio", { name: "Until stopped" }));
+      expect(screen.getByRole("radio", { name: "Until stopped" })).toHaveAttribute("aria-checked", "true");
+    }
+
     fireEvent.click(submitButton);
     await waitFor(() => {
       expect(screen.getByTestId("dm-location-share-error").textContent).toContain(
@@ -267,13 +272,16 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       recipientUserId: "user-peer",
       recipientKeyId: "peer-key-1",
       shareKind: "share",
-      durationMode: "timed",
-      durationHours: 1,
+      durationMode,
+      ...(durationMode === "timed" ? { durationHours: 1 } : {}),
       envelope: expect.objectContaining({
         publicationContext: "private_foreground",
         metadata: expect.objectContaining({ precision: "approximate" }),
       }),
     });
+    if (durationMode === "until_stopped") {
+      expect(createGrantSpy.mock.calls[0]![0]).not.toHaveProperty("durationHours");
+    }
 
     const [firstToken, firstClientMsgId] = onSendOpaqueMessage.mock.calls[0]!;
     expect(firstToken).toBe(formatLocationShareReference(UUID_V7_GRANT));

@@ -750,6 +750,7 @@ export function DirectMessageLocationShareDialog({
                 <legend className="text-sm font-medium">Duration</legend>
                 <SegmentedControl
                   ariaLabel="Location share duration"
+                  mobileColumns={2}
                   value={duration}
                   options={LOCATION_DURATION_OPTIONS}
                   onValueChange={(value) => {
