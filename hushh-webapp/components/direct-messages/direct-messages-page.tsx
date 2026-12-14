@@ -469,7 +469,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   } | null>(null);
   const inboxSnapshot = useRef(storedInbox); inboxSnapshot.current = storedInbox;
   const [loadingInboxPage, setLoadingInboxPage] = useState(false);
-  const [refreshingInbox, setRefreshingInbox] = useState(false);
+  const [inboxRefreshOwner, setInboxRefreshOwner] = useState<string | null>(null);
+  const refreshingInbox = Boolean(userId && inboxRefreshOwner === userId);
   const inboxHeadPending = useRef(false);
   const [inboxPageError, setInboxPageError] = useState<string | null>(null);
   const inboxPageLease = useRef<object | null>(null);
@@ -545,7 +546,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     inboxPageLease.current = null;
     setLoadingInboxPage(false);
     inboxHeadPending.current = false;
-    setRefreshingInbox(false);
+    setInboxRefreshOwner(null);
     setInboxPageError(null);
   }, []);
   const invalidateOperations = useCallback(() => {
@@ -879,7 +880,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       if (!user || !userId) return;
       const generation = ++inboxLoadGeneration.current;
       inboxHeadPending.current = true;
-      setRefreshingInbox(true);
+      setInboxRefreshOwner(userId);
       inboxPageLease.current = null;
       setLoadingInboxPage(false);
       const preserveSnapshot = Boolean(options?.preserveItems && successfulInboxOwner.current === userId);
@@ -912,7 +913,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       } finally {
         if (generation === inboxLoadGeneration.current) {
           inboxHeadPending.current = false;
-          setRefreshingInbox(false);
+          setInboxRefreshOwner(null);
           setLoadingInbox(false);
         }
       }
@@ -1970,6 +1971,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     );
   }
 
+  const hasPeopleCount = isCurrentInbox && successfulInboxOwner.current === userId;
+  const peopleBadge = hasPeopleCount ? nextInboxCursor ? `${inboxItems.length}+` : inboxItems.length : "—";
+  const peopleCountLabel = !hasPeopleCount ? "People count unavailable" : nextInboxCursor
+    ? `People ${inboxItems.length} loaded, more available` : `People ${inboxItems.length}`;
   const laneSwitcher = (
     <SegmentedTabs
       value={lane}
@@ -1979,8 +1984,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         {
           value: "people",
           label: "People",
-          accessibleLabel: `People ${inboxItems.length}`,
-          badge: inboxItems.length,
+          accessibleLabel: peopleCountLabel,
+          badge: peopleBadge,
         },
         {
           value: "circles",
@@ -2046,10 +2051,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 setNewChatQuery(""); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false); setNewChatOpen(true);
               }}><Plus className="h-5 w-5" aria-hidden="true" /></button>
               <button type="button" className={styles.refreshButton}
-                aria-label="Refresh conversations" onClick={() => void loadInbox()} disabled={loadingInbox}>
-                <RefreshCw className={cn("h-4 w-4", loadingInbox && "animate-spin motion-reduce:animate-none")}
+                aria-label="Refresh conversations" aria-busy={refreshingInbox}
+                onClick={() => void loadInbox({ preserveItems: true })} disabled={loadingInbox || refreshingInbox}>
+                <RefreshCw className={cn("h-4 w-4", refreshingInbox && "animate-spin motion-reduce:animate-none")}
                   aria-hidden="true" />
               </button>
+              <span className="sr-only" role="status">{refreshingInbox ? "Refreshing conversations…" : ""}</span>
               {profileAction}
             </div>
           </header>
