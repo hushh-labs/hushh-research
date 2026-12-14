@@ -124,9 +124,28 @@ class FundamentalAgent:
                     ),
                 }
 
-        sec_outcome, market_outcome = await asyncio.gather(
+        is_live_market_fetcher = (
+            getattr(kai_fetchers.fetch_market_data, "__module__", "") == kai_fetchers.__name__
+            and getattr(kai_fetchers.fetch_market_company_facts, "__module__", "")
+            == kai_fetchers.__name__
+        )
+
+        async def _load_company_facts() -> dict[str, Any] | None:
+            if not (is_live_market_fetcher and self.processing_mode == "hybrid"):
+                return None
+            try:
+                facts = await fetch_market_company_facts(ticker)
+                return facts if isinstance(facts, dict) else None
+            except Exception as facts_err:
+                logger.debug(
+                    "[Fundamental] Company facts enrichment skipped for %s: %s", ticker, facts_err
+                )
+                return None
+
+        sec_outcome, market_outcome, facts_outcome = await asyncio.gather(
             fetch_sec_filings(ticker=ticker, user_id=user_id, consent_token=consent_token),
             _load_market_context(),
+            _load_company_facts(),
             return_exceptions=True,
         )
 
@@ -158,44 +177,26 @@ class FundamentalAgent:
         elif isinstance(market_outcome, PermissionError):
             raise market_outcome
 
-        # Enrich price-only quotes (which lack market_cap/P/E/P/B) with cached company facts.
-        is_live_market_fetcher = (
-            getattr(kai_fetchers.fetch_market_data, "__module__", "") == kai_fetchers.__name__
-            and getattr(kai_fetchers.fetch_market_company_facts, "__module__", "")
-            == kai_fetchers.__name__
-        )
-        needs_facts = not (
-            isinstance(market_data.get("market_cap"), (int, float))
-            and (market_data.get("market_cap") or 0) > 0
-            and isinstance(market_data.get("pe_ratio"), (int, float))
-            and (market_data.get("pe_ratio") or 0) > 0
-        )
-        if needs_facts and is_live_market_fetcher and self.processing_mode == "hybrid":
-            try:
-                facts = await fetch_market_company_facts(ticker)
-                if isinstance(facts, dict):
-                    for field in (
-                        "company_name",
-                        "sector",
-                        "industry",
-                        "market_cap",
-                        "pe_ratio",
-                        "forward_pe",
-                        "pb_ratio",
-                        "ps_ratio",
-                        "ev_ebitda",
-                        "52w_low",
-                        "52w_high",
-                        "dividend_yield",
-                        "debt_to_equity",
-                    ):
-                        val = facts.get(field)
-                        if val is not None and (market_data.get(field) in (None, 0, "", "Unknown")):
-                            market_data[field] = val
-            except Exception as facts_err:
-                logger.debug(
-                    "[Fundamental] Company facts enrichment skipped for %s: %s", ticker, facts_err
-                )
+        # Enrich price-only quotes (which lack market_cap/P/E/P/B) with prefetched company facts.
+        if isinstance(facts_outcome, dict):
+            for field in (
+                "company_name",
+                "sector",
+                "industry",
+                "market_cap",
+                "pe_ratio",
+                "forward_pe",
+                "pb_ratio",
+                "ps_ratio",
+                "ev_ebitda",
+                "52w_low",
+                "52w_high",
+                "dividend_yield",
+                "debt_to_equity",
+            ):
+                val = facts_outcome.get(field)
+                if val is not None and (market_data.get(field) in (None, 0, "", "Unknown")):
+                    market_data[field] = val
 
         # Step 2: Gemini Deep Analysis (HYBRID v2)
         from hushh_mcp.operons.kai.calculators import calculate_quant_metrics
