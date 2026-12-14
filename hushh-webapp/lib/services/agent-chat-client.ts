@@ -2428,7 +2428,7 @@ async function streamAgentChatAttempt(input: {
       assertTurnSessionCurrent();
       const approval = recovered?.approval;
       const runId = crypto.randomUUID();
-      const portfolio = (Boolean(visualMode) || (input.mainChat === true && Boolean(handlers.onNativeOutput))) &&
+      const portfolio = (Boolean(visualMode) || Boolean(handlers.onNativeOutput)) &&
         !recovered && input.vaultKey && input.vaultOwnerToken
         ? { userId: input.userId, vaultKey: input.vaultKey, vaultOwnerToken: input.vaultOwnerToken, runId }
         : undefined;

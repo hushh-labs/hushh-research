@@ -137,6 +137,8 @@ def _normalize_holding_row(row: dict[str, Any]) -> dict[str, Any] | None:
     if gain_loss is None:
         gain_loss = _safe_float(row.get("unrealized_gain"))
     gain_pct = _safe_float(row.get("unrealized_gain_loss_pct"))
+    if gain_pct is None:
+        gain_pct = _safe_float(row.get("unrealized_gain_pct"))
     if gain_pct is None and gain_loss is not None and cost_basis is not None and cost_basis > 0:
         gain_pct = round((gain_loss / cost_basis) * 100.0, 2)
     return {

@@ -98,6 +98,7 @@ class _Holding(_Closed):
     unit_price: FiniteFloat | None = None
     cost_basis: FiniteFloat | None = None
     unrealized_gain: FiniteFloat | None = None
+    unrealized_gain_pct: FiniteFloat | None = None
 
 
 class _Holdings(_Closed):
@@ -116,6 +117,9 @@ class _Allocation(_Closed):
 
 class _Performance(_Closed):
     value: FiniteFloat | None
+    holdings_market_value: FiniteFloat | None = None
+    cash_value: FiniteFloat | None = None
+    receivables_value: FiniteFloat | None = None
     unrealized_gain: FiniteFloat | None
     unrealized_percent: FiniteFloat | None
     covered: SafeCount
