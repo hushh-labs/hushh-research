@@ -155,7 +155,9 @@ def format_turn_pairs_digest(
     return joined[:max_chars]
 
 
-def digest_trimmed_history(removed: list[Any], kept: list[Any]) -> list[Any]:
+def digest_trimmed_history(
+    removed: list[Any], kept: list[Any], *, remaining_bytes: int | None = None
+) -> list[Any]:
     """Carry a single bounded, untrusted digest across the device window cut."""
     prior = next(
         (
@@ -175,9 +177,22 @@ def digest_trimmed_history(removed: list[Any], kept: list[Any]) -> list[Any]:
         digest = "\n".join([header, *lines, latest]) if digest else prior
     if not digest or not _is_genuine_user_turn(kept[0]):
         return kept
-    part = genai_types.Part.from_text(
-        text=f"{_HORIZON_DIGEST_START}\n{digest}\n{_HORIZON_DIGEST_END}"
-    )
+    # Prefer complete exchanges. Fit the newest digest lines in the remaining
+    # bytes, charging for JSON escapes, the Part wrapper and its separator.
+    header, *lines = digest.splitlines()
+    while lines:
+        body = "\n".join([header, *lines])
+        part = genai_types.Part.from_text(
+            text=f"{_HORIZON_DIGEST_START}\n{body}\n{_HORIZON_DIGEST_END}"
+        )
+        if (
+            remaining_bytes is None
+            or len(part.model_dump_json(exclude_none=True).encode()) + 1 <= remaining_bytes
+        ):
+            break
+        lines.pop(0)
+    else:
+        return kept
     first = kept[0].model_copy(update={"parts": [part, *kept[0].parts]})
     return [first, *kept[1:]]
 

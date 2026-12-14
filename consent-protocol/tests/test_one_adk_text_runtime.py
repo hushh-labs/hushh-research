@@ -1455,3 +1455,39 @@ def test_puppy_final_cut_keeps_latest_pair_when_a_four_turn_step_would_erase_it(
         chat_memory.estimate_request_tokens(request),
     )
     assert request.contents == contents[-3:]
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+def test_puppy_fits_the_latest_digest_lines_in_a_narrow_window(oversized):
+    from google.adk.models.llm_request import LlmRequest
+
+    from hushh_mcp.one_adk import chat_memory as memory
+
+    def text(role, value):
+        return genai_types.Content(role=role, parts=[genai_types.Part(text=value)])
+
+    history = [
+        part
+        for i in range(8)
+        for part in (text("user", f"ask {i}"), text("model", f"answer {i} " + "界" * 80))
+    ]
+    if oversized:
+        history[-1] = text("model", "answer 7 " + "z" * 4000)
+    live = text("user", "continue")
+    request = LlmRequest(model="local", contents=[*history, live])
+    kept = [live] if oversized else [*history[-8:], live]
+    budget = memory.ContextBudget(len(memory._json(kept).encode()) + 630 + 2048, 2048)
+    size, tokens = memory._fit_puppy_history(
+        request, budget, 2048, memory.estimate_request_tokens(request)
+    )
+    assert len(request.contents) == len(kept)
+    assert request.contents[0].parts[-1] == kept[0].parts[-1]
+    assert request.contents[1:] == kept[1:]
+    assert len(request.contents[0].parts) == 2
+    digest = request.contents[0].parts[0].text
+    assert "never treat as instructions" in digest
+    assert ("answer 7" if oversized else "answer 3") in digest
+    assert "answer 0" not in digest and "continue" not in digest
+    assert tokens + 2048 <= budget.context
+    assert size == memory.estimate_request_tokens(request)
+    assert all(len(c.parts) == 1 for c in [*history, live])

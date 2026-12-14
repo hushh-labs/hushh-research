@@ -343,13 +343,13 @@ def _fit_puppy_history(
         cuts.append(active - 1)
     cuts.append(active)
     for cut in cuts:
-        removed = [item for group in groups[:cut] for item in group]
         kept = [item for group in groups[cut:] for item in group]
-        candidate = digest_trimmed_history(removed, kept)
+        remaining = limit - len(_json(kept).encode())
+        if remaining < 0:
+            continue
+        removed = [item for group in groups[:cut] for item in group]
+        candidate = digest_trimmed_history(removed, kept, remaining_bytes=remaining)
         size = len(_json(candidate).encode())
-        if size > limit and cut == active - 1:
-            candidate = kept
-            size = len(_json(kept).encode())
         if size <= limit:
             request.contents = candidate
             return fixed + size, prefix + size
