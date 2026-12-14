@@ -54,24 +54,32 @@ logger = logging.getLogger(__name__)
 _TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$")
 _WALLET_ACTIONS = frozenset({"list", "add", "reveal"})
 _STATE_USER_ID = "hussh:user_id"
+_STATE_AUTHENTICATED_POD_OWNER = "temp:one_authenticated_pod_owner"
 _STATE_PENDING_DIRECTIVE = "temp:one_pending_directive"
 _STATE_EXECUTION_SURFACE = "temp:one_execution_surface"
 
 
 def _resolve_owner_authority(tool_context: ToolContext) -> tuple[str | None, str | None]:
-    """Verify session user_id matches pod owner identity (fail-closed in pod mode)."""
+    """Verify session user_id matches authenticated pod owner identity (fail-closed in pod mode)."""
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
     state_uid = str(getter(_STATE_USER_ID) or "").strip() if callable(getter) else ""
     ctx_uid = str(getattr(tool_context, "user_id", "") or "").strip()
     user_id = ctx_uid or state_uid
-    if not user_id:
+    if not user_id or user_id.startswith("anonymous:"):
         return None, "missing_owner_identity"
     if ctx_uid and state_uid and ctx_uid != state_uid:
         return None, "owner_identity_mismatch"
-    if pod_mode():
+    auth_pod_owner = (
+        str(getter(_STATE_AUTHENTICATED_POD_OWNER) or "").strip() if callable(getter) else ""
+    )
+    if auth_pod_owner and user_id != auth_pod_owner:
+        return None, "pod_owner_mismatch"
+    if pod_mode() and not auth_pod_owner:
         pod_owner = (os.getenv("HUSSH_ID") or "").strip()
-        if pod_owner and user_id != pod_owner:
+        # Live Confidential Sandbox pods set HUSSH_ID to the ha1_... agent handle rather
+        # than the owner's Firebase UID; do not falsely reject a verified UID against ha1_.
+        if pod_owner and not pod_owner.startswith("ha1_") and user_id != pod_owner:
             return None, "pod_owner_mismatch"
     return user_id, None
 
