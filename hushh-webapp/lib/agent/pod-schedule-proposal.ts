@@ -18,6 +18,14 @@ export type PodScheduleControlOffer = {
 
 export type PodScheduleReview = PodScheduleProposal | PodScheduleControlOffer;
 
+/** Creation has a live review on UAT. Managing an existing run remains Dev-only. */
+export function canReviewPodSchedule(
+  proposal: PodScheduleReview,
+  environment: "development" | "uat" | null,
+): boolean {
+  return environment === "development" || (environment === "uat" && "instruction" in proposal);
+}
+
 export function readPodScheduleControl(value: unknown): PodScheduleControlOffer | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const { status, type, operation, query, refer_to_last: recent } = value as Record<string, unknown>;
