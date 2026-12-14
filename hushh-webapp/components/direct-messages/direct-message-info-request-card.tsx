@@ -391,7 +391,7 @@ export function DirectMessageInfoRequestCard({
         </p>
       ) : null}
 
-      {locked ? (
+      {senderIsViewer && !isVaultUnlocked && !view ? (
         <p className="text-xs text-muted-foreground">
           Unlock your vault to view live request details.
         </p>
