@@ -65,10 +65,27 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
         table_flags = (
             conn.execute(
                 text(
-                    "SELECT to_regclass('public.ria_business_contacts') IS NOT NULL AS has_contacts,"
-                    " to_regclass('public.marketplace_public_profiles') IS NOT NULL AS has_mp,"
-                    " (to_regclass('public.ria_firm_memberships') IS NOT NULL"
-                    "  AND to_regclass('public.ria_firms') IS NOT NULL) AS has_firms"
+                    "SELECT"
+                    " EXISTS (SELECT 1 FROM information_schema.columns"
+                    "   WHERE table_schema = current_schema()"
+                    "     AND table_name = 'ria_business_contacts'"
+                    "     AND column_name = 'city') AS has_contacts,"
+                    " EXISTS (SELECT 1 FROM information_schema.columns"
+                    "   WHERE table_schema = current_schema()"
+                    "     AND table_name = 'marketplace_public_profiles'"
+                    "     AND column_name = 'location_hint') AS has_mp,"
+                    " (EXISTS (SELECT 1 FROM information_schema.columns"
+                    "   WHERE table_schema = current_schema()"
+                    "     AND table_name = 'ria_firm_memberships'"
+                    "     AND column_name = 'firm_id')"
+                    "  AND EXISTS (SELECT 1 FROM information_schema.columns"
+                    "   WHERE table_schema = current_schema()"
+                    "     AND table_name = 'ria_firms'"
+                    "     AND column_name = 'legal_name')"
+                    "  AND EXISTS (SELECT 1 FROM information_schema.columns"
+                    "   WHERE table_schema = current_schema()"
+                    "     AND table_name = 'ria_profiles'"
+                    "     AND column_name = 'id')) AS has_firms"
                 )
             )
             .mappings()
