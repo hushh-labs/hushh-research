@@ -46,7 +46,8 @@ Non-owned surfaces:
 2. `docs/development/quality/pr-impact-checklist.md`
 3. `docs/architecture/finance/kai-runtime-smoke-checklist.md`
 4. `.agents/skills/quality-contracts/references/browser-verification-contract.md`
-5. `docs/development/quality/definition-of-done.md`
+5. `.agents/skills/quality-contracts/references/assertion-first-ui-contracts.md`
+6. `docs/development/quality/definition-of-done.md`
 
 ## Workflow
 
