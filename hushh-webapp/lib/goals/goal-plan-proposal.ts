@@ -6,6 +6,8 @@ type GoalPlanApproach = { label: string; tradeoff: string; steps: string[] };
 type GoalPlanQuestion = { question: string; answers: string[] };
 
 export type GoalPlanProposal = GoalPlanInput & {
+  /** Current typed tool response only. Never a storage receipt. */
+  directDraftId?: string;
   approaches?: [GoalPlanApproach, GoalPlanApproach, ...GoalPlanApproach[]];
   clarification?: GoalPlanQuestion;
 };
@@ -90,7 +92,12 @@ function readApproach(value: unknown): GoalPlanApproach | null {
 /** Admit editable plan fields only from a typed tool result. */
 export function readGoalPlanProposal(result: unknown): GoalPlanProposal | null {
   result = decodeGoalResult(result);
-  if (!isGoalRecord(result) || result.status !== "proposal_ready" || result.type !== "goals.plan" ||
+  if (!isGoalRecord(result)) return null;
+  const direct = result.status === "save_requested" && result.type === "goals.direct_save";
+  if (direct && (typeof result.draft_id !== "string" ||
+    !/^[a-f0-9]{8}-[a-f0-9]{4}-5[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(result.draft_id) ||
+    result.clarification !== undefined || result.approaches !== undefined)) return null;
+  if ((!direct && (result.status !== "proposal_ready" || result.type !== "goals.plan")) ||
     typeof result.title !== "string" || typeof result.outcome !== "string" ||
     !(result.category === null || typeof result.category === "string") ||
     !(result.target_date == null || typeof result.target_date === "string")) return null;
@@ -123,6 +130,7 @@ export function readGoalPlanProposal(result: unknown): GoalPlanProposal | null {
       }),
       steps,
       taskIds: [],
+      ...(direct && typeof result.draft_id === "string" ? { directDraftId: result.draft_id } : {}),
       ...(approaches ? { approaches } : {}),
       ...(clarification ? { clarification } : {}),
     };

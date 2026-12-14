@@ -8,6 +8,8 @@ description: Personalized goal planning with alternative paths and trade-offs, g
 Use this playbook when turning an outcome into an actionable Goal plan or setting up a deferred or recurring scheduled task inside the owner's private pod.
 
 ## Goal Planning in Chat (`propose_goal_plan`)
+- Answer the current request. Use `review_saved_goal_workspace` for saved goals, steps or progress. Use an empty query to list them. Never infer progress from a prior draft or show unrelated holdings.
+- For an explicit request to create a private goal now, set `direct_save=True` and pass the current owner sentence verbatim as `save_request`. No external reads. The client alone confirms the save and offers Undo. For uncertain intent, ask one focused question or offer review.
 - Ground personalized plans in confirmed preferences and constraints from the current conversation and consented owner memory (`memory.md` and `identity.md`). Current-turn owner corrections always take priority.
 - When a missing preference or constraint (such as budget ceiling, timeline, or priority trade-off) would materially change the plan, ask one focused question first instead of assigning vague homework like "define your budget".
 - When money is relevant and the owner asks to factor in their finances, use authorized `Financial > Derived V1` cash-flow summaries or request only the admitted cash-flow mirror with `read_plaid_mirror(mirror="cashflow")`. Do not trigger remote bank syncs or file searches just to draft a goal, do not treat invested assets as liquid savings, and omit raw account balances from saved goal text unless explicitly requested.

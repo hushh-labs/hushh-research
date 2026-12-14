@@ -528,7 +528,6 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "circle_chat.send": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",
-  "goals.save_direct": "Save goal",
 };
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
@@ -3566,7 +3565,8 @@ async function streamAgentChatAttempt(input: {
       }
       if (toolName === "propose_goal_plan" || toolName === "review_saved_goal_workspace") {
         const proposal = readGoalChatProposal(toolName, event.content);
-        if (proposal && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
+        // Only the live, session-bound native tool stream can request a direct save.
+        if (proposal && !("directDraftId" in proposal) && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
         emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }

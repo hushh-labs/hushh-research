@@ -56,6 +56,7 @@ function writeGoals(
   operationId: string,
   mutate: (goals: Goal[], domain: Record<string, unknown>, now: string) => Goal[],
   newSteps: ReadonlyArray<{ id: string; title: string }> = [],
+  undoSteps?: ReadonlySet<string>,
 ) {
   if (params.confirmedByUser !== true) throw new GoalContractError("confirmation_required");
   const now = new Date().toISOString();
@@ -87,12 +88,25 @@ function writeGoals(
       if (steps.some(step => rawTasks.some(task => isGoalRecord(task) && task.id === step.id))) {
         throw new GoalContractError("goal_conflict");
       }
-      const tasks = [...steps, ...existingTasks];
+      // Undo only the untouched steps created in this same private goal write.
+      // Preserve unknown fields and refuse a partial rollback or a shared step.
+      let storedTasks = rawTasks;
+      if (undoSteps?.size) {
+        let removed = 0;
+        storedTasks = rawTasks.map(task => {
+          if (!isGoalRecord(task) || typeof task.id !== "string" || !undoSteps.has(task.id)) return task;
+          if (task.revision !== 1 || task.status !== "pending") throw new GoalContractError("goal_conflict");
+          removed++;
+          return { ...task, status: "deleted", revision: 2, updatedAt: now, deletedAt: now };
+        });
+        if (removed !== undoSteps.size) throw new GoalContractError("goal_conflict");
+      }
+      const tasks = undoSteps?.size ? existingTasks.filter(task => !undoSteps.has(task.id)) : [...steps, ...existingTasks];
       const nextDomainData = {
         ...currentDomainData,
         _private: {
           ...privateData,
-          ...(steps.length ? { tasks: [...steps, ...rawTasks], updatedAt: now } : {}),
+          ...(steps.length || undoSteps?.size ? { tasks: [...steps, ...storedTasks], updatedAt: now } : {}),
           goals: { ...envelope, schemaVersion: 1, items: next },
         },
       };
@@ -202,6 +216,60 @@ export const GoalsPkmService = {
       }];
     }, steps);
     return { goalId, result, ...(linkRejected ? { rejection: "task_unavailable" as const } : {}) };
+  },
+
+  async saveChatGoal(
+    plan: GoalPlanInput,
+    params: GoalWriteParams & { draftId: string; isCurrent: () => boolean },
+  ) {
+    const { draftId, isCurrent } = params;
+    if (!isCurrent() || plan.taskIds.length) throw new GoalContractError("invalid_goal");
+    const fields = goalInput(plan);
+    const steps = goalStepTitles(plan.steps ?? []);
+    const goalId = goalIdForDraft(draftId);
+    // A lost acknowledgement is ambiguous. Recover by reading, never resubmitting.
+    const created = await this.create(plan, params).catch(() => null);
+    if (!isCurrent() || created?.rejection) throw new GoalContractError("goal_conflict");
+    const { goals, tasks } = await this.loadWorkspace(params, { fresh: true });
+    const saved = goals.find(goal => goal.id === goalId);
+    const titles = new Map(tasks.filter(task => task.status === "pending" && task.revision === 1)
+      .map(task => [task.id, task.title]));
+    if (!isCurrent() || !saved || saved.status !== "active" || saved.revision !== 1 ||
+        saved.title !== fields.title || saved.outcome !== fields.outcome ||
+        saved.category !== fields.category || (saved.targetDate ?? null) !== (fields.targetDate ?? null) ||
+        saved.taskIds.length !== steps.length || steps.some((title, index) => {
+          const id = `todo_goal_${draftId}_${index + 1}`;
+          return saved.taskIds[index] !== id || titles.get(id) !== title;
+        })) throw new GoalContractError("goal_conflict");
+    return saved;
+  },
+
+  async undoChatGoal(params: GoalWriteParams & { draftId: string; isCurrent: () => boolean }) {
+    const { draftId, isCurrent } = params;
+    const id = goalIdForDraft(draftId);
+    if (!isCurrent()) throw new GoalContractError("goal_conflict");
+    const undoSteps = new Set<string>();
+    const result = await writeGoals(params, `undo:${id}`, (goals, _domain, now) => {
+      const saved = goals.find(goal => goal.id === id);
+      if (!saved || saved.status !== "active" || saved.revision !== 1 ||
+          saved.taskIds.some((taskId, index) => taskId !== `todo_goal_${draftId}_${index + 1}`)) {
+        throw new GoalContractError("goal_conflict");
+      }
+      undoSteps.clear();
+      saved.taskIds.forEach(step => undoSteps.add(step));
+      if (goals.some(goal => goal.id !== id && goal.taskIds.some(step => undoSteps.has(step)))) {
+        throw new GoalContractError("goal_conflict");
+      }
+      return goals.map(goal => goal.id === id
+        ? { ...goal, status: "deleted", deletedAt: now, updatedAt: now, revision: 2 }
+        : goal);
+    }, [], undoSteps);
+    if (!isCurrent() || !result.success) throw new GoalContractError("goal_conflict");
+    const { goals, tasks } = await this.loadWorkspace(params, { fresh: true });
+    if (!isCurrent() || !goals.some(goal => goal.id === id && goal.status === "deleted") ||
+        tasks.some(task => undoSteps.has(task.id) && task.status !== "deleted")) {
+      throw new GoalContractError("goal_conflict");
+    }
   },
 
   update(params: GoalEditParams & { update: GoalInput }) {

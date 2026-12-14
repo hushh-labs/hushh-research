@@ -62,7 +62,7 @@ export function ChatScheduleControlReview({
   useEffect(() => {
     const requestScope = new AbortController();
     request.current = requestScope;
-    void client.status(requestScope.signal).then(value => {
+    void client.status(requestScope.signal, ONE_TASK_TEMPLATE).then(value => {
       if (!requestScope.signal.aborted) setStatus(value);
     }).catch(() => {
       if (!requestScope.signal.aborted) setError("Could not load scheduled runs. Check your agent and ask again.");
@@ -191,7 +191,7 @@ export function ChatScheduleControlReview({
       task ? <>
         <p className="font-medium">{task.title}</p>
         <p className="text-muted-foreground">
-          {task.repeat} · {formatLocalScheduleDateTime(task.next_run_at)}
+          {task.repeat} · {formatLocalScheduleDateTime(task.next_run_at, task.timezone)}
         </p>
         <div className="flex flex-wrap gap-2">
           {canControl && <Button type="button" disabled={disabled || acting || attempted.current}
@@ -218,7 +218,7 @@ export function ChatScheduleControlReview({
         <p>Which run do you mean?</p>
         <div className="flex flex-wrap gap-2">
           {matches.map(item => <Button key={item.id} type="button" variant="plain" disabled={disabled}
-            onClick={() => setSelectedId(item.id)}>{item.title} · {item.repeat} · {formatLocalScheduleDateTime(item.next_run_at)}</Button>)}
+            onClick={() => setSelectedId(item.id)}>{item.title} · {item.repeat} · {formatLocalScheduleDateTime(item.next_run_at, item.timezone)}</Button>)}
         </div>
       </> : <>
         <p>{showOtherRuns ? "There are no runs that can be changed right now."

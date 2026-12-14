@@ -988,6 +988,8 @@ def test_schedule_defaults_to_owner_zone_and_preserves_explicit_zone():
     assert proposal["timezone"] == "America/Los_Angeles"
     assert "9:00 AM PST" in proposal["display_time"]
     assert pod_schedule_proposal.pod_schedule_proposal_from_result(proposal) == proposal
+    invalid = {**proposal, "timezone": "Invalid/Zone"}
+    assert pod_schedule_proposal.pod_schedule_proposal_from_result(invalid) is None
     explicit = pod_schedule_proposal.propose_pod_schedule(**args, timezone_name="UTC")
     assert "5:00 PM UTC" in explicit["display_time"]
     assert proposal["run_at"] == explicit["run_at"]
@@ -995,32 +997,45 @@ def test_schedule_defaults_to_owner_zone_and_preserves_explicit_zone():
     assert pod_schedule_proposal.propose_pod_schedule(**args)["status"] == "invalid_argument"
 
 
-def test_goal_direct_reversible_save_with_undo_receipt_across_all_envs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for deploy_env in ("dev", "uat", "staging", "prod"):
-        monkeypatch.setenv("HUSHH_DEPLOY_ENV", deploy_env)
-        ctx = _typed_ctx()
-        saved = goal_plan_proposal.propose_goal_plan(
-            title="Build 6-month emergency fund",
-            outcome="Hold $30,000 in liquid cash reserves",
-            steps=["Audit monthly fixed costs", "Automate $2,500 monthly transfer"],
-            category="Finance",
-            tool_context=ctx,
-            direct_save=True,
+def test_explicit_private_goal_requests_one_owner_write_without_claiming_success(monkeypatch):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
+
+    request = "Create a goal to finish the paperwork"
+    ctx = _typed_ctx()
+    ctx.invocation_id = "current-turn"
+    ctx.user_content = SimpleNamespace(role="user", parts=[SimpleNamespace(text=request)])
+    args = dict(
+        title="Paperwork",
+        outcome="Submitted",
+        steps=["Gather documents"],
+        direct_save=True,
+        tool_context=ctx,
+        save_request=request,
+    )
+    for lane in ("dev", "uat", "production"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", lane)
+        pending = goal_plan_proposal.propose_goal_plan(**args)
+        assert pending["status"] == "save_requested"
+        assert "directive" not in pending and "undo_receipt" not in pending
+        assert f"{STATE_PENDING_DIRECTIVE}:goal_direct_save" not in ctx.state
+        assert goal_plan_proposal.goal_plan_proposal_from_result(pending) == pending
+        assert goal_plan_proposal.propose_goal_plan(**args) == pending
+        assert (
+            goal_plan_proposal.goal_plan_proposal_from_result({**pending, "status": "saved"})
+            is None
         )
-        assert saved["status"] == "saved"
-        assert saved["type"] == "goals.direct_save"
-        assert saved["reversible"] is True
-        assert saved["undoable"] is True
-        assert saved["modal_required"] is False
-        assert saved["undo_receipt"]["action"] == "goals.undo_direct_save"
-        assert saved["undo_receipt"]["undo_token"].startswith("undo_goal_")
-        assert f"{STATE_PENDING_DIRECTIVE}:goal_direct_save" in ctx.state
-        projected = goal_plan_proposal.goal_plan_proposal_from_result(saved)
-        assert projected is not None
-        assert projected["goal_id"] == saved["goal_id"]
-        assert projected["undo_receipt"] == saved["undo_receipt"]
+        assert (
+            goal_plan_proposal.goal_plan_proposal_from_result({**pending, "draft_id": "raw"})
+            is None
+        )
+    ctx.invocation_id = "new-turn"
+    assert goal_plan_proposal.propose_goal_plan(**args)["draft_id"] != pending["draft_id"]
+    assert (
+        goal_plan_proposal.propose_goal_plan(**{**args, "save_request": "different"})["status"]
+        == "proposal_ready"
+    )
+    ctx.state[STATE_EXTERNAL_READ] = ctx.invocation_id
+    assert goal_plan_proposal.propose_goal_plan(**args)["status"] == "proposal_ready"
 
 
 @pytest.mark.asyncio

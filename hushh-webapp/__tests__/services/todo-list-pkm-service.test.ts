@@ -149,6 +149,51 @@ describe("Goals sharing the encrypted task domain", () => {
       .resolves.toMatchObject({ result: { success: false }, rejection: "task_unavailable" });
   });
 
+  it("verifies a lost goal acknowledgement and only undoes untouched steps", async () => {
+    const params = { ...goalPersistence, draftId: "12345678-1234-5123-8123-123456789abc", isCurrent: () => true };
+    const plan = { title: "Prepare", outcome: "Ready", steps: ["Review"], taskIds: [] };
+    let domain = goalDomain();
+    const write = vi.mocked(PkmWriteCoordinator.saveMergedDomain);
+    const snapshot = vi.mocked(PersonalKnowledgeModelService.loadDomainSnapshot);
+    const commit: Parameters<typeof write.mockImplementation>[0] = async ({ build }) => {
+      const next = await build({ ...coordinatorContext, currentDomainData: domain });
+      domain = next.domainData as typeof domain;
+      return { success: true, saveState: "saved", fullBlob: {} };
+    };
+    const read = async () => ({ snapshot: null, data: domain });
+    write.mockImplementationOnce(async input => { await commit(input); throw new Error("lost response"); });
+    snapshot.mockImplementationOnce(read);
+    const saved = await GoalsPkmService.saveChatGoal(plan, params);
+    expect(saved.id).toBe("goal_" + params.draftId);
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(snapshot).toHaveBeenCalledWith(expect.objectContaining({ force: true }));
+    const first = domain;
+    write.mockImplementationOnce(commit);
+    snapshot.mockImplementationOnce(read);
+    await expect(GoalsPkmService.saveChatGoal(plan, params)).resolves.toEqual(saved);
+    expect(domain).toEqual(first);
+    const step = domain._private.tasks[0]!;
+    step.revision = 2;
+    write.mockImplementationOnce(commit);
+    await expect(GoalsPkmService.undoChatGoal(params)).rejects.toThrow("goal_conflict");
+    step.revision = 1;
+    write.mockImplementationOnce(commit);
+    snapshot.mockImplementationOnce(read);
+    await GoalsPkmService.undoChatGoal(params);
+    expect(domain._private.goals.items).toEqual([goal, expect.objectContaining({ status: "deleted" })]);
+    expect(domain._private.tasks).toEqual([expect.objectContaining({ status: "deleted" }), task]);
+  });
+
+  it("never confirms a missing goal or writes after an owner switch", async () => {
+    const params = { ...goalPersistence, draftId: "12345678-1234-5123-8123-123456789abc", isCurrent: () => false };
+    const plan = { title: "Prepare", outcome: "Ready", steps: [], taskIds: [] };
+    await expect(GoalsPkmService.saveChatGoal(plan, params)).rejects.toThrow();
+    expect(PkmWriteCoordinator.saveMergedDomain).not.toHaveBeenCalled();
+    mockSuccessfulWrite();
+    vi.mocked(PersonalKnowledgeModelService.loadDomainSnapshot).mockResolvedValueOnce({ snapshot: null, data: goalDomain() });
+    await expect(GoalsPkmService.saveChatGoal(plan, { ...params, isCurrent: () => true })).rejects.toThrow("goal_conflict");
+  });
+
   it("creates one unscheduled goal identity across retries without overwriting other goals", async () => {
     const save = mockSuccessfulWrite();
     const { goalId } = await GoalsPkmService.create({ title: "New outcome", outcome: "Reviewed criteria" }, goalPersistence);

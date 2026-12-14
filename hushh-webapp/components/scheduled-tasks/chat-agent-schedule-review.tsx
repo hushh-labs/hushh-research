@@ -11,7 +11,6 @@ import {
   PodScheduleError,
   PodScheduledTasksClient,
   formatLocalScheduleDateTime,
-  localScheduleTimeZoneName,
   scheduledRunBlockMessage,
   type ScheduledTask,
 } from "@/lib/services/pod-scheduled-tasks";
@@ -59,9 +58,9 @@ export function ChatAgentScheduleReview({
   const repeating = repeat !== "once";
   const firstRun = proposal.runAt;
   const expiry = repeating ? proposal.endsAt : firstRun === null ? null : firstRun + 1800;
-  const displayTime = (value: number) => formatLocalScheduleDateTime(value);
-  const displayTimeZone = localScheduleTimeZoneName();
-  const timeMissing = firstRun === null || expiry === null || expiry <= firstRun;
+  const firstLabel = firstRun === null ? "" : formatLocalScheduleDateTime(firstRun, proposal.timezone);
+  const lastLabel = repeating && expiry !== null ? formatLocalScheduleDateTime(expiry, proposal.timezone) : "";
+  const timeMissing = !firstLabel || firstRun === null || expiry === null || expiry <= firstRun || (repeating && !lastLabel);
 
   async function confirm() {
     if (request.current || disabled || timeMissing || goalMissing || firstRun === null || expiry === null) return;
@@ -75,7 +74,7 @@ export function ChatAgentScheduleReview({
           setNotice("Choose a time at least a minute from now.");
           return;
         }
-        const status = await client.status(operation.signal);
+        const status = await client.status(operation.signal, ONE_TASK_TEMPLATE);
         if (operation.signal.aborted) return;
         if (!status.available || !status.templates.includes(ONE_TASK_TEMPLATE)) {
           setNotice(scheduledRunBlockMessage(status.code) ?? "Scheduled runs are unavailable on your private agent.");
@@ -129,11 +128,11 @@ export function ChatAgentScheduleReview({
     <p className="font-medium">{proposal.title}</p>
     <p>{proposal.instruction}</p>
     <p className="text-muted-foreground">
-      {firstRun !== null ? `${displayTime(firstRun)} · ${displayTimeZone} · ` : ""}
+      {firstLabel ? `${firstLabel} · ${proposal.timezone} · ` : ""}
       {proposal.repeat.charAt(0).toUpperCase() + proposal.repeat.slice(1)}
-      {repeating && !timeMissing && expiry !== null ? ` · Runs before ${displayTime(expiry)}` : ""}
+      {repeating && !timeMissing ? ` · Runs before ${lastLabel}` : ""}
     </p>
-    {timeMissing && <p>{firstRun === null ? "When should it start?" : "When should the repeating run end?"}</p>}
+    {timeMissing && <p>{!firstLabel ? "When should it start?" : "When should the repeating run end?"}</p>}
     {goal && <p className="text-muted-foreground">Linked goal · {goal.title}</p>}
     {goalMissing && <div className="space-y-2">
       <p role="status">{!matchingGoals && goalCredentials ? "Checking your saved goals…"

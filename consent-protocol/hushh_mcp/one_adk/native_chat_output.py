@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 import time
 from typing import Any
@@ -91,7 +90,6 @@ _CLIENT_DIRECTIVE_PREFIXES: tuple[str, ...] = (
     "circle_chat.",
     "advisor_reviews.",
     "earnings.",
-    "goals.",
     "schedules.",
 )
 _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
@@ -840,10 +838,11 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             if sched:
                 cadence = str(sched["repeat"]).capitalize()
                 if sched.get("run_at"):
-                    human_run = (
-                        format_human_a2ui_datetime(sched["run_at"]) or str(sched["run_at"])[:16]
+                    human_run = format_human_a2ui_datetime(
+                        sched["run_at"], time_zone=sched["timezone"]
                     )
-                    cadence = f"{cadence} · {human_run}"
+                    if human_run:
+                        cadence = f"{cadence} · {human_run}"
                 return [
                     build_schedule_proposal_surface(
                         title=sched["title"],
@@ -1377,10 +1376,7 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
             if proposal:
                 parts.append({"functionResponse": {"name": response.name, "response": proposal}})
             continue
-        if (
-            response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL)
-            and os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
-        ):
+        if response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL):
             project = (
                 pod_schedule_control_from_result
                 if response.name == POD_SCHEDULE_CONTROL_TOOL

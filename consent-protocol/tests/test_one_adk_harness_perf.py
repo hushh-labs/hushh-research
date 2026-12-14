@@ -1028,9 +1028,13 @@ def test_saved_goal_workspace_is_an_owner_review_offer_only(monkeypatch):
         "status": "invalid_proposal"
     }
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
-    assert review_saved_goal_workspace(**workspace, tool_context=context) == {
+    assert review_saved_goal_workspace(**workspace, tool_context=context) == offer
+    background = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "scheduled_task"})
+    assert review_saved_goal_workspace(**workspace, tool_context=background) == {
         "status": "invalid_proposal"
     }
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    assert review_saved_goal_workspace(**workspace, tool_context=context) == offer
 
 
 def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
