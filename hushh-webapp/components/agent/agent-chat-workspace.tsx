@@ -1,4 +1,5 @@
 "use client";
+import { BookingWorkspace } from "@/components/calendar/booking-workspace";
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import dynamic from "next/dynamic";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
@@ -16053,6 +16054,12 @@ export function AgentChatWorkspace({
                       unknown
                     >;
                     const type = String(payload.type ?? "");
+                    if (type === "calendar.booking_requests" && user && applicationOwnerId) {
+                      return <BookingWorkspace key={applicationOwnerId + conversationId} getIdToken={() => user.getIdToken()} close={() => setPendingSpecialistDirective(null)} />;
+                    }
+                    if (type === "calendar.review_booking" && user && applicationOwnerId && typeof payload.reviewId === "string") {
+                      return <BookingWorkspace key={applicationOwnerId + payload.reviewId} getIdToken={() => user.getIdToken()} reviewId={payload.reviewId} close={() => setPendingSpecialistDirective(null)} />;
+                    }
                     if (type === "calendar.invitations" && user && applicationOwnerId) {
                       return <CalendarInvitationChat key={`${applicationOwnerId}:${vaultSessionEpoch}:${conversationId}:${String(payload.accountId || "default")}:${String(payload.eventId || "list")}:${String(payload.startAt || "")}`}
                         owner={user} ownerId={applicationOwnerId} payload={payload} vaultOwnerCapability={vaultOwnerToken} confirmLegacyTransition={terms => confirmTransition(terms, 'calendar')}

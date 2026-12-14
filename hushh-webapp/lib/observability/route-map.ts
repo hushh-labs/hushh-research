@@ -59,6 +59,7 @@ export const ROUTE_ID_VALUES = [
   "one_calendar",
   "one_files",
   "one_documents",
+  "calendar_book",
   "calendar_reschedule",
   "profile_gmail",
   "profile_gmail_connection",
@@ -250,6 +251,7 @@ export function resolveRouteId(rawPathname: string): RouteId {
     return "profile_google_oauth_return";
   }
   if (pathname === ROUTES.CALENDAR) return "one_calendar";
+  if (pathname === "/calendar/book") return "calendar_book";
   if (pathname === "/calendar/reschedule") return "calendar_reschedule";
   if (pathname === ROUTES.PROFILE_GMAIL) return "profile_gmail";
   if (pathname === ROUTES.PROFILE_GMAIL_CONNECTION)
