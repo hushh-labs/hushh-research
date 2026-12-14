@@ -54,6 +54,7 @@ import type {
   OneLocationRateableVisit,
   OneLocationSosVoicePreference,
   OneLocationGrant,
+  OneLocationReplacedGrant,
   OneLocationMapPreferences,
   OneLocationGeofenceRule,
   OneLocationRequestBlock,
@@ -1728,12 +1729,14 @@ export class OneLocationService {
     envelope: OneLocationEncryptedEnvelope;
     idempotentReplay: boolean;
     recipientAlerted?: boolean | null;
+    replacedGrants?: OneLocationReplacedGrant[];
   }> {
     const created = await apiJsonWithRetry<{
       grant: OneLocationGrant;
       envelope: OneLocationEncryptedEnvelope;
       idempotentReplay: boolean;
       recipientAlerted?: boolean | null;
+      replacedGrants?: OneLocationReplacedGrant[];
     }>(
       "/api/one/location/grants/with-envelope",
       {

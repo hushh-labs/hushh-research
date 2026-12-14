@@ -37,7 +37,7 @@ import {
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
-import type { OneLocationGrant, OneLocationState } from "@/lib/one-location/types";
+import type { OneLocationGrant, OneLocationReplacedGrant, OneLocationState } from "@/lib/one-location/types";
 import {
   FEED_STATE_CHANGED_EVENT,
   feedStateChangeReason,
@@ -63,7 +63,7 @@ export type SharedLocationLedgerValue = {
   error: string | null;
   ensureLoaded: () => Promise<void>;
   refresh: () => Promise<void>;
-  applyOwnerGrant: (grant: OneLocationGrant) => void;
+  applyOwnerGrant: (grant: OneLocationGrant, replacedGrants?: OneLocationReplacedGrant[]) => void;
 };
 
 type SharedLedgerContextValue = {
@@ -394,7 +394,7 @@ export function DirectMessageSharedLedgerProvider({
   }, [loadLocation, userId]);
 
   const applyOwnerGrant = useCallback(
-    (grant: OneLocationGrant) => {
+    (grant: OneLocationGrant, replacedGrants?: OneLocationReplacedGrant[]) => {
       if (!userId) return;
       locationGenerationRef.current += 1;
       locationInFlightRef.current = null;
@@ -406,6 +406,16 @@ export function DirectMessageSharedLedgerProvider({
         OneLocationStateResource.invalidate(userId);
         setLocationLoaded(false);
         if (locationDemandedRef.current) {
+          void loadLocation({ force: true });
+        }
+        return;
+      }
+
+      if (replacedGrants !== undefined) {
+        if (OneLocationStateResource.applyCreatedOwnerGrant(userId, grant, replacedGrants, baseState)) {
+          setLocationState(OneLocationStateResource.readPresentation(userId));
+          setLocationLoaded(true);
+        } else {
           void loadLocation({ force: true });
         }
         return;

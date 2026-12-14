@@ -683,9 +683,17 @@ export function DirectMessageLocationShareDialog({
         grantId = created.grant.id;
         pending.grantId = grantId;
         if (sharedLedger) {
-          sharedLedger.location.applyOwnerGrant(created.grant);
+          if (created.replacedGrants === undefined) {
+            // A legacy receipt cannot identify which historical cards ended.
+            // Read the authority instead of revoking cards by peer inference.
+            await sharedLedger.location.refresh();
+          } else {
+            sharedLedger.location.applyOwnerGrant(created.grant, created.replacedGrants);
+          }
         } else {
-          OneLocationStateResource.invalidate(userId);
+          if (created.replacedGrants === undefined || !OneLocationStateResource.applyCreatedOwnerGrant(
+            userId, created.grant, created.replacedGrants,
+          )) OneLocationStateResource.invalidate(userId);
         }
         dispatchFeedStateChanged("action");
       }
@@ -760,6 +768,9 @@ export function DirectMessageLocationShareDialog({
                 />
                 <p className="text-xs text-muted-foreground">
                   Precision: {precision === "approximate" ? "Approximate area" : "Precise location"}. You can stop sharing anytime from the chat card.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Sharing again replaces your existing live share with {peerDisplayName}.
                 </p>
               </fieldset>
             )}
