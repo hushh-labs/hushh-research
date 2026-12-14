@@ -38,6 +38,7 @@ import { CalendarInsights } from "./calendar-insights";
 import { CalendarAccountSwitcher } from "./calendar-account-switcher";
 import { CalendarScheduleView, scopeAccounts, scopedDayEvents, type SchedulePeriod } from "./calendar-schedule-view";
 import { readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
+import { scheduleDaySnapshot, scheduleRangeSnapshot, storeScheduleDay, storeScheduleRange } from "@/lib/calendar/calendar-schedule-resource";
 import type { BriefItem } from "@/lib/calendar/calendar-schedule-brief";
 import { eventIdentity as focusEventIdentity } from "@/lib/calendar/calendar-focus-blocks";
 import type { ScheduleTaskActions, ScheduleTasks } from "@/lib/calendar/use-schedule-tasks";
@@ -217,9 +218,12 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const request = useRef(0);
   const tokenGetter = useRef(getIdToken); tokenGetter.current = getIdToken;
   const [snapshot, setSnapshot] = useState<{ key: string; value: CalendarBoardDay | null; error: string | null }>({ key: "", value: null, error: null });
-  const board = snapshot.key === key ? snapshot.value : null;
+  // Coming back to Calendar, or to a day already seen, shows its last complete answer at once while the
+  // read below re-checks it. Only a day with no answer yet shows the loading state.
+  const remembered = snapshot.key === key ? null : scheduleDaySnapshot(key);
+  const board = snapshot.key === key ? snapshot.value : remembered;
   const error = snapshot.key === key ? snapshot.error : null;
-  const loading = snapshot.key !== key;
+  const loading = snapshot.key !== key && !remembered;
   const [selected, setSelected] = useState<Selection | null>(null);
   const people = useMemo(() => calendarEventPeople(calendarPeople, board?.people, userId), [calendarPeople, board?.people, userId]);
   const [booking, setBooking] = useState<BookingOpening | null>(null);
@@ -258,9 +262,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         const firebaseIdToken = await tokenGetter.current();
         if (!isCurrent()) return;
         const value = await readScheduleDay({ firebaseIdToken, date, timeZone: zone, durationMinutes: BOARD_MIN_OPENING_MINUTES, accountId: onlyId, accountEmail: onlyEmail, signal: controller.signal, isEffectCurrent: isCurrent });
-        if (isCurrent()) setSnapshot({ key, value, error: null });
+        if (isCurrent()) { setSnapshot({ key, value, error: null }); if (value.complete) storeScheduleDay(key, value); }
       } catch (failure) {
-        if (isCurrent()) setSnapshot(previous => ({ key, value: previous.key === key ? previous.value : null, error: failure instanceof Error ? failure.message : "Calendar could not be checked." }));
+        if (isCurrent()) setSnapshot(previous => ({ key, value: previous.key === key ? previous.value : scheduleDaySnapshot(key), error: failure instanceof Error ? failure.message : "Calendar could not be checked." }));
       }
     })();
     return () => { controller.abort(); request.current += 1; };
@@ -269,7 +273,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   // window, the owner or an account changes, not when another day in it is picked.
   const rangeFrom = period === "month" ? monthGrid(date)[0]! : weekStart(date);
   const rangeTo = period === "month" ? monthGrid(date).at(-1)! : shiftDate(weekStart(date), 6);
-  const rangeKey = `${userId}:${rangeFrom}:${rangeTo}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}:${revision}`;
+  const rangeBase = `${userId}:${rangeFrom}:${rangeTo}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
+  const rangeKey = `${rangeBase}:${revision}`;
   const rangeCurrent = useRef(rangeKey); rangeCurrent.current = rangeKey;
   const [rangeSnapshot, setRangeSnapshot] = useState<{ key: string; value: CalendarBoardRange | null; error: string | null }>({ key: "", value: null, error: null });
   useEffect(() => {
@@ -282,7 +287,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         const firebaseIdToken = await tokenGetter.current();
         if (!isCurrent()) return;
         const value = await readScheduleRange({ firebaseIdToken, startDate: rangeFrom, endDate: rangeTo, timeZone: zone, accountId: onlyId, accountEmail: onlyEmail, signal: controller.signal, isEffectCurrent: isCurrent });
-        if (isCurrent()) setRangeSnapshot({ key: rangeKey, value, error: null });
+        if (isCurrent()) { setRangeSnapshot({ key: rangeKey, value, error: null }); if (value.complete) storeScheduleRange(rangeBase, value); }
       } catch (failure) {
         if (isCurrent()) setRangeSnapshot(previous => ({ key: rangeKey, value: previous.value, error: failure instanceof Error ? failure.message : "Booked days could not be checked." }));
       }
@@ -290,7 +295,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rangeKey, tab]);
-  const range = rangeSnapshot.value && rangeSnapshot.value.start_date === rangeFrom && rangeSnapshot.value.end_date === rangeTo && rangeSnapshot.value.time_zone === zone ? rangeSnapshot.value : null;
+  const coversRange = (value: CalendarBoardRange | null): value is CalendarBoardRange => Boolean(value && value.start_date === rangeFrom && value.end_date === rangeTo && value.time_zone === zone);
+  const range = coversRange(rangeSnapshot.value) ? rangeSnapshot.value : (() => { const remembered = scheduleRangeSnapshot(rangeBase); return coversRange(remembered) ? remembered : null; })();
   usePeriodicTask(`calendar-board:${userId}`, 60_000, () => {
     if (tab === "board" && !selectedRef.current && !bookingRef.current && !actionBusy && !busy) setRevision(value => value + 1);
   }, { enabled: tab === "board" });
