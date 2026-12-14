@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useEffect, useSyncExternalStore, type CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
 import { localCompanyMark } from "@/lib/kai/company-mark";
@@ -168,9 +168,16 @@ export function SymbolAvatar({
   const state = useArtworkState(source);
   const markerGlyph = getMarkerGlyph(symbol, isCash);
   const sizeClasses = SIZE_CLASSES[size];
-  // Never paint a blank white circle while a remote logo is pending or blocked:
-  // show the crisp branded monogram until the image actually decodes cleanly.
-  const showLoadedLogo = Boolean(source && state === "loaded");
+  const isFallback = !source || state === "fallback";
+  const isLoaded = Boolean(source && state === "loaded");
+
+  // If a remote logo CDN hangs or stalls, fall back cleanly to the branded monogram
+  // instead of leaving an empty circle indefinitely.
+  useEffect(() => {
+    if (!source || state !== "pending" || !/^https?:\/\//i.test(source)) return;
+    const timer = window.setTimeout(() => settleArtwork(source, false), 3500);
+    return () => window.clearTimeout(timer);
+  }, [source, state]);
 
   return (
     <span
@@ -178,19 +185,21 @@ export function SymbolAvatar({
       data-symbol-artwork={state}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border",
-        showLoadedLogo
+        isLoaded
           ? !localMark && DARK_BACKING_LOGO_SYMBOLS.has(normalizedSymbol)
             ? "border-slate-700/60 bg-slate-900"
             : "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
-          : "font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
+          : isFallback
+            ? "font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]"
+            : "border-border/50 bg-muted/75",
         sizeClasses.shell,
         sizeClasses.text,
         className,
       )}
-      style={!showLoadedLogo ? getIconStyle(symbol || name || "holding", isCash) : undefined}
+      style={isFallback ? getIconStyle(symbol || name || "holding", isCash) : undefined}
       aria-hidden="true"
     >
-      {!showLoadedLogo && <span>{markerGlyph}</span>}
+      {isFallback ? <span>{markerGlyph}</span> : null}
       {source && state !== "fallback" ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
@@ -198,19 +207,14 @@ export function SymbolAvatar({
           src={source}
           alt=""
           className={cn(
-            "absolute object-contain transition-opacity duration-150",
+            "object-contain transition-opacity duration-150",
             sizeClasses.image,
-            showLoadedLogo ? "opacity-100" : "opacity-0",
+            isLoaded ? "opacity-100" : "opacity-0",
           )}
           loading={loading}
           decoding="async"
           referrerPolicy="no-referrer"
-          onLoad={event =>
-            settleArtwork(
-              source,
-              event.currentTarget.naturalWidth > 4 && event.currentTarget.naturalHeight > 4,
-            )
-          }
+          onLoad={event => settleArtwork(source, event.currentTarget.naturalWidth > 4)}
           onError={() => settleArtwork(source, false)}
         />
       ) : null}

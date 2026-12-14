@@ -592,6 +592,11 @@ export function AnalysisSummaryView({
         )
       : null;
 
+  const confidencePct =
+    typeof entry.confidence === "number" && Number.isFinite(entry.confidence) && entry.confidence > 0
+      ? Math.round(entry.confidence * 100)
+      : null;
+
   return (
     <div
       className={cn(financeStyles.detail, "mx-auto w-full space-y-4 pt-1")}
@@ -667,6 +672,11 @@ export function AnalysisSummaryView({
           <div className="flex flex-wrap items-center justify-between gap-2">
             {compact ? null : <span className="text-sm font-semibold text-foreground">Plain-English Verdict</span>}
             <div className="flex flex-wrap items-center gap-2">
+              {!decisionPresentation.recommendationUnavailable && confidencePct !== null ? (
+                <span className="text-xs font-medium tabular-nums text-muted-foreground">
+                  {confidencePct}% conviction
+                </span>
+              ) : null}
               <span className="text-xs font-medium text-muted-foreground">Analysis price as of {updatedAt}</span>
             </div>
           </div>
@@ -730,82 +740,83 @@ export function AnalysisSummaryView({
             ) : null}
           </div>
 
-          {!compact ? (
-            <details className="rounded-xl border border-border/60 bg-background/60 px-3.5 py-2.5">
-              <summary className="cursor-pointer select-none text-xs font-semibold text-muted-foreground hover:text-foreground">
-                View detailed specialist scores &amp; technical breakdown
-              </summary>
-              <div className="mt-3 space-y-3">
-                {agentVotes.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1.5" aria-label="Committee votes">
-                    {agentVotes.map((item) => (
-                      <span
-                        key={item.agent}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background px-2.5 py-0.5 text-[11px] font-medium text-foreground"
-                      >
-                        <span
-                          className={cn(
-                            "h-1.5 w-1.5 rounded-full",
-                            item.tone === "positive" && "bg-emerald-500",
-                            item.tone === "negative" && "bg-rose-500",
-                            item.tone === "neutral" && "bg-amber-500"
-                          )}
-                          aria-hidden="true"
-                        />
-                        <span className="text-muted-foreground">{item.agent}:</span>
-                        <span>{item.label}</span>
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
-                <ScoreBar
-                  label="Company Strength"
-                  value={companyStrength}
-                  tone="neutral"
-                  description={companyStrengthDetail}
-                />
-                <ScoreBar
-                  label="Market Trend"
-                  value={marketTrendScore}
-                  valueLabel={marketTrendLabel}
-                  tone={marketTrendTone}
-                  description={marketTrendDetail}
-                />
-                <ScoreBar
-                  label="Fair Value"
-                  value={fairValueScore}
-                  valueLabel={fairValueLabel}
-                  tone={fairValueTone}
-                  description={fairValueDetail}
-                />
-                {keyMetrics.length > 0 ? (
-                  <div className="border-t border-border pt-3">
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Financial metrics
+          {!compact && agentVotes.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5" aria-label="Committee votes">
+              {agentVotes.map((item) => (
+                <span
+                  key={item.agent}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background px-2.5 py-0.5 text-[11px] font-medium text-foreground"
+                >
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      item.tone === "positive" && "bg-emerald-500",
+                      item.tone === "negative" && "bg-rose-500",
+                      item.tone === "neutral" && "bg-amber-500"
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="text-muted-foreground">{item.agent}:</span>
+                  <span>{item.label}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
+
+          <div className="space-y-3 border-t border-border/60 pt-3">
+            <ScoreBar
+              label="Company Strength"
+              value={companyStrength}
+              tone="neutral"
+              description={compact ? undefined : companyStrengthDetail}
+            />
+            <ScoreBar
+              label="Market Trend"
+              value={marketTrendScore}
+              valueLabel={marketTrendLabel}
+              tone={marketTrendTone}
+              description={compact ? undefined : marketTrendDetail}
+            />
+            <ScoreBar
+              label="Fair Value"
+              value={fairValueScore}
+              valueLabel={fairValueLabel}
+              tone={fairValueTone}
+              description={compact ? undefined : fairValueDetail}
+            />
+          </div>
+
+          {!compact && keyMetrics.length > 0 ? (
+            <div className="border-t border-border pt-3">
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Financial metrics
+              </p>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                {keyMetrics.map((metric) => (
+                  <div
+                    key={metric.label}
+                    className="rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5"
+                  >
+                    <p className="text-[11px] font-medium text-muted-foreground">{metric.label}</p>
+                    <p className="mt-0.5 text-xs font-semibold tabular-nums text-foreground">
+                      {metric.value}
                     </p>
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
-                      {keyMetrics.map((metric) => (
-                        <div
-                          key={metric.label}
-                          className="rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5"
-                        >
-                          <p className="text-[11px] font-medium text-muted-foreground">{metric.label}</p>
-                          <p className="mt-0.5 text-xs font-semibold tabular-nums text-foreground">
-                            {metric.value}
-                          </p>
-                        </div>
-                      ))}
-                    </div>
                   </div>
-                ) : null}
-                {!embedded && onOpenDebate ? (
-                  <div className="pt-1">
-                    <Button type="button" variant="none" effect="fade" size="sm" onClick={onOpenDebate}>
-                      <Icon icon={Scale} size="sm" className="mr-1" aria-hidden="true" />
-                      Open Full Specialist Notes
-                    </Button>
-                  </div>
-                ) : null}
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {!compact && !embedded && onOpenDebate ? (
+            <details className="rounded-xl border border-border/60 bg-background/60 px-3.5 py-2">
+              <summary className="cursor-pointer select-none text-xs font-semibold text-muted-foreground hover:text-foreground">
+                Specialist transcripts &amp; debate log
+              </summary>
+              <div className="pt-2">
+                <Button type="button" variant="none" effect="fade" size="sm" onClick={onOpenDebate}>
+                  <Icon icon={Scale} size="sm" className="mr-1" aria-hidden="true" />
+                  Open Full Specialist Notes
+                </Button>
               </div>
             </details>
           ) : null}
