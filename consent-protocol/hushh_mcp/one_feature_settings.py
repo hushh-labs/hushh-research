@@ -55,8 +55,8 @@ def one_private_meeting_files_enabled() -> bool:
 def one_finance_chat_semantic_brain_enabled() -> bool:
     """Runtime capability switch for #10829 Finance x One Chat semantic brain.
 
-    Default ON in Dev (`dev` / `development`), default OFF in UAT, Production,
-    and test/unspecified environments unless explicitly toggled via
+    Default ON in Dev and UAT (`dev` / `development` / `uat`), default OFF in
+    Production and test/unspecified environments unless explicitly toggled via
     `ONE_FINANCE_CHAT_SEMANTIC_BRAIN` (or `BACKEND_RUNTIME_CONFIG_JSON`).
     Explicit falsy values disable it instantaneously across every environment.
     """
@@ -68,7 +68,7 @@ def one_finance_chat_semantic_brain_enabled() -> bool:
     if explicit in {"0", "false", "no", "off", "disabled"}:
         return False
     env = (_clean_env("HUSHH_DEPLOY_ENV") or _clean_env("ENVIRONMENT")).lower()
-    return env in {"dev", "development"}
+    return env in {"dev", "development", "uat"}
 
 
 def one_finance_cross_agent_flywheel_enabled(user_id: str = "") -> bool:
