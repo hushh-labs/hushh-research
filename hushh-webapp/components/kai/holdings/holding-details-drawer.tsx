@@ -289,7 +289,7 @@ export function HoldingDetailsDrawer({
                 <DetailRow label="Cost basis" value={money(holding?.costBasis ?? null, holding?.currency)} />
                 <DetailRow
                   label="Portfolio weight"
-                  value={holding ? `${holding.portfolioWeightPct.toFixed(2)}%` : "—"}
+                  value={holding?.portfolioWeightPct != null ? `${holding.portfolioWeightPct.toFixed(2)}%` : "—"}
                 />
                 <DetailRow label="Sector" value={holding?.sector || "Unclassified"} />
                 <DetailRow label="Valuation source" value={holding?.source || "Not supplied by source"} />
