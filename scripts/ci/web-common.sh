@@ -30,6 +30,13 @@ web_ci_install() {
   web_dir="$(web_ci_dir)"
   cd "$web_dir"
 
+  # A symlink must pass the same owner and lock checks even if a prior
+  # step claims to have installed dependencies. Never remove a borrowed link.
+  if [ -L node_modules ]; then
+    local_npm_ci --prefer-offline --no-audit --progress=false
+    return
+  fi
+
   if [ "${WEB_CI_CLEAN_INSTALL:-0}" = "1" ]; then
     rm -rf node_modules
   fi
@@ -71,6 +78,10 @@ web_ci_build() {
   web_dir="$(web_ci_dir)"
   cd "$web_dir"
 
+  local build_script=build
+  # Turbopack cannot resolve linked dependencies outside the project root.
+  if [ -L node_modules ]; then build_script=build:webpack; fi
+
   BACKEND_URL="${BACKEND_URL:-https://api.example.com}" \
   PYTHON_API_URL="${PYTHON_API_URL:-${BACKEND_URL:-https://api.example.com}}" \
   DEVELOPER_API_URL="${DEVELOPER_API_URL:-${BACKEND_URL:-https://api.example.com}}" \
@@ -83,7 +94,7 @@ web_ci_build() {
   NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET="${NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET:-dummy-project.appspot.com}" \
   NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID="${NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID:-123456789}" \
   NEXT_PUBLIC_FIREBASE_APP_ID="${NEXT_PUBLIC_FIREBASE_APP_ID:-1:123456789:web:abcdef123456}" \
-  npm run build
+  npm run "$build_script"
 }
 
 web_ci_changed_files() {
