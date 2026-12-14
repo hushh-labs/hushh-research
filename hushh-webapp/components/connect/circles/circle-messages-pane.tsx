@@ -35,7 +35,7 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
   active?: boolean;
   initialCircleId?: string | null;
   onThreadOpenChange?: (open: boolean) => void;
-  onCircleCountChange?: (count: number) => void;
+  onCircleCountChange?: (count: number | null) => void;
   laneSwitcher?: ReactNode;
   headerActions?: ReactNode;
   profileAction?: ReactNode;
@@ -45,10 +45,14 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
   const vault = useContext(VaultContext);
   const token = vault?.vaultOwnerToken ?? null;
   const ownerId = userId;
-  const [loaded, setLoaded] = useState<{ token: string; ownerId: string; circles: OneLocationCircleSummary[] } | null>(null);
+  const vaultKey = vault?.vaultKey ?? null;
+  const directoryScope = useMemo(() => ({ ownerId, token, vaultKey }), [ownerId, token, vaultKey]);
+  const [loaded, setLoaded] = useState<{ scope: typeof directoryScope; circles: OneLocationCircleSummary[] } | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(initialCircleId);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(false);
+  const [loadingScope, setLoadingScope] = useState<typeof directoryScope | null>(null);
+  const [errorScope, setErrorScope] = useState<typeof directoryScope | null>(null);
+  const loading = loadingScope === directoryScope;
+  const error = errorScope === directoryScope;
   const [search, setSearch] = useState("");
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [unlockOpen, setUnlockOpen] = useState(false);
@@ -77,12 +81,13 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
   });
 
   useEffect(() => {
-    if (!token || !ownerId) return;
+    const { token, ownerId, vaultKey } = directoryScope;
+    if (!token || !ownerId || !vaultKey) return;
     let active = true;
     let requestVersion = 0;
     const refresh = async () => {
       const version = ++requestVersion;
-      setLoading(true);
+      setLoadingScope(directoryScope);
       try {
         // The directory also contains Trusted/SMS circles. Their private
         // roster contracts exclude group chat, even with active membership.
@@ -90,12 +95,12 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
           (circle) => !circle.isSystem && !circle.systemKind,
         );
         if (!active || version !== requestVersion) return;
-        setLoaded({ token, ownerId, circles });
-        setError(false);
+        setLoaded({ scope: directoryScope, circles });
+        setErrorScope(null);
       } catch {
-        if (active && version === requestVersion) setError(true);
+        if (active && version === requestVersion) setErrorScope(directoryScope);
       } finally {
-        if (active && version === requestVersion) setLoading(false);
+        if (active && version === requestVersion) setLoadingScope(current => current === directoryScope ? null : current);
       }
     };
     const onChatChanged = (event: Event) => {
@@ -114,15 +119,15 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
       window.removeEventListener("focus", refresh);
       window.removeEventListener(CIRCLE_CHAT_CHANGED, onChatChanged);
     };
-  }, [token, ownerId, refreshRevision]);
+  }, [directoryScope, refreshRevision]);
 
-  const circles = useMemo(() => loaded?.token === token && loaded.ownerId === ownerId ? loaded.circles : [], [loaded, token, ownerId]);
-  useEffect(() => { onCircleCountChange?.(circles.length); }, [circles.length, onCircleCountChange]);
+  const directoryReady = loaded?.scope === directoryScope;
+  const circles = useMemo(() => loaded?.scope === directoryScope ? loaded.circles : [], [loaded, directoryScope]);
+  useEffect(() => { onCircleCountChange?.(directoryReady ? circles.length : null); }, [directoryReady, circles.length, onCircleCountChange]);
   const normalizedSearch = search.trim().toLocaleLowerCase();
   const visibleCircles = circles.filter(circle => circle.name.toLocaleLowerCase().includes(normalizedSearch));
   const selected = circles.find((circle) => circle.id === selectedId) ?? null;
   const selectedCircleId = selected?.id ?? null;
-  const vaultKey = vault?.vaultKey ?? null;
   // Keep the encrypted session stable while shell/header state rerenders.
   // A new object restarts chat initialization and its long-poll connection.
   const candidateSession = useMemo(() => selectedCircleId && ownerId && token && vaultKey ? {
@@ -156,11 +161,11 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
   }, [active, sessionCircleId, onThreadOpenChange]);
 
   useEffect(() => {
-    if (!selectedId || !loaded || loaded.ownerId !== ownerId || loaded.token !== token) return;
+    if (!selectedId || !loaded || loaded.scope !== directoryScope) return;
     if (loaded.circles.some((circle) => circle.id === selectedId)) return;
     setSelectedId(null);
     if (active) writeLastMessagesSelection(ownerId, { lane: "circles", circleId: null });
-  }, [active, loaded, ownerId, selectedId, token]);
+  }, [active, loaded, ownerId, selectedId, directoryScope]);
 
   return <div className={styles.pane} data-circle-messages-pane data-active={active ? "true" : "false"} aria-hidden={!active} inert={!active}>
     <AgentDockPortal enabled={active && (!selected || !session)} visible={false} suppressed>{null}</AgentDockPortal>
@@ -177,7 +182,8 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
             <Plus aria-hidden="true" className="size-5" />
           </Link>
           <button type="button" className={peopleStyles.refreshButton} aria-label="Refresh circles"
-            disabled={loading || !token || !ownerId} onClick={() => setRefreshRevision(current => current + 1)}>
+            disabled={loading || !token || !ownerId || !vaultKey} aria-busy={loading}
+            onClick={() => setRefreshRevision(current => current + 1)}>
             <RefreshCw aria-hidden="true" className={`size-4${loading ? " animate-spin motion-reduce:animate-none" : ""}`} />
           </button>
           {profileAction}
@@ -198,13 +204,13 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
         <p>Unlock One to view your circles.</p>
         {user ? <button type="button" className={quietStyles.action} onClick={() => setUnlockOpen(true)}>Unlock One</button> : null}
       </div> : null}
-      {loading && !circles.length ? <p role="status" className={styles.notice}>Loading circles…</p> : null}
+      {token && vaultKey && !error && (!directoryReady || loading) && !circles.length ? <p role="status" className={styles.notice}>Loading circles…</p> : null}
       {error ? <div role="alert" className={styles.empty}>
         <p>Circles are unavailable.</p>
         <button type="button" className={quietStyles.action} disabled={loading || !token || !ownerId}
           onClick={() => setRefreshRevision(current => current + 1)}>Try again</button>
       </div> : null}
-      {!loading && !error && token && vault?.vaultKey && !circles.length ? <div className={styles.empty}>
+      {directoryReady && !loading && !error && token && vault?.vaultKey && !circles.length ? <div className={styles.empty}>
         <UsersRound aria-hidden="true" className="size-7" />
         <p>No circles yet</p>
         <div className={styles.emptyActions}>
