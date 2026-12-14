@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -154,8 +155,16 @@ class Clock:
 
 
 @pytest.fixture
-def clock() -> Clock:
-    return Clock(T0)
+def clock(monkeypatch) -> Clock:
+    # The real token primitive reads the wall clock for issuance and expiry.
+    # Bind it to the test clock so terms are judged by one time, not two.
+    import hushh_mcp.consent.token as token_module
+
+    test_clock = Clock(T0)
+    monkeypatch.setattr(
+        token_module, "time", SimpleNamespace(time=lambda: test_clock.now.timestamp())
+    )
+    return test_clock
 
 
 @pytest.fixture
@@ -316,14 +325,10 @@ async def test_flow_is_refused_without_a_live_subscription(service, store, clock
     assert SUBSCRIPTION_FLOW not in store.actions()
 
 
-async def test_a_colliding_token_is_refused_without_revoking_the_live_one(
-    service, store, monkeypatch
-):
+async def test_a_colliding_token_is_refused_without_revoking_the_live_one(service, store):
     # Tokens carry no nonce: same subscriber, scope, term end and millisecond
-    # yield the same string. The second grant must fail without harming the first.
-    import hushh_mcp.consent.token as token_module
-
-    monkeypatch.setattr(token_module.time, "time", lambda: T0.timestamp())
+    # (the fixed test clock) yield the same string. The second grant must fail
+    # without harming the first.
     first = await _create(service)
 
     await _refused(_create(service, piece_ref="pkm:other"), "SUBSCRIPTION_CONFLICT")
