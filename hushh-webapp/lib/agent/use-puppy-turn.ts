@@ -132,7 +132,7 @@ function streamCallbacks(input: {
       window.performance.mark("puppy.turn.dispatched");
     },
     onThinking: (text: string) => {
-      if (signal.aborted || painter.live.text) return;
+      if (signal.aborted || !text || painter.live.text) return;
       if (!painter.live.thinking) {
         thinkingStartedAt = Date.now();
         painter.live.thoughtMs = null;
@@ -143,7 +143,7 @@ function streamCallbacks(input: {
       painter.schedule();
     },
     onToken: (text: string) => {
-      if (signal.aborted) return;
+      if (signal.aborted || !text) return;
       if (!painter.live.text) {
         if (thinkingStartedAt) painter.live.thoughtMs = Date.now() - thinkingStartedAt;
         enterStage("answering");
@@ -217,10 +217,10 @@ async function runPuppyTurn(run: TurnRun): Promise<PuppyConversation | undefined
   // answered this turn. Name a model only when this response reports it.
   if (response.modelReported)
     run.update((turns) => turns.map((turn) => turn.id === run.ids.assistant ? { ...turn, model: response.model } : turn));
-  window.performance.mark("puppy.turn.complete");
   if (run.saved && !response.degraded) {
     if (!response.conversation || response.conversation.id !== run.conversationId ||
         response.conversation.revision !== run.saved.revision + 1) throw new Error("PUPPY_SAVE_FAILED");
+    window.performance.mark("puppy.turn.saved");
     return response.conversation;
   }
   return undefined;
@@ -301,10 +301,13 @@ export function usePuppyTurn({
           deadline = window.setTimeout(abortAtDeadline, PUPPY_INFERENCE_DEADLINE_MS);
         },
       });
-      if (saved && row && !controller.signal.aborted) saved.onSaved(row);
+      controller.signal.throwIfAborted();
+      if (saved && row) saved.onSaved(row);
+      window.performance.mark("puppy.turn.complete");
     } catch (cause) {
       const { reason, ...outcome } = classifyFailure(cause, controller.signal, progress.phase);
-      window.performance.mark("puppy.turn.failed");
+      window.performance.mark(outcome.timedOut ? "puppy.turn.timed-out" :
+        outcome.cancelled ? "puppy.turn.cancelled" : "puppy.turn.failed");
       painter.flush();
       recordFailure(update, ids, {
         message: puppyFailureMessage(reason, outcome, machine),
@@ -318,7 +321,8 @@ export function usePuppyTurn({
   }, [chatModel, conversationId, enterStage, machine, saved, update, userId, vaultOwnerToken]);
 
   const stop = useCallback(() => {
-    if (!requestRef.current) return;
+    if (!requestRef.current || requestRef.current.signal.aborted) return;
+    window.performance.mark("puppy.turn.stop-requested");
     setStage("stopping");
     requestRef.current.abort();
   }, [setStage]);
