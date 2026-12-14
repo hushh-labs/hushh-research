@@ -356,7 +356,10 @@ function conversationLabel(conversation: DirectMessageConversation): string {
   return conversation.peerDisplayName || "Connection";
 }
 
-function conversationPreview(conversation: DirectMessageConversation): string {
+type InboxConversation = DirectMessageConversation & { latestMessageRemoval?: { messageId: string } };
+
+function conversationPreview(conversation: InboxConversation): string {
+  if (conversation.latestMessageRemoval) return "Message deleted";
   const latest = conversation.latestMessage;
   if (!latest) return "Start a conversation";
   if (latest.deletedForEveryoneAt) return "Message deleted";
@@ -464,7 +467,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const cacheSession = useRef<object | null>(null);
   const [storedInbox, setInbox] = useState<{
     ownerId: string;
-    items: DirectMessageConversation[];
+    items: InboxConversation[];
     nextCursor: string | null;
   } | null>(null);
   const inboxSnapshot = useRef(storedInbox); inboxSnapshot.current = storedInbox;
@@ -1889,31 +1892,59 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   };
 
   const confirmDelete = () => {
-    if (!user || !isCurrentRead || !deleteRequest || deleteRequest.message.conversationId !== activeConversationId) return;
+    if (!user || !userId || !isCurrentRead || !deleteRequest || deleteRequest.message.conversationId !== activeConversationId) return;
     const { message, scope } = deleteRequest;
     const generation = selectionGeneration.current;
+    const isCurrent = () => generation === selectionGeneration.current && ownerRef.current === userId && selectionRef.current === routeSelection;
     void (async () => {
       try {
         const idToken = await user.getIdToken();
-        if ((generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection)) return;
+        if (!isCurrent()) return;
         const result = await DirectMessagesService.deleteMessage({
           idToken,
           conversationId: message.conversationId,
           messageId: message.id,
           scope,
         });
-        if ((generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection)) return;
+        if (!isCurrent()) return;
         loadGeneration.current += 1;
         if (result.message) replaceMessage(result.message);
         else {
           reconcileReplyDrafts([], [message]);
           setMessages((current) => current.filter((item) => item.id !== message.id || item.conversationId !== message.conversationId));
         }
+        // The confirmed removal must disappear from previews even if the next
+        // inbox read is slow or fails. This presentation marker grants no read
+        // authority and is replaced by the authoritative conversation snapshot.
+        const latestMessageRemoval = { messageId: message.id };
+        setInbox(current => current?.ownerId === userId ? { ...current,
+          items: current.items.map(item => item.id === message.conversationId && item.latestMessage?.id === message.id
+            ? { ...item, latestMessage: result.message, latestMessageRemoval } : item),
+        } : current);
+        setThread(current => current.conversation?.id === message.conversationId && current.conversation.latestMessage?.id === message.id
+          ? { ...current, conversation: { ...current.conversation, latestMessage: result.message } } : current);
+        CacheSyncService.onDirectMessagesMutated(userId);
+        cacheSession.current = DirectMessagesResourceService.beginRequest(userId);
+        void loadInbox({ preserveItems: true });
+        // A head refresh can omit an older, already-paginated conversation.
+        // Read its canonical metadata without guessing from partial history.
+        void DirectMessagesService.getConversationMessages({ idToken, conversationId: message.conversationId, limit: 1 })
+          .then(history => {
+            if (!isCurrent() || history.conversation.id !== message.conversationId ||
+              history.conversation.peerPersonRef !== thread.conversation?.peerPersonRef) return;
+            const latest = history.conversation.latestMessage;
+            if (latest && latest.conversationId !== message.conversationId) return;
+            if (latest?.id === message.id && (scope === "me" || !latest.deletedForEveryoneAt)) return;
+            setInbox(current => current?.ownerId === userId ? { ...current,
+              items: current.items.map(item => item.id === message.conversationId && item.latestMessageRemoval === latestMessageRemoval
+                ? history.conversation : item),
+            } : current);
+          }).catch(() => { /* The confirmed removal remains visible if its metadata read fails. */ });
         setMessageActionError(null);
         setDeleteRequest(null);
         setActiveMessageActions(null);
       } catch {
-        if ((generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection)) return;
+        if (!isCurrent()) return;
         setDeleteRequest(null);
         setMessageActionError({
           messageId: message.id,
