@@ -454,6 +454,39 @@
   outline: none;
 }
 
+.threadSearchResults {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 0.5rem;
+  padding-inline: 1rem;
+  border-bottom: 1px solid var(--one-chat-divider);
+}
+
+.threadSearchNavigation {
+  display: flex;
+  margin-left: auto;
+}
+
+.threadSearchNavigation button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.messageSearchHighlight {
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--app-accent) 20%, transparent);
+  color: inherit;
+}
+
+.messageList [data-search-current="true"] .messageSearchHighlight {
+  background: color-mix(in oklab, var(--app-accent) 38%, transparent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .messageList {
   /* Transcript-local action layers stay below the sibling latest control. */
   isolation: isolate;

@@ -78,6 +78,7 @@ import {
   MessageCircle,
   Mic,
   ChevronDown,
+  ChevronUp,
   Pencil,
   Play,
   RefreshCw,
@@ -128,7 +129,8 @@ import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadat
 
 import styles from "./direct-messages-page.module.css";
 import quietStyles from "./messages-quiet-action.module.css";
-import { DirectMessageSharedContent, directMessagePlainText } from "./direct-message-shared-content";
+import { DirectMessageSharedContent, MessageSearchText, directMessagePlainText } from "./direct-message-shared-content";
+import { messageSearchHasMatch } from "@/lib/direct-messages/message-search";
 import { DirectMessageSharedLedgerProvider } from "./direct-message-shared-ledger-context";
 import {
   DirectMessageAnswerRequestDialog,
@@ -573,8 +575,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const documentInputRef = useRef<HTMLInputElement | null>(null);
   const editingInputRef = useRef<HTMLTextAreaElement | null>(null);
   const editDraftGeneration = useRef(0);
-  const [messageSearchOpen, setMessageSearchOpen] = useState(false);
+  const [messageSearchScope, setMessageSearchScope] = useState<string | null>(null);
   const [messageSearchQuery, setMessageSearchQuery] = useState("");
+  const [messageSearchTarget, setMessageSearchTarget] = useState<string | null>(null);
   const messageSearchRef = useRef(messageSearchQuery); messageSearchRef.current = messageSearchQuery;
 
   const hasRouteSelection = Boolean(resolvingSelection || requestedPersonRef || requestedConversationId);
@@ -583,6 +586,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     : requestedConversationId ? `conversation:${requestedConversationId}` : null;
   const readScope = userId && selectedRouteKey
     ? JSON.stringify([userId, selectedRouteKey]) : null;
+  const messageSearchOpen = readScope !== null && messageSearchScope === readScope;
+  const setMessageSearchOpen = useCallback((open: boolean) => setMessageSearchScope(open ? readScope : null), [readScope]);
   const isCurrentRead = readScope !== null && settledReadScopes.includes(readScope);
   // Reuse the owner-bound read admission for main's loading/status UI. A
   // second route-only completion key could re-admit another owner's thread.
@@ -617,8 +622,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setDeleteRequest(null);
     setComposerError(null);
     setMessageActionError(null);
+    setMessageSearchOpen(false);
+    setMessageSearchQuery("");
+    setMessageSearchTarget(null);
     return invalidateOperations;
-  }, [invalidateOperations, readScope]);
+  }, [invalidateOperations, readScope, setMessageSearchOpen]);
 
   useLayoutEffect(() => {
     invalidateInboxRead();
@@ -845,11 +853,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       inboxLoadGeneration.current += 1;
     };
   }, []);
-
-  useEffect(() => {
-    setMessageSearchOpen(false);
-    setMessageSearchQuery("");
-  }, [activeConversationId]);
 
   const editingMessageId = editingMessage?.id;
 
@@ -1374,7 +1377,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     ? buildPersonProfileRoute(thread.peerPersonRef, { from: ROUTES.ONE_MESSAGES })
     : null;
   const admittedMessages = isCurrentRead ? messages : [];
-  const normalizedMessageSearch = messageSearchQuery.trim().toLocaleLowerCase();
+  const normalizedMessageSearch = messageSearchOpen && isCurrentRead ? messageSearchQuery.trim() : "";
   // The inbox is already an authenticated latest-message snapshot. Show it
   // while the full history refreshes, without making it a pagination boundary
   // or granting message actions, receipts, attachment reads or send permission.
@@ -1386,18 +1389,35 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     ? latestPreview && latestPreview.conversationId === selectedInboxItem?.id
       ? mergeMessages(messages, [latestPreview]) : messages
     : [];
-  const visibleMessages = normalizedMessageSearch
-    ? displayMessages.filter((message) =>
-        [walletMessagePreview(message.content), message.replyTo ? walletMessagePreview(message.replyTo.content) : null]
-          .filter(Boolean)
-          .join(" ")
-          .toLocaleLowerCase()
-          .includes(normalizedMessageSearch),
-      )
-    : displayMessages;
+  // Search navigates the transcript rather than removing the surrounding context.
+  // Only live human text is searchable; opaque shares retain their own authorization owner.
+  const visibleMessages = displayMessages;
+  const messageSearchMatches = normalizedMessageSearch
+    ? admittedMessages.filter(message => !message.deletedForEveryoneAt &&
+      [directMessagePlainText(message.content), message.replyTo && !message.replyTo.deletedForEveryoneAt
+        ? directMessagePlainText(message.replyTo.content) : null]
+        .some(text => text !== null && messageSearchHasMatch(text, normalizedMessageSearch)))
+    : [];
+  const messageSearchIndex = Math.max(0, messageSearchMatches.findIndex(message => message.id === messageSearchTarget));
+  const activeSearchMessageId = messageSearchMatches[messageSearchIndex]?.id ?? null;
   const messageSearchSummary = normalizedMessageSearch
-    ? `${visibleMessages.length} ${visibleMessages.length === 1 ? "match" : "matches"}`
+    ? messageSearchMatches.length ? `${messageSearchIndex + 1} of ${messageSearchMatches.length} · loaded messages` : "No matches in loaded messages"
     : "";
+  const moveMessageSearch = (direction: number) => {
+    if (!messageSearchMatches.length) return;
+    const index = (messageSearchIndex + direction + messageSearchMatches.length) % messageSearchMatches.length;
+    setMessageSearchTarget(messageSearchMatches[index]!.id);
+  };
+  useLayoutEffect(() => {
+    const list = messageListRef.current;
+    const target = activeSearchMessageId && list?.querySelector<HTMLElement>(`[data-chat-message="${CSS.escape(activeSearchMessageId)}"]`);
+    if (!list || !target) return;
+    setMessageSearchTarget(activeSearchMessageId);
+    atBottomRef.current = false; setAtBottom(false);
+    const top = list.scrollTop + target.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - target.offsetHeight) / 2;
+    // Do not focus the bubble: people must be able to keep typing their query.
+    list.scrollTo({ top, behavior: "auto" });
+  }, [activeSearchMessageId, normalizedMessageSearch]);
   const nativeTest = {
     routeId: "/one/messages",
     marker: "native-route-direct-messages",
@@ -2245,21 +2265,20 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           autoFocus
                           type="search"
                           value={messageSearchQuery}
-                          onChange={(event) => setMessageSearchQuery(event.target.value)}
+                          onChange={(event) => { setMessageSearchQuery(event.target.value); setMessageSearchTarget(null); }}
                           placeholder="Search messages"
                           aria-label="Search messages"
+                          aria-describedby={messageSearchSummary ? "direct-message-search-status" : undefined}
                           onKeyDown={(event) => {
                             if (event.key === "Escape") {
                               setMessageSearchOpen(false);
                               setMessageSearchQuery("");
+                            } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                              event.preventDefault();
+                              moveMessageSearch(event.shiftKey ? -1 : 1);
                             }
                           }}
                         />
-                        {messageSearchSummary ? (
-                          <output className={styles.threadSearchCount} aria-live="polite">
-                            {messageSearchSummary}
-                          </output>
-                        ) : null}
                         <button
                           type="button"
                           className={styles.threadSearchClear}
@@ -2290,6 +2309,22 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </div>
                 </div>
               </header>
+
+              {messageSearchSummary ? (
+                <div className={styles.threadSearchResults} role="group" aria-label="Message search results">
+                  <output id="direct-message-search-status" className={styles.threadSearchCount} aria-live="polite">{messageSearchSummary}</output>
+                  <div className={styles.threadSearchNavigation}>
+                    <button type="button" className={styles.threadSearchClear} aria-label="Previous match" disabled={messageSearchMatches.length < 2}
+                      onPointerDown={event => event.preventDefault()} onClick={() => moveMessageSearch(-1)}>
+                      <ChevronUp className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                    <button type="button" className={styles.threadSearchClear} aria-label="Next match" disabled={messageSearchMatches.length < 2}
+                      onPointerDown={event => event.preventDefault()} onClick={() => moveMessageSearch(1)}>
+                      <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
 
               <div
                 className={styles.messageList}
@@ -2336,21 +2371,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     disabled={loadingOlder}
                     onClick={() => void loadOlderMessages()}
                   >
-                    {loadingOlder ? "Loading…" : "Load older messages"}
+                    {loadingOlder ? "Loading…" : normalizedMessageSearch ? "Search older messages" : "Load older messages"}
                   </Button>
-                ) : null}
-                {normalizedMessageSearch && messages.length > 0 && visibleMessages.length === 0 ? (
-                  <div className={styles.emptyThread} role="status">
-                    <Search className="h-7 w-7" aria-hidden="true" />
-                    <p>No messages match “{messageSearchQuery.trim()}”.</p>
-                    <button
-                      type="button"
-                      className={quietStyles.action}
-                      onClick={() => setMessageSearchQuery("")}
-                    >
-                      Clear search
-                    </button>
-                  </div>
                 ) : null}
                 {!pendingSelection && messages.length === 0 && thread.disconnectedNotice ? (
                   <div className={styles.emptyThread} role="status">
@@ -2421,6 +2443,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           message.senderIsViewer ? "justify-end" : "justify-start",
                         )}
                         data-chat-message={message.id}
+                        data-search-current={message.id === activeSearchMessageId || undefined}
+                        aria-current={message.id === activeSearchMessageId ? "true" : undefined}
                         data-message-role={message.senderIsViewer ? "user" : "peer"}
                         data-message-sent-at={message.createdAt}
                         data-actions-visible={
@@ -2501,10 +2525,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       <button type="button" className={styles.replyPreview} aria-label={`Go to original message from ${message.replyTo.senderIsViewer ? "you" : selectedLabel}`}
                                         onClick={() => void jumpToOriginal(message.replyTo!.id)}>
                                         <span>{message.replyTo.senderIsViewer ? "You" : selectedLabel}</span>
-                                        <p>{message.replyTo.deletedForEveryoneAt ? "This message was deleted." : walletMessagePreview(message.replyTo.content) || "Attachment"}</p>
+                                        <p>{message.replyTo.deletedForEveryoneAt ? "This message was deleted." : <MessageSearchText
+                                          text={walletMessagePreview(message.replyTo.content) || "Attachment"}
+                                          query={directMessagePlainText(message.replyTo.content) === null ? "" : normalizedMessageSearch}
+                                          className={styles.messageSearchHighlight} />}</p>
                                       </button>
                                     ) : null}
-                                    <DirectMessageSharedContent key={`${message.id}:${activeConversationId}`} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText} />
+                                    <DirectMessageSharedContent key={`${message.id}:${activeConversationId}`} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
+                                      searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
                                     {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
                                       if (!user) throw new Error("Sign in to open this attachment.");
                                       return user.getIdToken();
