@@ -352,6 +352,42 @@ it("preserves Alerts after a failed save and recovers through Reconnect", async 
   await waitFor(() => expect(screen.getByRole("switch", { name: "Chat alerts" })).toHaveAttribute("aria-checked", "false"));
 });
 
+it("saves Circle alerts from the Messages header using the existing mute authority", async () => {
+  let finish!: (value: { muted: boolean }) => void;
+  api.mute.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const view = render(messagesPane());
+  const toggle = await screen.findByRole("switch", { name: "Chat alerts" });
+  const headerHost = view.container.querySelector("[data-circle-messages-alerts-host]");
+  expect(headerHost).toContainElement(toggle);
+  expect(toggle).toHaveAttribute("aria-checked", "true");
+  fireEvent.click(toggle);
+  expect(api.mute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    userId: "alice", circleId: "Family", vaultOwnerToken: "test-token",
+  }), true);
+  expect(toggle).toBeDisabled();
+  expect(toggle).toHaveAttribute("aria-checked", "true");
+  await act(async () => finish({ muted: true }));
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(toggle).toBeEnabled();
+});
+
+it("keeps a pending Circle mute bound to its original chat when the visible circle changes", async () => {
+  let finish!: (value: { muted: boolean }) => void;
+  api.mute.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(messagesPane());
+  fireEvent.click(await screen.findByRole("switch", { name: "Chat alerts" }));
+  fireEvent.click(screen.getByRole("button", { name: "Work 2 members" }));
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Work" })).toBeVisible());
+  const current = await screen.findByRole("switch", { name: "Chat alerts" });
+  expect(current).toBeEnabled();
+  expect(current).toHaveAttribute("aria-checked", "true");
+  await act(async () => finish({ muted: true }));
+  expect(current).toHaveAttribute("aria-checked", "true");
+  expect(api.mute).toHaveBeenCalledOnce();
+  expect(api.mute.mock.calls[0]![0]).toMatchObject({ circleId: "Family", userId: "alice" });
+});
+
+
 it("offers photo, video, and document choices from the circle attachment action", async () => {
   render(<CircleChat session={session} circleName="Family" initialOpen />);
   await screen.findByText("Incoming private message");

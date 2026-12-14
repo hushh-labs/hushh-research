@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -57,7 +58,7 @@ function cadence(signal: AbortSignal, earliest: number): Promise<void> {
   });
 }
 
-export function CircleChat({ session, circleName, initialOpen = false, onOpenIntentConsumed, onAccessLost, active: paneActive = true, collapsible = true, readingBlocked = false, chatLane = false, chatLaneTheme = "light", circleDetailsHref, onBackToCircles }: {
+export function CircleChat({ session, circleName, initialOpen = false, onOpenIntentConsumed, onAccessLost, active: paneActive = true, collapsible = true, readingBlocked = false, chatLane = false, chatLaneTheme = "light", circleDetailsHref, onBackToCircles, headerActionsHost }: {
   session: CircleChatSession; circleName: string; initialOpen?: boolean; onOpenIntentConsumed?: () => void;
   onAccessLost?: () => void;
   active?: boolean; collapsible?: boolean;
@@ -66,6 +67,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
   chatLaneTheme?: "light" | "dark";
   circleDetailsHref?: string;
   onBackToCircles?: () => void;
+  headerActionsHost?: HTMLElement | null;
 }) {
   const [open, setOpen] = useState(initialOpen);
   const [started, setStarted] = useState(initialOpen);
@@ -190,7 +192,21 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
       document.removeEventListener("visibilitychange", refresh); };
   }, [session, revision, discardDraft, paneActive]);
 
-  return <><section ref={surface} data-one-chat-surface data-circle-chat-lane={chatLane || undefined} data-circle-chat-inline={!chatLane || undefined} data-messages-type-scale={chatLane || undefined} aria-label={`${circleName} chat`} aria-busy={!state && !error && !revoked} className={chatLane
+  const alertsControl = open && state && !revoked ? <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
+    <span className={chatLane ? "sr-only" : undefined}>Alerts</span>
+    <Switch size="ios" aria-label="Chat alerts" checked={!state.muted} disabled={muting} aria-busy={muting}
+      title={state.muted ? "Turn on circle alerts" : "Mute circle alerts"}
+      className="motion-reduce:transition-none motion-reduce:[&_[data-slot=switch-thumb]]:transition-none" onCheckedChange={async (enabled) => {
+        setMuting(true);
+        try { const next = await CircleChatService.mute(session, !enabled); setState((old) => old ? { ...old, muted: next.muted } : old); }
+        catch (err) { setError(errorText(err)); } finally { setMuting(false); }
+      }} />
+  </label> : null;
+
+  return <>{chatLane && paneActive && alertsControl ? headerActionsHost
+    ? createPortal(alertsControl, headerActionsHost)
+    : <div className="flex items-center justify-end px-3">{alertsControl}</div> : null}
+    <section ref={surface} data-one-chat-surface data-circle-chat-lane={chatLane || undefined} data-circle-chat-inline={!chatLane || undefined} data-messages-type-scale={chatLane || undefined} aria-label={`${circleName} chat`} aria-busy={!state && !error && !revoked} className={chatLane
     ? `${laneStyles.surface} flex h-full min-h-0 flex-col overflow-visible bg-transparent`
     : `${inlineStyles.surface} overflow-clip rounded-[var(--app-card-radius-standard)] border border-border bg-card`}>
     {!chatLane ? <div className={`flex min-w-0 items-center justify-between gap-2 px-3 py-2 sm:px-5 ${open ? "border-b border-border/60" : ""}`}>
@@ -199,13 +215,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 text-primary-foreground">{state.unreadCount}</span> : null}
       </Button> : <div className="flex min-w-0 items-center gap-2 text-sm font-semibold"><MessageCircle className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="text-muted-foreground">Circle chat</span>
         {state && state.unreadCount > 0 ? <span aria-label={`${state.unreadCount} unread messages`} className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">{state.unreadCount}</span> : null}</div>}
-      {open && state ? <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground"><span>Alerts</span>
-        <Switch size="ios" aria-label="Chat alerts" checked={!state.muted} disabled={muting} aria-busy={muting}
-          className="motion-reduce:transition-none motion-reduce:[&_[data-slot=switch-thumb]]:transition-none" onCheckedChange={async (enabled) => {
-        setMuting(true);
-        try { const next = await CircleChatService.mute(session, !enabled); setState((old) => old ? { ...old, muted: next.muted } : old); }
-        catch (err) { setError(errorText(err)); } finally { setMuting(false); }
-      }} /></label> : null}
+      {alertsControl}
     </div> : null}
     {open && paneActive && state && !state.muted && !revoked ? <div className="px-3 pt-3"><FeedPushPrompt context="chat" /></div> : null}
     {revoked ? <div role="alert" className="flex flex-col items-center gap-2 p-4 text-center text-sm">

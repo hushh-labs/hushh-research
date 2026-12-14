@@ -56,6 +56,7 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
   const [search, setSearch] = useState("");
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [unlockOpen, setUnlockOpen] = useState(false);
+  const [chatHeaderActionsHost, setChatHeaderActionsHost] = useState<HTMLDivElement | null>(null);
 
   const createCircleHref = `${CONNECT_CIRCLES_LIST_HREF}&${CONNECT_CIRCLE_ACTION_PARAM}=create-circle`;
   const joinCircleHref = `${CONNECT_CIRCLES_LIST_HREF}&${CONNECT_CIRCLE_ACTION_PARAM}=join-circle`;
@@ -244,6 +245,7 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
           <div className={peopleStyles.threadTitle}><h2>{selected.name}</h2><p>{selected.memberCount} {selected.memberCount === 1 ? "member" : "members"}</p></div>
           </Link>
           <div className={peopleStyles.threadHeaderActions}>
+            <div ref={setChatHeaderActionsHost} className="flex items-center" data-circle-messages-alerts-host />
             <Link href={circleDetailHref(selected.id)} className={peopleStyles.headerAction} aria-label="Circle details" title="Circle details">
               <UsersRound aria-hidden="true" className="size-5" />
             </Link>
@@ -262,6 +264,7 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
         return <div key={`${epoch.current.value}:${session.circleId}`} hidden={!visible} inert={!visible} aria-hidden={!visible}
           className={visible ? "min-h-0 flex-1" : "hidden"}>
           <CircleChat session={session} circleName={circle.name} initialOpen active={visible}
+            headerActionsHost={chatHeaderActionsHost}
             circleDetailsHref={circleDetailHref(circle.id)} onBackToCircles={closeThread}
             onAccessLost={() => {
               if (scope.retired.has(session)) return;
