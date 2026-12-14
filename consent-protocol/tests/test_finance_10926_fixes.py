@@ -19,6 +19,7 @@ from hushh_mcp.market_data.history import (
     require_us_equity_listing,
 )
 from hushh_mcp.one_adk.morphy_a2ui import build_verified_advisors_surface
+from hushh_mcp.services.portfolio_import_service import PortfolioImportService
 
 
 def test_us_history_listing_admits_stocks_etfs_and_mutual_funds() -> None:
@@ -133,3 +134,46 @@ def test_verified_advisors_surface_compact_table_fits_without_overflow() -> None
     assert table["columns"] == ["Advisor", "Focus", "CRD", "Fees"]
     assert table["rows"][0][2] == "CRD 8841201"
     assert table["rows"][0][3] == "Form ADV"
+
+
+def test_backend_portfolio_risk_bucket_matches_portfolio_posture() -> None:
+    conservative_dividend = [
+        {"symbol": sym, "name": sym, "market_value": 10000.0, "sector": sec, "asset_type": "equity"}
+        for sym, sec in [
+            ("JNJ", "Health Care"),
+            ("PG", "Consumer Staples"),
+            ("KO", "Consumer Staples"),
+            ("VZ", "Communication Services"),
+            ("T", "Communication Services"),
+            ("DUK", "Utilities"),
+        ]
+    ]
+    assert (
+        PortfolioImportService._classify_portfolio_risk_bucket(conservative_dividend)
+        == "conservative"
+    )
+
+    aggressive_growth = [
+        {
+            "symbol": sym,
+            "name": sym,
+            "market_value": 39000.0,
+            "sector": "Technology",
+            "asset_type": "equity",
+        }
+        for sym in (["TSLA", "NVDA", "META"] * 10)
+    ]
+    assert PortfolioImportService._classify_portfolio_risk_bucket(aggressive_growth) == "aggressive"
+
+    fifty_two_equities = [
+        {
+            "symbol": "CCL" if i == 0 else ("GOOGL" if i % 2 == 0 else "MSFT"),
+            "name": "Eq",
+            "market_value": 17500.0,
+            "asset_type": "equity",
+        }
+        for i in range(52)
+    ]
+    assert (
+        PortfolioImportService._classify_portfolio_risk_bucket(fifty_two_equities) != "conservative"
+    )
