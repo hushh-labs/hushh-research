@@ -19,7 +19,7 @@ import { AgentDockPortal } from "@/components/agent/agent-dock";
 import { MessagesBackButton } from "@/components/direct-messages/messages-back-button";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
-import { ArrowLeft, Lock, MessageCircle, Pencil, Plus, RefreshCw, Search, UsersRound } from "@/components/icons";
+import { ArrowLeft, Lock, Plus, RefreshCw, Search, UsersRound } from "@/components/icons";
 import styles from "./circle-messages-pane.module.css";
 import peopleStyles from "@/components/direct-messages/direct-messages-page.module.css";
 import quietStyles from "@/components/direct-messages/messages-quiet-action.module.css";
@@ -172,11 +172,8 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
         </div>
         <div className={peopleStyles.inboxHeaderActions}>
           {headerActions}
-          <Link href={CONNECT_CIRCLES_LIST_HREF} className={peopleStyles.refreshButton} aria-label="Edit circles">
-            <Pencil aria-hidden="true" className="size-5" />
-          </Link>
           <Link href={`${CONNECT_CIRCLES_LIST_HREF}&${CONNECT_CIRCLE_ACTION_PARAM}=create-circle`}
-            className={peopleStyles.refreshButton} aria-label="Create circle">
+            className={peopleStyles.refreshButton} aria-label="Create circle" title="Create circle">
             <Plus aria-hidden="true" className="size-5" />
           </Link>
           <button type="button" className={peopleStyles.refreshButton} aria-label="Refresh circles"
@@ -228,7 +225,6 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
         }}>
         <GroupAvatar photoUrl={circle.photoUrl} />
         <span className={styles.rowText}><strong>{circle.name}</strong><span>{circle.memberCount} {circle.memberCount === 1 ? "member" : "members"}</span></span>
-        <MessageCircle aria-hidden="true" className="size-4" />
       </button>)}
       </div>
     </aside>
