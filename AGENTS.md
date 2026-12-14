@@ -49,6 +49,8 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 
 Before changing chat, a tool, memory, browser or scheduled work, use the [execution and recovery map](docs/architecture/modules/one.md). Identify the state owner, authority check and evidence for completion. Follow the [review cases](docs/architecture/modules/one.md#review-a-change) for overlapping work, refusal and recovery. Route product changes through `./bin/hushh agents route-task product-agent-development`.
 
+For every One engineering update, follow the [outcome and KPI contract](docs/architecture/modules/one.md#engineering-status-and-kpis). Name the broken invariant, evidence for the cause, owning layer, correction and remaining risk. Report baseline and current counts with denominators, time window, environment and build. Separate local proof, queued code, serving revisions and end-to-end acceptance. Mark missing measurements explicitly.
+
 ## Worktree and release map
 
 Use the [change tracking commands](docs/operations/releases/release-control-and-versioning.md#track-a-change-from-a-worktree-to-production) before combining branches, promoting a train, or removing a worktree. Keep timestamped results in ignored evidence.

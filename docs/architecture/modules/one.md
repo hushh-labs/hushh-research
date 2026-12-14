@@ -155,6 +155,23 @@ Scheduled Goals use the [offline custody boundary](https://github.com/hushh-labs
 - Exercise slow subscribers, bursts of scheduled jobs, a saturated provider and a pod restart while interactive work continues. Report queue age, rejection rate, resource use, recovery time and duplicate effects. Inspect fairness across owners. A buffer limit alone gives no throughput guarantee.
 - Record only approved, content-free diagnostics. Keep prompts, memory, recipient details, credentials, documents and raw tool results out of metrics. Separate deployment provenance from user outcomes.
 
+### Engineering status and KPIs
+
+For each affected journey, explain what the owner asked for, what the system promised, which component owns that fact and what failed. Classify the cause as reproduced, narrowed or unknown. Give the smallest correction, its negative control, the remaining uncertainty and the next acceptance check. A rendered reply, a successful request, an approved action and a durable result are different observations.
+
+| Question | Measurement and evidence |
+| --- | --- |
+| Did One answer the current request? | Count correct answers against eligible requests using a stated rubric. Track unrelated results, mixed intents and stale cards separately. Correlate the owner session, conversation, turn, invocation and tool result. Two nearby timestamps cannot prove a match. |
+| Can the owner take the offered action? | Count actionable, authorized controls bound to the intended proposal over replies promising that action. Measure at first display and again after navigation or reload. Distinguish expired or superseded controls from a missing initial review. Never reactivate an old approval to improve coverage. |
+| Did the change take effect? | Count unique approved operations with a verified read-back over unique approved operations. Record unknown delivery, duplicate effects and false success claims separately. Check scheduled execution at its due time and browser completion against the requested page state. |
+| Does it recover safely? | Measure confirmed recovery without a duplicate over interrupted operations. Split unsent, delivery unknown, admitted, stopped and superseded. Count unauthorized reads, cross-owner results and wrong-target writes individually. Any confirmed occurrence blocks acceptance. |
+| Does it feel responsive? | Record input to visible feedback, first useful output and terminal result as separate intervals. Measure dropped frames and unexpected layout shifts on return. Use the [render charter](../../development/mobile/render-performance-charter.md) and repeat on the affected device. A transcript export cannot supply stream or frame timings. |
+| What can ship? | Show accepted, partial, failed and unverified journeys against a fixed total. Distinguish tested source, queue position, landed commit, serving web and API revisions, pod image, client build and distribution track. Recompute overlap when the base moves. |
+
+Include the UTC observation window, environment, build, surface, sample size, numerator, denominator and exclusions. Compare like cohorts before and after. Give raw counts for small samples and label missing evidence as unmeasured. Report targets separately from observations. Record overlapping test suites once per run. Count timeouts and abandonment in outcome rates and report the timed subset for latency. A zero denominator gives no rate.
+
+For transcript reviews, count visible rows, action promises, matching enabled controls and raw error codes. State whether the capture includes other panels or only the chat. Treat it as an inert snapshot. Reproduce with synthetic turns on localhost, including an interrupted follow-up and a different owner. Keep raw exports, prompt text, record identifiers and credentials out of commits, issues and telemetry. Link only sanitized evidence appropriate to its audience.
+
 ### Review a change
 
 1. Identify the owner of the state being changed and the point after which an effect is uncertain. Reuse the existing store or journal. Explain any new persistent state, retention cost and rollback.
