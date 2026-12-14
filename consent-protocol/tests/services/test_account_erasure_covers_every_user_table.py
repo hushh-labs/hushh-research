@@ -43,6 +43,9 @@ _DROP = re.compile(r'DROP TABLE (?:IF EXISTS )?"?([a-z_0-9]+)"?', re.I)
 # Every edge is checked against the creating migration below. The parent must
 # itself be deleted or lead to another checked cascade edge.
 _CASCADE_PARENT = {
+    "feed_attention_activations": "actor_profiles",
+    "feed_attention_case_state": "actor_profiles",
+    "feed_attention_preferences": "actor_profiles",
     "calendar_email_followup_monitors": "actor_profiles",
     "calendar_email_followup_conversations": "calendar_email_followup_monitors",
     "calendar_email_followup_requests": "calendar_email_followup_conversations",

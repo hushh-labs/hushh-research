@@ -3413,6 +3413,8 @@
       },
       "voice_action_contract_file": "app/one/feed/page.voice-action-contract.json",
       "voice_action_contract_ids": [
+        "feed.attention.feedback",
+        "feed.attention.view",
         "feed.search_activity"
       ],
       "api_dependencies": [],
@@ -11784,5 +11786,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "fea948fd4dd618c86d36cebef8b8b71249343668f45f2045b66d9bbc1c334ff6"
+  "content_sha256": "81a2587f94b3848afebfa3bfe6ab75121d18842af167b464c6f29cb9bbdd157e"
 }
