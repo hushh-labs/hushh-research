@@ -23,6 +23,8 @@ import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
+import { DIRECT_MESSAGE_MAX_LENGTH } from "@/lib/direct-messages/limits";
+import { MESSAGE_SEARCH_HIGHLIGHT_LIMIT, messageSearchHasMatch } from "@/lib/direct-messages/message-search";
 
 const mockAuthState = vi.hoisted(() => ({
   user: null as { getIdToken: () => Promise<string> } | null,
@@ -79,6 +81,37 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     expect(directMessagePlainText(formatInfoRequestReference(SAMPLE_UUID))).toBeNull();
     expect(directMessagePlainText(formatLocationShareReference(SAMPLE_UUID))).toBeNull();
     expect(directMessagePlainText("Ordinary human message")).toBe("Ordinary human message");
+  });
+
+  it.each(["Budget", "a+b?", "[match]", "(.*)", "<img src=x onerror=alert(1)>", "İ", "😀"])(
+    "highlights literal human text safely without altering its original characters: %s", (query) => {
+      const text = `Before ${query} / ${query.toUpperCase()} after`;
+      const { container } = render(<DirectMessageSharedContent content={text} senderIsViewer={false} searchQuery={query} />);
+      expect(container.textContent).toBe(text);
+      expect(Array.from(container.querySelectorAll("mark"), mark => mark.textContent)).toEqual([query, query.toUpperCase()]);
+      expect(container.querySelector("img")).toBeNull();
+    },
+  );
+
+  it("never applies text search highlighting inside an opaque share card", () => {
+    const { container } = render(<DirectMessageSharedContent content={formatAnswerRequestReference(SAMPLE_UUID)} senderIsViewer={false} searchQuery={SAMPLE_UUID} />);
+    expect(screen.getByTestId("mock-answer-request-card")).toHaveTextContent(SAMPLE_UUID);
+    expect(container.querySelector("mark")).toBeNull();
+  });
+
+  it("bounds marks for a maximum-length repetitive message without losing text or message-level matches", () => {
+    const text = "a".repeat(DIRECT_MESSAGE_MAX_LENGTH);
+    const { container, rerender } = render(<DirectMessageSharedContent content={text} senderIsViewer={false} searchQuery="a" />);
+    expect(container.querySelectorAll("mark")).toHaveLength(MESSAGE_SEARCH_HIGHLIGHT_LIMIT);
+    expect(container.textContent).toBe(text);
+    expect(messageSearchHasMatch(text, "a")).toBe(true);
+    rerender(<DirectMessageSharedContent content={text} senderIsViewer={false} searchQuery={text} />);
+    expect(container.querySelectorAll("mark")).toHaveLength(1);
+    const oversizedQuery = `${text}a`;
+    rerender(<DirectMessageSharedContent content={text} senderIsViewer={false} searchQuery={oversizedQuery} />);
+    expect(container.querySelector("mark")).toBeNull();
+    expect(container.textContent).toBe(text);
+    expect(messageSearchHasMatch(text, oversizedQuery)).toBe(false);
   });
 
   it("renders embedded AnswerRequestCard for [answer-request:<uuid>]", () => {

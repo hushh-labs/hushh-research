@@ -1221,7 +1221,7 @@ describe("DirectMessagesPage", () => {
     },
   );
 
-  it("searches the open thread and keeps voice access in the header", async () => {
+  it("navigates highlighted thread matches without hiding context or taking typing focus", async () => {
     mocks.getConversationMessages.mockResolvedValue({
       conversation: mocks.conversation,
       items: [
@@ -1243,6 +1243,7 @@ describe("DirectMessagesPage", () => {
           readAt: null,
           reactions: [],
         },
+        { ...visibleMessage, id: "message-search-second", content: "Budget agreed", createdAt: "2026-10-06T10:03:00.000Z" },
       ],
       canSend: true,
       disconnectedNotice: null,
@@ -1252,16 +1253,112 @@ describe("DirectMessagesPage", () => {
     renderConnectionThread();
 
     expect(await screen.findByText("Budget review tomorrow")).toBeVisible();
+    const list = screen.getByTestId("direct-message-list");
+    list.scrollTo = vi.fn();
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), {
+    const search = screen.getByRole("searchbox", { name: "Search messages" });
+    fireEvent.change(search, {
       target: { value: "budget" },
     });
-    expect(screen.getByText("Budget review tomorrow")).toBeVisible();
-    expect(screen.getByText("1 match")).toBeVisible();
-    expect(screen.queryByText("See you then")).not.toBeInTheDocument();
+    expect(list).toHaveTextContent("Budget review tomorrow");
+    expect(screen.getByText("1 of 2 · loaded messages")).toBeVisible();
+    expect(screen.getByText("See you then")).toBeVisible();
+    expect(Array.from(list.querySelectorAll("mark"), mark => mark.textContent)).toEqual(["Budget", "Budget"]);
+    expect(search).toHaveFocus();
+    expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", "message-search-match");
+    fireEvent.keyDown(search, { key: "Enter" });
+    expect(screen.getByText("2 of 2 · loaded messages")).toBeVisible();
+    expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", "message-search-second");
+    fireEvent.keyDown(search, { key: "Enter", shiftKey: true });
+    expect(screen.getByText("1 of 2 · loaded messages")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Previous match" }));
+    expect(screen.getByText("2 of 2 · loaded messages")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Next match" }));
+    expect(screen.getByText("1 of 2 · loaded messages")).toBeVisible();
+    expect(search).toHaveFocus();
+    expect(list.scrollTo).toHaveBeenCalledTimes(5);
 
     expect(screen.getByRole("button", { name: "Start voice call" })).toBeDisabled();
     expect(mocks.router.push).not.toHaveBeenCalled();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(list.querySelector("mark")).toBeNull();
+    expect(list.querySelector('[aria-current="true"]')).toBeNull();
+    expect(screen.getByText("Budget review tomorrow")).toBeVisible();
+  });
+
+  it("searches live human reply text without indexing tombstones or deleted quotes", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [
+      { ...visibleMessage, id: "deleted", content: "Needle tombstoned secret", deletedForEveryoneAt: "2026-10-06T10:02:00Z" },
+      { ...visibleMessage, id: "deleted-quote", content: "Reply with unavailable quote", replyTo: { id: "old-quote", content: "Needle deleted quote", senderIsViewer: false, deletedForEveryoneAt: "2026-10-06T10:02:00Z" } },
+      { ...visibleMessage, id: "live-quote", content: "Reply with live quote", replyTo: { id: "live-original", content: "Needle live quote", senderIsViewer: false, deletedForEveryoneAt: null } },
+    ], canSend: true, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByText("Reply with live quote");
+    const list = screen.getByTestId("direct-message-list"); list.scrollTo = vi.fn();
+    fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "needle" } });
+    expect(screen.getByText("1 of 1 · loaded messages")).toBeVisible();
+    expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", "live-quote");
+    expect(list.querySelectorAll("mark")).toHaveLength(1);
+    expect(list).not.toHaveTextContent("Needle tombstoned secret");
+    expect(list).not.toHaveTextContent("Needle deleted quote");
+    expect(screen.getByText("Reply with unavailable quote")).toBeVisible();
+  });
+
+  it("searches one older history page on request and preserves the current match", async () => {
+    const latest = { ...visibleMessage, content: "Budget latest context" };
+    const older = { ...visibleMessage, id: "older-match", content: "Budget older context", createdAt: "2026-10-05T10:00:00Z" };
+    let finish!: (value: unknown) => void;
+    mocks.getConversationMessages.mockReset()
+      .mockResolvedValueOnce({ conversation: mocks.conversation, items: [latest], canSend: true, nextBefore: "older-page" })
+      .mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderConnectionThread();
+    await screen.findByText(latest.content);
+    const list = screen.getByTestId("direct-message-list"); list.scrollTo = vi.fn();
+    fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "budget" } });
+    expect(screen.getByText("1 of 1 · loaded messages")).toBeVisible();
+    expect(mocks.getConversationMessages).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Search older messages" }));
+    await waitFor(() => expect(mocks.getConversationMessages).toHaveBeenLastCalledWith({ idToken: "test-token", conversationId: "conversation-1", before: "older-page", limit: 60 }));
+    expect(screen.getByRole("button", { name: "Loading…" })).toBeDisabled();
+    await act(async () => finish({ conversation: mocks.conversation, items: [older], canSend: true, nextBefore: "further-page" }));
+    expect(screen.getByText("2 of 2 · loaded messages")).toBeVisible();
+    expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", latest.id);
+    expect(list).toHaveTextContent(older.content);
+    expect(list).toHaveTextContent(latest.content);
+    expect(screen.getByRole("button", { name: "Search older messages" })).toBeEnabled();
+    expect(mocks.getConversationMessages).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["owner", "route"] as const)("retires the visible message search when its %s changes", async (change) => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation,
+      items: [{ ...visibleMessage, content: "Previous private search context" }], canSend: true, nextBefore: null });
+    const view = renderConnectionThread();
+    await screen.findByText("Previous private search context");
+    screen.getByTestId("direct-message-list").scrollTo = vi.fn();
+    fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "private" } });
+    expect(screen.getByText("1 of 1 · loaded messages")).toBeVisible();
+    const next = change === "owner" ? mocks.conversation : { ...mocks.conversation, id: "next-conversation", peerPersonRef: "next-person", peerDisplayName: "Next peer" };
+    mocks.getConversationWithPerson.mockResolvedValue({ conversation: next, peerPersonRef: next.peerPersonRef, peerDisplayName: next.peerDisplayName, canSend: true, disconnectedNotice: null });
+    mocks.getConversationMessages.mockResolvedValue({ conversation: next,
+      items: [{ ...visibleMessage, id: "next-message", conversationId: next.id, content: "Current context" }], canSend: true, nextBefore: null });
+    if (change === "owner") mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("next-owner-token") };
+    else mocks.search = "person=next-person";
+    view.rerender(connectionThread());
+    expect(screen.queryByRole("searchbox", { name: "Search messages" })).toBeNull();
+    expect(screen.queryByText("1 of 1 · loaded messages")).toBeNull();
+    await screen.findByText("Current context");
+    expect(screen.queryByText("Previous private search context")).toBeNull();
+    const list = screen.getByTestId("direct-message-list"); list.scrollTo = vi.fn();
+    expect(list.querySelector("mark")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
+    const search = screen.getByRole("searchbox", { name: "Search messages" });
+    expect(search).toHaveValue("");
+    fireEvent.change(search, { target: { value: "current" } });
+    expect(list.querySelector('[aria-current="true"]')).toHaveAttribute("data-chat-message", "next-message");
+    expect(search).toHaveFocus();
   });
 
   it("keeps encrypted card envelopes out of message previews, search, replies, and editing", async () => {
@@ -1278,7 +1375,9 @@ describe("DirectMessagesPage", () => {
     expect(document.body).not.toHaveTextContent("synthetic-encrypted-payload");
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search messages" }), { target: { value: "synthetic-encrypted-payload" } });
-    expect(screen.queryByRole("region", { name: "Shared payment card" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Shared payment card" })).toBeVisible();
+    expect(screen.getByText("No matches in loaded messages")).toBeVisible();
+    expect(screen.getByTestId("direct-message-list").querySelector("mark")).toBeNull();
   });
 
   it.each(["authentication", "response"] as const)(
