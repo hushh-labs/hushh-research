@@ -6,7 +6,12 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from hushh_mcp.services.direct_call_policy import CallError, CallSnapshot, RelayConfig, transition
-from hushh_mcp.services.direct_calls_service import proof_bytes, release_available, verify_proof
+from hushh_mcp.services.direct_calls_service import (
+    DirectCallsService,
+    proof_bytes,
+    release_available,
+    verify_proof,
+)
 
 
 def call(**changes):
@@ -180,7 +185,6 @@ def test_device_proof_binds_exact_owner_operation_body_expiry_and_nonce():
 def test_release_requires_all_independent_qualifications(monkeypatch):
     keys = (
         "DIRECT_CALLS_ENABLED",
-        "DIRECT_MESSAGES_E2EE_QUALIFIED",
         "DIRECT_CALLS_NATIVE_QUALIFIED",
     )
     for key in keys:
@@ -191,3 +195,51 @@ def test_release_requires_all_independent_qualifications(monkeypatch):
     for key in keys:
         monkeypatch.setenv(key, "1")
     assert release_available()
+    for key in keys:
+        for value in ("0", "", "true"):
+            monkeypatch.setenv(key, value)
+            assert not release_available()
+        monkeypatch.setenv(key, "1")
+
+
+@pytest.mark.parametrize("message_qualification", [None, "", "0", "1"])
+def test_voice_qualification_does_not_depend_on_message_encryption(
+    monkeypatch, message_qualification
+):
+    monkeypatch.setenv("DIRECT_CALLS_ENABLED", "1")
+    monkeypatch.setenv("DIRECT_CALLS_NATIVE_QUALIFIED", "1")
+    if message_qualification is None:
+        monkeypatch.delenv("DIRECT_MESSAGES_E2EE_QUALIFIED", raising=False)
+    else:
+        monkeypatch.setenv("DIRECT_MESSAGES_E2EE_QUALIFIED", message_qualification)
+    assert release_available()
+
+
+def test_independent_voice_admission_still_requires_qualified_relay_and_ios_delivery(monkeypatch):
+    monkeypatch.setenv("DIRECT_CALLS_ENABLED", "1")
+    monkeypatch.setenv("DIRECT_CALLS_NATIVE_QUALIFIED", "1")
+    monkeypatch.delenv("DIRECT_MESSAGES_E2EE_QUALIFIED", raising=False)
+    monkeypatch.setenv("DIRECT_CALLS_TURN_HOST", "turn.example.test")
+    monkeypatch.setenv("DIRECT_CALLS_TURN_SECRET", "x" * 32)
+    monkeypatch.delenv("DIRECT_CALLS_VOIP_WORKER_QUALIFIED", raising=False)
+    monkeypatch.setattr("hushh_mcp.services.direct_calls_service.voip.available", lambda: True)
+
+    assert DirectCallsService.capabilities()["available"] is True
+    assert DirectCallsService.capabilities()["iosAvailable"] is False
+    DirectCallsService._require_release()
+    monkeypatch.setenv("DIRECT_CALLS_VOIP_WORKER_QUALIFIED", "1")
+    assert DirectCallsService.capabilities()["iosAvailable"] is True
+    monkeypatch.setattr("hushh_mcp.services.direct_calls_service.voip.available", lambda: False)
+    assert DirectCallsService.capabilities()["iosAvailable"] is False
+
+    monkeypatch.setenv("DIRECT_CALLS_TURN_SECRET", "")
+    assert DirectCallsService.capabilities()["available"] is False
+    assert DirectCallsService.capabilities()["iosAvailable"] is False
+    with pytest.raises(CallError):
+        DirectCallsService._require_release()
+
+    monkeypatch.setenv("DIRECT_CALLS_TURN_SECRET", "x" * 32)
+    monkeypatch.setenv("DIRECT_CALLS_NATIVE_QUALIFIED", "0")
+    assert DirectCallsService.capabilities()["available"] is False
+    with pytest.raises(CallError):
+        DirectCallsService._require_release()

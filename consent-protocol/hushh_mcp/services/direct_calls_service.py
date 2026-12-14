@@ -31,13 +31,12 @@ def relay_config() -> RelayConfig:
 
 
 def release_available() -> bool:
-    # Separate release attestations: a working TURN host does not qualify the
-    # historical-message migration or physical native call lifetime.
+    # Voice has its own qualification; text-message migration is independent.
+    # The native calling qualification remains required for this pilot.
     return all(
         os.getenv(key) == "1"
         for key in (
             "DIRECT_CALLS_ENABLED",
-            "DIRECT_MESSAGES_E2EE_QUALIFIED",
             "DIRECT_CALLS_NATIVE_QUALIFIED",
         )
     )

@@ -392,7 +392,6 @@ def test_native_registration_rejects_other_platform_and_wrong_environment(calls,
     "disabled",
     [
         "DIRECT_CALLS_ENABLED",
-        "DIRECT_MESSAGES_E2EE_QUALIFIED",
         "DIRECT_CALLS_NATIVE_QUALIFIED",
         "DIRECT_CALLS_TURN_SECRET",
     ],
@@ -434,6 +433,20 @@ def test_pausing_admission_preserves_signed_end_and_device_scoped_unregister(
     with engine.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM direct_call_slots")).scalar_one() == 0
         assert conn.execute(text("SELECT count(*) FROM direct_call_voip_outbox")).scalar_one() == 0
+
+
+def test_call_admission_and_relay_do_not_require_message_e2ee(calls, monkeypatch):
+    _service, _engine, invoke = calls
+    monkeypatch.delenv("DIRECT_MESSAGES_E2EE_QUALIFIED", raising=False)
+    call = ring(invoke)
+    invoke(
+        "tdv_bob_one",
+        "action",
+        {"callId": call["id"], "action": "accept", "revision": call["revision"]},
+    )
+    assert (
+        invoke("tdv_alice", "credentials", {"callId": call["id"]})["iceTransportPolicy"] == "relay"
+    )
 
 
 @pytest.mark.parametrize("reconcile", ["heartbeat", "read", "create", "retention"])

@@ -250,17 +250,21 @@ Existing account-erasure guards and actor/device/conversation FK cascades apply.
 
 ## Release gates and remaining agreed scope
 
-Capability admission requires `DIRECT_CALLS_ENABLED`,
-`DIRECT_MESSAGES_E2EE_QUALIFIED`, and `DIRECT_CALLS_NATIVE_QUALIFIED` all equal `1`,
+Capability admission requires `DIRECT_CALLS_ENABLED` and
+`DIRECT_CALLS_NATIVE_QUALIFIED` both equal `1`,
 plus a valid environment `DIRECT_CALLS_TURN_HOST` and server-only
 `DIRECT_CALLS_TURN_SECRET`. Defaults remain unavailable. These are admission
-controls, not qualification evidence. Deployment workflows do not set them here.
+controls, not qualification evidence. Message encryption qualification is tracked
+separately and does not attest to voice security. Deployment workflows do not set
+these calling controls here. Before deployment, review the effective calling
+settings: an environment with these controls already qualified and a valid relay
+can become available when the unrelated message gate is removed.
 
-Remaining release blockers:
+People text and attachment E2EE, historical migration, recovery, previews and
+navigation-key compatibility remain separate People Messaging work. Existing
+messages remain server-readable and their history is unchanged.
 
-- Implement/verify People text and attachment E2EE, historical migration and
-  recovery, client-produced previews and navigation-key compatibility. Existing
-  messages remain server-readable and their history is unchanged.
+Remaining calling release blockers:
 - Qualify the implemented iOS media/signaling, CallKit/PushKit and native auth
   recovery on physical devices after the scoped background-audio integration
   above. Implement Android Telecom plus foreground-service
