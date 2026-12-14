@@ -110,19 +110,6 @@ class DeviceLink:
     catalog_received_at: int | None = None
 
 
-async def _deliver_stop(link: DeviceLink, request_id: str) -> bool:
-    if link.replaced:
-        return False
-    try:
-        await asyncio.wait_for(
-            link.send({"type": "inference.cancel", "requestId": request_id}),
-            timeout=3.0,
-        )
-        return True
-    except Exception:  # noqa: BLE001 - never claim successful device delivery
-        return False
-
-
 class PuppyBroker:
     def __init__(self) -> None:
         self._links: dict[tuple[str, str], DeviceLink] = {}
@@ -354,6 +341,28 @@ class PuppyBroker:
 
     # -- outbound from One -------------------------------------------------------------
 
+    async def _deliver_stop(self, link: DeviceLink, request_id: str) -> bool:
+        if link.replaced:
+            return False
+        try:
+            await asyncio.wait_for(
+                link.send({"type": "inference.cancel", "requestId": request_id}),
+                timeout=3.0,
+            )
+            return True
+        except Exception:  # noqa: BLE001 - the socket may have failed during delivery
+            if link.replaced:
+                return False
+            # The device could still be decoding. Disconnect just this link so
+            # its receive loop cancels inference, even if a replacement arrives.
+            link.replaced = True
+            await self.remove(link.key, link)
+            try:
+                await asyncio.wait_for(link.close(1011, "Puppy stop failed"), timeout=3.0)
+            except Exception:  # noqa: BLE001 - a failed link stays retired
+                logger.warning("puppy_broker.stop_close_failed generation=%s", link.generation)
+            return False
+
     async def _require_current(self, incarnation: Any) -> None:
         if incarnation is None:
             return
@@ -406,7 +415,7 @@ class PuppyBroker:
                 try:
                     response = await deadline.receive(queue)
                 except asyncio.TimeoutError:
-                    await _deliver_stop(link, request_id)
+                    await self._deliver_stop(link, request_id)
                     finished = True
                     yield {
                         "type": "inference.error",
@@ -421,7 +430,7 @@ class PuppyBroker:
                     return
         finally:
             try:
-                if not finished and not await _deliver_stop(link, request_id):
+                if not finished and not await self._deliver_stop(link, request_id):
                     raise PuppyBrokerOffline("device stop delivery was not confirmed")
             finally:
                 link.last_work_monotonic = time.monotonic()
