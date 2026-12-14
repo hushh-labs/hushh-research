@@ -79,22 +79,18 @@ direct source push.
 
 ## Runtime Terminals
 
-Telemetry-first default: when a coding agent is driving the work, run the server
-IN the agent's own terminal session (in-process / background terminal) so the
-agent streams live logs, errors, and telemetry directly. This is the default for
-agent-run servers because direct log access is required for monitoring and fast
-fix loops. Use a visible OS terminal window only when the developer explicitly
-asks to watch logs themselves, or when the agent has no managed terminal.
+### Start with the smallest failing journey
 
-Canonical local runtime = THREE separate in-session terminals, one per
-component, launched from the root workspace aligned on the active base (`dev` by default, or `uat` when explicitly validating UAT) unless an isolated worktree test is explicitly needed and torn down after completion. There is no combined `stack` command — it was removed so each
-component's telemetry stays isolated and readable. Launch each canonical command
-DIRECTLY (not the `terminal` wrapper, which always pops a visible OS window),
-each as its own background/async terminal in the agent:
+1. Record the candidate commit, base and affected surface. Run the exact failing action before editing. Keep one nearby case that already works as a control. Capture status codes, timings and visible results without request bodies, personal data or credentials.
+2. Use three agent-owned terminals so proxy, backend and web logs stay separate. Start from the active base or the isolated worktree containing the change. Confirm the configured cloud project, database and pod revision. A local web page can reach shared data and a deployed pod. Use the [reviewer preflight](../../reviewer-app-testing/references/reviewer-rehearsal-preflight.md) before signed-in tests.
+3. Replay both cases after the change. For chat, verify the visible response, tool receipt and restored conversation separately. Check interruption, immediate follow-up, background return and reload. Use `?perf=1` for frame pacing and measure the first visible response separately from server completion and cold compilation.
+4. Check the fetched base against the tested commit before pushing. Inspect the intersecting change and rerun affected paths if it moved. Preserve any unique work if the earlier base is no longer an ancestor. Run hosted gates on the resulting head. A local pass cannot certify a deployed revision or physical device.
 
-1. Cloud SQL proxy — terminal 1: `./bin/hushh proxy --mode local`
-2. Backend — terminal 2: `./bin/hushh backend --mode local --reload`
-3. Frontend — terminal 3: `./bin/hushh web --mode local`
+| Order | Command | Ready when |
+| --- | --- | --- |
+| 1 | `./bin/hushh proxy --mode local` | The intended instance listens on the configured loopback port |
+| 2 | `./bin/hushh backend --mode local --reload` | The worker reports application startup complete |
+| 3 | `./bin/hushh web --mode local` | The affected route and its required API requests succeed |
 
 Session Naming Standard: At completion, name and summarize the task/session with a clear, professional, descriptive title reflecting the scope (e.g., `Fix Setup Onboarding, Morphy KYC Polish & Local Server Stack`).
 
@@ -122,8 +118,12 @@ Notes:
 2. Backend (`./bin/hushh backend --mode local --reload`) runs uvicorn on `:8000`
    (ENVIRONMENT=development for local). Confirm: `Uvicorn running on
    http://127.0.0.1:8000` and `Application startup complete`.
-3. Frontend (`./bin/hushh web --mode local`) runs bounded-memory webpack on
-   `:3000`; reserve `-- --turbopack` for attended profiling sessions.
+3. The frontend uses Turbopack on `:3000`. If the worktree has a verified shared
+   dependency link outside the resolver root and Turbopack cannot resolve Next,
+   stop only that web process. Keep the activated local profile and use
+   `npm --prefix hushh-webapp run dev:webpack -- --hostname 127.0.0.1 --port 3000`.
+   Check the package manifest and lockfile match the dependency owner. Never
+   install through the link. Follow the host resource guard for both commands.
 
 To confirm all three are healthy in-session: `./bin/hushh doctor --mode local`,
 `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/docs` (expect 200),
