@@ -37,7 +37,6 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_finance_portfolio_surface,
     build_finance_share_surface,
     build_goal_plan_surface,
-    build_location_proposal_surface,
     build_mail_brief_surface,
     build_mail_draft_review_surface,
     build_market_movers_surface,
@@ -878,28 +877,7 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                     )
                 ]
 
-        if tool_name == TOOL_NAME:
-            loc = location_chat_proposal_from_result(payload)
-            if loc:
-                recipients_raw = loc.get("recipients") or loc.get("people") or []
-                recipients = [
-                    str(r.get("displayName") if isinstance(r, dict) else r)
-                    for r in (recipients_raw if isinstance(recipients_raw, list) else [])
-                    if str(r.get("displayName") if isinstance(r, dict) else r).strip()
-                ] or ["Trusted contact"]
-                return [
-                    build_location_proposal_surface(
-                        action_label=str(
-                            loc.get("title") or loc.get("action") or "Share temporary location"
-                        ),
-                        recipients=recipients,
-                        duration_label=str(loc.get("durationLabel") or loc.get("duration") or "")
-                        or None,
-                        note=str(loc.get("note") or loc.get("summary") or "") or None,
-                    )
-                ]
-
-        if tool_name in {"start_browser_task", "inspect_browser_task", "resume_browser_task"}:
+        if tool_name in {"inspect_browser_task", "resume_browser_task"}:
             raw_binding = payload.get("binding")
             binding: dict[str, Any] = raw_binding if isinstance(raw_binding, dict) else {}
             task_id = str(payload.get("task_id") or binding.get("task_id") or "").strip()
@@ -1334,21 +1312,12 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                     + json.dumps(receipt, allow_nan=False, separators=(",", ":"))
                     + "\n\n"
                 )
-            browser_surfaces = _enriched_tool_a2ui_surfaces(response.name, response.response)
-            if browser_surfaces:
-                parts.append(
-                    {
-                        "functionResponse": {
-                            "name": A2UI_TOOL_NAME,
-                            "response": {"validated_a2ui_json": browser_surfaces},
-                        }
-                    }
-                )
             continue
-        if location_chat_review and response.name == TOOL_NAME:
-            proposal = location_chat_proposal_from_result(response.response)
-            if proposal:
-                parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
+        if response.name == TOOL_NAME:
+            if location_chat_review:
+                proposal = location_chat_proposal_from_result(response.response)
+                if proposal:
+                    parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
             continue
         if response.name in (GOAL_PLAN_TOOL, SAVED_GOALS_TOOL):
             proposal = goal_plan_proposal_from_result(

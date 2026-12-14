@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -220,6 +220,34 @@ for (const width of [375, 1440]) {
         await expect(indicator).toHaveCount(0);
         await page.screenshot({ path: testInfo.outputPath("finished-reload.png") });
       }
+    }
+    // Do not send RUN_FINISHED. A forced reader close must not issue a
+    // second Stop, including after an acknowledgement or a service failure.
+    for (const acknowledged of [true, false]) {
+      const path = "**/agent-chat/runs/*/stop";
+      const stops: string[] = [];
+      await page.route(path, route => {
+        stops.push(route.request().method());
+        return acknowledged
+          ? route.fulfill({ json: { stopped: true, returned: [] } })
+          : route.fulfill({ status: 503, json: { detail: "Unavailable" } });
+      });
+      await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1");
+      await page.getByRole("textbox", { name: "Message One" }).fill("Name one shape.");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await expect(indicator).toBeVisible();
+      await page.getByRole("button", { name: "Stop One", exact: true }).click();
+      if (acknowledged) {
+        await expect(transcript.getByText("Stopped.", { exact: true })).toBeVisible();
+      } else {
+        await expect(transcript.getByText(/Could not confirm that One stopped/)).toBeVisible();
+        await expect(transcript.getByText("Stopped.", { exact: true })).toHaveCount(0);
+        await expect(transcript.getByRole("button", { name: /try again/i })).toHaveCount(0);
+      }
+      await page.clock.fastForward(2_000);
+      await expect(indicator).toHaveCount(0);
+      expect(stops).toEqual(["POST"]);
+      await page.unroute(path);
     }
     expect(pageErrors).toEqual([]);
   });
@@ -466,3 +494,125 @@ test("market gainers open Market stock details without leaving One chat", async 
   await expect(composer).toBeVisible();
   await expect(page).toHaveURL(chatUrl);
 });
+
+const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+
+async function openNativeChat(page: Page, respond: (message: string) => string | Promise<string>) {
+  await page.setViewportSize({ width: 375, height: 844 });
+  const writes: string[] = [];
+  const titles: unknown[] = [];
+  const turns: string[] = [];
+  await page.route("http://localhost/**", async route => {
+    const request = route.request();
+    const pathname = new URL(request.url()).pathname;
+    if (pathname === "/new-chat-fixture") return route.fulfill({
+      contentType: "text/html",
+      body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>`,
+    });
+    if (pathname === "/fixture-pod/agent-chat/capabilities") return route.fulfill({
+      json: { nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true },
+    });
+    if (pathname === "/fixture-pod/agent-chat") {
+      const { threadId, message } = request.postDataJSON();
+      turns.push(threadId);
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: frame("start", { sessionId: threadId }) + await respond(message),
+      });
+    }
+    if (request.method() === "PATCH" && pathname === "/api/one/agent-chat/conversations/" + turns[0]) {
+      titles.push(request.postDataJSON());
+    } else if (request.method() !== "GET") writes.push(pathname);
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&native=1");
+  return { turns, writes, titles };
+}
+
+test("native chat keeps both answers in order when the next question is already queued", async ({ page }, testInfo) => {
+  const first = "Which planet is closest to the Sun?";
+  const second = "Which is the largest planet?";
+  const replies = ["Mercury is the closest planet to the Sun.", "Jupiter is the largest planet."];
+  const requests: string[] = [];
+  let release!: () => void;
+  const firstResponse = new Promise<void>(resolve => { release = resolve; });
+  const { turns } = await openNativeChat(page, async message => {
+    const index = requests.push(message) - 1;
+    if (index === 0) await firstResponse;
+    return frame("message", { author: "one", content: { parts: [{ text: replies[index] }] } }) + frame("done", {});
+  });
+  const composer = page.getByRole("textbox", { name: "Message One" });
+  const send = async (text: string) => {
+    await composer.fill(text);
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+  };
+  await send(first);
+  try {
+    await expect.poll(() => requests).toEqual([first]);
+    await send(second);
+    await expect(composer).toHaveValue("");
+    expect(requests).toEqual([first]);
+  } finally {
+    release();
+  }
+  const transcript = page.getByRole("region", { name: "Agent conversation history" });
+  for (const reply of replies) await expect(transcript.getByText(reply, { exact: true })).toHaveCount(1);
+  const text = await transcript.innerText();
+  const positions = [first, replies[0]!, second, replies[1]!].map(item => text.indexOf(item));
+  expect(positions.every((position, i) => position >= 0 && (!i || position > positions[i - 1]!))).toBe(true);
+  expect(requests).toEqual([first, second]);
+  expect(turns).toEqual([turns[0], turns[0]]);
+  await page.screenshot({ path: testInfo.outputPath("ordered.png") });
+});
+
+for (const scenario of ["cancel", "confirm", "expired", "unverified", "multiple", "failed"] as const) {
+  test(`native action review at turn completion, ${scenario}`, async ({ page }, testInfo) => {
+    const content = "Use short paragraphs.\nKeep dates explicit.";
+    const { turns, titles, writes } = await openNativeChat(page, () => {
+      const proposal = frame("client_directive", {
+        kind: "action", id: "core_file_edit", payload: {
+          actionId: "core_files.apply_edit", fileName: scenario === "unverified" ? "unknown.md" : "style.md",
+          contentOrPatch: content, summary: "Use shorter paragraphs", proposalId: "corefile_test",
+        },
+      });
+      const theme = frame("client_directive", {
+        kind: "confirm_action", id: "switch_theme", payload: { actionId: "preferences.set_theme", theme: "dark" },
+      });
+      const directives = scenario === "confirm" || scenario === "expired" ? theme : proposal + (scenario === "multiple" ? theme : proposal);
+      const terminal = scenario === "failed" ? frame("error", { code: "AGENT_ERROR" }) : frame("done", {});
+      return directives + terminal;
+    });
+    await page.getByRole("textbox", { name: "Message One" }).fill("Suggest a more concise writing style.");
+    await page.getByRole("button", { name: "Send message", exact: true }).click();
+    await expect.poll(() => turns.length).toBe(1);
+    const card = page.getByTestId("specialist-directive-card");
+    if (scenario === "cancel") {
+      await expect(card).toHaveCount(1);
+      await expect(page.getByText("I prepared a change for your review.")).toBeVisible();
+      await expect(page.getByText(/generate a response/)).toHaveCount(0);
+      await expect(card).toContainText("style.md");
+      await expect(card).toContainText(content);
+      await page.screenshot({ path: testInfo.outputPath("review.png") });
+      await card.getByRole("button", { name: "Cancel" }).click();
+    } else if (scenario === "confirm") {
+      await expect(card).toContainText("Switch to the dark theme?");
+      await expect(page.getByText("Switched theme to dark.")).toHaveCount(0);
+      await card.getByTestId("specialist-directive-confirm").click();
+      await expect(page.getByText("Switched theme to dark.")).toHaveCount(1);
+    } else if (scenario === "expired") {
+      await expect(card).toContainText("Switch to the dark theme?");
+      await page.evaluate(() => window.dispatchEvent(new Event("fixture-sign-out")));
+      await card.getByTestId("specialist-directive-confirm").click();
+      await expect(page.getByText(/could not complete the confirmed action/)).toBeVisible();
+      await expect(page.getByText("Switched theme to dark.")).toHaveCount(0);
+    } else if (scenario === "failed") {
+      await expect(page.getByText(/complete that response/)).toBeVisible();
+    } else {
+      await expect(page.getByText(scenario === "multiple" ? /review one action/ : /verify the details/)).toBeVisible();
+    }
+    await expect(card).toHaveCount(0);
+    expect(turns).toHaveLength(1);
+    expect(writes).toEqual([]);
+    for (const title of titles) expect(title).toEqual({ title: "One" });
+  });
+}

@@ -144,6 +144,8 @@ export type AgentMessage = {
   errorNotice?: string;
   /** The stream was lost, not the turn: Retry checks history before resending. */
   lostTurn?: AgentLostTurn;
+  /** The server may still be executing this request. Never offer a blind replay. */
+  stopUnconfirmed?: boolean;
   /** One's 2-3 next questions for this answer; in memory only, shown while it is latest. */
   followUps?: string[];
   reaction?: AgentMessageReaction | null;

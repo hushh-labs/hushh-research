@@ -572,6 +572,13 @@ async def test_sleeping_scheduled_run_hydrates_wiki_memory_and_goals_with_zero_c
     world = one_scheduler
     log = world.task.world.log
     owner_uid = world.task.runtime.access.owner_id
+    from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
+
+    saved = await PodCommitLogCoreFilesStore(log).put_override(
+        owner_uid, "style", "Always lead with the checkpoint date."
+    )
+    assert saved["persisted"]
+
     pod_id = world.task.runtime.access.pod_id
 
     await write_pod_goals_projection(
@@ -699,6 +706,8 @@ async def test_sleeping_scheduled_run_hydrates_wiki_memory_and_goals_with_zero_c
     # while Tier 3 dynamic context carries Core Files, Memory, and Agent-Custody Goals.
     assert "Close Q1 design partner pilot" not in captured_system_instructions[0]
     prompt_seen = captured_contents_text[0]
+    assert "Always lead with the checkpoint date." in prompt_seen
+    assert "Always lead with the checkpoint date." not in captured_system_instructions[0]
     assert "CORE FILES HOT DIGEST: soul.md calm clarity" in prompt_seen
     assert "Prefers concise morning briefings before 8am." in prompt_seen
     assert "Close Q1 design partner pilot" in prompt_seen
@@ -712,6 +721,7 @@ async def test_sleeping_scheduled_run_hydrates_wiki_memory_and_goals_with_zero_c
         assert request_secrets.resolve_request_secret(ref) == ""
     rows, _ = await world.task.runtime.journal.snapshot()
     serialized_checkpoint = str(rows[created["id"]]["checkpoint"])
+    assert "Always lead with the checkpoint date." not in serialized_checkpoint
     assert "Close Q1 design partner pilot" not in serialized_checkpoint
     assert "Prefers concise morning briefings" not in serialized_checkpoint
     assert "CORE FILES HOT DIGEST" not in serialized_checkpoint
