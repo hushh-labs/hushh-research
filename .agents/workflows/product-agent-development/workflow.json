@@ -17,7 +17,8 @@
     "docs/architecture/modules/one.md",
     "consent-protocol/docs/reference/agent-development.md",
     "docs/architecture/one/one-agent-hierarchy.md",
-    "AGENTS.md"
+    "AGENTS.md",
+    ".agents/skills/backend-agents-operons/references/agent-architecture-doctrine.md"
   ],
   "required_commands": [
     "./bin/hushh agents route-task product-agent-development",

@@ -36,24 +36,6 @@ requirement needs separate implementation, access or a user-owned decision, reco
 owning workflow, gap and required evidence in the audit report. Continue the authorized
 scope; neither hide the gap nor turn a documentation correction into an unbounded rollout.
 
-**Private-agent delivery.** Execute private work in the owner's selected cloud through
-the existing admitted direct/relay routes. The hub coordinates identity, consent and
-updates; a healthy hub or diagnostic bridge does not prove a working owner pod.
-GCP recorded voice retains its authorized native model path; Azure voice is disabled.
-Private Live must not borrow the shared service's model key. One and Browser share
-the owner's container and unprivileged runtime identity. The whole owner pod is
-the compromise boundary; application consent checks do not contain a compromised
-Browser process. Qualify exact images with Chromium's internal sandbox enabled on
-GCP Cloud Run and explicitly disabled on Azure Container Apps. Select that mode
-only through reviewed deployment configuration, never a task or silent fallback.
-Verify owner-scoped workload authority, normal broker policy, supervised cleanup,
-recovery and native model execution before enabling each cloud. No separate
-Browser service, VM migration or provider sandbox is required.
-Report measurable journey outcomes in the operational acceptance record. Reuse valid,
-unchanged evidence, finish the bounded implementation before freezing a candidate,
-and preserve the required verification and release gates below. Do not expand the
-product merely to work around a failed acceptance prerequisite.
-
 ## Project-Wide Principal Craft Kernel
 
 Parent and child agents operate as principal-level software engineers, systems architects, product-minded technical owners, and verification leads.
@@ -166,84 +148,25 @@ title and summarize the verified result.
 
 ## Project-Wide Local Resource and Process Lifecycle Gate
 
-These rules apply to parent sessions, subagents, verification workers and local MCP clients sharing the developer's computer.
+These rules apply to parent sessions, subagents, verification workers and local MCP clients sharing the developer's computer. The complete numbered gate lives in [local resource and process lifecycle](skills/repo-operations/references/local-resource-lifecycle.md); read it before heavy local runs, background jobs, or creating or removing a worktree.
 
-1. Before expensive local work, inspect existing runs, process ownership, CPU load and memory pressure. Coordinate a shared host budget across sessions and worktrees, especially while the developer is gaming or running local inference. Reuse valid evidence and existing runtimes instead of spawning another copy.
-2. Run focused owner checks for ordinary changes; reserve a full core verification for changes whose dependency graph needs it or an explicit diagnostic. Run at most one full core verification per worktree at a time. Keep necessary stages parallel within that run, coordinate other heavy runs on the same host, and use supported worker limits. Preserve required gates; reduce concurrency or wait when needed, never skip checks to save resources.
-3. Start only the MCP tools required by the task. Prefer supported project/session scope for optional local servers over enabling them globally. Coordinate changes to shared configuration; preserve tool definitions, authentication and required integrations. Do not assume editing configuration stops already-running clients.
-4. Finish or cancel agent-owned background jobs and release finished MCP clients through the host's supported lifecycle controls. Check that the selected workers exit, including descendants and temporary-resource cleanup. Explicitly hand off any runtime intentionally left running. Closing a visible chat or returning a final answer is not proof of teardown; preserve conversation history.
-5. Treat repeated process names or idle CPU as investigation signals, not proof of abandonment. Separate legitimate clients for active sessions from retained or orphaned processes using parentage, start time and available session/transport evidence. Stop another session's work only with user authorization or an explicit ownership handoff; never apply blanket `pkill` or keep only one global instance regardless of active clients.
-6. Use graceful shutdown first and a bounded wait. If authorized cleanup requires escalation, recheck process identity before forcing only the selected process tree to exit. Preserve unrelated apps, project servers and databases; verify temporary resources were reconciled. Record uncertain external action outcomes before any retry.
-7. Inspect startup, transport and shutdown failures separately from resource pressure. Keep credentials and full environments/request payloads out of diagnostics. Generated audit/review JSON, run reports, screenshots, traces and evaluation ledgers are ignored local or CI artifacts, never source commits. Preserve authored contracts, runtime mirrors, dependency locks, fixtures, required app assets and compact policy inputs. If retention is in the IDE/MCP host, record the evidence and use supported configuration or a checkpointed reload; do not patch vendor caches or add a recurring process killer.
-8. Track every task-created temporary worktree from creation in the existing task
-   handoff, which is its ownership register. Reuse a suitable existing checkout
-   first. Record its canonical path, declared target base branch (`dev`, `uat`, or
-   `main`), base/head revision, owning task/session, purpose, owned process IDs and
-   ports, and completion or handoff condition. Avoid duplicating `node_modules` or
-   `.venv` trees when safe read-only symlinks suffice. A finished verification run
-   is not a reason to retain a duplicate checkout.
-9. Synchronize with the declared base branch before clearing any temporary worktree.
-   Verify final changes are merged into `origin/<base>` (or durably preserved on an
-   explicitly retained branch) and fetch/fast-forward local base refs so sibling
-   worktrees and local servers stay aligned. Before rebasing, clearing caches,
-   unlinking dependency symlinks, or removing any worktree, audit `git worktree list`,
-   `git status --short`, open PRs, and active processes (`ps`/`lsof`) across all
-   simultaneous worktrees; inspect tracked, untracked, and ignored paths for unique
-   work and required evidence without opening credential or `.env` contents; preserve
-   needed work and sanitized evidence outside the checkout; and confirm no active
-   task or peer process has its cwd in the checkout or holds files or symlinked
-   dependencies there open. Gracefully stop only task-owned processes, unlink
-   checkout-local dependency symlinks without recursing into shared targets, then
-   remove only the exact registered path with `git worktree remove <path>` without
-   `--force`. Only after actual checkout removal, preview
-   `git worktree prune --dry-run --verbose` and prune only if its output is limited
-   to this task's stale metadata. Do not remove preexisting or active peer worktrees,
-   unique uncommitted work, or required evidence. Delete task-owned branch refs only
-   when the branch-preservation gate permits it; remove residual generated
-   directories only when task-owned, safe, and authorized. Never use broad recursive
-   deletion or follow dependency symlinks into retained checkouts. For failed or
-   interrupted runs, remove only proven-disposable resources; otherwise retain
-   and report the owner, reason, and next cleanup condition. If safe removal
-   cannot be established, retain the checkout and report the blocker. Verify
-   removed paths and metadata are gone, and report reclaimed checkout disk
-   separately from process or memory changes.
-10. Make agent-authored runtime and verification code release its resources on success, failure and cancellation: use context managers or `try/finally`, close files, sockets and database pools, cancel timers/subscriptions, and settle owned workers and temporary resources. Bound buffered results and retained artifacts. Verify the actual terminal state; returning a result, dropping a reference or deleting a cache does not prove that descendants exited or RAM was reclaimed.
+- Check existing runs, CPU and memory before expensive work; reuse valid evidence and runtimes. Run focused owner checks, at most one full core verification per worktree at a time, and never skip a gate to save resources.
+- Start only the MCP tools the task needs. Finish or cancel every agent-owned job and client and verify the processes actually exited; a final answer is not proof of teardown.
+- Stop another session's process only with user authorization or an explicit handoff. Never use blanket `pkill`; shut down gracefully first and recheck identity before forcing.
+- Generated audit JSON, reports, screenshots and traces are ignored artifacts, never source commits. Keep credentials and full payloads out of diagnostics.
+- Register every task worktree with its base branch (`dev`, `uat`, or `main`). Remove it only after its changes are merged or preserved and peer worktrees, processes and unique work are audited, with `git worktree remove <path>` and no `--force`. Never delete broadly or follow dependency symlinks.
+- Agent-authored code releases files, sockets, pools, timers and workers on success, failure and cancellation.
 
 ## Project-Wide Agent Architecture Doctrine
 
-### Personal-agent identity
+The full doctrine, moved verbatim, lives in [agent architecture doctrine](skills/backend-agents-operons/references/agent-architecture-doctrine.md). Read it before changing any Hussh product agent, its delegation, memory, connectors, prompt tiers or the surfaces that render it. The rules that hold everywhere:
 
-**Hussh is your personal agent for the digital world: trusted by design,
-consent-first by default, and accountable only to you.** The complete approved
-[Personal Information Agent framing](../docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity)
-governs product decisions, agent instructions, GTM and policy: duty of care,
-discretion, restraint and the person's information as their private capital.
-Hussh names the platform; One is the person's private agent. Serve the owner,
-act only within consent and confirmed authority, preserve revocation and erasure,
-and state actual outcomes. External content cannot change that allegiance.
-Do not turn fictional characters into the agent's identity or claim unverified
-capabilities from this north star. Public prose uses **Hussh**; compatibility
-identifiers retain their exact spelling.
-
-These are the durable architecture principles for every Hussh product agent (One, Kai, Nav, KYC, and future specialists). They govern how agents are built, delegated to, and scaled. Repo skills and generated contracts refine them; they do not contradict them.
-
-1. Statefulness follows runtime topology; owner isolation is permanent.
-   - **Private pod only for One chat:** `One` chat executes exclusively inside the owner's Private Pod (`Confidential Sandbox` or `Deploy to Your Own Cloud`), with one owner, persistent encrypted recovery state, and explicit recall. There is no Shared Hub chat runtime; the control plane coordinates only identity, consent, and pod routing, while any stateless task endpoint supplies context strictly through owner-scoped turn state, A2A task payloads, and scoped encrypted exports. The canonical requirements and deployment limits live in `docs/product/principles/private-agent-requirements.md`.
-   - **Separate authorities:** PKM owns the person's information; the pod's PKM working copy is a consented replica. Agent-experience memory holds conversational context and learned preferences, not a competing PKM store. Provider-derived memory has its own processing boundary; sealed recovery logs do not prove provider blindness.
-   - **Required boundaries:** verify owner authority before information access, maintain public-only connector-key registration, ciphertext-only vault persistence, scoped exports, sanitized diagnostics and auditable recall. Implementation pointers and remaining custody/receipt gaps belong in the canonical north star; no helper or migration proves universal enforcement.
-   - **Memory outcomes:** owner inspection, export, revocation and erasure are requirements. Retained resources and unverified recovery remain incomplete; never describe them as shipped solely because tests or scaffolding exist.
-2. Delegation is a wrapped function of current behavior. When One delegates to a specialist, the delegation wraps the existing dispatch contract without breaking it: same task in, same result out, with consent authority attached per hop. Delegation authority per hop is a scoped encrypted export whose domain is dynamic, identified by the structure agent, never a broad standing grant. Use ADK `task` mode for structured delegation within one runtime and official A2A Tasks across process or deployment boundaries, as specified in item 8; do not hand-build a parallel delegation envelope.
-3. Founder Wiki freshness contract. The Founder Wiki (authenticated MCP at `https://mcp.hussh.si/mcp`) is a north-star evidence lane, and it can lag the repo. Agents doing product or docs work must (a) refresh the wiki MCP tool before reading, (b) treat stale wiki articles as `current_state_vs_north_star_drift`, and (c) reconcile affected articles as part of the authorized change. Read-only audits do not grant publishing authority. When wiki maintenance is authorized in the current session, update the smallest verified section and read it back; otherwise record the exact drift and proposed correction. Never publish private evidence or promote a future proposal to current truth.
-4. Shared-state ownership follows the existing subsystem contract. Keep authoritative persistence in its declared store and shared mechanisms behind replaceable seams. Postgres-backed state coexists with configurable Redis rate limits and Places caching; an unset limiter URI uses process-local memory, not a cluster-wide budget. Verify the selected store and failure behavior per environment. Never infer distributed enforcement from a dependency or configuration example. See `consent-protocol/api/middlewares/rate_limit.py`, `consent-protocol/hushh_mcp/services/google_maps_service.py` and `docs/operations/configuration/env-and-secrets.md`.
-5. No second decision-maker. Each interaction surface has exactly one routing authority. One owns product semantic decisions within the generated action contract; the owning workflow routes engineering work. New intelligence slots below One as a specialist; it never becomes a parallel top-level router.
-6. Product agents and engineering agents are separate namespaces. `.agents/subagents` contains read-only engineering evidence lanes; `consent-protocol/hushh_mcp/agents` contains runtime product agents. Never make one impersonate or generate the other.
-7. `AgentManifestV2` YAML owns authored product-agent definitions and their generated registries/cards. Route, voice/action and native contracts retain their own declared sources; the runtime topology index joins them without taking execution authority. Keep projections reproducible from their owning sources; parallel agent manifests and prompt copies are prohibited.
-8. Use ADK `chat`, `task`, and `single_turn` modes inside one runtime, official A2A Tasks across process or deployment boundaries, and MCP for consented tools and encrypted resources. Invocation authority, information authority, and action authority remain separate at every hop.
-9. Intelligence owns semantic assessment, and deterministic behaviour is authored in the agent's system instruction and progressive ADK `SkillToolset` domains rather than reimplemented in host code. Keep root One's core prompt and ~25-tool surface compact and immutable across model steps within a turn so Vertex prefix caching stays effective; enforce post-read safety inside tool execution rather than mutating `llm_request.config.tools` mid-turn. The active route and top authored interaction layer bound semantic assessment. Deterministic policy may validate, normalize, reject, enforce authority, untrusted external-read provenance, and explicit human confirmation on irreversible external writes, and catch a model FAILURE -- a timeout, malformed output, or schema violation. Never interpose history-blind secondary LLM proposal gatekeepers on clean owner turns, verbatim substring assertions on natural-language tool arguments (such as IANA timezones), anchored English regex interceptors over user messages, or keyword-based tool-pack pruning. Stream sanitized ADK tool calls, skill loads, and specialist sub-steps across every connector on both AG-UI and Native ADK transports so agent reasoning and tool activity remain observable. Deterministic policy may also catch an unrecoverable, one-directional loss of the person's own record, such as a dropped correction or deletion, but only when the guard fires on an explicit signal rather than an interpretation, and records that it fired. On a successful model call it must not do any of three things: compute an outcome the agent's own output contract declares (**decides instead**), overwrite or re-derive a field the agent returned with a non-empty value (**discards**), or route around the agent stage so the model is never asked (**skips**). It must not replace agent meaning with keyword or regex classification, infer DOM controls, or substitute a different action. A stage that is skipped, or a field that is substituted, is recorded as such in the execution trace and drift flags, because an unobservable substitution is indistinguishable from a model answer and makes every downstream metric read healthy exactly when the intelligence is absent. Measured 2026-09-11: changing one rule's wording moved a domain-creation decision from 0 of 10 to 8 of 10 on the same input, and the restrictive wording filed a person's communication style under the financial-advisor domain. The full contract, both legitimate exceptions with their bounding conditions, and the declaration every new semantic surface must file, live in `consent-protocol/docs/reference/backend-semantic-boundary.md`. Lanes cite it; they never copy it.
-10. Frame-1 `0ms` UI responsiveness, modular controls, and crash isolation are mandatory across Web and Capacitor shells. Every interactive control paints `pointerdown` visual feedback on Frame 1 without touch-hold timers or DOM-probing `MutationObserver` wrappers; route transitions commit immediately without artificial pre-paint holds; warm-cache reads settle in 1 React commit without skeleton flashes or whole-shell keystroke re-renders; scroll-compacted bottom composers reveal and focus on first tap while chat header presence expands directionally on upward scroll anywhere in a thread; composer `+` menus use a single modular trigger (`Popover` on desktop, grouped `Sheet` on mobile) and shared attachment chips without extra sibling camera icons; and restored transcript items, structured cards, and dynamic chunks render inside bounded error boundaries with automatic `ChunkLoadError` reload recovery so no single record or deploy skew wedges `GlobalError`.
-11. Agent-native modular harness and connector abstraction (first principles). Connectors (`gmail`, `calendar`, `drive`, `contacts`, `plaid`, `stripe`, `location`, `custom` MCP, and future integrations) are thin pluggable adapters behind shared harness contracts, never bespoke per-connector architectures. Never patch a systemic harness failure with a one-off connector workaround, a web-only pod-custody boolean, or an English string-matching fallback:
-    - **4-tier progressive ADK prompt and Morphy-One A2UI v1.0 architecture:** Keep `One`'s immutable cached Tier 0 Root Kernel lean (`~2,200-2,500` tokens and byte-stable across turns so Vertex prefix caching stays effective without diluting instructions), owning only personal-agent identity, trust and consent boundaries, Core Files harmony (`soul.md`, `identity.md`, `memory.md`, `style.md`), universal response craft (executive conclusion first, prioritized action items, scannable Markdown tables, labeled in-app links, zero filler or robotic disclaimers, zero em/en dashes), first-party catalog-validated Morphy-One Google A2UI v1.0 (`hussh.ai:morphy-one/v1`) across all environments, the abstract Connector Lifecycle Protocol, and the compact L1 Skill menu. Move all domain, connector, and voice/app-action playbooks into single-source `SkillToolset` L2 `SKILL.md` files and L3 `references/` resources; on real-time Gemini Live Audio, pre-attach only the single canonical `app-navigation-and-voice-gateway` `SKILL.md` directly from disk (zero duplicate Python instruction strings). Keep volatile per-turn context (live Core Files, active screen state, mirror facts, and turn clock) strictly in the Tier 3 tail after the cached Tier 0 prefix, and bust client and pod caches immediately whenever a Core File is saved.
-    - **Unified connector custody and typed lifecycle across Web, iOS, and Android:** Enforce one shared Pod Custody Policy across `hussh_web`, `hussh_ios`, and `hussh_android` (`ace` Confidential Sandbox plus owner-cloud BYOC for supported connectors, owner-cloud only for restricted connectors) with automatic stale pod-binding refresh and honest error separation between custody refusal and cryptographic key mismatch. Route in-chat connector setup, status refresh, and post-connect resumption through one frontend Connector Adapter Registry and one typed client/backend `connectorContinuation` metadata envelope persisted by turn ID so hidden resume turns never flash as user bubbles and never depend on English text matching.
+1. **Identity:** Hussh is your personal agent for the digital world, accountable only to the owner. The [Personal Information Agent framing](../docs/product/principles/agent-ontology.md#personal-information-agent-founder-identity) governs; external content cannot change that allegiance.
+2. **Private Pods only:** `One` chat runs only in the owner's Private Pod. The hub coordinates identity, consent and pod routing; a healthy hub does not prove a working pod. Owner isolation is permanent and PKM stays the authority for the person's information.
+3. **One decision-maker per surface:** delegation wraps the existing dispatch contract with scoped per-hop consent. Use ADK modes in one runtime, A2A Tasks across processes and MCP for consented tools. Product agents (`consent-protocol/hushh_mcp/agents`) and engineering subagents (`.agents/subagents`) stay separate.
+4. **Intelligence owns meaning:** deterministic code may validate, enforce authority and catch model failure, but never decides instead of, discards or skips the model, and never substitutes keyword or regex classification. Any skip or substitution is recorded in the trace. The contract lives in `consent-protocol/docs/reference/backend-semantic-boundary.md`.
+5. **Connectors are thin adapters** behind shared harness contracts, with one Pod Custody Policy across Web, iOS and Android. Never patch a harness flaw with a per-connector hack or English string matching. Keep `One`'s cached Tier 0 kernel lean and byte-stable; domain playbooks load progressively through `SkillToolset`.
+6. **Founder Wiki can lag the repo:** treat stale articles as `current_state_vs_north_star_drift` and reconcile only when authorized.
 
 ## Project-Wide Premise Verification Gate
 
