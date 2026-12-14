@@ -2933,7 +2933,9 @@ function LocationDetailFlow({
                     grantStatus={
                       group.grants.some((row) => row.status === "active")
                         ? "active"
-                        : grant.status
+                        : grant.status === "expired"
+                          ? "expired"
+                          : "revoked"
                     }
                     statusLine={
                       multiLane ? (

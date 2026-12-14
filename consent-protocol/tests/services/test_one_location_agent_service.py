@@ -10293,9 +10293,7 @@ def _replacement_service(monkeypatch):
         service,
         "_execute_one",
         lambda sql, _params=None: (
-            {"sharing_state": "on"}
-            if "FROM one_location_account_settings" in str(sql)
-            else None
+            {"sharing_state": "on"} if "FROM one_location_account_settings" in str(sql) else None
         ),
     )
 
@@ -10352,6 +10350,7 @@ def _atomic_replacement_row(params, now, *, replay):
         "recipient_key_active": True,
         "replaced_grant_ids": ["grant-old-atomic"],
     }
+
 
 def test_enforced_grant_replacement_emits_revoked_event_and_push(
     monkeypatch,
@@ -10418,7 +10417,9 @@ def test_enforced_grant_replacement_emits_revoked_event_and_push(
                 yield Connection()
 
         service, pushes = _replacement_service(monkeypatch)
-        monkeypatch.setattr(one_location_agent_module, "get_db", lambda: SimpleNamespace(engine=Engine()))
+        monkeypatch.setattr(
+            one_location_agent_module, "get_db", lambda: SimpleNamespace(engine=Engine())
+        )
 
         grant = service.create_grant(
             owner_user_id="user_a",
@@ -10665,9 +10666,7 @@ def test_replaced_grant_event_and_push_follow_selected_lane(
     events: list[dict] = []
     pushes: list[dict] = []
     monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
-    monkeypatch.setattr(
-        service, "_identity_row", lambda uid: {"display_name": f"User {uid}"}
-    )
+    monkeypatch.setattr(service, "_identity_row", lambda uid: {"display_name": f"User {uid}"})
     monkeypatch.setattr(
         service, "_send_metadata_notification", lambda **kwargs: pushes.append(kwargs) or True
     )
@@ -10698,6 +10697,25 @@ def test_replaced_grant_event_and_push_follow_selected_lane(
     assert all(p["data"]["replaced_by_grant_id"] == "grant-new" for p in pushes)
     assert all(p["title"] == expected_title for p in pushes)
     assert all(p["body"] == expected_body for p in pushes)
+    # The new grant's own push is the one visible alert for this tap.
+    assert all(p["show_alert"] is False for p in pushes)
+    assert all(p["data"]["sync_only"] == "true" for p in pushes)
+
+
+def test_replaced_grant_push_failure_does_not_escape(monkeypatch) -> None:
+    service = OneLocationAgentService()
+
+    def boom(_uid):
+        raise RuntimeError("identity lookup down")
+
+    monkeypatch.setattr(service, "_identity_row", boom)
+    service._send_replaced_grant_revoked_notifications(
+        replaced_grant_ids=["grant-1"],
+        owner_user_id="owner",
+        recipient_user_id="recip",
+        new_grant_id="grant-new",
+        is_sos_lane=False,
+    )
 
 
 def test_history_title_distinguishes_replacement_from_genuine_stop() -> None:
@@ -10762,9 +10780,9 @@ def test_history_title_distinguishes_replacement_from_genuine_stop() -> None:
     ]
 
     recipient_titles = [
-        OneLocationAgentService._activity_event_payload(
-            row, user_id="recip", range_key="7d"
-        )["title"]
+        OneLocationAgentService._activity_event_payload(row, user_id="recip", range_key="7d")[
+            "title"
+        ]
         for row in rows
     ]
     assert recipient_titles == [
@@ -10774,9 +10792,9 @@ def test_history_title_distinguishes_replacement_from_genuine_stop() -> None:
         "Alex stopped SMS location sharing",
     ]
     owner_titles = [
-        OneLocationAgentService._activity_event_payload(
-            row, user_id="owner", range_key="7d"
-        )["title"]
+        OneLocationAgentService._activity_event_payload(row, user_id="owner", range_key="7d")[
+            "title"
+        ]
         for row in rows
     ]
     assert owner_titles == [

@@ -497,7 +497,7 @@ export function SharedWithMeCard({
   userId?: string;
   name: string;
   photoUrl?: string | null;
-  grantStatus?: string;
+  grantStatus?: "active" | "expired" | "revoked";
   statusLine: ReactNode;
   onView: () => void;
   onDismiss?: () => void;
