@@ -95,34 +95,19 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
         has_contacts = bool(table_flags.get("has_contacts"))
         has_mp = bool(table_flags.get("has_mp"))
         has_firms = bool(table_flags.get("has_firms"))
-        locality_parts: list[str] = []
-        optional_joins: list[str] = []
-        if has_contacts:
-            locality_parts.append(
-                "NULLIF(CONCAT_WS(', ', NULLIF(bc.city, ''), NULLIF(bc.area_locality, '')), '')"
-            )
-            optional_joins.append("LEFT JOIN ria_business_contacts bc ON bc.user_id=r.user_id")
-        if has_mp:
-            locality_parts.append("NULLIF(mp.location_hint, '')")
-            optional_joins.append(
-                "LEFT JOIN marketplace_public_profiles mp ON mp.user_id=r.user_id"
-            )
-        if has_contacts:
-            locality_parts.append("NULLIF(bc.country_code, '')")
-        locality_expr = f"COALESCE({', '.join(locality_parts)})" if locality_parts else "NULL::text"
-        if has_firms:
-            firm_expr = "NULLIF(f.legal_name, '')"
-            optional_joins.append(
-                "LEFT JOIN LATERAL("
-                " SELECT rf.legal_name FROM ria_firm_memberships fm"
-                " JOIN ria_firms rf ON rf.id=fm.firm_id"
-                " WHERE fm.ria_profile_id=r.id ORDER BY fm.created_at DESC LIMIT 1"
-                ") f ON true"
-            )
-        else:
-            firm_expr = "NULL::text"
-        joins_sql = "\n                ".join(optional_joins)
-        candidate_sql = f"""SELECT p.public_person_ref,r.display_name,
+        for uid in dict.fromkeys(ids):
+            if uid == viewer or uid not in eligible_ids:
+                continue
+            try:
+                require_advisor(conn, uid)
+            except FinanceSharingError as exc:
+                if exc.code == "FINANCE_ADVISOR_NOT_VERIFIED":
+                    continue
+                raise
+            row = one(
+                conn,
+                """SELECT p.public_person_ref,r.display_name,
+                to_jsonb(r)->>'id' AS ria_profile_id,
                 COALESCE(to_jsonb(r)->>'bio', '') AS bio,
                 COALESCE(to_jsonb(r)->'services_offered', '[]'::jsonb) AS services_offered,
                 COALESCE(to_jsonb(r)->'fee_structure', '[]'::jsonb) AS fee_structure,
@@ -135,30 +120,49 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 NULLIF(to_jsonb(r)->>'regulator', '') AS regulator,
                 NULLIF(to_jsonb(r)->>'min_engagement_amount', '') AS min_engagement_amount,
                 COALESCE(NULLIF(to_jsonb(r)->>'min_engagement_currency', ''), 'USD') AS min_engagement_currency,
-                {locality_expr} AS locality,
-                {firm_expr} AS firm_name,
                 k.key_id,k.public_key_jwk
                 FROM ria_profiles r JOIN actor_profiles p ON p.user_id=r.user_id
-                {joins_sql}
                 LEFT JOIN LATERAL(SELECT key_id,public_key_jwk FROM one_location_recipient_keys
                     WHERE user_id=r.user_id AND status='active' ORDER BY created_at DESC LIMIT 1) k ON true
                 WHERE r.user_id=:uid AND NOT EXISTS(SELECT 1 FROM direct_message_blocks
-                    WHERE (blocker_user_id=:viewer AND blocked_user_id=:uid) OR (blocker_user_id=:uid AND blocked_user_id=:viewer))"""
-        for uid in dict.fromkeys(ids):
-            if uid == viewer or uid not in eligible_ids:
-                continue
-            try:
-                require_advisor(conn, uid)
-            except FinanceSharingError as exc:
-                if exc.code == "FINANCE_ADVISOR_NOT_VERIFIED":
-                    continue
-                raise
-            row = one(
-                conn,
-                candidate_sql,
+                    WHERE (blocker_user_id=:viewer AND blocked_user_id=:uid) OR (blocker_user_id=:uid AND blocked_user_id=:viewer))""",
                 {"uid": uid, "viewer": viewer},
             )
             if row and row["public_person_ref"]:
+                locality = None
+                if has_contacts:
+                    bc = one(
+                        conn,
+                        "SELECT NULLIF(CONCAT_WS(', ', NULLIF(city, ''), NULLIF(area_locality, '')), '') AS city_area,"
+                        " NULLIF(country_code, '') AS country_code"
+                        " FROM ria_business_contacts WHERE user_id = :uid LIMIT 1",
+                        {"uid": uid},
+                    )
+                    if bc:
+                        locality = bc["city_area"] or bc["country_code"]
+                if not locality and has_mp:
+                    mp = one(
+                        conn,
+                        "SELECT NULLIF(location_hint, '') AS location_hint"
+                        " FROM marketplace_public_profiles WHERE user_id = :uid LIMIT 1",
+                        {"uid": uid},
+                    )
+                    if mp:
+                        locality = mp["location_hint"]
+                firm_name = None
+                ria_profile_id = str(row["ria_profile_id"] or "").strip()
+                if has_firms and ria_profile_id:
+                    firm = one(
+                        conn,
+                        "SELECT NULLIF(rf.legal_name, '') AS legal_name"
+                        " FROM ria_firm_memberships fm"
+                        " JOIN ria_firms rf ON rf.id = fm.firm_id"
+                        " WHERE fm.ria_profile_id = :pid"
+                        " ORDER BY fm.created_at DESC LIMIT 1",
+                        {"pid": ria_profile_id},
+                    )
+                    if firm:
+                        firm_name = firm["legal_name"]
                 person_ref = str(row["public_person_ref"])
                 if person_ref in seen_person_refs:
                     continue
@@ -195,8 +199,8 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                     "bio": (row["bio"] or "")[:250],
                     "crd": crd_raw or None,
                     "regulator": row["regulator"] or "SEC / FINRA",
-                    "firmName": row["firm_name"] or None,
-                    "locality": row["locality"] or None,
+                    "firmName": firm_name or None,
+                    "locality": locality or None,
                     "feeStructure": fee_list,
                     "feeSummary": fee_summary,
                     "certifications": certs,
