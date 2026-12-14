@@ -106,6 +106,7 @@ import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
 import { LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
+import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
 import { ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
 import { wakingChatTransport } from "@/lib/agent/one-chat-transport";
 import {
@@ -470,8 +471,8 @@ export class AgentChatStreamLostError extends Error {
   readonly conversationId: string;
   readonly startedAtMs: number;
 
-  constructor(conversationId: string, startedAtMs: number) {
-    super(AGENT_CHAT_STREAM_LOST_ERROR);
+  constructor(conversationId: string, startedAtMs: number, message = AGENT_CHAT_STREAM_LOST_ERROR) {
+    super(message);
     this.name = "AgentChatStreamLostError";
     this.conversationId = conversationId;
     this.startedAtMs = startedAtMs;
@@ -591,7 +592,6 @@ export function parseNativeClientDirectiveToToolEvent(
       args: {},
       parked: true,
       statePath: `/hussh:pending_directive:${directiveId}`,
-      resume: async () => undefined,
     },
   };
 }
@@ -2390,10 +2390,28 @@ async function streamAgentChatAttempt(input: {
     const visualMode = devFinanceVisuals ? DEV_FINANCE_VISUAL_MODE : undefined;
     const headers = { Authorization: `Bearer ${input.vaultOwnerToken}`, "Content-Type": "application/json",
       ...(await oneChatKeyHeaders(input.vaultKey)) };
-    const admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, input.signal,
-      !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
-      visualMode,
-    ).catch(() => false);
+    // Capability discovery is read-only and happens before the stream watchdog.
+    // A timed-out read is not evidence that a legacy turn can be sent safely.
+    const deadline = new AbortController();
+    const admissionSignal = input.signal ? AbortSignal.any([input.signal, deadline.signal]) : deadline.signal;
+    const admissionTimer = setTimeout(() => deadline.abort(), 30_000);
+    let admitted: boolean;
+    try {
+      admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, admissionSignal,
+        !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
+        visualMode, () => handlers.onStreamHealth?.({ kind: "waking" }),
+      );
+      admissionSignal.throwIfAborted();
+    } catch (error) {
+      assertTurnSessionCurrent();
+      const failure = deadline.signal.aborted ? new AgentWakeTimeoutError() : error;
+      if (failure instanceof AgentWakeTimeoutError || failure instanceof PodNotReachedError) {
+        throw new Error(formatAgentChatErrorMessage(failure.message, failure.code), { cause: failure });
+      }
+      admitted = false;
+    } finally {
+      clearTimeout(admissionTimer);
+    }
     assertTurnSessionCurrent();
     if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
     if (admitted) {
@@ -2531,6 +2549,13 @@ async function streamAgentChatAttempt(input: {
         if (error instanceof Error && error.message === "AGENT_STREAM_INCOMPLETE") {
           throw new AgentChatStreamLostError(threadId, begun);
         }
+        // A dropped POST may have reached the pod. Keep the recovery identity
+        // so an explicit retry checks history before sending anything again.
+        if (error instanceof PodSendUnconfirmedError) {
+          throw new AgentChatStreamLostError(threadId, begun, formatAgentChatErrorMessage(error.message, error.code));
+        }
+        const explanation = error instanceof Error ? ownerPodTurnErrorMessage(error.message) : null;
+        if (explanation) throw new Error(explanation, { cause: error });
         throw error;
       } finally {
         input.signal?.removeEventListener("abort", cancel);

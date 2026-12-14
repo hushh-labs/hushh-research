@@ -192,3 +192,30 @@ export function describeDirectiveForOwner(
     }
   }
 }
+
+/** Review and execution must use exactly the same replacement text and file. */
+export function coreFileReplacement(slots: Record<string, unknown>) {
+  const fileName = slots.fileName ?? slots.file_name;
+  const markdown = slots.contentOrPatch ?? slots.content_or_patch;
+  if ((fileName !== "soul.md" && fileName !== "identity.md" && fileName !== "style.md") ||
+      typeof markdown !== "string" || !markdown.trim()) return null;
+  return { fileName, markdown } as const;
+}
+
+/** A label alone cannot authorize a write from a completed native turn. */
+export function nativeActionReview(actionId: string, slots: Record<string, unknown>) {
+  if (actionId === "core_files.apply_edit") {
+    const edit = coreFileReplacement(slots);
+    if (edit) return {
+      summary: `Replace the contents of ${edit.fileName} with this text?`,
+      details: [{ label: "New text", value: edit.markdown }],
+    };
+  }
+  if (actionId === "preferences.set_theme") {
+    const theme = slots.theme;
+    if (theme === "light" || theme === "dark" || theme === "system") {
+      return { summary: `Switch to the ${theme} theme?`, details: [] };
+    }
+  }
+  return null;
+}

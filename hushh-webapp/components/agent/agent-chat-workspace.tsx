@@ -56,7 +56,7 @@ import {
   type ExplicitPkmSaveJobResult,
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
-import { describeDirectiveForOwner } from "@/lib/agent/action-directive-summary";
+import { coreFileReplacement, describeDirectiveForOwner, nativeActionReview } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import { useRotatingWakeMessage } from "@/components/app-ui/boot-surface";
@@ -1991,6 +1991,7 @@ export function AgentChatWorkspace({
   const [pendingAppAction, setPendingAppAction] = useState<{
     anchorMessageId?: string;
     event: AgentChatToolEvent;
+    details?: { label: string; value: string }[];
     cancel?: () => Promise<void>;
     execute: () => Promise<AgentActionRuntimeResult>;
   } | null>(null);
@@ -7570,6 +7571,15 @@ export function AgentChatWorkspace({
     const debugTurnId = `agent_turn_${turnId}`;
     const assistantMessageId = `msg-${turnId}-assistant`;
     const executedToolCalls = new Set<string>();
+    const nativeReviews: AgentChatToolEvent[] = [];
+    const reviewIsCurrent = () =>
+      isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
+      turnOwner?.userId === userId && isValidatedAuthSessionOwnerCurrent(turnOwner) &&
+      isVaultSessionEpochCurrent(vaultSessionEpoch) && workspaceOwnerIdRef.current === userId &&
+      conversationIdRef.current === turnConversationId;
+    const requireReviewOwner = async () => {
+      if (!reviewIsCurrent()) throw new Error("This review has expired.");
+    };
     let toolStatusMessageId: string | null = null;
     let pendingAssistantDelta = "";
     let assistantFlushFrame: number | null = null;
@@ -8014,16 +8024,8 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "core_files.apply_edit") {
-        const fileName = String(
-          toolEvent.slots?.fileName ?? toolEvent.slots?.file_name ?? "",
-        ).trim();
-        const contentOrPatch = String(
-          toolEvent.slots?.contentOrPatch ?? toolEvent.slots?.content_or_patch ?? "",
-        );
-        if (
-          (fileName !== "soul.md" && fileName !== "identity.md" && fileName !== "style.md") ||
-          !contentOrPatch.trim()
-        ) {
+        const edit = coreFileReplacement(toolEvent.slots);
+        if (!edit) {
           return {
             status: "failed",
             actionId: toolEvent.actionId,
@@ -8042,6 +8044,7 @@ export function AgentChatWorkspace({
             reason: "vault_locked",
           };
         }
+        const { fileName, markdown: contentOrPatch } = edit;
         const { loadCoreAgentMarkdownFile, saveCoreAgentMarkdownFile } = await import(
           "@/lib/pkm/agent-core-markdown-files"
         );
@@ -8062,8 +8065,9 @@ export function AgentChatWorkspace({
           markdown: contentOrPatch,
           expectedStoredMarkdown: previousMarkdown,
           expectedPersisted: previousPersisted,
-          beforeEffect: async () => undefined,
+          beforeEffect: requireReviewOwner,
         });
+        if (!reviewIsCurrent()) throw new Error("This review has expired.");
         if (!saved.success) {
           toast.error(saved.message ?? `Could not save ${fileName}.`);
           return {
@@ -8078,6 +8082,7 @@ export function AgentChatWorkspace({
           action: {
             label: "Undo",
             onClick: () => {
+              if (!reviewIsCurrent()) return;
               void saveCoreAgentMarkdownFile({
                 userId,
                 vaultKey,
@@ -8086,9 +8091,13 @@ export function AgentChatWorkspace({
                 markdown: previousMarkdown,
                 expectedStoredMarkdown: saved.document?.storedMarkdown ?? contentOrPatch,
                 expectedPersisted: true,
-                beforeEffect: async () => undefined,
-              }).then(() => {
-                toast.success(`Restored previous ${fileName}.`);
+                beforeEffect: requireReviewOwner,
+              }).then((result) => {
+                if (!reviewIsCurrent()) return;
+                if (result.success) toast.success(`Restored previous ${fileName}.`);
+                else toast.error(`Could not restore ${fileName}.`);
+              }).catch(() => {
+                if (reviewIsCurrent()) toast.error(`Could not restore ${fileName}.`);
               });
             },
           },
@@ -8579,7 +8588,10 @@ export function AgentChatWorkspace({
       }
     };
 
-    const stageToolForConfirmation = (toolEvent: AgentChatToolEvent) => {
+    const stageToolForConfirmation = (
+      toolEvent: AgentChatToolEvent,
+      review?: NonNullable<ReturnType<typeof nativeActionReview>>,
+    ) => {
       const callKey =
         toolEvent.callId || `${toolEvent.actionId || "unknown"}-${turnId}`;
       if (executedToolCalls.has(callKey)) return;
@@ -8588,26 +8600,22 @@ export function AgentChatWorkspace({
         toolEvent.raw.protocol === "ag-ui" && typeof toolEvent.raw.resume === "function"
           ? (toolEvent.raw.resume as (status: "resolved" | "cancelled", payload?: unknown) => Promise<void>)
           : null;
-      if (aguiResume) {
+      if (aguiResume || review) {
         setPendingAppAction({
           anchorMessageId: messagesRef.current.findLast(
             (item) => item.id !== "agent-greeting",
           )?.id,
-          event: toolEvent,
-          cancel: () => aguiResume("cancelled", { reason: "user_cancelled" }),
-          // No `authorize` step. There used to be one, and it did nothing: it
-          // returned the template string `agui:${callId}`, stored it as a
-          // receipt, and told the person to tap again. No signature, no
-          // permission check, no ledger proof -- a second tap that bought
-          // exactly nothing and read as a security step. Confirming IS the
-          // authorization here; the directive ledger is what actually binds it.
+          event: review ? { ...toolEvent, message: review.summary } : toolEvent,
+          details: review?.details,
+          cancel: aguiResume ? () => aguiResume("cancelled", { reason: "user_cancelled" }) : undefined,
           execute: async () => {
+            if (review && !reviewIsCurrent()) throw new Error("This review has expired.");
             if (executedToolCalls.has(callKey)) {
               throw new Error("This action was already completed.");
             }
             executedToolCalls.add(callKey);
             const result = await executeFrontendTool(toolEvent);
-            await aguiResume("resolved", {
+            await aguiResume?.("resolved", {
               status: result.status,
               summary: result.resultSummary,
               actionId: result.actionId,
@@ -9104,7 +9112,9 @@ export function AgentChatWorkspace({
           sendingImmediatelyRef.current = null;
           setSendingImmediately(false);
           flushAssistantDelta();
-          patchTurnSessionState({ stoppableTurn: false, stop: null });
+          // Stop visible work immediately. A server receipt still owns the
+          // final transcript state, and the operation queue waits for it.
+          patchTurnSessionState({ isChatLoading: false, isStreaming: false, stoppableTurn: false, stop: null });
         }
         const outcome = liveQueue
           ? await Promise.race([
@@ -9424,6 +9434,12 @@ export function AgentChatWorkspace({
               return;
             }
             if (silentMemoryTool) return;
+            if (toolEvent.raw.protocol === "native-adk-v1") {
+              // Native directives have no interrupt to resume. An incomplete
+              // or failed stream must never leave an actionable proposal.
+              nativeReviews.push(toolEvent);
+              return;
+            }
             stageToolForConfirmation(
               isParkedNavigation && !toolEvent.requiresConfirmation
                 ? {
@@ -9724,8 +9740,32 @@ export function AgentChatWorkspace({
                 text: accumulatedThinkingSummary,
               });
             }
+            // Settle the proposal in the same transcript update as the answer.
+            // A separate appended warning is lost when the live session settles.
+            const [proposal] = nativeReviews;
+            let reviewError: string | undefined;
+            if (proposal && !reviewIsCurrent()) return;
+            if (proposal) {
+              const review = proposal.actionId && nativeActionReview(proposal.actionId, proposal.slots);
+              const previous = pendingAppActionRef.current;
+              if (previous?.event.raw.protocol === "native-adk-v1") {
+                // The owner may be correcting a prior proposal. Never leave a
+                // superseded action available after its replacement is rejected.
+                setPendingAppAction(current => current === previous ? null : current);
+              }
+              if (nativeReviews.length > 1 || (previous && previous.event.raw.protocol !== "native-adk-v1") || appActionBusyRef.current) {
+                reviewError = "Please review one action at a time. I didn’t run the new request.";
+              } else if (!review) {
+                reviewError = "I couldn’t verify the details for this action. I didn’t run it.";
+              } else {
+                stageToolForConfirmation(proposal, review);
+              }
+            }
             updateMessage(assistantMessageId, (message) => ({
               ...message,
+              text: reviewError
+                ? [message.text.trimEnd(), reviewError].filter(Boolean).join("\n\n")
+                : proposal && !message.text.trim() ? "I prepared a change for your review." : message.text,
               status: "done",
               isThinkingStreaming: false,
               streamEvents: settleVisibleStreamEvents(
@@ -9907,6 +9947,12 @@ export function AgentChatWorkspace({
       // Before the next queued turn may start, every message this turn held is
       // resolved from the server's record: joined, or back in the queue.
       await settleLiveTurn(turnQueue, () => isTurnSessionActive());
+      // FIFO can start the next operation before React commits the final token.
+      // Hand it the completed turn for this exact owner, vault and conversation.
+      const settled = peekActiveAgentTurnSession<AgentMessage>(userId, nameEpoch);
+      if (settled?.turnToken === turnToken && !settled.isStreaming && reviewIsCurrent()) {
+        messagesRef.current = mergePendingConsentMessages(settled.messages, messagesRef.current);
+      }
     }
   };
 
@@ -15664,6 +15710,7 @@ export function AgentChatWorkspace({
                       pendingAppAction.event.message ||
                       `One is ready to ${pendingAppAction.event.label || "continue"}. Nothing runs until you confirm.`
                     }
+                    details={pendingAppAction.details}
                     confirmLabel={pendingAppAction.event.label || "Run"}
                     busy={appActionBusy}
                     reviewPulse={reviewPulseState.active}
@@ -15673,12 +15720,18 @@ export function AgentChatWorkspace({
                       if (!pending || appActionBusy) return;
                       setAppActionBusy(true);
                       try {
-                        await pending.execute();
-                        setPendingAppAction(null);
+                        const result = await pending.execute();
+                        if (pendingAppActionRef.current === pending &&
+                            pending.event.raw.protocol === "native-adk-v1" &&
+                            result.status !== "succeeded" && result.status !== "started") {
+                          addErrorMessage("I couldn’t complete the confirmed action.");
+                        }
                       } catch {
-                        setPendingAppAction(null);
-                        addErrorMessage("The app could not complete the confirmed action.");
+                        if (pendingAppActionRef.current === pending) {
+                          addErrorMessage("The app could not complete the confirmed action.");
+                        }
                       } finally {
+                        setPendingAppAction(current => current === pending ? null : current);
                         setAppActionBusy(false);
                       }
                     }}
