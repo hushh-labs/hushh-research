@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Laptop } from "@/components/icons";
+import { ChevronDown } from "@/components/icons";
 import { PuppyComposer, PuppyControlRibbon } from "@/components/agent/puppy-chat-controls";
 
 import { useAuth } from "@/lib/firebase";
@@ -17,7 +17,11 @@ import { usePuppyTurn, type PuppyChatModel, type PuppyChatTurn, type SavedPuppyT
 import { podMemoryConsentPhrase, usePodMemoryConsentWord } from "@/lib/agent/use-pod-memory-consent-word";
 import { pendingRevocations, type PendingRevocation } from "@/lib/services/owner-pod-endpoint";
 import { cn } from "@/lib/utils";
-import { AgentDockPortal } from "@/components/agent/agent-dock";
+import { ChatTranscriptRowErrorBoundary } from "@/components/agent/chat-render-error-boundary";
+import { CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, CHAT_JUMP_CLASSNAME, CHAT_WELCOME_COPY_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { PuppyMachineSheet } from "@/components/agent/puppy-resource-monitor";
+import { computeSendRevealScrollTop, measureTranscriptReveal, TRANSCRIPT_FOLLOW_SLACK_PX, TRANSCRIPT_REVEAL_GAP_PX, transcriptRevealScrollTop } from "@/lib/agent/agent-chat-transcript-scroll";
+import { AgentDockExtrasPortal, AgentDockPortal, useAgentDockFrame } from "@/components/agent/agent-dock";
 
 const SUGGESTIONS = ["What do you remember about me?", "Help me plan my day", "Draft a short thank-you note"];
 
@@ -49,36 +53,65 @@ function useActiveAgentId(uid: string | null) {
   return hushhId;
 }
 
-/** How close to the bottom still counts as "following along". */
-const PINNED_SLACK_PX = 48;
+/** Restore once, reveal one new question, then leave scrolling to the reader. */
+function usePuppyTranscript(question: string | null, active: boolean, sharedDock: boolean) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
+  const lastQuestion = useRef<string | null | undefined>(undefined);
+  const frame = useAgentDockFrame();
+  const [away, setAway] = useState(false);
+  useLayoutEffect(() => {
+    const node = scroller.current;
+    const content = column.current;
+    if (!active || !node || !content || lastQuestion.current === question) return;
+    const opening = lastQuestion.current === undefined;
+    if (opening && question && sharedDock && !frame) return;
+    lastQuestion.current = question;
+    if (!question) return;
+    const inset = parseFloat(getComputedStyle(node).paddingTop) || 0;
+    const end = content.lastElementChild;
+    if (!(end instanceof HTMLElement)) return;
+    const dock = sharedDock ? frame : null;
+    if (opening) {
+      // The scroll range includes blank clearance behind the floating dock.
+      // Restoring to scrollHeight can hide a short reply behind the header.
+      node.scrollTop = transcriptRevealScrollTop(measureTranscriptReveal(node, end, dock, inset));
+      return;
+    }
+    scrollToPosition(node, computeSendRevealScrollTop(node, end, dock, inset));
+  }, [active, frame, question, sharedDock]);
 
-function scrollToBottom(node: HTMLDivElement | null) {
-  if (node) node.scrollTop = node.scrollHeight;
+  useEffect(() => {
+    const node = scroller.current;
+    const content = column.current;
+    if (!active || !node || !content) return;
+    const measure = () => {
+      const end = content.lastElementChild;
+      if (!(end instanceof HTMLElement)) return;
+      const { elementBottom, visibleBottom } = measureTranscriptReveal(node, end, sharedDock ? frame : null);
+      setAway(elementBottom - visibleBottom > TRANSCRIPT_FOLLOW_SLACK_PX);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+    observer.observe(node);
+    node.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      observer.disconnect();
+      node.removeEventListener("scroll", measure);
+    };
+  }, [active, frame, question, sharedDock]);
+
+  return { scroller, column, away, jump: () => {
+    const node = scroller.current;
+    const end = column.current?.lastElementChild;
+    if (!node || !(end instanceof HTMLElement)) return;
+    const { elementBottom, visibleBottom } = measureTranscriptReveal(node, end, sharedDock ? frame : null);
+    scrollToPosition(node, node.scrollTop + elementBottom - visibleBottom + TRANSCRIPT_REVEAL_GAP_PX);
+  } };
 }
 
-/**
- * Keep the newest words in view while the owner is reading along, and leave
- * them alone once they scroll up to reread. A new question always jumps down.
- */
-function useFollowBottom(turns: PuppyChatTurn[], stage: string) {
-  const scroller = useRef<HTMLDivElement | null>(null);
-  const pinned = useRef(true);
-  const lastTurn = turns[turns.length - 1];
-  // Keyed on the newest question, not the count: a retry swaps one exchange
-  // for another without changing the length and must still come into view.
-  const newestQuestion = lastQuestionId(turns);
-  useEffect(() => {
-    pinned.current = true;
-    scrollToBottom(scroller.current);
-  }, [newestQuestion]);
-  useEffect(() => {
-    if (pinned.current) scrollToBottom(scroller.current);
-  }, [lastTurn?.text, lastTurn?.thinking, stage]);
-  const onScroll = () => {
-    const node = scroller.current;
-    if (node) pinned.current = node.scrollHeight - node.scrollTop - node.clientHeight <= PINNED_SLACK_PX;
-  };
-  return { scroller, onScroll };
+function scrollToPosition(node: HTMLElement, top: number) {
+  node.scrollTo({ top, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
 }
 
 /** Only the newest question may be asked again, so a retry never reorders the chat. */
@@ -89,10 +122,9 @@ function lastQuestionId(turns: PuppyChatTurn[]): string | null {
 function PuppyGreeting({ machine, onPick }: { machine: string; onPick: (prompt: string) => void }) {
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-8 text-center" data-testid="puppy-greeting">
-      <Laptop className="size-8 text-[color:var(--app-accent)]" aria-hidden />
       <div className="space-y-1">
         <p className="text-base font-semibold">Hi, I&apos;m Puppy One</p>
-        <p className="max-w-sm text-sm leading-6 text-muted-foreground">
+        <p className={cn("max-w-sm", CHAT_WELCOME_COPY_CLASSNAME)}>
           I answer with the model on {machine}. Your agent keeps your tools and what you&apos;ve shared.
         </p>
       </div>
@@ -148,7 +180,9 @@ export function PrivatePuppyInferencePanel({
   const pending = usePendingRevocations(userId, `${link?.state ?? ""}:${link?.device?.id ?? ""}`);
   const pendingForDevice = pending.filter((item) => !link?.device?.id || item.subjectId === link.device.id);
   const machineState: PuppyMachineState = link?.state === "live" || link?.state === "quiet" ? link.state : "unavailable";
-  const { scroller, onScroll } = useFollowBottom(turns, stage);
+  const { scroller, column, away, jump } = usePuppyTranscript(lastQuestionId(turns), active, sharedDock);
+  const [machineHost, setMachineHost] = useState<HTMLDivElement | null>(null);
+  const inWorkspace = pickerHost !== undefined;
   const retryableId = busy ? null : lastQuestionId(turns);
   // Re-read the memory grant each time the menu that changes it closes.
   const [menuCloses, setMenuCloses] = useState(0);
@@ -160,7 +194,8 @@ export function PrivatePuppyInferencePanel({
           deviceId={link?.device?.id ?? null}
           vaultOwnerToken={vaultOwnerToken ?? null}
           chatModel={chatModel?.model ?? null}
-          active={!composerDisabled}
+          inline={pickerHost?.hasAttribute("data-puppy-inline-picker")}
+          active={active && !composerDisabled}
           busy={busy}
           hasTurns={turns.length > 0}
           machineState={machineState}
@@ -175,7 +210,10 @@ export function PrivatePuppyInferencePanel({
             const model = chatModel?.model ?? previousDefault;
             if (model) setChatModel({ model, catalogVersion: catalog.catalogVersion });
           }}
-          footer={<PodMemoryConsentRow hushhId={hushhId} className="border-b-0 px-2" />}
+          footer={<>
+            {inWorkspace ? <div ref={setMachineHost} className="flex px-2" /> : null}
+            <PodMemoryConsentRow hushhId={hushhId} className="border-b-0 px-2" />
+          </>}
           memoryPhrase={hushhId ? podMemoryConsentPhrase(memoryWord) : undefined}
           onOpenChange={(open) => { if (!open) setMenuCloses((count) => count + 1); }}
         />
@@ -184,32 +222,48 @@ export function PrivatePuppyInferencePanel({
     // One's chat tokens (bubble greys) apply here too, also on /one/puppy,
     // which sits outside the workspace that normally scopes them.
     <div data-one-chat-surface className={cn("flex min-h-0 flex-1 flex-col", className)}>
-      <PuppyControlRibbon accessory={accessory}>
-        {pickerHost === undefined ? picker : active && pickerHost ? createPortal(picker, pickerHost) : null}
-      </PuppyControlRibbon>
-      <div ref={scroller} onScroll={onScroll} data-testid="puppy-transcript" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-1 py-4">
-        {loadOlder ? <button type="button" className="self-center py-2 text-sm" disabled={busy}
-          onClick={() => void loadOlder(prepend)}>{olderFailed ? "Couldn’t load earlier messages. Try again" : "Load earlier messages"}</button> : null}
-        {turns.length === 0 ? <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerDisabled) void send(prompt); }} /> : null}
-        <div className="flex flex-col gap-4">
+      {inWorkspace ? (
+        active && pickerHost ? createPortal(picker, pickerHost) : null
+      ) : (
+        <PuppyControlRibbon accessory={accessory}>{picker}</PuppyControlRibbon>
+      )}
+      <div ref={scroller} data-testid="puppy-transcript" data-puppy-chat-viewport={sharedDock ? "true" : undefined}
+        data-puppy-chat-active={sharedDock && active ? "true" : undefined}
+        tabIndex={0} role="region" aria-label="Puppy conversation history"
+        className={sharedDock ? CHAT_TRANSCRIPT_CLASSNAME : "min-h-0 flex-1 overflow-y-auto px-1 py-4"}>
+        <div ref={column} className={CHAT_COLUMN_CLASSNAME}>
+          {inWorkspace ? <PuppyMachineSheet active={active && !composerDisabled} triggerHost={machineHost} className="contents" /> : null}
+          {loadOlder ? <button type="button" className="self-center py-2 text-sm" disabled={busy}
+            onClick={() => void loadOlder(prepend)}>{olderFailed ? "Couldn’t load earlier messages. Try again" : "Load earlier messages"}</button> : null}
+          {turns.length === 0 ? <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerDisabled) void send(prompt); }} /> : null}
           {turns.map((turn, index) => (
-            <PuppyChatMessage
-              key={turn.id}
-              turn={turn}
-              live={busy && index === turns.length - 1 && turn.role === "assistant"}
-              stage={stage}
-              elapsedSeconds={elapsedSeconds}
-              machine={machine}
-              onRetry={!composerDisabled && turn.failure?.retryable && turn.id === retryableId ? () => void send(turn.text, turn.id) : undefined}
-            />
+            <ChatTranscriptRowErrorBoundary key={turn.id} resetKey={turn.id}>
+              <PuppyChatMessage
+                turn={turn}
+                live={busy && index === turns.length - 1 && turn.role === "assistant"}
+                stage={stage}
+                elapsedSeconds={elapsedSeconds}
+                machine={machine}
+                onRetry={!composerDisabled && turn.failure?.retryable && turn.id === retryableId ? () => void send(turn.text, turn.id) : undefined}
+              />
+            </ChatTranscriptRowErrorBoundary>
           ))}
+          {pendingForDevice.length > 0 ? (
+            <p className="mt-4 text-xs text-muted-foreground" data-testid="puppy-revocation-pending">
+              Removing this computer&apos;s access. It takes effect the next time your agent checks in.
+            </p>
+          ) : null}
         </div>
-        {pendingForDevice.length > 0 ? (
-          <p className="mt-4 text-xs text-muted-foreground" data-testid="puppy-revocation-pending">
-            Removing this computer&apos;s access. It takes effect the next time your agent checks in.
-          </p>
-        ) : null}
       </div>
+      {active && away && turns.length > 0 ? (
+        <AgentDockExtrasPortal enabled={sharedDock} active={active}>
+          <div className={cn("pointer-events-none flex w-full justify-center", sharedDock && "one-card-swap-enter absolute inset-x-0 bottom-full z-20 mx-auto mb-3.5")}>
+            <button type="button" onClick={jump} className={CHAT_JUMP_CLASSNAME}>
+              Jump to latest <ChevronDown className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+        </AgentDockExtrasPortal>
+      ) : null}
       <AgentDockPortal enabled={sharedDock} active={active} visible>
         <PuppyComposer embedded={sharedDock} active={active} disabled={composerDisabled || !active} busy={busy} stopping={stage === "stopping"} onSend={(message) => void send(message)} onStop={stop} />
       </AgentDockPortal>

@@ -15,9 +15,11 @@ from hushh_mcp.services.hosted_ace_placement import retained_hosted_ace_placemen
 
 def puppy_sandbox_relay_enabled(lane: str | None = None) -> bool:
     environment = deploy_lane() if lane is None else lane
-    return environment == "dev" and os.getenv(
-        "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "1"
-    ).strip().lower() in {"1", "true", "on"}
+    rollout = os.getenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "1").strip().lower()
+    # A generic Dev enable bit must never promote this capability across lanes.
+    if environment == "dev":
+        return rollout in {"1", "true", "on"}
+    return environment in {"uat", "production"} and rollout == environment
 
 
 def puppy_sandbox_ready(row: Mapping | None, *, withdrawal: bool = False) -> bool:

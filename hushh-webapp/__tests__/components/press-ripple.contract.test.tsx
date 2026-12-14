@@ -411,9 +411,14 @@ describe("agent chat", () => {
   });
 
   it("wires the ripple into the chat's message actions and Activity trigger", async () => {
+    const bubble = read("components/agent/workspace/agent-bubble.tsx");
+    for (const owner of [bubble, read("components/agent/puppy-chat-message.tsx")]) {
+      expect(owner).toContain("<ChatCopyButton");
+    }
     const workspace = [
       read("components/agent/agent-chat-workspace.tsx"),
-      read("components/agent/workspace/agent-bubble.tsx"),
+      bubble,
+      read("components/agent/chat-copy-button.tsx"),
     ].join("\n");
     for (const label of [
       "Copy response",

@@ -463,6 +463,9 @@ jobs:
 
       - name: Materialize Android frontend contract
         shell: bash
+        env:
+          PUPPY_ONE_PRODUCTION_ENABLED: "${{ vars.PUPPY_ONE_PRODUCTION_ENABLED == '1' && '1' || '0' }}"
+          PUPPY_ONE_UAT_ENABLED: "${{ vars.PUPPY_ONE_UAT_ENABLED == '1' && '1' || '0' }}"
         run: |
           set -euo pipefail
           get() {
@@ -493,6 +496,7 @@ jobs:
             GOOGLE_ANDROID_CONNECTOR="${PROD_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID:-}"
             RUNTIME_PROFILE="prod"
             APP_ENV="production"
+            PUPPY_ONE_ENABLED="${PUPPY_ONE_PRODUCTION_ENABLED:-0}"
             PASSKEY_RP_ID="one.hushh.ai"
           else
             BACKEND_URL="$(get BACKEND_URL)";                            require BACKEND_URL "$BACKEND_URL"
@@ -516,6 +520,7 @@ jobs:
             fi
             RUNTIME_PROFILE="uat"
             APP_ENV="uat"
+            PUPPY_ONE_ENABLED="${PUPPY_ONE_UAT_ENABLED:-0}"
             PASSKEY_RP_ID="uat.one.hushh.ai"
           fi
 
@@ -574,6 +579,7 @@ jobs:
 
           put APP_RUNTIME_PROFILE "$RUNTIME_PROFILE"
           put NEXT_PUBLIC_APP_ENV "$APP_ENV"
+          put NEXT_PUBLIC_PUPPY_ONE_ENABLED "$PUPPY_ONE_ENABLED"
           put NEXT_PUBLIC_BACKEND_URL "$BACKEND_URL"
           put NEXT_PUBLIC_APP_URL "$APP_URL"
           put NEXT_PUBLIC_ANDROID_APP_ID "${ANDROID_PACKAGE_NAME:-com.hussh.app}"

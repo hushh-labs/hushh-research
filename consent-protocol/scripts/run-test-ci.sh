@@ -74,6 +74,13 @@ fi
 # pg_constraint hit "could not open relation" while another worker dropped its
 # test schema. Neither is a product defect; both are shared-database artefacts,
 # so those files keep the serial run they had before.
+# Bound local xdist even when the caller exports CI=true.
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+  case "${PYTEST_XDIST_AUTO_NUM_WORKERS:-}" in
+    1|2) ;;
+    *) export PYTEST_XDIST_AUTO_NUM_WORKERS=2 ;;
+  esac
+fi
 PYTEST_PARALLEL_ARGS=(-n auto --dist loadfile)
 
 PARALLEL_TESTS=()

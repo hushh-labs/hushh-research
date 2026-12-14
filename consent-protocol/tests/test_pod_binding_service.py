@@ -738,8 +738,26 @@ def test_the_stale_allowlist_line_is_gone_from_the_env_reference():
     assert "HUSHH_TRUSTED_DEVICE_UAT_ALLOWLIST" not in text
 
 
+@pytest.mark.parametrize("rollout", [None, "0", "1", "true", "uat", "production", "prod"])
+def test_puppy_rollout_cannot_cross_environments(monkeypatch, rollout):
+    from hushh_mcp.services.puppy_placement import puppy_sandbox_relay_enabled
+
+    if rollout is None:
+        monkeypatch.delenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", rollout)
+    assert puppy_sandbox_relay_enabled("dev") is (rollout in {None, "1", "true"})
+    assert puppy_sandbox_relay_enabled("uat") is (rollout == "uat")
+    assert puppy_sandbox_relay_enabled("production") is (rollout == "production")
+    assert not puppy_sandbox_relay_enabled("prod")
+    assert not puppy_sandbox_relay_enabled("")
+
+
 @pytest.mark.asyncio
-async def test_sandbox_puppy_requires_matching_placement_approval_and_runtime(monkeypatch, hub_key):
+@pytest.mark.parametrize("lane", ["dev", "uat", "production"])
+async def test_sandbox_puppy_requires_matching_placement_approval_and_runtime(
+    monkeypatch, hub_key, lane
+):
     import hashlib
     from dataclasses import replace
 
@@ -750,8 +768,10 @@ async def test_sandbox_puppy_requires_matching_placement_approval_and_runtime(mo
     )
     from hushh_mcp.services.puppy_placement import puppy_sandbox_ready, puppy_sandbox_relay_enabled
 
+    rollout = "1" if lane == "dev" else lane
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", lane)
     monkeypatch.setenv("HUSSH_SANDBOX_EDGE_PUBLIC_URL", "https://edge.example")
-    monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "1")
+    monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", rollout)
     url = f"https://edge.example/u/{OWNER}"
     row = _row(deployment_target="ace", backend="ace", a2a_route=url)
     meta = row["backend_metadata"]
@@ -766,7 +786,7 @@ async def test_sandbox_puppy_requires_matching_placement_approval_and_runtime(mo
             "hushhId": OWNER,
             "url": url,
             "ownerHash": "sha256:" + hashlib.sha256(USER.encode()).hexdigest(),
-            "environment": "dev",
+            "environment": lane,
         },
     )
     meta["directReadiness"]["url"] = url
@@ -777,8 +797,8 @@ async def test_sandbox_puppy_requires_matching_placement_approval_and_runtime(mo
         audit=_Audit(),
         devices=_Devices({device: {"platform": "macos", "device_public_key": public}}),
     )
-    for lane in ("", "uat", "production"):
-        assert not puppy_sandbox_relay_enabled(lane)
+    for other in {"", "dev", "uat", "production"} - {lane}:
+        assert not puppy_sandbox_relay_enabled(other)
     assert puppy_sandbox_ready(row)
     for change in (
         {"user_id": "other"},
@@ -800,6 +820,7 @@ async def test_sandbox_puppy_requires_matching_placement_approval_and_runtime(mo
     issued = await service.issue(user_id=USER, device_id=device, puppy_inference=True)
     binding = PodBindingV1.from_mapping(issued["binding"])
     assert binding.url == url and binding.deployment_target == "ace"
+    assert binding.environment == lane
     with pytest.raises(PodSessionRefused):
         verify_binding_capabilities(binding, now_ms=binding.issued_at_ms)
     for key, value in {
@@ -814,7 +835,7 @@ async def test_sandbox_puppy_requires_matching_placement_approval_and_runtime(mo
     for change in (
         {"url": url + "/other"},
         {"hushh_id": "other"},
-        {"environment": "uat"},
+        {"environment": "dev" if lane == "uat" else "uat"},
         {"deployment_target": "user_gcp"},
         {"scopes": ("puppy.inference", "pod.act")},
     ):
@@ -827,5 +848,5 @@ async def test_sandbox_puppy_requires_matching_placement_approval_and_runtime(mo
         verify_binding_capabilities(binding, now_ms=binding.issued_at_ms)
     assert await service.latest(user_id=USER, device_id=device) is None
     await service.set_puppy_access(user_id=USER, device_id=device, enabled=False)
-    monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", "1")
+    monkeypatch.setenv("HUSSH_PUPPY_SANDBOX_RELAY_ENABLED", rollout)
     assert not service.puppy_access_approved(row, device)
