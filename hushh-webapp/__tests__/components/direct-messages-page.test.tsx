@@ -1051,6 +1051,9 @@ describe("DirectMessagesPage", () => {
   it("starts a chat with an accepted connection that has no conversation yet", async () => {
     mocks.search = "";
     const view = renderConnectionThread();
+    const inbox = within(screen.getByRole("complementary", { name: "Conversations" }));
+    expect(inbox.queryByRole("button", { name: "Compose message", exact: true })).toBeNull();
+    expect(inbox.getAllByRole("button", { name: "New chat", exact: true })).toHaveLength(1);
     fireEvent.click(await screen.findByRole("button", { name: "New chat" }));
     const picker = await screen.findByRole("dialog", { name: "New chat" });
     expect(picker).toHaveAttribute("aria-modal", "true");
