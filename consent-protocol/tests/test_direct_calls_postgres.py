@@ -433,6 +433,76 @@ def test_task_publication_and_offer_commit_together(calls, monkeypatch, fail):
         )
 
 
+@pytest.mark.parametrize("transient", [False, True])
+def test_task_dispatch_revalidates_outbox_and_does_not_repeat_accepted_pushes(
+    calls, monkeypatch, transient
+):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes.one import direct_call_worker as worker
+    from hushh_mcp.services import direct_call_tasks, direct_call_voip
+
+    service, engine, invoke = calls
+    native_tokens(monkeypatch, invoke)
+    monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "1")
+    monkeypatch.setenv("DIRECT_CALLS_TASK_ORIGIN", "https://api.uat.hushh.ai")
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+    queued = []
+    monkeypatch.setattr(direct_call_tasks, "enqueue", lambda *args: queued.append(args))
+    call = ring(invoke)
+    assert len(queued) == 1 and queued[0][0] == call["id"]
+
+    config = direct_call_tasks.TaskConfig.load()
+    monkeypatch.setattr(
+        worker,
+        "_verify",
+        lambda *_: {
+            "email": config.worker,
+            "email_verified": True,
+            "aud": config.origin,
+            "iss": "https://accounts.google.com",
+        },
+    )
+    monkeypatch.setattr(worker, "get_db", lambda: service.db)
+    apns = SyntheticAPNS(status=503 if transient else 200)
+    original_drain = direct_call_voip.drain
+    monkeypatch.setattr(
+        worker.direct_call_voip,
+        "drain",
+        lambda **kwargs: original_drain(service.db, client=apns, **kwargs),
+    )
+    app = FastAPI()
+    app.include_router(worker.router)
+    body = {"callId": call["id"], "expiresAt": call["expiresAt"]}
+    headers = {"Authorization": "Bearer synthetic"}
+    with TestClient(app) as client:
+        first = client.post("/api/internal/direct-calls/dispatch", json=body, headers=headers)
+        assert first.status_code == (503 if transient else 200)
+        if transient:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("UPDATE direct_call_voip_outbox SET next_attempt_at=clock_timestamp()")
+                )
+            apns.status = 200
+            assert (
+                client.post(
+                    "/api/internal/direct-calls/dispatch", json=body, headers=headers
+                ).status_code
+                == 200
+            )
+        accepted_count = len(apns.requests)
+        assert accepted_count == (4 if transient else 2)
+        assert (
+            client.post(
+                "/api/internal/direct-calls/dispatch", json=body, headers=headers
+            ).status_code
+            == 200
+        )
+        assert len(apns.requests) == accepted_count
+
+
 def test_native_outbox_is_atomic_opaque_once_and_fenced_to_registration(calls, monkeypatch):
     from hushh_mcp.services.direct_call_voip import drain
 
