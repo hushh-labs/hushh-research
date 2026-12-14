@@ -551,6 +551,8 @@ append_optional_env "ONE_VOICE_CALENDAR_NARRATION_ENABLED" "${_ONE_VOICE_CALENDA
 append_optional_env "CALENDAR_EMAIL_FOLLOWUPS" "${calendar_followups_gate}"
 append_optional_env "CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED" "${calendar_followup_drain_gate}"
 append_optional_env "ONE_METRICS_UAT_ADOPTION_ENABLED" "${metrics_uat_adoption}"
+append_optional_env "ONE_PLG_ACTIVITY_SURFACE_ADVERTISE" "${metrics_uat_adoption}"
+append_optional_env "ONE_METRICS_FEATURE_SURFACE_EXPORT" "${metrics_uat_adoption}"
 append_optional_env "ONE_METRICS_ADOPTION_ENABLED" "${metrics_prod_adoption}"
 append_optional_env "ONE_PLG_ACTIVITY_ENABLED" "${metrics_prod_adoption}"
 append_optional_env "ONE_PLG_ACTIVITY_ALL_REGISTERED" "${metrics_prod_adoption}"
