@@ -1057,6 +1057,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       {!hidesPersistentChrome ? <AgentVoiceEdgeGlow /> : null}
       {!hidesPersistentChrome ? <AppEdgeBackGesture /> : null}
       <AppProfileEdgeGesture enabled={profilePaneEnabled} />
+      <ConsentNotificationProvider>
       <Fragment key={interfaceRevision}>
         <AppBottomShell model={bottomShellModel} />
         {profilePaneEnabled ? (
@@ -1098,7 +1099,16 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               fallback={
                 <>
                   {/* Flex container for proper scroll behavior */}
-                  <div className="flex flex-col flex-1 min-h-0">
+                  <div
+                    className="flex flex-col flex-1 min-h-0"
+                    data-infinity-scroll-stage={
+                      !isCanonicalChatRoute &&
+                      !hideGlobalChrome &&
+                      !shouldLockFullscreenRoot
+                        ? "route"
+                        : undefined
+                    }
+                  >
                     <div
                       data-app-scroll-root="true"
                       data-app-scroll-mode={
@@ -1144,7 +1154,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                 </>
               }
             >
-              <ConsentNotificationProvider>
                 <ConsentSheetProvider>
                   <RetainedPrimaryTabDeck
                     key={`${userId ?? "anon"}:${interfaceRevision}`}
@@ -1155,7 +1164,16 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                   />
                   {activeRetainedSlot === null ? (
                     /* Flex container for proper scroll behavior */
-                    <div className="flex flex-col flex-1 min-h-0">
+                    <div
+                      className="flex flex-col flex-1 min-h-0"
+                      data-infinity-scroll-stage={
+                        !isCanonicalChatRoute &&
+                        !hideGlobalChrome &&
+                        !shouldLockFullscreenRoot
+                          ? "route"
+                          : undefined
+                      }
+                    >
                       {/* Main scroll container: extends under fixed bar so content can scroll behind it; padding clears bar height */}
                       <div
                         data-app-scroll-root="true"
@@ -1208,11 +1226,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     </div>
                   ) : null}
                 </ConsentSheetProvider>
-              </ConsentNotificationProvider>
             </Suspense>
           </div>
         </ContactInvitationSessionProvider>
       </WorldModelProvider>
+      </ConsentNotificationProvider>
     </>
   );
 }

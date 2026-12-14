@@ -29,6 +29,7 @@ function createHarness(options: {
     acknowledgeDelivery?: boolean;
     acknowledgeClick?: boolean;
     hideBeforeDeliveryAck?: boolean;
+    focusFails?: boolean;
     postMessageThrows?: boolean;
     navigate?: "success" | "failure" | "unavailable";
   }>;
@@ -72,6 +73,7 @@ function createHarness(options: {
       focused: definition.focused === true,
       focus: async () => {
         focusCount += 1;
+        if (definition.focusFails) throw new Error("stale client");
         return undefined;
       },
       postMessage: (payload: Record<string, unknown>) => {
@@ -558,6 +560,23 @@ describe("Firebase messaging service-worker lifecycle ownership", () => {
     await harness.click({ type: "connection_request" });
     expect(harness.navigatedUrls).toEqual(["/one/feed"]);
     expect(harness.openedUrls).toEqual([]);
+  });
+
+  it("opens the exact scheduled occurrence when a warm client cannot be focused", async () => {
+    const harness = createHarness({
+      clients: [{ visibilityState: "visible", focused: true, focusFails: true }],
+    });
+    const schedule = `schedule_${"a".repeat(32)}`;
+    const occurrence = "b".repeat(32);
+    await harness.click({
+      type: "scheduled_run_update",
+      schedule_id: schedule,
+      occurrence_id: occurrence,
+    });
+    expect(harness.openedUrls).toEqual([
+      `/one/tasks?scheduled=${schedule}&occurrence=${occurrence}`,
+    ]);
+    expect(harness.navigatedUrls).toEqual([]);
   });
 
   it("falls back immediately when posting to a stale warm client throws", async () => {

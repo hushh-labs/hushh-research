@@ -33,6 +33,7 @@ type ActiveTasksProps = {
   openReviewSignal?: number;
   onReviewCountChange?: (count: number) => void;
   onActivityReceipt?: (snapshot: ComputerUseSnapshot) => void;
+  onStagedDownloads?: (snapshot: ComputerUseSnapshot) => void;
   timeline?: {
     conversationKey: string;
     taskMessageAnchors: Readonly<Record<string, string>>;
@@ -128,6 +129,7 @@ function OwnerBrowserTasks({
   openReviewSignal = 0,
   onReviewCountChange,
   onActivityReceipt,
+  onStagedDownloads,
   timeline,
   children,
 }: ActiveTasksProps) {
@@ -143,7 +145,11 @@ function OwnerBrowserTasks({
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
   const [launching, setLaunching] = useState(false);
-  const [autoOpenState, setAutoOpenState] = useState<{ taskId: string; nonce: number } | null>(null);
+  const [autoOpenState, setAutoOpenState] = useState<{
+    taskId: string;
+    conversationKey: string;
+    nonce: number;
+  } | null>(null);
   const discoveryInitializedRef = useRef(false);
   const seenTaskPhasesRef = useRef<Map<string, string>>(new Map());
   const lastLaunchSignalRef = useRef(launchSignal);
@@ -160,10 +166,23 @@ function OwnerBrowserTasks({
     () => new Set(PERSISTED_INTERACTIVE_TASK_IDS),
   );
   const browserLogHistoryRef = useRef<Map<string, AgentActionSubstepInput[]>>(new Map());
+  const announcedDownloadIdsRef = useRef<Set<string>>(new Set());
   const onUiTaskStartedRef = useRef(timeline?.onUiTaskStarted);
+  const timelineConversationKeyRef = useRef(timeline?.conversationKey ?? "");
+  const taskConversationMapRef = useRef<Map<string, string>>(new Map());
   useLayoutEffect(() => {
     onUiTaskStartedRef.current = timeline?.onUiTaskStarted;
-  }, [timeline?.onUiTaskStarted]);
+    const prevKey = timelineConversationKeyRef.current;
+    const nextKey = timeline?.conversationKey ?? "";
+    if (prevKey === "draft" && nextKey && nextKey !== "draft") {
+      for (const [tid, ownerKey] of taskConversationMapRef.current.entries()) {
+        if (ownerKey === "draft") {
+          taskConversationMapRef.current.set(tid, nextKey);
+        }
+      }
+    }
+    timelineConversationKeyRef.current = nextKey;
+  }, [timeline?.conversationKey, timeline?.onUiTaskStarted]);
   const [latchedAnchorsState, setLatchedAnchorsState] = useState<{
     key: string;
     map: Readonly<Record<string, string>>;
@@ -175,12 +194,27 @@ function OwnerBrowserTasks({
     if (currentOwner?.userId !== ownerId || !isValidatedAuthSessionOwnerCurrent(currentOwner)) {
       return;
     }
+    const activeConvKey = timelineConversationKeyRef.current;
+    const matchesActiveConversation = (task: DiscoveredBrowserTask) => {
+      if (!activeConvKey) return true;
+      if (task.conversationId && task.conversationId !== activeConvKey) return false;
+      const recorded = taskConversationMapRef.current.get(task.binding.taskId);
+      if (recorded && recorded !== activeConvKey) return false;
+      return task.conversationId === activeConvKey || recorded === activeConvKey;
+    };
     const existingActive = tasksRef.current.rows.find(
-      (task) => task.current && ["running", "needs_owner"].includes(task.phase),
+      (task) =>
+        task.current &&
+        ["running", "needs_owner"].includes(task.phase) &&
+        matchesActiveConversation(task),
     );
     if (existingActive) {
+      if (activeConvKey) {
+        taskConversationMapRef.current.set(existingActive.binding.taskId, activeConvKey);
+      }
       setAutoOpenState((prev) => ({
         taskId: existingActive.binding.taskId,
+        conversationKey: activeConvKey,
         nonce: (prev?.nonce ?? 0) + 1,
       }));
       return;
@@ -189,17 +223,30 @@ function OwnerBrowserTasks({
     const controller = new AbortController();
     const requestId = `ui_${crypto.randomUUID().replaceAll("-", "")}`;
     const operation = (async () => {
-      // Discover any server-active task first so Launch resumes an in-flight
-      // or paused browser session instead of spawning a blank duplicate tab.
+      // Discover any server-active task belonging to THIS conversation first
+      // without ever stealing an unrelated conversation's active browser session.
       const discovered = await client.tasks(controller.signal).catch(() => []);
       if (!isValidatedAuthSessionOwnerCurrent(currentOwner)) return null;
+      for (const item of discovered) {
+        if (item.conversationId) {
+          taskConversationMapRef.current.set(item.binding.taskId, item.conversationId);
+        }
+      }
       const remoteActive = discovered.find(
-        (task) => task.current && ["running", "needs_owner"].includes(task.phase),
+        (task) =>
+          task.current &&
+          ["running", "needs_owner"].includes(task.phase) &&
+          matchesActiveConversation(task),
       );
       if (remoteActive) {
+        if (activeConvKey) {
+          taskConversationMapRef.current.set(remoteActive.binding.taskId, activeConvKey);
+          onUiTaskStartedRef.current?.(remoteActive.binding.taskId);
+        }
         setTasks({ owner: ownerId, rows: discovered });
         setAutoOpenState((prev) => ({
           taskId: remoteActive.binding.taskId,
+          conversationKey: activeConvKey,
           nonce: (prev?.nonce ?? 0) + 1,
         }));
         return null;
@@ -212,16 +259,21 @@ function OwnerBrowserTasks({
           goal: "Interactive owner browser session",
           allowedOrigins: [],
           startPaused: true,
+          ...(activeConvKey ? { conversationId: activeConvKey } : {}),
         },
         controller.signal,
       );
       if (!isValidatedAuthSessionOwnerCurrent(currentOwner)) return created;
+      if (activeConvKey) {
+        taskConversationMapRef.current.set(created.binding.taskId, activeConvKey);
+      }
       onUiTaskStartedRef.current?.(created.binding.taskId);
       seenTaskPhasesRef.current.set(created.binding.taskId, created.phase);
       PERSISTED_INTERACTIVE_TASK_IDS.add(created.binding.taskId);
       setLaunchedInteractiveIds((prev) => new Set([...prev, created.binding.taskId]));
       setAutoOpenState((prev) => ({
         taskId: created.binding.taskId,
+        conversationKey: activeConvKey,
         nonce: (prev?.nonce ?? 0) + 1,
       }));
       setTasks((prev) => ({
@@ -338,6 +390,30 @@ function OwnerBrowserTasks({
       else next.delete(snapshot.binding.taskId);
       return next;
     });
+    if (snapshot.downloads?.length) {
+      let hasNewlyAnnounced = false;
+      let hasStagedFile = false;
+      for (const offer of snapshot.downloads) {
+        const announceKey = `${offer.id}:${offer.stagedFileId ?? "mem"}`;
+        if (!announcedDownloadIdsRef.current.has(announceKey)) {
+          announcedDownloadIdsRef.current.add(announceKey);
+          hasNewlyAnnounced = true;
+          if (offer.stagedFileId) {
+            hasStagedFile = true;
+          }
+        }
+      }
+      if (hasNewlyAnnounced && typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("hussh:pod-files-updated", {
+            detail: { source: "browser_staged", taskId: snapshot.binding.taskId },
+          }),
+        );
+      }
+      if (hasStagedFile) {
+        onStagedDownloads?.(snapshot);
+      }
+    }
     if (snapshot.activityReceipt && tasksRef.current.rows.some(task => task.current && sameComputerUseBinding(task.binding, snapshot.binding))) onActivityReceipt?.(snapshot);
     setTasks(current => {
       if (!isValidatedAuthSessionOwnerCurrent(owner) || current.owner !== ownerId) return current;
@@ -345,7 +421,7 @@ function OwnerBrowserTasks({
       if (index < 0 || current.rows[index]?.phase === snapshot.phase) return current;
       return { ...current, rows: current.rows.map((task, position) => position === index ? { ...task, phase: snapshot.phase } : task) };
     });
-  }, [owner, ownerId, onActivityReceipt]);
+  }, [owner, ownerId, onActivityReceipt, onStagedDownloads]);
   useEffect(() => {
     const owner = snapshotValidatedAuthSessionOwner();
     if (owner?.userId !== ownerId) return;
@@ -362,6 +438,11 @@ function OwnerBrowserTasks({
         seenTaskPhasesRef.current = new Map(
           rows.map((row) => [row.binding.taskId, row.phase]),
         );
+        for (const item of rows) {
+          if (item.conversationId) {
+            taskConversationMapRef.current.set(item.binding.taskId, item.conversationId);
+          }
+        }
         setTasks({ owner: ownerId, rows });
       })
       .catch(() => {
@@ -442,9 +523,15 @@ function OwnerBrowserTasks({
           transport={transport}
           route={route}
           interactiveSession={launchedInteractiveIds.has(task.binding.taskId)}
-          autoOpen={task.binding.taskId === autoOpenState?.taskId}
+          autoOpen={
+            task.binding.taskId === autoOpenState?.taskId &&
+            (!timelineKey || !autoOpenState?.conversationKey || autoOpenState.conversationKey === timelineKey)
+          }
           autoOpenSignal={
-            task.binding.taskId === autoOpenState?.taskId ? autoOpenState.nonce : 0
+            task.binding.taskId === autoOpenState?.taskId &&
+            (!timelineKey || !autoOpenState?.conversationKey || autoOpenState.conversationKey === timelineKey)
+              ? autoOpenState.nonce
+              : 0
           }
           openReviewSignal={isPrimaryReviewTarget ? openReviewSignal : 0}
           onSnapshotChange={updateTaskSnapshot}
@@ -483,6 +570,7 @@ function OwnerBrowserTasks({
       launchedInteractiveIds,
       openReviewSignal,
       route,
+      timelineKey,
       transport,
       updateTaskSnapshot,
     ],
@@ -496,6 +584,13 @@ function OwnerBrowserTasks({
       for (const task of timelineLiveTasks) {
         const taskId = task.binding.taskId;
         if (timelineExplicitAnchors?.[taskId] || baseMap[taskId]) continue;
+        const serverConvKey = task.conversationId ?? undefined;
+        const recordedConvKey = taskConversationMapRef.current.get(taskId);
+        if (serverConvKey && serverConvKey !== timelineKey) continue;
+        if (recordedConvKey && recordedConvKey !== timelineKey) continue;
+        // Only auto-latch when the task is proven to belong to this conversation
+        // (matching server conversationId or recorded conversationKey).
+        if (serverConvKey !== timelineKey && recordedConvKey !== timelineKey) continue;
         nextMap ??= { ...baseMap };
         nextMap[taskId] = timelineLatestMessageId;
       }
@@ -529,18 +624,62 @@ function OwnerBrowserTasks({
       const primaryTaskId =
         timelineLiveTasks[0]?.binding.taskId ?? timelineAnchoredTerminals[0]?.binding.taskId;
       for (const task of timelineTasks) {
-        const explicitAnchor = timeline.taskMessageAnchors[task.binding.taskId];
-        const existingLatch = currentLatchedMap[task.binding.taskId];
-        let targetMessageId: string | undefined =
+        const taskId = task.binding.taskId;
+        const explicitAnchor = timeline.taskMessageAnchors[taskId];
+        const existingLatch = currentLatchedMap[taskId];
+        const originalAnchorId: string | undefined =
           explicitAnchor && visibleIdSet.has(explicitAnchor)
             ? explicitAnchor
             : existingLatch && visibleIdSet.has(existingLatch)
               ? existingLatch
               : undefined;
+        if (originalAnchorId) {
+          taskConversationMapRef.current.set(taskId, timeline.conversationKey);
+        }
+        const recordedConvKey =
+          task.conversationId || taskConversationMapRef.current.get(taskId);
+        if (task.conversationId) {
+          taskConversationMapRef.current.set(taskId, task.conversationId);
+        }
+        // Never leak a browser task launched in one chat onto New Chat ("draft")
+        // or onto an unrelated conversation thread.
+        if (!originalAnchorId) {
+          if (recordedConvKey && recordedConvKey !== timeline.conversationKey) {
+            continue;
+          }
+          if (!recordedConvKey) {
+            continue;
+          }
+        }
+        const shouldRollToLatest =
+          task.phase === "needs_owner" &&
+          !ownerInteractiveIds.has(taskId) &&
+          Boolean(latestVisibleId) &&
+          Boolean(originalAnchorId && originalAnchorId !== latestVisibleId);
+        let targetMessageId: string | undefined = shouldRollToLatest
+          ? latestVisibleId
+          : originalAnchorId;
         if (!targetMessageId && ["running", "needs_owner"].includes(task.phase) && latestVisibleId) {
           targetMessageId = latestVisibleId;
         }
-        const node = renderTaskRow(task, task.binding.taskId === primaryTaskId);
+        if (shouldRollToLatest && originalAnchorId) {
+          const receipts = byMessageLists.get(originalAnchorId) ?? [];
+          receipts.push(
+            <div
+              key={`${taskId}-rolled-receipt`}
+              role="note"
+              data-testid="browser-rolled-receipt"
+              className="flex min-h-[42px] items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/45 bg-foreground/[0.02] px-3.5 py-2 text-xs text-muted-foreground"
+            >
+              <span className="truncate font-medium text-foreground/85">
+                Private Browser checkpoint
+              </span>
+              <span className="shrink-0 text-[11px]">Continued below</span>
+            </div>,
+          );
+          byMessageLists.set(originalAnchorId, receipts);
+        }
+        const node = renderTaskRow(task, taskId === primaryTaskId);
         if (targetMessageId) {
           const existing = byMessageLists.get(targetMessageId) ?? [];
           existing.push(node);

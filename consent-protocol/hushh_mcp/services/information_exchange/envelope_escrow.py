@@ -139,7 +139,7 @@ class EnvelopeEscrowService:
         status = "released" if payload.amount_cents == 0 else "escrowed"
         released_at = now if status == "released" else None
         envelope_id = f"ie_{uuid.uuid4().hex[:24]}"
-        artifacts_json = json.dumps([art.model_dump(mode="json") for art in payload.artifacts])
+        sealed_artifacts = [art.model_dump(mode="json") for art in payload.artifacts]
 
         async def _op(c: Any) -> dict[str, Any]:
             await c.execute(
@@ -153,8 +153,24 @@ class EnvelopeEscrowService:
             )
             if existing is not None:
                 row = dict(existing)
-                if row["commitment_digest"] != commitment:
+                # A retry cannot renew the lease. Verify the original commitment
+                # and the sealed fields that version 1 does not cover.
+                original_expiry = row["created_at"] + timedelta(hours=payload.expires_in_hours)
+                original_terms = _commitment_payload(owner_user_id, payload, original_expiry)
+                artifacts = row["artifacts_json"]
+                if isinstance(artifacts, str):
+                    artifacts = json.loads(artifacts)
+                if (
+                    row["commitment_digest"] != canonical_digest(original_terms)
+                    or row["expires_at"] != original_expiry
+                    or row["purchase_id"] != payload.purchase_id
+                    or row["funding_id"] != payload.funding_id
+                    or row["wrapped_key_b64"] != payload.wrapped_key_b64
+                    or artifacts != sealed_artifacts
+                ):
                     raise ExchangeError("envelope_already_sealed_with_different_terms", status=409)
+                if row["status"] in {"escrowed", "released"} and row["expires_at"] <= _now():
+                    row["status"] = "expired"
                 return _serialize_envelope_row(row, include_sealed_payload=False)
 
             inserted = await c.fetchrow(
@@ -182,7 +198,7 @@ class EnvelopeEscrowService:
                 payload.recipient_key_fingerprint,
                 payload.wrapping_alg,
                 payload.wrapped_key_b64,
-                artifacts_json,
+                json.dumps(sealed_artifacts),
                 payload.purchase_id,
                 payload.funding_id,
                 payload.view_only,

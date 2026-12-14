@@ -368,6 +368,8 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
         "NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID",
         "NEXT_PUBLIC_FIREBASE_APP_ID",
         "NEXT_PUBLIC_FIREBASE_VAPID_KEY",
+        "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY",
+        "NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY",
     ):
         (secrets / name).write_text("test-value", encoding="utf-8")
     gcloud = tmp_path / "bin/gcloud"
@@ -403,6 +405,10 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     assert "NEXT_PUBLIC_APP_ENV=uat\n" in exported
     assert f"NEXT_PUBLIC_BACKEND_URL={UAT_BACKEND}\n" in exported
     assert "NEXT_PUBLIC_PASSKEY_RP_ID=uat.one.hushh.ai\n" in exported
+    assert "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY=test-value\n" in exported
+    assert "NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY=test-value\n" in exported
+    assert "NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED=true\n" in exported
+    assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=true\n" in exported
 
     for refused in (
         PRODUCTION_BACKEND,
@@ -453,7 +459,10 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     assert "NEXT_PUBLIC_APP_URL=https://stage.one.hussh.ai\n" in stage_env
     assert "NEXT_PUBLIC_PASSKEY_RP_ID=one.hushh.ai\n" in stage_env
     assert "NEXT_PUBLIC_FIREBASE_PROJECT_ID=hushh-pda\n" in stage_env
+    assert "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY=maps-browser\n" in stage_env
     assert "NEXT_PUBLIC_GOOGLE_MAPS_ANDROID_API_KEY=maps-android\n" in stage_env
+    assert "NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED=true\n" in stage_env
+    assert "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED=true\n" in stage_env
 
     # Negative controls: stage_dark refuses live prod or UAT; production refuses stage or UAT.
     assert (

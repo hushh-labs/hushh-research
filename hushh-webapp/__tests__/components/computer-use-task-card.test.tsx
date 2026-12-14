@@ -7,6 +7,7 @@ import { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
 import { createDirectComputerUseTransport, parseComputerUseSnapshot } from "@/lib/computer-use/direct-transport";
 import { computerUsePoint, createComputerUseCanvas, fitComputerUseViewport } from "@/lib/computer-use/preview-canvas";
 import { ComputerUsePreview } from "@/components/computer-use/computer-use-preview";
+import { BrowserTabManager } from "@/components/computer-use/browser-tab-manager";
 import { ComputerUseClient } from "@/lib/services/computer-use-client";
 import { ComputerUseOwnerBridge } from "@/components/computer-use/computer-use-owner-bridge";
 import {
@@ -456,17 +457,25 @@ describe("private browser control", () => {
     await expect(client.organizeFile({ id: "b".repeat(32), name: "test" }, 2000, "request-id")).rejects.toThrow("SCHEDULE_RESPONSE_REFUSED");
   });
 
-  it("bounds a stalled scheduler response without retrying the installation or request", async () => {
+  it.each([
+    { environment: "dev", deadlineMs: 120_000 },
+    { environment: "uat", deadlineMs: 45_000 },
+  ])("bounds a stalled $environment scheduler read without retrying admission or the request", async ({ environment, deadlineMs }) => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", environment);
     vi.useFakeTimers();
     try {
       api.getComputerUseAdmission.mockResolvedValue({ ownerId: "owner", podId: "pod" });
       api.ownerPodRequest.mockImplementation(() => new Promise(() => undefined));
       const client = new PodScheduledTasksClient("owner");
       const result = expect(client.status()).rejects.toThrow("SCHEDULE_RESPONSE_UNCONFIRMED");
-      await vi.advanceTimersByTimeAsync(45_000);
+      await vi.advanceTimersByTimeAsync(deadlineMs - 1);
+      const signal = api.ownerPodRequest.mock.calls[0][1].signal;
+      expect(signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
       await result;
+      expect(api.getComputerUseAdmission).toHaveBeenCalledOnce();
       expect(api.ownerPodRequest).toHaveBeenCalledOnce();
-      expect(api.ownerPodRequest.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(signal.aborted).toBe(true);
     } finally { vi.useRealTimers(); }
   });
 
@@ -950,7 +959,7 @@ it("docks WorkspaceSplitPane and switches across Browser, Activity, and Terminal
   fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
   const dock = await screen.findByTestId("workspace-split-pane-dock");
   expect(dock).toBeVisible();
-  expect(within(dock).getByTestId("browser-tab-active")).toBeVisible();
+  expect(within(dock).queryByRole("tablist", { name: "Browser tabs" })).toBeNull();
   expect(within(dock).getByTestId("browser-nav-back")).toBeInTheDocument();
   expect(within(dock).getByTestId("browser-nav-forward")).toBeInTheDocument();
   expect(within(dock).getByTestId("browser-nav-reload")).toBeInTheDocument();
@@ -1396,6 +1405,80 @@ it("anchors Browser cards inline at their turn message and hides unanchored term
   }
 });
 
+it("rolls needs_owner Browser checkpoints with multi-file 50 MB staged downloads to the latest message and leaves a compact scrollback receipt", async () => {
+  publishValidatedAuthSessionOwner("owner");
+  const downloadBinding = { ...binding, taskId: "browser_" + "7".repeat(32) };
+  const tasksSpy = vi.spyOn(ComputerUseClient.prototype, "tasks").mockResolvedValue([
+    { binding: downloadBinding, phase: "needs_owner", current: true },
+  ]);
+  const direct = transport();
+  const stagedA = "a".repeat(32);
+  const stagedB = "b".repeat(32);
+  vi.mocked(direct.read).mockResolvedValue(
+    snapshot({
+      binding: downloadBinding,
+      phase: "needs_owner",
+      code: "BROWSER_DOWNLOAD_READY",
+      goalCompleted: true,
+      approvedOrigins: ["https://client.schwab.com"],
+      downloads: [
+        {
+          id: "1".repeat(32),
+          name: "schwab-nov-2026.pdf",
+          size: 12 * 1024 * 1024,
+          sha256: "c".repeat(64),
+          mimeType: "application/pdf",
+          stagedFileId: stagedA,
+        },
+        {
+          id: "2".repeat(32),
+          name: "schwab-dec-2026.pdf",
+          size: 18 * 1024 * 1024,
+          sha256: "d".repeat(64),
+          mimeType: "application/pdf",
+          stagedFileId: stagedB,
+        },
+      ],
+    }),
+  );
+  const transportSpy = vi.spyOn(ComputerUseClient.prototype, "transport").mockReturnValue(direct);
+  const onStagedDownloads = vi.fn();
+
+  try {
+    const view = render(
+      <BrowserTasksTimelineProvider
+        enabled
+        ownerId="owner"
+        conversationKey="thread-schwab"
+        taskMessageAnchors={{ [downloadBinding.taskId]: "msg-turn-1" }}
+        visibleMessageIds={["msg-turn-1", "msg-turn-2"]}
+        refreshKey={1}
+        route="/"
+        onStagedDownloads={onStagedDownloads}
+      >
+        <div data-testid="row-turn-1">
+          <BrowserTasksMessageSlot messageId="msg-turn-1" />
+        </div>
+        <div data-testid="row-turn-2">
+          <BrowserTasksMessageSlot messageId="msg-turn-2" />
+        </div>
+      </BrowserTasksTimelineProvider>,
+    );
+
+    const row1 = screen.getByTestId("row-turn-1");
+    const row2 = screen.getByTestId("row-turn-2");
+
+    expect(await within(row1).findByTestId("browser-rolled-receipt")).toBeVisible();
+    expect(await within(row2).findByText("schwab-nov-2026.pdf")).toBeVisible();
+    expect(within(row2).getByText("schwab-dec-2026.pdf")).toBeVisible();
+    expect(onStagedDownloads).toHaveBeenCalledTimes(1);
+    view.unmount();
+  } finally {
+    tasksSpy.mockRestore();
+    transportSpy.mockRestore();
+  }
+});
+
 it("keeps unanchored outcome_uncertain and prior-incarnation tasks out of BrowserTasksTimelineProvider new chats", async () => {
   publishValidatedAuthSessionOwner("owner");
   const uncertainBinding = { ...binding, taskId: "browser_" + "3".repeat(32) };
@@ -1573,63 +1656,79 @@ it("resolves Close cleanly when SSE confirms cancelled and unmounts the controll
   await expect(closing).resolves.toBeUndefined();
 });
 
-it("renders multi-tab browser strip and dispatches new_tab, switch_tab, and close_tab inputs", async () => {
+it("manages live tabs from the character panel and leaves the preview free of tab controls", async () => {
   const wire = transport();
-  const multiTabSnapshot = snapshot({
-    phase: "needs_owner",
-    controlOwner: "owner",
-    controlEpoch: 2,
-    revision: 2,
-    tabs: [
-      { tabId: "tab_1", url: "https://example.com", title: "Example", active: true },
-      { tabId: "tab_2", url: "https://news.ycombinator.com", title: "Hacker News", active: false },
-    ],
+  let tabs = [
+    { tabId: "tab_1", url: "https://example.com/?token=private-marker", title: "Example", active: true },
+    { tabId: "tab_2", url: "https://news.example.com", title: "News", active: false },
+  ];
+  const read = vi.fn(async () => tabs);
+  const live = { ...wire, listTabs: read };
+  const initial = snapshot({ phase: "needs_owner", controlOwner: "owner", controlEpoch: 2, revision: 2 });
+  vi.mocked(wire.read).mockResolvedValue(initial);
+  vi.mocked(wire.input).mockImplementation(async (_, action) => {
+    if (action.operation === "switch_tab") tabs = tabs.map((tab) => ({ ...tab, active: tab.tabId === action.tab_id }));
+    if (action.operation === "close_tab") tabs = tabs.filter((tab) => tab.tabId !== action.tab_id);
+    if (action.operation === "new_tab") {
+      tabs = [...tabs.map((tab) => ({ ...tab, active: false })),
+        { tabId: "tab_3", title: "", url: "about:blank", active: true }];
+    }
+    return { ...initial, revision: action.sequence + 2, nextSequence: action.sequence + 1 };
   });
-  vi.mocked(wire.read).mockResolvedValue(multiTabSnapshot);
-  vi.mocked(wire.input).mockResolvedValue(multiTabSnapshot);
-  const view = render(
-    <WorkspaceSplitPaneProvider>
-      <ComputerUseTaskCard binding={binding} transport={wire} />
+  const opened = vi.fn();
+  const page = (owner: string, scope = "one") => (
+    <WorkspaceSplitPaneProvider scopeKey={scope}>
+      <ComputerUseTaskCard binding={binding} transport={live} />
+      <BrowserTabManager ownerId={owner} onOpenPreview={opened} />
       <WorkspaceSplitPaneDock />
-    </WorkspaceSplitPaneProvider>,
+    </WorkspaceSplitPaneProvider>
   );
-  fireEvent.click(await screen.findByRole("button", { name: "Open browser" }));
+  const view = render(page("other"));
+  await screen.findByRole("button", { name: "Open browser" });
+  expect(read).not.toHaveBeenCalled();
+  view.rerender(page("owner"));
+  const manager = await screen.findByRole("region", { name: "Browser tabs" });
+  const row = (name: RegExp) => within(manager).getByRole("button", { name });
+  await within(manager).findByText("News");
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(manager).not.toHaveTextContent("private-marker");
+  fireEvent.click(row(/^News/));
+  await waitFor(() => expect(opened).toHaveBeenCalledTimes(1));
   const dock = await screen.findByTestId("workspace-split-pane-dock");
-
-  expect(within(dock).getByTestId("browser-tab-active")).toHaveTextContent("Example");
-  expect(within(dock).getByTestId("browser-tab-tab_2")).toHaveTextContent("Hacker News");
-  expect(within(dock).getByTestId("browser-address-input")).toHaveAttribute(
-    "placeholder",
-    "https://example.com",
-  );
-
-  fireEvent.click(within(dock).getByTestId("browser-new-tab-button"));
-  await waitFor(() =>
-    expect(wire.input).toHaveBeenCalledWith(
-      binding,
-      expect.objectContaining({ operation: "new_tab", control_epoch: 2 }),
-      expect.any(AbortSignal),
-    ),
-  );
-
-  fireEvent.click(within(dock).getByTestId("browser-tab-tab_2"));
-  await waitFor(() =>
-    expect(wire.input).toHaveBeenCalledWith(
-      binding,
-      expect.objectContaining({ operation: "switch_tab", tab_id: "tab_2", control_epoch: 2 }),
-      expect.any(AbortSignal),
-    ),
-  );
-
-  fireEvent.click(within(dock).getByTestId("browser-tab-close-tab_2"));
-  await waitFor(() =>
-    expect(wire.input).toHaveBeenCalledWith(
-      binding,
-      expect.objectContaining({ operation: "close_tab", tab_id: "tab_2", control_epoch: 2 }),
-      expect.any(AbortSignal),
-    ),
-  );
+  expect(within(dock).queryByRole("tablist")).toBeNull();
+  expect(within(dock).getByTestId("browser-address-input")).toHaveAttribute("placeholder", "https://news.example.com");
+  fireEvent.click(row(/^Close Example/));
+  await waitFor(() => expect(within(manager).queryByText("Example")).toBeNull());
+  await waitFor(() => expect(row(/^New tab$/)).toBeEnabled());
+  fireEvent.click(row(/^New tab$/));
+  await waitFor(() => expect(opened).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(wire.input).mock.calls.map(([, action]) => [action.operation, action.control_epoch, action.sequence]))
+    .toEqual([["switch_tab", 2, 1], ["close_tab", 2, 2], ["new_tab", 2, 3]]);
+  expect(read).toHaveBeenCalledTimes(4);
+  view.rerender(page("owner", "next-conversation"));
+  expect(screen.queryByRole("region", { name: "Browser tabs" })).toBeNull();
   view.unmount();
+});
+
+it("discards an old tab response after takeover or dismissal and never changes control", async () => {
+  const wire = transport();
+  let resolveTabs!: (tabs: never[]) => void;
+  const listTabs = vi.fn(() => new Promise<never[]>((resolve) => { resolveTabs = resolve; }));
+  const controller = new ComputerUseTaskController(binding, { ...wire, listTabs });
+  await controller.refresh();
+  const request = new AbortController();
+  const before = controller.refreshTabs(request.signal);
+  controller.applyEvent(snapshot({ controlOwner: "owner", controlEpoch: 2, revision: 2 }));
+  resolveTabs([]);
+  await expect(before).rejects.toThrow("BROWSER_REQUEST_ENDED");
+  const after = controller.refreshTabs(request.signal);
+  request.abort();
+  resolveTabs([]);
+  await expect(after).rejects.toThrow("BROWSER_REQUEST_ENDED");
+  expect(wire.input).not.toHaveBeenCalled();
+  expect(wire.control).not.toHaveBeenCalled();
+  expect(controller.getSnapshot().snapshot?.tabs).toBeUndefined();
+  controller.dispose();
 });
 
 it("hands control directly to the owner when clicking the live canvas while One is browsing", async () => {

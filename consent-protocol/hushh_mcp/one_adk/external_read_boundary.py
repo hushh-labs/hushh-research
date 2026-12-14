@@ -14,6 +14,7 @@ from typing import Any
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
+from hushh_mcp.one_adk.pod_connector_tools import workspace_unavailable_message
 from hushh_mcp.pod_connectors.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 
@@ -33,6 +34,7 @@ STATE_RECEIPT_HANDBACK = "temp:one_receipt_handback_invocation"
 STATE_READ_CALL_REFUSED = "temp:one_read_call_refused_invocation"
 STATE_MAIL_EMPTY_RETRIES = "temp:one_mail_empty_retries"
 STATE_MAIL_DRILLDOWN_USED = "temp:one_mail_drilldown_used"
+STATE_INVOCATION_TOOLS_EXECUTED = "temp:one_invocation_tools_executed"
 _MAX_EMPTY_MAIL_RETRIES = 2
 _DRIVE_READ_FAILED_ANSWER = (
     "I couldn’t complete a fresh Drive check. Earlier filenames and links in this chat "
@@ -58,10 +60,7 @@ _DRIVE_CONNECTION_ANSWERS = {
         "and links in this chat have not been verified again. Connect Google Drive in "
         "Connectors and approve access, then ask me again."
     ),
-    "hosted_pod_unavailable": (
-        "Google Drive isn’t connected inside a Hussh-hosted pod. "
-        "Switch to Shared or an owner-cloud pod to connect Google Drive."
-    ),
+    "hosted_pod_unavailable": workspace_unavailable_message("Google Drive"),
 }
 _MAIL_CONNECTION_ANSWERS = {
     "connect_required": (
@@ -83,10 +82,7 @@ _MAIL_CONNECTION_ANSWERS = {
     "connection_required": (
         "Allow Gmail changes in Connectors before I can organize your mailbox, then ask me again."
     ),
-    "hosted_pod_unavailable": (
-        "Gmail isn’t connected inside a Hussh-hosted pod. "
-        "Switch to Shared or an owner-cloud pod to connect Gmail."
-    ),
+    "hosted_pod_unavailable": workspace_unavailable_message("Gmail"),
 }
 _CALENDAR_CONNECTION_ANSWERS = {
     "connect_required": (
@@ -104,10 +100,7 @@ _CALENDAR_CONNECTION_ANSWERS = {
     "calendar_list_permission_required": (
         "Allow One to see your subscribed calendars before I can include them, then ask me again."
     ),
-    "hosted_pod_unavailable": (
-        "Google Calendar isn’t connected inside a Hussh-hosted pod. "
-        "Switch to Shared or an owner-cloud pod to connect Google Calendar."
-    ),
+    "hosted_pod_unavailable": workspace_unavailable_message("Google Calendar"),
 }
 _CALENDAR_READ_TOOLS = frozenset(
     {
@@ -195,8 +188,63 @@ _OWNER_AVAILABILITY_READ_TOOLS = frozenset(
         "search_my_contacts",
     }
 )
-_MAX_CHAINED_OWNER_READS = 16
+_MAX_CHAINED_OWNER_READS = 24
 _MAX_MAIL_DRILLDOWNS = 4
+
+# Read-only owner tools on action_tools.py safe to batch or chain in multi-question
+# cross-domain turns after an earlier connector read (verified by exact function identity).
+_SAFE_ACTION_READ_TOOL_NAMES = frozenset(
+    {
+        "list_my_connections",
+        "get_current_time",
+        "list_my_location_circles",
+        "get_location_circle_members",
+        "list_eligible_location_recipients",
+        "get_location_sharing_history",
+        "get_location_checkin_history",
+        "get_last_sos_summary",
+        "list_my_public_location_links",
+        "get_location_setup_status",
+        "list_my_location_shares",
+        "list_location_shared_with_me",
+        "list_pending_location_requests",
+        "list_my_outgoing_location_requests",
+        "list_pending_connection_requests",
+        "list_active_grants",
+        "list_my_outgoing_information_requests",
+        "list_pending_information_requests",
+        "list_information_shared_with_me",
+        "discover_person_information",
+        "read_my_pkm_domain_summary",
+        "read_my_profile_status",
+        "list_available_models",
+    }
+)
+_SAFE_FINANCE_MARKET_READ_TOOLS = frozenset(
+    {
+        "get_market_quotes",
+        "get_ticker_news",
+        "get_cached_stock_verdict",
+    }
+)
+_SAFE_FINANCE_CARD_VIEW_TOOLS = frozenset(
+    {
+        "show_portfolio_card",
+        "show_stock_preview",
+        "show_market_gainers",
+        "show_portfolio_upload",
+    }
+)
+_SAFE_OWNER_CLIENT_PROXY_READ_TOOLS = frozenset(
+    {
+        "read_portfolio_context",
+        "read_plaid_mirror",
+        "read_account_context",
+        "search_wiki",
+        "read_wiki_page",
+        "trace_claim",
+    }
+)
 
 
 def external_read_active(context: Any) -> bool:
@@ -227,7 +275,7 @@ def _reviewed_mcp_tool(tool: Any) -> bool:
     return type(tool) is _GovernedMcpTool and tool.toolset.authorize_call is review_or_resume_call
 
 
-def _reviewable_draft_tool(tool: Any) -> bool:
+def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
     # These exact application-owned functions only prepare owner review.
     # They never execute a provider mutation; confirmation retains its own
     # owner/grant-bound proposal and single-claim provider-write boundary.
@@ -236,6 +284,19 @@ def _reviewable_draft_tool(tool: Any) -> bool:
     if type(tool) is not FunctionTool:
         return False
     name = getattr(tool, "name", None)
+    if name in {"propose_goal_plan", "propose_pod_schedule"}:
+        from hushh_mcp.one_adk.goal_plan_proposal import (
+            goal_conversation_enabled,
+            propose_goal_plan,
+        )
+        from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
+
+        exact_draft = propose_goal_plan if name == "propose_goal_plan" else propose_pod_schedule
+        return (
+            tool.func is exact_draft
+            and goal_conversation_enabled(context.state.get)
+            and context.state.get(STATE_RECEIPT_HANDBACK) != context.invocation_id
+        )
     if name in {
         "open_calendar_invitation",
         "propose_calendar_event",
@@ -282,22 +343,33 @@ def _reviewable_scheduled_mailbox_tool(tool: Any, args: dict | None, context: An
     from google.adk.tools import FunctionTool
 
     from hushh_mcp.agents.email.mailbox_tools import propose_gmail_mailbox_change
+    from hushh_mcp.one_adk.scheduled_action_approval import propose_scheduled_gmail_send
     from hushh_mcp.one_adk.scheduled_one_agent import admitted_scheduled_surface
 
-    if not admitted_scheduled_surface(context):
+    if not admitted_scheduled_surface(context) or type(tool) is not FunctionTool:
         return False
-    if type(tool) is not FunctionTool or tool.func is not propose_gmail_mailbox_change:
+    if tool.func is propose_scheduled_gmail_send:
+        return True  # The admitted occurrence can prepare a review, never send from model output.
+    if tool.func is not propose_gmail_mailbox_change:
         return False
     raw_action = str((args or {}).get("action") or "").strip().lower()
     return raw_action != "untrash"
 
 
 def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bool:
-    """Allow bounded owner-scoped read and lookup chaining after an earlier read."""
-    from google.adk.tools import FunctionTool
+    """Allow bounded owner-scoped read and lookup chaining after an earlier read.
 
-    if type(tool) is not FunctionTool:
-        return False
+    Security invariant (CaMeL):
+    - Every admitted tool is verified by exact application-owned object or function
+      identity, never by bare string name.
+    - Strictly read-only owner tools and read-only UI views are admitted so
+      multi-question cross-domain prompts (Mail + Calendar + Location + Tasks +
+      Portfolio + Memory + Connections + Wiki) complete every part in one turn.
+    - External/shared/destructive mutations and untrusted probe/web-exfil paths
+      remain strictly behind the confirmation and taint boundaries.
+    """
+    from google.adk.tools import FunctionTool, load_memory
+
     invocation = getattr(context, "invocation_id", None)
     if (
         not invocation
@@ -313,7 +385,19 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
     )
     if count >= _MAX_CHAINED_OWNER_READS:
         return False
+
+    if tool is load_memory:
+        return True
+
     name = getattr(tool, "name", None)
+    if name in _SAFE_OWNER_CLIENT_PROXY_READ_TOOLS:
+        from ag_ui_adk.client_proxy_tool import ClientProxyTool
+
+        if type(tool) is ClientProxyTool:
+            return True
+
+    if type(tool) is not FunctionTool:
+        return False
     if name in {
         "calendar_summary",
         "calendar_insights",
@@ -367,10 +451,47 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         from hushh_mcp.one_adk.selected_drive_status import inspect_selected_drive_files
 
         return tool.func is inspect_selected_drive_files
-    if name in {"list_my_connections", "get_current_time"}:
+    if name in _SAFE_ACTION_READ_TOOL_NAMES:
         from hushh_mcp.one_adk import action_tools
 
-        return tool.func is getattr(action_tools, name)
+        return tool.func is getattr(action_tools, name, None)
+    if name == "get_my_location":
+        from hushh_mcp.one_adk.turn_location import get_my_location
+
+        return tool.func is get_my_location
+    if name in _SAFE_FINANCE_MARKET_READ_TOOLS:
+        from hushh_mcp.one_adk import finance_market_tools
+
+        return tool.func is getattr(finance_market_tools, name, None)
+    if name in _SAFE_FINANCE_CARD_VIEW_TOOLS:
+        from hushh_mcp.one_adk import finance_chat_cards
+
+        return tool.func is getattr(finance_chat_cards, name, None)
+    if name == "read_core_file":
+        from hushh_mcp.one_adk.core_files_tools import read_core_file
+
+        return tool.func is read_core_file
+    if name in {"list_tasks", "list_feed_activity"}:
+        from hushh_mcp.one_adk import tasks_feed_tools
+
+        return tool.func is getattr(tasks_feed_tools, name, None)
+    if name in {"list_chats", "search_chats"}:
+        from hushh_mcp.one_adk import pod_chat_tools
+
+        return tool.func is getattr(pod_chat_tools, name, None)
+    if name in {"search_wiki", "read_wiki_page", "trace_claim"}:
+        from hushh_mcp.one_adk import wiki_recall_tools
+
+        return tool.func is getattr(wiki_recall_tools, name, None)
+    if name == "inspect_private_connectors":
+        from hushh_mcp.one_adk.registered_mcp_toolset import inspect_private_connectors
+
+        return tool.func is inspect_private_connectors
+    if name == "manage_connector":
+        from hushh_mcp.one_adk.connector_chat_tools import manage_connector
+
+        operation = str((args or {}).get("operation") or "status").strip().lower()
+        return tool.func is manage_connector and operation == "status"
     if name == "search_my_contacts":
         from hushh_mcp.pod_connectors.contacts_tool import search_my_contacts
 
@@ -630,7 +751,7 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             (
                 (
                     (
-                        _reviewable_draft_tool(tool)
+                        _reviewable_draft_tool(tool, tool_context)
                         or _reviewable_scheduled_mailbox_tool(tool, args, tool_context)
                     )
                     and tool_context.state.get(STATE_PROBE_UNTRUSTED) != tool_context.invocation_id
@@ -771,6 +892,33 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         name in {"ask_documents_agent", "read_selected_drive_search_result", "read_google_drive"}
         or provider == "drive"
     )
+    is_mail = (
+        name
+        in (
+            {MAIL_TOOL, "propose_gmail_todo", "propose_gmail_mailbox_change"}
+            | DIRECT_MAIL_READ_TOOLS
+        )
+        or provider == "gmail"
+    )
+    is_calendar = name in _CALENDAR_READ_TOOLS or provider == "calendar"
+    domain_tag = (
+        "DRIVE"
+        if is_drive
+        else ("MAIL" if is_mail else ("CALENDAR" if is_calendar else f"OTHER:{name}"))
+    )
+    executed_tracker = tool_context.state.get(STATE_INVOCATION_TOOLS_EXECUTED)
+    prev_domains: list[str] = (
+        list(executed_tracker.get("domains") or [])
+        if isinstance(executed_tracker, Mapping)
+        and executed_tracker.get("invocation") == invocation
+        else []
+    )
+    if domain_tag not in prev_domains:
+        prev_domains.append(domain_tag)
+    tool_context.state[STATE_INVOCATION_TOOLS_EXECUTED] = {
+        "invocation": invocation,
+        "domains": prev_domains,
+    }
     if is_drive:
         if (
             name == "read_selected_drive_search_result"
@@ -827,14 +975,6 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         }
         return
 
-    is_mail = (
-        name
-        in (
-            {MAIL_TOOL, "propose_gmail_todo", "propose_gmail_mailbox_change"}
-            | DIRECT_MAIL_READ_TOOLS
-        )
-        or provider == "gmail"
-    )
     if is_mail:
         previous = tool_context.state.get(STATE_MAIL_READ_OUTCOME)
         if isinstance(previous, Mapping) and previous.get("invocation") == invocation:
@@ -872,7 +1012,6 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
                 }
         return
 
-    is_calendar = name in _CALENDAR_READ_TOOLS or provider == "calendar"
     if is_calendar:
         previous = tool_context.state.get(STATE_CALENDAR_READ_OUTCOME)
         if isinstance(previous, Mapping) and previous.get("invocation") == invocation:
@@ -946,6 +1085,7 @@ def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmRe
         "MAIL": STATE_MAIL_READ_OUTCOME,
         "CALENDAR": STATE_CALENDAR_READ_OUTCOME,
     }
+    matched_hits: list[tuple[str, dict[str, str], str, str]] = []
     for _label, key_prefix, answers, instruction_template in boundary_hits:
         outcome = state.get(state_keys[key_prefix])
         if (
@@ -954,21 +1094,48 @@ def before_external_read_model(callback_context: Any, llm_request: Any) -> LlmRe
             and outcome.get("invocation") == invocation
             and outcome.get("outcome") in answers
         ):
-            from hushh_mcp.one_adk.agent_tree import STATE_PKM_CONTEXT
-            from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+            matched_hits.append(
+                (key_prefix, answers, instruction_template, str(outcome["outcome"]))
+            )
 
-            memory = resolve_request_secret(callback_context.state.get(STATE_PKM_CONTEXT))
-            if not memory:
-                answer = answers[outcome["outcome"]]
-                return LlmResponse(
-                    content=types.Content(role="model", parts=[types.Part(text=answer)]),
-                    turn_complete=True,
-                )
+    if matched_hits:
+        from hushh_mcp.one_adk.agent_tree import (
+            STATE_MEMORY_DIGEST,
+            STATE_PKM_CONTEXT,
+        )
+        from hushh_mcp.one_adk.request_secrets import resolve_request_secret
+        from hushh_mcp.one_adk.wiki_recall_tools import STATE_WIKI_HOT_DIGEST
+
+        memory = resolve_request_secret(callback_context.state.get(STATE_PKM_CONTEXT))
+        has_digest_context = bool(
+            memory
+            or str(state.get(STATE_MEMORY_DIGEST) or "").strip()
+            or str(state.get(STATE_WIKI_HOT_DIGEST) or "").strip()
+        )
+        matched_prefixes = {prefix for prefix, _, _, _ in matched_hits}
+        executed_tracker = state.get(STATE_INVOCATION_TOOLS_EXECUTED)
+        executed_domains = (
+            set(executed_tracker.get("domains") or ())
+            if isinstance(executed_tracker, Mapping)
+            and executed_tracker.get("invocation") == invocation
+            else set()
+        )
+        has_other_domain_evidence = bool(executed_domains - matched_prefixes)
+        is_multi_connector_turn = len(matched_hits) > 1 or has_other_domain_evidence
+
+        if not has_digest_context and not is_multi_connector_turn:
+            _prefix, answers, _template, outcome_code = matched_hits[0]
+            answer = answers[outcome_code]
+            return LlmResponse(
+                content=types.Content(role="model", parts=[types.Part(text=answer)]),
+                turn_complete=True,
+            )
+
+        for _prefix, _answers, instruction_template, outcome_code in matched_hits:
             append_tail_user_note(
                 llm_request,
-                instruction_template.format(outcome=outcome["outcome"]),
+                instruction_template.format(outcome=outcome_code),
             )
-            break
     if external_read_active(callback_context):
         # Mark continuation after the read's tool result has returned to the
         # model while keeping llm_request.config.tools 100% static across steps

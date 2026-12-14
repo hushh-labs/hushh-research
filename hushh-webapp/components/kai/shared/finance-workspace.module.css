@@ -59,6 +59,7 @@
 
 /* The Portfolio home pairs a balance card with the saved review. */
 .portfolioHome, .portfolioLead, .portfolioLeadRight { display: grid; gap: 12px; min-width: 0; }
+.portfolioHome { padding-bottom: calc(var(--app-bottom-content-clearance, 148px) + 28px); }
 .portfolioHome .portfolioHero {
   position: relative;
   min-width: 0;

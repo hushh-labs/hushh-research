@@ -477,7 +477,8 @@ class CircleChatService:
                 )
                 conn.execute(
                     text(
-                        "UPDATE circle_chat_recipients SET push_status = 'suppressed' "
+                        "UPDATE circle_chat_recipients SET push_status = "
+                        "CASE WHEN :deleting THEN 'suppressed' ELSE push_status END "
                         "WHERE message_id = CAST(:message AS uuid) AND push_status IN ('pending', 'leased')"
                     ),
                     params,

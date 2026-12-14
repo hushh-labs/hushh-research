@@ -6,7 +6,7 @@
 > [!IMPORTANT]
 > **Audience Rule:** This guide opens in plain language so anyone on the team can see how Hussh plans, versions, stages, and ships releases across Web, Backend, Private Pods, iOS, and Android. Exact coding-agent contracts and CLI commands sit in the collapsible section at the bottom.
 
-Hussh ships more than a hundred pull requests each week across Web, Backend, Private Sovereign Pods, PostgreSQL, iOS, and Android. To move fast without breaking live owners or losing track of what is running where, every surface shares **one human-readable `YY.M.N` version** anchored in `config/release-version.json` (standardized at **`26.12.1`** for December 2026 and rolling cleanly to **`27.1.1`** in January on the **`UTC`** clock), **one enforced developer intake funnel (`dev` -> Release Train -> `uat` -> `main`)**, **one active planning board ([Hussh Action Items, Project 79](https://github.com/orgs/hushh-labs/projects/79))**, **one immutable release bundle per cut**, and **always-on live visibility** on both GitHub and [`metrics.hussh.si/releases`](https://metrics.hussh.si/releases).
+Hussh ships more than a hundred pull requests each week across Web, Backend, Private Sovereign Pods, PostgreSQL, iOS, and Android. To move fast without breaking live owners or losing track of what is running where, every surface shares **one human-readable `YY.M.N` version** anchored in `config/release-version.json` (starting at **`26.12.1`** in December 2026, for example `26.12.5`, and rolling cleanly to **`27.1.1`** in January on the **`UTC`** clock), **one enforced developer intake funnel (`dev` -> Release Train -> `uat` -> `main`)**, **one active planning board ([Hussh Action Items, Project 79](https://github.com/orgs/hushh-labs/projects/79))**, **one immutable release bundle per cut**, and **always-on live visibility** on both GitHub and [`metrics.hussh.si/releases`](https://metrics.hussh.si/releases).
 
 ## End-to-End Release Flow
 
@@ -103,7 +103,7 @@ stateDiagram-v2
 ### 5. Two Places to Check What Is Live in Five Seconds
 
 1. **GitHub:** One **Pinned Hussh Release Control Center Issue** and **Official GitHub Releases** (`Pre-Release` at UAT cut, `Latest Release` upon Production rollout) show live versions, Cloud Run revisions, sandbox warm-pool posture, and Project 79 milestone completion in **`UTC`**.
-2. **Hussh Matrix Metrics (`metrics.hussh.si/releases`):** Staff sign in via `id.hussh.si` to view the live **Release status** screen right alongside crash-free sessions, Cloud Monitoring reliability, and adoption cohorts.
+2. **Hussh Matrix Metrics (`metrics.hussh.si/releases`):** Staff sign in via `id.hussh.ai` to view the live **Release status** screen right alongside crash-free sessions, Cloud Monitoring reliability, and adoption cohorts.
 
 ## Related Guides
 
@@ -123,6 +123,32 @@ stateDiagram-v2
 4. **Active Board Default:** Route all new issue intake and triage to **Hussh Action Items (Project 79)** via `.github/ISSUE_TEMPLATE/01-product-plan.yml`, `02-engineering-task.yml`, `03-bug-regression.yml`, and `python3 .agents/skills/planning-board/scripts/board_ops.py` (which defaults to `--board action-items`). Closed Project 73 (`--board engineering-core`) is read-only historical archive.
 5. **Strict `YY.M.N` SemVer & Android `YYMMNNNNR`:** Never emit four-digit years (`2026.12.1`) or zero-padded months/sequences (`26.01.1`, `26.12.01`) on new tags. Android `versionCode` follows `YY * 10_000_000 + M * 100_000 + N * 10 + R` (`R` in `0..9`), enforced by `scripts/ci/release_version_control.py` and `scripts/ci/resolve-android-build-number.py`.
 6. **Dark-Stage Hold Contract:** Respect `deploy/production-dark-stage-hold.json` in `.github/workflows/deploy-production.yml`. While `active: true`, live `100%` Production deploys require either an explicit `stage_dark` zero-traffic posture, a verified live hotfix branch off the serving `vYY.M.N` tag, or explicit `promote_dark_train=true` authorization.
+
+### Track a change from a worktree to production
+
+A push records a branch. A merge records source integration. A deployment selects an image. Traffic and capability switches determine which behavior owners can use. Each transition needs its own evidence.
+
+```bash
+git fetch origin dev uat main
+git worktree list --porcelain
+git branch -vv
+./bin/hushh agents pr-inbox --text
+# Set PR to the pull request number under review.
+gh pr view "$PR" --json url,author,baseRefName,headRefOid,state,mergeCommit,statusCheckRollup
+# For merged PRs, list every canonical branch containing that exact merge.
+merge=$(gh pr view "$PR" --json mergeCommit --jq '.mergeCommit.oid // empty')
+if test -n "$merge"; then
+  git branch -r --contains "$merge" --list origin/dev origin/uat origin/main
+fi
+git log --left-right --cherry-mark --no-merges --oneline origin/uat...origin/dev
+git log --left-right --cherry-mark --no-merges --oneline origin/main...origin/uat
+./bin/hushh agents release-parity --require-clean-upstream --live-cloud --require-serving-parity --text
+```
+
+1. Match each checkout to its PR by exact head. Inspect `git status --short --branch` and `git log --oneline @{upstream}..HEAD` inside each worktree with an upstream. Fetch that branch before trusting its tracking ref. Protect unpublished work.
+2. Use the merge SHA for integration and the exact deployed SHA for runtime ancestry. Check `git merge-base --is-ancestor "$merge" "$deployed"` for each deployed component. Exit 1 means missing ancestry. Inspect equivalent patches, conflict resolutions, reverts and effective flags before judging feature coverage.
+3. Stop promotion on conflicting migration numbers, missing upstream changes or unverified runtime identity. Reconcile through the [migration authority](migration-governance.md) and a reviewed back-sync into Dev. Qualify the resulting train again.
+4. For each environment record the UTC time, source, web and API revisions, deploy SHAs, image digests, schema evidence and active switches. Resolve Cloud Run traffic to immutable revisions. The newest ready revision can receive zero traffic. Confirm the production `stage` tag on both services at 0% and preserve the public rollback targets. Trace Edge routes and warm pod digests separately because both endpoints may share them.
 
 ### CLI Commands
 

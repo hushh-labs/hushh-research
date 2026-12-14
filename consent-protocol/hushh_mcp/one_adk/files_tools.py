@@ -6,14 +6,18 @@ import hashlib
 import inspect
 import io
 import re
+import secrets
 from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from google.adk.tools.tool_context import ToolContext
+
+from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.pod_files import analysis_policy
-from hushh_mcp.services.pod_files.contracts import CHUNK_BYTES, display_name
+from hushh_mcp.services.pod_files.contracts import CHUNK_BYTES, display_name, identifier
 from hushh_mcp.services.pod_files.library import FilesRefused
 from hushh_mcp.services.pod_files.runtime import operation, require_files_access
 from hushh_mcp.services.pod_s3_object_store import PodMultiCloudStorageError
@@ -30,7 +34,28 @@ _MAX_EXTRACTED_CHARS = 32_000
 _MAX_PDF_PAGES = 20
 _MAX_XLSX_SHEETS = 10
 _MAX_XLSX_ROWS = 200
-_WRITABLE_TEXT_EXTS = frozenset({"", ".txt", ".md", ".markdown", ".json", ".csv"})
+_WRITABLE_TEXT_EXTS = frozenset(
+    {
+        "",
+        ".txt",
+        ".md",
+        ".markdown",
+        ".json",
+        ".csv",
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".yaml",
+        ".yml",
+        ".toml",
+        ".sql",
+        ".html",
+        ".css",
+        ".sh",
+    }
+)
 _TEXT_EXTS = frozenset(
     {
         "",
@@ -42,7 +67,17 @@ _TEXT_EXTS = frozenset(
         ".tsv",
         ".yaml",
         ".yml",
+        ".toml",
         ".xml",
+        ".html",
+        ".css",
+        ".py",
+        ".ts",
+        ".tsx",
+        ".js",
+        ".jsx",
+        ".sql",
+        ".sh",
         ".log",
         ".ini",
         ".cfg",
@@ -370,6 +405,74 @@ def _extract_file_content(name: str, raw: bytes) -> dict[str, Any]:
             except Exception:  # noqa: BLE001
                 pass
 
+    if detected in {"docx", "pptx", "zip"}:
+        import zipfile
+
+        import defusedxml.ElementTree as ET
+
+        try:
+            with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+                names = zf.namelist()
+                if detected == "docx" and "word/document.xml" in names:
+                    xml_bytes = zf.read("word/document.xml")
+                    root = ET.fromstring(xml_bytes)
+                    paragraphs: list[str] = []
+                    for para in root.iter():
+                        if para.tag.endswith("}p"):
+                            texts = [
+                                node.text
+                                for node in para.iter()
+                                if node.tag.endswith("}t") and node.text
+                            ]
+                            line = "".join(texts).strip()
+                            if line:
+                                paragraphs.append(line)
+                    doc_text = "\n".join(paragraphs)
+                    truncated = len(doc_text) > _MAX_EXTRACTED_CHARS
+                    return {
+                        "extracted": True,
+                        "detected_format": "docx",
+                        "truncated": truncated,
+                        "untrusted_content": doc_text[:_MAX_EXTRACTED_CHARS],
+                    }
+                if detected == "pptx":
+                    slide_names = sorted(
+                        n for n in names if n.startswith("ppt/slides/slide") and n.endswith(".xml")
+                    )
+                    slides_out: list[str] = []
+                    for idx, sname in enumerate(slide_names[:40], start=1):
+                        root = ET.fromstring(zf.read(sname))
+                        texts = [
+                            node.text.strip()
+                            for node in root.iter()
+                            if node.tag.endswith("}t") and node.text and node.text.strip()
+                        ]
+                        if texts:
+                            slides_out.append(f"[Slide {idx}] " + " | ".join(texts))
+                    deck_text = "\n".join(slides_out)
+                    truncated = len(deck_text) > _MAX_EXTRACTED_CHARS
+                    return {
+                        "extracted": True,
+                        "detected_format": "pptx",
+                        "truncated": truncated,
+                        "untrusted_content": deck_text[:_MAX_EXTRACTED_CHARS],
+                    }
+                # Generic .zip archive: bounded entry manifest + small UTF-8 file previews
+                manifest_lines = [f"Archive entries ({len(names)} total):"]
+                for entry_name in names[:80]:
+                    info = zf.getinfo(entry_name)
+                    manifest_lines.append(f"- {entry_name} ({info.file_size} bytes)")
+                archive_summary = "\n".join(manifest_lines)
+                truncated = len(archive_summary) > _MAX_EXTRACTED_CHARS or len(names) > 80
+                return {
+                    "extracted": True,
+                    "detected_format": "zip",
+                    "truncated": truncated,
+                    "untrusted_content": archive_summary[:_MAX_EXTRACTED_CHARS],
+                }
+        except Exception:  # noqa: BLE001
+            pass
+
     decoded_text = _decode_bytes_text(raw)
     if decoded_text is not None:
         truncated = len(decoded_text) > _MAX_EXTRACTED_CHARS
@@ -476,12 +579,70 @@ async def list_files(
         return _storage_unavailable_response()
 
 
-async def search_files(query: str, limit: int = 20) -> dict[str, Any]:
-    """Search private library files and folders recursively by normalized name or path."""
+class DriveSearchPort(Protocol):
+    """Optional request-scoped Google Drive metadata search port for unified file search."""
+
+    async def search_drive(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]: ...
+
+
+_drive_search_port: ContextVar[DriveSearchPort | None] = ContextVar(
+    "files_drive_search_port", default=None
+)
+
+
+@contextmanager
+def pod_drive_search_scope(port: DriveSearchPort | None):
+    """Bind an optional Google Drive metadata search port for unified search_files turns."""
+    token = _drive_search_port.set(port)
+    try:
+        yield
+    finally:
+        _drive_search_port.reset(token)
+
+
+def _preview_card_for_entry(
+    entry: dict[str, Any],
+    *,
+    source: Literal["one_files", "google_drive"],
+    rel_path: str,
+) -> dict[str, Any]:
+    file_id = str(entry.get("id") or "")
+    name = str(entry.get("name") or rel_path or "Untitled file")
+    is_folder = entry.get("kind") == "folder" or entry.get("mimeType") == (
+        "application/vnd.google-apps.folder"
+    )
+    open_href = (
+        str(entry.get("webViewLink") or entry.get("openHref") or "")
+        if source == "google_drive"
+        else f"/one/files?file={file_id}"
+    )
+    return {
+        "kind": "file_preview",
+        "fileId": file_id,
+        "name": name,
+        "path": rel_path or name,
+        "source": source,
+        "sourceLabel": "Google Drive" if source == "google_drive" else "One Files",
+        "mimeType": entry.get("mimeType"),
+        "size": entry.get("size"),
+        "isFolder": bool(is_folder),
+        "openHref": open_href or None,
+        "tappable": True,
+    }
+
+
+async def search_files(
+    query: str,
+    limit: int = 20,
+    include_drive: bool = True,
+) -> dict[str, Any]:
+    """Search private One Files (and connected Google Drive when enabled) with tappable preview cards."""
     if _foreground.get() is not None:
         return {"status": "blocked", "code": "FILES_PROJECTION_UNAVAILABLE"}
     require_bg = _job_target.get() is not None
     bounded_limit = max(1, min(int(limit or 20), 50))
+    sources_searched: list[str] = ["one_files"]
+    drive_status = "skipped"
     try:
         await require_files_access()
         async with operation() as library:
@@ -495,19 +656,82 @@ async def search_files(query: str, limit: int = 20) -> dict[str, Any]:
             for entry, rel_path in collected:
                 score = _match_score(query, entry, rel_path)
                 if score > 0:
-                    scored.append((score, {**entry, "path": rel_path}))
-            scored.sort(
-                key=lambda item: (item[0], int(item[1].get("updatedAt") or 0)), reverse=True
-            )
+                    scored.append(
+                        (
+                            score,
+                            {
+                                **entry,
+                                "path": rel_path,
+                                "source": "one_files",
+                                "preview_card": _preview_card_for_entry(
+                                    entry, source="one_files", rel_path=rel_path
+                                ),
+                            },
+                        )
+                    )
             if (await library.settings())["revision"] != settings["revision"]:
                 raise FilesRefused("FILES_CONSENT_CHANGED", 403)
             await require_files_access()
-            return {
-                "status": "ok",
-                "query": query,
-                "matches": [item[1] for item in scored[:bounded_limit]],
-                "scanned": len(collected),
+
+        if include_drive and not require_bg:
+            drive_port = _drive_search_port.get()
+            if drive_port is not None:
+                try:
+                    drive_hits = await drive_port.search_drive(query, limit=bounded_limit)
+                    sources_searched.append("google_drive")
+                    drive_status = "searched"
+                    for hit in drive_hits or []:
+                        if not isinstance(hit, dict):
+                            continue
+                        hit_name = str(hit.get("name") or "")
+                        hit_path = str(hit.get("path") or hit_name)
+                        score = max(_match_score(query, hit, hit_path), 75)
+                        scored.append(
+                            (
+                                score,
+                                {
+                                    "id": str(hit.get("id") or ""),
+                                    "name": hit_name,
+                                    "kind": "folder"
+                                    if hit.get("mimeType") == "application/vnd.google-apps.folder"
+                                    else "file",
+                                    "mimeType": hit.get("mimeType"),
+                                    "size": hit.get("size"),
+                                    "updatedAt": hit.get("updatedAt") or 0,
+                                    "path": hit_path,
+                                    "source": "google_drive",
+                                    "webViewLink": hit.get("webViewLink"),
+                                    "preview_card": _preview_card_for_entry(
+                                        hit, source="google_drive", rel_path=hit_path
+                                    ),
+                                },
+                            )
+                        )
+                except Exception:  # noqa: BLE001 - Drive failure never breaks One Files search
+                    drive_status = "unavailable"
+            else:
+                drive_status = "not_connected"
+
+        scored.sort(key=lambda item: (item[0], int(item[1].get("updatedAt") or 0)), reverse=True)
+        matches = [item[1] for item in scored[:bounded_limit]]
+        missing_cta = len(matches) == 0
+        result: dict[str, Any] = {
+            "status": "ok",
+            "query": query,
+            "include_drive": bool(include_drive),
+            "sources_searched": sources_searched,
+            "drive_status": drive_status,
+            "matches": matches,
+            "scanned": len(collected),
+            "missing_file_upload_cta": missing_cta,
+        }
+        if missing_cta:
+            result["upload_cta"] = {
+                "label": "Upload a file to One Files",
+                "actionId": "files.upload",
+                "href": "/one/files?action=upload",
             }
+        return result
     except FilesRefused as exc:
         return {"status": "blocked", "code": exc.code}
     except _TRANSIENT_STORAGE_ERRORS:
@@ -722,6 +946,402 @@ async def write_file(
             completed = await library.complete(created["id"])
             await _check_files_access(manage=True)
             return {"status": "ok", "file": completed}
+    except FilesRefused as exc:
+        return {"status": "blocked", "code": exc.code}
+    except _TRANSIENT_STORAGE_ERRORS:
+        return _storage_unavailable_response()
+
+
+async def _resolve_entry_id(
+    library: Any,
+    raw_ref: str,
+    settings: dict[str, Any],
+    *,
+    allow_folders: bool = False,
+    trash: bool = False,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Resolve a 32-hex ID or normalized filename/path to a single entry ID."""
+    clean = str(raw_ref or "").strip()
+    if not clean:
+        return None, {"status": "not_found", "code": "FILES_NOT_FOUND"}
+    if _HEX_ID_RE.fullmatch(clean):
+        return clean, None
+    if trash:
+        excluded = set(settings.get("excluded") or ())
+        collected: list[tuple[dict[str, Any], str]] = []
+        folder_ids = ["root"]
+        active_entries = await _collect_entries(
+            library, parent="root", recursive=True, settings=settings
+        )
+        folder_paths: dict[str, str] = {"root": ""}
+        for entry, rel_path in active_entries:
+            if entry.get("kind") == "folder" and entry.get("id") and entry["id"] not in excluded:
+                fid = str(entry["id"])
+                folder_ids.append(fid)
+                folder_paths[fid] = rel_path
+        for fid in folder_ids:
+            cursor = ""
+            while len(collected) < _MAX_SCAN_ENTRIES:
+                page = await library.list_folder(fid, cursor, trash=True)
+                prefix = folder_paths.get(fid, "")
+                for entry in page.get("entries") or ():
+                    eid = entry.get("id")
+                    if not eid or eid in excluded:
+                        continue
+                    rel_path = f"{prefix}/{entry['name']}" if prefix else str(entry["name"])
+                    collected.append((entry, rel_path))
+                next_cursor = str(page.get("cursor") or "")
+                if not next_cursor:
+                    break
+                cursor = next_cursor
+    else:
+        collected = await _collect_entries(
+            library, parent="root", recursive=True, settings=settings
+        )
+    scored: list[tuple[int, dict[str, Any]]] = []
+    for entry, rel_path in collected:
+        if not allow_folders and entry.get("kind") == "folder":
+            continue
+        score = _match_score(clean, entry, rel_path)
+        if score > 0:
+            scored.append((score, {**entry, "path": rel_path}))
+    if not scored:
+        return None, {
+            "status": "not_found",
+            "code": "FILES_NOT_FOUND",
+            "message": f"No file matching '{clean}' was found in private Files.",
+        }
+    scored.sort(key=lambda item: (item[0], int(item[1].get("updatedAt") or 0)), reverse=True)
+    top_score = scored[0][0]
+    top_matches = [item[1] for item in scored if item[0] == top_score]
+    if len(top_matches) > 1 and top_score < 110:
+        return None, {
+            "status": "ambiguous",
+            "code": "FILES_MULTIPLE_MATCHES",
+            "matches": top_matches[:10],
+            "message": "Multiple matching files found; pass the exact file id.",
+        }
+    return str(top_matches[0]["id"]), None
+
+
+async def edit_file(
+    file_id: str,
+    content: str,
+    mode: Literal["replace", "append"] = "replace",
+    expected_revision: int | None = None,
+) -> dict[str, Any]:
+    """Update or append UTF-8 text/markdown/code/CSV/JSON content (<= 256 KB) in private Files.
+
+    Every edit creates a new immutable content version and records undo history so
+    undo_file_change can revert it cleanly.
+    """
+    if _foreground.get() is not None:
+        return {"status": "blocked", "code": "FILES_PROJECTION_UNAVAILABLE"}
+    if _job_target.get() is not None:
+        return {"status": "blocked", "code": "FILES_JOB_TARGET_MISMATCH"}
+    if mode not in {"replace", "append"}:
+        return {
+            "status": "invalid_argument",
+            "code": "FILES_OPERATION_UNSUPPORTED",
+            "message": "mode must be 'replace' or 'append'.",
+        }
+    if "\x00" in str(content):
+        return {"status": "unsupported", "code": "FILES_FORMAT_UNSUPPORTED"}
+    try:
+        await _check_files_access(manage=True)
+        async with operation(mutation=True) as library:
+            settings = await library.settings()
+            resolved_id, err = await _resolve_entry_id(library, file_id, settings)
+            if err is not None or resolved_id is None:
+                return err or {"status": "not_found", "code": "FILES_NOT_FOUND"}
+            entry = await library.stat(resolved_id)
+            if entry.get("kind") != "file" or entry.get("state") != "ready":
+                raise FilesRefused("FILES_NOT_READY", 409)
+            await analysis_policy.analysis_allowed(
+                library, resolved_id, require_background_analysis=False
+            )
+            ext = Path(str(entry.get("name") or "")).suffix.lower()
+            if ext not in _WRITABLE_TEXT_EXTS:
+                return {"status": "unsupported", "code": "FILES_FORMAT_UNSUPPORTED"}
+
+            revision = (
+                int(expected_revision) if expected_revision is not None else int(entry["revision"])
+            )
+            if mode == "append":
+                existing_size = int(entry.get("size") or 0)
+                if existing_size > _MAX_WRITE_BYTES:
+                    return {"status": "unsupported", "code": "FILES_WRITE_SIZE_LIMIT"}
+                existing_raw = (
+                    await library.read_chunk(resolved_id, 0) if existing_size > 0 else b""
+                )
+                existing_text = _decode_bytes_text(existing_raw)
+                if existing_text is None:
+                    return {"status": "unsupported", "code": "FILES_FORMAT_UNSUPPORTED"}
+                new_text = existing_text + str(content)
+            else:
+                new_text = str(content)
+
+            new_raw = new_text.encode("utf-8")
+            if len(new_raw) > _MAX_WRITE_BYTES:
+                return {"status": "unsupported", "code": "FILES_WRITE_SIZE_LIMIT"}
+            updated = await library.replace_content(resolved_id, revision=revision, data=new_raw)
+            await _check_files_access(manage=True)
+            return {
+                "status": "ok",
+                "file": updated,
+                "mode": mode,
+                "bytes_written": len(new_raw),
+                "undoable": True,
+            }
+    except FilesRefused as exc:
+        return {"status": "blocked", "code": exc.code}
+    except _TRANSIENT_STORAGE_ERRORS:
+        return _storage_unavailable_response()
+
+
+async def propose_file_trash(
+    file_id: str,
+    reason: str = "",
+    tool_context: ToolContext | None = None,
+) -> dict[str, Any]:
+    """Prepare a confirmation-gated proposal to move a private Files item to trash.
+
+    Nothing is trashed until the owner explicitly confirms the staged card.
+    """
+    if _foreground.get() is not None:
+        return {"status": "blocked", "code": "FILES_PROJECTION_UNAVAILABLE"}
+    if _job_target.get() is not None:
+        return {"status": "blocked", "code": "FILES_JOB_TARGET_MISMATCH"}
+    clean_reason = " ".join(str(reason or "").split()).strip()[:240]
+    try:
+        await _check_files_access(manage=True)
+        async with operation() as library:
+            settings = await library.settings()
+            resolved_id, err = await _resolve_entry_id(
+                library, file_id, settings, allow_folders=True
+            )
+            if err is not None or resolved_id is None:
+                return err or {"status": "not_found", "code": "FILES_NOT_FOUND"}
+            entry = await library.stat(resolved_id)
+            if entry.get("state") == "trashed":
+                return {
+                    "status": "already_trashed",
+                    "file": entry,
+                    "message": f"'{entry['name']}' is already in trash.",
+                }
+            await analysis_policy.analysis_allowed(
+                library, resolved_id, require_background_analysis=False
+            )
+            await _check_files_access(manage=True)
+            proposal_id = f"ftrash_{secrets.token_hex(12)}"
+            directive = {
+                "kind": "action",
+                "delegateAgentId": "agent_files",
+                "payload": {
+                    "type": "files.trash_confirm",
+                    "proposalId": proposal_id,
+                    "fileId": entry["id"],
+                    "revision": entry["revision"],
+                    "name": entry["name"],
+                    "kind": entry["kind"],
+                    "reason": clean_reason,
+                    "confirmLabel": "Move to trash",
+                },
+            }
+            if tool_context is not None and getattr(tool_context, "state", None) is not None:
+                tool_context.state[f"{STATE_PENDING_DIRECTIVE}:files_trash"] = directive
+            return {
+                "status": "confirmation_required",
+                "type": "files.trash_proposal",
+                "proposal_id": proposal_id,
+                "file_id": entry["id"],
+                "name": entry["name"],
+                "kind": entry["kind"],
+                "revision": entry["revision"],
+                "reason": clean_reason,
+                "confirm_label": "Move to trash",
+                "directive": directive,
+                "message": (
+                    f"Review the card to move '{entry['name']}' to trash. "
+                    "Nothing changes until you confirm."
+                ),
+            }
+    except FilesRefused as exc:
+        return {"status": "blocked", "code": exc.code}
+    except _TRANSIENT_STORAGE_ERRORS:
+        return _storage_unavailable_response()
+
+
+async def apply_file_trash_proposal(
+    file_id: str,
+    revision: int,
+    *,
+    confirmed: bool = False,
+) -> dict[str, Any]:
+    """Execute a previously staged file trash proposal after explicit owner confirmation."""
+    if confirmed is not True:
+        return {"status": "blocked", "code": "FILES_CONFIRMATION_REQUIRED"}
+    if _foreground.get() is not None:
+        return {"status": "blocked", "code": "FILES_PROJECTION_UNAVAILABLE"}
+    if _job_target.get() is not None:
+        return {"status": "blocked", "code": "FILES_JOB_TARGET_MISMATCH"}
+    try:
+        await _check_files_access(manage=True)
+        safe_id = identifier(str(file_id or "").strip())
+        async with operation(mutation=True) as library:
+            await analysis_policy.analysis_allowed(
+                library, safe_id, require_background_analysis=False
+            )
+            trashed = await library.mutate(
+                safe_id, revision=int(revision), operation="trash", confirmed=True
+            )
+            await _check_files_access(manage=True)
+            return {"status": "ok", "file": trashed, "trashed": True}
+    except FilesRefused as exc:
+        return {"status": "blocked", "code": exc.code}
+    except _TRANSIENT_STORAGE_ERRORS:
+        return _storage_unavailable_response()
+
+
+async def restore_file(
+    file_id: str,
+    expected_revision: int | None = None,
+) -> dict[str, Any]:
+    """Restore a trashed file or folder back into private Files."""
+    if _foreground.get() is not None:
+        return {"status": "blocked", "code": "FILES_PROJECTION_UNAVAILABLE"}
+    if _job_target.get() is not None:
+        return {"status": "blocked", "code": "FILES_JOB_TARGET_MISMATCH"}
+    try:
+        await _check_files_access(manage=True)
+        async with operation(mutation=True) as library:
+            settings = await library.settings()
+            resolved_id, err = await _resolve_entry_id(
+                library, file_id, settings, allow_folders=True, trash=True
+            )
+            if err is not None or resolved_id is None:
+                return err or {"status": "not_found", "code": "FILES_NOT_FOUND"}
+            entry = await library.stat(resolved_id)
+            revision = (
+                int(expected_revision) if expected_revision is not None else int(entry["revision"])
+            )
+            restored = await library.mutate(resolved_id, revision=revision, operation="restore")
+            await _check_files_access(manage=True)
+            return {"status": "ok", "file": restored, "restored": True}
+    except FilesRefused as exc:
+        return {"status": "blocked", "code": exc.code}
+    except _TRANSIENT_STORAGE_ERRORS:
+        return _storage_unavailable_response()
+
+
+async def undo_file_change(
+    file_id: str,
+    expected_revision: int | None = None,
+) -> dict[str, Any]:
+    """Undo the most recent reversible rename, move, edit, trash, or restore on a file."""
+    if _foreground.get() is not None:
+        return {"status": "blocked", "code": "FILES_PROJECTION_UNAVAILABLE"}
+    if _job_target.get() is not None:
+        return {"status": "blocked", "code": "FILES_JOB_TARGET_MISMATCH"}
+    try:
+        await _check_files_access(manage=True)
+        async with operation(mutation=True) as library:
+            settings = await library.settings()
+            resolved_id, err = await _resolve_entry_id(
+                library, file_id, settings, allow_folders=True
+            )
+            if err is not None or resolved_id is None:
+                return err or {"status": "not_found", "code": "FILES_NOT_FOUND"}
+            entry = await library.stat(resolved_id)
+            await analysis_policy.analysis_allowed(
+                library, resolved_id, require_background_analysis=False
+            )
+            revision = (
+                int(expected_revision) if expected_revision is not None else int(entry["revision"])
+            )
+            undone = await library.mutate(resolved_id, revision=revision, operation="undo")
+            await _check_files_access(manage=True)
+            return {"status": "ok", "file": undone, "undone": True}
+    except FilesRefused as exc:
+        return {"status": "blocked", "code": exc.code}
+    except _TRANSIENT_STORAGE_ERRORS:
+        return _storage_unavailable_response()
+
+
+async def promote_chat_attachment(
+    file_id: str,
+    target_parent: str = "root",
+    thread_id: str = "",
+    message_id: str = "",
+) -> dict[str, Any]:
+    """Save an uploaded or generated chat attachment permanently into private Files (O(1))."""
+    if _foreground.get() is not None:
+        return {"status": "blocked", "code": "FILES_PROJECTION_UNAVAILABLE"}
+    if _job_target.get() is not None:
+        return {"status": "blocked", "code": "FILES_JOB_TARGET_MISMATCH"}
+    from hushh_mcp.services.pod_files.chat_staging import promote_staged_attachment
+
+    try:
+        await _check_files_access(manage=True)
+        safe_id = identifier(str(file_id or "").strip())
+        async with operation(mutation=True) as library:
+            settings = await library.settings()
+            resolved_parent = await _resolve_folder_id(library, target_parent, settings)
+            if resolved_parent != "root":
+                await analysis_policy.analysis_allowed(
+                    library, resolved_parent, require_background_analysis=False
+                )
+            promoted = await promote_staged_attachment(
+                library,
+                safe_id,
+                target_parent=resolved_parent,
+                thread_id=thread_id,
+                message_id=message_id,
+            )
+            await _check_files_access(manage=True)
+            return {
+                "status": "ok",
+                "file": promoted,
+                "promoted": True,
+                "already_promoted": bool(promoted.get("alreadyPromoted")),
+                "undoable": True,
+            }
+    except FilesRefused as exc:
+        return {"status": "blocked", "code": exc.code}
+    except _TRANSIENT_STORAGE_ERRORS:
+        return _storage_unavailable_response()
+
+
+async def unpromote_chat_attachment(
+    file_id: str,
+    thread_id: str = "",
+    message_id: str = "",
+) -> dict[str, Any]:
+    """Undo Save-to-Files for a chat attachment while keeping it readable inside chat for 90 days."""
+    if _foreground.get() is not None:
+        return {"status": "blocked", "code": "FILES_PROJECTION_UNAVAILABLE"}
+    if _job_target.get() is not None:
+        return {"status": "blocked", "code": "FILES_JOB_TARGET_MISMATCH"}
+    from hushh_mcp.services.pod_files.chat_staging import unpromote_staged_attachment
+
+    try:
+        await _check_files_access(manage=True)
+        safe_id = identifier(str(file_id or "").strip())
+        async with operation(mutation=True) as library:
+            unpromoted = await unpromote_staged_attachment(
+                library,
+                safe_id,
+                thread_id=thread_id,
+                message_id=message_id,
+            )
+            await _check_files_access(manage=True)
+            return {
+                "status": "ok",
+                "file": unpromoted,
+                "promoted": False,
+                "unpromoted": True,
+                "already_unpromoted": bool(unpromoted.get("alreadyUnpromoted")),
+            }
     except FilesRefused as exc:
         return {"status": "blocked", "code": exc.code}
     except _TRANSIENT_STORAGE_ERRORS:

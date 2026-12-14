@@ -32,6 +32,7 @@ import {
   replaceAssistantResponse,
   restoredMessageTime,
   settleAssistantMessageError,
+  settledChatText,
   settleMcpReviewActivity,
   storedMessagesToAgentMessages,
 } from "@/components/agent/agent-chat-workspace";
@@ -190,13 +191,17 @@ describe("restoring a turn from history", () => {
 
 describe("the chat header during a turn", () => {
   it("names the running call, newest first, then clears One's idle subtitle", () => {
-    const gmail = { id: "a", label: "Gmail", activity: "Checking Gmail" };
+    const gmail = { id: "a", label: "Gmail", activity: "Checking your Gmail" };
     const drive = { id: "b", label: "Google Drive", activity: "Searching Drive" };
-    const header = (activeToolCalls: typeof gmail[], statusText: string | null = "Thinking") =>
+    const finance = { id: "c", label: "Finance", activity: "Checking your finances" };
+    const header = (activeToolCalls: typeof gmail[], statusText: string | null = "Thinking…") =>
       chatHeaderSubtitle({ isPuppySurface: false, activeToolCalls, statusText });
-    expect(header([gmail])).toBe("Checking Gmail…");
+    expect(header([gmail])).toBe("Checking your Gmail…");
     expect(header([gmail, drive])).toBe("Searching Drive…");
-    expect(header([])).toBe("Thinking");
+    expect(header([finance])).toBe("Checking your finances…");
+    expect(header([])).toBe("Thinking…");
+    expect(header([], "Writing…")).toBe("Writing…");
+    expect(header([], "Ready")).toBe("Ready");
     expect(header([], null)).toBe("");
     // Puppy One's header never narrates One's calls.
     expect(chatHeaderSubtitle({ isPuppySurface: true, activeToolCalls: [gmail], statusText: null }))
@@ -572,6 +577,28 @@ describe("a turn whose stream was lost", () => {
     );
     expect(screen.getByTestId("one-thinking-indicator")).toBeInTheDocument();
     unmount();
+  });
+
+  it("keeps a goal question in the live transcript without duplicating it or persisting the draft", async () => {
+    const question = "Which approach would you like to try?";
+    const draft = { title: "Practice Spanish", outcome: "Hold a conversation", steps: [], taskIds: [],
+      clarification: { question, answers: ["Tutor", "Conversation partner"] } };
+    const message = { id: "question", role: "assistant" as const, text: "", timestamp: "3:20 AM", status: "done" as const,
+      planningActivity: { ownerId: "owner-1", epoch: 7, outcomes: [], goalDraft: draft } };
+    const { agentMessagesToStoredMessages } = await import("@/components/agent/workspace/agent-message-transforms");
+    const stored = agentMessagesToStoredMessages([{ ...message, text: "Both options fit." }], "thread");
+    expect(stored).toHaveLength(1);
+    expect(JSON.stringify(stored)).not.toContain(draft.title);
+    const text = settledChatText(message, draft, false, false);
+    expect(text).toBe("");
+    expect(isEmptySettledAssistantMessage({ ...message, text })).toBe(false);
+    expect(settledChatText({ ...message, text: "Both options fit." }, draft, false, false)).toBe("Both options fit.");
+    const withQuestion = { ...message, text: `Both options fit.\n\n${question}\n` };
+    expect(settledChatText(withQuestion, draft, false, false)).toBe("Both options fit.");
+    expect(settledChatText({ ...message, text: question }, draft, false, false)).toBe("");
+    expect(settledChatText({ ...withQuestion, planningActivity: undefined }, draft, false, false)).toBe(withQuestion.text);
+    expect(settledChatText(withQuestion, undefined, false, false)).toBe(withQuestion.text);
+    expect(settledChatText({ ...message, planningActivity: undefined }, undefined, false, false)).toContain("try again");
   });
 
   it("keeps an accepted native-only card after completion only in its bound owner presentation", () => {

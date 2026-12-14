@@ -4,11 +4,12 @@ import {
   isValidatedAuthSessionOwnerCurrent,
   type AuthSessionOwnerSnapshot,
 } from "@/lib/auth/session-owner";
-import { apiJson } from "@/lib/services/api-client";
+import { ApiError, apiJson } from "@/lib/services/api-client";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 
 const STATUSES = ["not_started", "requires_input", "processing", "verified", "canceled"] as const;
 const STATUS_TTL_MS = 60_000;
+const UNAVAILABLE_STATUS_TTL_MS = 5 * 60_000;
 
 export const IDENTITY_VERIFICATION_RETURN_EVENT = "hushh:identity-verification-return";
 
@@ -45,11 +46,31 @@ export function refreshIdentityVerificationStatus(
   const isCurrent = () => isValidatedAuthSessionOwnerCurrent(owner);
   return cache.dedupe(`${key}:${owner.generation}`, async () => {
     const idToken = await getIdToken();
-    const response = await apiJson<IdentityVerificationStatus>("/api/one/identity-verification/status", {
-      headers: { Authorization: `Bearer ${idToken}` },
-      cache: "no-store",
-      isEffectCurrent: isCurrent,
-    });
+    let response: IdentityVerificationStatus;
+    try {
+      response = await apiJson<IdentityVerificationStatus>("/api/one/identity-verification/status", {
+        headers: { Authorization: `Bearer ${idToken}` },
+        cache: "no-store",
+        isEffectCurrent: isCurrent,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 404) {
+        if (!isCurrent()) throw new Error("Session changed");
+        const unavailable: IdentityVerificationStatus = {
+          status: "not_started",
+          errorCode: "endpoint_unavailable",
+          verifiedAt: null,
+        };
+        cache.setIfChanged(
+          key,
+          { generation: owner.generation, value: unavailable },
+          UNAVAILABLE_STATUS_TTL_MS,
+          JSON.stringify([owner.generation, unavailable]),
+        );
+        return unavailable;
+      }
+      throw error;
+    }
     if (!response || !STATUSES.includes(response.status)) throw new Error("Unknown verification status");
     if (!isCurrent()) throw new Error("Session changed");
     const value = {

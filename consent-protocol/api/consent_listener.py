@@ -61,6 +61,7 @@ def _is_user_state_event_type(event_type: str) -> bool:
             # A committed Drive outbox event wakes authenticated readers. Its
             # payload contains only opaque ids; the Feed and Consent Center remain
             # the authorities for the current request state.
+            "puppy_activation_changed",
             "document_share_feed_changed",
             "feed_changed",
             "answer_request_changed",
@@ -489,6 +490,12 @@ def _user_state_notify_callback(connection, pid, channel, payload: str) -> None:
             return
 
         def _schedule() -> None:
+            if event_type == "puppy_activation_changed":
+                # Relay hints stay off the general user-facing event streams.
+                from hushh_mcp.services.puppy_activation import signal_activation
+
+                signal_activation(user_id, str(data.get("device_id") or ""))
+                return
             if event_type == "calendar_email_follow_up":
                 # A listener can run after a correction or revoke commits.
                 # Wake the Feed snapshot instead of replaying an old alert;

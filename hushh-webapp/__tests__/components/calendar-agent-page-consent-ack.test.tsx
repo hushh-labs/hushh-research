@@ -14,7 +14,7 @@ describe("CalendarAgentPage consent window", () => {
     mocks.authLoading = false;
     mocks.ownerId = "calendar-user";
     publishValidatedAuthSessionPrincipal({ firebaseUid: "calendar-user", ownerId: "calendar-user", accountGeneration: 0 });
-    mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "shared" });
+    mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active", testHubExchangeSeam: true });
     mocks.popupAttempt = "";
     mocks.vaultOwnerToken = null;
     mocks.attendance = null;

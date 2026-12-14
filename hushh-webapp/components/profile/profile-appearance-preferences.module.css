@@ -134,9 +134,7 @@
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
 }
 
-.action:focus-visible,
-.select:focus-visible,
-.themeControl button:focus-visible {
+.action:focus-visible {
   outline: 2px solid var(--app-focus-ring);
   outline-offset: -2px;
 }
@@ -151,34 +149,30 @@
   height: 16px;
 }
 
-/* Match the canonical Connect segmented strip inside Appearance & preferences,
-   spanning edge-to-edge on the card's 14px inner rail so its right edge aligns
-   to 0.0px with the Accent selector right edge below it. */
+/* Single canonical Morphy segmented strip inside Preferences: zero nested
+   double tracks, zero duplicate outlines, 0.0px right-edge alignment. */
 .themeControl {
   width: 100% !important;
   min-width: 0 !important;
   max-width: 100%;
-  height: 38px !important;
+  height: 36px !important;
 }
 
 .themeControl [role="radiogroup"] {
-  height: 38px !important;
-  min-height: 38px !important;
+  height: 36px !important;
+  min-height: 36px !important;
   border-radius: 10px !important;
-  padding: 2px !important;
-  background: var(--app-neutral-fill) !important;
-  border: 0 !important;
-  box-shadow: none !important;
+  padding: 3px !important;
 }
 
-.themeControl [role="radiogroup"] > span[aria-hidden="true"] {
-  border-radius: 8px !important;
+.themeControl [data-slot="segmented-selection"] {
+  border-radius: 7px !important;
 }
 
 .themeControl button {
-  min-height: 34px !important;
+  min-height: 30px !important;
   height: 100% !important;
-  border-radius: 8px !important;
+  border-radius: 7px !important;
   gap: 6px !important;
   font-size: 12.5px !important;
 }
@@ -199,35 +193,28 @@
   color: var(--app-accent-bright, var(--app-accent)) !important;
 }
 
-/* Lean swatch-backed picker: renders a crisp custom face (swatch dot + single-line
-   label + single Phosphor chevron) underneath a full-coverage native <select>
-   (opacity: 0). Preserves exact select[aria-label="App accent color"] bounds
-   (0.0px right-edge delta with Appearance), keyboard/Playwright/iOS picker wheel
-   semantics, and makes native browser double-arrows or 2-line wrapping impossible. */
+/* Inline anchored Morphy Accent trigger matching Preferences row geometry. */
 .selectWrap {
-  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
   gap: 7px;
-  min-width: 112px;
-  height: 36px;
-  padding: 0 10px 0 11px;
+  min-width: 126px;
+  height: 36px !important;
+  padding: 0 10px 0 11px !important;
   border: 1px solid color-mix(in srgb, var(--app-separator) 80%, transparent);
-  border-radius: 10px;
-  background-color: var(--app-neutral-fill);
+  border-radius: 10px !important;
+  background-color: var(--app-neutral-fill) !important;
   color: var(--foreground);
+  font: 500 12.5px/1 var(--font-app-body);
+  letter-spacing: -0.01em;
+  box-shadow: none !important;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 .selectWrap:hover {
   border-color: color-mix(in srgb, var(--app-accent) 44%, var(--app-separator));
-}
-
-.selectWrap:has(.select:focus-visible) {
-  outline: 2px solid var(--app-focus-ring);
-  outline-offset: -2px;
 }
 
 .accentDot {
@@ -238,50 +225,6 @@
   border-radius: 9999px;
   background: var(--app-accent);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--foreground) 16%, transparent);
-}
-
-.selectLabel {
-  pointer-events: none;
-  white-space: nowrap;
-  font: 500 12.5px/1 var(--font-app-body);
-  letter-spacing: -0.01em;
-  color: var(--foreground);
-}
-
-.selectChevron {
-  pointer-events: none;
-  flex: none;
-  width: 13px;
-  height: 13px;
-  margin-left: 2px;
-  color: var(--muted-foreground);
-  opacity: 0.78;
-}
-
-.select {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  width: 100%;
-  height: 100%;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  opacity: 0;
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  font-size: 16px;
-  color-scheme: light;
-}
-
-:global(.dark) .select {
-  color-scheme: dark;
-}
-
-.select option {
-  background-color: var(--background);
-  color: var(--foreground);
 }
 
 @container (min-width: 520px) {

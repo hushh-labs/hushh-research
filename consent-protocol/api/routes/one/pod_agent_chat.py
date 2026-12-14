@@ -167,6 +167,7 @@ async def context(request: Request) -> PodChatContext:
                 pod_id=result.hushh_id,
                 incarnation=result._browser_incarnation,
                 expires_at=int(result.claims["exp"]),
+                environment="uat" if result.authority.environment == "uat" else "development",
                 check=result._browser_access,
             ),
         )
@@ -457,7 +458,12 @@ def _trusted_turn_state(
         STATE_PLAID_CLIENT_READY: plaid_client_ready,
         STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
-        **({"hussh:thread_title": "One"} if forwarded.get("mainChat") is True else {}),
+        "temp:hussh:is_main_chat": forwarded.get("mainChat") is True,
+        **(
+            {"hussh:thread_title": "One", "hussh:is_main_chat": True}
+            if forwarded.get("mainChat") is True
+            else {}
+        ),
     }
     return state, options
 
@@ -501,15 +507,60 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     state[_STATE_NATIVE_ADK_CHAT] = True
     state[STATE_DEV_FINANCE_VISUALS] = finance_only
     await owner.require_access()
+    in_pod_financial_mirror = None
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        STATE_IN_POD_PORTFOLIO_MIRROR,
+        STATE_PORTFOLIO_THREAD_ID,
+    )
+    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+    state[STATE_PORTFOLIO_THREAD_ID] = input.thread_id
+    state["temp:one_authenticated_pod_owner"] = owner.owner
+    if one_finance_chat_semantic_brain_enabled() and (
+        input.portfolio_context or input.plaid_context
+    ):
+        try:
+            from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
+
+            pod_store = await resolve_pod_pkm_store(owner.owner)
+            if pod_store is not None:
+                in_pod_financial_mirror = await pod_store.read_financial_mirror(
+                    owner.owner, expected_owner_id=owner.owner
+                )
+        except PermissionError:
+            raise HTTPException(403, detail={"code": "POD_CHAT_PORTFOLIO_OWNER_REQUIRED"}) from None
+        except Exception:  # noqa: BLE001 - ordinary mirror absence falls back cleanly to device bridge
+            in_pod_financial_mirror = None
+
     portfolio = None
     if input.portfolio_context:
         state[STATE_PORTFOLIO_CONTEXT_ENABLED] = 2
         state[STATE_NATIVE_PORTFOLIO_READ] = True
+        if in_pod_financial_mirror is not None and in_pod_financial_mirror.get(
+            "portfolio_snapshot"
+        ):
+            state[STATE_IN_POD_PORTFOLIO_MIRROR] = in_pod_financial_mirror
         portfolio = NativePortfolioContext(
-            owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
+            owner.owner,
+            input.thread_id,
+            input.run_id,
+            _portfolio_binding(owner),
+            prefetched_mirror=in_pod_financial_mirror,
+        )
+    plaid = None
+    if input.plaid_context:
+        from hushh_mcp.one_adk.native_plaid_context import NativePlaidContext
+
+        state[STATE_PLAID_CLIENT_READY] = True
+        plaid = NativePlaidContext(
+            owner.owner,
+            input.thread_id,
+            input.run_id,
+            _portfolio_binding(owner),
+            prefetched_mirror=in_pod_financial_mirror,
         )
     turn = AdmittedNativePodTurn(
-        input.thread_id, input.run_id, state, input.message, decision, portfolio
+        input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid
     )
     return _stream_response(owner.stream_native(options, turn))
 
@@ -564,6 +615,46 @@ async def finish_native_portfolio_read(
     return Response(status_code=204)
 
 
+@router.post("/plaid-context", status_code=204)
+async def finish_native_plaid_read(
+    request: Request, owner: PodChatContext = Depends(context)
+) -> Response:
+    from json import loads
+
+    from hushh_mcp.one_adk.native_plaid_context import resolve_native_plaid
+
+    await owner.require_access()
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(15):
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > 131_072:
+                    raise HTTPException(413, detail={"code": "POD_CHAT_PLAID_RESULT_TOO_LARGE"})
+                raw.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, detail={"code": "POD_CHAT_PLAID_REQUEST_EXPIRED"}) from None
+    try:
+        body = loads(raw)
+        if not isinstance(body, dict) or set(body) != {"threadId", "runId", "requestId", "result"}:
+            raise ValueError
+        if any(not isinstance(body[key], str) for key in ("threadId", "runId", "requestId")):
+            raise ValueError
+        await owner.require_access()
+        accepted = resolve_native_plaid(
+            owner=owner.owner,
+            thread=body["threadId"],
+            run=body["runId"],
+            request_id=body["requestId"],
+            binding=_portfolio_binding(owner),
+            result=body["result"],
+        )
+    except (ValueError, RecursionError):
+        raise HTTPException(400, detail={"code": "POD_CHAT_PLAID_RESULT_INVALID"}) from None
+    if not accepted:
+        raise HTTPException(409, detail={"code": "POD_CHAT_PLAID_REQUEST_EXPIRED"})
+    return Response(status_code=204)
+
+
 def _turn_transport(value: Any) -> str:
     if isinstance(value, NativePodChatRequest):
         return value.transport
@@ -591,7 +682,7 @@ async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSour
 
         input = await restore_resume(owner, input)
         state, options = trusted_state(input, owner)
-    except (ValidationError, owner_style.OwnerStyleError):
+    except (ValidationError, ValueError, owner_style.OwnerStyleError):
         raise HTTPException(400, detail={"code": "POD_CHAT_REQUEST_INVALID"}) from None
     except ActionDirectiveAuthorityError:
         raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"}) from None

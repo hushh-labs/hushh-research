@@ -7,6 +7,7 @@ dispatches nothing, and a stalled or abandoned request tells the device to stop.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 
 import pytest
 
@@ -54,6 +55,33 @@ def _request(request_id="r1", device=KEY[1]) -> dict:
 
 async def _collect(broker: pb.PuppyBroker, frame: dict, **kw) -> list[dict]:
     return [f async for f in broker.dispatch(KEY, frame, **kw)]
+
+
+async def test_context_window_is_validated_and_expires_with_the_link():
+    broker = pb.PuppyBroker()
+    link = await _link(broker, _Socket())
+    version = hashlib.sha256(b'{"defaultModel":"m","models":["m"]}').hexdigest()
+    frame = {
+        "type": "model.catalog",
+        "status": "available",
+        "models": [{"id": "m"}],
+        "defaultModel": "m",
+        "catalogVersion": version,
+        "observedAt": 1000,
+    }
+    for invalid in ([], {"m": True}, {"m": 0}, {"m": 1048577}, {"other": 1024}):
+        with pytest.raises(ValueError, match="context window"):
+            await broker.deliver(KEY, {**frame, "loadedContextTokens": invalid})
+    assert await broker.context_tokens(KEY, "local", "") is None
+    reported = {**frame, "loadedContextTokens": {"m": 65536}}
+    await broker.deliver(KEY, reported)
+    assert await broker.context_tokens(KEY, "local", "") == 65536
+    await broker.deliver(KEY, frame)
+    assert await broker.context_tokens(KEY, "m", version) is None
+    await broker.deliver(KEY, reported)
+    await _link(broker, _Socket())
+    await broker.deliver(KEY, reported, expected_link=link)
+    assert await broker.context_tokens(KEY, "m", version) is None
 
 
 async def test_a_new_socket_replaces_the_old_one_which_is_closed_and_never_written_to():
@@ -381,3 +409,40 @@ def test_the_redaction_filter_knows_the_new_secrets():
     assert out["deviceId"] == "tdv_mac_1"
     assert redact_log_value("bearer pst1.eyJzaWQiOiJ4In0.c2ln") == "bearer [REDACTED]"
     assert redact_log_value("pst1.eyJzaWQiOiJ4In0.c2ln") == REDACTED
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+@pytest.mark.parametrize("broken_close", [False, True])
+async def test_failed_stop_retires_only_the_failed_link(monkeypatch, timeout, broken_close):
+    broker = pb.PuppyBroker()
+    original, replacement = _Socket(), _Socket()
+    link = await _link(broker, original)
+
+    async def send(frame):
+        if frame["type"] == "inference.cancel":
+            raise ConnectionError("stop lost")
+        await original.send(frame)
+        if not timeout:
+            await broker.deliver(KEY, {"type": "inference.delta", "requestId": "r1", "text": "x"})
+
+    async def close(code, reason):
+        await original.close(code, reason)
+        assert await broker.get(KEY) is None
+        await _link(broker, replacement)
+        if broken_close:
+            raise ConnectionError("socket already closed")
+
+    monkeypatch.setattr(link, "send", send)
+    monkeypatch.setattr(link, "close", close)
+    if timeout:
+        monkeypatch.setattr(pb, "REQUEST_DEADLINE_SECONDS", 0)
+        assert (await _collect(broker, _request()))[-1]["code"] == "PUPPY_TIMEOUT"
+    else:
+        stream = broker.dispatch(KEY, _request())
+        assert (await anext(stream))["text"] == "x"
+        with pytest.raises(pb.PuppyBrokerOffline):
+            await stream.aclose()
+    assert len(original.closed) == 1
+    assert link.replaced and not link.pending and link.busy_request_id is None
+    assert await broker.get(KEY) is not link and broker.is_linked(KEY)
+    assert replacement.closed == [] and replacement.sent == []

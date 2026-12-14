@@ -57,12 +57,23 @@ describe("owner-safe capability task reads", () => {
     mocks.privateOwner = true;
     const key = "a".repeat(64);
     mocks.privateMail.mockResolvedValue({ items: [{ key, title: "Reply to Saru: Meeting details" }], complete: false, scope: "recent_threads" });
-    const result = await readTodoCapabilities(context());
+    const result = await readTodoCapabilities({ ...context(), mailConnected: false, mailStatusKnown: false });
     expect(result.find(row => row.coverage.capability === "gmail")?.evidence[0]).toMatchObject({
       key: `mail:${key}`, pendingTitle: "Reply to Saru: Meeting details", href: "/one/gmail",
     });
     expect(mocks.mail).not.toHaveBeenCalled();
     expect(mocks.invitations).not.toHaveBeenCalled();
+  });
+  it("classifies private Mail connection required refusals as not_connected without raising unavailable", async () => {
+    mocks.privateOwner = true;
+    const connectionErr = Object.assign(new Error("MAIL_CONNECTION_REQUIRED"), {
+      name: "PrivateMailConnectionRequiredError",
+      code: "MAIL_CONNECTION_REQUIRED",
+    });
+    mocks.privateMail.mockRejectedValueOnce(connectionErr);
+    const result = await readTodoCapabilities({ ...context(), selectedCapabilities: ["gmail"] });
+    expect(result[0]?.coverage).toEqual({ capability: "gmail", count: 0, status: "not_connected" });
+    expect(mocks.mail).not.toHaveBeenCalled();
   });
   it("preserves other sources and marks failed reads unavailable", async () => {
     mocks.wallet.mockRejectedValue(new Error("Offline"));

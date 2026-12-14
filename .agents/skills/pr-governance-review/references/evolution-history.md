@@ -3,10 +3,13 @@
 This reference preserves operator-directed lessons without bloating the compact
 `SKILL.md` kernel. Honor these rules alongside the focused PR train references.
 
-1. `Two-stage merge topology.` Contributor PRs merge only to
-   `integration/pr-train`. `main` is updated solely by a maintainer-only
-   `integration/pr-train -> main` promotion PR. Agents never create or merge
-   that promotion autonomously.
+1. `One-way funnel and actor-governed destinations.` Ordinary contributor and
+   product PRs branch from and merge into `dev` (`dev -> Calendar Release Train -> uat -> main`);
+   protected CI, governance, and `.agents` changes target `main` under
+   `@hushh-labs/pipeline-editors` authority and sync downstream to `uat` and
+   `dev` (see `.agents/skills/repo-operations/references/admin-release-sop.md`).
+   The historical `integration/pr-train -> main` two-stage topology is retired
+   for routine intake.
 2. `No invented gates.` There is no "Autonomy Confidence Gate", "HIGH-band", or
    cap-of-8 model. Behavior is governed by this skill folder and checked repo
    contracts.
@@ -32,7 +35,7 @@ This reference preserves operator-directed lessons without bloating the compact
 9. `Attribution integrity.` A harvest is not complete until content and
    co-author credit are present on a durable ref. If credit is lost, acknowledge
    it and offer a transparent co-authored replay before closing the source PR.
-10. `Automation lives in scripts/automation/.` `pr_train_autodrive.py` and
+10. `Automation lives in .agents/skills/pr-governance-review/scripts/automation/.` `pr_train_autodrive.py` and
     `maintainer_patch_campaign.py` are the executable arms; keep them idempotent,
     resumable, and bounded for cron execution.
 11. `Everlasting-run doctrine.` Every subprocess gets a timeout, record refresh

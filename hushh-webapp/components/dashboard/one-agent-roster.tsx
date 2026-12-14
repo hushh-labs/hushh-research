@@ -321,7 +321,7 @@ function buildModes(
     const opensSetup = Boolean(
       setupCapability &&
         isActionable &&
-        (!setupDismissed || capability.id === "finance"),
+        !setupDismissed,
     );
 
     const primaryMetric = capability.id === "goals"
@@ -337,9 +337,8 @@ function buildModes(
       id: capability.id,
       title: capability.title,
       description: capability.description,
-      // Root onboarding dismissal normally opens the product workspace.
-      // Finance remains an exception while its own resolver says setup is
-      // actionable: root completion or Skip is not Finance completion.
+      // Once root setup is dismissed (or a capability's setup was completed or
+      // skipped), every dashboard card opens its live workspace in one tap.
       href: opensSetup
         ? capability.id === "finance"
           ? `${buildOneSetupCapabilityRoute(capability.id)}?from=${encodeURIComponent(ROUTES.ONE_HOME)}`

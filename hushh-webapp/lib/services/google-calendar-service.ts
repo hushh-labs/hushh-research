@@ -131,22 +131,38 @@ export type CalendarAttendanceResult = { hold?: CalendarHold; calendar: "accepte
 export type CalendarWindowParams = { vaultOwnerToken: string; date: string; timeZone: string; startTime: string; endTime: string; durationMinutes: 15 | 30 | 60 };
 type AttendanceReviewInput = Omit<CalendarWindowParams, "durationMinutes"> & { durationMinutes: number; accountId?: string; expectedAccountEmail?: string; responseStatus?: "accepted" | "declined" | "tentative"; firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean; eventId: string; calendarId?: string; offerTimes: boolean; sendMessage?: boolean; mailOnlyRetry?: boolean; exactTime?: boolean; message: string; declineReason?: string; composeMessage?: boolean; hold?: boolean };
 
-/** The private agent's own account of Calendar; the hub never sees these credentials. */
+/** The private agent's own account(s) of Calendar; the hub never sees these credentials. */
 async function privateCalendarStatus(): Promise<GoogleCalendarStatus> {
   const value = await privateGoogleStatus('calendar');
   const connected = value.status === 'connected' && value.capabilities.read;
   const calendarListAccess = connected && value.capabilities.calendarList === true;
+  const mappedAccounts = connected
+    ? [
+        {
+          account_id: 'default',
+          google_email: value.accountEmail ?? null,
+          status: 'connected' as const,
+          connected: true,
+          access_level: value.accessLevel,
+          calendar_list_access: calendarListAccess,
+        },
+      ]
+    : [];
   return {
-    configured: true, connected,
-    status: value.status === 'absent' ? 'disconnected' : value.status === 'connected' && !value.capabilities.read ? 'needs_reauth' : value.status,
-    access_level: value.accessLevel, scope_csv: '', calendar_list_access: calendarListAccess,
+    configured: true,
+    connected,
+    status:
+      value.status === 'absent'
+        ? 'disconnected'
+        : value.status === 'connected' && !value.capabilities.read
+          ? 'needs_reauth'
+          : value.status,
+    access_level: value.accessLevel,
+    scope_csv: '',
+    calendar_list_access: calendarListAccess,
     ...(value.accountEmail ? { google_email: value.accountEmail } : {}),
-    // A private agent holds one Calendar login today; it is the whole account list.
-    account_limit: 1,
-    accounts: connected ? [{
-      account_id: 'default', google_email: value.accountEmail ?? null, status: 'connected', connected: true,
-      access_level: value.accessLevel, calendar_list_access: calendarListAccess,
-    }] : [],
+    account_limit: 20,
+    accounts: mappedAccounts,
   };
 }
 

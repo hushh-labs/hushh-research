@@ -23,7 +23,7 @@ flowchart TB
 | Workstream | Focus |
 | --- | --- |
 | [Private-agent runtime evolution](personal-agent/README.md) | Hardware microVM suspend/resume (Google ACE & Kata), standalone Browser workspace, and portable sandbox pools |
-| [Active implementation plans](implementation/README.md) | Retained peer plans scheduled for consolidation into Architecture modules |
+| [Active implementation plans](implementation/README.md) | Active-only queue for in-flight multi-PR plans and specs (completed plans distilled into Architecture) |
 | [On-device research](on-device/README.md) | Local-device capacity, quantized open-weight models, and packaging research |
 | [Identity assurance](identity-assurance/README.md) | Identity verification and assurance tier designs |
 | [Infrastructure direction](hussh-one-infra/README.md) | Future integration, isolation, and sovereign hosting designs |

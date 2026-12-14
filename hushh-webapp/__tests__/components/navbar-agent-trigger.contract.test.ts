@@ -37,8 +37,9 @@ describe("Navbar bottom chrome contract", () => {
     expect(navbar).not.toContain("45rem");
     expect(navbar).not.toContain('data-testid="bottom-agent-trigger"');
 
-    // Command capture owns voice; Chat is a distinct navigation destination.
-    expect(navbar).toContain('label: "Chat"');
+    // Command capture owns voice; One (chat) is a distinct navigation destination.
+    expect(navbar).toContain('label: "One"');
+    expect(navbar).toContain('label: "Dashboard"');
     expect(navbar).toContain('dataTourId: "nav-chat"');
     expect(agentBar).not.toContain('data-agent-action="chat"');
     expect(agentBar).not.toContain("openKaiCommandBar");

@@ -129,9 +129,9 @@ create the first vault. Vault keys and owner tokens remain in memory only.
 flowchart TD
   Hub["/one/setup (hub)<br/>tiles + live status<br/>Continue → optional memory import → Finish setup"]
   Placement["/one/setup/cloud<br/>verify hosting first"]
-  Shared["Hussh Shared<br/>shared runtime; no personal pod"]
+  Sandbox["Hussh Confidential Sandbox<br/>isolated single-owner pod (ace)"]
   Byoc["BYOC<br/>owner's Google Cloud or Azure pod"]
-  Hosted["Hussh Pods<br/>Hussh-operated pod; new assignments gated"]
+  Hosted["Hussh Pods<br/>legacy hosted adapter; new assignments gated"]
   Connections["AI access inside the cloud wizard<br/>save verified provider and credential"]
   Pod["Assigned private-agent pod"]
   Gmail["/one/setup/gmail (workspace)<br/>Connect, review receipt signals, Finish Gmail setup"]
@@ -141,9 +141,10 @@ flowchart TD
   Dash["/ (Chat)<br/>after memory import or Skip and vault success"]
 
   Hub --> Placement
-  Placement -->|no assignment or pending setup| Shared
+  Placement -->|default pooled single-owner pod| Sandbox
   Placement -->|verified owner-cloud setup| Byoc
   Placement -->|only when the hosted gate opens| Hosted
+  Sandbox -.-> Pod
   Byoc -.-> Pod
   Hosted -.-> Pod
   Placement -->|verified hosting| Connections
@@ -558,9 +559,8 @@ generated gateway (`contracts/kai/kai-action-gateway.vnext.json`), authored
 via colocated `*.voice-action-contract.json` files next to each surface and
 regenerated with `npm run build:voice-gateway`. One's ADK agent tree treats
 guiding a new user through setup as an ordinary `run_app_action`/`open_screen`
-job (see [One Voice Runtime Architecture § Onboarding and Proactive
-Prompting](../../architecture/one/one-voice-runtime-architecture.md#onboarding-and-proactive-prompting)
-for the full mechanism, including the new `local_handler` execution path for
+job (see [One Voice Runtime Architecture](../../architecture/one/one-voice-runtime-architecture.md#outcomes-and-authority)
+for the full mechanism, including the `local_handler` execution path for
 in‑place state changes like answering a wizard question).
 
 When adding a new setup screen or control:

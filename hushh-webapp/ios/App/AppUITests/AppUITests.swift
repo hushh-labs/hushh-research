@@ -1061,12 +1061,12 @@ final class AppUITests: XCTestCase {
             return
         }
         let navigationReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            app.buttons["one-native-tab-chat"].exists || web.buttons["Chat"].exists
+            app.buttons["one-native-tab-chat"].exists || web.buttons["One"].exists
         }, object: app)
         XCTAssertEqual(XCTWaiter.wait(for: [navigationReady], timeout: 15), .completed, "SESSION_NAVIGATION_NOT_SETTLED")
         let nativeTabs = app.descendants(matching: .any)
             .matching(identifier: "one-native-navigation").firstMatch
-        let initialChatTab = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "Chat")).firstMatch
+        let initialChatTab = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
         guard waitForAdmittedControl(initialChatTab) else {
             XCTFail("WALLET_WARM_CHAT_TAB_NOT_ADMITTED"); return
         }
@@ -1790,7 +1790,7 @@ final class AppUITests: XCTestCase {
         #if DEBUG
         let historyProbe = app.buttons["native-history-continuity"].firstMatch
         #endif
-        for destination in ["One", "Connect", "Feed"] {
+        for destination in ["Dashboard", "Connect", "Feed"] {
             let tab = bar.buttons[destination].firstMatch
             guard waitForAdmittedControl(tab) else { XCTFail("COHERENT_ROUTE_TAB_UNAVAILABLE"); return }
             tab.tap()
@@ -1813,7 +1813,7 @@ final class AppUITests: XCTestCase {
             }
             XCTAssertEqual(app.webViews.matching(identifier: "native-webview").count, 1)
             XCTAssertFalse(web.buttons["Unlock"].exists)
-            let chat = bar.buttons["Chat"].firstMatch
+            let chat = bar.buttons["One"].firstMatch
             guard waitForAdmittedControl(chat) else { XCTFail("COHERENT_CHAT_TAB_RETURN_UNAVAILABLE"); return }
             chat.tap()
             guard waitForAdmittedControl(history), waitForAppliedPort(cloud, label: "Message One") else {
@@ -1847,7 +1847,7 @@ final class AppUITests: XCTestCase {
             XCTFail("PRODUCT_HISTORY_REQUIRES_RUNNING_APP"); return
         }
         app.activate()
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         dismissRehearsalChatKeyboard(app)
         let web = app.webViews.matching(identifier: "native-webview").firstMatch
         let open = app.buttons.matching(NSPredicate(
@@ -1908,7 +1908,7 @@ final class AppUITests: XCTestCase {
         }
         app.activate()
         dismissRehearsalChatKeyboard(app)
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         let web = app.webViews.matching(identifier: "native-webview").firstMatch
         let editor = rehearsalChatComposer(app)
         guard waitForAdmittedControl(editor), !web.buttons["Unlock"].exists else {
@@ -1965,9 +1965,9 @@ final class AppUITests: XCTestCase {
             XCTAssertEqual(web.frame, initialFrame)
             print("SHARED_CHAT_DOCK_PROFILE_CYCLE completed=\(cycle + 1)")
         }
-        perfTapNav(app, label: "One")
+        perfTapNav(app, label: "Dashboard")
         XCTAssertTrue(waitForAdmittedControl(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Talk to One")).firstMatch), "SHARED_DOCK_VOICE_PRESENTATION_MISSING")
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         XCTAssertTrue(waitForAdmittedControl(editor))
         XCTAssertTrue((editor.value as? String) == expectedDraft, "SHARED_DOCK_ROUTE_CHANGED_DRAFT")
         XCTAssertFalse(app.textViews["native-dock-editor"].exists, "UNQUALIFIED_NATIVE_DUPLICATE_EDITOR")
@@ -2000,7 +2000,7 @@ final class AppUITests: XCTestCase {
         )).firstMatch
         // Navigate through visible controls while retaining the live session.
         if !open.exists && !webView.buttons["Unlock"].exists {
-            perfTapNav(app, label: "Chat")
+            perfTapNav(app, label: "One")
         }
         // The existing XCUI vault helper types into a secure field. Its secret
         // arrives through the documented TEST_RUNNER_ process environment,
@@ -2031,9 +2031,9 @@ final class AppUITests: XCTestCase {
                 // Unlock is asynchronous. Do not look for navigation before
                 // the admitted shell exists and silently skip the route change.
                 let nativeChat = app.buttons["one-native-tab-chat"].firstMatch
-                let webChat = webView.buttons["Chat"].firstMatch
+                let webChat = webView.buttons["One"].firstMatch
                 if nativeChat.waitForExistence(timeout: 30) || webChat.exists {
-                    perfTapNav(app, label: "Chat")
+                    perfTapNav(app, label: "One")
                 }
             }
         }
@@ -2154,7 +2154,7 @@ final class AppUITests: XCTestCase {
             let dismiss = app.buttons[label].firstMatch
             if dismiss.exists && dismiss.isHittable { dismiss.tap() }
         }
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         let composer = webView.descendants(matching: .any).matching(NSPredicate(
             format: "label == %@", "Message One"
         )).firstMatch
@@ -2219,7 +2219,7 @@ final class AppUITests: XCTestCase {
                           "VOICE_STOP_NOT_SETTLED")
         }
         cancelRehearsalVoiceCapture(app)
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         let start = webView.buttons["Start voice mode"].firstMatch
         XCTAssertTrue(start.waitForExistence(timeout: 15) && start.isHittable)
         let stop = webView.buttons.matching(NSPredicate(format: "label ENDSWITH %@", ". Stop voice")).firstMatch
@@ -2372,7 +2372,7 @@ final class AppUITests: XCTestCase {
                           "Native tab is missing or isolated")
             tab(name).tap()
         }
-        tap("Chat")
+        tap("One")
         XCTAssertEqual(hosts.count, 1, "Tabs must use one identified Capacitor WebView")
         XCTAssertEqual(app.webViews.count, 1 + webView.webViews.count,
                        "Every WebView accessibility node must belong to the same Capacitor host")
@@ -2390,9 +2390,9 @@ final class AppUITests: XCTestCase {
         let webFeed = webView.staticTexts["Feed"].firstMatch
         let nativeFeed = app.descendants(matching: .any).matching(identifier: "native-route-workspace").firstMatch
         let status = app.buttons["native-test-status"].firstMatch
-        var previousLabel = "Chat"
+        var previousLabel = "One"
         for _ in 0..<2 {
-            for (label, body) in [("One", launcher), ("Connect", circles), ("Feed", webFeed), ("Chat", history)] {
+            for (label, body) in [("Dashboard", launcher), ("Connect", circles), ("Feed", webFeed), ("One", history)] {
                 let previous = tab(previousLabel)
                 tap(label)
                 let destination = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -2415,7 +2415,7 @@ final class AppUITests: XCTestCase {
         XCTAssertEqual(hosts.count, 1)
         XCTAssertEqual(app.webViews.count, 1 + webView.webViews.count,
                        "Tab switching introduced another WebView host")
-        XCTAssertTrue(tab("Chat").isSelected, "Final selection did not match the settled Chat destination")
+        XCTAssertTrue(tab("One").isSelected, "Final selection did not match the settled One destination")
         XCTAssertFalse(tab("Search").exists, "Archived Search remained in native navigation")
         print("NATIVE_NAVIGATION_CONTINUITY tabs_overlay_single_webview")
     }
@@ -2490,7 +2490,7 @@ final class AppUITests: XCTestCase {
             let close = app.buttons[label].firstMatch
             if close.exists && close.isHittable { close.tap() }
         }
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         let web = app.webViews.matching(identifier: "native-webview").firstMatch
         let nativeEditor = app.textViews["native-dock-editor"].firstMatch
         let nativeDockActive = nativeEditor.exists
@@ -2504,7 +2504,7 @@ final class AppUITests: XCTestCase {
         // fail too; that must not strand the next warm journey on another route.
         addTeardownBlock {
             if !returnedToChat {
-                self.perfTapNav(app, label: "Chat")
+                self.perfTapNav(app, label: "One")
                 let restored = self.waitForAdmittedControl(editor)
                 print("NATIVE_BOTTOM_SCROLL_RETURN attempted=true restored=\(restored)")
                 XCTAssertTrue(restored, "NATIVE_BOTTOM_SCROLL_CHAT_RECOVERY_FAILED")
@@ -2564,7 +2564,7 @@ final class AppUITests: XCTestCase {
         // accessibility node. A coordinate re-resolved from the latter can
         // move with the content between the two halves of a reverse gesture.
         let origin = app.coordinate(withNormalizedOffset: .zero)
-        let chatTab = bar.buttons["Chat"]
+        let chatTab = bar.buttons["One"]
         let feedTab = bar.buttons["Feed"]
         guard chatTab.exists && chatTab.isHittable && feedTab.isSelected else {
             XCTFail("NATIVE_BOTTOM_SCROLL_CANCEL_PRESS_PRECONDITION_FAILED"); return
@@ -2609,7 +2609,7 @@ final class AppUITests: XCTestCase {
             }
             XCTAssertEqual(dock.frame.minY, dockBaseline, accuracy: 1)
         }
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         guard waitForAdmittedControl(editor) else { XCTFail("NATIVE_BOTTOM_SCROLL_CHAT_NOT_RESTORED"); return }
         XCTAssertTrue((editor.value as? String) == initialDraft, "NATIVE_BOTTOM_SCROLL_CHANGED_DRAFT")
         editor.tap()
@@ -2642,7 +2642,7 @@ final class AppUITests: XCTestCase {
         XCTAssertFalse(webView.buttons["Unlock"].exists, "The candidate requires a normal vault unlock before warm-session proof")
         XCTAssertFalse(app.buttons["Continue with Google"].exists, "Warm-session proof cannot substitute a new sign-in")
         let bar = app.descendants(matching: .any).matching(identifier: "one-native-navigation").firstMatch
-        let one = bar.buttons["One"]
+        let one = bar.buttons["Dashboard"]
         XCTAssertTrue(one.waitForExistence(timeout: 15) && one.isHittable,
                       "The existing session has not admitted native navigation")
         one.tap()
@@ -2859,7 +2859,7 @@ final class AppUITests: XCTestCase {
         for cycle in 0..<10 {
             let beforeRoute = try XCTUnwrap(counters(), "NATIVE_CHAT_ROUTE_CONTINUITY_PROBE_UNAVAILABLE")
             print("NATIVE_DOCK_STAGE stage=one_route cycle=\(cycle + 1)")
-            perfTapNav(app, label: "One")
+            perfTapNav(app, label: "Dashboard")
             let dock = app.descendants(matching: .any).matching(identifier: "native-agent-dock").firstMatch
             XCTAssertTrue(dock.waitForExistence(timeout: 10), "NATIVE_DOCK_VOICE_PRESENTATION_UNAVAILABLE")
             let history = app.buttons["chat-history-toggle"].firstMatch
@@ -2873,7 +2873,7 @@ final class AppUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [retired], timeout: 5), .completed,
                 "NATIVE_CHAT_CONTROLS_LEAKED_TO_ONE")
             print("NATIVE_DOCK_STAGE stage=chat_route cycle=\(cycle + 1)")
-            perfTapNav(app, label: "Chat")
+            perfTapNav(app, label: "One")
             XCTAssertTrue(editor.waitForExistence(timeout: 10) && editor.isHittable, "NATIVE_DOCK_ROUTE_RETURN_UNAVAILABLE")
             XCTAssertTrue(history.waitForExistence(timeout: 5) && selector.waitForExistence(timeout: 5),
                 "NATIVE_CHAT_CONTROLS_NOT_RESTORED")
@@ -3053,8 +3053,8 @@ final class AppUITests: XCTestCase {
 
     private func reportNativeDockAdmission(_ app: XCUIApplication) {
         let bar = app.descendants(matching: .any).matching(identifier: "one-native-navigation").firstMatch
-        for title in ["Chat", "One"] {
-            let key = title == "One" ? "dashboard" : title.lowercased()
+        for title in ["One", "Dashboard"] {
+            let key = title == "One" ? "chat" : title.lowercased()
             let authored = app.buttons["one-native-tab-\(key)"].firstMatch
             let scoped = bar.buttons[title].firstMatch
             for (kind, target) in [("identifier", authored), ("native_label", scoped)] {
@@ -3253,7 +3253,7 @@ final class AppUITests: XCTestCase {
             let close = app.buttons[label].firstMatch
             if close.exists && close.isHittable { close.tap() }
         }
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         dismissRehearsalChatKeyboard(app)
         // Drawer dismissal intentionally restores DOM focus even with no
         // keyboard. Leave that public fallback before requiring native chrome.
@@ -3789,7 +3789,7 @@ final class AppUITests: XCTestCase {
             throw XCTSkip("Requires the running app.")
         }
         app.activate()
-        defer { perfTapNav(app, label: "Chat") }
+        defer { perfTapNav(app, label: "One") }
         perfTapNav(app, label: "Connect")
         assertNativeWorkspaceTabs(app, labels: ["Circles", "Circles", "Connections"])
     }
@@ -3872,13 +3872,13 @@ final class AppUITests: XCTestCase {
         XCTAssertFalse(web.buttons["Unlock"].exists, "Normal vault unlock is required")
         defer {
             self.dismissRehearsalChatKeyboard(app)
-            self.perfTapNav(app, label: "Chat")
+            self.perfTapNav(app, label: "One")
         }
         for label in ["Close Profile", "Close chat history", "Close search"] {
             let close = app.buttons[label].firstMatch
             if close.exists && close.isHittable { close.tap() }
         }
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         let composer = rehearsalChatComposer(app)
         XCTAssertTrue(composer.waitForExistence(timeout: 15) && composer.isHittable)
         let draft = composer.value as? String
@@ -3899,7 +3899,7 @@ final class AppUITests: XCTestCase {
         dismissRehearsalChatKeyboard(app)
         XCTAssertFalse(softwareKeyboardIsOnscreen(keyboard, in: app), "SOFTWARE_KEYBOARD_NOT_DISMISSED")
         XCTAssertTrue((composer.value as? String) == draft, "KEYBOARD_CHANGED_UNSENT_DRAFT")
-        perfTapNav(app, label: "One")
+        perfTapNav(app, label: "Dashboard")
         let nativeMail = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@", "native-launcher-agent-", "Open Mail")).firstMatch
         let webMail = web.links["Open Mail"].firstMatch
         let launcher = app.descendants(matching: .any).matching(identifier: "native-workspace-tabs").firstMatch
@@ -3928,7 +3928,7 @@ final class AppUITests: XCTestCase {
         drag(false); settled("KYC")
         tab("Overview").tap(); settled("Overview")
         XCTAssertFalse(web.staticTexts["Connect Mail to set up receipts and KYC requests."].exists)
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         XCTAssertTrue(composer.waitForExistence(timeout: 15) && composer.isHittable)
         XCTAssertTrue((composer.value as? String) == draft, "MAIL_RETURN_CHANGED_UNSENT_DRAFT")
         XCTAssertFalse(web.buttons["Unlock"].exists, "MAIL_RETURN_LOST_VAULT")
@@ -4134,7 +4134,7 @@ final class AppUITests: XCTestCase {
             guard XCTWaiter.wait(for: [retired], timeout: 10) == .completed else {
                 XCTFail("NATIVE_PROFILE_RESTORE_CLOSE_NOT_CONFIRMED"); return
             }
-            self.perfTapNav(app, label: "Chat")
+            self.perfTapNav(app, label: "One")
             XCTAssertFalse(web.buttons["Unlock"].exists)
         }
         let reopenOnly = ProcessInfo.processInfo.environment["HUSHH_PREFERENCES_REOPEN_ONLY"] == "true"
@@ -4316,8 +4316,8 @@ final class AppUITests: XCTestCase {
             if let originalAccent { selectAccent(originalAccent) }
             openPreferences()
             selectTheme(original)
-            self.perfTapNav(app, label: "Chat")
-            let chat = app.descendants(matching: .any).matching(identifier: "one-native-navigation").firstMatch.buttons["Chat"]
+            self.perfTapNav(app, label: "One")
+            let chat = app.descendants(matching: .any).matching(identifier: "one-native-navigation").firstMatch.buttons["One"]
             let selectedChat = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: chat)
             XCTAssertEqual(XCTWaiter.wait(for: [selectedChat], timeout: 10), .completed, "THEME_RESTORE_CHAT_NOT_SELECTED")
             let composer = self.rehearsalChatComposer(app)
@@ -4333,7 +4333,7 @@ final class AppUITests: XCTestCase {
             if recovery {
                 for name in ["Blue", "Molten Gold"] {
                     selectAccent(name)
-                    for destination in ["Chat", "One", "Connect", "Feed"] {
+                    for destination in ["One", "Dashboard", "Connect", "Feed"] {
                         perfTapNav(app, label: destination)
                         let bar = app.descendants(matching: .any).matching(identifier: "one-native-navigation").firstMatch
                         let selectedTab = bar.buttons[destination]
@@ -4352,7 +4352,7 @@ final class AppUITests: XCTestCase {
                 // opted-in candidate, not this deliberately React recovery.
                 continue
             }
-            for destination in ["Chat", "One", "Connect", "Feed"] {
+            for destination in ["One", "Dashboard", "Connect", "Feed"] {
                 perfTapNav(app, label: destination)
                 let bar = app.descendants(matching: .any).matching(identifier: "one-native-navigation").firstMatch
                 let selectedTab = bar.buttons[destination]
@@ -4363,7 +4363,7 @@ final class AppUITests: XCTestCase {
                 assertStatusCanvasMatchesHeader(expectedDark: theme == "Dark")
                 print("NATIVE_THEME_ROUTE theme=\(theme) tab=\(destination) matching=true")
             }
-            perfTapNav(app, label: "One")
+            perfTapNav(app, label: "Dashboard")
             let wallet = web.links["Open Wallet"].firstMatch
             XCTAssertTrue(wallet.waitForExistence(timeout: 10))
             for _ in 0..<3 {
@@ -4399,7 +4399,7 @@ final class AppUITests: XCTestCase {
                 try app.performAccessibilityAudit(for: [.contrast, .hitRegion, .sufficientElementDescription, .trait]) { issue in
                     guard let element = issue.element else { rejectedBackAuditIssue = true; return false }
                     print("NATIVE_BACK_AUDIT_ISSUE identified=\(!element.identifier.isEmpty) overlaps_back=\(element.frame.intersects(back.frame)) type=\(issue.auditType.rawValue)")
-                    let publicControls = ["Open Profile", "Add card", "Done", "Search cards", "Go back", "One.", "Chat", "One", "Connect", "Feed", "Search", "Top of screen", "Scroll to top", "Status bar", "Back", "Skip to main content", "Notifications alt+T", "Notifications", "Wallet", "Hussh One", "Breadcrumb", "Main"]
+                    let publicControls = ["Open Profile", "Add card", "Done", "Search cards", "Go back", "One.", "One", "Dashboard", "Connect", "Feed", "Search", "Top of screen", "Scroll to top", "Status bar", "Back", "Skip to main content", "Notifications alt+T", "Notifications", "Wallet", "Hussh One", "Breadcrumb", "Main"]
                     let publicIndex = publicControls.firstIndex(of: element.label) ?? -1
                     print("NATIVE_AUDIT_GEOMETRY public_control=\(publicIndex) x=\(Int(element.frame.minX)) y=\(Int(element.frame.minY)) width=\(Int(element.frame.width)) height=\(Int(element.frame.height))")
                     print("NATIVE_AUDIT_ELEMENT type=\(element.elementType.rawValue) label_empty=\(element.label.isEmpty)")
@@ -4839,7 +4839,7 @@ final class AppUITests: XCTestCase {
         }
         defer {
             if close.exists && close.isHittable { close.tap() }
-            self.perfTapNav(app, label: "Chat")
+            self.perfTapNav(app, label: "One")
         }
         if !close.exists {
             let open = app.buttons["Open Profile"].firstMatch
@@ -6005,8 +6005,8 @@ final class AppUITests: XCTestCase {
         let nativeTabBars = app.descendants(matching: .any)
             .matching(identifier: "one-native-navigation")
         let nativeTabs = nativeTabBars.firstMatch
-        let oneTab = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
-        let chatTab = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "Chat")).firstMatch
+        let oneTab = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "Dashboard")).firstMatch
+        let chatTab = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", "One")).firstMatch
         let detailClose = app.buttons["native-wallet-detail-close"].firstMatch
         let hosts = app.webViews.matching(identifier: "native-webview")
         let web = hosts.firstMatch
@@ -6241,7 +6241,7 @@ final class AppUITests: XCTestCase {
         guard nativeTabs.waitForExistence(timeout: 15), nativeTabBars.count == 1 else {
             XCTFail("WALLET_WARM_NATIVE_TABS_UNAVAILABLE"); return
         }
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         let chatHostReady = XCTNSPredicateExpectation(
             predicate: NSPredicate { _, _ in hosts.count == 1 }, object: app
         )
@@ -6275,7 +6275,7 @@ final class AppUITests: XCTestCase {
         XCTAssertEqual(web.frame, hostFrame, "WALLET_WARM_CHAT_SWITCH_MOVED_WEBVIEW")
         NativeWalletJourney.captureWarmCheckpoint("chat-from-wallet")
 
-        for label in ["Connect", "Feed", "Chat"] {
+        for label in ["Connect", "Feed", "One"] {
             let matches = nativeTabs.buttons.matching(NSPredicate(format: "label == %@", label))
             let tab = matches.firstMatch
             guard waitForAdmittedControl(tab), matches.count == 1 else {
@@ -6290,7 +6290,7 @@ final class AppUITests: XCTestCase {
             }
             XCTAssertEqual(hosts.count, 1, "WALLET_WARM_TAB_CHANGED_WEBVIEW_COUNT")
             XCTAssertEqual(web.frame, hostFrame, "WALLET_WARM_TAB_MOVED_WEBVIEW")
-            if label == "Chat" {
+            if label == "One" {
                 let returnedComposer = activeChatComposer()
                 guard returnedComposer.waitForExistence(timeout: 15) && returnedComposer.isHittable else {
                     XCTFail("WALLET_WARM_CHAT_NOT_ADMITTED"); return
@@ -6395,7 +6395,7 @@ final class AppUITests: XCTestCase {
         let close = app.buttons["native-wallet-detail-close"].firstMatch
         let activity = app.otherElements["ActivityListView"].firstMatch
         if !activity.exists && !collection.exists {
-            let one = app.descendants(matching: .any).matching(identifier: "one-native-navigation").firstMatch.buttons["One"].firstMatch
+            let one = app.descendants(matching: .any).matching(identifier: "one-native-navigation").firstMatch.buttons["Dashboard"].firstMatch
             guard waitForAdmittedControl(one) else { XCTFail("WALLET_SHARE_ONE_UNAVAILABLE"); return }
             one.tap()
             let web = app.webViews.matching(identifier: "native-webview").firstMatch
@@ -6474,7 +6474,7 @@ final class AppUITests: XCTestCase {
             let close = app.buttons[label].firstMatch
             if close.exists && close.isHittable { close.tap() }
         }
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         let composer = rehearsalChatComposer(app)
         XCTAssertTrue(composer.waitForExistence(timeout: 15) && composer.isHittable)
         let draft = composer.value as? String
@@ -6489,7 +6489,7 @@ final class AppUITests: XCTestCase {
             XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 10), .completed, "WORKSPACE_SELECTION_NOT_SETTLED")
         }
         func openAgent(_ name: String) {
-            self.perfTapNav(app, label: "One")
+            self.perfTapNav(app, label: "Dashboard")
             let entry = web.links["Open \(name)"].firstMatch
             XCTAssertTrue(entry.waitForExistence(timeout: 15), "WORKSPACE_ENTRY_UNAVAILABLE")
             for _ in 0..<4 { if entry.isHittable { break }; web.swipeDown() }
@@ -6501,7 +6501,7 @@ final class AppUITests: XCTestCase {
             XCTAssertFalse(web.buttons["Unlock"].exists, "Workspace navigation lost vault admission")
             XCTAssertEqual(hosts.count, 1)
             XCTAssertEqual(web.frame, hostFrame, "Workspace selection moved the Capacitor host")
-            self.perfTapNav(app, label: "Chat")
+            self.perfTapNav(app, label: "One")
             XCTAssertTrue(composer.waitForExistence(timeout: 15) && composer.isHittable)
             XCTAssertTrue((composer.value as? String) == draft, "Workspace navigation changed the unsent draft")
             print("WORKSPACE_CONTINUITY family=\(family) warm_draft_single_host=true")
@@ -6639,7 +6639,7 @@ final class AppUITests: XCTestCase {
             let close = app.buttons[label].firstMatch
             if close.exists && close.isHittable { close.tap() }
         }
-        perfTapNav(app, label: "One")
+        perfTapNav(app, label: "Dashboard")
         let memory = webView.links["Open Memory"].firstMatch
         XCTAssertTrue(memory.waitForExistence(timeout: 15), "MEMORY_ENTRY_UNAVAILABLE")
         for _ in 0..<5 {
@@ -7943,14 +7943,14 @@ final class AppUITests: XCTestCase {
 
         for rep in 0..<repetitions {
             perfGesture("bottom-nav-switch", rep: rep) {
-                for label in ["One", "Connect", "Feed"] {
+                for label in ["Dashboard", "Connect", "Feed"] {
                     perfTapNav(app, label: label)
                     perfSettle(1.5)
                 }
             }
         }
 
-        perfTapNav(app, label: "One")
+        perfTapNav(app, label: "Dashboard")
         perfSettle(1.5)
         for rep in 0..<repetitions {
             perfGesture("profile-pane-open-dismiss", rep: rep) {
@@ -7966,7 +7966,7 @@ final class AppUITests: XCTestCase {
             }
         }
 
-        perfTapNav(app, label: "Chat")
+        perfTapNav(app, label: "One")
         perfSettle(2.5)
         if !perfChatExchange(app, streamSeconds: 30) {
             NSLog("PERF_SKIPPED name=chat-stream-30s reason=composer_not_found")
@@ -8163,13 +8163,13 @@ final class AppUITests: XCTestCase {
             }
             for rep in 0..<repetitions {
                 perfGesture("bottom-nav-switch", rep: rep) {
-                    for label in ["One", "Connect", "Feed"] {
+                    for label in ["Dashboard", "Connect", "Feed"] {
                         perfTapNav(app, label: label)
                         perfSettle(1.5)
                     }
                 }
             }
-            perfTapNav(app, label: "One")
+            perfTapNav(app, label: "Dashboard")
             perfSettle(1.5)
             for rep in 0..<repetitions {
                 perfGesture("profile-pane-open-dismiss", rep: rep) {
@@ -8420,7 +8420,7 @@ final class AppUITests: XCTestCase {
             // single tap on the One tab then lands nowhere; retry until the
             // Finance entry is on screen.
             for _ in 0..<4 {
-                perfTapNav(app, label: "One")
+                perfTapNav(app, label: "Dashboard")
                 perfSettle(2)
                 if element("Finance").exists || element("Finance,", contains: true).exists { break }
             }
@@ -8629,7 +8629,7 @@ final class AppUITests: XCTestCase {
 
             stop("landing", settle: 1)
 
-            perfTapNav(app, label: "Chat")
+            perfTapNav(app, label: "One")
             burst("to-chat")
             stop("chat")
             if tapLabel("Message One") {
@@ -8656,7 +8656,7 @@ final class AppUITests: XCTestCase {
                 stop("rated-cleared", settle: 2.0)
             }
 
-            perfTapNav(app, label: "One")
+            perfTapNav(app, label: "Dashboard")
             stop("one")
             for (agent, tabs) in [
                 ("Finance", ["Portfolio", "Analysis"]),
@@ -8668,7 +8668,7 @@ final class AppUITests: XCTestCase {
                 for tab in tabs where tapLabel(tab) {
                     stop("agent-\(agent.lowercased())-\(tab.lowercased())")
                 }
-                returnToTab("One")
+                returnToTab("Dashboard")
                 perfSettle(1.5)
             }
 
@@ -8681,7 +8681,7 @@ final class AppUITests: XCTestCase {
             burst("to-feed")
             stop("feed")
 
-            returnToTab("One")
+            returnToTab("Dashboard")
             perfSettle(1.5)
             if tapLabel("Open Profile") {
                 stop("profile-pane")
@@ -8702,7 +8702,7 @@ final class AppUITests: XCTestCase {
         if section == "profile" {
             let (app, webView) = try launchAttached(route: nil)
             perfSettle(3)
-            perfTapNav(app, label: "One")
+            perfTapNav(app, label: "Dashboard")
             perfSettle(1.5)
             let open = app.webViews.descendants(matching: .any)
                 .matching(NSPredicate(format: "label == %@", "Open Profile")).firstMatch
@@ -8809,7 +8809,7 @@ final class AppUITests: XCTestCase {
                 }
             }
             func openProfile() -> Bool {
-                perfTapNav(app, label: "One")
+                perfTapNav(app, label: "Dashboard")
                 perfSettle(1.5)
                 return tapFirst(labelled("Open Profile"))
             }
@@ -8849,7 +8849,7 @@ final class AppUITests: XCTestCase {
             // and the person's own bubble can be selected.
             mark("BEGIN", "02-chat")
             let chatTap = perfEpochMs()
-            perfTapNav(app, label: "Chat")
+            perfTapNav(app, label: "One")
             let composer = web(labelled("Message One")).firstMatch
             let composerSeen = composer.waitForExistence(timeout: 20)
             metric("chat_first_render_ms", composerSeen ? perfEpochMs() - chatTap : -1)
@@ -8950,7 +8950,7 @@ final class AppUITests: XCTestCase {
 
             // 4. Consent Center: the decision row, its sheet, a decline undone.
             mark("BEGIN", "04-consent-center")
-            perfTapNav(app, label: "One")
+            perfTapNav(app, label: "Dashboard")
             perfSettle(1.5)
             if tapFirst(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Consent", "Consent,")) {
                 stop("04-consent", settle: 2.5)
@@ -9052,7 +9052,7 @@ final class AppUITests: XCTestCase {
                             stop("06-appearance--\(other.lowercased())")
                             perfTapNav(app, label: "Feed")
                             stop("06-feed--\(other.lowercased())")
-                            perfTapNav(app, label: "Chat")
+                            perfTapNav(app, label: "One")
                             stop("06-chat--\(other.lowercased())")
                             if openProfile(), tapFirst(NSPredicate(format: "label == %@ OR label BEGINSWITH %@", row, "\(row),")) {
                                 perfSettle(1.0)
@@ -9625,7 +9625,7 @@ final class AppUITests: XCTestCase {
         // UITabBarItem labels are system-owned and need not be bare titles.
         // Prefer the authored item identifier already used for admission;
         // finding an item must not then tap a different DOM/label match.
-        let tabKey = label == "One" ? "dashboard" : label.lowercased()
+        let tabKey = label == "One" ? "chat" : label.lowercased()
         let authoredTab = app.buttons["one-native-tab-\(tabKey)"].firstMatch
         let nativeTab = app.descendants(matching: .any)
             .matching(identifier: "one-native-navigation").firstMatch.buttons[label]
@@ -9732,9 +9732,9 @@ final class AppUITests: XCTestCase {
                 continue
             }
             let chat = app.buttons["one-native-tab-chat"].firstMatch
-            let webChat = app.webViews.buttons["Chat"].firstMatch
+            let webChat = app.webViews.buttons["One"].firstMatch
             if chat.exists && chat.isHittable || webChat.exists && webChat.isHittable {
-                perfTapNav(app, label: "Chat")
+                perfTapNav(app, label: "One")
                 return
             }
             let back = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "top-shell-back", "Go back")).firstMatch

@@ -466,8 +466,44 @@ async def test_place_details_parses_location(monkeypatch):
         "label": "Starbucks, Market St, SF",
         "latitude": 37.79,
         "longitude": -122.4,
+        "primaryType": None,
         "categories": ["cafes"],
     }
+
+
+@pytest.mark.asyncio
+async def test_place_details_propagates_primary_type_and_sensitive_fallback(monkeypatch):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/places/hosp1"):
+            return httpx.Response(
+                200,
+                json={
+                    "id": "hosp1",
+                    "displayName": {"text": "General Hospital"},
+                    "primaryType": "hospital",
+                    "types": ["hospital", "health"],
+                    "formattedAddress": "1 Health Way",
+                    "location": {"latitude": 37.79, "longitude": -122.4},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "clinic2",
+                "displayName": {"text": "Neighborhood Clinic"},
+                "types": ["medical_clinic", "establishment"],
+                "formattedAddress": "2 Care Ln",
+                "location": {"latitude": 37.79, "longitude": -122.4},
+            },
+        )
+
+    monkeypatch.setattr(gms, "GOOGLE_MAPS_API_KEY", "k")
+    monkeypatch.setattr(gms, "_async_client", lambda: _client_with(handler))
+    svc = gms.GoogleMapsService()
+    hosp = await svc.place_details("hosp1")
+    clinic = await svc.place_details("clinic2")
+    assert hosp["primaryType"] == "hospital"
+    assert clinic["primaryType"] == "medical_clinic"
 
 
 @pytest.mark.asyncio
@@ -1212,3 +1248,66 @@ async def test_nearby_places_never_shows_the_word_lodging(monkeypatch):
     # Still a place to stay -- the chip was never the problem here.
     assert result[0]["categories"] == ["other_stays"]
     assert result[0]["category"] == "Place to stay"
+
+
+@pytest.mark.asyncio
+async def test_nearby_places_reuses_cache_across_small_gps_jitter(monkeypatch):
+    """Stationary 3-5 m GPS drift stays in the same 4-decimal cache cell."""
+
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json={"places": []})
+
+    monkeypatch.setattr(gms, "GOOGLE_MAPS_API_KEY", "k")
+    monkeypatch.setattr(gms, "_async_client", lambda: _client_with(handler))
+
+    svc = gms.GoogleMapsService()
+    await svc.nearby_places(lat=37.42751234, lng=-122.1697189, category="education")
+    await svc.nearby_places(lat=37.42748891, lng=-122.1696812, category="education")
+
+    assert calls == 1
+
+
+@pytest.mark.asyncio
+async def test_async_client_reuses_loop_pooled_client_without_closing():
+    """Consecutive requests on the same loop borrow one warm pooled AsyncClient."""
+
+    gms.clear_places_cache()
+    async with gms._async_client() as first:
+        pass
+    assert not first.is_closed
+    async with gms._async_client() as second:
+        assert second is first
+    assert not second.is_closed
+    await first.aclose()
+    gms.clear_places_cache()
+
+
+@pytest.mark.asyncio
+async def test_maps_capability_health_records_failures_and_recovers_on_success(monkeypatch):
+    """Real upstream Google Maps failures degrade /health/capabilities('maps') and recover on 200."""
+    from hushh_mcp.runtime_providers import capability_health as ch
+
+    ch.reset_for_tests()
+    monkeypatch.setattr(gms, "GOOGLE_MAPS_API_KEY", "k")
+
+    try:
+        monkeypatch.setattr(
+            gms, "_async_client", lambda: _client_with(lambda _r: httpx.Response(503, json={}))
+        )
+        with pytest.raises(gms.GoogleMapsError):
+            await gms.GoogleMapsService().autocomplete("coffee")
+        assert ch.is_available("maps") is False
+
+        monkeypatch.setattr(
+            gms,
+            "_async_client",
+            lambda: _client_with(lambda _r: httpx.Response(200, json={"suggestions": []})),
+        )
+        assert await gms.GoogleMapsService().autocomplete("coffee") == []
+        assert ch.is_available("maps") is True
+    finally:
+        ch.reset_for_tests()

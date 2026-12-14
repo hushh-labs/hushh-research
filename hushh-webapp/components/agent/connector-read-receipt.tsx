@@ -1,5 +1,6 @@
 "use client";
 
+import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/lib/morphy-ux/button";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
@@ -19,7 +20,7 @@ import {
 } from "@/lib/kai/plaid-vault/vault-sync";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 import { ConnectorBrandMark, connectorBrandFor, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
-import { ConnectedSystemsAgentIcon, LocationAgentIcon } from "@/components/icons";
+import { ConnectedSystemsAgentIcon, ExternalLink, LocationAgentIcon } from "@/components/icons";
 import { Switch } from "@/components/ui/switch";
 import { LocationBus, type LocationBusState } from "@/lib/one-location/location-bus";
 import type { TurnLocationPermissionExperience } from "@/lib/agent/agui-structured-experiences";
@@ -36,7 +37,12 @@ import {
   type ConnectorContinuationSpec,
 } from "@/lib/connections/connector-adapter-registry";
 import type { DriveCompilationUiState } from "@/lib/agent/drive-batch-progress";
-import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
+import { ownerUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
+import {
+  PRIVATE_GOOGLE_CONNECTOR_CHANGED,
+  privateGoogleStatus,
+  type PrivateMailAccount,
+} from "@/lib/services/private-google-connections";
 
 const PRIVATE_MAIL_GRANTS_CHANGED_EVENT = "one:private-mail-grants-changed";
 
@@ -147,7 +153,12 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
                             </span>
                           ) : null}
                         </div>
-                        <p className="truncate text-sm font-medium text-foreground">{source.subject}</p>
+                        <p className="whitespace-normal break-words text-sm font-medium leading-[1.35] text-foreground [overflow-wrap:anywhere]">{source.subject}</p>
+                        {source.snippet ? (
+                          <p className="mt-0.5 line-clamp-2 whitespace-normal break-words text-xs leading-[1.4] text-muted-foreground [overflow-wrap:anywhere]">
+                            {source.snippet}
+                          </p>
+                        ) : null}
                         {source.attachments.length > 0 ? (
                           <p className="truncate text-xs text-muted-foreground">
                             {source.attachments.length} {source.attachments.length === 1 ? "attachment" : "attachments"}: {source.attachments.join(", ")}
@@ -158,26 +169,42 @@ export function ConnectorReadReceipt({ experience, onOpenConnections, onCompileD
                         <span className="shrink-0 text-xs text-muted-foreground">{when}</span>
                       ) : null}
                     </div>
-                    {onMailQuickAction ? (
+                    {onMailQuickAction || source.gmailUrl ? (
                       <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                        <Button
-                          type="button"
-                          variant="muted"
-                          size="compact"
-                          data-testid={`mail-source-read-${source.ordinal}`}
-                          onClick={() => onMailQuickAction(`Read email #${source.ordinal} in full.`)}
-                        >
-                          Read thread
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="muted"
-                          size="compact"
-                          data-testid={`mail-source-reply-${source.ordinal}`}
-                          onClick={() => onMailQuickAction(`Draft a reply to email #${source.ordinal}.`)}
-                        >
-                          Reply
-                        </Button>
+                        {onMailQuickAction ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="muted"
+                              size="compact"
+                              data-testid={`mail-source-read-${source.ordinal}`}
+                              onClick={() => onMailQuickAction(`Read email #${source.ordinal} in full.`)}
+                            >
+                              Read thread
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="muted"
+                              size="compact"
+                              data-testid={`mail-source-reply-${source.ordinal}`}
+                              onClick={() => onMailQuickAction(`Draft a reply to email #${source.ordinal}.`)}
+                            >
+                              Reply
+                            </Button>
+                          </>
+                        ) : null}
+                        {source.gmailUrl ? (
+                          <a
+                            href={source.gmailUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-testid={`mail-source-open-${source.ordinal}`}
+                            className="inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-xs font-medium text-[color:var(--app-accent-deep)] transition-colors hover:bg-foreground/[0.05] dark:text-[color:var(--app-accent-bright)]"
+                          >
+                            Open mail
+                            <ExternalLink aria-hidden="true" className="size-3" />
+                          </a>
+                        ) : null}
                       </div>
                     ) : null}
                   </li>
@@ -243,6 +270,14 @@ export type AgentConnectorContinuationHandler = {
 
 export const AgentConnectorContinuationContext =
   createContext<AgentConnectorContinuationHandler | null>(null);
+
+export type AgentConnectorConnectingState = {
+  connectingProvider: WorkspaceConnectorProvider | null;
+  cancelConnect?: () => void;
+};
+
+export const AgentConnectorConnectingContext =
+  createContext<AgentConnectorConnectingState | null>(null);
 
 /**
  * One surface for every connector card in a turn: the Activity panel's inset
@@ -444,18 +479,63 @@ function useLiveConnection(provider: WorkspaceConnectorProvider): LiveConnection
     idTokenProvider: provider === "calendar" && user ? idTokenProvider : null,
   });
   const [drive, setDrive] = useState<{ token: string; state: LiveConnectionState } | null>(null);
+  const [driveVersion, setDriveVersion] = useState(0);
   useEffect(() => {
-    if (provider !== "drive" || !vaultOwnerToken) return;
+    if (provider !== "drive" || typeof window === "undefined") return;
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ connector?: string }>).detail;
+      if (!detail?.connector || detail.connector === "drive") {
+        setDriveVersion((v) => v + 1);
+      }
+    };
+    window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onChanged);
+    return () => window.removeEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onChanged);
+  }, [provider]);
+  useEffect(() => {
+    if (provider !== "drive" || !vaultOwnerToken || !userId) return;
     let cancelled = false;
-    void ExternalConnectorService.overview(vaultOwnerToken).then((overview) => {
+    const loadDrive = async () => {
+      const usesPrivate = await ownerUsesPrivateConnectorCustody(userId).catch(() => false);
+      if (cancelled) return;
+      if (usesPrivate) {
+        const podDrive = await privateGoogleStatus("drive").catch(() => null);
+        if (cancelled) return;
+        setDrive({
+          token: vaultOwnerToken,
+          state:
+            podDrive?.status === "connected"
+              ? "connected"
+              : podDrive?.status === "needs_reauth"
+                ? "reconnect"
+                : podDrive?.status === "absent"
+                  ? "not_connected"
+                  : "unknown",
+        });
+        return;
+      }
+      const overview = await ExternalConnectorService.overview(vaultOwnerToken);
       const status = overview.connectors.find((item) => item.connectorId === "google_drive")?.status;
-      if (!cancelled) setDrive({
-        token: vaultOwnerToken,
-        state: status === "connected" ? "connected" : status === "needs_reauth" ? "reconnect" : status ? "not_connected" : "unknown",
-      });
-    }).catch(() => { if (!cancelled) setDrive({ token: vaultOwnerToken, state: "unknown" }); });
-    return () => { cancelled = true; };
-  }, [provider, vaultOwnerToken]);
+      if (!cancelled) {
+        setDrive({
+          token: vaultOwnerToken,
+          state:
+            status === "connected"
+              ? "connected"
+              : status === "needs_reauth"
+                ? "reconnect"
+                : status
+                  ? "not_connected"
+                  : "unknown",
+        });
+      }
+    };
+    void loadDrive().catch(() => {
+      if (!cancelled) setDrive({ token: vaultOwnerToken, state: "unknown" });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [provider, userId, vaultOwnerToken, driveVersion]);
   if (provider === "calendar") {
     if (!calendar.loaded) return user ? "checking" : "unknown";
     if (calendar.error || !calendar.status) return "unknown";
@@ -495,31 +575,68 @@ function GoogleConnectorSetupCard({
 }) {
   const label = getConnectorAdapter(experience.provider).label;
   const live = useLiveConnection(experience.provider);
+  const connectingCtx = useContext(AgentConnectorConnectingContext);
+  const isConnecting = connectingCtx?.connectingProvider === experience.provider;
   const connected = live === "connected" || (live !== "not_connected" && live !== "reconnect" && experience.status === "manage_available");
   const reconnect = live === "reconnect";
-  const title = connected
-    ? `${label} · Connected`
-    : reconnect
-      ? `Reconnect ${label} to continue`
-      : `Connect ${label} to continue`;
-  const actionLabel = connected ? experience.provider === "calendar" ? "Continue in chat" : `Manage ${label}` : reconnect ? `Reconnect ${label}` : `Connect ${label}`;
+  const title = isConnecting
+    ? `${label} · Signing in…`
+    : connected
+      ? `${label} · Connected`
+      : reconnect
+        ? `Reconnect ${label} to continue`
+        : `Connect ${label} to continue`;
+  const actionLabel = connected ? "Continue in chat" : reconnect ? `Reconnect ${label}` : `Connect ${label}`;
   return (
     <ConnectorCardShell
       ariaLabel={`${label} connection`}
       brand={connectorBrandFor(experience.provider)}
       title={title}
-      detail={connected ? undefined : "One will use only the access you approve. Connecting does not share information with anyone."}
+      detail={
+        isConnecting
+          ? "Finish approving access in the Google window, or cancel to retry."
+          : connected
+            ? undefined
+            : "One will use only the access you approve. Connecting does not share information with anyone."
+      }
       action={onOpenConnections ? (
-        <Button
-          type="button"
-          variant="muted"
-          size="compact"
-          data-connector-action={connected ? "continue" : "connect"}
-          disabled={live === "checking"}
-          onClick={(event) => onOpenConnections(experience.provider, event.currentTarget)}
-        >
-          {actionLabel}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {isConnecting && connectingCtx?.cancelConnect ? (
+            <Button
+              type="button"
+              variant="muted"
+              size="compact"
+              data-connector-action="cancel"
+              onClick={() => connectingCtx.cancelConnect?.()}
+            >
+              Cancel
+            </Button>
+          ) : (
+            <>
+              {connected ? (
+                <Button
+                  type="button"
+                  variant="muted"
+                  size="compact"
+                  data-connector-action="manage"
+                  onClick={(event) => onOpenConnections(experience.provider, event.currentTarget)}
+                >
+                  {`Manage ${label}`}
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="muted"
+                size="compact"
+                data-connector-action={connected ? "continue" : "connect"}
+                disabled={live === "checking"}
+                onClick={(event) => onOpenConnections(experience.provider, event.currentTarget)}
+              >
+                {actionLabel}
+              </Button>
+            </>
+          )}
+        </div>
       ) : null}
     />
   );
@@ -891,6 +1008,9 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
 }) {
   const { user, userId } = useAuth();
   const vault = useContext(VaultContext);
+  const continuation = useContext(AgentConnectorContinuationContext);
+  const connectingCtx = useContext(AgentConnectorConnectingContext);
+  const isConnecting = connectingCtx?.connectingProvider === "gmail";
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
   const token = useCallback(() => user?.getIdToken() ?? Promise.resolve(""), [user]);
   const gmail = useGmailConnectorStatus({ userId, idTokenProvider: user ? token : null });
@@ -953,9 +1073,11 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
       void loadPrivateAccounts(controller.signal);
     };
     window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED_EVENT, onChanged);
+    window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onChanged);
     return () => {
       controller.abort();
       window.removeEventListener(PRIVATE_MAIL_GRANTS_CHANGED_EVENT, onChanged);
+      window.removeEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onChanged);
     };
   }, [ownerUid, refreshGmailStatus, loadPrivateAccounts]);
   useEffect(() => {
@@ -969,15 +1091,17 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
     accounts.some((item) => item.status === "needs_reauth") || gmail.status?.needs_reauth,
   );
   const canAddAnother = connected && Boolean(vaultOwnerToken) && accounts.length < 20;
-  const gmailState = gmail.loadingStatus && !gmail.status && accounts.length === 0
-    ? "Checking"
-    : connectedAccounts.length > 1
-      ? `${connectedAccounts.length} connected accounts`
-      : connected
-        ? "Connected"
-        : needsReauth
-          ? "Reconnect needed"
-          : "Not connected";
+  const gmailState = isConnecting
+    ? "Signing in…"
+    : gmail.loadingStatus && !gmail.status && accounts.length === 0
+      ? "Checking"
+      : connectedAccounts.length > 1
+        ? `${connectedAccounts.length} connected accounts`
+        : connected
+          ? "Connected"
+          : needsReauth
+            ? "Reconnect needed"
+            : "Not connected";
   const handleAddAccount = async (trigger: HTMLButtonElement) => {
     if (!vaultOwnerToken) {
       onOpenConnections?.("gmail", trigger);
@@ -996,8 +1120,9 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
       if (!mounted.current) return;
       if (outcome.ok) {
         await loadPrivateAccounts();
-        void refreshGmailStatus().catch(() => undefined);
+        void refreshGmailStatus({ force: true }).catch(() => undefined);
         morphyToast.success("Google account connected to Gmail.");
+        continuation?.continueAfterConnectorSync(getConnectorAdapter("gmail").buildContinuation());
       } else if (outcome.code === "PHONE_HANDOFF_REQUIRED") {
         onOpenConnections?.("gmail", trigger);
       } else {
@@ -1013,50 +1138,92 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
     ariaLabel="Gmail connection"
     brand="gmail"
     title={`Gmail · ${gmailState}`}
-    detail={accountMessage || (!connected ? "Connecting does not share information with anyone." : undefined)}
+    detail={
+      accountMessage ||
+      (isConnecting
+        ? "Finish approving access in the Google window, or cancel to retry."
+        : !connected
+          ? "Connecting does not share information with anyone."
+          : undefined)
+    }
     action={allowAction ? (
       <div className="flex flex-wrap items-center gap-2">
-        {canAddAnother ? (
-          <Button
-            type="button"
-            size="compact"
-            data-testid="chat-gmail-add-account"
-            data-connector-action="add-account"
-            disabled={busy || addingAccount || !user}
-            onClick={(event) => void handleAddAccount(event.currentTarget)}
-          >
-            {addingAccount ? "Connecting…" : "Add another account"}
-          </Button>
-        ) : null}
-        {connected && onOpenConnections ? (
+        {isConnecting && connectingCtx?.cancelConnect ? (
           <Button
             type="button"
             variant="muted"
             size="compact"
-            data-connector-action="manage"
-            disabled={busy || addingAccount || !user}
-            onClick={(event) => onOpenConnections("gmail", event.currentTarget)}
+            data-testid="chat-gmail-cancel-connect"
+            data-connector-action="cancel"
+            onClick={() => connectingCtx.cancelConnect?.()}
           >
-            Manage
+            Cancel
           </Button>
-        ) : null}
-        <Button
-          type="button"
-          variant="muted"
-          size="compact"
-          data-connector-action={connected ? "disconnect" : "connect"}
-          disabled={busy || addingAccount || !user || (!connected && !onOpenConnections) || (gmail.loadingStatus && !gmail.status && accounts.length === 0)}
-          onClick={event => {
-            if (connected) {
-              setConfirmOwner(userId);
-              setConfirm(true);
-            } else {
-              onOpenConnections?.("gmail", event.currentTarget);
-            }
-          }}
-        >
-          {connected ? "Disconnect Gmail" : needsReauth ? "Reconnect Gmail" : "Connect Gmail"}
-        </Button>
+        ) : (
+          <>
+            {connected && (continuation || onOpenConnections) ? (
+              <Button
+                type="button"
+                size="compact"
+                data-connector-action="continue"
+                disabled={busy || addingAccount || !user}
+                onClick={(event) => {
+                  if (continuation) {
+                    continuation.continueAfterConnectorSync(
+                      getConnectorAdapter("gmail").buildContinuation(),
+                    );
+                  } else {
+                    onOpenConnections?.("gmail", event.currentTarget);
+                  }
+                }}
+              >
+                Continue in chat
+              </Button>
+            ) : null}
+            {canAddAnother ? (
+              <Button
+                type="button"
+                variant="muted"
+                size="compact"
+                data-testid="chat-gmail-add-account"
+                data-connector-action="add-account"
+                disabled={busy || addingAccount || !user}
+                onClick={(event) => void handleAddAccount(event.currentTarget)}
+              >
+                {addingAccount ? "Connecting…" : "Add another account"}
+              </Button>
+            ) : null}
+            {connected && onOpenConnections ? (
+              <Button
+                type="button"
+                variant="muted"
+                size="compact"
+                data-connector-action="manage"
+                disabled={busy || addingAccount || !user}
+                onClick={(event) => onOpenConnections("gmail", event.currentTarget)}
+              >
+                Manage
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              variant="muted"
+              size="compact"
+              data-connector-action={connected ? "disconnect" : "connect"}
+              disabled={busy || addingAccount || !user || (!connected && !onOpenConnections) || (gmail.loadingStatus && !gmail.status && accounts.length === 0)}
+              onClick={event => {
+                if (connected) {
+                  setConfirmOwner(userId);
+                  setConfirm(true);
+                } else {
+                  onOpenConnections?.("gmail", event.currentTarget);
+                }
+              }}
+            >
+              {connected ? "Disconnect Gmail" : needsReauth ? "Reconnect Gmail" : "Connect Gmail"}
+            </Button>
+          </>
+        )}
       </div>
     ) : null}
   >
@@ -1068,11 +1235,7 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
               {account.email || "Google account"}
             </span>
             <span className="shrink-0 text-muted-foreground">
-              {account.status === "needs_reauth"
-                ? "Sign in again"
-                : account.capabilities.manage
-                  ? "Reading & changes"
-                  : "Reading only"}
+              {googleAccountAccessLabel(account)}
             </span>
           </li>
         ))}

@@ -305,6 +305,7 @@ class VirginStandbyRuntime:
                             ("OWNER_FEED_ED25519_PUBLIC_KEYS",),
                         ),
                         ("ios_connector_client_id", ("GOOGLE_IOS_CONNECTOR_CLIENT_ID",)),
+                        ("android_connector_client_id", ("GOOGLE_ANDROID_CONNECTOR_CLIENT_ID",)),
                         (
                             "private_meeting_files_enabled",
                             ("ONE_PRIVATE_MEETING_FILES_ENABLED",),
@@ -327,6 +328,7 @@ class VirginStandbyRuntime:
                             for env_name in env_names:
                                 os.environ[env_name] = val
 
+                    os.environ.setdefault("POD_IDLE_GRACE_SECONDS", "600")
                     raw_epoch = payload.get("placement_epoch")
                     epoch_str = str(raw_epoch if raw_epoch is not None else "").strip()
                     if epoch_str.isdigit() and int(epoch_str) > 0:

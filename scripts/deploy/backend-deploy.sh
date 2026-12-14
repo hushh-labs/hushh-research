@@ -551,6 +551,8 @@ append_optional_env "ONE_VOICE_CALENDAR_NARRATION_ENABLED" "${_ONE_VOICE_CALENDA
 append_optional_env "CALENDAR_EMAIL_FOLLOWUPS" "${calendar_followups_gate}"
 append_optional_env "CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED" "${calendar_followup_drain_gate}"
 append_optional_env "ONE_METRICS_UAT_ADOPTION_ENABLED" "${metrics_uat_adoption}"
+append_optional_env "ONE_PLG_ACTIVITY_SURFACE_ADVERTISE" "${metrics_uat_adoption}"
+append_optional_env "ONE_METRICS_FEATURE_SURFACE_EXPORT" "${metrics_uat_adoption}"
 append_optional_env "ONE_METRICS_ADOPTION_ENABLED" "${metrics_prod_adoption}"
 append_optional_env "ONE_PLG_ACTIVITY_ENABLED" "${metrics_prod_adoption}"
 append_optional_env "ONE_PLG_ACTIVITY_ALL_REGISTERED" "${metrics_prod_adoption}"
@@ -1244,6 +1246,8 @@ if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" ]]; then
 fi
 if [[ ( "${_DEPLOY_ENV}" == "uat" || "${_DEPLOY_ENV}" == "production" ) && -z "${commerce_preview_prefix:-}" ]]; then
   append_optional_secret "GOOGLE_IOS_CONNECTOR_CLIENT_ID" "GOOGLE_IOS_CONNECTOR_CLIENT_ID"
+  append_optional_secret "GOOGLE_ANDROID_CONNECTOR_CLIENT_ID" "GOOGLE_ANDROID_CONNECTOR_CLIENT_ID"
+  append_optional_secret "GOOGLE_CONNECTOR_OAUTH_PROJECT" "GOOGLE_CONNECTOR_OAUTH_PROJECT"
   append_optional_secret "GOOGLE_WEB_OAUTH_CLIENT_ID" "GOOGLE_WEB_OAUTH_CLIENT_ID"
 fi
 # The other half of durable state. A SECRET, not an env literal: it derives every
@@ -1365,12 +1369,12 @@ cmd=(
   "--timeout=3600"
   "--session-affinity"
   # Service-level limits bound aggregate database fan-out across traffic
-  # splits. Revision min=0 prevents no-traffic/retired revisions from
-  # pinning their own warm database pools.
+  # splits. Ordinary no-traffic/retired revisions keep revision min=0 so they
+  # never pin warm database pools; only explicit stage_dark warm candidates set
+  # backend_revision_min_instances=1 and retire superseded stage revisions.
   "--max=${_CLOUD_RUN_MAX_INSTANCES}"
   "--min=${_CLOUD_RUN_MIN_INSTANCES}"
   "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}"
-  "--min-instances=0"
   "--labels=${deploy_labels}"
   # An EXPLICIT HTTP startup probe, on every lane.
   #
@@ -1390,6 +1394,12 @@ cmd=(
   "--set-env-vars=^|^${env_var_string}"
   "--set-secrets=${secrets}"
 )
+
+if [[ "${backend_revision_min_instances:-0}" == "1" ]]; then
+  cmd+=("--min-instances=1")
+else
+  cmd+=("--min-instances=0")
+fi
 
 if [[ -n "${_CLOUD_RUN_SCALING_CONCURRENCY_TARGET:-}" ]]; then
   cmd+=("--scaling-concurrency-target=${_CLOUD_RUN_SCALING_CONCURRENCY_TARGET}")

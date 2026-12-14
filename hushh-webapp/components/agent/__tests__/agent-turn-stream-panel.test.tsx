@@ -298,8 +298,9 @@ describe("AgentTurnStreamPanel", () => {
       />
     );
 
-    // Single running tool communicates live status directly without a duplicate generic Thinking row.
+    // An opted-in trace remains visible alongside the pending indicator.
     expect(screen.getByRole("button", { name: /Activity/ })).toHaveTextContent(/Opening the right workspace\./);
+    expect(screen.getByTestId("one-thinking-indicator")).toBeInTheDocument();
     expect(screen.queryByText("One is preparing your response.")).not.toBeInTheDocument();
     expect(screen.queryByText("Waiting for response tokens.")).not.toBeInTheDocument();
   });
@@ -367,7 +368,7 @@ describe("AgentTurnStreamPanel", () => {
 
       act(() => { vi.advanceTimersByTime(ROUTINE_STEP_SLOW_MS); });
       expect(screen.getByText("Preparing your private memory.")).toBeInTheDocument();
-      expect(screen.queryByTestId("one-thinking-indicator")).not.toBeInTheDocument();
+      expect(screen.getByTestId("one-thinking-indicator")).toBeInTheDocument();
     } finally {
       vi.useRealTimers();
     }
@@ -383,7 +384,7 @@ describe("AgentTurnStreamPanel", () => {
 
     expect(screen.getByText("Checked 1 of 30 files.")).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", String(100 / 30));
-    expect(screen.queryByTestId("one-thinking-indicator")).not.toBeInTheDocument();
+    expect(screen.getByTestId("one-thinking-indicator")).toBeInTheDocument();
 
     const second = driveBatchProgressToVisibleStreamEvent(
       { phase: "fetching", completed: 2, total: 30, failed: 1 }, "activity-1", 1_700_002,
@@ -661,7 +662,7 @@ describe("AgentTurnStreamPanel", () => {
     expect(screen.getByText("Needs Google Calendar access.")).toBeInTheDocument();
   });
 
-  it("hides completed activity trace when showAgentTrace is false, keeping live shimmer and error rows", () => {
+  it("keeps live activity out of the default transcript and retains settled errors", () => {
     const doneStep: AgentVisibleStreamEvent = {
       id: "step-done",
       label: "Connections",
@@ -682,17 +683,44 @@ describe("AgentTurnStreamPanel", () => {
     expect(screen.queryByRole("button", { name: /Used 1 tool/i })).not.toBeInTheDocument();
     expect(screen.getByText("Here are your connections.")).toBeInTheDocument();
 
+    const activeStep = { ...doneStep, status: "running" as const, message: "Checking connections." };
     rerender(
       <AgentTurnStreamPanel
         showAgentTrace={false}
-        streamEvents={[{ ...doneStep, status: "running", message: "Checking connections." }]}
+        streamEvents={[activeStep]}
         responseText=""
+        isStreaming
+        pendingPhase="working"
+        pendingLabel="Checking your connections…"
+      />,
+    );
+    const dots = screen.getByRole("status", { name: "Checking your connections…" });
+    expect(dots.querySelectorAll(".one-typing-rhythm-dot")).toHaveLength(3);
+    expect(screen.queryByText("Checking connections.")).not.toBeInTheDocument();
+
+    rerender(
+      <AgentTurnStreamPanel
+        showAgentTrace={false}
+        streamEvents={[{ ...activeStep, status: "waiting" }]}
+        responseText=""
+        isStreaming
+        pendingPhase="reconnecting"
+      />,
+    );
+    expect(screen.getByRole("status", { name: "Reconnecting to One…" })).toBe(dots);
+    expect(screen.queryByText("Checking connections.")).not.toBeInTheDocument();
+
+    rerender(
+      <AgentTurnStreamPanel
+        showAgentTrace={false}
+        streamEvents={[activeStep]}
+        responseText="Here"
         isStreaming
       />,
     );
-    expect(screen.getByTestId("quiet-inline-tool-status")).toHaveTextContent(
-      /Checking connections\./i,
-    );
+    expect(screen.getByText("Here")).toBeInTheDocument();
+    expect(dots).not.toBeInTheDocument();
+    expect(screen.queryByText("Checking connections.")).not.toBeInTheDocument();
 
     rerender(
       <AgentTurnStreamPanel

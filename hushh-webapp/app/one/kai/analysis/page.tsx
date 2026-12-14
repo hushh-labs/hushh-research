@@ -41,6 +41,7 @@ import { trackEvent } from "@/lib/observability/client";
 import { trackInvestorActivationCompleted } from "@/lib/observability/growth";
 import { useKaiSession } from "@/lib/stores/kai-session-store";
 import { useVault } from "@/lib/vault/vault-context";
+import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import {
   DebateRunManagerService,
   type DebateRunTask,
@@ -135,6 +136,7 @@ export function KaiAnalysisPageContent() {
 
   const [resolvedEntry, setResolvedEntry] = useState<AnalysisHistoryEntry | null>(null);
   const [resolvingEntry, setResolvingEntry] = useState(false);
+  const [vaultDialogOpen, setVaultDialogOpen] = useState(false);
   // The `analysis_id`/`debate_id` a lookup finished without finding, e.g. a
   // Feed link to a result that expired, was deleted or never finished saving.
   const [missingEntryRouteId, setMissingEntryRouteId] = useState<string | null>(null);
@@ -1110,19 +1112,27 @@ export function KaiAnalysisPageContent() {
             review history, or start a new debate with your stored holdings context.
           </p>
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            <MorphyButton onClick={() => router.push(ROUTES.KAI_HOME)}>
-              Return to Finance
+            <MorphyButton onClick={() => setVaultDialogOpen(true)}>
+              Unlock Vault
             </MorphyButton>
             <MorphyButton
               variant="none"
               effect="fade"
-              onClick={() => router.push(ROUTES.KAI_PORTFOLIO)}
+              onClick={() => router.push(ROUTES.KAI_HOME)}
             >
-              Open Portfolio
+              Return to Market
             </MorphyButton>
           </div>
           </SurfaceCardContent>
         </SurfaceCard>
+        <VaultUnlockDialog
+          user={user}
+          open={vaultDialogOpen}
+          onOpenChange={setVaultDialogOpen}
+          onSuccess={() => setVaultDialogOpen(false)}
+          title="Unlock your Vault"
+          description="Unlock to open saved analysis history and run stock research."
+        />
       </div>
     );
   }
@@ -1232,7 +1242,7 @@ export function KaiAnalysisPageContent() {
                   <div className="space-y-3">
                     {focusedRunTask?.persistenceState === "pending" ? (
                       <div className="rounded-2xl border border-amber-500/25 bg-amber-500/8 px-4 py-3 text-sm text-amber-700 dark:text-amber-300">
-                        One is saving this debate to your PKM history.
+                        Saving this analysis to your private history...
                       </div>
                     ) : null}
                     {focusedRunTask?.persistenceState === "failed" ? (

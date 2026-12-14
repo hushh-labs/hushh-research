@@ -641,6 +641,10 @@ if [[ "${DEPLOY_ENV}" == "uat" ]] && kctl -n hussh-agents get secret uat-private
 fi
 
 TEMPLATE_MANIFEST="${WORK_DIR}/sandbox-template-and-pool.yaml"
+SANDBOX_NOTICES_ENV=""
+if [[ "${DEPLOY_ENV}" == "dev" && "${HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED:-false}" == "true" ]]; then
+  SANDBOX_NOTICES_ENV=$'\n            - name: HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED\n              value: "true"'
+fi
 cat > "${TEMPLATE_MANIFEST}" <<EOF
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
@@ -695,7 +699,7 @@ spec:
             - name: HUSSH_POD_MODE
               value: "1"
             - name: HUSSH_SANDBOX_PROFILE
-              value: virgin_pool_v1
+              value: virgin_pool_v1${SANDBOX_NOTICES_ENV}
             - name: TMPDIR
               value: /run/hussh-tmp
             - name: HTTP_PROXY
@@ -813,7 +817,7 @@ SENTINEL_MODEL_GATEWAY_URL: "http://sentinel-egress-proxy.hussh-sandbox-system.s
 EOF
 
 EDGE_SECRETS="HUSSH_EDGE_ADMIN_TOKEN=sandbox-edge-admin-token:latest,HUSSH_SANDBOX_IDENTITY_MASTER_KEY=sandbox-edge-identity-master-key:latest,SENTINEL_CONTROL_TOKEN=sentinel-control-token:latest"
-for pub_secret in CONSENT_ED25519_PUBLIC_KEYS OWNER_FEED_ED25519_PUBLIC_KEYS GOOGLE_IOS_CONNECTOR_CLIENT_ID; do
+for pub_secret in CONSENT_ED25519_PUBLIC_KEYS OWNER_FEED_ED25519_PUBLIC_KEYS GOOGLE_IOS_CONNECTOR_CLIENT_ID GOOGLE_ANDROID_CONNECTOR_CLIENT_ID; do
   if gcloud secrets describe "${pub_secret}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
     EDGE_SECRETS="${EDGE_SECRETS},${pub_secret}=${pub_secret}:latest"
   fi

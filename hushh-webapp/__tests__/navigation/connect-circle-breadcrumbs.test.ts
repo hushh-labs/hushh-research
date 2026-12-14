@@ -50,19 +50,25 @@ describe("Connect circle flows get their own crumb", () => {
     // The list itself is still level two, and its back still leaves for home.
     // Both tabs keep the one top-bar "Connect" title.
     const list = crumbFor("tab=circles");
-    expect(list?.items?.map((item) => item.label)).toEqual(["One", "Connect"]);
+    expect(list?.items?.map((item) => item.label)).toEqual([
+      "Dashboard",
+      "Connect",
+    ]);
     expect(list?.backHref).toBe(ROUTES.ONE_HOME);
 
     const connections = crumbFor("tab=all");
     expect(connections?.items?.map((item) => item.label)).toEqual([
-      "One",
+      "Dashboard",
       "Connect",
     ]);
   });
 
   it("ignores an action it does not recognise", () => {
     const crumb = crumbFor("tab=circles&action=nonsense");
-    expect(crumb?.items?.map((item) => item.label)).toEqual(["One", "Connect"]);
+    expect(crumb?.items?.map((item) => item.label)).toEqual([
+      "Dashboard",
+      "Connect",
+    ]);
   });
 
   it("gives the mutual list a wider aligned breadcrumb frame", () => {

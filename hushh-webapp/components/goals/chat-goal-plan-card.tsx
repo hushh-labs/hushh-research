@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChatPlanningPreview, ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -19,14 +19,101 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 
 const NO_SAVED_TASKS: readonly TodoItem[] = [];
 
-export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpenChange, hidden }: {
+// Earlier turns share the same layout, without credentials, editor state or live actions.
+export function ChatGoalDraft({ plan, controls }: {
+  plan: GoalPlanProposal;
+  controls?: {
+    selection: string;
+    disabled: boolean;
+    choose: (index: number) => void;
+    onAnswer?: (answer: string) => void;
+    save: () => void;
+    edit: () => void;
+    error: string | null;
+    recovery?: ReactNode;
+  };
+}) {
+  const approachPickerId = useId();
+  const { approaches, clarification } = plan;
+  const disabled = !controls || controls.disabled;
+  const onAnswer = controls?.onAnswer;
+  const showActions = !clarification && (!approaches || Boolean(controls?.selection));
+  return (
+    <section aria-label={controls ? "Draft goal" : "Earlier goal draft"} className="my-3 max-w-xl space-y-3">
+      <div className="min-w-0 space-y-1 break-words">
+        <p className="text-xs font-medium text-muted-foreground">{controls ? "Draft goal" : "Earlier draft"}</p>
+        <h3 className="text-base font-semibold">{plan.title}</h3>
+        <p className="whitespace-pre-wrap text-sm">{plan.outcome}</p>
+        {plan.targetDate && (
+          <p className="text-sm text-muted-foreground">Target <time dateTime={plan.targetDate}>{plan.targetDate}</time></p>
+        )}
+      </div>
+      {approaches && (
+        <div role="group" aria-label="Goal approaches" className="grid min-w-0 grid-cols-1 gap-2">
+          {approaches.map((approach, index) => (
+            <Button key={approach.label} type="button" variant="plain"
+              aria-pressed={controls?.selection === String(index)} disabled={disabled}
+              aria-labelledby={`${approachPickerId}-choice-${index}`}
+              aria-describedby={`${approachPickerId}-effect-${index}`}
+              className="h-auto min-h-11 w-full min-w-0 justify-start rounded-xl border border-border px-3 py-2.5 text-left aria-pressed:bg-muted [&>span]:min-w-0 [&>span]:w-full"
+              onClick={controls && (() => controls.choose(index))}>
+              <span className="min-w-0 w-full space-y-0.5 whitespace-normal text-left [overflow-wrap:anywhere]">
+                <span id={`${approachPickerId}-choice-${index}`} className="block text-sm font-medium">{approach.label}</span>
+                <span id={`${approachPickerId}-effect-${index}`} className="block text-sm font-normal text-muted-foreground">{approach.tradeoff}</span>
+              </span>
+            </Button>
+          ))}
+        </div>
+      )}
+      {(!approaches || controls?.selection) && Boolean(plan.steps?.length) && (
+        <ul aria-label="Proposed tasks" className="list-disc space-y-1 break-words pl-5 text-sm">
+          {plan.steps?.map(step => <li key={step}>{step}</li>)}
+        </ul>
+      )}
+      {clarification && (
+        <div className="space-y-2">
+          <p className="break-words text-sm font-medium">{clarification.question}</p>
+          <div role="group" aria-label="Answers" className="flex flex-wrap gap-2">
+            {clarification.answers.map(answer => (
+              <Button key={answer} type="button" variant="plain" disabled={disabled || !onAnswer}
+                className="h-auto min-h-11 max-w-full rounded-2xl border border-border py-2 text-left aria-pressed:bg-muted [&>span]:min-w-0"
+                onClick={() => onAnswer?.(answer)}>
+                <span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]">{answer}</span>
+              </Button>
+            ))}
+            {Boolean(plan.steps?.length) && (
+              <Button type="button" variant="none" disabled={disabled || !onAnswer}
+                onClick={() => onAnswer?.("Use the current goal draft with the steps shown.")}>Use this draft</Button>
+            )}
+          </div>
+        </div>
+      )}
+      {controls?.error && <p role="alert" className="text-sm text-muted-foreground">{controls.error}</p>}
+      {controls?.recovery ?? (showActions && (
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" disabled={disabled} onClick={controls?.save}>Save goal</Button>
+          <Button type="button" variant="none" disabled={disabled} onClick={controls?.edit}>Edit details</Button>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+export function ChatGoalPlanCard({
+  proposal, credentials, onSettled, onEditorOpenChange, hidden, conversational = false,
+  actionsDisabled = false, onAnswer, earlierTurn = false,
+}: {
   proposal: GoalPlanProposal;
   credentials: TodoWriteParams;
   onSettled?: (outcome: ChatPlanningOutcome) => void;
   onEditorOpenChange?: (open: boolean) => void;
   hidden?: boolean;
+  earlierTurn?: boolean;
+  conversational?: boolean;
+  actionsDisabled?: boolean;
+  onAnswer?: (answer: string) => void;
 }) {
-  const { approaches, ...basePlan } = proposal;
+  const { approaches, clarification, ...basePlan } = proposal;
   const [open, setOpen] = useState(false);
   const [matchReview, setMatchReview] = useState<GoalTaskReview | null>(null);
   const matchAvailable = areGoalsAvailable();
@@ -35,6 +122,7 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
   const [submitted, setSubmitted] = useState<GoalPlanInput | null>(null);
   const approachPickerId = useId();
   const chosenApproach = selection === "" ? undefined : approaches?.[Number(selection)];
+  const inlinePlan = chosenApproach ? { ...basePlan, steps: chosenApproach.steps } : basePlan;
   useLayoutEffect(() => {
     onEditorOpenChange?.(open);
     return () => onEditorOpenChange?.(false);
@@ -114,9 +202,10 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
       return;
     }
     setError(null);
-    setSelection("");
-    setDraft(approaches ? null : basePlan);
-    if (!approaches) {
+    if (!conversational) setSelection("");
+    const initialPlan = conversational && chosenApproach ? inlinePlan : approaches ? null : basePlan;
+    setDraft(initialPlan);
+    if (initialPlan) {
       setMatchReview(beginGoalTaskReview(credentials.userId));
       void loadSavedTasks();
     }
@@ -164,7 +253,7 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
 
   async function save(plan: GoalPlanInput) {
     const current = currentReview();
-    if (!draft || (submitted && !canRetry) || inFlight.current || !current()) return;
+    if (clarification || (submitted && !canRetry) || inFlight.current || !current()) return;
     // The first request may have persisted even if its response was lost.
     const submission = submitted ?? { ...plan, category: plan.category?.trim() || null };
     inFlight.current = true;
@@ -196,11 +285,43 @@ export function ChatGoalPlanCard({ proposal, credentials, onSettled, onEditorOpe
   }
 
   const stepCount = basePlan.steps?.length ?? 0;
-  const description = submitted ? "Save needs confirmation" : approaches ? "2 approaches" :
+  const description = submitted ? "Save needs confirmation" : approaches ? `${approaches.length} approaches` :
     stepCount ? `${stepCount} proposed ${stepCount === 1 ? "task" : "tasks"}` : "Goal proposal";
+  const inlineDisabled = Boolean(hidden || actionsDisabled || saving || checking || open);
+  if (earlierTurn && !submitted && !outcome) return <ChatGoalDraft plan={proposal} />;
+  // A different review can temporarily own the controls. Keep the agent's question in the transcript.
+  if (conversational && hidden && clarification && !submitted && !outcome) {
+    return <p className="my-2 break-words text-sm">{clarification.question}</p>;
+  }
+  const visible = !hidden || (conversational && Boolean(submitted));
   return (
-    <div hidden={hidden && !outcome}>
-      {outcome ? <ChatPlanningReceipt outcome={outcome} /> : !hidden ? (
+    <div hidden={!visible && !outcome}>
+      {outcome ? <ChatPlanningReceipt outcome={outcome} /> : conversational && visible ? (
+        <ChatGoalDraft plan={submitted ?? { ...inlinePlan, approaches, clarification }} controls={{
+          selection,
+          disabled: inlineDisabled,
+          choose: index => {
+            const choice = approaches?.[index];
+            if (!choice) return;
+            if (onAnswer) onAnswer(`I prefer ${choice.label}. Update the goal and tasks for that approach.`);
+            else setSelection(String(index));
+          },
+          onAnswer,
+          save: () => void save(inlinePlan),
+          edit: openReview,
+          error: open ? null : error,
+          recovery: submitted && !open ? (
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="plain" disabled={checking || saving || actionsDisabled}
+                onClick={() => void checkSaveStatus()}>{checking ? "Checking…" : "Check status"}</Button>
+              {canRetry && (
+                <Button type="button" disabled={inlineDisabled}
+                  onClick={() => void save(submitted)}>Retry save</Button>
+              )}
+            </div>
+          ) : undefined,
+        }} />
+      ) : !hidden ? (
         <ChatPlanningPreview kind="goal" title={proposal.title}
           description={matchAvailable && !approaches && !submitted ? description + ". " + GOAL_MATCH_DESCRIPTION : description}
           reviewLabel={matchAvailable && !approaches && !submitted ? "Review with task suggestions" : undefined}

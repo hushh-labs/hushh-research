@@ -1,14 +1,20 @@
 import type { PortfolioData } from "@/components/kai/views/portfolio-review-view";
 import { normalizePortfolioData } from "./normalize-statement";
 
-export const STATEMENT_FILE_ACCEPT = ".pdf,.csv,application/pdf,text/csv";
+export const STATEMENT_FILE_ACCEPT =
+  ".pdf,.csv,.xlsx,application/pdf,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 export const MAX_STATEMENT_FILE_SIZE_MESSAGE = "File too large. Maximum size is 25MB.";
-const STATEMENT_MIME_TYPES = new Set(["application/pdf", "text/csv", "application/vnd.ms-excel"]);
+const STATEMENT_MIME_TYPES = new Set([
+  "application/pdf",
+  "text/csv",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+]);
 
 export function statementFileError(file: File): string | null {
   if (file.size > 25 * 1024 * 1024) return MAX_STATEMENT_FILE_SIZE_MESSAGE;
-  if (!STATEMENT_MIME_TYPES.has(file.type) && !/\.(csv|pdf)$/i.test(file.name)) {
-    return "Invalid file type. Please upload a PDF or CSV file.";
+  if (!STATEMENT_MIME_TYPES.has(file.type) && !/\.(csv|pdf|xlsx)$/i.test(file.name)) {
+    return "Invalid file type. Please upload a PDF, CSV, or XLSX file.";
   }
   return null;
 }

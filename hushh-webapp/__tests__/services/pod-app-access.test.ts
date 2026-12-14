@@ -208,6 +208,43 @@ it("lets only the owner's app session with pod.act change an invitation, an offe
   expect(fetch).toHaveBeenCalledTimes(routes.length);
 });
 
+it("delivers a Plaid result only to the admitted Dev Chat Pod with the original app scope", async () => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
+  const ports = { transport: async () => ({}), fetch, isCurrent: () => true } as Parameters<typeof ownerPodRequest>[2];
+  const route = "agent-chat/plaid-context";
+  const endpoint = { hushhId: "ha1_owner", url: "https://owner.a.run.app" };
+  const session = { session: "synthetic", role: "app", scopes: ["pkm.read"] };
+  const request = {
+    method: "POST",
+    body: JSON.stringify({ threadId: "thread", runId: "run", requestId: "request", result: { status: "unavailable" } }),
+  };
+  pod.currentPodConnection.mockResolvedValue({ endpoint, session });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
+    await expect(ownerPodRequest(route + "/other", request, ports, endpoint.hushhId)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+    await expect(ownerPodRequest(route, request, ports)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    await expect(ownerPodRequest(route, request, ports, "ha1_other")).rejects.toThrow("POD_DIRECT_OWNER_MISMATCH");
+    await expect(ownerPodRequest(route, { method: "GET" }, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    session.role = "device";
+    await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    session.role = "app";
+    session.scopes = [];
+    await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    expect(fetch).not.toHaveBeenCalled();
+    session.scopes = ["pkm.read"];
+    const response = await ownerPodRequest(route, request, ports, endpoint.hushhId);
+    expect(response.status).toBe(204);
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      endpoint.url + "/api/one/pod/" + route,
+      expect.objectContaining({ ...request, cache: "no-store", credentials: "omit" }),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("admits typed Calendar/Mail reads only with app pkm.read authority and exact methods", async () => {
   const fetch = vi.fn(async () => Response.json({ items: [] }));
   const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
@@ -883,4 +920,24 @@ it("admits receipt resolve (POST) and sync-hint (GET) only with app pkm.read aut
   const missingHint = await ownerPodRequest(hintRoute, { method: "GET" }, ports);
   expect(missingHint.status).toBe(404);
   expect(pod.refreshEndpointFromHub).not.toHaveBeenCalled();
+});
+
+it("requires the exact Information Exchange POST path and an app read grant", async () => {
+  const fetch = vi.fn(async () => Response.json({ status: "ready" }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
+    session: { session: "synthetic", role: "device", scopes: ["pkm.read"] } };
+  pod.currentPodConnection.mockResolvedValue(connection);
+  const path = "information-exchange/prepare";
+  const post = { method: "POST", body: JSON.stringify({ query: "statement" }) };
+  await expect(ownerPodRequest(path, post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  connection.session.role = "app";
+  connection.session.scopes = [];
+  await expect(ownerPodRequest(path, post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  connection.session.scopes = ["pkm.read"];
+  await expect(ownerPodRequest(path, { method: "GET" }, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  await expect(ownerPodRequest(path + "?other=1", post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+  await ownerPodRequest(path, post, ports);
+  expect(fetch).toHaveBeenCalledOnce();
 });

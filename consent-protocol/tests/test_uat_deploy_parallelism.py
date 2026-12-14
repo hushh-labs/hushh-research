@@ -96,8 +96,25 @@ kctl() {
         assert "missing required namespaced permissions" in result.stderr
 
 
-@pytest.mark.parametrize("environment", ["uat", "dev", "production"])
-def test_sandbox_workload_apply_preserves_uat_rbac_and_claims(tmp_path, environment):
+@pytest.mark.parametrize(
+    ("environment", "notice_switch", "notice_enabled"),
+    [
+        ("dev", None, False),
+        ("dev", "false", False),
+        ("dev", "true", True),
+        ("dev", "unexpected", False),
+        ("uat", "true", False),
+        ("production", "true", False),
+    ],
+)
+def test_sandbox_workload_apply_preserves_uat_rbac_and_claims(
+    tmp_path, monkeypatch, environment, notice_switch, notice_enabled
+):
+    notice_flag = "HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED"
+    if notice_switch is None:
+        monkeypatch.delenv(notice_flag, raising=False)
+    else:
+        monkeypatch.setenv(notice_flag, notice_switch)
     entrypoint = _read("scripts/deploy/reconcile-sandbox-cluster.sh")
     rollout = entrypoint[
         entrypoint.index("\nTEMPLATE_MANIFEST=") : entrypoint.index("\nCORS_ORIGINS=")
@@ -132,6 +149,14 @@ kctl() {
     applied = list(yaml.safe_load_all((tmp_path / "applied.yaml").read_text()))
     kinds = [item["kind"] for item in applied]
     assert kinds == ["SandboxTemplate", "SandboxWarmPool"]
+    containers = applied[0]["spec"]["podTemplate"]["spec"]["containers"]
+    notice_settings = [
+        (container["name"], setting["value"])
+        for container in containers
+        for setting in container.get("env", [])
+        if setting["name"] == notice_flag
+    ]
+    assert notice_settings == ([("sandbox", "true")] if notice_enabled else [])
     assert applied[-1]["spec"].get("updateStrategy") == {"type": "Recreate"}
     calls = (tmp_path / "calls").read_text().splitlines()
     assert calls == ["apply"]

@@ -14,7 +14,7 @@ flowchart TB
     vo["VAULT_OWNER Token, 24h<br/>POST /api/consent/vault-owner-token"]
     devtok["Developer Token<br/>Authorization Bearer"]
     hct["Consent Token HCT<br/>app-bound scoped grant"]
-    maint["Pub/Sub OIDC or<br/>X-Hushh-Maintenance-Token"]
+    maint["Cloud Scheduler / Pub/Sub OIDC<br/>(scheduler_identity.py)"]
     anon["No auth<br/>public reads"]
   end
 
@@ -29,7 +29,7 @@ flowchart TB
     pkm["pkm.py and pkm_routes_shared.py<br/>/api/pkm"]
     vault["db_proxy.py<br/>/db/vault wrappers"]
     kai["kai/ package<br/>chat, analyze, portfolio, plaid, agent chat"]
-    one["one/ package<br/>email KYC, location, a2a, adk live, feed"]
+    one["one/ package<br/>pod_agent_chat.py, location, a2a, voice, feed"]
     fabric["pwm.py and fabric.py<br/>/api/pwm and /api/fabric"]
     ria["ria.py and account.py<br/>/api/ria and /api/account"]
     dev["developer.py<br/>/api/v1 and /api/developer"]
@@ -76,14 +76,17 @@ This overview page holds the core token hierarchy, Kai Market Insights v2 additi
 
 `/api/auth/email/*` uses browser-bound public authentication challenges, separately
 from vault/consent access. Thin Next proxies preserve the same paths and no-store
-responses. See [Independent Email Authentication](../../architecture/identity/independent-email-auth.md).
+responses for `capabilities`, `request`, `verify`, and `enroll` (backend `email_auth.py`
+also accepts `/resend` as an alias for `/request` with a fresh `request_key`).
+See [Independent Email Authentication](../../architecture/identity/independent-email-auth.md).
 
 | Endpoint | Request and result |
 | --- | --- |
 | `GET /api/auth/email/capabilities` | Runtime availability; no credentials or private policy evidence. |
 | `POST /api/auth/email/request` | `email`, memory-held `browser_binding`, idempotent `request_key`; current domain approval creates an opaque challenge and encrypted outbox. |
-| `POST /api/auth/email/resend` | Same bounded request shape with a new request key after cooldown; aggregate budgets remain. |
-| `POST /api/auth/email/verify` | `challenge_id`, six-digit `code`, `browser_binding`; atomic proof returns a Firebase custom token for the same verified primary-email UID; no second provider login. |
+| `POST /api/auth/email/resend` | Backend alias for `/request` with a new `request_key` after cooldown; web clients call `POST /api/auth/email/request` directly; aggregate budgets remain. |
+| `POST /api/auth/email/verify` | `challenge_id`, six-digit `code`, `browser_binding`; atomic proof returns a Firebase custom token for the same verified primary-email UID (or enrollment ticket when account creation review is required). |
+| `POST /api/auth/email/enroll` | `challenge_id`, `browser_binding`, `enrollment_ticket`, `accepted_review_digest`, `confirmed: true`; completes explicit first-time independent email enrollment. |
 
 Pending domain review returns `202` with no sendable challenge, a denied domain `403`,
 rate limits `429` and unavailable dependencies `503`. No response before mailbox proof
@@ -401,6 +404,19 @@ from the existing encrypted task checkpoint. This is one metadata read during
 history restoration, with no Browser launch, live historical controller, idle
 polling, model call or GET-triggered write. Receipt metadata grants no execution
 or information authority.
+
+## Puppy conversations
+
+The private pod admits the owner app session with the vault chat key. The Puppy
+application namespace is separate from Cloud history. Device credentials cannot
+read or write conversations.
+
+- `GET /api/one/pod/puppy/conversations` returns the owner's saved Puppy sidebar.
+- `GET /api/one/pod/puppy/conversations/{thread}` returns up to 50 messages. Pass the returned `before` cursor for an older page. The thread identifier is a UUID.
+- `PATCH` on that item accepts a title. `DELETE` records a logical deletion.
+- `POST /api/one/pod/turn/stream` with `runtimeProvider=puppy` and `puppyThreadRevision` uses the pod transcript. Send revision zero for a new thread and omit browser history. A successful terminal event carries the saved `conversation`. Reopen on `PUPPY_THREAD_CHANGED`. Omitting the revision preserves the temporary protocol.
+
+See [Puppy conversation context](../../architecture/modules/puppy.md#conversation-context) for model residency and idle release.
 
 ## Private-agent scheduled tasks
 
@@ -848,3 +864,25 @@ or outcome-unknown state. It reads the existing sealed proposal ledger and never
 contacts Google, dispatches an action or falls back to the hub. Executing or failed
 settlement remains uncertain; only durable executed settlement proves delivery.
 Unknown, foreign and non-send proposals are unavailable.
+
+
+## UAT Feed attention preview
+
+`GET /api/one/feed/attention/capabilities` is authenticated and owner-specific,
+with `Cache-Control: private, no-store`. Preview requires an unambiguous UAT
+runtime identity, all required columns of the four migration 489 tables, the
+operator's global `attention_v1.enabled=true`, and the authenticated Firebase UID
+in `feed_attention_activations`. The global switch defaults false and the
+activation list defaults empty. There is no public activation endpoint.
+
+Page, detail, presentation feedback and `attention_proof=true` search enforce the
+same admission on every request. Missing/partial schema, including a schema race,
+returns disabled (`FEED_ATTENTION_DISABLED` for preview operations); the client
+uses ordinary legacy Feed and search without an error notice. Capabilities
+returns `enabled=false`. Other operational failures retain their error contract.
+Legacy endpoints and the default `attention_proof=false` search remain unchanged.
+
+Remove an activation to return that account to legacy on its next request. Set
+`feed_attention_runtime.enabled=false` for one-switch rollback for all accounts;
+retain activation, case, preference, source and proof records. No preview tap or
+presentation feedback grants access, sends a message, or initiates payment.

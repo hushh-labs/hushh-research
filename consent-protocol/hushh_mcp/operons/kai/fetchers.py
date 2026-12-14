@@ -256,6 +256,122 @@ class RealtimeDataUnavailable(RuntimeError):
         }
 
 
+_HUB_PUBLIC_QUOTE_TIMEOUT = httpx.Timeout(connect=2.5, read=4.0, write=3.0, pool=2.5)
+
+
+def _normalize_hub_public_quote_row(row: Any) -> Dict[str, Any] | None:
+    """Normalize one public `/api/market/quotes` row without fabricating missing metrics."""
+    if not isinstance(row, dict):
+        return None
+    symbol = str(row.get("symbol") or row.get("ticker") or "").strip().upper()
+    if not symbol:
+        return None
+    raw_price = row.get("price")
+    if (
+        isinstance(raw_price, bool)
+        or not isinstance(raw_price, (int, float))
+        or not math.isfinite(float(raw_price))
+        or float(raw_price) <= 0
+    ):
+        return None
+
+    # Prefer `change_pct` (preserves None for unknown change) over zero-filled `change_percent`.
+    raw_change = row.get("change_pct") if "change_pct" in row else row.get("change_percent")
+    if (
+        isinstance(raw_change, bool)
+        or not isinstance(raw_change, (int, float))
+        or not math.isfinite(float(raw_change))
+    ):
+        change_percent: float | None = None
+    else:
+        change_percent = float(raw_change)
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    as_of = str(row.get("as_of") or row.get("quoted_at") or "").strip() or None
+    absent_fundamental = None if symbol.startswith("^") else 0
+    return {
+        "ticker": symbol,
+        "symbol": symbol,
+        "price": float(raw_price),
+        "change_percent": change_percent,
+        "volume": None,
+        "market_cap": absent_fundamental,
+        "pe_ratio": absent_fundamental,
+        "pb_ratio": absent_fundamental,
+        "dividend_yield": absent_fundamental,
+        "company_name": str(row.get("company_name") or symbol).strip(),
+        "sector": "Unknown",
+        "industry": "Unknown",
+        "source": str(row.get("source") or "Hub Market Cache").strip(),
+        "fetched_at": as_of or now_iso,
+        "quoted_at": as_of,
+        "market_state": row.get("market_state"),
+        "is_delayed": bool(row.get("is_delayed", False)),
+        "ttl_seconds": 60,
+        "is_stale": bool(row.get("is_stale", False)),
+    }
+
+
+async def _fetch_hub_public_quotes(symbols: List[str]) -> Dict[str, Dict[str, Any]]:
+    """Read public shared L1/L2 quotes from the Hub inside Private Pods (zero PII/identity).
+
+    Private Pods hold no Postgres credentials and no paid Finnhub/FMP API keys.
+    The Hub's `/api/market/quotes` route is deliberately public and zero-consent,
+    serving the shared L1/L2 Postgres cache (including last-close replays when
+    US markets are closed) using only the requested ticker symbols.
+    """
+    from hushh_mcp.runtime_settings import pod_mode
+    from hushh_mcp.services.pod_hub_client import hub_base_url
+
+    if not pod_mode():
+        return {}
+    base = hub_base_url()
+    if not base:
+        return {}
+    normalized = list(
+        dict.fromkeys(str(sym or "").strip().upper() for sym in symbols if str(sym or "").strip())
+    )[:50]
+    if not normalized:
+        return {}
+
+    url = f"{base}/api/market/quotes"
+    headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
+    try:
+        async with httpx.AsyncClient(
+            timeout=_HUB_PUBLIC_QUOTE_TIMEOUT,
+            headers=headers,
+        ) as client:
+            res = await client.get(url, params={"symbols": ",".join(normalized)})
+        if res.status_code != 200:
+            logger.debug(
+                "[Market Data Fetcher] Hub public quotes returned HTTP %s for %d symbols",
+                res.status_code,
+                len(normalized),
+            )
+            return {}
+        payload = res.json() or {}
+    except Exception as exc:  # noqa: BLE001 - fail soft to keyless fallback
+        logger.debug("[Market Data Fetcher] Hub public quotes unavailable: %s", type(exc).__name__)
+        return {}
+
+    rows = payload.get("quotes") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return {}
+    resolved: Dict[str, Dict[str, Any]] = {}
+    for row in rows:
+        parsed = _normalize_hub_public_quote_row(row)
+        if parsed and parsed["ticker"] not in resolved:
+            resolved[parsed["ticker"]] = parsed
+    return resolved
+
+
+async def _fetch_hub_public_quote(ticker: str) -> Dict[str, Any]:
+    """Single-ticker wrapper over `_fetch_hub_public_quotes` for the pod provider ladder."""
+    symbol = ticker.upper().strip()
+    resolved = await _fetch_hub_public_quotes([symbol])
+    return resolved.get(symbol, {})
+
+
 async def _fetch_yahoo_quote_fast(ticker: str) -> Dict[str, Any]:
     """Use the same public chart transport and provider quote time as batch reads."""
     if _provider_in_cooldown("yahoo_quote_fast:global"):
@@ -541,9 +657,9 @@ async def _fetch_finnhub_quote(ticker: str) -> Dict[str, Any]:
             "change_percent": float(quote["dp"]) if quote.get("dp") is not None else None,
             "volume": None,
             "market_cap": market_cap,
-            "pe_ratio": 0,
-            "pb_ratio": 0,
-            "dividend_yield": 0,
+            "pe_ratio": None,
+            "pb_ratio": None,
+            "dividend_yield": None,
             "company_name": str(profile.get("name") or symbol),
             "sector": str(profile.get("finnhubIndustry") or "Unknown"),
             "industry": str(profile.get("finnhubIndustry") or "Unknown"),
@@ -609,6 +725,33 @@ async def _fetch_pmp_quote(ticker: str) -> Dict[str, Any]:
             details_payload[0] if isinstance(details_payload, list) and details_payload else {}
         )
 
+        def _positive_metric(*candidates: Any) -> float | None:
+            for candidate in candidates:
+                if isinstance(candidate, (int, float)) and not isinstance(candidate, bool):
+                    val = float(candidate)
+                    if math.isfinite(val) and val > 0:
+                        return val
+            return None
+
+        raw_last_div = (
+            details.get("lastDividend")
+            if details.get("lastDividend") is not None
+            else details.get("lastDiv")
+        )
+        resolved_div_yield = _positive_metric(
+            row.get("dividendYield"), details.get("dividendYield")
+        )
+        if (
+            resolved_div_yield is None
+            and isinstance(raw_last_div, (int, float))
+            and not isinstance(raw_last_div, bool)
+            and float(raw_last_div) > 0
+            and price > 0
+        ):
+            computed_yield = float(raw_last_div) / price
+            if math.isfinite(computed_yield) and 0 < computed_yield < 1.0:
+                resolved_div_yield = computed_yield
+
         return {
             "ticker": symbol,
             "price": price,
@@ -617,9 +760,9 @@ async def _fetch_pmp_quote(ticker: str) -> Dict[str, Any]:
             else None,
             "volume": int(row["volume"]) if row.get("volume") is not None else None,
             "market_cap": float(row.get("marketCap") or details.get("marketCap") or 0),
-            "pe_ratio": 0,
-            "pb_ratio": 0,
-            "dividend_yield": 0,
+            "pe_ratio": _positive_metric(row.get("pe"), details.get("pe")),
+            "pb_ratio": _positive_metric(row.get("priceToBook"), details.get("priceToBook")),
+            "dividend_yield": resolved_div_yield,
             "company_name": str(details.get("companyName") or row.get("name") or symbol),
             "sector": str(details.get("sector") or "Unknown"),
             "industry": str(details.get("industry") or "Unknown"),
@@ -1024,15 +1167,23 @@ async def _fetch_yahoo_quotes(
             async with semaphore:
                 if _provider_in_cooldown("yahoo_quote_fast:global"):
                     raise RuntimeError("yahoo_quote_fast_provider_cooldown")
+                params = {
+                    "range": range_period,
+                    "interval": "5m" if symbol.startswith("^") and range_period == "1d" else "1d",
+                }
+                encoded_symbol = urllib.parse.quote(symbol)
                 res = await client.get(
-                    f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(symbol)}",
-                    params={
-                        "range": range_period,
-                        "interval": "5m"
-                        if symbol.startswith("^") and range_period == "1d"
-                        else "1d",
-                    },
+                    f"https://query1.finance.yahoo.com/v8/finance/chart/{encoded_symbol}",
+                    params=params,
                 )
+                # If query1 rejects an egress IP or header with 403, try the allowlisted query2
+                # mirror once without disturbing 429 rate-limit cooldown behavior.
+                if res.status_code == 403:
+                    res = await client.get(
+                        f"https://query2.finance.yahoo.com/v8/finance/chart/{encoded_symbol}",
+                        params=params,
+                        headers={"Accept": "application/json"},
+                    )
                 # One delisted or mistyped symbol must not fail the whole batch. A 429 or 5xx is
                 # the provider talking, so that one is raised for the caller's cooldown to see.
                 if res.status_code == 429 or res.status_code >= 500:
@@ -1291,6 +1442,32 @@ async def _legacy_fetch_market_data_batch(
 
     if not missing:
         return cached
+
+    from hushh_mcp.runtime_settings import pod_mode
+    from hushh_mcp.services.pod_hub_client import hub_base_url
+
+    if pod_mode() and not finnhub_enabled and not pmp_enabled and hub_base_url():
+        hub_started_at = time.perf_counter()
+        hub_requested_at = time.time()
+        hub_resolved = await _fetch_hub_public_quotes(missing)
+        if hub_resolved:
+            _cache_batch_quotes(
+                list(hub_resolved.values()),
+                cached,
+                finnhub_enabled=finnhub_enabled,
+                pmp_enabled=pmp_enabled,
+                requested_at=hub_requested_at,
+            )
+            missing = [sym for sym in missing if sym not in cached]
+            if not missing:
+                _emit_realtime_telemetry(
+                    "market_data_batch_success",
+                    ticker_count=len(normalized_symbols),
+                    resolved_count=len(cached),
+                    missing_count=0,
+                    duration_ms=int((time.perf_counter() - hub_started_at) * 1000),
+                )
+                return cached
 
     if _provider_in_cooldown("yahoo_quote_fast:global"):
         _emit_realtime_telemetry(
@@ -1559,6 +1736,9 @@ async def _legacy_fetch_market_news(
 
 
 def _quote_provider_plan(symbol, finnhub_enabled, pmp_enabled, allow_slow_fallbacks):
+    from hushh_mcp.runtime_settings import pod_mode
+    from hushh_mcp.services.pod_hub_client import hub_base_url
+
     providers: list[tuple[str, Any]] = []
 
     # Index symbols are not supported by the equity plans. A rejected index
@@ -1567,6 +1747,16 @@ def _quote_provider_plan(symbol, finnhub_enabled, pmp_enabled, allow_slow_fallba
         providers.append(("finnhub", _fetch_finnhub_quote))
     if pmp_enabled and not symbol.startswith("^"):
         providers.append(("pmp", _fetch_pmp_quote))
+    # Inside Private Pods without paid provider keys:
+    # 1. Read the Hub's public, zero-PII shared L1/L2 cache first (warm Finnhub/FMP/Postgres).
+    # 2. Fall back to the allowlisted keyless Yahoo v8 chart endpoint (<1s, no crumb).
+    if pod_mode() and not finnhub_enabled and not pmp_enabled:
+        if hub_base_url():
+            providers.append(("hub_public_quote", _fetch_hub_public_quote))
+        providers.append(("yahoo_quote_fast", _fetch_yahoo_quote_fast))
+        if allow_slow_fallbacks:
+            providers.append(("yfinance", _fetch_yfinance_quote))
+        return providers
     # In fast-only mode we still use yfinance when rescue is explicitly requested
     # or when no paid providers are configured at all.
     should_include_yfinance = allow_slow_fallbacks or (not finnhub_enabled and not pmp_enabled)
@@ -1610,10 +1800,8 @@ def _quote_attempt_failed(
             provider_cooldown_key,
             _YFINANCE_TIMEOUT_COOLDOWN_SECONDS,
         )
-        if not allow_slow_fallbacks:
-            # Fast-mode requests prefer failing quickly over spending
-            # another network round-trip on Yahoo after yfinance timeout.
-            skip_yahoo_fast = True
+        # Keep yahoo_quote_fast eligible after a yfinance timeout: v8/finance/chart
+        # uses a separate lightweight keyless transport and resolves without crumbs.
     if isinstance(exc, httpx.HTTPStatusError) and provider_cooldown_key:
         _mark_provider_cooldown(
             provider_cooldown_key,

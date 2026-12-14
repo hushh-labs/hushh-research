@@ -8,7 +8,7 @@ does not grow a second provider or retry implementation for small model calls.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
@@ -266,6 +266,7 @@ async def run_single_turn(
     timeout_seconds: float | None = None,
     message_content: types.Content | None = None,
     free_json: bool = False,
+    on_partial_text: Callable[[str], None] | None = None,
 ) -> Any:
     """Run one schema-constrained gene and return its validated result.
 
@@ -303,6 +304,7 @@ async def run_single_turn(
             first_event_timeout_s=event_timeout,
             between_event_timeout_s=event_timeout,
             total_timeout_s=total_timeout,
+            **({"on_partial_text": on_partial_text} if on_partial_text else {}),
         )
         text = turn.final_text.strip()
         if not text:

@@ -56,6 +56,7 @@ function Harness() {
     busy: false,
     onChip: () => undefined,
     onCustomName: () => undefined,
+    answerNameFromText: () => "ignored",
     dailyTip: null,
     dismissDailyTip: () => undefined,
   };

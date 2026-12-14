@@ -1,7 +1,6 @@
 """Every hub route under /api/one, /api/kai, /api/pkm and /api/connectors, classified exactly once.
 
-The hub is the control plane. A route classified ``CONTENT`` carries an owner's own
-words, records, prompts or provider content in plaintext, so it must admit its caller
+A ``CONTENT`` route handles owner plaintext and must admit its caller
 through the one hub content guard (``hushh_mcp.services.owner_placement_guard``):
 only a Shared owner (or an anonymous intro visitor) reaches the hub runtime.
 ``tests/test_hub_content_routes_guarded.py`` walks ``server.app.routes`` and fails on
@@ -233,6 +232,7 @@ POST /api/one/mail/overview/search
 POST /api/one/mail/overview/open
 POST /api/one/mail/overview/reply-source
 POST /api/one/mail/overview/brief
+POST /api/one/mail/overview/brief/stream
 POST /api/one/mail/overview/completed
 POST /api/one/voice/mail/open
 GET /api/one/voice/pending-actions
@@ -270,6 +270,7 @@ DELETE /api/one/world-model/invitations/{invitation_id}
 POST /api/one/world-model/claims
 POST /api/connectors/google_drive/collection/processing
 POST /api/connectors/google_drive/sharing/packets/{packet_id}/listing
+POST /api/one/feed/attention/{case_id}/feedback
 POST /api/one/feed/clear
 POST /api/one/feed/{item_id}/dismiss
 POST /api/one/feed/{item_id}/restore
@@ -514,7 +515,6 @@ POST /api/one/runtime/hosting/switch
 GET /api/one/runtime/managed/readiness
 POST /api/one/runtime/managed/select
 POST /api/one/runtime/pooled-sandbox/adopt
-POST /api/one/runtime/shared/select
 POST /api/one/runtime/standby/sync
 POST /api/one/sandbox/claims
 DELETE,GET /api/one/sandbox/claims/{lease_id}

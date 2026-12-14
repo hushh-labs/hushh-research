@@ -556,7 +556,7 @@ async def drain_account_deletion_cleanup(
         ) from None
     if report.paused_reason is not None:
         await report_paused_drain(report.paused_reason)
-    elif len(os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) >= 32:
+    if len(os.getenv("ONE_PLG_WELCOME_EMAIL_SECRET", "")) >= 32:
         try:
             from hushh_mcp.services.subagent_discovery_email_service import (
                 drain_due_subagent_emails,
@@ -1382,7 +1382,18 @@ async def issue_puppy_inference_grant(
 async def trusted_device_status(
     device_id: str,
     firebase_uid: str = Depends(require_firebase_auth),
+    afterActivationId: str | None = None,
 ):
+    if afterActivationId is not None:
+        from hushh_mcp.services.puppy_activation import wait_for_activation
+
+        return await wait_for_activation(
+            firebase_uid, device_id, afterActivationId, _read_trusted_device_status
+        )
+    return await _read_trusted_device_status(device_id, firebase_uid)
+
+
+async def _read_trusted_device_status(device_id: str, firebase_uid: str):
     """Own-device liveness read for the native Hermes runtime.
 
     Firebase-authed: the device keeps a user-level Firebase session after

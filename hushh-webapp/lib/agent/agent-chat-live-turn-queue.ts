@@ -144,6 +144,7 @@ export class LiveTurnQueue {
 
   /** Ask the running turn to end at its next step; what it held comes back. */
   async stop(): Promise<{ stopped: boolean; waiting: string[] }> {
+    this.accepting = false;
     const conversationId = this.conversationId;
     if (!conversationId) return { stopped: false, waiting: [] };
     try {

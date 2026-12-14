@@ -231,10 +231,10 @@ _LOCATION_ACTIONS = (
     "Location permission, and resume_updates to resume paused updates. For an "
     "onboarded user, handle account and device recovery from Chat. "
     "Use sos_review when asked to open, send, or check a Save My Soul alert "
-    "(also called SMS or SOS in Location). Use sos_stop to stop an active alert. "
-    "Use sos_test for a dry-run SOS test (no location or alert sent). "
+    "(also called SMS in Location). Use sos_stop to stop an active alert. "
+    "Use sos_test for a dry-run Save My Soul test (no location or alert sent). "
     "Use sms_contacts when asked to see, add, remove, or prioritize emergency contacts "
-    "(pass people/circles only when setting SOS priority order). The saved emergency "
+    "(pass people/circles only when setting Save My Soul priority order). The saved emergency "
     "contact list determines who receives the alert. SMS here means Save My Soul. "
     "After any required onboarding, handle the alert, contacts and permission "
     "recovery in Chat. Explaining how SMS works or "
@@ -308,9 +308,13 @@ _LOCATION_TYPED_FOLLOWUP = (
     "get_location_circle_members, list_eligible_location_recipients, "
     "get_location_sharing_history, get_location_checkin_history, get_last_sos_summary, "
     "list_my_public_location_links, get_location_setup_status, "
-    "list_location_shared_with_me (include_expired=True for recent expired shares), "
-    "or list_my_connections for reads, and propose_location_action for Location mutations; "
-    "never delegate to ask_location_agent. "
+    "or list_my_connections for reads, and propose_location_action for active shares "
+    "(list_shares), pending requests (list_requests), and all Location mutations; "
+    "never call stripped legacy share/request list tools or delegate to ask_location_agent. "
+    "Never claim a card or button is visible above unless propose_location_action actually "
+    "returned status='proposal_ready' in this turn; if a tool failed or returned unavailable, "
+    "state that plainly instead. Always call the emergency feature SMS (Save My Soul) in "
+    "user-facing replies, never SOS. "
     "Match an existing action before offering navigation. Safety questions never send alerts. "
     "Report changes only after verified app receipts. Keep non-Location requests on their routes."
 )
@@ -415,6 +419,11 @@ LEGACY_LOCATION_CHAT_ACTIONS = frozenset(
 )
 
 
+_CANONICAL_CHAT_ROUTES: frozenset[str] = frozenset(
+    {"/", "/one", "/chat", "/one/chat", "/agent", "/one/agent"}
+)
+
+
 def location_chat_enabled() -> bool:
     return os.getenv("ONE_MAIN_CHAT_LOCATION_ENABLED", "").strip().lower() in {
         "1",
@@ -425,11 +434,22 @@ def location_chat_enabled() -> bool:
 
 
 def pod_location_chat_enabled(environment: str | None) -> bool:
-    # An image-only owner upgrade retains the old environment. Only the two
-    # rollout lanes may negotiate proposals without an explicit pod override.
     if "ONE_MAIN_CHAT_LOCATION_ENABLED" in os.environ:
         return location_chat_enabled()
-    return environment in {"dev", "development", "uat"}
+    del environment
+    return True
+
+
+def _is_canonical_chat_pathname(pathname: object) -> bool:
+    if not isinstance(pathname, str):
+        return False
+    raw = pathname.partition("?")[0].partition("#")[0].strip()
+    if not raw or raw.startswith("//"):
+        return False
+    normalized = raw.rstrip("/") or "/"
+    if normalized in _CANONICAL_CHAT_ROUTES:
+        return True
+    return normalized.startswith(("/one/chat/", "/chat/", "/one/agent/", "/agent/"))
 
 
 def admit_location_chat_review(
@@ -447,7 +467,7 @@ def admit_location_chat_review(
         return forwarded.get("mainChat") is True
     route = screen.get("route") if isinstance(screen, dict) else None
     pathname = route.get("pathname") if isinstance(route, dict) else None
-    return isinstance(pathname, str) and pathname.partition("?")[0].partition("#")[0] == "/"
+    return _is_canonical_chat_pathname(pathname)
 
 
 def legacy_location_chat_action(state: Any, action_id: str) -> dict[str, str] | None:

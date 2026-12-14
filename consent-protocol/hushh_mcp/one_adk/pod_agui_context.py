@@ -6,6 +6,7 @@ import os
 import tempfile
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager, nullcontext
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -168,6 +169,14 @@ class PodChatContext:
             or self.authority.environment not in {"dev", "development", "uat"}
         ):
             return nullcontext()
+        raw_conv = getattr(self, "_active_conversation_id", None)
+        clean_conv = (
+            raw_conv
+            if isinstance(raw_conv, str)
+            and 1 <= len(raw_conv) <= 256
+            and all(ch.isalnum() or ch in "_.:-" for ch in raw_conv)
+            else None
+        )
         owner = BrowserOwnerAccess(
             owner_id=self.owner,
             pod_id=self.hushh_id,
@@ -175,6 +184,7 @@ class PodChatContext:
             expires_at=int(self.claims["exp"]),
             check=self._browser_access,
             environment="uat" if self.authority.environment == "uat" else "development",
+            conversation_id=clean_conv,
         )
         return browser_task_invocation(runtime, owner)
 
@@ -270,11 +280,28 @@ class PodChatContext:
             self.authority.local_token(self.claims),
         )
 
+    @cached_property
+    def _core_files(self):
+        # AG-UI prepares and runs the same request in separate runtime scopes.
+        from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
+
+        return PodCommitLogCoreFilesStore(self.log, self.require_access)
+
     @contextmanager
     def runtime_scope(self):
         from hushh_mcp.adk_bridge.dispatch import bind_specialist_runtime
+        from hushh_mcp.one_adk.core_files_tools import pod_core_files_scope
         from hushh_mcp.one_adk.mcp_call_approval import bind_mcp_approval_port
         from hushh_mcp.one_adk.mcp_pending_call import private_pending_call_scope
+        from hushh_mcp.one_adk.pod_chat_tools import (
+            PodChatSessionAccess,
+            pod_chat_session_scope,
+        )
+        from hushh_mcp.one_adk.tasks_feed_tools import (
+            OwnerFeedPodFeedPort,
+            PodCommitLogTasksStore,
+            pod_tasks_feed_scope,
+        )
         from hushh_mcp.services.pod_files.runtime import files_access
 
         if self.runtime is None:
@@ -283,6 +310,18 @@ class PodChatContext:
             bind_specialist_runtime(self.runtime),
             bind_mcp_approval_port(self.mcp_approval),
             private_pending_call_scope(self.mcp_pending),
+            pod_chat_session_scope(
+                PodChatSessionAccess(
+                    owner_id=self.owner,
+                    sessions=self.sessions,
+                    require_access=self.require_access,
+                )
+            ),
+            pod_tasks_feed_scope(
+                tasks_port=PodCommitLogTasksStore(self.log, self.require_access),
+                feed_port=OwnerFeedPodFeedPort(),
+            ),
+            pod_core_files_scope(self._core_files),
             files_access(self._files_access, manage=self._files_manage),
             self._browser_scope(),
             self._terminal_scope(),
@@ -346,6 +385,7 @@ class PodChatContext:
         )
         from hushh_mcp.one_adk.pod_chat_memory import build_memory_hooks
 
+        await self._core_files.list_overrides(self.owner)
         memory, prepare = await build_memory_hooks(
             self, owner_model=owner_model, provider=provider, model=model
         )
@@ -371,6 +411,8 @@ class PodChatContext:
         from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
         from hushh_mcp.one_adk.native_pod_chat import run_native_pod_chat
 
+        self._active_conversation_id = str(getattr(turn, "session_id", "") or "").strip() or None
+
         async def prepare():
             from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
 
@@ -381,6 +423,15 @@ class PodChatContext:
                 from google.adk.tools import FunctionTool
 
                 head.tools.append(FunctionTool(turn.portfolio_read.read_portfolio_context))
+            if turn.plaid_read is not None:
+                from google.adk.tools import FunctionTool
+
+                head.tools.extend(
+                    [
+                        FunctionTool(turn.plaid_read.read_plaid_mirror),
+                        FunctionTool(turn.plaid_read.sync_plaid_connector),
+                    ]
+                )
             app = build_native_visual_chat_app(
                 head,
                 app_name=ONE_APP_NAME,

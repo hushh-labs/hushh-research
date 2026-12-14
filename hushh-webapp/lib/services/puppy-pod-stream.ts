@@ -1,3 +1,4 @@
+import type { PuppyConversation, PuppyOwner } from "./puppy-history";
 import { Capacitor } from "@capacitor/core";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { getOrCreateRequestId } from "@/lib/observability/request-id";
@@ -14,6 +15,7 @@ export type PuppyPodStreamResult = {
   grounded: boolean;
   runtimeMode: string;
   degraded?: string;
+  conversation?: PuppyConversation;
 };
 
 export type PuppyPodTurnInput = {
@@ -24,6 +26,7 @@ export type PuppyPodTurnInput = {
   puppyDeviceId: string;
   puppyModel?: string;
   puppyCatalogVersion?: string;
+  saved?: { owner: PuppyOwner; revision: number };
   history: Array<{ role: "user" | "assistant"; content: string }>;
   signal?: AbortSignal;
   onDispatch?: () => void;
@@ -48,7 +51,7 @@ export function streamDirectPuppyTurn(input: PuppyPodTurnInput, transport: {
       message: input.message, conversationId: input.conversationId,
       runtimeProvider: "puppy", puppyDeviceId: input.puppyDeviceId,
       puppyModel: input.puppyModel, puppyCatalogVersion: input.puppyCatalogVersion,
-      history: input.history,
+      ...(input.saved ? { puppyThreadRevision: input.saved.revision } : { history: input.history }),
     }), signal, requestId, () => {
       signal.throwIfAborted();
       if (dispatched) return;
@@ -111,6 +114,7 @@ function readStreamEvent(
   if (typeof result.model !== "string" || typeof result.modelReported !== "boolean")
     throw new Error("PUPPY_STREAM_INVALID");
   return {
+    ...(result.conversation && typeof result.conversation === "object" ? { conversation: result.conversation as PuppyConversation } : {}),
     model: result.model,
     modelReported: result.modelReported,
     provider: String(result.provider ?? "puppy"),

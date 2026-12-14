@@ -67,3 +67,31 @@ def test_stale_hint_cannot_reactivate_after_authority_changes(change):
     else:
         row["backend_metadata"]["directReadiness"]["verified"] = False
     assert current_activation(row, "device", now_ms=100_000) is None
+
+
+@pytest.mark.asyncio
+async def test_activation_wait_subscribes_before_read_and_rechecks_revocation():
+    import asyncio
+
+    from hushh_mcp.services import puppy_activation as activation
+
+    first = asyncio.Event()
+    calls = 0
+
+    async def status(device, owner):
+        nonlocal calls
+        calls += 1
+        first.set()
+        if calls == 1:
+            return {"status": "active", "puppyActivation": {"id": "old"}}
+        return {"status": "revoked"}
+
+    task = asyncio.create_task(activation.wait_for_activation("owner", "device", "old", status))
+    await first.wait()
+    activation.signal_activation("owner", "other")
+    activation.signal_activation("other", "device")
+    await asyncio.sleep(0)
+    assert not task.done() and calls == 1
+    activation.signal_activation("owner", "device")
+    assert (await asyncio.wait_for(task, 1))["status"] == "revoked"
+    assert ("owner", "device") not in activation._waiters

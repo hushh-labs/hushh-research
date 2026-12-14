@@ -1,4 +1,5 @@
 import { Capacitor } from "@capacitor/core";
+import { resolveAppEnvironment } from "@/lib/app-env";
 import { isPrivateHostingMode } from "@/lib/one/owner-cloud";
 import { AuthService } from "./auth-service";
 import { hasAuthSessionIdentity, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
@@ -104,6 +105,7 @@ const OWNER_POD_ROUTES = new Set([
   "memory/proposals",
   "memory/rewrite",
   "answers/compose",
+  "information-exchange/prepare",
   "memory/status",
   "memory/provider-consent",
   "status",
@@ -116,7 +118,9 @@ const OWNER_POD_ROUTES = new Set([
   "turn/stream",
   "turn/cancel",
   "agent-chat/migration/import",
+  "puppy/conversations",
   "puppy/models",
+  "puppy/probe",
   "ai-selection",
   "ai-selection/activate",
   "ai-selection/deactivate",
@@ -178,7 +182,7 @@ const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^actions\/(gcal|gmod)_[A-Za-z0-9_-]{16,64}\/status$/,
   /^actions\/(gcal|gmod|gdrv)_[A-Za-z0-9_-]{16,64}\/confirm$/,
-  /^browser\/tasks\/browser_[a-f0-9]{32}(\/(frame|events|control|input|review|session))?$/,
+  /^browser\/tasks\/browser_[a-f0-9]{32}(\/(frame|tabs|events|control|release-control|input|review|session(\/export)?))?$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/downloads\/[a-f0-9]{32}$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/credentials\/(use|transient)$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/captured-login\/(claim|dismiss)$/,
@@ -187,6 +191,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/(scan|detail|notice|notice-source|resolve|sync-hint)$/,
   /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/state\/(tracking|topics|receipt_prefs)\/(read|write)$/,
   /^circle-rules\/rule_[a-z0-9][a-z0-9_-]{7,63}(\/toggle)?$/,
+  new RegExp(`^puppy/conversations/${UUID}$`),
   /^agent-chat\/(history|conversations)\/[A-Za-z0-9_-]{1,256}$/,
   /^agent-chat\/history\/[A-Za-z0-9_-]{1,256}\/information-requests$/,
   new RegExp(`^agent-chat/information-requests/${UUID}/conversation$`),
@@ -199,6 +204,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   // Voice and typed command proposals checkpointed in the agent.
   new RegExp(`^agent-chat/proposals/${UUID}(/(settle|dispatch))?$`),
 ];
+const PLAID_CHAT_RESULT = "agent-chat/plaid-context";
 const OWNER_POD_AGENT_ROUTES = new Set([
   "agent-chat",
   "agent-chat/capabilities",
@@ -210,12 +216,13 @@ const OWNER_POD_AGENT_ROUTES = new Set([
 
 /** The only pod routes this app reaches directly. */
 export function isOwnerPodRoute(route: string): boolean {
+  if (route === PLAID_CHAT_RESULT) return resolveAppEnvironment() === "development";
   if (OWNER_POD_ROUTES.has(route) || OWNER_POD_AGENT_ROUTES.has(route))
     return true;
   return OWNER_POD_ROUTE_PATTERNS.some((pattern) => pattern.test(route));
 }
 
-function isStalePinnedEndpointAdmissionError(error: unknown): boolean {
+export function isStalePinnedEndpointAdmissionError(error: unknown): boolean {
   const code =
     typeof (error as { code?: unknown })?.code === "string"
       ? String((error as { code: string }).code)
@@ -394,6 +401,11 @@ export async function ownerPodRequest(
     headers.set("X-Consent-Token", liveConsentToken);
   }
   const method = (init.method ?? "GET").toUpperCase();
+  if (route === "information-exchange/prepare" &&
+      (path !== route || method !== "POST" || session.role !== "app" ||
+       !session.scopes.includes("pkm.read"))) {
+    throw new Error("POD_EXCHANGE_REQUEST_REFUSED");
+  }
   if (route.startsWith("plaid/vault/")) {
     if (
       method !== "POST" ||
@@ -450,12 +462,21 @@ export async function ownerPodRequest(
     }
   }
   const validateBrowserSession = (session: OwnerPodConnection["session"]) => {
+    // The existing Chat callback returns to the Pod that admitted this turn.
+    // Recheck on credential refresh before any result leaves the browser.
+    if (route === PLAID_CHAT_RESULT) {
+      if (!expectedHushhId || path !== route || method !== "POST" ||
+          session.role !== "app" || !session.scopes.includes("pkm.read")) {
+        throw new Error("POD_CHAT_REQUEST_INVALID");
+      }
+      if (!isVaultSessionEpochCurrent(vaultEpoch)) throw new Error("POD_VAULT_SESSION_CHANGED");
+    }
     if (route === "agent-chat/browser-activity" && (method !== "POST" || session.role !== "app" || !session.scopes.includes("pod.status") || !session.scopes.includes("pkm.read") || !session.scopes.includes("browser.observe"))) throw new Error("POD_CHAT_REQUEST_INVALID");
     if (route.startsWith("browser/")) {
       const read =
         route === "browser/capability" ||
         (route === "browser/tasks" && method === "GET") ||
-        /^browser\/tasks\/browser_[a-f0-9]{32}(\/(frame|events))?$/.test(route);
+        /^browser\/tasks\/browser_[a-f0-9]{32}(\/(frame|tabs|events))?$/.test(route);
       const isDownloadSave =
         /^browser\/tasks\/browser_[a-f0-9]{32}\/downloads\/[a-f0-9]{32}$/.test(
           route,
@@ -651,6 +672,17 @@ export async function ownerPodRequest(
           throw new Error("POD_OWNER_CHANGED");
       })
     : await ports.fetch(`${endpoint.url}/api/one/pod/${path}`, request);
+  if (!chatTurn && method === "GET" && isAgentStillWaking(response)) {
+    await untilCancelled(
+      new Promise<void>((resolve) => setTimeout(resolve, 1_200)),
+      init.signal,
+    );
+    refuseCancelled();
+    refuseRetiredOwner(ports.isCurrent);
+    if (!podOwnerIsCurrent(admittedOwner)) throw new Error("POD_OWNER_CHANGED");
+    if (!isVaultSessionEpochCurrent(vaultEpoch)) throw new Error("POD_VAULT_SESSION_CHANGED");
+    response = await ports.fetch(`${endpoint.url}/api/one/pod/${path}`, request);
+  }
   const staleForgetEpoch =
     route === "browser/sessions/forget" && response.status === 403;
   const isOptionalCapabilityProbe =
@@ -1227,7 +1259,7 @@ export async function agentChatRequest(
  * setup in progress or an unreadable status keeps them on this device.
  */
 export async function introMayReachHub(
-  hosting: () => Promise<{ hostingMode?: string }>,
+  _hosting: () => Promise<{ hostingMode?: string }>,
   confirmedNativeGuest = false,
 ): Promise<boolean> {
   const admittedOwner = snapshotValidatedAuthSessionPrincipal();
@@ -1235,19 +1267,10 @@ export async function introMayReachHub(
     return !hasAuthSessionIdentity() && !AuthService.getCurrentUser()
       && (!Capacitor.isNativePlatform() || confirmedNativeGuest);
   }
-  if (!podOwnerIsCurrent(admittedOwner)) return false;
-  try {
-    const ownerPod = await import("./owner-pod-endpoint");
-    if (await ownerPod.loadPinnedEndpoint(admittedOwner.ownerId)) return false;
-    if (!podOwnerIsCurrent(admittedOwner)) return false;
-    const status = await hosting();
-    return podOwnerIsCurrent(admittedOwner) && status.hostingMode === "shared";
-  } catch {
-    return false;
-  }
+  return false;
 }
 
-/** Shared by chat and review; a direct failure must never fall back to the hub. */
+/** Shared by chat and review; every authenticated owner runs on a Private Pod and never falls back to the hub. */
 export async function usesOwnerPod(
   hosting: () => Promise<{ hostingMode?: string }>,
 ): Promise<boolean> {
@@ -1259,7 +1282,7 @@ export async function usesOwnerPod(
   if (!usePod) {
     const status = await hosting();
     if (isPrivateHostingMode(status.hostingMode)) usePod = true;
-    else if (status.hostingMode !== "shared") {
+    else {
       // The placement travels with the refusal so the copy can name the next step.
       const mode = /^[a-z_]{1,32}$/.test(String(status.hostingMode ?? ""))
         ? status.hostingMode

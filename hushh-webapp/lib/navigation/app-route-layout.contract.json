@@ -41,7 +41,7 @@
         }
       ],
       "kind": "root",
-      "reason": "Chat entry is an application root."
+      "reason": "Chat entry is an application root. In-chat advisor overlays (AdvisorRequestFlow and AdvisorWorkspace) register local Back layers without mutating / query parameters; preview returns to advisor selection before closing and in-flight mutations consume Back."
     }
   },
   {
@@ -751,6 +751,30 @@
         },
         {
           "href": "/one/location?action=settings&view=links",
+          "expected": {
+            "href": "/one/location?view=links",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
+          "href": "/one/location?action=places-visited&view=now",
+          "expected": {
+            "href": "/one/location?view=now",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
+          "href": "/one/location?action=places-visited&view=people",
+          "expected": {
+            "href": "/one/location?view=people",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
+          "href": "/one/location?action=places-visited&view=links",
           "expected": {
             "href": "/one/location?view=links",
             "mode": "replace",
@@ -3148,6 +3172,14 @@
         },
         {
           "href": "/one/feed?analysis_id=run%3Aqa-report",
+          "expected": {
+            "href": "/one/feed",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
+        },
+        {
+          "href": "/one/feed?attention_case=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "expected": {
             "href": "/one/feed",
             "mode": "replace",

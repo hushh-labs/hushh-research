@@ -126,3 +126,17 @@ async def test_a_copy_always_names_its_parent(monkeypatch, parent, expected):
         access_token=TOKEN, source=FILE_ID, name=None, parent=parent
     )
     assert json.loads(requests[0].content)["parents"] == [expected]
+
+
+@pytest.mark.asyncio
+async def test_comment_accepts_base64_drive_v3_comment_ids(monkeypatch):
+    install(
+        monkeypatch,
+        lambda _: response(
+            payload={"id": "AAAB+comment/id==", "createdTime": "2026-12-11T15:45:28.000Z"}
+        ),
+    )
+    created = await writes.GoogleDriveWriteAdapter().comment(
+        access_token=TOKEN, target=FILE_ID, text="Verified comment"
+    )
+    assert created["commentId"] == "AAAB+comment/id=="

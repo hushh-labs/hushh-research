@@ -19,7 +19,7 @@ def shared_placement(monkeypatch):
     )
     monkeypatch.setattr(
         "hushh_mcp.services.owner_placement_guard.get_owner_hosting_mode",
-        AsyncMock(return_value="shared"),
+        AsyncMock(return_value="hussh_pods"),
     )
 
 

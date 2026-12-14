@@ -76,10 +76,16 @@ function renderActionButton(
   const isBusy = Boolean(options?.pendingIntent);
   const isThisPending = options?.pendingIntent === action.intent;
   const symmetryClass = cn(
-    "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4 text-[13.5px] font-semibold tabular-nums whitespace-normal leading-[1.2] text-center",
+    "min-h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-4 text-[13.5px] font-semibold tabular-nums whitespace-normal leading-[1.2] text-center gap-1.5",
     options?.fullWidth && "w-full min-w-0 justify-center",
-    isThisPending && "opacity-75",
+    isThisPending && "opacity-90",
   );
+  const pendingSpinner = isThisPending ? (
+    <span
+      aria-hidden="true"
+      className="inline-block size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-r-transparent motion-reduce:animate-none"
+    />
+  ) : null;
   const isDisabled = Boolean(action.disabled || isBusy);
   if (action.variant === "primary" || (!action.variant && action.semanticRole === "action")) {
     return (
@@ -94,7 +100,8 @@ function renderActionButton(
         className={symmetryClass}
         onClick={() => onTrigger(action.intent)}
       >
-        {action.label}
+        {pendingSpinner}
+        <span>{action.label}</span>
       </Button>
     );
   }
@@ -122,7 +129,8 @@ function renderActionButton(
       className={symmetryClass}
       onClick={() => onTrigger(action.intent)}
     >
-      {action.label}
+      {pendingSpinner}
+      <span>{action.label}</span>
     </Button>
   );
 }

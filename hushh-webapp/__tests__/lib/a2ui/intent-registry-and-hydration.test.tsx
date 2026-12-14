@@ -68,6 +68,36 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
     });
     expect(refreshRes.handled).toBe(true);
     expect(onFollowUpPrompt).toHaveBeenCalledWith("Refresh my Plaid status and continue.");
+
+    const nativeConnectMod = await import("@/lib/one/google-native-connect");
+    const connectSpy = vi
+      .spyOn(nativeConnectMod, "connectGoogleConnector")
+      .mockResolvedValue({ ok: true, status: "connected" });
+    try {
+      const unlockedPrompts: string[] = [];
+      const inlineCal = await dispatchA2uiSurfaceIntent({
+        surfaceId: "conn_calendar_inline",
+        intent: "connector.connect:calendar",
+        vaultAccess: { userId: "owner_1", vaultOwnerToken: "cap_token" },
+        onFollowUpPrompt: (p) => unlockedPrompts.push(p),
+      });
+      expect(inlineCal).toEqual({
+        handled: true,
+        domain: "connector",
+        action: "connect",
+        target: "calendar",
+      });
+      expect(connectSpy).toHaveBeenCalledWith(
+        "calendar",
+        expect.objectContaining({
+          includeCalendarList: true,
+          vaultOwnerCapability: "cap_token",
+        }),
+      );
+      expect(unlockedPrompts).toContain("Continue my pending Google Calendar request.");
+    } finally {
+      connectSpy.mockRestore();
+    }
   });
 
   it("routes Finance, Plaid, Mail, Calendar, Drive, Goals, Schedules, and Location intents and fails closed on unknown intents", async () => {
@@ -269,5 +299,40 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
     const surface = store.get("tabs_test")!;
     render(<A2uiSurfaceView surfaceId="tabs_test" surface={surface} />);
     expect(screen.getByText("Gainers active view")).toBeTruthy();
+  });
+
+  it("executes in-memory 60s secretRef OTP reveal and progressive Sheet editor without emitting chat prompts", async () => {
+    const onFollowUpPrompt = vi.fn();
+    const onRevealSecretCode = vi.fn().mockResolvedValue(true);
+    const onOpenProgressiveEditor = vi.fn();
+
+    const otpOutcome = await dispatchA2uiSurfaceIntent({
+      surfaceId: "otp_surface_1",
+      intent: "mail.reveal_code:one_secret_ref:otp_123",
+      onFollowUpPrompt,
+      onRevealSecretCode,
+    });
+    expect(otpOutcome.handled).toBe(true);
+    expect(onRevealSecretCode).toHaveBeenCalledWith("one_secret_ref:otp_123");
+    expect(onFollowUpPrompt).not.toHaveBeenCalled();
+
+    for (const [intent, expectedKind] of [
+      ["mail.open_draft:draft_1", "mail"],
+      ["goals.edit_plan", "goals"],
+      ["location.open_map_review", "location"],
+      ["calendar.edit_proposal:prop_1", "calendar"],
+    ] as const) {
+      const editOutcome = await dispatchA2uiSurfaceIntent({
+        surfaceId: `edit_${expectedKind}`,
+        intent,
+        onFollowUpPrompt,
+        onOpenProgressiveEditor,
+      });
+      expect(editOutcome.handled).toBe(true);
+      expect(onOpenProgressiveEditor).toHaveBeenLastCalledWith(
+        expect.objectContaining({ kind: expectedKind }),
+      );
+    }
+    expect(onFollowUpPrompt).not.toHaveBeenCalled();
   });
 });

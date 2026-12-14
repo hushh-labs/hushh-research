@@ -2619,5 +2619,53 @@ describe("ConsentCenterPage requestId deep links", () => {
         expect.objectContaining({ quiet: true }),
       );
     });
+
+    it("shows Start Date, End Date, and an inline Stop button on Active consent list rows", async () => {
+      mocks.search = "tab=active";
+      mocks.getSummary.mockResolvedValue({
+        ...summaryResponse(),
+        counts: { pending: 0, active: 1, previous: 0 },
+      });
+      mocks.listEntries.mockResolvedValue({
+        ...emptyListResponse(),
+        surface: "active",
+        total: 1,
+        items: [
+          {
+            id: "grant_inline_stop_1",
+            request_id: "req_inline_stop_1",
+            kind: "active_grant",
+            status: "active",
+            action: "CONSENT_GRANTED",
+            counterpart_type: "developer",
+            counterpart_id: "developer:app_inline",
+            counterpart_label: "Advisor Atlas",
+            counterpart_email: "atlas@example.com",
+            scope: "attr.financial.*",
+            issued_at: "2026-07-09T19:26:29.000Z",
+            expires_at: "2026-07-16T19:26:29.000Z",
+          },
+        ],
+      });
+
+      render(<ConsentCenterPage />);
+
+      const dates = await screen.findByTestId("consent-active-row-dates");
+      expect(dates.textContent).toContain("Started");
+      expect(dates.textContent).toContain("Ends");
+
+      const stopBtn = await screen.findByTestId("consent-active-row-stop");
+      expect(stopBtn.textContent).toContain("Stop");
+      fireEvent.click(stopBtn);
+
+      await waitFor(() => {
+        expect(mocks.handleRevoke).toHaveBeenCalledWith(
+          "attr.financial.*",
+          "req_inline_stop_1",
+          expect.objectContaining({ quiet: true }),
+        );
+      });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 });

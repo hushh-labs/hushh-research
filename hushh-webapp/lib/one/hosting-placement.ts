@@ -2,13 +2,11 @@
  * Where a person's agent runs, as the hub reports it, plus the setup facts the
  * cloud step shows while an own-cloud agent is on its way to direct.
  *
- * `unplaced` (2026-10-06): the person never chose, or detached since choosing.
- * They get the tier chooser and never the hub runtime. Shared is only ever a
- * recorded choice, so nothing here treats a missing mode as Shared.
+ * Legacy Shared Hosting has been completely removed: every placed agent runs on
+ * a Private Pod (`hussh_pods` Confidential Sandbox or `byoc` owner cloud).
  */
 
 export type HostingMode =
-  | "shared"
   | "byoc"
   | "hussh_pods"
   | "pending"
@@ -16,7 +14,6 @@ export type HostingMode =
   | "unknown";
 
 const HOSTING_MODES: ReadonlySet<string> = new Set([
-  "shared",
   "byoc",
   "hussh_pods",
   "pending",
@@ -24,7 +21,7 @@ const HOSTING_MODES: ReadonlySet<string> = new Set([
   "unknown",
 ]);
 
-/** A mode word from the hub; anything unrecognised is `unknown`, never Shared. */
+/** A mode word from the hub; anything unrecognised fails closed to `unknown`. */
 export function readHostingMode(value: unknown): HostingMode {
   return typeof value === "string" && HOSTING_MODES.has(value)
     ? (value as HostingMode)

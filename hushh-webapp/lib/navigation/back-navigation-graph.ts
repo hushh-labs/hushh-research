@@ -175,7 +175,8 @@ function profileOriginSearchParams(
 export function profileOriginCrumbLabel(backHref: string): string {
   const path = normalizeBreadcrumbPathname(backHref);
   const labels: Record<string, string> = {
-    [ROUTES.ONE_HOME]: "One",
+    [ROUTES.HOME]: "One",
+    [ROUTES.ONE_HOME]: "Dashboard",
     [ROUTES.ONE_LOCATION]: "Location",
     [ROUTES.GMAIL]: "Mail",
     [ROUTES.PKM]: "Memory",
@@ -196,7 +197,7 @@ export function profileOriginCrumbLabel(backHref: string): string {
     [KAI_MARKET_PATH]: "Finance",
     [ROUTES.CONNECT]: "Connect",
   };
-  return labels[path] ?? "One";
+  return labels[path] ?? "Dashboard";
 }
 
 function profileDetailLabel(detail: string | null): string | null {
@@ -311,7 +312,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "content",
         align: "center",
         suppressFallbackTitle: true,
-        items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Wallet" }],
+        items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Wallet" }],
       };
     },
   },
@@ -457,7 +458,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "content",
         align: "center",
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Market", href: ROUTES.KAI_HOME },
           { label: "News" },
         ],
@@ -481,7 +482,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
             width: "content",
             align: "center",
             items: [
-              { label: "One", href: ROUTES.ONE_HOME },
+              { label: "Dashboard", href: ROUTES.ONE_HOME },
               { label: "Portfolio", href: ROUTES.KAI_PORTFOLIO },
               { label },
             ],
@@ -521,7 +522,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
             width: "content",
             align: "center",
             items: [
-              { label: "One", href: ROUTES.ONE_HOME },
+              { label: "Dashboard", href: ROUTES.ONE_HOME },
               { label: "Advisor", href: ROUTES.RIA_PROFILE },
               { label },
             ],
@@ -556,7 +557,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "content",
         align: "center",
         items: [
-          { label: "One", href: originHref || ROUTES.ONE_HOME },
+          { label: "Dashboard", href: originHref || ROUTES.ONE_HOME },
           { label: "Setup" },
         ],
       };
@@ -573,7 +574,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         align: "center",
         hideBack: false,
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Setup", href: ROUTES.ONE_SETUP },
         ],
       };
@@ -591,7 +592,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         align: "center",
         hideBack: false,
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Setup", href: ROUTES.ONE_SETUP },
           { label: "Portfolio" },
         ],
@@ -627,7 +628,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         align: "center",
         hideBack: false,
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           {
             label: isHostingOrigin(setupBackHref) ? "Hosting" : "Setup",
             href: setupBackHref,
@@ -735,7 +736,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "profile",
         align: "center",
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Consent Center" },
         ],
       };
@@ -749,7 +750,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         backHref: ROUTES.ONE_HOME,
         width: "profile",
         align: "center",
-        items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Career" }],
+        items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Career" }],
       };
     },
   },
@@ -766,7 +767,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         items: [
           fromProfile
             ? { label: "Profile", href: ROUTES.PROFILE }
-            : { label: "One", href: ROUTES.ONE_HOME },
+            : { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "KYC" },
         ],
       };
@@ -778,7 +779,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       backHref: ROUTES.ONE_HOME,
       width: "profile",
       align: "center",
-      items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Identity verification" }],
+      items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Identity verification" }],
     } : undefined,
   },
   {
@@ -794,7 +795,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         items: [
           fromProfile
             ? { label: "Profile", href: ROUTES.PROFILE }
-            : { label: "One", href: ROUTES.ONE_HOME },
+            : { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Mail Agent" },
         ],
       };
@@ -809,7 +810,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "profile",
         align: "center",
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Location", href: ROUTES.ONE_LOCATION },
           { label: "Your Map" },
         ],
@@ -843,7 +844,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
             items: [
               fromProfile
                 ? { label: "Profile", href: ROUTES.PROFILE }
-                : { label: "One", href: ROUTES.ONE_HOME },
+                : { label: "Dashboard", href: ROUTES.ONE_HOME },
               { label: "Location", href: ROUTES.ONE_LOCATION },
               {
                 label: smsContactsSource === "sos" ? "Save My Soul" : "Settings",
@@ -884,7 +885,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
           items: [
             fromProfile
               ? { label: "Profile", href: ROUTES.PROFILE }
-              : { label: "One", href: ROUTES.ONE_HOME },
+              : { label: "Dashboard", href: ROUTES.ONE_HOME },
             { label: "Location", href: ROUTES.ONE_LOCATION },
             { label: oneLocationActionLabel(action) },
           ],
@@ -928,7 +929,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         items: [
           fromProfile
             ? { label: "Profile", href: ROUTES.PROFILE }
-            : { label: "One", href: ROUTES.ONE_HOME },
+            : { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Marketplace" },
         ],
       };
@@ -938,12 +939,12 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     id: "one-feed",
     resolve: (pathname, searchParams) => {
       if (pathname !== ROUTES.ONE_FEED) return undefined;
-      const selectedRecord = ["funding_event", "statement_id", "institution_id", "analysis_id"].find(key => searchParams?.get(key) !== null && searchParams?.get(key) !== undefined);
+      const selectedRecord = ["funding_event", "statement_id", "institution_id", "analysis_id", "attention_case"].find(key => searchParams?.get(key) !== null && searchParams?.get(key) !== undefined);
       if (selectedRecord) return {
         backHref: ROUTES.ONE_FEED,
         width: "profile",
         align: "center",
-        items: [{ label: "Feed", href: ROUTES.ONE_FEED }, { label: selectedRecord === "analysis_id" ? "Analysis" : selectedRecord === "statement_id" ? "Statement" : selectedRecord === "institution_id" ? "Institution" : "Transfer" }],
+        items: [{ label: "Feed", href: ROUTES.ONE_FEED }, { label: selectedRecord === "attention_case" ? "Case" : selectedRecord === "analysis_id" ? "Analysis" : selectedRecord === "statement_id" ? "Statement" : selectedRecord === "institution_id" ? "Institution" : "Transfer" }],
       };
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       const fromProfile = originHref === ROUTES.PROFILE;
@@ -954,7 +955,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         items: [
           fromProfile
             ? { label: "Profile", href: ROUTES.PROFILE }
-            : { label: "One", href: ROUTES.ONE_HOME },
+            : { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Feed" },
         ],
       };
@@ -969,7 +970,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
         width: "profile",
         align: "center",
-        items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Mail" }],
+        items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Mail" }],
       };
     },
   },
@@ -982,7 +983,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
         width: "profile",
         align: "center",
-        items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Calendar" }],
+        items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Calendar" }],
       };
     },
   },
@@ -992,7 +993,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       backHref: ROUTES.ONE_HOME,
       width: "profile",
       align: "center",
-      items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Goals" }],
+      items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Goals" }],
     } : undefined,
   },
   {
@@ -1007,7 +1008,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         align: "center",
         items: fromGoals
           ? [{ label: "Goals", href: goalReturnHref }, { label: "Tasks" }]
-          : [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Tasks" }],
+          : [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Tasks" }],
       };
     },
   },
@@ -1021,7 +1022,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "profile",
         align: "center",
         suppressFallbackTitle: true,
-        items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Memory" }],
+        items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Memory" }],
       };
     },
   },
@@ -1036,7 +1037,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "profile",
         align: "center",
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Memory", href: ROUTES.PKM },
           { label: "Location", ...(detail ? { href: ROUTES.PKM_LOCATION } : {}) },
           ...(detail ? [{ label: "Detail" }] : []),
@@ -1053,7 +1054,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "profile",
         align: "center",
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Memory", href: ROUTES.PKM },
           { label: "Recently learned" },
         ],
@@ -1065,7 +1066,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     resolve: (pathname) => {
       if (pathname !== ROUTES.PKM_LOGINS) return undefined;
       return { backHref: ROUTES.PKM, width: "profile", align: "center", items: [
-        { label: "One", href: ROUTES.ONE_HOME }, { label: "Memory", href: ROUTES.PKM }, { label: "Website logins" },
+        { label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Memory", href: ROUTES.PKM }, { label: "Website logins" },
       ] };
     },
   },
@@ -1082,7 +1083,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
           width: "profile",
           align: "center",
           items: [
-            { label: "One", href: ROUTES.ONE_HOME },
+            { label: "Dashboard", href: ROUTES.ONE_HOME },
             { label: "Connected Systems", href: ROUTES.CONNECTED_SYSTEMS },
             { label: resolvedConnectedSystemLabel },
           ],
@@ -1094,7 +1095,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "profile",
         align: "center",
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Connected Systems" },
         ],
       };
@@ -1111,7 +1112,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "profile",
         align: "center",
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Connected Systems", href: ROUTES.CONNECTED_SYSTEMS },
           { label: resolvedConnectedSystemLabel },
         ],
@@ -1136,7 +1137,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         items: isFocusedTask
           ? [{ label }]
           : [
-              { label: "One", href: ROUTES.ONE_HOME },
+              { label: "Dashboard", href: ROUTES.ONE_HOME },
               { label: "Connect", href: CONNECT_CIRCLES_LIST_HREF },
               { label },
             ],
@@ -1163,7 +1164,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "profile",
         align: "center",
         hideBack: false,
-        items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Connect" }],
+        items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Connect" }],
       };
     },
   },
@@ -1193,7 +1194,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "profile",
         align: "center",
         hideBack: false,
-        items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Connect" }],
+        items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Connect" }],
       };
     },
   },
@@ -1331,7 +1332,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
         width: "profile",
         align: "center",
         items: [
-          { label: "One", href: ROUTES.ONE_HOME },
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
           { label: "Mail", href: ROUTES.GMAIL },
           { label: "Legacy receipts" },
         ],

@@ -2,7 +2,7 @@
 
 import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 
-import { isValidElement, memo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { isValidElement, memo, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   ChevronDown,
@@ -38,6 +38,8 @@ import {
 import { copyTextToClipboard } from "@/components/agent/chat-markdown-link";
 import { chatStructuredExperienceItems } from "@/lib/agent/structured-experience-order";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
+import { compactRedundantA2uiProse, humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
+import type { A2uiSurface } from "@/lib/a2ui/surface-store";
 import type { ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { AgentResponseReportButton } from "@/components/agent/agent-response-report";
 import type { AgentResponseReportReason } from "@/lib/services/agent-chat-client";
@@ -47,6 +49,8 @@ import {
   OneChatTimeSeparator,
 } from "@/components/agent/chat-message-styles";
 import { safeIsoTimestamp } from "@/lib/agent/chat-time-separators";
+import { AgentConnectorContinuationContext } from "@/components/agent/connector-read-receipt";
+import { getConnectorAdapter } from "@/lib/connections/connector-adapter-registry";
 import {
   AgentTurnStreamPanel,
   AgentActivityMark,
@@ -58,8 +62,27 @@ import { AgentMessageReactionBadge } from "../agent-message-reaction";
 import { QueuedJoinedCaption } from "@/components/agent/agent-queued-stack";
 import { AgentMemoryCaptureStatus } from "@/components/agent/agent-memory-capture-status";
 import { AgentMessageAttachments } from "@/components/agent/agent-message-attachments";
+import {
+  classifyMediaPreviewKind,
+  FilesMediaPreviewSheet,
+  type FilesMediaPreviewEntry,
+  type FilesMediaPreviewTarget,
+} from "@/components/files/files-media-preview-sheet";
+import { downloadChatAttachment, fetchChatAttachmentBytes } from "@/lib/agent/chat-attachments";
 import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
 import type { A2uiSurfaceFieldValues } from "@/lib/a2ui/agent-bridge";
+import {
+  A2uiEphemeralCodeBanner,
+  A2uiProgressiveEditorSheet,
+  type A2uiProgressiveEditorRequest,
+  type A2uiProgressiveEditorSubmission,
+} from "@/components/a2ui/a2ui-progressive-editor-sheet";
+import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { AuthService } from "@/lib/services/auth-service";
+import {
+  EmailDeliveryService,
+  type RevealedEphemeralCode,
+} from "@/lib/services/email-delivery-service";
 import { AgentThoughtProcessSheet } from "@/components/agent/agent-thought-process-sheet";
 import { SecretPlaceholderText } from "@/components/secrets/secret-placeholder-text";
 import type { GmailInformationRequestSourcePreview } from "@/lib/services/gmail-information-requests-service";
@@ -74,22 +97,6 @@ import {
 
 function useAnimatedAssistantText(targetText: string, active: boolean) {
   return useAnimatedStreamText(targetText, active, AGENT_STREAM_RENDER_FRAME_MS);
-}
-
-function AgentThinkingDots({
-  phase = "thinking",
-  label = null,
-  hideLabel = false,
-}: {
-  phase?: OneTurnPendingPhase;
-  label?: string | null;
-  hideLabel?: boolean;
-}) {
-  return (
-    <span role="status" aria-live="polite" aria-label="Agent status">
-      <OneThinkingIndicator phase={phase} label={label} hideLabel={hideLabel} />
-    </span>
-  );
 }
 
 export function GmailInformationRequestAttachment({
@@ -266,10 +273,13 @@ type AgentBubbleProps = {
   allowNativeFinanceActions?: boolean;
   allowFinancePreviewStart?: boolean;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void>;
+  onA2uiFollowUpPrompt?: (prompt: string) => void;
   onMailQuickAction?: (prompt: string) => void;
   onRefreshClient?: () => void;
   /** Controlled by Profile > Appearance "Reasoning & tools" toggle (default false in Chat workspace). */
   showAgentTrace?: boolean;
+  vaultKey?: string | null;
+  vaultOwnerToken?: string | null;
 };
 
 function areSlotNodesEqual(prevNode: ReactNode, nextNode: ReactNode): boolean {
@@ -360,9 +370,12 @@ function areAgentBubblePropsEqual(
     Boolean(prev.onRetryMemorySave) === Boolean(next.onRetryMemorySave) &&
     Boolean(prev.onUnlockVault) === Boolean(next.onUnlockVault) &&
     Boolean(prev.onConfirmFinanceAnalysis) === Boolean(next.onConfirmFinanceAnalysis) &&
-    Boolean(prev.onMailQuickAction) === Boolean(next.onMailQuickAction) &&
+    Object.is(prev.onA2uiFollowUpPrompt ?? null, next.onA2uiFollowUpPrompt ?? null) &&
+    Object.is(prev.onMailQuickAction ?? null, next.onMailQuickAction ?? null) &&
     Boolean(prev.onRefreshClient) === Boolean(next.onRefreshClient) &&
-    Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true)
+    Boolean(prev.showAgentTrace ?? true) === Boolean(next.showAgentTrace ?? true) &&
+    (prev.vaultKey ?? null) === (next.vaultKey ?? null) &&
+    (prev.vaultOwnerToken ?? null) === (next.vaultOwnerToken ?? null)
   );
 }
 
@@ -407,9 +420,12 @@ export const AgentBubble = memo(function AgentBubble({
   allowNativeFinanceActions,
   allowFinancePreviewStart = false,
   onConfirmFinanceAnalysis,
+  onA2uiFollowUpPrompt,
   onMailQuickAction,
   onRefreshClient,
   showAgentTrace = true,
+  vaultKey = null,
+  vaultOwnerToken = null,
 }: AgentBubbleProps) {
   const backgroundCard = ephemeralCard ?? businessProfileCard;
   const [copied, setCopied] = useState(false);
@@ -453,7 +469,28 @@ export const AgentBubble = memo(function AgentBubble({
     message.text,
     !isUser && isStreaming,
   );
-  const assistantText = isUser ? message.text : animated.displayedText;
+  const rawAssistantText = isUser ? message.text : animated.displayedText;
+  const combinedA2uiSurfaces = !isUser
+    ? (() => {
+        const merged = new Map<string, A2uiSurface>();
+        if (nativeSurfaces?.size) {
+          for (const [sid, surf] of nativeSurfaces.entries()) {
+            merged.set(sid, surf);
+          }
+        }
+        for (const item of structuredExperiences) {
+          if (item.experience.type === "one.a2ui_surface.v1") {
+            merged.set(item.experience.surfaceId, item.experience.surface);
+          }
+        }
+        return merged;
+      })()
+    : undefined;
+  const assistantText = isUser
+    ? rawAssistantText
+    : isStreaming
+      ? humanizeA2uiCopy(rawAssistantText) ?? rawAssistantText
+      : compactRedundantA2uiProse(rawAssistantText, combinedA2uiSurfaces);
   const backgroundOnly = Boolean(backgroundCard) && Boolean(message.ephemeral) &&
     !isUser && !isStreaming && !isError && !shouldRenderStreamPanel &&
     assistantText.trim().length === 0;
@@ -516,9 +553,22 @@ export const AgentBubble = memo(function AgentBubble({
     }
   };
 
-  // Only settled, successful answers move their controls beside the bubble;
-  // an error keeps its Try again in plain sight.
-  const hoverResponseActions = showResponseActions && !isError;
+  const connectorContinuation = useContext(AgentConnectorContinuationContext);
+  // Only settled, successful prose-only answers float controls directly under
+  // the paragraph; when structured cards or A2UI surfaces follow the prose,
+  // place the response controls in the bottom flow row below the cards so icons
+  // never collide with card borders or brand badges.
+  const hasAttachedTurnCards = Boolean(
+    message.structuredExperience ||
+      (structuredExperiences && structuredExperiences.length > 0) ||
+      nativeSurfaces?.size ||
+      backgroundCard ||
+      turnPanelOpportunities ||
+      canRenderConsentActions ||
+      canRenderPendingConsentRequest ||
+      canRenderOneStreamEvent,
+  );
+  const hoverResponseActions = showResponseActions && !isError && !hasAttachedTurnCards;
   const responseActionButtons = (
     <div className="flex items-center gap-1">
       {!isError ? (
@@ -719,50 +769,148 @@ export const AgentBubble = memo(function AgentBubble({
     });
   })();
 
-  const handleA2uiSurfaceAction = useCallback(
-    async (
-      surfaceId: string,
-      intent: string,
-      payload?: {
-        fieldValues: A2uiSurfaceFieldValues;
-        secretRefsPresent: string[];
-      },
-    ) => {
-      const restoredA2ui = structuredExperiences?.find(
-        (item) =>
-          item.experience.type === "one.a2ui_surface.v1" &&
-          item.experience.surfaceId === surfaceId,
-      );
-      const surface =
-        nativeSurfaces?.get(surfaceId) ??
-        (restoredA2ui?.experience.type === "one.a2ui_surface.v1"
-          ? restoredA2ui.experience.surface
-          : null);
-      await dispatchA2uiSurfaceIntent({
-        surfaceId,
-        intent,
-        surface,
-        fieldValues: payload?.fieldValues,
-        secretRefsPresent: payload?.secretRefsPresent,
-        conversationId,
-        messageId: message.id,
-        onFollowUpPrompt: onMailQuickAction,
-        onConfirmFinanceAnalysis,
-        onOpenConnections,
-        notifySuccess: (msg) => toast.success(msg),
-        notifyError: (msg) => toast.error(msg),
-      });
+  const [progressiveEditorReq, setProgressiveEditorReq] =
+    useState<A2uiProgressiveEditorRequest | null>(null);
+  const [deliverablePreview, setDeliverablePreview] =
+    useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>(null);
+  const [ephemeralCode, setEphemeralCode] = useState<RevealedEphemeralCode | null>(null);
+  const [inlineA2uiNotice, setInlineA2uiNotice] = useState<{
+    tone: "ok" | "err";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!inlineA2uiNotice) return;
+    const t = window.setTimeout(() => setInlineA2uiNotice(null), 6000);
+    return () => window.clearTimeout(t);
+  }, [inlineA2uiNotice]);
+
+  const handleProgressiveEditorSubmit = useCallback(
+    (sub: A2uiProgressiveEditorSubmission) => {
+      if (!onMailQuickAction) return;
+      const acctSuffix = sub.accountEmail ? ` using account ${sub.accountEmail}` : "";
+      if (sub.kind === "mail") {
+        const parts = [
+          sub.to ? `To: ${sub.to}` : "",
+          sub.subject ? `Subject: ${sub.subject}` : "",
+          sub.body ? `Message: ${sub.body}` : "",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        onMailQuickAction(
+          `Confirm and send updated email draft${acctSuffix}${parts ? ` (${parts})` : ""}.`,
+        );
+      } else if (sub.kind === "calendar") {
+        onMailQuickAction(
+          `Confirm updated calendar event "${sub.subject || "Meeting"}"${
+            sub.startTime ? ` at ${sub.startTime}` : ""
+          } (${sub.durationMinutes || "30"} minutes)${acctSuffix}.`,
+        );
+      } else if (sub.kind === "goals") {
+        onMailQuickAction(
+          `Save and activate updated goal plan${
+            sub.cadence ? ` (${sub.cadence})` : ""
+          }${sub.milestones ? `: ${sub.milestones}` : ""}.`,
+        );
+      } else if (sub.kind === "location") {
+        onMailQuickAction(
+          `Confirm place "${sub.placeLabel || "Location"}"${
+            sub.notes ? ` (${sub.notes})` : ""
+          }.`,
+        );
+      }
     },
-    [
-      conversationId,
-      message.id,
-      nativeSurfaces,
-      onConfirmFinanceAnalysis,
-      onMailQuickAction,
-      onOpenConnections,
-      structuredExperiences,
-    ],
+    [onMailQuickAction],
   );
+
+  const handleA2uiSurfaceAction = async (
+    surfaceId: string,
+    intent: string,
+    payload?: {
+      fieldValues: A2uiSurfaceFieldValues;
+      secretRefsPresent: string[];
+    },
+  ) => {
+    const restoredA2ui = structuredExperiences?.find(
+      (item) =>
+        item.experience.type === "one.a2ui_surface.v1" &&
+        item.experience.surfaceId === surfaceId,
+    );
+    const surface =
+      nativeSurfaces?.get(surfaceId) ??
+      (restoredA2ui?.experience.type === "one.a2ui_surface.v1"
+        ? restoredA2ui.experience.surface
+        : null);
+    const activeOwnerId = snapshotValidatedAuthSessionOwner()?.userId ?? null;
+    const vaultAccess =
+      activeOwnerId && vaultOwnerToken
+        ? {
+            userId: activeOwnerId,
+            vaultKey,
+            vaultOwnerToken,
+            getFirebaseIdToken: () => AuthService.getIdToken(),
+          }
+        : null;
+    await dispatchA2uiSurfaceIntent({
+      surfaceId,
+      intent,
+      surface,
+      fieldValues: payload?.fieldValues,
+      secretRefsPresent: payload?.secretRefsPresent,
+      conversationId,
+      messageId: message.id,
+      vaultAccess,
+      onFollowUpPrompt: onA2uiFollowUpPrompt ?? onMailQuickAction,
+      onContinueConnector: connectorContinuation
+        ? (provider) => {
+            connectorContinuation.continueAfterConnectorSync(
+              getConnectorAdapter(provider).buildContinuation(),
+            );
+            return true;
+          }
+        : undefined,
+      onConfirmFinanceAnalysis,
+      onOpenConnections,
+      onOpenProgressiveEditor: setProgressiveEditorReq,
+      onPreviewDeliverable: async ({ fileId, fileName, mimeType }) => {
+        const loaded = await fetchChatAttachmentBytes({ fileId });
+        const resolvedMime =
+          loaded.mimeType !== "application/octet-stream" ? loaded.mimeType : mimeType;
+        const kind =
+          classifyMediaPreviewKind(fileName, resolvedMime, {
+            includeTextAndBinary: true,
+          }) ?? "binary";
+        setDeliverablePreview({
+          entry: {
+            id: fileId,
+            name: fileName,
+            mimeType: resolvedMime,
+            size: loaded.bytes.byteLength,
+          },
+          kind,
+          bytes: loaded.bytes,
+        });
+      },
+      onRevealSecretCode: async (secretRef) => {
+        if (!vaultOwnerToken) return false;
+        const firebaseIdToken = await AuthService.getIdToken();
+        if (!firebaseIdToken) return false;
+        try {
+          const revealed = await EmailDeliveryService.revealEphemeralCode({
+            firebaseIdToken,
+            vaultOwnerToken,
+            revealRef: secretRef,
+          });
+          setEphemeralCode(revealed);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      notifySuccess: (msg) => setInlineA2uiNotice({ tone: "ok", text: msg }),
+      notifyError: (msg) => setInlineA2uiNotice({ tone: "err", text: msg }),
+    });
+  };
 
   return (
     <div
@@ -836,6 +984,7 @@ export const AgentBubble = memo(function AgentBubble({
               allowFinancePreviewStart={allowFinancePreviewStart}
               onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
               onA2uiSurfaceAction={handleA2uiSurfaceAction}
+              onA2uiFollowUpPrompt={onA2uiFollowUpPrompt}
               onMailQuickAction={onMailQuickAction}
               streamEvents={streamEvents}
               sources={message.sources}
@@ -894,7 +1043,7 @@ export const AgentBubble = memo(function AgentBubble({
             </>
           ) : backgroundOnly || canRenderConsentActions ||
             canRenderPendingConsentRequest || canRenderOneStreamEvent ? null : !isStreaming ? null : message.ephemeral ? null : (
-            <AgentThinkingDots phase={pendingPhase} label={pendingLabel} />
+            <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />
           )}
           {!isUser && isError && message.errorNotice ? (
             <p
@@ -983,7 +1132,11 @@ export const AgentBubble = memo(function AgentBubble({
           // Pointer desktops show these beside the bubble on hover instead
           // (see `hoverResponseActions`); touch keeps this row, always shown.
           data-hover-twin={hoverResponseActions ? "true" : undefined}
-          className="mt-1 flex items-center gap-2 text-[11px] text-[rgba(0,0,0,0.46)] dark:text-zinc-500"
+          data-below-cards={hasAttachedTurnCards && !isError ? "true" : undefined}
+          className={cn(
+            "flex items-center gap-2 text-[11px] text-[rgba(0,0,0,0.46)] dark:text-zinc-500",
+            hasAttachedTurnCards ? "mt-2" : "mt-1",
+          )}
         >
           {responseActionButtons}
         </div>
@@ -1042,6 +1195,42 @@ export const AgentBubble = memo(function AgentBubble({
             />
           </div>
         ) : null}
+        <A2uiEphemeralCodeBanner
+          revealed={ephemeralCode}
+          onClear={() => setEphemeralCode(null)}
+        />
+        {inlineA2uiNotice ? (
+          <p
+            role="status"
+            data-testid="a2ui-inline-action-notice"
+            className={cn(
+              "mt-1.5 text-xs",
+              inlineA2uiNotice.tone === "err" ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {inlineA2uiNotice.text}
+          </p>
+        ) : null}
+        <A2uiProgressiveEditorSheet
+          request={progressiveEditorReq}
+          onClose={() => setProgressiveEditorReq(null)}
+          onSubmit={handleProgressiveEditorSubmit}
+        />
+        <FilesMediaPreviewSheet
+          target={deliverablePreview}
+          onClose={() => setDeliverablePreview(null)}
+          onDownload={
+            deliverablePreview?.entry.id
+              ? (entry) => {
+                  void downloadChatAttachment({
+                    fileId: entry.id!,
+                    fileName: entry.name,
+                    download: true,
+                  });
+                }
+              : undefined
+          }
+        />
       </div>
     </div>
   );

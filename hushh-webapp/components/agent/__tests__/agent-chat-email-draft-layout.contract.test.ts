@@ -30,10 +30,10 @@ function renderedEmailDraft(input: {
   draft: EmailDraft; workflowId?: string; kycEnvelope?: { to: string; subject: string };
 }): ComponentProps<typeof EmailDraftCard> {
   const start = source.indexOf("  const renderEmailDraftCard = () => {");
-  const end = source.indexOf("  const latestRetryableAssistantId =", start);
+  const end = source.indexOf("\n  };", start);
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
-  const compiled = ts.transpileModule(source.slice(start, end) + "\nreturn renderEmailDraftCard();", {
+  const compiled = ts.transpileModule(source.slice(start, end + "\n  };".length) + "\nreturn renderEmailDraftCard();", {
     fileName: "email-draft-render.tsx",
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None, jsx: ts.JsxEmit.React, jsxFactory: "element" },
   }).outputText;

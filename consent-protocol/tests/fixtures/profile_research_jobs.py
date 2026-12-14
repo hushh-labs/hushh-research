@@ -27,7 +27,7 @@ def authority(monkeypatch, shared_hub_owner):
 
     monkeypatch.setattr(owner_placement_guard, "pod_mode", lambda: False)
     monkeypatch.setattr(
-        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="shared")
+        owner_placement_guard, "get_owner_hosting_mode", AsyncMock(return_value="hussh_pods")
     )
     monkeypatch.setattr(jobs, "admit_hub_content", AsyncMock())
     from hushh_mcp.services import world_model_service
