@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const sharedRequest = vi.hoisted(() => vi.fn());
+const podRequest = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/services/api-service", () => ({
   ApiService: {
     apiFetch: sharedRequest,
+    ownerPodRequest: podRequest,
   },
 }));
 
@@ -514,6 +516,30 @@ describe("SharedWikiLibrary (Phase 1 #8814 encrypted personal wiki)", () => {
     await expect(wiki.readPage(pageA.page_id)).rejects.toMatchObject({
       code: "WIKI_INTEGRITY_FAILURE",
     });
+  });
+
+  it("keeps the pod’s auto-save choice on a new device until the owner changes it", async () => {
+    const release = bindFilesConnection({
+      owner: "fixture-bound-owner", vaultKey: "a".repeat(64),
+      ownerToken: "fixture-bound-token", check: () => undefined,
+    }, false);
+    podRequest.mockImplementation(async (path: string) => Response.json(
+      path === "files/wiki/overview"
+        ? { captureOptIn: false, candidateReceipts: [] }
+        : { captureOptIn: true },
+    ));
+    try {
+      expect((await FilesService.wikiOverview()).captureOptIn).toBe(false);
+      expect(podRequest).toHaveBeenCalledTimes(1);
+      await expect(FilesService.wikiSetOptIn(true)).resolves.toEqual({ captureOptIn: true });
+      expect(podRequest).toHaveBeenCalledTimes(2);
+      expect(podRequest).toHaveBeenLastCalledWith("files/wiki/opt-in", expect.objectContaining({
+        method: "POST", body: JSON.stringify({ enabled: true }),
+      }));
+    } finally {
+      release();
+      podRequest.mockReset();
+    }
   });
 
   it("attaches SharedWikiLibrary cleanly to FilesService.sharedWiki() and fences on release or pod mode", async () => {

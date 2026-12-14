@@ -6999,19 +6999,20 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
 [data-one-transcript-viewport="true"][data-infinity-scroll-active="true"],
 [data-infinity-scroll-self="true"][data-infinity-scroll-active="true"] {
+  --infinity-mask-top-edge: var(--infinity-top-edge, 0);
   mask-mode: alpha;
   -webkit-mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, calc(1 - var(--infinity-top-edge, 0))) 0px,
-    rgba(0, 0, 0, calc(1 - var(--infinity-top-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge))) 0px,
+    rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-chrome, 0px) * 0.72),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-top-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-chrome, 0px) * 0.92 + var(--infinity-top-feather, 40px) * 0.16),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-top-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.36),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-top-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.58),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-top-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.80),
     #000
       calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px)),
@@ -7031,16 +7032,16 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   );
   mask-image: linear-gradient(
     to bottom,
-    rgba(0, 0, 0, calc(1 - var(--infinity-top-edge, 0))) 0px,
-    rgba(0, 0, 0, calc(1 - var(--infinity-top-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge))) 0px,
+    rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-chrome, 0px) * 0.72),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-top-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-chrome, 0px) * 0.92 + var(--infinity-top-feather, 40px) * 0.16),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-top-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.36),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-top-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.58),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-top-edge, 0)))
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-mask-top-edge)))
       calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.80),
     #000
       calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px)),
@@ -11821,14 +11822,13 @@ html.native-android [data-agent-settled-row="true"] {
   contain-intrinsic-size: none;
 }
 
-/* Agent Chat floating top chrome (Infinity Display):
-   - Always floats `position: absolute; inset: 0 0 auto 0` across One and Puppy
-     and across both portrait and compact native headers so the transcript stage
-     scrolls 100% edge-to-edge from `y = 0` (`top: 0`) to `bottom: 0`.
-   - Zero `::before` or `::after` foreground grey/canvas wash div; the scroll
-     viewport itself (`[data-one-transcript-viewport="true"]`) owns the symmetric
-     alpha `mask-image` all the way to the physical `0px` top and `100%` bottom
-     edges while header controls float independently above. */
+/* Preserve the transcript colors under the floating controls. Masking its
+   top would reveal the page color through text and bubbles. The composer
+   still owns the lower fade. */
+[data-one-chat-split-section="true"] :is([data-one-transcript-viewport="true"], [data-puppy-chat-viewport="true"])[data-infinity-scroll-active="true"] {
+  --infinity-mask-top-edge: 0;
+}
+
 [data-one-chat-split-section="true"] {
   --one-chat-top-bar-height: 56px;
   --one-chat-top-fade-skirt: 22px;
@@ -11861,22 +11861,21 @@ html.native-android [data-agent-settled-row="true"] {
   z-index: 0;
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
+  --chat-header-dim: 0.12;
   background: linear-gradient(
     to bottom,
-    rgba(15, 23, 42, 0.11) 0%,
-    rgba(15, 23, 42, 0.05) 48%,
-    rgba(15, 23, 42, 0) 100%
+    rgb(0 0 0 / var(--chat-header-dim)) 0%,
+    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.48)) 48%,
+    rgb(0 0 0 / 0) 100%
   );
 }
 
+[data-one-chat-split-section="true"][data-agent-surface-mode="puppy"] > .agent-chat-header::before {
+  opacity: var(--infinity-puppy-top-edge, 0);
+}
+
 .dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  background: linear-gradient(
-    to bottom,
-    rgba(14, 14, 16, 0.90) 0%,
-    rgba(14, 14, 16, 0.56) 52%,
-    rgba(14, 14, 16, 0.16) 80%,
-    rgba(14, 14, 16, 0) 100%
-  );
+  --chat-header-dim: 0.28;
 }
 
 [data-one-chat-split-section="true"] > .agent-chat-header > :first-child,
