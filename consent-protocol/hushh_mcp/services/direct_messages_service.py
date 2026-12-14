@@ -1044,8 +1044,8 @@ class DirectMessagesService:
             )
             if conversation is None:
                 return None
-            locked = self._execute_one(
-                f"""
+            if for_update:
+                lock_query = """
                 SELECT message.id
                 FROM messages message
                 JOIN conversations conversation ON conversation.id = message.conversation_id
@@ -1054,8 +1054,22 @@ class DirectMessagesService:
                   AND :viewer_user_id IN (
                     conversation.participant_a_user_id, conversation.participant_b_user_id
                   )
-                FOR {"UPDATE" if for_update else "SHARE"} OF message
-                """,
+                FOR UPDATE OF message
+                """
+            else:
+                lock_query = """
+                SELECT message.id
+                FROM messages message
+                JOIN conversations conversation ON conversation.id = message.conversation_id
+                WHERE message.id = CAST(:message_id AS UUID)
+                  AND message.conversation_id = CAST(:conversation_id AS UUID)
+                  AND :viewer_user_id IN (
+                    conversation.participant_a_user_id, conversation.participant_b_user_id
+                  )
+                FOR SHARE OF message
+                """
+            locked = self._execute_one(
+                lock_query,
                 {
                     "viewer_user_id": viewer_user_id,
                     "conversation_id": conversation_id,
