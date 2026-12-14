@@ -103,37 +103,95 @@ export function rememberVaultOAuthReturn(params: {
   });
 }
 
+const PLAID_LINK_OPEN_TIMEOUT_MS = 12_000;
+
 /**
  * Open Plaid Link with a vault link token; resolves the public token, or null
  * on exit. `receivedRedirectUri` resumes a bank's OAuth login on the web.
+ * Enforces a bounded open watchdog so a blocked or broken Plaid iframe never
+ * hangs the page silently.
  */
 export async function openVaultPlaidLink(
   linkToken: string,
   options: { receivedRedirectUri?: string } = {},
 ): Promise<string | null> {
+  if (!linkToken || !linkToken.trim()) {
+    throw new Error("Plaid could not start the connection right now. Try uploading a statement instead.");
+  }
   const Plaid = await loadPlaidLink();
   return new Promise<string | null>((resolve, reject) => {
     let settled = false;
-    const handler = Plaid.create({
-      token: linkToken,
-      ...(options.receivedRedirectUri ? { receivedRedirectUri: options.receivedRedirectUri } : {}),
-      onSuccess: (token: string) => {
-        if (settled) return;
-        settled = true;
-        handler.destroy?.();
-        resolve(token);
-      },
-      onExit: (error: Record<string, unknown> | null) => {
-        if (settled) return;
-        settled = true;
-        handler.destroy?.();
-        if (error && typeof error === "object" && typeof error.error_message === "string") {
-          reject(new Error(error.error_message));
-          return;
+    let openedEventSeen = false;
+    let openWatchdog: ReturnType<typeof setTimeout> | null = null;
+    let handler: ReturnType<typeof Plaid.create> | null = null;
+
+    const cleanup = () => {
+      if (openWatchdog !== null) {
+        clearTimeout(openWatchdog);
+        openWatchdog = null;
+      }
+    };
+
+    const fail = (message: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        handler?.destroy?.();
+      } catch {
+        // Ignore cleanup errors from a half-initialized Plaid iframe.
+      }
+      reject(new Error(message));
+    };
+
+    try {
+      handler = Plaid.create({
+        token: linkToken,
+        ...(options.receivedRedirectUri ? { receivedRedirectUri: options.receivedRedirectUri } : {}),
+        onLoad: () => {
+          openedEventSeen = true;
+          cleanup();
+        },
+        onEvent: () => {
+          openedEventSeen = true;
+          cleanup();
+        },
+        onSuccess: (token: string) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          handler?.destroy?.();
+          resolve(token);
+        },
+        onExit: (error: Record<string, unknown> | null) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          handler?.destroy?.();
+          if (error && typeof error === "object") {
+            const msg =
+              (typeof error.display_message === "string" && error.display_message.trim()) ||
+              (typeof error.error_message === "string" && error.error_message.trim());
+            if (msg) {
+              reject(new Error(msg));
+              return;
+            }
+          }
+          resolve(null);
+        },
+      });
+      openWatchdog = setTimeout(() => {
+        if (!openedEventSeen) {
+          fail("Plaid Link window could not open in this browser. Please try again or upload a statement instead.");
         }
-        resolve(null);
-      },
-    });
-    handler.open();
+      }, PLAID_LINK_OPEN_TIMEOUT_MS);
+      handler.open();
+    } catch (error) {
+      fail(
+        error instanceof Error && error.message
+          ? error.message
+          : "Plaid Link could not open right now. Please try again or upload a statement instead.",
+      );
+    }
   });
 }

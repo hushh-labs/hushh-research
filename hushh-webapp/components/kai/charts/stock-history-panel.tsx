@@ -18,6 +18,7 @@ type PanelProps = {
   market?: "US" | "IN";
   liveQuote?: PublicStockQuote | null;
   enableLiveIntraday?: boolean;
+  onLatestPoint?: (point: { price: number; date: string; isLive: boolean } | null) => void;
 };
 
 export function StockHistoryPanel({
@@ -27,6 +28,7 @@ export function StockHistoryPanel({
   loadHistory,
   liveQuote,
   enableLiveIntraday = false,
+  onLatestPoint,
 }: PanelProps) {
   if (!active) return null;
   return (
@@ -37,6 +39,7 @@ export function StockHistoryPanel({
       loadHistory={loadHistory}
       liveQuote={liveQuote}
       enableLiveIntraday={enableLiveIntraday}
+      onLatestPoint={onLatestPoint}
     />
   );
 }
@@ -47,6 +50,7 @@ function ActiveStockHistory({
   market = "US",
   liveQuote,
   enableLiveIntraday = false,
+  onLatestPoint,
 }: PanelProps) {
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<{
@@ -176,6 +180,24 @@ function ActiveStockHistory({
     if (base.length === 0 && liveTicks.length < 2) return [];
     return [...base, ...liveTicks];
   }, [intradayHistory?.points, liveTicks]);
+
+  useEffect(() => {
+    if (!onLatestPoint) return;
+    if (livePoint && Number.isFinite(livePoint.value) && livePoint.value > 0) {
+      onLatestPoint({ price: livePoint.value, date: livePoint.date, isLive: sessionLive });
+      return;
+    }
+    const lastHistoryPoint = history?.points?.at(-1);
+    if (lastHistoryPoint && Number.isFinite(lastHistoryPoint.value) && lastHistoryPoint.value > 0) {
+      onLatestPoint({
+        price: lastHistoryPoint.value,
+        date: lastHistoryPoint.date,
+        isLive: false,
+      });
+      return;
+    }
+    onLatestPoint(null);
+  }, [history?.points, livePoint, onLatestPoint, sessionLive]);
 
   if (loading) {
     return (

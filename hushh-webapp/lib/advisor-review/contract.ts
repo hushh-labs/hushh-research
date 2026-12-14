@@ -50,6 +50,14 @@ export type AdvisorCandidate = {
   name: string;
   bio: string;
   crd: string | null;
+  regulator?: string | null;
+  firmName?: string | null;
+  locality?: string | null;
+  feeStructure?: string[];
+  feeSummary?: string | null;
+  certifications?: string[];
+  rating?: number | null;
+  reviewCount?: number | null;
   verified: true;
   servicesOffered?: string[];
   keyId: string | null;

@@ -48,6 +48,7 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
   const plaidPendingRef = useRef(false);
   const plaidRequestRef = useRef(0);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const autoOpenedOfferRef = useRef<string | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [plaidBusy, setPlaidBusy] = useState(false);
   const [plaidState, setPlaidState] = useState<{
@@ -77,6 +78,18 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
       : null;
   const isPlaidBusy = unlocked && plaidBusy;
   const busy = current?.phase === "processing" || current?.phase === "review" || isPlaidBusy;
+
+  useEffect(() => {
+    if (state?.phase === "review") {
+      const key = `${state.userId}:${state.offerId}:${state.fileName}`;
+      if (autoOpenedOfferRef.current !== key) {
+        autoOpenedOfferRef.current = key;
+        setReviewOpen(true);
+      }
+    } else if (!state) {
+      autoOpenedOfferRef.current = null;
+    }
+  }, [state]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -263,8 +276,18 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                   vaultKey={vaultKey}
                   vaultOwnerToken={vaultOwnerToken}
                   publishOptimistically={false}
-                  onSaveComplete={() => {
-                    markChatStatementSaved(userId, offerId);
+                  onSaveComplete={(savedPortfolio) => {
+                    // Immediately refresh the encrypted financial domain cache so the very next
+                    // chat turn in this conversation reads the freshly saved holdings right away.
+                    PkmDomainResourceService.invalidateDomain(userId, "financial");
+                    void PkmDomainResourceService.getStaleFirst({
+                      userId,
+                      domain: "financial",
+                      vaultKey,
+                      vaultOwnerToken,
+                      forceRefresh: true,
+                    }).catch(() => undefined);
+                    markChatStatementSaved(userId, offerId, savedPortfolio?.holdings?.length);
                     setReviewOpen(false);
                   }}
                   onReimport={() => {

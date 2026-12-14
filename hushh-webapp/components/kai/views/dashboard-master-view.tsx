@@ -100,6 +100,7 @@ import {
   preloadTickerUniverse,
 } from "@/lib/kai/ticker-universe-cache";
 import { resolveEquitySector } from "@/lib/kai/sector-classification";
+import { derivePortfolioRiskBucket } from "@/lib/kai/portfolio-risk";
 import { trackEvent } from "@/lib/observability/client";
 import { type PortfolioSource } from "@/lib/kai/brokerage/portfolio-sources";
 import {
@@ -195,22 +196,8 @@ function compareHoldingsByMarketValueDesc<
   });
 }
 
-function deriveRiskBucket(holdings: ManagedHolding[]): string {
-  if (!holdings.length) return "unknown";
-  const totalValue = holdings.reduce(
-    (sum, holding) => sum + (holding.market_value || 0),
-    0,
-  );
-  if (totalValue <= 0) return "unknown";
-  const largestHolding = holdings
-    .slice()
-    .sort((a, b) => (b.market_value || 0) - (a.market_value || 0))[0];
-  const largestWeight = largestHolding
-    ? ((largestHolding.market_value || 0) / totalValue) * 100
-    : 0;
-  if (largestWeight >= 30) return "aggressive";
-  if (largestWeight >= 15) return "moderate";
-  return "conservative";
+function deriveRiskBucket(holdings: ManagedHolding[], extraCashBalance = 0): string {
+  return derivePortfolioRiskBucket(holdings, extraCashBalance);
 }
 
 function inferEquityTypeFromName(
@@ -862,12 +849,18 @@ export function DashboardMasterView({
     [deleteStatementSnapshot, isDeletingStatementSnapshot],
   );
 
+  const [plaidLinkError, setPlaidLinkError] = useState<string | null>(null);
+
   const openPlaidLinkFlow = useCallback(
     async (itemId?: string) => {
       if (!vaultOwnerToken) {
-        toast.error("Please unlock your Vault and try again.");
+        const msg = "Please unlock your Vault and try again.";
+        setPlaidLinkError(msg);
+        toast.error(msg);
         return;
       }
+
+      setPlaidLinkError(null);
 
       if (!itemId) {
         // New connections are sealed in the person's vault: the token and
@@ -877,6 +870,7 @@ export function DashboardMasterView({
         try {
           const result = await connectVaultPlaid({ userId, vaultKey, vaultOwnerToken });
           if (result.status === "connected") {
+            setPlaidLinkError(null);
             toast.success(
               result.institutionName
                 ? `${result.institutionName} connected.`
@@ -884,10 +878,16 @@ export function DashboardMasterView({
             );
             void reload();
           } else if (result.status === "blocked") {
+            setPlaidLinkError(result.reason);
             toast.error(result.reason);
           }
-        } catch {
-          toast.error("Could not connect that bank.");
+        } catch (error) {
+          const msg =
+            error instanceof Error && error.message.trim()
+              ? error.message.trim()
+              : "Could not open Plaid right now. Try again or upload a statement instead.";
+          setPlaidLinkError(msg);
+          toast.error(msg);
         } finally {
           setIsLinkingPlaid(false);
         }
@@ -899,13 +899,20 @@ export function DashboardMasterView({
       try {
         const result = await relinkVaultPlaid({ userId, vaultKey, vaultOwnerToken, itemId });
         if (result.status === "repaired") {
+          setPlaidLinkError(null);
           toast.success("Plaid connection updated.");
           void reload();
         } else if (result.status === "blocked") {
+          setPlaidLinkError(result.reason);
           toast.error(result.reason);
         }
-      } catch {
-        toast.error("Could not update this Plaid connection.");
+      } catch (error) {
+        const msg =
+          error instanceof Error && error.message.trim()
+            ? error.message.trim()
+            : "Could not update this Plaid connection.";
+        setPlaidLinkError(msg);
+        toast.error(msg);
       } finally {
         setIsLinkingPlaid(false);
       }
@@ -959,15 +966,43 @@ export function DashboardMasterView({
         .filter(Boolean),
     );
 
-    return positions.filter((holding) =>
+    const filtered = positions.filter((holding) =>
       selectedSymbols.has(
         String(holding.symbol || "")
           .trim()
           .toUpperCase(),
       ),
     );
+    // If the user selected the Cash filter and cash is counted in the portfolio total
+    // (via account_summary.cash_balance) without an explicit holding row, synthesize a
+    // read-only Cash & Sweep row so the Cash tab never says "No results found".
+    if (selectedAllocationName === "Cash" && filtered.length === 0) {
+      const cashAmount = model.canonicalModel.totals.cashValue;
+      if (Number.isFinite(cashAmount) && cashAmount > 0) {
+        const syntheticCashEntry: ManagedHolding = {
+          client_id: "synthetic-cash-balance",
+          symbol: "CASH",
+          name: "Cash & Money Market Sweep",
+          quantity: cashAmount,
+          price: 1,
+          market_value: cashAmount,
+          cost_basis: cashAmount,
+          unrealized_gain_loss: 0,
+          unrealized_gain_loss_pct: 0,
+          is_cash_equivalent: true,
+          asset_type: "Cash & Cash Equivalents",
+          sector: "Cash & Cash Equivalents",
+          currency: resolvePortfolioCurrency(displayedPortfolio),
+          pending_delete: false,
+        };
+        return groupHoldingPositions([syntheticCashEntry]);
+      }
+    }
+    return filtered;
   }, [
+    displayedPortfolio,
     model.canonicalModel.positions,
+    model.canonicalModel.totals.cashValue,
     selectedAllocationName,
     sourceHoldingRows,
   ]);
@@ -2200,7 +2235,9 @@ export function DashboardMasterView({
             canChangePortfolioSource={canChangePortfolioSource}
             isChangingSource={isChangingSource}
             isChangingStatementSnapshot={isChangingStatementSnapshot}
-            isRefreshing={isPlaidRefreshing || isLinkingPlaid}
+            isRefreshing={isPlaidRefreshing}
+            isLinkingPlaid={isLinkingPlaid}
+            plaidError={plaidLinkError}
             isDeletingPortfolio={isDeletingImportedData}
             isDeletingStatementSnapshot={isDeletingStatementSnapshot}
           />
