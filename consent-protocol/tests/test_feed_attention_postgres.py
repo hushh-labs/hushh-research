@@ -64,9 +64,11 @@ def test_dev_location_488_keeps_legacy_before_uat_feed_489(feed_db, monkeypatch)
     _prepare_attention_sources(feed_db, monkeypatch)
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
     monkeypatch.setenv("ENVIRONMENT", "dev")
-    location, feed = migrate.release_migration_files("uat")[-2:]
-    assert location == "488_one_location_circle_trip_duration_720h.sql"
-    assert feed == "489_feed_attention.sql"
+    # By name, not by lane tail: later migrations append after 489.
+    lane = migrate.release_migration_files("uat")
+    location = "488_one_location_circle_trip_duration_720h.sql"
+    feed = "489_feed_attention.sql"
+    assert lane.index(feed) == lane.index(location) + 1
     with feed_db.begin() as connection:
         connection.execute(
             text(
