@@ -1,7 +1,6 @@
 """Every hub route under /api/one, /api/kai, /api/pkm and /api/connectors, classified exactly once.
 
-The hub is the control plane. A route classified ``CONTENT`` carries an owner's own
-words, records, prompts or provider content in plaintext, so it must admit its caller
+A ``CONTENT`` route handles owner plaintext and must admit its caller
 through the one hub content guard (``hushh_mcp.services.owner_placement_guard``):
 only a Shared owner (or an anonymous intro visitor) reaches the hub runtime.
 ``tests/test_hub_content_routes_guarded.py`` walks ``server.app.routes`` and fails on
@@ -271,6 +270,7 @@ DELETE /api/one/world-model/invitations/{invitation_id}
 POST /api/one/world-model/claims
 POST /api/connectors/google_drive/collection/processing
 POST /api/connectors/google_drive/sharing/packets/{packet_id}/listing
+POST /api/one/feed/attention/{case_id}/feedback
 POST /api/one/feed/clear
 POST /api/one/feed/{item_id}/dismiss
 POST /api/one/feed/{item_id}/restore
