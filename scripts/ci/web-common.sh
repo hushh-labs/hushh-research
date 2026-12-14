@@ -30,6 +30,22 @@ web_ci_install() {
   web_dir="$(web_ci_dir)"
   cd "$web_dir"
 
+  # npm ci empties the destination of a directory symlink before replacing
+  # the link. Only reuse a complete install from a matching local checkout.
+  if [ -L node_modules ]; then
+    local shared
+    if [ "${GITHUB_ACTIONS:-}" = true ] || [ "${WEB_CI_CLEAN_INSTALL:-0}" = 1 ] ||
+      ! shared="$(cd -P node_modules && pwd -P)" ||
+      [ ! -f "$shared/.package-lock.json" ] ||
+      ! cmp -s package.json "$shared/../package.json" ||
+      ! cmp -s package-lock.json "$shared/../package-lock.json"; then
+      echo "Cannot install through linked node_modules. Use an exact local install or unlink it first." >&2
+      return 1
+    fi
+    echo "web_ci_install: reusing matching linked dependencies."
+    return 0
+  fi
+
   if [ "${WEB_CI_CLEAN_INSTALL:-0}" = "1" ]; then
     rm -rf node_modules
   fi
@@ -52,6 +68,10 @@ web_ci_build() {
   web_dir="$(web_ci_dir)"
   cd "$web_dir"
 
+  local build_script=build
+  # Turbopack cannot resolve linked dependencies outside the project root.
+  if [ -L node_modules ]; then build_script=build:webpack; fi
+
   BACKEND_URL="${BACKEND_URL:-https://api.example.com}" \
   PYTHON_API_URL="${PYTHON_API_URL:-${BACKEND_URL:-https://api.example.com}}" \
   DEVELOPER_API_URL="${DEVELOPER_API_URL:-${BACKEND_URL:-https://api.example.com}}" \
@@ -64,7 +84,7 @@ web_ci_build() {
   NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET="${NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET:-dummy-project.appspot.com}" \
   NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID="${NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID:-123456789}" \
   NEXT_PUBLIC_FIREBASE_APP_ID="${NEXT_PUBLIC_FIREBASE_APP_ID:-1:123456789:web:abcdef123456}" \
-  npm run build
+  npm run "$build_script"
 }
 
 web_ci_changed_files() {
