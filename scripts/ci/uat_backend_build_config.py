@@ -29,6 +29,7 @@ SHARED_SUBSTITUTIONS = {
     "_GITHUB_RUN_ATTEMPT",
 }
 LOCATION_CHAT_FLAG = "_ONE_MAIN_CHAT_LOCATION_ENABLED"
+PUPPY_FLAG = "_PUPPY_ONE_ENABLED"
 CUSTOM_SUBSTITUTION = re.compile(r"(?<!\$)\$\{(_[A-Z0-9_]+)\}")
 
 
@@ -164,6 +165,18 @@ def frontend_parallel_config(
     if LOCATION_CHAT_FLAG in values and LOCATION_CHAT_FLAG in backend:
         # Both steps consume the same reviewed flag; one slot covers both templates.
         shared = shared | {LOCATION_CHAT_FLAG}
+    puppy = values.get(PUPPY_FLAG, "")
+    if puppy not in {"", "0", "1"} or puppy != backend.get(PUPPY_FLAG, ""):
+        raise ValueError(
+            "Parallel UAT Puppy requires matching frontend and backend flags"
+        )
+    if PUPPY_FLAG in values and PUPPY_FLAG in backend:
+        shared = shared | {PUPPY_FLAG}
+    # Both UAT steps use the same reviewed network inputs. Share slots only
+    # for equal effective values to stay within the 200 substitution limit.
+    for key in ("_VPC_CONNECTOR", "_RATE_LIMIT_STORAGE_URI_SECRET"):
+        if key in values and values[key] == backend.get(key):
+            shared.add(key)
     names = {key: key if key in shared else "_WEB_" + key[1:] for key in values}
     # These templates use braced custom substitutions. Refuse a future syntax
     # change instead of accidentally sharing an unnamespaced backend setting.

@@ -326,10 +326,10 @@ source deploy/plg/bind_secrets.sh "${_DEPLOY_ENV}" "$PROJECT_ID"
 append_optional_secret NWS_NEARBY_API_KEY NWS_NEARBY_API_KEY
 append_optional_secret NWS_NEARBY_V4_API_KEY NWS_NEARBY_V4_API_KEY
 append_optional_secret NWS_NEARBY_V4_ACTOR_HMAC_KEY NWS_NEARBY_V4_ACTOR_HMAC_KEY
-append_optional_secret "${_OMNIGATEWAY_CLIENT_ID_SECRET}" "OMNIGATEWAY_CLIENT_ID"
-append_optional_secret "${_OMNIGATEWAY_CLIENT_SECRET_SECRET}" "OMNIGATEWAY_CLIENT_SECRET"
-append_optional_secret "${_OMNIGATEWAY_EXT_CRM_CLIENT_ID_SECRET}" "OMNIGATEWAY_EXT_CRM_CLIENT_ID"
-append_optional_secret "${_OMNIGATEWAY_EXT_CRM_CLIENT_SECRET_SECRET}" "OMNIGATEWAY_EXT_CRM_CLIENT_SECRET"
+append_optional_secret OMNIGATEWAY_CLIENT_ID OMNIGATEWAY_CLIENT_ID
+append_optional_secret OMNIGATEWAY_CLIENT_SECRET OMNIGATEWAY_CLIENT_SECRET
+append_optional_secret OMNIGATEWAY_EXT_CRM_CLIENT_ID OMNIGATEWAY_EXT_CRM_CLIENT_ID
+append_optional_secret OMNIGATEWAY_EXT_CRM_CLIENT_SECRET OMNIGATEWAY_EXT_CRM_CLIENT_SECRET
 append_optional_secret "${_HUSHH_DEVELOPER_TOKEN_SECRET}" "HUSHH_DEVELOPER_TOKEN"
 append_optional_secret "${_DIRECT_MESSAGE_ENCRYPTION_KEY_V1_SECRET}" "DIRECT_MESSAGE_ENCRYPTION_KEY_V1"
 append_optional_secret "${_HUSHH_TECH_LAUNCH_PEPPER_SECRET}" "HUSSH_TECH_LAUNCH_PEPPER"
@@ -541,6 +541,7 @@ append_optional_env "APP_REVIEW_MODE" "${_APP_REVIEW_MODE}"
 append_optional_env "AUTH_PHONE_RECOVERY_ENABLED" "${_AUTH_PHONE_RECOVERY_ENABLED}"
 append_optional_env "ACCOUNT_GENERATION_ADMISSION_ENABLED" "${_ACCOUNT_GENERATION_ADMISSION_ENABLED}"
 append_optional_env "ONE_MAIN_CHAT_LOCATION_ENABLED" "${_ONE_MAIN_CHAT_LOCATION_ENABLED}"
+append_optional_env "ONE_LIFECYCLE_REMINDERS_ENABLED" "${_ONE_LIFECYCLE_REMINDERS_ENABLED}"
 # One switch for every text agent (constants.GEMINI_MODEL). Empty keeps the proven
 # default. Ported from main 2026-09-02: the workflow passes it, this lane dropped it.
 append_optional_env "HUSSH_GEMINI_TEXT_MODEL" "${_HUSSH_GEMINI_TEXT_MODEL}"
@@ -1207,6 +1208,11 @@ append_optional_env "HUSSH_TRUSTED_DEVICE_ENABLED" "${trusted_device_enabled}"
 append_optional_env "HUSSH_POD_FILES_ENABLED" "${pod_files_enabled}"
 # Dev Confidential Sandbox (ACE) runtime bindings (dev-only; empty elsewhere).
 append_optional_env "HUSSH_AGENT_SANDBOX_CUTOVER_ENABLED" "${agent_sandbox_cutover_enabled}"
+case "${_DEPLOY_ENV}:${_PUPPY_ONE_ENABLED:-}" in
+  dev:0) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "0" ;;
+  uat:1|production:1) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "${_DEPLOY_ENV}" ;;
+  uat:*|production:*) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "0" ;;
+esac
 append_optional_env "HUSSH_HUB_STORAGE_PREFIX_BASE_URL" "${hub_storage_prefix_base_url}"
 append_optional_env "HUSSH_STAGE_HUB_STORAGE_PREFIX_BASE_URL" "${stage_hub_storage_prefix_base_url}"
 append_optional_env "HUSSH_HUB_STORAGE_TOKEN_PROVIDER" "${hub_storage_token_provider}"
