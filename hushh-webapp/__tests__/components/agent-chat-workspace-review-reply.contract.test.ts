@@ -108,4 +108,15 @@ describe("typed reply to a connector review card", () => {
     );
     expect(source).toContain("onDecidingChange={(deciding)");
   });
+
+  it("mirrors conversational Location text into the active turn session so stream settlement cannot wipe it", () => {
+    const start = source.indexOf("const writeLocationConversationText = useCallback(");
+    const end = source.indexOf("const lastCachedLocationText =", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const writer = source.slice(start, end);
+    expect(writer).toContain("peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)");
+    expect(writer).toContain("applyActiveAgentTurnMessages<AgentMessage>(");
+    expect(writer).toContain("setMessages(applyLocationText)");
+  });
 });
