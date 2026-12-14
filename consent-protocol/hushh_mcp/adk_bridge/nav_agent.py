@@ -119,7 +119,15 @@ class NavAgent:
             user_id=task.user_id,
             consent_token=task.consent_token,
             message=message,
-            state={TIMEZONE_STATE_KEY: task.timezone or "UTC", "nav_target": target},
+            state={
+                TIMEZONE_STATE_KEY: task.timezone or "UTC",
+                "nav_target": target,
+                **(
+                    {"temp:one_execution_surface": task.execution_surface}
+                    if task.execution_surface
+                    else {}
+                ),
+            },
             service_ports={"consent_center": self._consent_service}
             if self._consent_service is not None
             else {},

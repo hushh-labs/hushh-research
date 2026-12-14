@@ -71,7 +71,7 @@ def test_attention_activation_replay_and_account_erasure_preserve_rollout_bounda
     from hushh_mcp.services.feed_attention_service import FeedAttentionService
     from tests.feed_fixture_support import apply_fixture_migrations
 
-    apply_fixture_migrations(attention_db, ["489_feed_attention.sql"])
+    apply_fixture_migrations(attention_db, ["491_feed_attention.sql"])
     attention = FeedAttentionService(session(attention_db))
     assert attention.capabilities(OWNER)["enabled"] is True
     attention.store.set_case(OWNER, "a" * 64, "b" * 64, operation="seen")
@@ -80,7 +80,7 @@ def test_attention_activation_replay_and_account_erasure_preserve_rollout_bounda
         connection.execute(text("UPDATE feed_attention_runtime SET enabled=FALSE"))
     rollback = (
         Path(__file__).resolve().parents[1]
-        / "db/migrations/rollback/489_feed_attention.rollback.sql"
+        / "db/migrations/rollback/491_feed_attention.rollback.sql"
     )
     # Schema down is not the application rollback. It refuses to erase a list
     # even while the global switch is off; source/proof tables are untouched.

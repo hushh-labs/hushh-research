@@ -39,6 +39,7 @@ from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import pytest
+import yaml
 
 from tests._deploy_contract import backend_deploy_surface
 
@@ -233,6 +234,48 @@ def test_application_flags_preserve_values_and_refuse_malformed_packing(packed, 
     else:
         assert result.returncode == 0, result.stderr
         assert result.stdout == expected
+
+
+@pytest.mark.parametrize("lane", ["dev", "uat", "production"])
+@pytest.mark.parametrize("switch", ["", "0", "1", "true", "2", "1,puppy=1"])
+def test_puppy_release_reaches_only_the_selected_lane(lane, switch):
+    build = yaml.safe_load(_read(REPO_ROOT / "deploy/backend.cloudbuild.yaml"))
+    setting = next(
+        item
+        for step in build["steps"]
+        for item in step.get("env", [])
+        if item.startswith("_APP_SURFACE_SETTINGS=")
+    )
+    values = {**build["substitutions"], "_PUPPY_ONE_ENABLED": switch}
+    packed = re.sub(r"\$\{(_[A-Z0-9_]+)\}", lambda m: values[m.group(1)], setting.partition("=")[2])
+    deploy = _read(REPO_ROOT / "scripts/deploy/backend-deploy.sh")
+    start = deploy.index('case "${_DEPLOY_ENV}:${_PUPPY_ONE_ENABLED:-}"')
+    emit = deploy[start : deploy.index("esac", start) + 4]
+    script = "\n".join(
+        [
+            _read(REPO_ROOT / "scripts/deploy/backend-phone-rollback.sh"),
+            _read(REPO_ROOT / "scripts/deploy/backend-app-surface-settings.sh"),
+            'append_optional_env() { printf "%s=%s" "$1" "$2"; }',
+            emit,
+        ]
+    )
+    result = subprocess.run(  # noqa: S603 - Real release parser with a recording environment sink.
+        ["bash", "-euc", script],
+        env={"_DEPLOY_ENV": lane, "_APP_SURFACE_SETTINGS": packed},
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if switch not in {"", "0", "1"}:
+        assert result.returncode != 0 and not result.stdout
+        return
+    assert result.returncode == 0, result.stderr
+    if lane == "dev" and switch != "0":
+        assert result.stdout == ""
+    else:
+        assert result.stdout == "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED=" + (
+            lane if switch == "1" else "0"
+        )
 
 
 @pytest.fixture

@@ -242,6 +242,7 @@ def test_sentinel_connect_ip_attribution_system_allow_and_terminal_scrub(tmp_pat
     runtime.start_background()
     try:
         ctrl = SentinelControlClient(
+            expected_replicas=1,
             base_url=f"http://127.0.0.1:{runtime.control_port}",
             control_token=ctrl_token,
         )
@@ -594,6 +595,7 @@ def test_multi_replica_sentinel_extends_stateless_surrogate_across_replicas() ->
             control_token=ctrl_token,
         )
         ctrl_b = SentinelControlClient(
+            expected_replicas=1,
             base_url=f"http://127.0.0.1:{sentinel_b.control_port}",
             control_token=ctrl_token,
         )

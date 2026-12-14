@@ -230,7 +230,7 @@ async def get_weekly_money_flywheel(
             "message": "Cross-agent weekly money flywheel is disabled for this environment.",
         }
 
-    mirror = _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
+    mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
     mail_receipts = getter(STATE_FLYWHEEL_MAIL_RECEIPTS) if callable(getter) else ()

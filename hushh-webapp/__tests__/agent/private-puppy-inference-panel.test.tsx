@@ -21,6 +21,7 @@ vi.mock("@/lib/hermes/use-puppy-link", () => ({
 }));
 vi.mock("@/lib/services/puppy-one-service", () => ({
   refreshPuppyLink: mocks.refreshPuppyLink,
+  fetchPuppyResources: async () => null,
 }));
 vi.mock("@/lib/services/api-service", () => ({
   PUPPY_TURN_DEADLINE_MS: 205_000,
@@ -49,7 +50,9 @@ import { useNativeDockPorts } from "@/components/agent/native-dock-port";
 import type { DockEvent } from "@/lib/capacitor/native-dock";
 
 beforeEach(() => {
-  vi.resetAllMocks(); // also drops any queued once-implementations a failed test left behind
+  // Reset only transport stubs. Resetting the whole window erases matchMedia.
+  for (const mock of Object.values(mocks)) if (vi.isMockFunction(mock)) mock.mockReset();
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
   mocks.ownerToken = "owner-capability";
   mocks.link = { state: "quiet", device: { id: "device-1", name: "MacBook Pro" } };
   mocks.pendingRevocations.mockResolvedValue([]);
@@ -429,7 +432,7 @@ describe("private Puppy relay", () => {
     expect(screen.getByText(/I answer with the model on your computer/)).toBeInTheDocument();
   });
 
-  it("follows the answer only while the owner is at the bottom", async () => {
+  it("reveals a question once and leaves scrolling to the owner throughout streaming", async () => {
     const control: { token?: (text: string) => void; finish?: () => void } = {};
     mocks.streamPuppyPodTurn.mockImplementation(({ onDispatch, onToken }: { onDispatch: () => void; onToken: (text: string) => void }) =>
       new Promise((resolve) => {
@@ -445,20 +448,27 @@ describe("private Puppy relay", () => {
     Object.defineProperty(transcript, "scrollTop", { configurable: true, get: () => top, set: (value: number) => { top = value; } });
     await ask();
     await waitFor(() => expect(control.token).toBeDefined());
-    expect(top).toBe(1_000);
+    expect(transcript.scrollTo).toHaveBeenCalledTimes(1);
+    expect(transcript.scrollTo).toHaveBeenCalledWith({ top: expect.any(Number), behavior: "smooth" });
 
-    // The owner scrolls up to reread; streamed words leave them there.
+    vi.spyOn(transcript, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 200 } as DOMRect);
+    const reply = transcript.querySelector<HTMLElement>('[data-message-role="assistant"]')!;
+    vi.spyOn(reply, "getBoundingClientRect").mockImplementation(() => ({ top: 500 - top, bottom: 984 - top } as DOMRect));
+    // The owner scrolls up to reread. Streamed words leave them there.
     top = 100;
     fireEvent.scroll(transcript);
     await act(async () => { control.token?.("Hello"); await new Promise((resolve) => setTimeout(resolve, 40)); });
     expect(screen.getByText("Hello")).toBeInTheDocument();
     expect(top).toBe(100);
 
-    // Back at the bottom, it follows again.
+    fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(transcript.scrollTo).toHaveBeenLastCalledWith({ top: 800, behavior: "smooth" });
+    // Reaching the end never gives a token permission to move the viewport.
     top = 800;
     fireEvent.scroll(transcript);
     await act(async () => { control.token?.(" there"); await new Promise((resolve) => setTimeout(resolve, 40)); });
-    expect(top).toBe(1_000);
+    expect(top).toBe(800);
+    expect(transcript.scrollTo).toHaveBeenCalledTimes(2);
     await act(async () => { control.finish?.(); });
   });
 });

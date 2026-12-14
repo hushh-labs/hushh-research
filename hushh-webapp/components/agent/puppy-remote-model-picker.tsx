@@ -7,6 +7,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Button } from "@/lib/morphy-ux/morphy";
 import { usePuppyCatalog, type PuppyCatalog } from "@/lib/agent/use-puppy-catalog";
 import { cn } from "@/lib/utils";
+import { CHAT_MODEL_PICKER_CLASSNAME } from "@/components/agent/chat-message-styles";
+import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 
 type Scope = "chat" | "global";
@@ -121,7 +123,7 @@ function ModelSection({ error, connectionMessage, onRetry, ...list }: Parameters
  */
 export function PuppyRemoteModelPicker({
   hushhId, deviceId, vaultOwnerToken, chatModel, busy, hasTurns, onChatModel, onGlobalModel,
-  active = true, machineState = "unavailable", machine = "your computer", lastKnownModel = null, footer, memoryPhrase, onOpenChange,
+  inline = false, active = true, machineState = "unavailable", machine = "your computer", lastKnownModel = null, footer, memoryPhrase, onOpenChange,
 }: {
   hushhId: string | null;
   deviceId: string | null;
@@ -131,6 +133,7 @@ export function PuppyRemoteModelPicker({
   hasTurns: boolean;
   onChatModel: (model: string, catalogVersion: string) => void;
   onGlobalModel: (previousDefault: string, catalog: PuppyCatalog) => void;
+  inline?: boolean;
   active?: boolean;
   machineState?: PuppyMachineState;
   machine?: string;
@@ -166,23 +169,42 @@ export function PuppyRemoteModelPicker({
 
   const selected = chatModel ?? catalog?.defaultModel ?? lastKnownModel;
   const Machine = machine.charAt(0).toUpperCase() + machine.slice(1);
+  const trigger = {
+    type: "button" as const,
+    "data-testid": "puppy-header-chip",
+    "aria-label": ["Choose Puppy model", memoryPhrase].filter(Boolean).join(". "),
+    "aria-busy": pending,
+    title: [selected, machine, memoryPhrase].filter(Boolean).join(" · "),
+    disabled: !active || !hushhId,
+  };
+  const label = (
+    <>
+      <span className={cn("size-2 shrink-0 rounded-full", STATE_DOT[machineState])} aria-hidden />
+      <span className="sr-only">{Machine}. </span>
+      <span className="min-w-0 truncate font-medium" title={selected ?? undefined}>{selected ? selected.slice(selected.lastIndexOf("/") + 1) : "Choose model"}</span>
+      {pending ? <Loader2 className="size-3 shrink-0 animate-spin text-muted-foreground" aria-label="Model change pending" /> : null}
+      <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
+    </>
+  );
   return (
     <>
       <Popover open={active && open} onOpenChange={setOpen}>
         {/* Enabled whenever the agent is known: the memory grant inside is the
             agent's, so it must stay reachable mid-answer and with no device. */}
         <PopoverTrigger asChild>
-          <ShellActionSurface variant="pill" wrapperClassName="min-w-0 max-w-full" contentClassName="justify-start" type="button" aria-label={["Choose Puppy model", memoryPhrase].filter(Boolean).join(". ")}
-            title={memoryPhrase} data-testid="puppy-header-chip" disabled={!active || !hushhId}
-            className="h-11 min-w-0 max-w-full px-3 text-xs font-normal sm:px-3 sm:text-sm">
-            <span className={cn("size-2 shrink-0 rounded-full", STATE_DOT[machineState])} aria-hidden />
-            <span className="sr-only">{Machine}. </span>
-            <span className="min-w-0 truncate font-medium" title={selected ?? undefined}>{selected ? selected.slice(selected.lastIndexOf("/") + 1) : "Choose model"}</span>
-            {pending ? <Loader2 className="size-3 shrink-0 animate-spin text-muted-foreground" aria-label="Model change pending" /> : null}
-            <ChevronDown className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-          </ShellActionSurface>
+          {inline ? (
+            <button {...trigger} className={cn(CHAT_MODEL_PICKER_CLASSNAME, "inline-flex items-center justify-center touch-manipulation")}>
+              <MaterialRipple variant="none" effect="fade" disableHover disabled={trigger.disabled} />
+              {label}
+            </button>
+          ) : (
+            <ShellActionSurface {...trigger} variant="pill" wrapperClassName="min-w-0 max-w-full" contentClassName="justify-start"
+              className="h-11 min-w-0 max-w-full px-3 text-xs font-normal sm:px-3 sm:text-sm">
+              {label}
+            </ShellActionSurface>
+          )}
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-[min(20rem,calc(100vw-2rem))] p-2" aria-label="Available local models"
+        <PopoverContent align="start" className="max-h-[var(--radix-popover-content-available-height)] w-[min(20rem,calc(100vw-2rem))] overflow-y-auto overscroll-contain p-2" aria-label="Available local models"
           onCloseAutoFocus={(event) => {
             const picked = choiceAfterClose.current;
             if (!active || !picked) return;

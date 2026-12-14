@@ -47,6 +47,7 @@ from hushh_mcp.runtime_settings import (
 )
 
 PrefetchFactory = Callable[[str, FinancePreRouteDecision], Awaitable[Any]]
+STATE_FINANCE_ROUTE_ID = "temp:one_finance_route_id"
 
 _QUOTE_STAGE_TOOLS = frozenset(
     {"get_market_quotes", "get_cached_stock_verdict", "get_stock_verdict"}
@@ -184,13 +185,17 @@ class FinanceSemanticAcceleratorPlugin(BasePlugin):
             score=decision.score,
             elapsed_ms=decision.elapsed_ms,
         )
-        if not decision.matched:
-            return None
-
         session = getattr(invocation_context, "session", None)
         state = getattr(session, "state", None)
-        if isinstance(state, dict) and decision.layer3_slice:
-            state[STATE_FINANCE_LAYER3_PREWARM] = decision.layer3_slice
+        if not decision.matched:
+            if isinstance(state, dict):
+                state.pop(STATE_FINANCE_ROUTE_ID, None)
+            return None
+
+        if isinstance(state, dict):
+            state[STATE_FINANCE_ROUTE_ID] = decision.route_id
+            if decision.layer3_slice:
+                state[STATE_FINANCE_LAYER3_PREWARM] = decision.layer3_slice
 
         # Launch strictly zero-LLM read-only prefetch tasks (never for finance.wallet_cards).
         turn_state = _TurnPrefetchState(owner_id=owner_id, decision=decision)
@@ -234,7 +239,15 @@ class FinanceSemanticAcceleratorPlugin(BasePlugin):
             existing = getattr(config, "thinking_config", None)
             include_thoughts = getattr(existing, "include_thoughts", None)
             try:
-                resolved_level: Any = getattr(genai_types.ThinkingLevel, level, None) or level
+                from hushh_mcp.runtime_providers.gemini_config import thinking_config_for
+
+                model_name = str(getattr(llm_request, "model", None) or "gemini-4-hydrogen")
+                coerced = thinking_config_for(model_name, level, genai_types)
+                resolved_level: Any = (
+                    getattr(coerced, "thinking_level", None)
+                    or getattr(genai_types.ThinkingLevel, level, None)
+                    or level
+                )
                 config.thinking_config = genai_types.ThinkingConfig(
                     thinking_level=resolved_level,
                     **(
