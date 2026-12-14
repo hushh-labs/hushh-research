@@ -141,6 +141,12 @@ def test_worker_requires_exact_identity(client, config, monkeypatch):
     )
 
 
+def test_verifier_rejects_non_mapping_claims(monkeypatch):
+    monkeypatch.setattr(worker.id_token, "verify_oauth2_token", lambda *_: None)
+    with pytest.raises(ValueError, match="Invalid token claims"):
+        worker._verify("synthetic", "https://api.uat.hushh.ai")
+
+
 def test_worker_retries_uncommitted_or_pending_offer(client, monkeypatch):
     monkeypatch.setattr(worker.direct_call_voip, "drain", lambda **_: {})
     monkeypatch.setattr(worker.direct_call_voip, "pending", lambda _: True)

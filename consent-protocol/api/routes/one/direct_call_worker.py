@@ -26,7 +26,10 @@ def _verify(token: str, audience: str) -> dict:
         kwargs["timeout"] = 4
         return request(*args, **kwargs)
 
-    return id_token.verify_oauth2_token(token, bounded, audience)
+    claims = id_token.verify_oauth2_token(token, bounded, audience)
+    if not isinstance(claims, dict):
+        raise ValueError("Invalid token claims")
+    return claims
 
 
 async def _authorize(request: Request, *, retention: bool):
