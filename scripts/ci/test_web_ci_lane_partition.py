@@ -83,6 +83,53 @@ def _one_matching_file_per_pack() -> str:
     return "\n".join(sorted(set(chosen)))
 
 
+def test_web_install_preserves_shared_dependencies() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / ".metadata_never_index").touch()
+        owner, checkout = root / "owner", root / "checkout"
+        shared = owner / "node_modules"
+        shared.mkdir(parents=True)
+        checkout.mkdir()
+        for filename in ("package.json", "package-lock.json"):
+            for directory in (owner, checkout):
+                (directory / filename).write_text("{}")
+        link = checkout / "node_modules"
+        link.symlink_to(shared, target_is_directory=True)
+        marker = shared / ".package-lock.json"
+        marker.write_text("{}")
+
+        def check(expected: int, **options: str) -> str:
+            result = subprocess.run(
+                [_bash(), "-ec", """
+                    source scripts/ci/web-common.sh
+                    web_ci_dir() { echo "$CHECKOUT"; }
+                    npm() { echo "$*"; }
+                    web_ci_install
+                    web_ci_build
+                """],
+                cwd=ROOT,
+                env={**os.environ, "CHECKOUT": str(checkout), "GITHUB_ACTIONS": "false",
+                     "WEB_CI_DEPS_INSTALLED": "0", "WEB_CI_CLEAN_INSTALL": "0", **options},
+                capture_output=True, text=True, check=False,
+            )
+            assert result.returncode == expected, (result.stdout, result.stderr)
+            assert link.is_symlink() and "ci --" not in result.stdout
+            return result.stdout
+
+        assert "run build:webpack" in check(0)
+        check(1, WEB_CI_CLEAN_INSTALL="1")
+        check(1, GITHUB_ACTIONS="true")
+        for filename in ("package.json", "package-lock.json"):
+            (checkout / filename).write_text("different")
+            check(1, WEB_CI_DEPS_INSTALLED="1")
+            (checkout / filename).write_text("{}")
+        marker.unlink()
+        check(1)
+        shared.rmdir()
+        check(1)
+
+
 def test_build_exports_explicit_and_default_backend_origins() -> None:
     names = ("BACKEND_URL", "PYTHON_API_URL", "DEVELOPER_API_URL", "NEXT_PUBLIC_BACKEND_URL",
              "NEXT_PUBLIC_DEVELOPER_API_URL")
@@ -736,6 +783,7 @@ def collect_browser_shards() -> None:
 def main() -> int:
     tests = (
         test_presentation_filter_preserves_interaction_and_lifecycle_cases,
+        test_web_install_preserves_shared_dependencies,
         test_build_exports_explicit_and_default_backend_origins,
         test_targeted_legs_partition_the_matched_packs,
         test_functional_browser_plans_keep_chromium_from_multi_project_packs,
