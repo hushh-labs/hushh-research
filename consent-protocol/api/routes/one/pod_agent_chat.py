@@ -515,6 +515,7 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
     state[STATE_PORTFOLIO_THREAD_ID] = input.thread_id
+    state["temp:one_authenticated_pod_owner"] = owner.owner
     if one_finance_chat_semantic_brain_enabled() and (
         input.portfolio_context or input.plaid_context
     ):

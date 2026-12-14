@@ -234,7 +234,15 @@ class FinanceSemanticAcceleratorPlugin(BasePlugin):
             existing = getattr(config, "thinking_config", None)
             include_thoughts = getattr(existing, "include_thoughts", None)
             try:
-                resolved_level: Any = getattr(genai_types.ThinkingLevel, level, None) or level
+                from hushh_mcp.runtime_providers.gemini_config import thinking_config_for
+
+                model_name = str(getattr(llm_request, "model", None) or "gemini-4-hydrogen")
+                coerced = thinking_config_for(model_name, level, genai_types)
+                resolved_level: Any = (
+                    getattr(coerced, "thinking_level", None)
+                    or getattr(genai_types.ThinkingLevel, level, None)
+                    or level
+                )
                 config.thinking_config = genai_types.ThinkingConfig(
                     thinking_level=resolved_level,
                     **(
