@@ -36,6 +36,8 @@ async def information_chat(
     if not request.message:
         raise HTTPException(status_code=422, detail="message is required")
     try:
+        # InformationChatService executes through run_specialist_adk_turn, where
+        # ProductActivityPlugin already emits execution_observed for agent_personal_information.
         result: dict[str, Any] = await _service().handle_turn(
             user_id=token_data["user_id"],
             message=request.message,
