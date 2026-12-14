@@ -549,7 +549,6 @@ export function RiaPicksList({
   if (!nativeActive) return content;
   const filters: NativeWorkspaceSurfaceRow[] = [];
   if (availableSources.length > 1) filters.push({ key: "list-source", label: "List source", enabled: Boolean(onSourceChange), choices: availableSources.map(source => ({ key: source.id, label: `${source.label}${source.state === "ready" ? "" : ` · ${source.state}`}`, selected: source.id === activeSource?.id, run: () => onSourceChange?.(source.id) })) });
-  filters.push({ key: "tier", label: "Tier", choices: ["all", "ACE", "KING", "QUEEN", "JACK"].map(value => ({ key: value, label: value === "all" ? "All tiers" : value, selected: tierFilter === value, run: () => setTierFilter(value) })) });
   if (sectors.length) filters.push({ key: "sector", label: "Sector", choices: ["all", ...sectors].map(value => ({ key: value, label: value === "all" ? "All sectors" : value, selected: sectorFilter === value, run: () => setSectorFilter(value) })) });
   const companies: NativeWorkspaceSurfaceRow[] = currentPageRows.map((row, index) => {
     const rowCurrency = inferListingCurrency(
@@ -559,7 +558,7 @@ export function RiaPicksList({
     const cap = factsBySymbol[row.quote_symbol || row.symbol]?.market_cap ?? row.company_facts?.market_cap ?? row.market_cap;
     const change = typeof row.change_pct === "number" && Number.isFinite(row.change_pct) ? row.change_pct : undefined;
     return { key: `company:${row.quote_symbol || row.symbol}:${index}`, label: row.symbol, finance: { kind: "security", symbol: row.quote_symbol || row.symbol, artwork: symbolAvatarFallback(row.quote_symbol || row.symbol),
-      price: formatNativeCurrency(row.price, rowCurrency), ...(change === undefined ? {} : { change }), metadata: [row.company_name || row.symbol, row.sector, row.tier || "CORE", typeof cap === "number" && cap > 0 ? `${formatNativeCompactNumber(cap, rowCurrency)} cap` : null, row.degraded ? "Delayed" : null].filter(Boolean).join(" · "),
+      price: formatNativeCurrency(row.price, rowCurrency), ...(change === undefined ? {} : { change }), metadata: [row.company_name || row.symbol, row.sector, typeof cap === "number" && cap > 0 ? `${formatNativeCompactNumber(cap, rowCurrency)} cap` : null, row.degraded ? "Delayed" : null].filter(Boolean).join(" · "),
       ...(change === undefined ? { note: "Change unavailable" } : {}) }, web: true, run: () => setSelectedRow(row) };
   });
   if (!companies.length) companies.push({ key: "no-stocks", label: rows.length ? "No stocks match the current filters." : `No stocks are available in ${activeSource?.label || "this list"}.` });
