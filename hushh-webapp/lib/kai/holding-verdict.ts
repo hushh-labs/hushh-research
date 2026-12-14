@@ -1,7 +1,7 @@
 import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
 
-export type HoldingVerdictAction = "BUY" | "HOLD" | "REDUCE";
+export type HoldingVerdictAction = "BUY" | "HOLD" | "REDUCE" | "UNAVAILABLE";
 
 export interface HoldingPlainVerdict {
   action: HoldingVerdictAction;
@@ -71,8 +71,24 @@ export function buildHoldingPlainVerdict(
   const gain = typeof holding.gainLossValue === "number" && Number.isFinite(holding.gainLossValue)
     ? holding.gainLossValue
     : null;
-  const weight = Number.isFinite(holding.portfolioWeightPct) ? holding.portfolioWeightPct : 0;
+  const weight = holding.portfolioWeightPct;
   const isEtf = looksLikeEtf(holding);
+
+  if (holding.currentPrice === null || holding.marketValue === null || weight === null || !Number.isFinite(weight)) {
+    return {
+      action: "UNAVAILABLE",
+      label: "Incomplete",
+      tone: "neutral",
+      headline: `More information needed for ${symbol}`,
+      reason: holding.currentPrice === null
+        ? "The saved holding has no price."
+        : "The holding’s value or its share of the portfolio is unavailable.",
+      whatToWatch: "Check the price and total in your source statement before reviewing this holding.",
+      isEtf,
+      needsAdvisorReview: false,
+      advisorPrompt: "",
+    };
+  }
 
   const absLossText = gain !== null && gain < 0 ? formatSavedPortfolioMoney(Math.abs(gain), currency) : null;
   const absGainText = gain !== null && gain > 0 ? formatSavedPortfolioMoney(gain, currency) : null;
