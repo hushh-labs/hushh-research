@@ -15,6 +15,7 @@ import {
   formatInfoRequestReference,
   formatLocationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { VaultContext, type VaultContextType } from "@/lib/vault/vault-context";
 import { ConsentCenterService } from "@/lib/services/consent-center-service";
@@ -65,6 +66,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     mockAuthState.user = null;
     mockAuthState.userId = null;
     vi.restoreAllMocks();
+    publishValidatedAuthSessionOwner(null);
     OneLocationStateResource.discardAll();
     CacheService.getInstance().clear();
   });
@@ -119,6 +121,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
   it("coalesces N info-request cards onto one cached Consent Center read without force or focus storms", async () => {
     mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
     mockAuthState.userId = "user-recipient";
+    publishValidatedAuthSessionOwner("user-recipient");
 
     const getCenterSpy = vi
       .spyOn(ConsentCenterService, "getCenter")
@@ -216,6 +219,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
   it("coalesces N location-share cards onto one OneLocationStateResource read without focus or read-event storms", async () => {
     mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
     mockAuthState.userId = "user-owner";
+    publishValidatedAuthSessionOwner("user-owner");
 
     const getStateSpy = vi.spyOn(OneLocationService, "getState").mockResolvedValue({
       ownerGrants: [
@@ -287,6 +291,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
   it("drops stale consent responses and forwards force: true on consent mutations", async () => {
     mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
     mockAuthState.userId = "user-recipient";
+    publishValidatedAuthSessionOwner("user-recipient");
 
     type Deferred<T> = { promise: Promise<T>; resolve: (value: T) => void };
     const defer = <T,>(): Deferred<T> => {
@@ -411,6 +416,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
   it("fences stale location loads and does not flash Ended when applyOwnerGrant runs before state hydrates", async () => {
     mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
     mockAuthState.userId = "user-owner";
+    publishValidatedAuthSessionOwner("user-owner");
 
     let resolveInitial!: (value: Awaited<ReturnType<typeof OneLocationService.getState>>) => void;
     const getStateSpy = vi
@@ -515,6 +521,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
   it("rehydrates newly arrived info-request cards after consentLoaded is already true without refetch loops", async () => {
     mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
     mockAuthState.userId = "user-recipient";
+    publishValidatedAuthSessionOwner("user-recipient");
 
     const getCenterSpy = vi
       .spyOn(ConsentCenterService, "getCenter")
@@ -618,6 +625,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     const authorize = () => {
       mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
       mockAuthState.userId = "user-recipient";
+      publishValidatedAuthSessionOwner("user-recipient");
     };
 
     it.each(["missing", "failed"])("shows a settled %s result and retries the shared ledger only on demand", async (initial) => {
@@ -695,7 +703,10 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
       const view = render(<VaultContext.Provider value={createVaultContext()}>{card(true)}</VaultContext.Provider>);
       await screen.findByText("Live status is temporarily unavailable.");
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-      if (change === "account") mockAuthState.userId = "another-owner";
+      if (change === "account") {
+        mockAuthState.userId = "another-owner";
+        publishValidatedAuthSessionOwner("another-owner");
+      }
       view.rerender(<VaultContext.Provider value={createVaultContext()}>{card(true, change === "bundle" ? SECOND_UUID : SAMPLE_UUID)}</VaultContext.Provider>);
       await screen.findByText("Cancelled");
       await act(async () => finishOld({ ...cancelledBundle(), purpose: "Retired private purpose" }));
@@ -759,6 +770,61 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
       expect(getOwner).toHaveBeenCalledTimes(1);
       expect(cancel).toHaveBeenCalledTimes(1);
       expect(getCenter).not.toHaveBeenCalled();
+    });
+
+
+    it("does not start another owner read after auth retires while user and vault props remain", async () => {
+      authorize();
+      let finishOld!: (value: ReturnType<typeof cancelledBundle>) => void;
+      const oldResponse = new Promise<ReturnType<typeof cancelledBundle>>((resolve) => { finishOld = resolve; });
+      const getOwner = vi.spyOn(PersonProfileService, "getInformationRequest").mockImplementation(() => oldResponse);
+      render(<VaultContext.Provider value={createVaultContext()}>{card(true)}</VaultContext.Provider>);
+      await waitFor(() => expect(getOwner).toHaveBeenCalledTimes(1));
+      act(() => publishValidatedAuthSessionOwner(null));
+      await act(async () => finishOld({ ...cancelledBundle(), purpose: "Retired owner details" }));
+      expect(getOwner).toHaveBeenCalledTimes(1);
+      expect(screen.queryByText("Retired owner details")).not.toBeInTheDocument();
+      expect(screen.queryByText("Cancelled")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+      expect(mockAuthState.userId).toBe("user-recipient");
+    });
+
+
+    it("allows a live owner with a vault bearer to recover without a Firebase user object", async () => {
+      authorize();
+      mockAuthState.user = null;
+      const getOwner = vi.spyOn(PersonProfileService, "getInformationRequest")
+        .mockRejectedValueOnce(new Error("Unavailable")).mockResolvedValue(cancelledBundle());
+      render(<VaultContext.Provider value={createVaultContext()}>{card(true)}</VaultContext.Provider>);
+      await screen.findByText("Live status is temporarily unavailable.");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByText("Cancelled");
+      expect(getOwner).toHaveBeenCalledTimes(2);
+    });
+
+
+    it("hides cached provider labels, status and actions when the live owner is withdrawn", async () => {
+      authorize();
+      const getCenter = vi.spyOn(ConsentCenterService, "getCenter").mockImplementation(async (params) => ({
+        ...emptyLedger,
+        incoming_requests: params.view === "incoming" ? [{ id: "private-request", kind: "incoming_request", status: "pending",
+          action: "request", bundle_id: SAMPLE_UUID, bundle_label: "Personal address", reason: "Current owner only" }] : [],
+      }));
+      render(<DirectMessageSharedLedgerProvider>{card()}</DirectMessageSharedLedgerProvider>);
+      await screen.findByText("Personal address");
+      expect(screen.getByText("Pending")).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Review & respond" })).toBeTruthy();
+      expect(getCenter).toHaveBeenCalledTimes(2);
+      act(() => publishValidatedAuthSessionOwner(null));
+      expect(screen.queryByText("Personal address")).not.toBeInTheDocument();
+      expect(screen.queryByText("Current owner only")).not.toBeInTheDocument();
+      expect(screen.queryByText("Pending")).not.toBeInTheDocument();
+      expect(screen.queryByRole("link")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button")).not.toBeInTheDocument();
+      expect(screen.queryByText("Live status is unavailable here.")).not.toBeInTheDocument();
+      await act(async () => {});
+      expect(getCenter).toHaveBeenCalledTimes(2);
+      expect(mockAuthState.userId).toBe("user-recipient");
     });
 
   });

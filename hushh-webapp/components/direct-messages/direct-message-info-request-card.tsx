@@ -12,7 +12,7 @@
 import Link from "next/link";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/hooks/use-auth";
-import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { getAuthSessionGeneration, isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { VaultContext } from "@/lib/vault/vault-context";
 import {
@@ -172,12 +172,17 @@ export function DirectMessageInfoRequestCard({
   const hasSharedLedger = Boolean(sharedLedger);
   const useOwnerEndpoint = Boolean(senderIsViewer && vaultOwnerToken && isVaultUnlocked);
 
-  const isCurrentScope = useCallback(() => scopeRef.current === scope
-    && getAuthSessionGeneration() === authGeneration
-    && snapshotVaultSessionEpoch() === vaultEpoch, [scope, authGeneration, vaultEpoch]);
+  const isCurrentScope = useCallback(() => {
+    const owner = snapshotValidatedAuthSessionOwner();
+    return Boolean(userId && authGeneration !== null
+      && owner?.userId === userId && owner.generation === authGeneration
+      && isValidatedAuthSessionOwnerCurrent(owner)
+      && scopeRef.current === scope && getAuthSessionGeneration() === authGeneration
+      && snapshotVaultSessionEpoch() === vaultEpoch);
+  }, [scope, userId, authGeneration, vaultEpoch]);
 
   const loadOwnerBundle = useCallback(async () => {
-    if (!useOwnerEndpoint || !vaultOwnerToken) return;
+    if (!useOwnerEndpoint || !vaultOwnerToken || !isCurrentScope()) return;
     if (ownerReadScopeRef.current !== scope) {
       ownerReadScopeRef.current = scope;
       invalidateOwnerBundle?.(bundleId);
@@ -200,7 +205,7 @@ export function DirectMessageInfoRequestCard({
   }, [bundleId, invalidateOwnerBundle, isCurrentScope, ownerBundle, scope, useOwnerEndpoint, vaultOwnerToken]);
 
   const loadStandaloneConsent = useCallback(async (force = false) => {
-    if (hasSharedLedger || useOwnerEndpoint || !user || !userId) return;
+    if (hasSharedLedger || useOwnerEndpoint || !user || !userId || !isCurrentScope()) return;
     const seq = ++sequenceRef.current;
     setRead((previous) => ({ scope, view: previous?.scope === scope ? previous.view : null,
       loading: true, error: null }));
@@ -251,7 +256,7 @@ export function DirectMessageInfoRequestCard({
   const ensureBundleLoaded = sharedLedger?.consent.ensureBundleLoaded;
   const ensureConsentLoaded = sharedLedger?.consent.ensureLoaded;
   useEffect(() => {
-    if (useOwnerEndpoint) return;
+    if (useOwnerEndpoint || !isCurrentScope()) return;
     if (ensureBundleLoaded) {
       void ensureBundleLoaded(bundleId);
       return;
@@ -276,6 +281,7 @@ export function DirectMessageInfoRequestCard({
     bundleId,
     ensureBundleLoaded,
     ensureConsentLoaded,
+    isCurrentScope,
     loadStandaloneConsent,
     useOwnerEndpoint,
   ]);
@@ -292,21 +298,22 @@ export function DirectMessageInfoRequestCard({
     [bundleId, senderIsViewer, sharedLedger, useOwnerEndpoint],
   );
 
-  const currentRead = read?.scope === scope ? read : null;
-  const view = useOwnerEndpoint ? currentRead?.view ?? null : sharedLedger ? sharedView : currentRead?.view ?? null;
-  const loading = useOwnerEndpoint || !sharedLedger ? Boolean(currentRead?.loading) : sharedLedger.consent.loading;
-  const readError = useOwnerEndpoint || !sharedLedger ? currentRead?.error : sharedLedger.consent.error;
-  const error = localError ?? readError;
+  const admitted = isCurrentScope();
+  const currentRead = admitted && read?.scope === scope ? read : null;
+  const view = !admitted ? null : useOwnerEndpoint ? currentRead?.view ?? null : sharedLedger ? sharedView : currentRead?.view ?? null;
+  const loading = admitted && (useOwnerEndpoint || !sharedLedger ? Boolean(currentRead?.loading) : sharedLedger.consent.loading);
+  const readError = !admitted ? null : useOwnerEndpoint || !sharedLedger ? currentRead?.error : sharedLedger.consent.error;
+  const error = admitted ? localError ?? readError : null;
   const locked = senderIsViewer && !isVaultUnlocked && !view;
-  const settled = useOwnerEndpoint || !sharedLedger
+  const settled = admitted && (useOwnerEndpoint || !sharedLedger
     ? Boolean(currentRead && !currentRead.loading)
-    : sharedLedger.consent.loaded || Boolean(sharedLedger.consent.error);
+    : sharedLedger.consent.loaded || Boolean(sharedLedger.consent.error));
   const unavailable = !locked && !view && !loading && settled;
   const [retrying, setRetrying] = useState(false);
   const retryRef = useRef(false);
   useEffect(() => { setLocalError(null); setRetrying(false); retryRef.current = false; }, [scope]);
   const retry = async () => {
-    if (retryRef.current || loading || locked || !user || !userId) return;
+    if (retryRef.current || loading || locked || (!useOwnerEndpoint && !user) || !userId || !isCurrentScope()) return;
     retryRef.current = true;
     setRetrying(true);
     setLocalError(null);
@@ -407,8 +414,9 @@ export function DirectMessageInfoRequestCard({
         </p>
       ) : null}
 
+      {admitted ? (
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        {!locked && user && userId && (unavailable || readError || retrying) ? (
+        {!locked && (useOwnerEndpoint || user) && userId && (unavailable || readError || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={loading || retrying}
             onClick={() => void retry()} className="min-h-11 px-2.5 text-xs">
             {loading || retrying ? "Retrying\u2026" : "Try again"}
@@ -450,6 +458,7 @@ export function DirectMessageInfoRequestCard({
           </Button>
         ) : null}
       </div>
+      ) : null}
     </div>
   );
 }
