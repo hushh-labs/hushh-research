@@ -3,11 +3,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, patch
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
 from api.routes.one import gmail_information_requests as module
+
+pytestmark = pytest.mark.usefixtures("shared_hub_owner")
 
 
 def _app(*, owner_user_id: str = "owner") -> TestClient:

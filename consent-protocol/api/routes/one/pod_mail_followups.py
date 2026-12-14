@@ -90,6 +90,15 @@ async def mail_followups(
                 selection = REQUEST_TYPES[operation].model_validate_json(data)
             except ValidationError:
                 raise _refuse(422, "INVALID_MAIL_REQUEST") from None
+
+            async def free_time(day: str, zone: str):
+                from api.routes.one.pod_calendar_schedule import FreeTime, run_free_time
+
+                result = await run_free_time(
+                    FreeTime(date=day, time_zone=zone, all_windows=True), **door
+                )
+                return result["windows"]
+
             wants_stream = request.headers.get("accept") == "text/event-stream"
             stream = operation == "brief" and wants_stream
             if operation == "draft" and wants_stream:
@@ -101,6 +110,7 @@ async def mail_followups(
                             operation,
                             selection,
                             owner=owner,
+                            free_time=free_time,
                             check=check,
                             consent_token=door["consent_token"],
                             model_factory=private_workspace_model,
@@ -118,6 +128,7 @@ async def mail_followups(
                     check=check,
                     consent_token=door["consent_token"],
                     model_factory=private_workspace_model,
+                    **({"free_time": free_time} if operation == "draft" else {}),
                     **({"progressive": True} if stream else {}),
                 )
 

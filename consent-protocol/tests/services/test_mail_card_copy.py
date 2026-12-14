@@ -221,7 +221,7 @@ def test_a_summary_with_a_figure_the_mail_never_states_is_replaced():
     assert checked["repaired"]["summary_written_by_code"] == 1
 
 
-def test_a_vague_request_shows_who_asked_and_that_no_amount_or_date_was_given():
+def test_a_task_without_a_deadline_keeps_the_ask():
     rows = [
         _row(
             "g1",
@@ -237,7 +237,7 @@ def test_a_vague_request_shows_who_asked_and_that_no_amount_or_date_was_given():
         "pls create new salary as soon as possible",
     )
     [card] = _verify(rows, [item])["attention"]
-    assert card["summary"] == "Asked by Sharuk, with no amount or date stated."
+    assert card["summary"] == "Sharuk asks you to create new salary."
 
 
 def test_a_reason_that_says_today_is_replaced_by_one_that_states_its_dates():
@@ -566,3 +566,99 @@ def test_a_card_saved_with_a_title_before_a_name_is_shown_without_it():
     assert saved["title"].startswith(
         "Confirm meeting with Dr."
     )  # what was saved is never rewritten
+
+
+def test_signed_requester_survives_a_short_quote_and_multi_task_finishing():
+    text = "Please file the minutes and send the agenda. Regards, Noor"
+    rows = [_row("n", name="relay@example.com", text=text)]
+    items = [
+        _item(
+            title,
+            "Noor asks for this.",
+            "Please file the minutes and send the agenda",
+            requester="Noor",
+            summary="Noor asks you to file the minutes and send the agenda.",
+        )
+        for title in ("File the minutes", "Send the agenda")
+    ]
+    [card] = _verify(rows, items)["attention"]
+    assert card["summary"].startswith("Noor asks")
+    assert card["person"] == "relay@example.com"
+    complete = mail_card_copy.finish_card(card, today=NOW.date())
+    assert complete["summary"] == "Noor asks you to file the minutes and send the agenda."
+    for item in items:
+        item.update(
+            reason="Please handle this.",
+            requester="Invented",
+            summary="Invented asks you to send the agenda.",
+        )
+    [card] = _verify(rows, items)["attention"]
+    assert "Invented" not in mail_card_copy.finish_card(card, today=NOW.date())["summary"]
+
+
+def test_grounded_delegated_meeting_does_not_offer_owner_availability():
+    text = "Please ask Sam for times for my missed intake call. Thanks, Jo"
+    item = _item(
+        "Ask Sam for times for Jo",
+        "Jo asks you to ask Sam for times.",
+        text,
+        requester="Jo",
+        delegated_event="intake call",
+        reschedule_missed=True,
+    )
+    rows = [_row("intake", text=text)]
+    [card] = _verify(rows, [item])["attention"]
+    assert card["title"] == "Ask Sam for times for Jo (missed intake call)"
+    assert not card["obligations"][0].get("reschedule_missed")
+    item.update(delegated_event="made up")
+    [card] = _verify(rows, [item])["attention"]
+    assert "made up" not in card["title"]
+    assert card["obligations"][0]["reschedule_missed"]
+
+
+def test_keep_missed_time_when_combined_sentences_exceed_limit():
+    card = {
+        "person": "Nia",
+        "obligations": [
+            {
+                "title": "Reschedule walkthrough",
+                "summary": "Nia missed the building walkthrough on 8 Dec at 14:00 and asks you to propose a new time.",
+                "reschedule_missed": True,
+            },
+            {"title": "Send the revised floor maps", "due": {"date": "2026-12-16"}},
+        ],
+    }
+    result = mail_card_copy.finish_card(card, today=NOW.date())["summary"]
+    assert "8 Dec at 14:00" in result and "16 December" in result and len(result) <= 140
+
+
+@pytest.mark.parametrize("suffix", ["'s", "’s"])
+def test_signed_name_possessive_must_still_be_grounded(suffix):
+    text = "Ina missed my intake call. Please ask Sam for times. Thanks, Jo"
+    item = _item(
+        "Ask Sam for new times",
+        "Jo asks you to ask Sam for times.",
+        text,
+        requester="Jo",
+        delegated_event="intake call",
+        summary=f"Jo asks Sam for times after Ina missed Jo{suffix} intake call.",
+    )
+    rows = [_row("intake", text=text)]
+    [card] = _verify(rows, [item])["attention"]
+    assert card["summary"] == item["summary"]
+    item["summary"] = item["summary"].replace("Jo" + suffix, "Dana" + suffix)
+    [card] = _verify(rows, [item])["attention"]
+    assert card["summary"] == item["reason"]
+
+
+@pytest.mark.parametrize("link", ["with", "to"])
+def test_long_title_shares_only_the_same_participant_and_keeps_both_rows(link):
+    tasks = [
+        {"title": f"Propose new walkthrough time {link} Nia", "reschedule_missed": True},
+        {"title": "Send the floor maps to Nia"},
+    ]
+    result = mail_card_copy.finish_card({"obligations": tasks})
+    assert result["title"] == f"Propose new walkthrough time {link} Nia and send floor maps"
+    assert result["obligations"][1]["title"] == tasks[1]["title"]
+    tasks[1]["title"] = "Send the floor maps to Uma"
+    assert mail_card_copy.finish_card({"obligations": tasks})["title"].endswith("1 more")

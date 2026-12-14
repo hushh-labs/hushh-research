@@ -450,7 +450,7 @@ def _hub_bridged_credential(
             account_id=account_id or "default",
         )
     except PodHubUnavailable:
-        return None
+        raise ConnectorCredentialsUnavailable("Google connection lookup unavailable") from None
     status = str(body.get("status") or STATUS_ABSENT)
     if status not in {STATUS_CONNECTED, STATUS_NEEDS_REAUTH}:
         _HUB_GRANT_CACHE[slot] = (None, now + 5.0)

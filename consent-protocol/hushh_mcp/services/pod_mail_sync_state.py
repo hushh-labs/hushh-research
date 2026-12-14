@@ -106,9 +106,11 @@ def fingerprint(identity: str) -> str:
     # model either.
     attention = copy.deepcopy(properties.get("attention", {}))
     item = attention.get("items", {})
-    item.get("properties", {}).pop("summary", None)
+    optional = {"summary", "requester", "reschedule_missed", "delegated_event"}
+    for field in optional:
+        item.get("properties", {}).pop(field, None)
     if "required" in item:
-        item["required"] = [name for name in item["required"] if name != "summary"]
+        item["required"] = [name for name in item["required"] if name not in optional]
     if attention:
         properties["attention"] = attention
     shape = json.dumps(
@@ -242,7 +244,17 @@ class MailboxLedger:
         unverified: set[str] = set()
         effective, _ = self._effective(now)
         for thread, entry in self.threads.items():
-            attention.extend(effective[thread].cards)
+            retry = entry[4]
+            # Keep verified fragments in the ledger, but do not publish an incomplete
+            # set of obligations during a short retry. Other threads stay visible.
+            recovering = (
+                retry
+                and "attention" in retry["sections"]
+                and int(retry.get("n") or 1) < UNVERIFIED_RECOVERY_ATTEMPTS
+                and not (retry.get("why") and set(retry["why"]) <= _PATIENT_REASONS)
+            )
+            if not recovering:
+                attention.extend(effective[thread].cards)
             updates.extend(item for item in entry[3] if _is_recent(item, entry[1], now))
             if entry[4]:
                 unverified.update(entry[4]["sections"])
