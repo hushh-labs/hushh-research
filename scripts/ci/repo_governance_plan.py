@@ -300,7 +300,9 @@ KNOWN_ROOTS = frozenset(
     {
         ".agents", ".github", ".githooks", "LICENSES", "archive", "artifacts", "bin", "clawhub", "config",
         "consent-protocol", "contracts", "data", "deploy", "docs", "hushh-webapp",
-        "ios", "android", "packages", "scripts", "skillsagentic", "tests",
+        "ios", "android", "packages", "scripts", "tests",
+        # Recognize removal of retired root skillsagentic/ bundles during branch syncs.
+        "skillsagentic",
     }
 )
 KNOWN_ROOT_FILES = frozenset(
