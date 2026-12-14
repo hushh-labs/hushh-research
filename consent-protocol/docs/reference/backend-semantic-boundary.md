@@ -386,7 +386,16 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
 - Dev acceptance covers duplicate titles, editing a saved goal without
   creating a second one, and explicit completion of a goal and linked task.
 
-### Declared: Scheduled private-agent runs in Dev Chat
+### Declared: Scheduled private-agent runs in Chat
+
+- Dev and UAT can present a new private schedule for review. Keep management
+  of saved runs in Dev Chat. Production and unidentified builds must not
+  project an activation button from the tool result. The client must also
+  admit the build, owner, vault session and current message.
+- A generic visual preview carries no approval. Never convert a schedule
+  confirmation, dismissal or goal save into a new user message. A stale
+  preview needs a fresh bound review. A schedule is confirmed only by the
+  scheduler's response for that request.
 
 - The private agent decides what the owner wants to run and which details are
   missing. It returns typed terms through `propose_pod_schedule` and can ask

@@ -434,7 +434,7 @@ import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
 import { ChatAgentScheduleReview } from "@/components/scheduled-tasks/chat-agent-schedule-review";
 import { ChatScheduleControlReview } from "@/components/scheduled-tasks/chat-schedule-control-review";
-import type { PodScheduleReview } from "@/lib/agent/pod-schedule-proposal";
+import { canReviewPodSchedule, type PodScheduleReview } from "@/lib/agent/pod-schedule-proposal";
 import { calendarSlotInstruction, calendarSlotProposalError, calendarSlotStarts, type CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { isCalendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 import { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
@@ -8792,7 +8792,7 @@ export function AgentChatWorkspace({
       if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
         !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
       if ("instruction" in proposal || "operation" in proposal) {
-        if (!areScheduledTasksAvailable() || resolveDiagnosticEnvironment() !== "development") return;
+        if (!areScheduledTasksAvailable() || !canReviewPodSchedule(proposal, resolveDiagnosticEnvironment())) return;
         hasPodScheduleReview = true;
       }
       setScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
@@ -12189,7 +12189,8 @@ export function AgentChatWorkspace({
     messages.some(message => message.role === "assistant" && message.id === scheduleReview.assistantId &&
       !message.receiptRedacted && !message.consentAccessEnded) &&
     (!("instruction" in scheduleReview.proposal || "operation" in scheduleReview.proposal) ||
-      (conversationalGoals && latestVisibleMessage?.id === scheduleReview.assistantId &&
+      (canReviewPodSchedule(scheduleReview.proposal, resolveDiagnosticEnvironment()) &&
+        latestVisibleMessage?.id === scheduleReview.assistantId &&
         latestVisibleMessage.status === "done" && !latestVisibleMessage.restoredFromHistory &&
         !redactedAnswerIds.has(latestVisibleMessage.id)));
   const activeLocationProposal = locationChatReviewEnabled

@@ -36,7 +36,6 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_drive_share_review_surface,
     build_finance_portfolio_surface,
     build_finance_share_surface,
-    build_goal_plan_surface,
     build_mail_brief_surface,
     build_mail_draft_review_surface,
     build_market_movers_surface,
@@ -45,7 +44,6 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_portfolio_optimizer_surface,
     build_portfolio_picker_surface,
     build_portfolio_upload_surface,
-    build_schedule_proposal_surface,
     build_sensitive_code_surface,
     build_stock_decision_surface,
     build_stock_preview_surface,
@@ -833,53 +831,6 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 )
             ]
 
-        if tool_name == POD_SCHEDULE_TOOL:
-            from hushh_mcp.one_adk.morphy_a2ui import format_human_a2ui_datetime
-
-            sched = pod_schedule_proposal_from_result(payload)
-            if sched:
-                cadence = str(sched["repeat"]).capitalize()
-                if sched.get("run_at"):
-                    human_run = (
-                        format_human_a2ui_datetime(sched["run_at"]) or str(sched["run_at"])[:16]
-                    )
-                    cadence = f"{cadence} · {human_run}"
-                return [
-                    build_schedule_proposal_surface(
-                        title=sched["title"],
-                        cadence_label=cadence,
-                        instruction_summary=sched["instruction"],
-                        timezone_label=sched["timezone"],
-                    )
-                ]
-
-        if tool_name == GOAL_PLAN_TOOL:
-            goal = goal_plan_proposal_from_result(payload)
-            if goal:
-                approaches = [
-                    {
-                        "id": str(item.get("id") or f"opt_{idx}"),
-                        "label": str(item.get("label") or item.get("title") or "Option"),
-                        "detail": str(item.get("detail") or item.get("summary") or ""),
-                    }
-                    for idx, item in enumerate(goal.get("approaches") or [])
-                    if isinstance(item, dict)
-                ]
-                milestones = [
-                    str(m.get("title") if isinstance(m, dict) else m)
-                    for m in (goal.get("milestones") or goal.get("steps") or [])
-                    if str(m.get("title") if isinstance(m, dict) else m).strip()
-                ]
-                return [
-                    build_goal_plan_surface(
-                        title=str(goal.get("title") or "Goal plan"),
-                        target_date=str(goal.get("target_date") or goal.get("targetDate") or "")
-                        or None,
-                        approaches=approaches,
-                        milestones=milestones,
-                    )
-                ]
-
         if tool_name in {"inspect_browser_task", "resume_browser_task"}:
             raw_binding = payload.get("binding")
             binding: dict[str, Any] = raw_binding if isinstance(raw_binding, dict) else {}
@@ -1377,10 +1328,14 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
             if proposal:
                 parts.append({"functionResponse": {"name": response.name, "response": proposal}})
             continue
-        if (
-            response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL)
-            and os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
-        ):
+        if response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL):
+            # Only a live typed review owns the terms. A visual fallback would
+            # turn confirmation into another chat prompt without a proposal.
+            environment = os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower()
+            if environment != "dev" and not (
+                environment == "uat" and response.name == POD_SCHEDULE_TOOL
+            ):
+                continue
             project = (
                 pod_schedule_control_from_result
                 if response.name == POD_SCHEDULE_CONTROL_TOOL
