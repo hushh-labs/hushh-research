@@ -1232,6 +1232,7 @@ def build_connector_status_surface(
     norm_status = (status or "connect_required").strip().lower()
     sid = surface_id or f"connector_{key}_{uuid4().hex[:12]}"
 
+    review_access = norm_status in {"unavailable", "permission_required"}
     is_connected = norm_status in {"connected", "ok", "api_available", "manage_available", "ready"}
     is_reconnect = norm_status in {"reconnect_required", "reconnect_needed", "expired"}
     is_owner_cloud_only = norm_status in {"owner_cloud_required", "unsupported_custody"}
@@ -1246,6 +1247,10 @@ def build_connector_status_surface(
         badge_label = "Owner cloud required"
         badge_role = "warning"
         card_title = f"{label} requires Deploy to Your Own Cloud"
+    elif review_access:
+        badge_label = "Check failed" if norm_status == "unavailable" else "Permission required"
+        badge_role = "warning"
+        card_title = f"Review {label} access"
     elif is_reconnect:
         badge_label = "Reconnect required"
         badge_role = "warning"
@@ -1355,10 +1360,10 @@ def build_connector_status_surface(
             }
         )
 
-    if is_owner_cloud_only:
+    if is_owner_cloud_only or review_access:
         actions = [
             {
-                "label": "Deployment settings",
+                "label": "Deployment settings" if is_owner_cloud_only else "Review access",
                 "intent": f"connector.open_hub:{key}",
                 "variant": "outline",
                 "density": "default",
@@ -1442,7 +1447,7 @@ def build_connector_status_surface(
         title=card_title,
         subtitle="One uses only what you allow, and your sign-in stays private to you.",
         capability_accent=accent,
-        semantic_role="warning" if (is_reconnect or is_owner_cloud_only) else None,
+        semantic_role="warning" if (is_reconnect or is_owner_cloud_only or review_access) else None,
         body_ids=body_ids,
         components=components,
         footer_actions=actions,
