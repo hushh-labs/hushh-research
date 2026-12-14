@@ -78,11 +78,8 @@ web_ci_build() {
   web_dir="$(web_ci_dir)"
   cd "$web_dir"
 
-  local build_script=build
-  # Turbopack cannot resolve linked dependencies outside the project root.
-  if [ -L node_modules ]; then build_script=build:webpack; fi
-
-  BACKEND_URL="${BACKEND_URL:-https://api.example.com}" \
+  # Keep both entrypoints visible to the protected pipeline scanner.
+  local -x BACKEND_URL="${BACKEND_URL:-https://api.example.com}" \
   PYTHON_API_URL="${PYTHON_API_URL:-${BACKEND_URL:-https://api.example.com}}" \
   DEVELOPER_API_URL="${DEVELOPER_API_URL:-${BACKEND_URL:-https://api.example.com}}" \
   NEXT_PUBLIC_BACKEND_URL="${NEXT_PUBLIC_BACKEND_URL:-${BACKEND_URL:-https://api.example.com}}" \
@@ -93,8 +90,14 @@ web_ci_build() {
   NEXT_PUBLIC_FIREBASE_PROJECT_ID="${NEXT_PUBLIC_FIREBASE_PROJECT_ID:-dummy-project}" \
   NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET="${NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET:-dummy-project.appspot.com}" \
   NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID="${NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID:-123456789}" \
-  NEXT_PUBLIC_FIREBASE_APP_ID="${NEXT_PUBLIC_FIREBASE_APP_ID:-1:123456789:web:abcdef123456}" \
-  npm run "$build_script"
+  NEXT_PUBLIC_FIREBASE_APP_ID="${NEXT_PUBLIC_FIREBASE_APP_ID:-1:123456789:web:abcdef123456}"
+
+  # Turbopack cannot resolve linked dependencies outside the project root.
+  if [ -L node_modules ]; then
+    npm run build:webpack
+  else
+    npm run build
+  fi
 }
 
 web_ci_changed_files() {
