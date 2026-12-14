@@ -81,9 +81,11 @@ def connector_postgres_url():
     if not all((bindir / tool).is_file() for tool in ("initdb", "pg_ctl")):
         pytest.fail("Connector concurrency acceptance requires server, not client-only PostgreSQL")
     directory = Path(tempfile.mkdtemp(prefix="one-connector-pg-", dir="/tmp"))
+    (directory / ".metadata_never_index").touch()
     # Only the Unix socket needs a short path. Keep the much larger database
     # files under the caller's temporary storage (for example an external disk).
     data_directory = Path(tempfile.mkdtemp(prefix="one-connector-pgdata-"))
+    (data_directory / ".metadata_never_index").touch()
     data = data_directory / "data"
     started = False
 
@@ -106,6 +108,7 @@ def connector_postgres_url():
                 "trust",
                 "-U",
                 "connector_test",
+                "--no-sync",
                 "--no-locale",
                 "--encoding=UTF8",
             )

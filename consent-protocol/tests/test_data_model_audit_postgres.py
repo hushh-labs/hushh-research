@@ -39,6 +39,7 @@ def _audit_template_data(bindir: Path, env: dict[str, str]) -> Path:
         return cached
 
     holder = Path(tempfile.mkdtemp(prefix=f"hussh-pkm-audit-tpl-{os.getpid()}-"))
+    (holder / ".metadata_never_index").touch()
     owner_pid = os.getpid()
 
     def _cleanup(target: Path = holder, pid: int = owner_pid) -> None:
@@ -80,9 +81,11 @@ def isolated_postgres():
     # A private short path fits PostgreSQL's Unix socket limit. There is no TCP
     # listener, existing cluster, supplied connection string, or personal record.
     directory = Path(tempfile.mkdtemp(prefix="hussh-pkm-audit-", dir="/tmp"))
+    (directory / ".metadata_never_index").touch()
     # Socket names stay short while database storage respects TMPDIR. A large
     # parallel rehearsal must not fill the system disk to preserve that limit.
     data_directory = Path(tempfile.mkdtemp(prefix="hussh-pkm-audit-data-"))
+    (data_directory / ".metadata_never_index").touch()
     data = data_directory / "data"
     started = False
     pg_env = os.environ.copy()
@@ -111,6 +114,7 @@ def isolated_postgres():
                     "trust",
                     "-U",
                     "audit_fixture_owner",
+                    "--no-sync",
                     "--no-locale",
                     "--encoding=UTF8",
                 )

@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -74,6 +75,7 @@ def _ensure_template_cache_root() -> Path:
     ):
         _TEMPLATE_DATA_DIRS.clear()
         root = Path(tempfile.mkdtemp(prefix=f"hushh-pg-tpl-{pid}-"))
+        (root / ".metadata_never_index").touch()
         os.chmod(root, 0o777)  # noqa: S103 - disposable local test fixture cache
         _TEMPLATE_CACHE_ROOT = root
         _TEMPLATE_CACHE_PID = pid
@@ -130,7 +132,24 @@ def _postgres_user_exists() -> bool:
         return False
 
 
-class TempPostgres:
+class _Database:
+    def __init__(self, connection: Any) -> None:
+        self._conn = connection
+
+    def apply_file(self, path: Path) -> None:
+        sql = path.read_text(encoding="utf-8")
+        with self._conn.cursor() as cur:
+            cur.execute(sql)
+
+    def execute(self, sql: str, params: Any = None) -> list[tuple]:
+        with self._conn.cursor() as cur:
+            cur.execute(sql, params)
+            if cur.description is None:
+                return []
+            return cur.fetchall()
+
+
+class TempPostgres(_Database):
     """initdb + pg_ctl + real migrations, unix-socket only, disposable."""
 
     def __init__(self) -> None:
@@ -138,6 +157,7 @@ class TempPostgres:
         if self.bin is None:
             raise RuntimeError("no PostgreSQL binaries found")
         self.dir = tempfile.mkdtemp(prefix="hushh-pkm-oracle-")
+        (Path(self.dir) / ".metadata_never_index").touch()
         # World-writable ON PURPOSE, and only for this throwaway dir: when the
         # suite runs as root the server itself must run as the unprivileged
         # `postgres` user (initdb refuses root), which then needs to create the
@@ -146,7 +166,7 @@ class TempPostgres:
         os.chmod(self.dir, 0o777)  # noqa: S103
         self.port = self._free_port()
         self._as_postgres = os.geteuid() == 0 and _postgres_user_exists()
-        self._conn: Any = None
+        super().__init__(None)
         self._lease = None
 
     @staticmethod
@@ -304,17 +324,17 @@ class TempPostgres:
 
         self.start_with_recipe(f"default:{digest.hexdigest()}", _populate_default)
 
-    def apply_file(self, path: Path) -> None:
-        sql = path.read_text(encoding="utf-8")
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
+    @contextmanager
+    def database(self, name: str):
+        """Connect to a fixture database without starting another postmaster."""
+        import psycopg2
 
-    def execute(self, sql: str, params: Any = None) -> list[tuple]:
-        with self._conn.cursor() as cur:
-            cur.execute(sql, params)
-            if cur.description is None:
-                return []
-            return cur.fetchall()
+        conn = psycopg2.connect(host=self.dir, port=self.port, user="hushh", dbname=name)
+        try:
+            conn.autocommit = True
+            yield _Database(conn)
+        finally:
+            conn.close()
 
     # -- the engine transport ---------------------------------------------------------
 

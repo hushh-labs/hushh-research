@@ -70,6 +70,8 @@ def test_disposable_process_lease_excludes_a_second_owner(monkeypatch):
     fcntl = pytest.importorskip("fcntl")
     monkeypatch.delenv("ONE_COMMAND_TEST_PG_MANIFEST", raising=False)
     with cluster_lease() as lease:
+        with pytest.raises(RuntimeError, match="Nested disposable"):
+            cluster_lease()
         with open(lease.name, "a+") as contender, pytest.raises(BlockingIOError):
             fcntl.flock(contender, fcntl.LOCK_EX | fcntl.LOCK_NB)
     with cluster_lease() as next_owner:

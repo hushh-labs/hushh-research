@@ -80,6 +80,7 @@ def referral_replay_postgres():
         pytest.skip("PostgreSQL server binaries are incomplete")
 
     directory = Path(tempfile.mkdtemp(prefix="hussh-referral-replay-"))
+    (directory / ".metadata_never_index").touch()
     data = directory / "data"
     port = 20000 + secrets.randbelow(40000)
     started = False
@@ -103,6 +104,7 @@ def referral_replay_postgres():
                 "trust",
                 "-U",
                 "referral_fixture_owner",
+                "--no-sync",
                 "--no-locale",
                 "--encoding=UTF8",
             )
