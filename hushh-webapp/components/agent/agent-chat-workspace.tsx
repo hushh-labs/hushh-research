@@ -1,4 +1,5 @@
 "use client";
+import { BookingWorkspace } from "@/components/calendar/booking-workspace";
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import dynamic from "next/dynamic";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
@@ -737,6 +738,7 @@ import {
   IDLE_AGENT_SUBTITLE,
   chatHeaderSubtitle,
 } from "./workspace/agent-bubble";
+import { CHAT_JUMP_CLASSNAME, CHAT_MODEL_PICKER_CLASSNAME, CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME } from "@/components/agent/chat-message-styles";
 import {
   ChatAuxiliarySectionErrorBoundary,
   ChatTranscriptRowErrorBoundary,
@@ -937,7 +939,7 @@ type HeaderScrollCompactionState = {
   progress: number;
   direction: -1 | 0 | 1;
   directionalDistance: number;
-  splitSection: HTMLElement | null;
+  scroller: HTMLElement;
   identityEl: HTMLElement | null;
   headerEl: HTMLElement | null;
   lastFormatted: string;
@@ -1006,23 +1008,17 @@ export function syncHeaderScrollCompaction(
   // so rubber-band rebound never yanks the header character/pill back out.
   const rawScrollTop = options?.scrollTop ?? scroller.scrollTop;
   const scrollTop = Math.min(maxScrollTop, Math.max(0, rawScrollTop));
-  let state = options?.reset
-    ? undefined
-    : headerScrollCompactionStates.get(scroller);
-
-  if (!state) {
-    const previous = headerScrollCompactionStates.get(scroller);
-    if (previous) {
-      if (previous.pendingRaf !== 0 && typeof window !== "undefined") {
-        window.cancelAnimationFrame(previous.pendingRaf);
-      }
-      if (typeof window !== "undefined") {
-        window.clearTimeout(previous.settleTimer);
-        window.clearTimeout(previous.settleClearTimer);
-      }
+  // Both retained transcripts drive one header. A switch must retire the
+  // outgoing scroll gesture, including its delayed snap-to-rest callback.
+  const splitSection = scroller.closest<HTMLElement>("[data-one-chat-split-section]");
+  if (!splitSection || (splitSection.dataset.agentSurfaceMode === "puppy" && scroller.hasAttribute("data-one-transcript-viewport"))) return;
+  let state = headerScrollCompactionStates.get(splitSection);
+  if (!state || options?.reset || state.scroller !== scroller) {
+    if (state && typeof window !== "undefined") {
+      if (state.pendingRaf) window.cancelAnimationFrame(state.pendingRaf);
+      window.clearTimeout(state.settleTimer);
+      window.clearTimeout(state.settleClearTimer);
     }
-    const splitSection = scroller.closest<HTMLElement>("[data-one-chat-split-section]");
-    if (!splitSection) return;
     const headerEl = splitSection.querySelector<HTMLElement>(":scope > .agent-chat-header");
     const identityEl = headerEl?.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]') ?? null;
     const initialProgress =
@@ -1034,7 +1030,7 @@ export function syncHeaderScrollCompaction(
       progress: initialProgress,
       direction: 0,
       directionalDistance: 0,
-      splitSection,
+      scroller,
       identityEl,
       headerEl,
       lastFormatted: "",
@@ -1043,15 +1039,10 @@ export function syncHeaderScrollCompaction(
       settleTimer: 0,
       settleClearTimer: 0,
     };
-    headerScrollCompactionStates.set(scroller, state);
+    headerScrollCompactionStates.set(splitSection, state);
   } else {
-    if (!state.splitSection?.isConnected) {
-      state.splitSection = scroller.closest<HTMLElement>("[data-one-chat-split-section]");
-      if (!state.splitSection) return;
-      state.headerEl = state.splitSection.querySelector<HTMLElement>(":scope > .agent-chat-header");
-      state.identityEl = state.headerEl?.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]') ?? null;
-    } else if (!state.identityEl?.isConnected) {
-      state.headerEl = state.splitSection.querySelector<HTMLElement>(":scope > .agent-chat-header");
+    if (!state.identityEl?.isConnected) {
+      state.headerEl = splitSection.querySelector<HTMLElement>(":scope > .agent-chat-header");
       state.identityEl = state.headerEl?.querySelector<HTMLElement>('[data-agent-chat-header-region="identity"]') ?? null;
     }
 
@@ -1080,8 +1071,7 @@ export function syncHeaderScrollCompaction(
   const activeState = state;
   const flush = (settling: boolean) => {
     activeState.pendingRaf = 0;
-    const splitSection = activeState.splitSection;
-    if (!splitSection?.isConnected) return;
+    if (!splitSection.isConnected) return;
     const p = activeState.progress;
     const clamped = p <= 0.0005 ? 0 : p >= 0.9995 ? 1 : p;
     const formatted = clamped.toFixed(4);
@@ -1574,9 +1564,7 @@ export function AgentChatWorkspace({
     if (generated) setInput(current => clearGeneratedDriveSearchDraft(current, generated));
   }, [conversationId, applicationOwnerId, isVaultUnlocked, vaultSessionEpoch, setInput]);
 
-  useLayoutEffect(() => {
-    syncHeaderScrollCompaction(transcriptRef.current, { reset: true });
-  }, [conversationId, isPuppySurface]);
+
   // Ratings for this conversation, keyed by message id. Durable, so a reload
   // and a conversation switch both keep what the person said about an answer.
   const [messageRatings, setMessageRatings] = useState<
@@ -1623,6 +1611,15 @@ export function AgentChatWorkspace({
     vaultSessionEpoch,
   );
   const { conversations: puppyConversations, activeId: puppyConversationId } = puppyHistory;
+  const puppyLayerRef = useRef<HTMLDivElement>(null);
+  const headerConversationId = isPuppySurface ? puppyConversationId : conversationId;
+  useLayoutEffect(() => {
+    const layer = puppyLayerRef.current;
+    const viewport = isPuppySurface
+      ? layer?.querySelector<HTMLElement>('[data-puppy-chat-active="true"]') ?? layer
+      : transcriptRef.current;
+    syncHeaderScrollCompaction(viewport, { reset: true });
+  }, [headerConversationId, isPuppySurface]);
   const [messages, setMessages] = useState<AgentMessage[]>(() => {
     if (initialActiveSession && initialActiveSession.messages.length > 0) {
       return initialActiveSession.messages;
@@ -13415,23 +13412,27 @@ export function AgentChatWorkspace({
   // draft that grows to several lines never covers the last message.
   useEffect(() => {
     const stack = isCanonicalChatRoute ? agentDockFrame : composerStackRef.current;
+    // Both retained layers share one dock and the same bottom edge. Publish
+    // at the stage so a newly selected private thread inherits it immediately.
     const transcript = transcriptRef.current;
-    if (!stack || !transcript || isPuppySurface || typeof ResizeObserver === "undefined") return;
+    const stage = transcript?.closest<HTMLElement>("[data-agent-surface-stage]") ?? transcript;
+    if (!stack || !transcript || !stage || typeof ResizeObserver === "undefined") return;
     const publish = () => {
       const height = `${Math.ceil(isCanonicalChatRoute && nativeDockPorts?.layout ? nativeDockPorts.layout.frame.height : stack.getBoundingClientRect().height)}px`;
       const nativeLayout = isCanonicalChatRoute && nativeDockPorts?.owned ? nativeDockPorts.layout : null;
       const occlusion = nativeLayout && nativeLayout.viewport.width === window.innerWidth && nativeLayout.viewport.height === window.innerHeight
-        ? `${Math.max(0, Math.ceil(transcript.getBoundingClientRect().bottom - nativeLayout.frame.y + 16))}px`
+        ? `${Math.max(0, Math.ceil(stage.getBoundingClientRect().bottom - nativeLayout.frame.y + 16))}px`
         : "";
       // Read geometry before changing padding, and leave identical observer
       // deliveries alone.
-      if (transcript.style.getPropertyValue("--agent-chat-composer-stack-height") !== height) {
-        transcript.style.setProperty("--agent-chat-composer-stack-height", height);
+      if (stage.style.getPropertyValue("--agent-chat-composer-stack-height") !== height) {
+        stage.style.setProperty("--agent-chat-composer-stack-height", height);
       }
-      if (transcript.style.getPropertyValue("--agent-chat-native-occlusion") !== occlusion) {
-        if (occlusion) transcript.style.setProperty("--agent-chat-native-occlusion", occlusion);
-        else transcript.style.removeProperty("--agent-chat-native-occlusion");
+      if (stage.style.getPropertyValue("--agent-chat-native-occlusion") !== occlusion) {
+        if (occlusion) stage.style.setProperty("--agent-chat-native-occlusion", occlusion);
+        else stage.style.removeProperty("--agent-chat-native-occlusion");
       }
+      if (isPuppySurface) return;
       // A keyboard can move the dock without changing its measured height.
       // Follow the displayed turn only while the composer owns the keyboard
       // and the reader was explicitly following the end before the resize.
@@ -14550,7 +14551,7 @@ export function AgentChatWorkspace({
                   on the screen being looked at. Gated, not merely hidden: the
                   write must not stay reachable from the on-device surface. */}
               {isPuppySurface && puppyLiveOnBuild && hasInlineModelPicker ?
-                <div ref={setPuppyPickerHost} className="min-w-0 max-w-56" /> : null}
+                <div ref={setPuppyPickerHost} data-puppy-inline-picker className="flex min-w-0 items-center" /> : null}
               {modelPreference?.source === "owner_pod" && !isPuppySurface && hasInlineModelPicker
                 ? <OneModelConnection connection={modelPreference} /> : null}
               {canPickOneModel && modelPreference && !isPuppySurface && hasInlineModelPicker ? (
@@ -14566,7 +14567,7 @@ export function AgentChatWorkspace({
                     aria-label="One's model"
                     aria-busy={modelPreferenceSaving || undefined}
                     title={`Running ${formatOwnerModelDisplayLabel(modelPreference.effective_provider, modelPreference.effective_model)}`}
-                    className="agent-chat-model-picker relative !h-9 !min-h-9 w-auto max-w-[7.5rem] shrink-0 gap-1.5 overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-2.5 py-0 text-[12px] font-medium leading-none text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] active:enabled:duration-0 hover:bg-[color:var(--app-shell-surface-bg-hover)] hover:text-foreground dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:hover:border-white/[0.2] lg:max-w-[9rem] xl:max-w-[13.5rem]"
+                    className={CHAT_MODEL_PICKER_CLASSNAME}
                   >
                     <MaterialRipple variant="none" effect="fade" disableHover disabled={modelPreferenceSaving} />
                     {/* The verified catalog owns labels; Hydrogen preserves full brand denotation with a crisp compact narrow label. */}
@@ -14775,7 +14776,14 @@ export function AgentChatWorkspace({
           >
             {puppyEverOpened ? (
               <div
+                ref={puppyLayerRef}
                 data-puppy-surface-layer="true"
+                onScrollCapture={event => {
+                  const node = event.target;
+                  if (isPuppySurface && node instanceof HTMLElement && node.dataset.puppyChatActive === "true") {
+                    syncHeaderScrollCompaction(node);
+                  }
+                }}
                 aria-hidden={!isPuppySurface || undefined}
                 inert={isHistoryDrawerOpen || !isPuppySurface}
                 className={cn(
@@ -14790,13 +14798,12 @@ export function AgentChatWorkspace({
                     key={`${applicationOwnerId}:${vaultSessionEpoch}`}
                     pickerHost={puppyPickerHost}
                     history={puppyHistory}
-                    active={isPuppySurface && isVaultUnlocked}
+                    active={isPuppySurface && isVaultUnlocked && (!isCanonicalChatRoute || isCanonicalChatActive)}
                     sharedDock={isCanonicalChatRoute}
                     composerDisabled={isHistoryDrawerOpen || !isPuppySurface}
                     conversations={puppyConversations}
                     activeConversationId={puppyConversationId}
                     onCreateConversation={handleCreateNewPuppyChat}
-                    className="lg:px-8"
                   />
                 ) : isPuppySurface ? (
                   <section
@@ -14977,15 +14984,12 @@ export function AgentChatWorkspace({
                 clearTranscriptProgrammaticScroll();
                 transcriptUserScrollRef.current = true;
               }}
-              className={cn(
-                "h-full w-full touch-pan-y overscroll-y-contain overflow-y-auto px-4 pt-5 scroll-pt-[calc(148px+var(--agent-chat-header-safe-top,0px))] [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5",
-                "pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(7.5rem,var(--agent-chat-composer-stack-height,0px)+3.5rem)))] scroll-pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(7.5rem,var(--agent-chat-composer-stack-height,0px)+3.5rem)))] lg:px-6",
-              )}
+              className={CHAT_TRANSCRIPT_CLASSNAME}
               tabIndex={0}
               role="region"
               aria-label="Agent conversation history"
             >
-            <div className="mx-auto flex min-h-full w-full max-w-[var(--app-bottom-shell-max-width)] flex-col gap-3.5">
+            <div className={CHAT_COLUMN_CLASSNAME}>
               {accessMessage ? (
                 <div className="flex flex-col gap-3 rounded-[20px] bg-foreground/[0.045] px-4 py-4 text-sm text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
                   <span>{accessMessage}</span>
@@ -16036,6 +16040,12 @@ export function AgentChatWorkspace({
                       unknown
                     >;
                     const type = String(payload.type ?? "");
+                    if (type === "calendar.booking_requests" && user && applicationOwnerId) {
+                      return <BookingWorkspace key={applicationOwnerId + conversationId} getIdToken={() => user.getIdToken()} close={() => setPendingSpecialistDirective(null)} />;
+                    }
+                    if (type === "calendar.review_booking" && user && applicationOwnerId && typeof payload.reviewId === "string") {
+                      return <BookingWorkspace key={applicationOwnerId + payload.reviewId} getIdToken={() => user.getIdToken()} reviewId={payload.reviewId} close={() => setPendingSpecialistDirective(null)} />;
+                    }
                     if (type === "calendar.invitations" && user && applicationOwnerId) {
                       return <CalendarInvitationChat key={`${applicationOwnerId}:${vaultSessionEpoch}:${conversationId}:${String(payload.accountId || "default")}:${String(payload.eventId || "list")}:${String(payload.startAt || "")}`}
                         owner={user} ownerId={applicationOwnerId} payload={payload} vaultOwnerCapability={vaultOwnerToken} confirmLegacyTransition={terms => confirmTransition(terms, 'calendar')}
@@ -16716,7 +16726,7 @@ export function AgentChatWorkspace({
                       ? `Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`
                       : "Jump to latest"
                   }
-                  className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-4 pr-3 text-[14px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-[transform,opacity] duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:bg-[color:var(--app-accent-hover)] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-reduce:transition-none"
+                  className={CHAT_JUMP_CLASSNAME}
                 >
                   {messagesBelow > 0
                     ? `${formatTranscriptMessageCount(messagesBelow)} ${messagesBelow === 1 ? "message" : "messages"}`
@@ -16756,7 +16766,7 @@ export function AgentChatWorkspace({
                           ? `Jump to latest, ${messagesBelow} ${messagesBelow === 1 ? "message" : "messages"} below`
                           : "Jump to latest"
                       }
-                      className="pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-4 pr-3 text-[14px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-[transform,opacity] duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:bg-[color:var(--app-accent-hover)] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-reduce:transition-none"
+                      className={CHAT_JUMP_CLASSNAME}
                     >
                       {messagesBelow > 0
                         ? `${formatTranscriptMessageCount(messagesBelow)} ${messagesBelow === 1 ? "message" : "messages"}`

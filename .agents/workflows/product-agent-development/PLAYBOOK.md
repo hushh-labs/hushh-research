@@ -10,7 +10,7 @@ surface, registry, evaluation, telemetry, or rollback drift.
 ## Steps
 
 1. Route through `backend`, using `backend-agents-operons` as the default spoke.
-2. Extend an existing specialist unless a genuinely new bounded domain is proven.
+2. Use the [execution and recovery map](../../../docs/architecture/modules/one.md) to locate the existing state owner and test failure at that boundary. Extend an existing specialist unless a genuinely new bounded domain is proven.
 3. Author the strict `AgentManifestV2` YAML and no parallel manifest or prompt.
 4. Keep invocation, data, and action authorities separate and attenuated per hop.
 5. Declare every surface applicable or provide a reason it is not applicable.

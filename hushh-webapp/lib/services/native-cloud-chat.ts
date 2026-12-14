@@ -290,6 +290,10 @@ export async function streamNativeCloudChat(input: {
       }
       if (!active() || deliveredDirectives.has(directive.id)) return;
       deliveredDirectives.add(directive.id);
+      if (sessionId === conversationId && (directive.payload.type === "calendar.booking_requests" || (directive.payload.type === "calendar.review_booking" && typeof directive.payload.reviewId === "string"))) {
+        handlers.onSpecialistDirective?.({delegateAgentId: "agent_calendar", directive: {kind: "action", payload: directive.payload}, message: "Review your Calendar settings", stateChanged: false});
+        return;
+      }
       const toolEvent = parseNativeClientDirectiveToToolEvent(directive, conversationId);
       if (toolEvent) {
         handlers.onToolWaiting?.(toolEvent);

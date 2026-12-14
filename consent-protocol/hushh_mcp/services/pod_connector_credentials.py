@@ -252,6 +252,14 @@ async def record_connector_credential(
             raise ConnectorCredentialRefused(STALE_CREDENTIAL)
         try:
             account_id, previous = connection_slot(current, opened, account_subject)
+            if opened.connector_id == "calendar" and previous is None:
+                from hushh_mcp.services.google_calendar_account_status import MAX_CALENDAR_ACCOUNTS
+
+                if (
+                    sum(item.connector_id == "calendar" for item in current.values())
+                    >= MAX_CALENDAR_ACCOUNTS
+                ):
+                    raise ConnectorCredentialRefused("account_cap_exceeded")
         except ValueError as exc:
             if str(exc) == "MAIL_ACCOUNT_ALREADY_CONNECTED":
                 existing = next(
@@ -496,6 +504,8 @@ def active_connector_credential(
         for key, item in _ACTIVE.items()
         if item.connector_id == connector_id and key != connector_id
     ]
+    if connector_id == "calendar" and extras:
+        return local
     connected_extra = next((item for item in extras if item.status == STATUS_CONNECTED), None)
     if connected_extra is not None:
         return connected_extra

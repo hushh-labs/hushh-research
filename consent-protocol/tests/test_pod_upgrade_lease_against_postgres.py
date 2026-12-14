@@ -79,6 +79,7 @@ def pg():
             _REGISTRY_SCHEMA.parent / "950_personal_agent_standby_placements.sql"
         ).read_text()
         server.execute(placement.split("CREATE TABLE IF NOT EXISTS", 1)[0] + "COMMIT;")
+        server.execute("CREATE DATABASE before_host_guard TEMPLATE postgres")
         server.apply_file(_REGISTRY_SCHEMA.parent / "980_personal_agent_upgrade_host_binding.sql")
         yield server
     finally:
@@ -87,31 +88,10 @@ def pg():
 
 
 @pytest.fixture(scope="module")
-def pg_before_host_guard():
-    """Disposable registry immediately before migration 980."""
-    original = postgres_harness.MIGRATIONS
-    postgres_harness.MIGRATIONS = []
-    server = TempPostgres()
-    try:
-        server.start()
-        server.apply_file(_REGISTRY_SCHEMA)
-        for name in (
-            "905_personal_agent_liveness.sql",
-            "906_personal_agent_user_cloud.sql",
-            "909_byoc_setup_jobs.sql",
-            "914_personal_agent_billing_space_id.sql",
-            "947_pod_request_signing.sql",
-            "948_personal_agent_user_azure.sql",
-        ):
-            server.apply_file(_REGISTRY_SCHEMA.parent / name)
-        placement = (
-            _REGISTRY_SCHEMA.parent / "950_personal_agent_standby_placements.sql"
-        ).read_text()
-        server.execute(placement.split("CREATE TABLE IF NOT EXISTS", 1)[0] + "COMMIT;")
-        yield server
-    finally:
-        postgres_harness.MIGRATIONS = original
-        server.stop()
+def pg_before_host_guard(pg):
+    """Registry copied immediately before migration 980 on the same server."""
+    with pg.database("before_host_guard") as database:
+        yield database
 
 
 @pytest.fixture
@@ -119,21 +99,28 @@ def engine(pg):
     """Exercise production SQLAlchemy parameter binding against PostgreSQL."""
     from sqlalchemy import create_engine
 
-    return create_engine(
+    engine = create_engine(
         f"postgresql+psycopg2://hushh@/postgres?host={pg.dir}&port={pg.port}",
         future=True,
     )
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
 @pytest.fixture
-def engine_before_host_guard(pg_before_host_guard):
+def engine_before_host_guard(pg):
     from sqlalchemy import create_engine
 
-    return create_engine(
-        "postgresql+psycopg2://hushh@/postgres"
-        f"?host={pg_before_host_guard.dir}&port={pg_before_host_guard.port}",
+    engine = create_engine(
+        f"postgresql+psycopg2://hushh@/before_host_guard?host={pg.dir}&port={pg.port}",
         future=True,
     )
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
 def _row(pg, *, status: str = "provisioned", lease: Optional[str] = None) -> None:

@@ -45,6 +45,10 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 | Governed owner-merge preflight | `./bin/hushh agents admin-merge --pr <number> --sha <head> --receipt <path>` |
 | Verify or bump uniform `YY.M.N` version | `./bin/hushh release verify-versions` / `./bin/hushh release bump <YY.M.N\|--next>` |
 
+## One system design map
+
+Before changing chat, a tool, memory, browser or scheduled work, use the [execution and recovery map](docs/architecture/modules/one.md). Identify the state owner, authority check and evidence for completion. Follow the [review cases](docs/architecture/modules/one.md#review-a-change) for overlapping work, refusal and recovery. Route product changes through `./bin/hushh agents route-task product-agent-development`.
+
 ## Worktree and release map
 
 Use the [change tracking commands](docs/operations/releases/release-control-and-versioning.md#track-a-change-from-a-worktree-to-production) before combining branches, promoting a train, or removing a worktree. Keep timestamped results in ignored evidence.

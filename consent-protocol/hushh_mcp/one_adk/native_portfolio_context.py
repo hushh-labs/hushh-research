@@ -154,7 +154,21 @@ class NativePortfolioContext:
         )
 
     def _can_serve_in_pod(self, request: dict[str, Any]) -> bool:
-        return self.has_in_pod_mirror_path and request.get("source") == "active"
+        if not self.has_in_pod_mirror_path or request.get("source") != "active":
+            return False
+        if self._prefetched_mirror is not None:
+            snapshot = self._prefetched_mirror.get("portfolio_snapshot")
+            if not isinstance(snapshot, dict):
+                return False
+            section = request["section"]
+            section_data = snapshot.get(section)
+            if section_data is None:
+                return False
+            if section == "holdings" and (
+                not isinstance(section_data, dict) or not section_data.get("positions")
+            ):
+                return False
+        return True
 
     def offer(self, event: Event) -> bytes | None:
         if event.author != "one" or event.partial:
@@ -381,8 +395,10 @@ class NativePortfolioContext:
                         in_pod
                     )
                     tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
+                    # Tool call IDs can be absent or reused across simultaneous turns.
+                    # Keep the receipt ID intact and give each live card its own lookup key.
                     optimizer_call_id = _maybe_stage_optimizer_surface(
-                        tool_context, merged_mirror, call_id or "in_pod_mirror"
+                        tool_context, merged_mirror, token_hex(24)
                     )
                 record_finance_stage("portfolio_bounce", 0.0)
                 resp: dict[str, Any] = {
@@ -440,7 +456,7 @@ class NativePortfolioContext:
                 )
                 tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
                 device_optimizer_call_id = _maybe_stage_optimizer_surface(
-                    tool_context, merged_mirror, self._call_id or "device_portfolio"
+                    tool_context, merged_mirror, token_hex(24)
                 )
             resp_out: dict[str, Any] = {
                 "status": "read_complete",
