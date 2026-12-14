@@ -208,7 +208,8 @@ async def test_in_pod_financial_mirror_serves_portfolio_and_plaid_zero_bounce_wi
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ids", [("a", "b"), (None, None), ("repeat", "repeat")])
-async def test_overlapping_optimizer_cards_are_single_use_per_read(monkeypatch, ids):
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_overlapping_optimizer_cards_are_single_use_per_read(monkeypatch, ids, reverse):
     from hushh_mcp.one_adk import native_portfolio_context as portfolio
     from hushh_mcp.one_adk.finance_accelerator_plugin import STATE_FINANCE_ROUTE_ID
     from hushh_mcp.one_adk.native_chat_output import _finance_tool_a2ui_surfaces
@@ -253,5 +254,8 @@ async def test_overlapping_optimizer_cards_are_single_use_per_read(monkeypatch, 
 
     first = await stage("AAA", ids[0])
     second = await stage("BBB", ids[1])
-    assert (losers(first), losers(second)) == (["AAA"], ["BBB"])
+    if reverse:
+        assert (losers(second), losers(first)) == (["BBB"], ["AAA"])
+    else:
+        assert (losers(first), losers(second)) == (["AAA"], ["BBB"])
     assert losers(first) == losers(second) == []
