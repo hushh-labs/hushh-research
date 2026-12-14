@@ -41,7 +41,7 @@ export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, on
           <div className="space-y-2">
             <div className="min-w-0 space-y-1 text-sm">
               <p className="font-medium">Entry {index + 1}{entry.pendingDelete ? " · Pending removal" : ""}</p>
-              <p className="text-muted-foreground">{entry.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })} shares · {formatAmount(entry.marketValue, entry.currency)} value</p>
+              <p className="text-muted-foreground">{entry.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })} shares · {entry.marketValue === null ? "Value unavailable" : `${formatAmount(entry.marketValue, entry.currency)} value`}</p>
               {!compact ? <>
                 <p className="text-muted-foreground">
                   {entry.costBasis == null ? "Cost basis missing" : `Cost basis ${formatAmount(entry.costBasis, entry.currency)}`}
