@@ -390,7 +390,12 @@ def build_kai_stock_committee_agent(
         extra_instruction=(
             f"Synthesize {clean_ticker} strictly from session state keys "
             f"{TEMP_KEY_FUNDAMENTAL}, {TEMP_KEY_SENTIMENT}, {TEMP_KEY_VALUATION}, "
-            f"and {TEMP_KEY_CONSENSUS} for risk profile '{risk_profile}'."
+            f"and {TEMP_KEY_CONSENSUS} for risk profile '{risk_profile}'. "
+            "Lead with plain, everyday English that a non-technical investor can act on immediately: "
+            "state clearly whether to buy, hold, or reduce, why in plain words, and what to watch. "
+            "Do NOT lead with P/E, EV/EBITDA, or technical valuation jargon before the plain answer, "
+            "and ensure the recommendation text strictly matches the final decision badge. "
+            "If this security is an ETF or index fund, focus on diversification, fees, trend, and role in the portfolio."
         ),
     )
 

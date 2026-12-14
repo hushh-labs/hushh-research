@@ -2155,13 +2155,13 @@ def build_verified_advisors_surface(
             or fee_str in {"$0", "0", "$0.00"}
             or "prior to engagement" in fee_str.lower()
         ):
-            fee_str = "In advisor plan (Form ADV)"
+            fee_str = "Form ADV"
         rows.append(
             [
-                name,
-                _clamp_table_cell(firm_focus, max_len=90),
-                _clamp_table_cell(crd_label, max_len=24),
-                _clamp_table_cell(fee_str, max_len=110),
+                _clamp_table_cell(name, max_len=28),
+                _clamp_table_cell(firm_focus, max_len=36),
+                _clamp_table_cell(crd_label, max_len=14),
+                _clamp_table_cell(fee_str, max_len=24),
             ]
         )
     if not rows:
@@ -2192,7 +2192,7 @@ def build_verified_advisors_surface(
                 "id": "advisor_table",
                 "component": "DataTable",
                 "label": "Verified RIA directory",
-                "columns": ["Advisor", "Firm & Focus", "CRD", "Fee disclosure"],
+                "columns": ["Advisor", "Focus", "CRD", "Fees"],
                 "rows": rows,
                 "previewRows": 5,
             },

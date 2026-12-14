@@ -184,7 +184,45 @@ class PersonProfileService:
                        AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'uat-qa%'
                        AND COALESCE(ria.display_name, '') NOT ILIKE '%dev/uat%'
                      LIMIT 1
-                   ) AS verified_ria_display_name
+                   ) AS verified_ria_display_name,
+                   (
+                     SELECT jsonb_build_object(
+                       'crd', COALESCE(
+                         NULLIF(to_jsonb(ria)->>'individual_crd', ''),
+                         NULLIF(ria.finra_crd, ''),
+                         NULLIF(to_jsonb(ria)->>'license_number', '')
+                       ),
+                       'regulator', COALESCE(NULLIF(to_jsonb(ria)->>'regulator', ''), 'SEC / FINRA'),
+                       'bio', LEFT(COALESCE(ria.bio, ''), 300),
+                       'servicesOffered', COALESCE(to_jsonb(ria)->'services_offered', '[]'::jsonb),
+                       'feeStructure', COALESCE(to_jsonb(ria)->'fee_structure', '[]'::jsonb),
+                       'minEngagementAmount', NULLIF(to_jsonb(ria)->>'min_engagement_amount', ''),
+                       'locality', COALESCE(
+                         NULLIF(CONCAT_WS(', ', NULLIF(bc.city, ''), NULLIF(bc.area_locality, '')), ''),
+                         NULLIF(mp.location_hint, ''),
+                         NULLIF(bc.country_code, '')
+                       ),
+                       'firmName', (
+                         SELECT NULLIF(rf.legal_name, '')
+                         FROM ria_firm_memberships fm
+                         JOIN ria_firms rf ON rf.id = fm.firm_id
+                         WHERE fm.ria_profile_id = ria.id
+                         ORDER BY fm.created_at DESC
+                         LIMIT 1
+                       )
+                     )
+                     FROM ria_profiles ria
+                     LEFT JOIN ria_business_contacts bc ON bc.user_id = ria.user_id
+                     LEFT JOIN marketplace_public_profiles mp ON mp.user_id = ria.user_id
+                     WHERE ria.user_id = profile.user_id
+                       AND ria.verification_status IN ('active', 'verified', 'finra_verified')
+                       AND COALESCE(to_jsonb(ria)->>'advisory_status', ria.verification_status, 'draft') <> 'bypassed'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'dev_uat%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'dev-uat%'
+                       AND COALESCE(to_jsonb(ria)->>'individual_crd', ria.finra_crd, '') NOT ILIKE 'uat-qa%'
+                       AND COALESCE(ria.display_name, '') NOT ILIKE '%dev/uat%'
+                     LIMIT 1
+                   ) AS verified_ria_details
             FROM actor_profiles profile
             LEFT JOIN actor_identity_cache identity ON identity.user_id = profile.user_id
             WHERE profile.public_person_ref = CAST(:public_person_ref AS UUID)
@@ -221,13 +259,52 @@ class PersonProfileService:
         advisor_display = (
             str(row.get("verified_ria_display_name") or "").strip() if is_verified else ""
         )
-        return {
+        raw_details = row.get("verified_ria_details") if is_verified else None
+        advisor_details: dict[str, Any] | None = None
+        if isinstance(raw_details, dict):
+            fee_list = [
+                str(item).strip()
+                for item in (raw_details.get("feeStructure") or [])
+                if str(item).strip()
+            ]
+            min_raw = raw_details.get("minEngagementAmount")
+            fee_parts = list(fee_list)
+            if min_raw:
+                try:
+                    min_val = float(min_raw)
+                    if min_val > 0:
+                        fee_parts.append(
+                            f"${min_val / 1000:.0f}K min"
+                            if min_val >= 1000
+                            else f"${min_val:,.0f} min"
+                        )
+                except (TypeError, ValueError):
+                    pass
+            advisor_details = {
+                "crd": str(raw_details.get("crd") or "").strip() or None,
+                "regulator": str(raw_details.get("regulator") or "").strip() or "SEC / FINRA",
+                "firmName": str(raw_details.get("firmName") or "").strip() or None,
+                "locality": str(raw_details.get("locality") or "").strip() or None,
+                "feeSummary": " · ".join(fee_parts) if fee_parts else "Fee schedule per Form ADV",
+                "servicesOffered": [
+                    str(s).strip()
+                    for s in (raw_details.get("servicesOffered") or [])
+                    if str(s).strip()
+                ],
+                "bio": str(raw_details.get("bio") or "").strip() or None,
+                "rating": None,
+                "reviewCount": 0,
+            }
+        projection: dict[str, Any] = {
             "personRef": str(row.get("public_person_ref") or ""),
             "displayName": advisor_display
             or label_from_identity_row(row, allow_email_handle=False, fallback="Hussh member"),
             "photoUrl": str(row.get("photo_url") or "").strip() or None,
             "verifiedRole": "Registered investment adviser" if is_verified else None,
         }
+        if advisor_details is not None:
+            projection["advisorDetails"] = advisor_details
+        return projection
 
     def get_public_profile(self, public_person_ref: str) -> dict[str, Any]:
         return self._public_projection(self._live_profile_row(public_person_ref))

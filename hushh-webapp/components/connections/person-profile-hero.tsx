@@ -6,11 +6,18 @@ import { ConnectionPersonAvatar } from "./connection-person-avatar";
 import { ConnectionStatusBadges } from "./connection-status-badges";
 import styles from "./person-profile-page.module.css";
 
+import type { PublicAdvisorDetails } from "@/lib/services/person-profile-service";
+
 /** Presentation only. The profile keeps authority, request lifetimes and actions. */
 export function PersonProfileHero({
   profile, status, options, contacts, network, primaryActions, tasks, footer, shareOnly = false,
 }: {
-  profile: { displayName: string; photoUrl?: string | null; verifiedRole?: string | null };
+  profile: {
+    displayName: string;
+    photoUrl?: string | null;
+    verifiedRole?: string | null;
+    advisorDetails?: PublicAdvisorDetails | null;
+  };
   shareOnly?: boolean;
   status?: ReactNode;
   options?: ReactNode;
@@ -21,6 +28,18 @@ export function PersonProfileHero({
   footer?: ReactNode;
 }) {
   const riaVerified = profile.verifiedRole === "Registered investment adviser";
+  const adv = riaVerified ? profile.advisorDetails : null;
+  const advTrustFacts = adv
+    ? [
+        adv.crd ? `CRD ${adv.crd}` : `${adv.regulator || "SEC / FINRA"} verified`,
+        adv.firmName || null,
+        adv.locality || null,
+        adv.feeSummary || "Fee schedule per Form ADV",
+        typeof adv.rating === "number" && (adv.reviewCount ?? 0) > 0
+          ? `★ ${adv.rating.toFixed(1)} (${adv.reviewCount})`
+          : "Verified · No reviews yet",
+      ].filter(Boolean)
+    : [];
 
   return (
     <SectionCard className={styles.hero}>
@@ -45,6 +64,19 @@ export function PersonProfileHero({
                 <div className={styles.role}><ConnectionStatusBadges riaVerified /></div>
               ) : profile.verifiedRole ? (
                 <HelperText className={styles.role}>{profile.verifiedRole}</HelperText>
+              ) : null}
+              {adv ? (
+                <div className="mt-2 space-y-1.5 text-xs text-muted-foreground" data-testid="advisor-profile-trust-summary">
+                  {advTrustFacts.length > 0 ? (
+                    <p className="font-medium text-foreground/85">{advTrustFacts.join(" · ")}</p>
+                  ) : null}
+                  {adv.servicesOffered && adv.servicesOffered.length > 0 ? (
+                    <p>Focus: {adv.servicesOffered.join(", ")}</p>
+                  ) : null}
+                  {adv.bio ? (
+                    <p className="leading-relaxed">{adv.bio}</p>
+                  ) : null}
+                </div>
               ) : null}
               <div className={styles.contactLines}>{contacts}</div>
               {network}
