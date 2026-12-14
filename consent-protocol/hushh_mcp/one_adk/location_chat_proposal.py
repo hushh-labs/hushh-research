@@ -839,10 +839,10 @@ def propose_location_action(
                 "people": [] if people is None else people,
                 "circles": [] if circles is None else circles,
                 "duration_hours": duration_hours,
-                # A location request already has timed semantics. Gemini sometimes
-                # supplies that redundant word alongside the correct numeric duration.
+                # A location request or explicit share already has timed semantics.
+                # Gemini sometimes supplies that redundant word alongside the numeric duration.
                 "duration_mode": None
-                if action in {"ask", "enable_auto_approve"}
+                if action in {"ask", "enable_auto_approve", "share_private", "share_public"}
                 and duration_mode == "timed"
                 and duration_hours is not None
                 else duration_mode,
@@ -895,7 +895,15 @@ def location_chat_proposal_from_result(result: Any) -> dict[str, Any] | None:
         result = result["result"]
     if result.get("status") != PROPOSAL_READY or result.get("type") != PROPOSAL_TYPE:
         return None
+    # Strip internal plugin surface annotation if present on live or historical
+    # events while keeping LocationChatProposal extra="forbid" strict for all
+    # untrusted keys.
+    candidate = (
+        {k: v for k, v in result.items() if k != "_ui_surface"}
+        if "_ui_surface" in result
+        else result
+    )
     try:
-        return LocationChatProposal.model_validate(result).payload()
+        return LocationChatProposal.model_validate(candidate).payload()
     except ValidationError:
         return None
