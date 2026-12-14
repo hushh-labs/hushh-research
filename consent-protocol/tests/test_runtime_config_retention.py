@@ -21,6 +21,9 @@ def _calling_policy():
         "direct_messages_e2ee_qualified": "1",
         "direct_calls_native_qualified": True,
         "direct_calls_voip_worker_qualified": True,
+        "direct_calls_tasks_enabled": False,
+        "direct_calls_turn_provider": "legacy",
+        "direct_calls_task_origin": "",
         "direct_calls_turn_host": "turn-uat.example.test",
         "direct_calls_apns_team_id": "A" * 10,
         "direct_calls_apns_key_id": "B" * 10,
@@ -105,7 +108,8 @@ def test_calling_policy_survives_writer_hydration_and_native_admission(
     )
     policy = json.loads(writes[target])
     assert set(CALLING_ENV_MAP) <= policy.keys()
-    assert all(policy[key] is True for key in CALLING_FLAGS)
+    assert all(policy[key] is True for key in CALLING_FLAGS if key != "direct_calls_tasks_enabled")
+    assert policy["direct_calls_tasks_enabled"] is False
     assert "direct_calls_turn_secret" not in policy
     assert "direct_calls_apns_private_key" not in policy
     if candidate:
@@ -143,6 +147,10 @@ def test_calling_policy_survives_writer_hydration_and_native_admission(
         {"direct_calls_turn_host": "https://untrusted.example"},
         {"direct_calls_apns_environment": "uat"},
         {"direct_calls_turn_secret": "s" * 64},
+        {"direct_calls_cloudflare_turn_api_token": "s" * 64},
+        {"direct_calls_cloudflare_turn_key_id": "private-key-id"},
+        {"direct_calls_turn_provider": "unknown"},
+        {"direct_calls_task_origin": "https://consent-protocol-621416509462.us-central1.run.app"},
         {"DIRECT_CALLS_APNS_PRIVATE_KEY": "x" * 64},
         {"direct_calls_unknown_override": True},
     ],
@@ -175,6 +183,21 @@ def test_calling_writer_keeps_missing_settings_absent_and_accepts_explicit_publi
     result = retained(policy, project="hushh-pda-uat", environment="uat")
     assert result["direct_calls_enabled"] is False
     assert result["direct_calls_turn_host"] == ""
+
+
+def test_calling_writer_retains_managed_relay_and_environment_bound_task_policy(plg_runtime_sync):
+    retained = plg_runtime_sync._runtime_config_retention["retained_settings"]
+    policy = {
+        "environment": "uat",
+        "google_cloud_project": "hushh-pda-uat",
+        "direct_calls_turn_provider": "cloudflare",
+        "direct_calls_tasks_enabled": True,
+        "direct_calls_task_origin": "https://api.uat.hushh.ai",
+    }
+    result = retained(policy, project="hushh-pda-uat", environment="uat")
+    assert result["direct_calls_turn_provider"] == "cloudflare"
+    assert result["direct_calls_tasks_enabled"] is True
+    assert result["direct_calls_task_origin"] == "https://api.uat.hushh.ai"
 
 
 def _feature_binding(environment):

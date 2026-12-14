@@ -61,7 +61,11 @@ def test_calling_hydration_refuses_ambiguous_qualification_and_keeps_explicit_ro
     for key in CALLING_ENV_MAP.values():
         monkeypatch.delenv(key, raising=False)
     runtime_settings.hydrate_runtime_environment()
-    assert DirectCallsService.capabilities() == {
+    capabilities = DirectCallsService.capabilities()
+    assert {
+        key: capabilities[key]
+        for key in ("available", "iosAvailable", "relayOnly", "agentParticipation", "reason")
+    } == {
         "available": False,
         "iosAvailable": False,
         "relayOnly": True,

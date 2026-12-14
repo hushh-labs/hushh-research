@@ -324,6 +324,8 @@ append_optional_secret INSURANCE_AGENTS_API_KEY INSURANCE_AGENTS_API_KEY
 # Calling credentials stay separate from the public runtime policy bundle.
 # Resolve only the current target project's existing, purpose-specific mounts.
 append_optional_secret DIRECT_CALLS_TURN_SECRET DIRECT_CALLS_TURN_SECRET
+append_optional_secret DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID
+append_optional_secret DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN
 append_optional_secret DIRECT_CALLS_APNS_PRIVATE_KEY DIRECT_CALLS_APNS_PRIVATE_KEY
 source deploy/email-auth/bind_secrets.sh "${_DEPLOY_ENV}"
 source deploy/plg/bind_secrets.sh "${_DEPLOY_ENV}" "$PROJECT_ID"

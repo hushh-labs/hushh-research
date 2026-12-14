@@ -18,11 +18,14 @@ CALLING_FLAGS = frozenset(
         "direct_messages_e2ee_qualified",
         "direct_calls_native_qualified",
         "direct_calls_voip_worker_qualified",
+        "direct_calls_tasks_enabled",
     }
 )
 CALLING_PUBLIC_FIELDS = frozenset(
     {
         "direct_calls_turn_host",
+        "direct_calls_turn_provider",
+        "direct_calls_task_origin",
         "direct_calls_apns_team_id",
         "direct_calls_apns_key_id",
         "direct_calls_apns_bundle_id",
@@ -30,8 +33,19 @@ CALLING_PUBLIC_FIELDS = frozenset(
     }
 )
 CALLING_ENV_MAP = {key: key.upper() for key in sorted(CALLING_FLAGS | CALLING_PUBLIC_FIELDS)}
-_PRIVATE_FIELDS = frozenset({"direct_calls_turn_secret", "direct_calls_apns_private_key"})
+_PRIVATE_FIELDS = frozenset(
+    {
+        "direct_calls_turn_secret",
+        "direct_calls_apns_private_key",
+        "direct_calls_cloudflare_turn_key_id",
+        "direct_calls_cloudflare_turn_api_token",
+    }
+)
 _PROJECTS = {"dev": "hushh-pda-dev", "uat": "hushh-pda-uat", "production": "hushh-pda"}
+_TASK_ORIGINS = {
+    "dev": {"https://consent-protocol-621416509462.us-central1.run.app"},
+    "uat": {"https://api.uat.hushh.ai", "https://consent-protocol-f2gsa4kfsq-uc.a.run.app"},
+}
 
 
 def calling_flag(value: Any) -> str:
@@ -60,6 +74,10 @@ def calling_public_value_valid(key: str, value: Any) -> bool:
         return False
     if key == "direct_calls_turn_host":
         return relay_host_valid(value)
+    if key == "direct_calls_turn_provider":
+        return value in {"legacy", "cloudflare"}
+    if key == "direct_calls_task_origin":
+        return any(value in origins for origins in _TASK_ORIGINS.values())
     if key in {"direct_calls_apns_team_id", "direct_calls_apns_key_id"}:
         return re.fullmatch(r"[A-Z0-9]{10}", value) is not None
     if key == "direct_calls_apns_bundle_id":
@@ -108,4 +126,7 @@ def retained_calling_policy(
             retained[key] = calling_flag(value) == "1"
         else:
             retained[key] = calling_env_value(key, value)
+    origin = retained.get("direct_calls_task_origin", "")
+    if origin and origin not in _TASK_ORIGINS.get(environment, set()):
+        raise ValueError("Calling task origin belongs to a different environment")
     return retained

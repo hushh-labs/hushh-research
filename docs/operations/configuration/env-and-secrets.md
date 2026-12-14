@@ -99,10 +99,18 @@ environment names:
 Explicit process environment values take precedence over the bundle, including
 `DIRECT_CALLS_ENABLED=0` or an empty value used to keep admission closed. Public
 settings can be cleared with empty strings. `DIRECT_CALLS_TURN_SECRET` and
-`DIRECT_CALLS_APNS_PRIVATE_KEY` are separate purpose-specific Secret Manager
+`DIRECT_CALLS_APNS_PRIVATE_KEY`, `DIRECT_CALLS_CLOUDFLARE_TURN_KEY_ID` and
+`DIRECT_CALLS_CLOUDFLARE_TURN_API_TOKEN` are separate purpose-specific Secret Manager
 mounts; the deployment helper resolves only existing secrets in the target
 project and respects the configured secret prefix. Credentials are rejected
 from the policy bundle and never copied into configuration artifacts.
+
+The optional managed calling configuration uses `direct_calls_turn_provider`
+(`legacy` or `cloudflare`), `direct_calls_tasks_enabled` (explicit boolean), and
+`direct_calls_task_origin` (the approved origin for the same Dev or UAT project).
+These values do not qualify or enable calling by themselves. Keep the existing
+relay and worker until managed TURN, task delivery and device receipt have been
+verified on the deployed candidate.
 
 Production preserves the shared calling validator with the current Main release
 tools before checking out an older application. The restored configuration
