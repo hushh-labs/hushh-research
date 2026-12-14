@@ -227,9 +227,12 @@ class BrowserTaskRuntime:
     async def _hydrate(self) -> None:
         if self._hydrated:
             return
-        self._recovered, self._requests = await recover_browser_tasks(
+        recovered, requests = await recover_browser_tasks(
             self._log, self._owner, self._pod, incarnation=self._incarnation
         )
+        # A retry after an uncertain first write may coexist with live tasks.
+        self._recovered = {key: value for key, value in recovered.items() if key not in self._tasks}
+        self._requests.update(requests)
         self._hydrated = True
 
     async def _harvest_owner_login(self, task: _Task, *, promote_pending: bool = False) -> None:
@@ -360,7 +363,9 @@ class BrowserTaskRuntime:
                 task_id=task.binding.task_id,
                 operation_id="task_" + task.binding.task_id[-24:],
             )
-        await checkpoint_browser_task(self._log, task, self._snapshot)
+        # Revision assignment and log publication must have the same order.
+        async with task.checkpoint_lock:
+            await checkpoint_browser_task(self._log, task, self._snapshot)
         task.notify_observers()
 
     def _owner_snapshot(self, task: _Task) -> BrowserTaskSnapshot:
@@ -546,7 +551,14 @@ class BrowserTaskRuntime:
                         ),
                         delivery_id=uuid4().hex if self._delivery is not None else None,
                     )
-                    await self._prepare_task(task, access, request)
+                    try:
+                        await self._prepare_task(task, access, request)
+                    except (Exception, asyncio.CancelledError):
+                        if task.last_checkpoint_revision:
+                            # The log may have committed before the acknowledgement
+                            # was lost. Reconcile before allocating another binding.
+                            self._hydrated = False
+                        raise
                     self._tasks[binding.task_id], self._requests[request.request_id] = (
                         task,
                         binding.task_id,

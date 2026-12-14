@@ -14419,7 +14419,7 @@ export function AgentChatWorkspace({
             open: isHistoryDrawerOpen, token: getVaultOwnerToken, vaultKey }}
           presentationKey={`${pathname}:${renderedWorkspaceOwnerId}:${agentSurface}:${isVaultUnlocked}`}
           gestureSurfaceRef={chatGestureSurfaceRef}
-          gestureEnabled={isCanonicalChatActive && hasChatAccess && !isPuppySurface}
+          gestureEnabled={isCanonicalChatActive && hasChatAccess && (!isPuppySurface || puppyLiveOnBuild)}
           onGestureOpen={() => {
             historyPrefersNativeFocus.current = true;
             handleHistoryDrawerOpenChange(true);
