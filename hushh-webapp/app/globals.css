@@ -11825,7 +11825,7 @@ html.native-android [data-agent-settled-row="true"] {
 /* Preserve the transcript colors under the floating controls. Masking its
    top would reveal the page color through text and bubbles. The composer
    still owns the lower fade. */
-[data-one-chat-split-section="true"] [data-one-transcript-viewport="true"][data-infinity-scroll-active="true"] {
+[data-one-chat-split-section="true"] :is([data-one-transcript-viewport="true"], [data-puppy-chat-viewport="true"])[data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: 0;
 }
 
@@ -11868,6 +11868,10 @@ html.native-android [data-agent-settled-row="true"] {
     rgb(0 0 0 / calc(var(--chat-header-dim) * 0.48)) 48%,
     rgb(0 0 0 / 0) 100%
   );
+}
+
+[data-one-chat-split-section="true"][data-agent-surface-mode="puppy"] > .agent-chat-header::before {
+  opacity: var(--infinity-puppy-top-edge, 0);
 }
 
 .dark [data-one-chat-split-section="true"] > .agent-chat-header::before {

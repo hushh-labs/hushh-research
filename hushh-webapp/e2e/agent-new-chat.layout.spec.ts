@@ -73,6 +73,12 @@ for (const width of [375, 1440]) {
       const mask = await page.locator("[data-one-transcript-viewport]").evaluate(el => getComputedStyle(el).maskImage);
       expect(mask).toMatch(/^linear-gradient\(rgb\(0, 0, 0\) 0px/);
       expect(mask).toContain("rgba(0, 0, 0, 0) 100%");
+      await page.locator("section").evaluate(el => {
+        el.dataset.agentSurfaceMode = "puppy";
+        el.style.setProperty("--infinity-puppy-top-edge", "0.5");
+      });
+      expect((await dim())[0]).toBe("0.5");
+      await page.locator("section").evaluate(el => { el.dataset.agentSurfaceMode = "one"; });
       const box = await header.boundingBox();
       expect(box).toMatchObject({ x: 0, y: 0, width });
       await page.getByRole("button", { name: "Menu" }).click({ trial: true });
