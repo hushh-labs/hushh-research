@@ -50,6 +50,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_stock_decision_surface,
     build_stock_preview_surface,
     build_vault_blob_release_surface,
+    build_verified_advisors_surface,
     validate_surface_message,
 )
 from hushh_mcp.one_adk.pod_schedule_proposal import (
@@ -1084,9 +1085,17 @@ def _finance_tool_a2ui_surfaces(
     surfaces: list[dict[str, Any]] = []
 
     if tool_name in _FINANCE_PORTFOLIO_TOOLS and status in {"ok", "read_complete", "ready"}:
-        raw_section = str(payload.get("section") or "holdings").strip().lower()
-        section: Any = raw_section if raw_section in _VALID_PORTFOLIO_SECTIONS else "holdings"
-        surfaces.append(build_finance_portfolio_surface(section=section))
+        opt_call_id = payload.get("optimizer_surface_call_id")
+        if isinstance(opt_call_id, str) and opt_call_id.strip():
+            from hushh_mcp.one_adk.native_portfolio_context import pop_ephemeral_optimizer_surface
+
+            staged_opt = pop_ephemeral_optimizer_surface(opt_call_id)
+            if staged_opt is not None:
+                surfaces.append(staged_opt)
+        if not surfaces:
+            raw_section = str(payload.get("section") or "holdings").strip().lower()
+            section: Any = raw_section if raw_section in _VALID_PORTFOLIO_SECTIONS else "holdings"
+            surfaces.append(build_finance_portfolio_surface(section=section))
         raw_picker = str(payload.get("picker_mode") or "").strip().lower()
         if raw_picker in {"switch", "delete"}:
             surfaces.append(build_portfolio_picker_surface(mode=raw_picker))  # type: ignore[arg-type]
@@ -1225,7 +1234,26 @@ def _finance_tool_a2ui_surfaces(
         surfaces.append(build_portfolio_upload_surface())
 
     elif tool_name in _FINANCE_ADVISOR_TOOLS and status in {"ok", "draft_ready"}:
-        surfaces.append(build_finance_share_surface(audience="verified_advisor"))
+        raw_advisors = payload.get("advisors")
+        named_advisors = (
+            [
+                adv
+                for adv in raw_advisors
+                if isinstance(adv, dict)
+                and str(adv.get("name") or adv.get("displayName") or "").strip()
+            ]
+            if isinstance(raw_advisors, list)
+            else []
+        )
+        if tool_name in {"search_verified_advisors", "list_verified_advisors"} and named_advisors:
+            surfaces.append(
+                build_verified_advisors_surface(
+                    advisors=named_advisors,
+                    query=str(payload.get("query") or ""),
+                )
+            )
+        else:
+            surfaces.append(build_finance_share_surface(audience="verified_advisor"))
 
     elif tool_name == "read_plaid_financial_posture" and status in {"ok", "synced", "ready"}:
         inst_count = int(payload.get("institution_count") or len(payload.get("institutions") or ()))
