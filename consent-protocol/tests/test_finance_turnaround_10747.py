@@ -1076,13 +1076,17 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
     from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
 
     toolset = fdt.FinanceDomainToolset()
-    # Flag OFF -> returns empty tool list (UAT/Prod untouched).
-    monkeypatch.setenv("ENVIRONMENT", "uat")
+    # Flag OFF in Production (and via instant kill-switch in UAT) -> returns empty tool list.
+    monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
     assert await toolset.get_tools() == []
 
-    # Flag ON -> returns full 1-hop Finance toolset.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
+    assert await toolset.get_tools() == []
+
+    # Default ON in UAT (or explicit true) -> returns full 1-hop Finance toolset.
+    monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
     tools = await toolset.get_tools()
     tool_names = {t.name for t in tools}
     assert {
@@ -1252,3 +1256,102 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
     wallet_list = await fdt.propose_wallet_card_action(owner_ctx, "list")
     assert wallet_list["status"] == "directive_ready"
     assert wallet_list["action_id"] == "wallet.list"
+
+
+@pytest.mark.asyncio
+async def test_ephemeral_browser_portfolio_mirror_bridges_to_optimizer_with_owner_isolation(
+    monkeypatch,
+):
+    """Browser read_portfolio_context payloads hydrate run_portfolio_optimizer safely per owner+thread."""
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.native_chat_output import _finance_tool_a2ui_surfaces
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        STATE_PORTFOLIO_THREAD_ID,
+        cache_ephemeral_portfolio_mirror,
+    )
+    from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setenv("HUSSH_POD_MODE", "0")
+
+    # Before any portfolio read, device-bridge-enabled turn requests read_portfolio_context instead of failing.
+    cold_ctx = SimpleNamespace(
+        user_id="owner-uat-1",
+        state={
+            "hussh:user_id": "owner-uat-1",
+            STATE_PORTFOLIO_THREAD_ID: "thread-cold-1",
+            STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        },
+    )
+    cold = await fdt.run_portfolio_optimizer(cold_ctx)
+    assert cold["status"] == "needs_portfolio_context"
+    assert cold["next_tool"] == "read_portfolio_context"
+
+    # Once browser read_portfolio_context returns the _Available payload, optimizer computes real losers & A2UI card.
+    browser_payload = {
+        "status": "ok",
+        "source": "statement",
+        "selection": "active",
+        "date_kind": "statement_end",
+        "as_of": "2026-11-30",
+        "statement_date": "2026-11-30",
+        "currency": "USD",
+        "total_value": 410018.75,
+        "cash_value": 18450.25,
+        "holdings": {
+            "total_count": 2,
+            "matched_count": 2,
+            "positions": [
+                {
+                    "ticker": "VOO",
+                    "name": "Vanguard S&P 500 ETF",
+                    "currency": "USD",
+                    "market_value": 72052.50,
+                    "cost_basis": 58317.50,
+                    "unrealized_gain": 13735.0,
+                },
+                {
+                    "ticker": "JNJ",
+                    "name": "Johnson & Johnson",
+                    "currency": "USD",
+                    "market_value": 18100.0,
+                    "cost_basis": 19552.0,
+                    "unrealized_gain": -1452.0,
+                },
+            ],
+        },
+    }
+    cache_ephemeral_portfolio_mirror("owner-uat-1", "thread-warm-1", browser_payload)
+
+    warm_ctx = SimpleNamespace(
+        user_id="owner-uat-1",
+        state={
+            "hussh:user_id": "owner-uat-1",
+            STATE_PORTFOLIO_THREAD_ID: "thread-warm-1",
+            STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        },
+    )
+    opt = await fdt.run_portfolio_optimizer(warm_ctx, risk_profile="growth")
+    assert opt["status"] == "ok"
+    assert opt["currency"] == "USD"
+    assert opt["observation_date"] == "2026-11-30"
+    assert len(opt["losers"]) == 1
+    assert opt["losers"][0]["symbol"] == "JNJ"
+    assert opt["losers"][0]["unrealized_gain_loss"] == -1452.0
+    assert opt["losers"][0]["unrealized_gain_loss_pct"] == pytest.approx(-7.43, abs=0.05)
+
+    surfaces = _finance_tool_a2ui_surfaces("run_portfolio_optimizer", opt, "ok")
+    assert any("PortfolioOptimizerSurface" in str(s) for s in surfaces)
+
+    # Owner isolation: a different user on the exact same thread ID cannot read owner-uat-1's mirror.
+    other_ctx = SimpleNamespace(
+        user_id="other-user",
+        state={
+            "hussh:user_id": "other-user",
+            STATE_PORTFOLIO_THREAD_ID: "thread-warm-1",
+        },
+    )
+    other_res = await fdt.run_portfolio_optimizer(other_ctx)
+    assert other_res["status"] == "no_portfolio"
