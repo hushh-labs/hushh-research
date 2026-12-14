@@ -124,6 +124,32 @@ stateDiagram-v2
 5. **Strict `YY.M.N` SemVer & Android `YYMMNNNNR`:** Never emit four-digit years (`2026.12.1`) or zero-padded months/sequences (`26.01.1`, `26.12.01`) on new tags. Android `versionCode` follows `YY * 10_000_000 + M * 100_000 + N * 10 + R` (`R` in `0..9`), enforced by `scripts/ci/release_version_control.py` and `scripts/ci/resolve-android-build-number.py`.
 6. **Dark-Stage Hold Contract:** Respect `deploy/production-dark-stage-hold.json` in `.github/workflows/deploy-production.yml`. While `active: true`, live `100%` Production deploys require either an explicit `stage_dark` zero-traffic posture, a verified live hotfix branch off the serving `vYY.M.N` tag, or explicit `promote_dark_train=true` authorization.
 
+### Track a change from a worktree to production
+
+A push records a branch. A merge records source integration. A deployment selects an image. Traffic and capability switches determine which behavior owners can use. Each transition needs its own evidence.
+
+```bash
+git fetch origin dev uat main
+git worktree list --porcelain
+git branch -vv
+./bin/hushh agents pr-inbox --text
+# Set PR to the pull request number under review.
+gh pr view "$PR" --json url,author,baseRefName,headRefOid,state,mergeCommit,statusCheckRollup
+# For merged PRs, list every canonical branch containing that exact merge.
+merge=$(gh pr view "$PR" --json mergeCommit --jq '.mergeCommit.oid // empty')
+if test -n "$merge"; then
+  git branch -r --contains "$merge" --list origin/dev origin/uat origin/main
+fi
+git log --left-right --cherry-mark --no-merges --oneline origin/uat...origin/dev
+git log --left-right --cherry-mark --no-merges --oneline origin/main...origin/uat
+./bin/hushh agents release-parity --require-clean-upstream --live-cloud --require-serving-parity --text
+```
+
+1. Match each checkout to its PR by exact head. Inspect `git status --short --branch` and `git log --oneline @{upstream}..HEAD` inside each worktree with an upstream. Fetch that branch before trusting its tracking ref. Protect unpublished work.
+2. Use the merge SHA for integration and the exact deployed SHA for runtime ancestry. Check `git merge-base --is-ancestor "$merge" "$deployed"` for each deployed component. Exit 1 means missing ancestry. Inspect equivalent patches, conflict resolutions, reverts and effective flags before judging feature coverage.
+3. Stop promotion on conflicting migration numbers, missing upstream changes or unverified runtime identity. Reconcile through the [migration authority](migration-governance.md) and a reviewed back-sync into Dev. Qualify the resulting train again.
+4. For each environment record the UTC time, source, web and API revisions, deploy SHAs, image digests, schema evidence and active switches. Resolve Cloud Run traffic to immutable revisions. The newest ready revision can receive zero traffic. Confirm the production `stage` tag on both services at 0% and preserve the public rollback targets. Trace Edge routes and warm pod digests separately because both endpoints may share them.
+
 ### CLI Commands
 
 ```bash
