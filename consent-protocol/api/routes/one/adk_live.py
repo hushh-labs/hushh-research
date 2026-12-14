@@ -85,6 +85,7 @@ from hushh_mcp.one_adk.agent_tree import (
     ONE_LIVE_VOICE_OPTIONS,
     STATE_CONSENT_TOKEN,
     STATE_DATA_DOOR_GRANTS,
+    STATE_EXECUTION_SURFACE,
     STATE_PENDING_DIRECTIVE,
     STATE_PENDING_TOOL_TRACE,
     STATE_PKM_CONTEXT,
@@ -748,6 +749,7 @@ async def run_one_live_session(
             STATE_CONSENT_TOKEN: private.consent_token if private else "",
             STATE_DATA_DOOR_GRANTS: dict(private.data_door_grants) if private else {},
             STATE_TIMEZONE: "",
+            STATE_EXECUTION_SURFACE: "voice",
             # Live sessions start with an explicit pending marker so action
             # tools can distinguish "browser context not yet arrived" (report
             # context_not_ready, recoverable) from a non-live caller with no
@@ -1961,6 +1963,12 @@ async def run_one_live_session(
             return
 
     async def _pump_live_events() -> None:
+        from hushh_mcp.services.product_activity import bind_execution_surface
+
+        with bind_execution_surface("voice"):
+            await _pump_live_events_inner()
+
+    async def _pump_live_events_inner() -> None:
         nonlocal turn_count, active_resume_ref
         async for event in runner.run_live(
             user_id=session_user,

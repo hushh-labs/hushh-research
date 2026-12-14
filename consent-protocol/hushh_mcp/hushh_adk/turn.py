@@ -196,12 +196,15 @@ async def run_specialist_adk_turn(
     if isinstance(max_llm_calls, bool) or not isinstance(max_llm_calls, int) or max_llm_calls < 1:
         raise ValueError("Specialist model-call budget must be a positive integer")
     started = time.perf_counter()
+    initial_state = copy.deepcopy(dict(state or {}))
+    explicit_surface = initial_state.get("temp:one_execution_surface")
+    temp_state_delta = {k: v for k, v in initial_state.items() if k.startswith("temp:")}
     store = InMemorySessionService()
     session = await store.create_session(
         app_name=app_name,
         user_id=user_id,
         session_id=f"turn_{uuid.uuid4().hex}",
-        state=copy.deepcopy(dict(state or {})),
+        state=initial_state,
     )
     prior_contents = []
     for index, prior in enumerate(history[-_MAX_HISTORY:]):
@@ -218,14 +221,25 @@ async def run_specialist_adk_turn(
             )
     budget = _CallBudget(max_llm_calls, agent, prior_contents)
     runner = Runner(
-        app=App(name=app_name, root_agent=agent, plugins=[budget, *product_activity_plugins()]),
+        app=App(
+            name=app_name,
+            root_agent=agent,
+            plugins=[
+                budget,
+                *product_activity_plugins(
+                    default_surface=(
+                        explicit_surface if isinstance(explicit_surface, str) else None
+                    )
+                ),
+            ],
+        ),
         session_service=store,
     )
     final_text = ""
     structured_output: Any = None
     reported_failure = False
 
-    async def snapshot():
+    async def snapshot() -> SpecialistAdkTurn:
         current = await store.get_session(app_name=app_name, user_id=user_id, session_id=session.id)
         return SpecialistAdkTurn(
             final_text=final_text,
@@ -249,6 +263,7 @@ async def run_specialist_adk_turn(
                 user_id=user_id,
                 session_id=session.id,
                 new_message=user_message,
+                state_delta=temp_state_delta or None,
                 run_config=RunConfig(
                     max_llm_calls=max_llm_calls,
                     telemetry=private_telemetry(),

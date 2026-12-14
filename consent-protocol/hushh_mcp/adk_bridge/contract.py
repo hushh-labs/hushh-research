@@ -142,7 +142,7 @@ class A2ATask:
     expected_tenant_id: str | None = None
     expected_task_id: str | None = None
     specialist_target: Literal["consent", "connections"] | None = None
-    execution_surface: Literal["typed_chat"] | None = None
+    execution_surface: Literal["typed_chat", "voice"] | None = None
     previous_answer: str | None = None
     # Email receipts only. The owner's saved receipt index, which their device
     # decrypts and sends for this one turn (an expiring request secret, never
