@@ -381,8 +381,10 @@ class NativePortfolioContext:
                         in_pod
                     )
                     tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
+                    # Tool call IDs can be absent or reused across simultaneous turns.
+                    # Keep the receipt ID intact and give each live card its own lookup key.
                     optimizer_call_id = _maybe_stage_optimizer_surface(
-                        tool_context, merged_mirror, call_id or "in_pod_mirror"
+                        tool_context, merged_mirror, token_hex(24)
                     )
                 record_finance_stage("portfolio_bounce", 0.0)
                 resp: dict[str, Any] = {
@@ -440,7 +442,7 @@ class NativePortfolioContext:
                 )
                 tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = merged_mirror
                 device_optimizer_call_id = _maybe_stage_optimizer_surface(
-                    tool_context, merged_mirror, self._call_id or "device_portfolio"
+                    tool_context, merged_mirror, token_hex(24)
                 )
             resp_out: dict[str, Any] = {
                 "status": "read_complete",
