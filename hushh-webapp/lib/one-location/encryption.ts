@@ -60,6 +60,42 @@ type ResolvedRecipientKey = {
   createdAt: string;
 };
 
+// Bounded RAM caches eliminate repeated IndexedDB opens, WebCrypto JWK
+// imports, and native Keychain IPC on every 5s/15s decrypt or publish cycle.
+// Invalidated automatically on key writes, deletions, and IndexedDB
+// `versionchange` (including WKWebView eviction or deleteDatabase).
+const MAX_RESOLVED_KEY_CACHE_ENTRIES = 16;
+const MAX_PUBLIC_KEY_CACHE_ENTRIES = 64;
+const resolvedKeyCache = new Map<string, ResolvedRecipientKey>();
+const importedPublicKeyCache = new Map<string, CryptoKey>();
+const keychainVerifiedKeyIds = new Set<string>();
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
+function rememberResolvedKey(userId: string, resolved: ResolvedRecipientKey): ResolvedRecipientKey {
+  resolvedKeyCache.delete(userId);
+  resolvedKeyCache.set(userId, resolved);
+  while (resolvedKeyCache.size > MAX_RESOLVED_KEY_CACHE_ENTRIES) {
+    const oldest = resolvedKeyCache.keys().next().value;
+    if (oldest === undefined) break;
+    resolvedKeyCache.delete(oldest);
+  }
+  return resolved;
+}
+
+function invalidateResolvedKey(userId: string): void {
+  resolvedKeyCache.delete(userId);
+  const prefix = `${userId}:`;
+  for (const entry of keychainVerifiedKeyIds) {
+    if (entry.startsWith(prefix)) keychainVerifiedKeyIds.delete(entry);
+  }
+}
+
+export function clearOneLocationKeyMemoryCache(): void {
+  resolvedKeyCache.clear();
+  importedPublicKeyCache.clear();
+  keychainVerifiedKeyIds.clear();
+}
+
 function requireCrypto(): Crypto {
   if (typeof globalThis.crypto === "undefined" || !globalThis.crypto.subtle) {
     throw new Error("Location encryption requires Web Crypto.");
@@ -71,7 +107,8 @@ function openKeyDb(): Promise<IDBDatabase> {
   if (typeof indexedDB === "undefined") {
     throw new Error("Location key storage is unavailable on this device.");
   }
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  const pending = new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onupgradeneeded = () => {
       const db = request.result;
@@ -79,46 +116,87 @@ function openKeyDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_NAME, { keyPath: "userId" });
       }
     };
-    request.onerror = () => reject(request.error || new Error("Unable to open key storage."));
-    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => {
+      if (cachedDbPromise === pending) cachedDbPromise = null;
+      reject(request.error || new Error("Unable to open key storage."));
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        clearOneLocationKeyMemoryCache();
+        try {
+          db.close();
+        } catch {
+          // Ignore already-closed handles.
+        }
+        if (cachedDbPromise === pending) cachedDbPromise = null;
+      };
+      db.onclose = () => {
+        if (cachedDbPromise === pending) cachedDbPromise = null;
+      };
+      resolve(db);
+    };
   });
+  cachedDbPromise = pending;
+  return pending;
+}
+
+async function withKeyDbTransaction<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => Promise<T>,
+): Promise<T> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const db = await openKeyDb();
+    try {
+      const tx = db.transaction(STORE_NAME, mode);
+      return await run(tx.objectStore(STORE_NAME));
+    } catch (error) {
+      if (attempt === 0) {
+        cachedDbPromise = null;
+        try {
+          db.close();
+        } catch {
+          // Ignore already-closed handles.
+        }
+        continue;
+      }
+      throw error;
+    }
+  }
+  throw new Error("Unable to access key storage.");
 }
 
 async function readIdbRecord(userId: string): Promise<StoredRecipientRecord | null> {
-  const db = await openKeyDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readonly");
-    const request = tx.objectStore(STORE_NAME).get(userId);
-    request.onerror = () => reject(request.error || new Error("Unable to read key."));
-    request.onsuccess = () => resolve((request.result as StoredRecipientRecord | undefined) || null);
-    tx.oncomplete = () => db.close();
-  });
+  return withKeyDbTransaction("readonly", (store) =>
+    new Promise((resolve, reject) => {
+      const request = store.get(userId);
+      request.onerror = () => reject(request.error || new Error("Unable to read key."));
+      request.onsuccess = () =>
+        resolve((request.result as StoredRecipientRecord | undefined) || null);
+    }),
+  );
 }
 
 async function writeIdbRecord(record: StoredRecipientRecord): Promise<void> {
-  const db = await openKeyDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).put(record);
-    tx.onerror = () => reject(tx.error || new Error("Unable to store key."));
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-  });
+  invalidateResolvedKey(record.userId);
+  await withKeyDbTransaction("readwrite", (store) =>
+    new Promise<void>((resolve, reject) => {
+      const request = store.put(record);
+      request.onerror = () => reject(request.error || new Error("Unable to store key."));
+      request.onsuccess = () => resolve();
+    }),
+  );
 }
 
 async function deleteIdbRecord(userId: string): Promise<void> {
-  const db = await openKeyDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    tx.objectStore(STORE_NAME).delete(userId);
-    tx.onerror = () => reject(tx.error || new Error("Unable to delete key."));
-    tx.oncomplete = () => {
-      db.close();
-      resolve();
-    };
-  });
+  invalidateResolvedKey(userId);
+  await withKeyDbTransaction("readwrite", (store) =>
+    new Promise<void>((resolve, reject) => {
+      const request = store.delete(userId);
+      request.onerror = () => reject(request.error || new Error("Unable to delete key."));
+      request.onsuccess = () => resolve();
+    }),
+  );
 }
 
 // ---- Durable native backup (iOS Keychain; no-op with in-memory fallback on web) ----
@@ -209,6 +287,27 @@ async function importPublicKey(publicKeyJwk: JsonWebKey): Promise<CryptoKey> {
   );
 }
 
+async function importRecipientPublicKeyCached(
+  recipientKeyId: string,
+  publicKeyJwk: JsonWebKey,
+): Promise<CryptoKey> {
+  const cacheKey = `${recipientKeyId}:${publicKeyJwk.x ?? ""}:${publicKeyJwk.y ?? ""}`;
+  const cached = importedPublicKeyCache.get(cacheKey);
+  if (cached) {
+    importedPublicKeyCache.delete(cacheKey);
+    importedPublicKeyCache.set(cacheKey, cached);
+    return cached;
+  }
+  const imported = await importPublicKey(publicKeyJwk);
+  importedPublicKeyCache.set(cacheKey, imported);
+  while (importedPublicKeyCache.size > MAX_PUBLIC_KEY_CACHE_ENTRIES) {
+    const oldest = importedPublicKeyCache.keys().next().value;
+    if (oldest === undefined) break;
+    importedPublicKeyCache.delete(oldest);
+  }
+  return imported;
+}
+
 async function importPrivateKey(privateKeyJwk: JsonWebKey): Promise<CryptoKey> {
   return requireCrypto().subtle.importKey(
     "jwk",
@@ -236,31 +335,39 @@ async function deriveAesKey(privateKey: CryptoKey, publicKey: CryptoKey, usage: 
  * that only hold a CryptoKey are migrated to the portable JWK form + backed up.
  */
 async function readStoredKey(userId: string): Promise<ResolvedRecipientKey | null> {
+  const cached = resolvedKeyCache.get(userId);
+  if (cached) {
+    return cached;
+  }
+
   const idbRecord = await readIdbRecord(userId).catch(() => null);
   if (idbRecord) {
-    return resolveFromRecord(userId, idbRecord);
+    return rememberResolvedKey(userId, await resolveFromRecord(userId, idbRecord));
   }
 
   const backup = await readKeychainBackup(userId);
   if (backup?.privateKeyJwk) {
     const privateKey = await importPrivateKey(backup.privateKeyJwk);
+    const algorithm = backup.algorithm ?? ALGORITHM;
+    const createdAt = backup.createdAt ?? new Date().toISOString();
     // Repopulate IndexedDB so the fast path serves subsequent reads.
     await writeIdbRecord({
       userId,
       keyId: backup.keyId,
       publicKeyJwk: backup.publicKeyJwk,
       privateKeyJwk: backup.privateKeyJwk,
-      algorithm: backup.algorithm ?? ALGORITHM,
-      createdAt: backup.createdAt ?? new Date().toISOString(),
+      algorithm,
+      createdAt,
     }).catch(() => {});
-    return {
+    keychainVerifiedKeyIds.add(`${userId}:${backup.keyId}`);
+    return rememberResolvedKey(userId, {
       keyId: backup.keyId,
       publicKeyJwk: backup.publicKeyJwk,
       privateKey,
       privateKeyJwk: backup.privateKeyJwk,
-      algorithm: backup.algorithm ?? ALGORITHM,
-      createdAt: backup.createdAt ?? new Date().toISOString(),
-    };
+      algorithm,
+      createdAt,
+    });
   }
 
   return null;
@@ -329,9 +436,15 @@ async function ensureKeychainBackedUp(record: {
   createdAt: string;
 }): Promise<void> {
   if (!isNative()) return;
+  const verifiedKey = `${record.userId}:${record.keyId}`;
+  if (keychainVerifiedKeyIds.has(verifiedKey)) return;
   const existing = await readKeychainBackup(record.userId);
-  if (existing?.keyId === record.keyId) return;
+  if (existing?.keyId === record.keyId) {
+    keychainVerifiedKeyIds.add(verifiedKey);
+    return;
+  }
   await writeKeychainBackup(record);
+  keychainVerifiedKeyIds.add(verifiedKey);
 }
 
 /**
@@ -342,6 +455,7 @@ async function ensureKeychainBackedUp(record: {
  */
 export async function forgetLocationRecipientKey(userId: string): Promise<void> {
   if (!userId) return;
+  invalidateResolvedKey(userId);
   const removals: Array<Promise<unknown>> = [];
   if (typeof indexedDB !== "undefined") removals.push(deleteIdbRecord(userId));
   if (isNative()) removals.push(HushhKeychain.delete({ key: keychainBackupKey(userId) }));
@@ -508,7 +622,7 @@ export async function ensureVaultSyncedRecipientKey(params: {
   // 2. This device already has a key → keep it and backfill the server blob.
   const local = await readStoredKey(userId).catch(() => null);
   if (params.strictRecovery && remote?.keyId && local?.keyId !== remote.keyId) {
-    throw new Error("Open the device you used previously to sync your secure chat key.");
+    throw new Error("Open the device you used previously to sync your secure location key.");
   }
   if (local?.privateKeyJwk) {
     const encryptedPrivateKeyJwk = await encryptPrivateKeyForVault(
@@ -559,7 +673,10 @@ export async function encryptLocationForRecipient(params: {
   recipientKeyId: string;
 }): Promise<OneLocationEncryptedEnvelope> {
   const crypto = requireCrypto();
-  const recipientPublicKey = await importPublicKey(params.recipientPublicKeyJwk);
+  const recipientPublicKey = await importRecipientPublicKeyCached(
+    params.recipientKeyId,
+    params.recipientPublicKeyJwk,
+  );
   const ephemeralPair = await crypto.subtle.generateKey(
     { name: "ECDH", namedCurve: "P-256" },
     true,
@@ -647,7 +764,11 @@ export async function sealRecipientPayload(params: {
 }): Promise<RecipientPayloadEnvelope> {
   const crypto = requireCrypto();
   const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
-  const key = await deriveAesKey(pair.privateKey, await importPublicKey(params.recipientPublicKeyJwk), "encrypt");
+  const key = await deriveAesKey(
+    pair.privateKey,
+    await importRecipientPublicKeyCached(params.recipientKeyId, params.recipientPublicKeyJwk),
+    "encrypt",
+  );
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: new TextEncoder().encode(params.context) }, key, params.bytes,

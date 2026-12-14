@@ -14,7 +14,7 @@ import {
   locationCoordinateQuery,
   locationLatLng,
 } from "@/lib/one-location/maps-urls";
-import { MapPin, RefreshCw } from "@/components/icons";
+import { LocateFixed, MapPin, RefreshCw } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { useGoogleMaps } from "@/lib/one-location/use-google-maps";
 import { createWebAvatarOverlay } from "@/lib/one-location/web-self-avatar-overlay";
@@ -132,6 +132,8 @@ export function LiveMap({
   const frameRef = useRef<number | null>(null);
   const resetPointRef = useRef(point);
   const lastViewportResetKeyRef = useRef(viewportResetKey);
+  const userPannedRef = useRef(false);
+  const [userPanned, setUserPanned] = useState(false);
   useEffect(() => {
     resetPointRef.current = point;
   }, [point]);
@@ -180,6 +182,17 @@ export function LiveMap({
       position: target,
       icon: buildAvatarFallbackIcon(displayName),
     });
+    userPannedRef.current = false;
+    setUserPanned(false);
+    // Respect manual pan/drag gestures: stop 5s auto-panning so the user can
+    // inspect surrounding streets without the camera snapping back on every fix.
+    const dragListener =
+      typeof map.addListener === "function"
+        ? map.addListener("dragstart", () => {
+            userPannedRef.current = true;
+            setUserPanned(true);
+          })
+        : null;
     // Captured while the API is known to be present. Cleanup runs during
     // unmount, and reaching for the global there would make teardown depend on
     // a script that may already be gone — a throw in a cleanup function aborts
@@ -187,6 +200,7 @@ export function LiveMap({
     const mapsEvent = google.maps.event;
     // Created once per scheme; movement handled by the glide effect below.
     return () => {
+      dragListener?.remove?.();
       if (frameRef.current !== null) {
         cancelAnimationFrame(frameRef.current);
         frameRef.current = null;
@@ -264,7 +278,9 @@ export function LiveMap({
 
     if (shouldSnap(from, target)) {
       marker.setPosition(target);
-      map.panTo(target);
+      if (!userPannedRef.current) {
+        map.panTo(target);
+      }
       return;
     }
 
@@ -274,7 +290,7 @@ export function LiveMap({
       marker.setPosition(lerpLatLng(from, target, easeInOutQuad(t)));
       if (t < 1) {
         frameRef.current = requestAnimationFrame(step);
-      } else {
+      } else if (!userPannedRef.current) {
         map.panTo(target);
       }
     };
@@ -298,6 +314,8 @@ export function LiveMap({
     if (!map || !marker) return;
 
     lastViewportResetKeyRef.current = viewportResetKey;
+    userPannedRef.current = false;
+    setUserPanned(false);
     const resetTarget = locationLatLng(resetPointRef.current);
     if (frameRef.current !== null) {
       cancelAnimationFrame(frameRef.current);
@@ -307,6 +325,20 @@ export function LiveMap({
     map.setZoom(DEFAULT_PREVIEW_ZOOM);
     map.panTo(resetTarget);
   }, [status, viewportResetKey]);
+
+  const handleRecenter = () => {
+    const map = mapRef.current;
+    const marker = markerRef.current;
+    userPannedRef.current = false;
+    setUserPanned(false);
+    if (!map || !marker) return;
+    const currentTarget = locationLatLng(resetPointRef.current);
+    marker.setPosition(currentTarget);
+    if (typeof map.setZoom === "function") {
+      map.setZoom(DEFAULT_PREVIEW_ZOOM);
+    }
+    map.panTo(currentTarget);
+  };
 
   // While Maps JS initializes, hold a calm native placeholder instead of
   // mounting Google's retired keyless `output=embed` iframe (which browsers
@@ -384,10 +416,25 @@ export function LiveMap({
   }
 
   return (
-    <div
-      key={colorScheme}
-      ref={containerRef}
-      className={cn("h-full w-full", styles.viewport, className)}
-    />
+    <div className={cn("relative h-full w-full", className)}>
+      <div
+        key={colorScheme}
+        ref={containerRef}
+        className={cn("h-full w-full", styles.viewport)}
+      />
+      {userPanned ? (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          data-testid="live-map-recenter"
+          onClick={handleRecenter}
+          className="absolute right-3 bottom-3 z-10 h-9 rounded-full border border-border/70 bg-background/92 px-3 text-xs font-medium shadow-md backdrop-blur-md"
+        >
+          <LocateFixed className="mr-1.5 size-3.5 text-[color:var(--app-accent)]" aria-hidden="true" />
+          Recenter
+        </Button>
+      ) : null}
+    </div>
   );
 }

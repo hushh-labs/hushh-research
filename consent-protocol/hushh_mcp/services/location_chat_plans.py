@@ -93,7 +93,10 @@ def _peer_unavailable() -> OneLocationAgentError:
 def _require_enabled(action: str) -> None:
     if action in {"view", "stop"}:
         return
-    if os.getenv("ONE_MAIN_CHAT_LOCATION_ENABLED", "").strip().lower() not in {
+    # Align Hub plan enforcement with Pod admission (pod_location_chat_enabled):
+    # enabled by default unless explicitly turned off via ONE_MAIN_CHAT_LOCATION_ENABLED=false.
+    raw = os.getenv("ONE_MAIN_CHAT_LOCATION_ENABLED")
+    if raw is not None and raw.strip().lower() not in {
         "1",
         "true",
         "yes",
