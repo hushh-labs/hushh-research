@@ -194,6 +194,10 @@ for (const width of [375, 1440]) {
     ];
     for (const { name, prompt, tool, label } of scenarios) {
       await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1");
+      const dock = page.getByTestId("agent-chat-composer");
+      await expect(dock).toBeVisible();
+      const bounds = (await dock.boundingBox())!;
+      expect(Math.abs(bounds.x + bounds.width / 2 - width / 2)).toBeLessThanOrEqual(1);
       await page.getByRole("textbox", { name: "Message One" }).fill(prompt);
       await page.getByRole("button", { name: "Send message", exact: true }).click();
       expect(pageErrors).toEqual([]);
