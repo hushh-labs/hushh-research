@@ -50,6 +50,7 @@ Non-owned surfaces:
 2. `docs/roadmap/README.md`
 3. `docs/development/documentation.md`
 4. `consent-protocol/docs/reference/personal-knowledge-model.md`
+5. `.agents/skills/future-planner/references/product-first-discovery.md`
 
 ## Workflow
 
