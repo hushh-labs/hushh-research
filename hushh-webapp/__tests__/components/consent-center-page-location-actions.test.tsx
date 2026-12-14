@@ -344,6 +344,7 @@ describe("ConsentCenterPage One Location action routing", () => {
     const confirmation = await screen.findByRole("alertdialog", {
       name: "Stop sharing with hushh Social?",
     });
+    expect(confirmation.textContent).not.toMatch(/refund|processing costs|earnings below zero/i);
     fireEvent.click(within(confirmation).getByRole("button", { name: "Stop sharing" }));
 
     await waitFor(() => {
@@ -460,12 +461,15 @@ describe("ConsentCenterPage One Location action routing", () => {
   });
 
 
-  it("keeps non-location active grants on the generic consent revoke flow", async () => {
+  it.each([false, true])("keeps active grants on their revoke flow and shows financial consequences only for paid=%s", async (paidAccess) => {
     mocks.search = "tab=active&requestId=grant-dev-1";
     mocks.getSummary.mockResolvedValue(
       summaryResponse({ pending: 0, active: 1, previous: 0 }),
     );
-    mocks.listEntries.mockResolvedValue(activeDeveloperGrantList());
+    const response = activeDeveloperGrantList();
+    mocks.listEntries.mockResolvedValue({ ...response, items: response.items.map(entry => ({
+      ...entry, metadata: { ...entry.metadata, commercial_required: paidAccess },
+    })) });
 
     render(<ConsentCenterPage />);
 
@@ -479,6 +483,8 @@ describe("ConsentCenterPage One Location action routing", () => {
     const confirmation = await screen.findByRole("alertdialog", {
       name: "Stop sharing with Macy's CRM?",
     });
+    if (paidAccess) expect(confirmation.textContent).toMatch(/processing costs.*earnings below zero/s);
+    else expect(confirmation.textContent).not.toMatch(/refund|processing costs|earnings below zero/i);
     fireEvent.click(within(confirmation).getByRole("button", { name: "Stop sharing" }));
 
     await waitFor(() => {

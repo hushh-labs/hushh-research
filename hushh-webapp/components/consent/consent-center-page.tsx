@@ -1897,7 +1897,13 @@ function ConsentEntryDetail({
           >
             {revokeBusy ? "Stopping..." : "Stop sharing"}
           </Button>
-          <ConsentSharingRevokeDialog open={revokeDialogOpen} onOpenChange={setRevokeDialogOpen} counterpartLabel={resolveCounterpartLabel(entry)} onConfirm={() => onRevoke(entry)} />
+          <ConsentSharingRevokeDialog
+            open={revokeDialogOpen}
+            onOpenChange={setRevokeDialogOpen}
+            counterpartLabel={resolveCounterpartLabel(entry)}
+            paidAccess={[entry, ...bundleMembers].some(member => member.metadata?.commercial_required === true)}
+            onConfirm={() => onRevoke(entry)}
+          />
         </SettingsGroup>
       ) : null}
 
