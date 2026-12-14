@@ -57,11 +57,11 @@ _gemini_location = "global"
 
 
 def _stream_concurrency_limit() -> int:
-    raw = (os.getenv("KAI_GEMINI_STREAM_CONCURRENCY") or "2").strip()
+    raw = (os.getenv("KAI_GEMINI_STREAM_CONCURRENCY") or "4").strip()
     try:
         return max(1, int(raw))
     except Exception:
-        return 2
+        return 4
 
 
 _gemini_stream_semaphore = asyncio.Semaphore(_stream_concurrency_limit())
@@ -697,42 +697,46 @@ async def synthesize_debate_recommendation_card(
 
     Returns strict JSON fields for frontend decision-card rendering.
     """
+    sanitized_screening = {
+        k: v
+        for k, v in (renaissance_context or {}).items()
+        if str(k).lower() not in {"tier", "renaissance_tier", "badge", "rank_tier"}
+    }
     synthesis_prompt = f"""
 You are Kai Chief Investment Strategist.
 You are given finalized multi-agent debate artifacts for {ticker}.
 
-Your task: produce a concise, institution-grade synthesis that explicitly fuses:
-1) AlphaAgents debate outputs,
-2) PKM portfolio/user context,
-3) Renaissance screening signals.
+Your task: produce a concise, plain-English synthesis that explicitly fuses:
+1) Specialist debate outputs,
+2) User portfolio context,
+3) Quantitative screening signals.
 
 Return STRICT JSON with keys:
-- thesis: string (2-3 concise sentences explaining the financial reasons for the supplied decision without repeating or changing the action label)
-- key_drivers: string[] (3-5 specific, evidence-backed bullish drivers with exact numbers when supplied)
-- key_risks: string[] (3-5 concrete downside risks with exact numbers when supplied)
+- thesis: string (2-3 plain-English sentences explaining what the company does well or where it is struggling, what the investor should do, and what to watch, without leading with valuation jargon like P/E or EV/EBITDA)
+- key_drivers: string[] (3-4 specific, evidence-backed bullish drivers in plain English with exact numbers when supplied)
+- key_risks: string[] (3-4 concrete downside risks in plain English with exact numbers when supplied)
 - action_plan: string[] (3-4 direct, actionable steps stating clearly what an existing holder vs prospective buyer should do now)
-- watchlist_triggers: string[] (3-5 measurable price, earnings, margin, or valuation triggers that would flip the call to BUY or REDUCE)
+- watchlist_triggers: string[] (3-4 measurable price, earnings, margin, or business triggers that would flip the call to BUY or REDUCE)
 - horizon_fit: string (1 clear sentence on how this fits the investor's horizon, style, and risk tolerance)
 
 Constraints:
 - No markdown.
+- NEVER mention internal model/screening names or tier labels such as "Renaissance", "ACE", "KING", "QUEEN", "JACK", "CORE", or "STRONG_BUY" anywhere in your response. Use everyday investor language instead.
 - No generic filler or vague hedging ("after 2 rounds of analysis..."). Give the investor a direct, crystal-clear answer.
-- Use investor-friendly language suitable for portfolio owners.
-- Must mention Renaissance tier/screening signal explicitly when present.
-- Must include at least one concrete user-context personalization (holdings/risk/horizon/style).
-- Must include at least one portfolio impact statement (concentration, diversification, drawdown, or risk tradeoff).
-- If Renaissance signal conflicts with debate recommendation, state the conflict and risk-control framing.
+- Use plain everyday investor language first; explain any metric in simple terms.
+- Must include at least one concrete user-context personalization (holdings/risk/horizon/style) and portfolio impact statement when supplied.
+- If a screening signal conflicts with the committee decision, state the risk-control framing clearly in plain words.
 - Keep each bullet <= 140 chars.
 
 INPUT:
 risk_profile={risk_profile}
-user_context={json.dumps(user_context, default=str)[:7000]}
-renaissance_context={json.dumps(renaissance_context, default=str)[:4000]}
-fundamental={json.dumps(fundamental_payload, default=str)[:5000]}
-sentiment={json.dumps(sentiment_payload, default=str)[:4000]}
-valuation={json.dumps(valuation_payload, default=str)[:4000]}
-debate={json.dumps(debate_payload, default=str)[:4000]}
-highlights={json.dumps(highlights[:24], default=str)[:4000]}
+user_context={json.dumps(user_context, default=str)[:2400]}
+screening_signals={json.dumps(sanitized_screening, default=str)[:1200]}
+fundamental={json.dumps(fundamental_payload, default=str)[:2200]}
+sentiment={json.dumps(sentiment_payload, default=str)[:1400]}
+valuation={json.dumps(valuation_payload, default=str)[:1600]}
+debate={json.dumps(debate_payload, default=str)[:1400]}
+highlights={json.dumps(highlights[:8], default=str)[:1200]}
 """
 
     try:
@@ -745,7 +749,7 @@ highlights={json.dumps(highlights[:24], default=str)[:4000]}
                 prompt=synthesis_prompt,
                 user_id=str(user_id),
                 consent_token=str(consent_token),
-                timeout_seconds=90.0,
+                timeout_seconds=25.0,
             )
         else:
             if not _require_gemini_ready():

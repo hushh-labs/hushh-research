@@ -1206,7 +1206,20 @@ def _derive_fair_value(
         score = _clamp(5.0 + (gap_pct / 4.0), 0.0, 10.0)
     else:
         return "Unavailable", None, None
-    if score >= 6.2:
+
+    val_rec = (
+        str(valuation_recommendation or "").strip().lower().replace("-", "_").replace(" ", "_")
+    )
+    if val_rec in {"overvalued", "reduce", "sell", "bearish", "avoid"}:
+        score = min(score, 3.6)
+        label = "Overvalued"
+    elif val_rec in {"hold", "fair", "fairly_valued", "neutral", "in_line"}:
+        score = max(4.2, min(score, 5.8))
+        label = "Fairly Valued"
+    elif val_rec in {"undervalued", "buy", "strong_buy", "accumulate", "bullish"}:
+        score = max(score, 6.4)
+        label = "Undervalued"
+    elif score >= 6.2:
         label = "Undervalued"
     elif score <= 3.8:
         label = "Overvalued"
