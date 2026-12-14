@@ -6,6 +6,7 @@ import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
 import { calendarDate } from "@/components/calendar/calendar-schedule-presentation";
 import { clearScheduleBriefAnswers } from "@/components/calendar/use-schedule-brief";
+import { CacheService } from "@/lib/services/cache-service";
 
 const mocks = vi.hoisted(() => ({
   readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
@@ -118,6 +119,8 @@ describe("three-account Calendar board", () => {
       accounts: board.accounts.map(account => ({ account_id: account.account_id, google_email: account.google_email, connection_status: "connected", status: "complete", events: account.events, unreadable_calendars: [] })) }));
     mocks.readLibrary.mockRejectedValue(new Error("Meeting files are checked in their own tests"));
     clearScheduleBriefAnswers();
+    // Every test starts like a fresh page load: no remembered Schedule from an earlier test.
+    CacheService.getInstance().clear();
     mocks.readBrief.mockResolvedValue({ model_ran: true, items: [] });
     mocks.readWorkspace.mockRejectedValue(new Error("Notes are read in their own tests"));
     mocks.fileStates.notes = "unavailable"; mocks.fileStates.recording = "unavailable";
