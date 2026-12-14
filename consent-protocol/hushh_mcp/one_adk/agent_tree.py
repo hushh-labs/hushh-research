@@ -2458,14 +2458,25 @@ def _one_roster_tools(
         OneSkillToolset,
     )
     from hushh_mcp.one_adk.tool_scoping import deduplicate_root_roster_tools
+    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
     tools.extend(
         [
             CoreFilesToolset(),
             PreferencesToolset(),
             MessagesAndCircleToolset(),
-            FinanceDomainToolset(),
-            AdvisorToolset(),
+            # ADK keeps the last callable while declaration pruning keeps the first.
+            # Root always supplies quotes. Finance owns the enriched advisor search
+            # and brief only while enabled. Re-evaluate on each invocation.
+            FinanceDomainToolset(
+                tool_filter=lambda tool, readonly_context=None: tool.name != "get_market_quotes"
+            ),
+            AdvisorToolset(
+                tool_filter=lambda tool, readonly_context=None: (
+                    tool.name not in {"search_verified_advisors", "prepare_advisor_review_brief"}
+                    or not one_finance_chat_semantic_brain_enabled()
+                )
+            ),
             EarningsToolset(),
             OneSkillToolset(),
         ]
