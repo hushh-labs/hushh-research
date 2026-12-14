@@ -320,9 +320,10 @@ export function DirectMessageInfoRequestLauncher({
   peerDisplayName: string;
   onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
 }) {
-  const { user } = useAuth();
+  const { user, userId } = useAuth();
   const { isVaultUnlocked } = useVault();
   const infoRequest = usePersonInformationRequest(peerPersonRef);
+  const resetDuplicate = infoRequest.resetDuplicate;
   const [availableScopes, setAvailableScopes] = useState<RequestablePersonScope[]>([]);
   const [selectedScopeRefs, setSelectedScopeRefs] = useState<string[]>([]);
   const [loadingScopes, setLoadingScopes] = useState(false);
@@ -343,6 +344,7 @@ export function DirectMessageInfoRequestLauncher({
   useEffect(() => {
     if (!open) {
       pendingSubmissionRef.current = null;
+      resetDuplicate?.();
       setSendError(null);
       setSendingMessage(false);
       return;
@@ -370,7 +372,7 @@ export function DirectMessageInfoRequestLauncher({
     return () => {
       active = false;
     };
-  }, [open, peerPersonRef, user]);
+  }, [open, peerPersonRef, user, resetDuplicate]);
 
   const selectedScopes = useMemo(
     () => availableScopes.filter((s) => selectedScopeRefs.includes(s.scopeRef)),
@@ -378,6 +380,7 @@ export function DirectMessageInfoRequestLauncher({
   );
 
   const toggleScope = (scopeRef: string) => {
+    resetDuplicate?.();
     setSendError(null);
     setSelectedScopeRefs((prev) =>
       prev.includes(scopeRef)
@@ -395,11 +398,14 @@ export function DirectMessageInfoRequestLauncher({
       selectedScopes.length <= 50 &&
       purpose.trim().length >= 8 &&
       purpose.trim().length <= 500 &&
+      !infoRequest.isAlreadyRequested?.({
+        scopeRefs: selectedScopes.map((scope) => scope.scopeRef), purpose, durationHours,
+      }) &&
       !busy,
   );
 
   const handleSubmit = async () => {
-    if (busy) return;
+    if (!canSubmit || !userId) return;
     setSendError(null);
     const scopeRefs = selectedScopes.map((s) => s.scopeRef);
     const fingerprint = JSON.stringify([
@@ -407,7 +413,6 @@ export function DirectMessageInfoRequestLauncher({
       [...scopeRefs].sort(),
       purpose.trim(),
       durationHours,
-      price?.binding ?? null,
     ]);
 
     let pending =
@@ -426,7 +431,9 @@ export function DirectMessageInfoRequestLauncher({
       pending = {
         fingerprint,
         bundleId: submitted.bundle.bundleId,
-        clientMessageId: stableUuid(),
+        clientMessageId: peopleShareMessageId(
+          userId, peerPersonRef, formatInfoRequestReference(submitted.bundle.bundleId),
+        ),
       };
       pendingSubmissionRef.current = pending;
     }
@@ -465,10 +472,12 @@ export function DirectMessageInfoRequestLauncher({
       purpose={purpose}
       durationHours={durationHours}
       onPurposeChange={(next) => {
+        resetDuplicate?.();
         setPurpose(next);
         setSendError(null);
       }}
       onDurationChange={(next) => {
+        resetDuplicate?.();
         setDurationHours(next);
         setSendError(null);
       }}

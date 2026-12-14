@@ -155,6 +155,12 @@ async def create_reviewed_request(service: Any, *, price_binding: str, **selecti
             commerce=commerce,
             connection=conn,
         )
+        # Duplicate submission is a refusal, not another accepted operation or
+        # alias. Check before balance/quote errors and before reserving funds.
+        await scoped._require_no_pending_duplicate(
+            requester_user_id=selection["requester_user_id"],
+            fingerprint=request_fingerprint(**selection),
+        )
         if preview["binding"] != price_binding:
             raise InformationRequestError(
                 "The price changed. Review it before sending.", status_code=409

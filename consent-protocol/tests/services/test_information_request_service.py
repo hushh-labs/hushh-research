@@ -123,6 +123,11 @@ class _Service(InformationRequestService):
         self.bundle: dict[str, Any] | None = None
         self.items: list[dict[str, Any]] = []
 
+    async def _create_unpriced(self, **selection):
+        # This fixture supplies an in-memory persistence port. Real transaction
+        # and competing-operation behavior is covered by the PostgreSQL suite.
+        return await self._create(**selection)
+
     async def _viewer(self, _user_id: str):
         return {
             "public_person_ref": "22222222-2222-4222-8222-222222222222",
@@ -139,6 +144,23 @@ class _Service(InformationRequestService):
         }
 
     async def _rows(self, sql: str, params: dict[str, Any]):
+        if "AS creation_complete" in sql:
+            return [
+                {
+                    "creation_complete": bool(
+                        self.bundle
+                        and (
+                            self.bundle.get("cancelled_at") is not None
+                            or (
+                                len(self.items) == params["expected"]
+                                and all(
+                                    item["request_id"] in self.consent.events for item in self.items
+                                )
+                            )
+                        )
+                    )
+                }
+            ]
         if "SELECT bundle_id, request_fingerprint FROM one_information_request_bundles" in sql:
             return (
                 [
@@ -147,9 +169,23 @@ class _Service(InformationRequestService):
                         "request_fingerprint": self.bundle["request_fingerprint"],
                     }
                 ]
-                if self.bundle
+                if self.bundle and self.bundle.get("idempotency_hash") == params["idem"]
                 else []
             )
+        if "SELECT bundle.bundle_id FROM one_information_request_bundles" in sql:
+            if (
+                not self.bundle
+                or self.bundle.get("cancelled_at") is not None
+                or self.bundle["request_fingerprint"] != params["fingerprint"]
+            ):
+                return []
+            now = int(time.time() * 1000)
+            pending = any(
+                event.get("action") == "REQUESTED"
+                and (event.get("poll_timeout_at") or event.get("expires_at") or now + 1) > now
+                for event in self.consent.events.values()
+            )
+            return [{"bundle_id": self.bundle["bundle_id"]}] if pending else []
         if "INSERT INTO one_information_request_bundles" in sql:
             self.bundle = {
                 "bundle_id": params["bundle"],
@@ -157,6 +193,7 @@ class _Service(InformationRequestService):
                 "subject_user_id": params["subject"],
                 "requester_principal": params["principal"],
                 "request_fingerprint": params["fingerprint"],
+                "idempotency_hash": params["idem"],
                 "purpose": params["purpose"],
                 "duration_seconds": params["duration"],
                 "connector_key_id": params["key_id"],
@@ -200,6 +237,28 @@ _CREATE = dict(
     connector_key_id="client-key",
     idempotency_key="stable-idempotency-key",
 )
+
+
+async def test_new_operation_cannot_duplicate_a_pending_information_request():
+    service = _Service()
+    original = await service.create(**_CREATE)
+    with pytest.raises(InformationRequestError, match="already waiting") as duplicate:
+        await service.create(**{**_CREATE, "idempotency_key": "different-new-operation-key"})
+    assert duplicate.value.status_code == 409
+    assert duplicate.value.code == "INFORMATION_REQUEST_ALREADY_PENDING"
+    assert (await service.create(**_CREATE))["bundleId"] == original["bundleId"]
+    assert len([event for event in service.consent.ledger if event["action"] == "REQUESTED"]) == 1
+
+
+async def test_accepted_operation_replays_before_changed_catalog_key_or_tariff(monkeypatch):
+    service = _Service()
+    original = await service.create(**_CREATE)
+    unavailable = AsyncMock(side_effect=InformationRequestError("Current setup changed"))
+    monkeypatch.setattr(service, "_connector", unavailable)
+    monkeypatch.setattr(service, "_require_free_without_price_review", unavailable)
+    assert (await service.create(**_CREATE))["bundleId"] == original["bundleId"]
+    unavailable.assert_not_awaited()
+
 
 _CURRENT_STRICT_EXPORT = {
     "is_strict_zero_knowledge": True,

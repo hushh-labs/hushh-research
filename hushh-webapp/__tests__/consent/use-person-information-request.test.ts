@@ -10,11 +10,15 @@ vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({
   isVaultUnlocked: state.unlocked, vaultKey: state.unlocked ? "test-key" : null, vaultOwnerToken: "test-token",
 }) }));
 vi.mock("@/lib/services/one-kyc-client-zk-service", () => ({ OneKycClientZkService: { ensureConnector: state.connector } }));
-vi.mock("@/lib/services/person-profile-service", () => ({ PersonProfileService: { createInformationRequest: state.create } }));
+vi.mock("@/lib/services/person-profile-service", async (original) => ({
+  ...(await original<typeof import("@/lib/services/person-profile-service")>()),
+  PersonProfileService: { createInformationRequest: state.create },
+}));
 vi.mock("@/lib/cache/cache-sync-service", () => ({
   CacheSyncService: { onConsentMutated: state.consentMutation },
 }));
 
+import { InformationRequestAlreadyPendingError } from "@/lib/services/person-profile-service";
 import { usePersonInformationRequest } from "@/lib/consent/use-person-information-request";
 
 const draft = { scopeRefs: ["opaque-2", "opaque-1"], purpose: "Synthetic consent test", durationHours: 24 };
@@ -25,6 +29,27 @@ function deferred<T>() {
 }
 
 describe("shared explicit information request submission", () => {
+  it("reports a refused duplicate, tracks only that selection and clears it when the dialog closes", async () => {
+    state.create.mockRejectedValue(new InformationRequestAlreadyPendingError());
+    const { result } = renderHook(() =>
+      usePersonInformationRequest("person-b"),
+    );
+    await act(async () => {
+      expect(await result.current.submit(draft)).toBe(false);
+    });
+    expect(result.current.error).toBe(
+      "This request is already waiting for a response.",
+    );
+    expect(result.current.isAlreadyRequested(draft)).toBe(true);
+    expect(
+      result.current.isAlreadyRequested({
+        ...draft,
+        purpose: "A genuinely different purpose",
+      }),
+    ).toBe(false);
+    act(() => result.current.resetDuplicate());
+    expect(result.current.isAlreadyRequested(draft)).toBe(false);
+  });
   beforeEach(() => {
     vi.clearAllMocks(); state.uid = "reviewer-a"; state.unlocked = true;
     state.connector.mockResolvedValue({ connector_key_id: "connector-a" });

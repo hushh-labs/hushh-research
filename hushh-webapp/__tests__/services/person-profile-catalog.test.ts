@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiService } from "@/lib/services/api-service";
-import { mergePersonScopePage, PersonProfileService, PersonProfileNotFoundError, type ViewerPersonProfile } from "@/lib/services/person-profile-service";
+import { mergePersonScopePage, PersonProfileService, PersonProfileNotFoundError, InformationRequestAlreadyPendingError, type ViewerPersonProfile } from "@/lib/services/person-profile-service";
 
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch: vi.fn() } }));
 
@@ -16,6 +16,30 @@ function page(number: number, revision = "a".repeat(64)): ViewerPersonProfile {
 }
 
 describe("recipient-bound catalog pages", () => {
+  it("reports a refused duplicate without treating it as a successful information request", async () => {
+    vi.mocked(ApiService.apiFetch).mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          detail: {
+            code: "INFORMATION_REQUEST_ALREADY_PENDING",
+            message: "This request is already waiting for a response.",
+          },
+        }),
+        { status: 409 },
+      ),
+    );
+    await expect(
+      PersonProfileService.createInformationRequest({
+        personRef: "fixture-person",
+        scopeRefs: ["opaque"],
+        purpose: "Synthetic test",
+        durationSeconds: 86400,
+        connectorKeyId: "synthetic",
+        idempotencyKey: "synthetic-idempotency",
+        vaultOwnerToken: "synthetic-token",
+      }),
+    ).rejects.toBeInstanceOf(InformationRequestAlreadyPendingError);
+  });
   beforeEach(() => vi.clearAllMocks());
 
   it("merges consecutive pages without duplicate fields", () => {
