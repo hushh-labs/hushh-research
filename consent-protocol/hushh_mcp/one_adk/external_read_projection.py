@@ -106,6 +106,8 @@ _EPHEMERAL = frozenset(
 )
 _CALENDAR_PROPOSAL_TOOLS = frozenset(
     {
+        "propose_calendar_booking_link",
+        "propose_calendar_schedule",
         "propose_calendar_event",
         "propose_calendar_reschedule",
         "propose_calendar_cancellation",

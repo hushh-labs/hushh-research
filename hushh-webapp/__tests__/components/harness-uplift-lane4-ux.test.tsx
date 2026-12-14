@@ -223,7 +223,7 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
       ]);
       await act(async () => {
         window.dispatchEvent(
-          new CustomEvent(PRIVATE_GOOGLE_CONNECTOR_CHANGED, { detail: { connector: "calendar" } }),
+          new CustomEvent(PRIVATE_GOOGLE_CONNECTOR_CHANGED, { detail: { connector: "calendar", reason: "changed" } }),
         );
       });
       await waitFor(() => {

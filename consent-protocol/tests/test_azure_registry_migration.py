@@ -81,29 +81,23 @@ def test_the_data_plane_contract_declares_948():
 # -- behaviour against PostgreSQL ------------------------------------------------------
 
 
-def _server(*, with_948: bool) -> TempPostgres:
-    original = postgres_harness.MIGRATIONS
-    postgres_harness.MIGRATIONS = []
-    try:
-        server = TempPostgres()
-        server.start()
-    finally:
-        postgres_harness.MIGRATIONS = original
-    for name in _BASE:
-        server.apply_file(_PARKED / name)
-    if with_948:
-        server.apply_file(_MIGRATION)
-        server.apply_file(_MIGRATION)  # the dev lane may replay it: idempotent
-    return server
-
-
 @pytest.fixture(scope="module")
 def pg():
     if find_pg_bin() is None:
         pytest.skip("local PostgreSQL unavailable")
-    server = _server(with_948=True)
-    yield server
-    server.stop()
+    server = TempPostgres()
+    try:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(postgres_harness, "MIGRATIONS", [])
+            server.start()
+        for name in _BASE:
+            server.apply_file(_PARKED / name)
+        server.execute("CREATE DATABASE before_948 TEMPLATE postgres")
+        server.apply_file(_MIGRATION)
+        server.apply_file(_MIGRATION)  # the dev lane may replay it: idempotent
+        yield server
+    finally:
+        server.stop()
 
 
 def _azure_row(pg, user: str, **overrides) -> None:
@@ -216,9 +210,8 @@ async def test_publication_refuses_a_superseded_job_and_an_assigned_pod(pg):
 
 
 @_needs_pg
-def test_948_refuses_while_anypoint_placements_exist_and_rolls_back_safely():
-    server = _server(with_948=False)
-    try:
+def test_948_refuses_while_anypoint_placements_exist_and_rolls_back_safely(pg):
+    with pg.database("before_948") as server:
         server.execute(
             "INSERT INTO personal_agent_registry (user_id, hushh_id, status, deployment_target)"
             " VALUES ('e1', 'ha1_e1', 'pending', 'anypoint')"
@@ -242,5 +235,3 @@ def test_948_refuses_while_anypoint_placements_exist_and_rolls_back_safely():
             )
         }
         assert "user_cloud_tenant_id" not in columns
-    finally:
-        server.stop()

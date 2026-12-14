@@ -46,6 +46,7 @@ case "${PROJECT_ID}" in
     ;;
 esac
 
+
 CLUSTER_NAME="${HUSSH_GKE_CLUSTER:-${DEFAULT_CLUSTER}}"
 EDGE_SA="${HUSSH_SANDBOX_EDGE_SA:-${DEFAULT_EDGE_SA}}"
 POD_REPO="${HUSSH_POD_REPO:-us-central1-docker.pkg.dev/${PROJECT_ID}/one-pod-release/consent-protocol-pod}"
@@ -641,6 +642,12 @@ if [[ "${DEPLOY_ENV}" == "uat" ]] && kctl -n hussh-agents get secret uat-private
 fi
 
 TEMPLATE_MANIFEST="${WORK_DIR}/sandbox-template-and-pool.yaml"
+# The gateway and the pool must agree before an owner can open a relay.
+PUPPY_RELAY=0
+case "${DEPLOY_ENV}:${PUPPY_ONE_ENABLED:-}" in
+  dev:|dev:1) PUPPY_RELAY=1 ;;
+  uat:1|production:1) PUPPY_RELAY="${DEPLOY_ENV}" ;;
+esac
 SANDBOX_NOTICES_ENV=""
 if [[ "${DEPLOY_ENV}" == "dev" && "${HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED:-false}" == "true" ]]; then
   SANDBOX_NOTICES_ENV=$'\n            - name: HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED\n              value: "true"'
@@ -698,6 +705,8 @@ spec:
           env:
             - name: HUSSH_POD_MODE
               value: "1"
+            - name: HUSSH_PUPPY_SANDBOX_RELAY_ENABLED
+              value: "${PUPPY_RELAY}"
             - name: HUSSH_SANDBOX_PROFILE
               value: virgin_pool_v1${SANDBOX_NOTICES_ENV}
             - name: TMPDIR
@@ -798,6 +807,7 @@ ENV_FILE="${WORK_DIR}/edge-env.yaml"
 cat > "${ENV_FILE}" <<EOF
 CORS_ALLOWED_ORIGINS: "${CORS_ORIGINS}"
 HUSHH_DEPLOY_ENV: "${DEPLOY_ENV}"
+HUSSH_PUPPY_SANDBOX_RELAY_ENABLED: "${PUPPY_RELAY}"
 HUSHH_SCHEDULER_CALLER_EMAILS: "consent-protocol-runtime@${PROJECT_ID}.iam.gserviceaccount.com"
 HUSSH_HUB_URL: "${HUB_URL}"
 HUSSH_K8S_API_SERVER: "https://${ENDPOINT}"

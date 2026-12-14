@@ -551,6 +551,8 @@ append_optional_env "ONE_VOICE_CALENDAR_NARRATION_ENABLED" "${_ONE_VOICE_CALENDA
 append_optional_env "CALENDAR_EMAIL_FOLLOWUPS" "${calendar_followups_gate}"
 append_optional_env "CALENDAR_EMAIL_FOLLOWUP_DRAIN_ENABLED" "${calendar_followup_drain_gate}"
 append_optional_env "ONE_METRICS_UAT_ADOPTION_ENABLED" "${metrics_uat_adoption}"
+append_optional_env "ONE_PLG_ACTIVITY_SURFACE_ADVERTISE" "${metrics_uat_adoption}"
+append_optional_env "ONE_METRICS_FEATURE_SURFACE_EXPORT" "${metrics_uat_adoption}"
 append_optional_env "ONE_METRICS_ADOPTION_ENABLED" "${metrics_prod_adoption}"
 append_optional_env "ONE_PLG_ACTIVITY_ENABLED" "${metrics_prod_adoption}"
 append_optional_env "ONE_PLG_ACTIVITY_ALL_REGISTERED" "${metrics_prod_adoption}"
@@ -1205,6 +1207,11 @@ append_optional_env "HUSSH_TRUSTED_DEVICE_ENABLED" "${trusted_device_enabled}"
 append_optional_env "HUSSH_POD_FILES_ENABLED" "${pod_files_enabled}"
 # Dev Confidential Sandbox (ACE) runtime bindings (dev-only; empty elsewhere).
 append_optional_env "HUSSH_AGENT_SANDBOX_CUTOVER_ENABLED" "${agent_sandbox_cutover_enabled}"
+case "${_DEPLOY_ENV}:${_PUPPY_ONE_ENABLED:-}" in
+  dev:0) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "0" ;;
+  uat:1|production:1) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "${_DEPLOY_ENV}" ;;
+  uat:*|production:*) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "0" ;;
+esac
 append_optional_env "HUSSH_HUB_STORAGE_PREFIX_BASE_URL" "${hub_storage_prefix_base_url}"
 append_optional_env "HUSSH_STAGE_HUB_STORAGE_PREFIX_BASE_URL" "${stage_hub_storage_prefix_base_url}"
 append_optional_env "HUSSH_HUB_STORAGE_TOKEN_PROVIDER" "${hub_storage_token_provider}"

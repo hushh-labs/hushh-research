@@ -13,8 +13,10 @@ const AXIS_LOCK = 8;
 const DIRECTION_RATIO = 1.12;
 const COMMIT_DISTANCE = 72;
 const COMMIT_VELOCITY = 0.48;
+const SETTLE_MS = 200;
+const TRACKPAD_IDLE_MS = 90;
 type Gesture = {
-  identifier: number; x: number; y: number; time: number;
+  identifier: number | null; x: number; y: number; time: number;
   axis: "undecided" | "horizontal";
   initialOpen: boolean; surface: HTMLElement;
   width: number; distance: number; moved: boolean; panel: HTMLElement; semantic: HTMLElement; scrim: HTMLElement;
@@ -76,6 +78,9 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
     let settling: Gesture | null = null;
     let settlingOpen = false;
     let timer = 0;
+    let wheelTimer = 0;
+    let wheelTravel = 0;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const velocityTracker = createPointerVelocityTracker();
     let lastDistance = 0;
     let generation = 0;
@@ -108,8 +113,8 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       const delta = Math.abs(clamped - lastDistance);
       lastDistance = clamped;
       const offset = clamped - current.width;
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const durationMs = 200;
+      const reduced = reducedMotion.matches;
+      const durationMs = SETTLE_MS;
       const normSlope = delta > 2
         ? Math.min(1.04, Math.max(0.55, 0.18 * ((Math.abs(releaseVelocityPxPerSec) * (durationMs / 1000)) / delta)))
         : 1;
@@ -163,9 +168,10 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       timer = window.setTimeout(() => {
         if (currentGeneration !== generation) return;
         clear(current); settling = null; setDragging(false);
-      }, 195);
+      }, reducedMotion.matches ? 0 : SETTLE_MS + 20);
     };
     const cancel = () => {
+      window.clearTimeout(wheelTimer);
       if (gesture?.axis === "horizontal") settle(gesture, wasOpen.current);
       else gesture = null;
     };
@@ -174,17 +180,11 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       else if (gesture?.axis === "horizontal") settle(gesture, nextOpen);
       else gesture = null;
     };
-    const start = (event: TouchEvent) => {
-      // A fresh touch ends the prior drag's synthetic-click sequence even if
-      // settlement or an excluded control prevents this touch becoming a pan.
-      suppressClickUntil = 0;
-      if (event.touches.length !== 1) { cancel(); return; }
-      const touch = event.touches[0];
-      if (!touch) return;
+    const begin = (event: TouchEvent | WheelEvent, identifier: number | null, x: number, y: number) => {
       const initialOpen = wasOpen.current;
       const origin = event.currentTarget as HTMLElement;
       if ((initialOpen ? origin === surface : origin !== surface) ||
-          semantic.getAttribute("aria-hidden") !== String(!initialOpen) || touch.clientX <= EDGE_BACK_LANE ||
+          semantic.getAttribute("aria-hidden") !== String(!initialOpen) || x <= EDGE_BACK_LANE ||
           (!initialOpen && nativeShellOverlayBlocked(settling ? "history-drag" : undefined)) || domBlocked() || excludedTarget(event.target, origin)) return;
       // Include the authored closed shadow clearance, not just panel width.
       const width = initialOpen ? panel.offsetWidth + shadowClearance + panel.offsetLeft : Math.max(panel.offsetWidth, panel.offsetLeft - panel.getBoundingClientRect().left);
@@ -198,10 +198,48 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       generation += 1;
       settling = null;
       lastDistance = distance;
-      velocityTracker.reset(touch.clientX, event.timeStamp);
-      gesture = { identifier: touch.identifier, x: touch.clientX, y: touch.clientY,
+      velocityTracker.reset(x, event.timeStamp);
+      gesture = { identifier, x, y,
         time: event.timeStamp, axis: interrupted ? "horizontal" : "undecided", initialOpen, surface: origin, width, distance, moved: false, panel, semantic, scrim };
       if (interrupted) { setDragging(true); place(gesture, distance); }
+    };
+    const start = (event: TouchEvent) => {
+      // A fresh touch ends the prior drag's synthetic-click sequence even if
+      // settlement or an excluded control prevents this touch becoming a pan.
+      suppressClickUntil = 0;
+      if (event.touches.length !== 1) { cancel(); return; }
+      const touch = event.touches[0];
+      if (!touch) return;
+      if (gesture) cancel();
+      begin(event, touch.identifier, touch.clientX, touch.clientY);
+    };
+    // A trackpad sends pixel deltas without touchstart/touchend. Only claim a
+    // directed horizontal pan. Nested scrollers, pinch zoom and Back keep priority.
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.shiftKey || event.deltaMode !== 0 || !event.cancelable ||
+          event.defaultPrevented || (gesture && gesture.identifier !== null)) return;
+      if (!gesture) {
+        if (Math.abs(event.deltaX) <= Math.max(1, Math.abs(event.deltaY) * DIRECTION_RATIO) ||
+            (wasOpen.current ? event.deltaX < 0 : event.deltaX > 0)) return;
+        begin(event, null, event.clientX, event.clientY);
+        wheelTravel = 0;
+      }
+      const current: Gesture | null = gesture;
+      if (!current || current.identifier !== null) return;
+      if (domBlocked() || current.surface.closest("[inert], [hidden]")) { cancel(); return; }
+      event.preventDefault();
+      event.stopPropagation();
+      wheelTravel -= event.deltaX;
+      current.axis = "horizontal";
+      setDragging(true);
+      place(current, current.distance + wheelTravel);
+      window.clearTimeout(wheelTimer);
+      wheelTimer = window.setTimeout(() => {
+        if (gesture !== current) return;
+        const travel = current.initialOpen ? -wheelTravel : wheelTravel;
+        const commit = travel >= COMMIT_DISTANCE && !domBlocked();
+        settle(current, commit ? !current.initialOpen : current.initialOpen, commit);
+      }, TRACKPAD_IDLE_MS);
     };
     const move = (event: TouchEvent) => {
       if (!gesture) return;
@@ -261,6 +299,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       panelWidth = panel.offsetWidth;
       // Old horizontal geometry cannot commit a navigation after rotation.
       window.clearTimeout(timer);
+      window.clearTimeout(wheelTimer);
       generation += 1;
       if (gesture) clear(gesture);
       if (settling) clear(settling);
@@ -269,6 +308,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
     const options = { passive: true } as const;
     const surfaces = [surface, semantic, scrim];
     for (const node of surfaces) {
+      node.addEventListener("wheel", wheel, { passive: false });
       node.addEventListener("touchstart", start, options);
       node.addEventListener("touchmove", move, options);
       node.addEventListener("touchend", end, options);
@@ -280,12 +320,14 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
     window.addEventListener("blur", cancel);
     return () => {
       window.clearTimeout(timer);
+      window.clearTimeout(wheelTimer);
       generation += 1;
       if (gesture) clear(gesture);
       if (settling) clear(settling);
       reconcile.current = null;
       setDragging(false);
       for (const node of surfaces) {
+        node.removeEventListener("wheel", wheel);
         node.removeEventListener("touchstart", start);
         node.removeEventListener("touchmove", move);
         node.removeEventListener("touchend", end);

@@ -1,4 +1,13 @@
-/** Purpose copy only; connector owners retain all permission and action authority. */
+import type { PrivateGoogleAccount } from "@/lib/services/private-google-connections";
+
+export function googleAccountAccessLabel(account: PrivateGoogleAccount): string {
+  if (account.status === "needs_reauth") return "Sign in again";
+  const prefix = account.isDefault ? "Primary · " : "";
+  if (!account.capabilities.read) return prefix + "Read access not granted";
+  return prefix + (account.capabilities.manage ? "Reading & changes" : "Reading only");
+}
+
+/** Presentation only; connector owners retain all permission and action authority. */
 export function connectorAccessPurpose(id: string): string {
   switch (id) {
     case "gmail": return "Find mail and help with replies, within the permissions you grant.";

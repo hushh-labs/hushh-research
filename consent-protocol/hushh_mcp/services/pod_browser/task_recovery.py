@@ -143,14 +143,13 @@ async def recover_browser_tasks(
     recovered: dict[str, BrowserTaskSnapshot] = {}
     requests: dict[str, str] = {}
     closed_tasks: set[str] = set()
+    uncertain: set[str] = set()
     for record in records:
         kind = record.get("kind")
         if kind not in {KIND, CLOSED_KIND}:
             continue
         request_id, snapshot = _checkpoint(record, owner_id, pod_id)
         prior = recovered.get(snapshot.binding.task_id)
-        if prior and snapshot.revision <= prior.revision:
-            _refuse_invalid("revision_non_monotonic")
         if prior and snapshot.binding != prior.binding:
             _refuse_invalid("binding_changed")
         if kind == CLOSED_KIND and prior is None:
@@ -161,6 +160,12 @@ async def recover_browser_tasks(
             closed_tasks.add(snapshot.binding.task_id)
         elif snapshot.binding.task_id in closed_tasks:
             _refuse_invalid("append_after_close")
+        # Older writers combined task and control revisions. A control reset
+        # could move the revision backwards even on a verified append chain.
+        # Keep every reservation, but never trust a result for this binding.
+        if prior and snapshot.revision <= prior.revision:
+            uncertain.add(snapshot.binding.task_id)
+            snapshot = snapshot.model_copy(update={"revision": prior.revision})
         if kind == KIND and snapshot.phase == "completed" and snapshot.control_owner != "stopped":
             snapshot = snapshot.model_copy(update={"phase": "outcome_uncertain"})
         if snapshot.binding.incarnation != incarnation:
@@ -168,6 +173,18 @@ async def recover_browser_tasks(
         recovered[snapshot.binding.task_id] = snapshot
         requests[request_id] = snapshot.binding.task_id
     for task_id, snapshot in recovered.items():
+        if task_id in uncertain:
+            recovered[task_id] = BrowserTaskSnapshot(
+                binding=snapshot.binding,
+                phase="outcome_uncertain",
+                control_owner="stopped",
+                control_epoch=snapshot.control_epoch,
+                next_sequence=snapshot.next_sequence,
+                revision=snapshot.revision + 1,
+                capability=snapshot.capability,
+                code="BROWSER_TASK_RECOVERED_NO_REPLAY",
+            )
+            continue
         recovered[task_id] = snapshot.model_copy(
             update={
                 "phase": snapshot.phase if snapshot.phase in _TERMINAL else "outcome_uncertain",

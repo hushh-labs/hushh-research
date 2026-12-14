@@ -15,6 +15,7 @@ import pytest
 from psycopg2 import sql
 from psycopg2.extensions import make_dsn
 
+from tests.helpers.postgres_budget import TEST_SERVER_OPTIONS, cluster_lease
 from tests.pkm_conformance.postgres_harness import (
     clone_cluster_data_dir,
     template_cache_enabled,
@@ -38,6 +39,7 @@ def _audit_template_data(bindir: Path, env: dict[str, str]) -> Path:
         return cached
 
     holder = Path(tempfile.mkdtemp(prefix=f"hussh-pkm-audit-tpl-{os.getpid()}-"))
+    (holder / ".metadata_never_index").touch()
     owner_pid = os.getpid()
 
     def _cleanup(target: Path = holder, pid: int = owner_pid) -> None:
@@ -79,9 +81,11 @@ def isolated_postgres():
     # A private short path fits PostgreSQL's Unix socket limit. There is no TCP
     # listener, existing cluster, supplied connection string, or personal record.
     directory = Path(tempfile.mkdtemp(prefix="hussh-pkm-audit-", dir="/tmp"))
+    (directory / ".metadata_never_index").touch()
     # Socket names stay short while database storage respects TMPDIR. A large
     # parallel rehearsal must not fill the system disk to preserve that limit.
     data_directory = Path(tempfile.mkdtemp(prefix="hussh-pkm-audit-data-"))
+    (data_directory / ".metadata_never_index").touch()
     data = data_directory / "data"
     started = False
     pg_env = os.environ.copy()
@@ -97,49 +101,51 @@ def isolated_postgres():
             env=pg_env,
         )
 
-    try:
-        if template_cache_enabled():
-            clone_cluster_data_dir(_audit_template_data(bindir, pg_env), data)
-        else:
+    with cluster_lease():
+        try:
+            if template_cache_enabled():
+                clone_cluster_data_dir(_audit_template_data(bindir, pg_env), data)
+            else:
+                run(
+                    "initdb",
+                    "-D",
+                    data,
+                    "-A",
+                    "trust",
+                    "-U",
+                    "audit_fixture_owner",
+                    "--no-sync",
+                    "--no-locale",
+                    "--encoding=UTF8",
+                )
             run(
-                "initdb",
+                "pg_ctl",
                 "-D",
                 data,
-                "-A",
-                "trust",
-                "-U",
-                "audit_fixture_owner",
-                "--no-locale",
-                "--encoding=UTF8",
+                "-l",
+                directory / "server.log",
+                "-o",
+                f"-k {directory} -h '' -p 16579 {TEST_SERVER_OPTIONS}",
+                "-w",
+                "-t",
+                "20",
+                "start",
             )
-        run(
-            "pg_ctl",
-            "-D",
-            data,
-            "-l",
-            directory / "server.log",
-            "-o",
-            f"-k {directory} -h '' -p 16579 -c fsync=off",
-            "-w",
-            "-t",
-            "20",
-            "start",
-        )
-        started = True
-        yield make_dsn(
-            host=str(directory), port=16579, dbname="postgres", user="audit_fixture_owner"
-        )
-    finally:
-        if started:
-            run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "20", "stop")
-            assert run("pg_ctl", "-D", data, "status", check=False).returncode == 3
-        elif (data / "postmaster.pid").exists():
-            # A timed-out startup may have created compute before acknowledging.
-            run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "20", "stop")
-        shutil.rmtree(directory)
-        shutil.rmtree(data_directory)
-        assert not directory.exists()
-        assert not data_directory.exists()
+            started = True
+            yield make_dsn(
+                host=str(directory), port=16579, dbname="postgres", user="audit_fixture_owner"
+            )
+        finally:
+            if started:
+                run("pg_ctl", "-D", data, "-m", "fast", "-w", "-t", "20", "stop")
+                assert run("pg_ctl", "-D", data, "status", check=False).returncode == 3
+            elif (data / "postmaster.pid").exists():
+                # A timed-out startup may have created compute before acknowledging.
+                run("pg_ctl", "-D", data, "-m", "fast", "-w", "-t", "20", "stop")
+            shutil.rmtree(directory)
+            shutil.rmtree(data_directory)
+            assert not directory.exists()
+            assert not data_directory.exists()
 
 
 def test_real_pkm_aggregates_find_synthetic_defects_and_refuse_rls_filtering(isolated_postgres):

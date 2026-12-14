@@ -2324,14 +2324,6 @@ body:has([data-profile-account-preview-root]) nextjs-portal {
  * width and radius. Route-level pages and persistent desktop columns keep
  * their existing presentation.
  */
-/* Edge-anchored side panes use a clean dim scrim without heavy full-viewport blur. */
-.profile-pane-scrim,
-[data-agent-history-scrim],
-[data-profile-preview-scrim] {
-  --app-scrim-color: rgb(0 0 0 / 0.22);
-  --app-scrim-filter: none;
-}
-
 .profile-pane-sheet[data-slot="sheet-content"],
 [data-app-side-pane],
 [data-agent-history-drawer],
@@ -2517,31 +2509,6 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
   transition-delay: 0s, 0s, var(--motion-side-pane-exit-duration) !important;
 }
 
-/* 1:1 finger-tracking drag & Apple velocity-projected spring settle:
-   must override stylesheet !important transitions and Tailwind translate so
-   the panel and scrim stay glued to the user's thumb at 120Hz with zero lag. */
-[data-retained-side-pane][data-profile-pull="drag"],
-[data-retained-side-pane-scrim][data-profile-pull="drag"],
-[data-agent-history-drawer][data-agent-history-preview="true"],
-[data-agent-history-scrim][data-agent-history-preview="true"] {
-  visibility: visible !important;
-  translate: none !important;
-  transition: none !important;
-  transition-delay: 0s !important;
-}
-
-[data-retained-side-pane][data-profile-pull="settle"],
-[data-retained-side-pane-scrim][data-profile-pull="settle"],
-[data-retained-side-pane][data-profile-pull="exit"],
-[data-retained-side-pane-scrim][data-profile-pull="exit"],
-[data-agent-history-drawer][data-agent-history-settle="true"],
-[data-agent-history-scrim][data-agent-history-settle="true"] {
-  visibility: visible !important;
-  translate: none !important;
-  transition-property: transform, opacity !important;
-  transition-delay: 0s !important;
-}
-
 [data-retained-side-pane="left"] {
   right: auto !important;
   left: var(--app-side-pane-left-inset) !important;
@@ -2555,8 +2522,6 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 
 [data-retained-side-pane-scrim],
 [data-agent-history-scrim] {
-  --app-scrim-color: rgb(0 0 0 / 0.22);
-  --app-scrim-filter: none;
   animation: none !important;
   transition-property: opacity, visibility !important;
   transition-duration: var(--motion-side-pane-enter-duration), 0s !important;
@@ -2575,7 +2540,7 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
  * the inner sidebar only owns content and scrolling. */
 [data-agent-history-drawer],
 .dark [data-agent-history-drawer] {
-  --agent-history-shadow-clearance: 0px;
+  --agent-history-shadow-clearance: 48px;
   right: auto !important;
   left: var(--app-side-pane-left-inset) !important;
   border-left: 0 !important;
@@ -2610,6 +2575,7 @@ html.dark .profile-pane-sheet[data-slot="sheet-content"],
 }
 
 [data-agent-history-drawer][data-state="closed"] {
+  translate: calc(-100% - var(--app-side-pane-left-inset) - var(--agent-history-shadow-clearance)) 0;
   /* Preserve mounted history while retiring visibility strictly AFTER the
      360ms exit glide finishes, mirroring Profile Pane's right-side exit. */
   visibility: hidden;
@@ -2671,6 +2637,30 @@ html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="closed"] {
     var(--kb-motion-curve, cubic-bezier(0.38, 0.7, 0.125, 1)),
     linear !important;
   transition-delay: 0s, 0s, 0s, 0s, var(--motion-side-pane-exit-duration) !important;
+}
+
+/* The drag must override both the closed state and dark theme. Keep the
+   finger attached to the drawer until release, then settle on the compositor. */
+[data-retained-side-pane][data-profile-pull="drag"],
+[data-retained-side-pane-scrim][data-profile-pull="drag"],
+[data-agent-history-drawer][data-agent-history-preview="true"],
+[data-agent-history-scrim][data-agent-history-preview="true"] {
+  visibility: visible !important;
+  translate: none !important;
+  transition: none !important;
+  transition-delay: 0s !important;
+}
+
+[data-retained-side-pane][data-profile-pull="settle"],
+[data-retained-side-pane-scrim][data-profile-pull="settle"],
+[data-retained-side-pane][data-profile-pull="exit"],
+[data-retained-side-pane-scrim][data-profile-pull="exit"],
+[data-agent-history-drawer][data-agent-history-settle="true"],
+[data-agent-history-scrim][data-agent-history-settle="true"] {
+  visibility: visible !important;
+  translate: none !important;
+  transition-property: transform, opacity !important;
+  transition-delay: 0s !important;
 }
 
 html.kb-open [data-agent-history-drawer] [data-agent-history-search-controls] {
@@ -11952,7 +11942,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   pointer-events: auto;
 }
 
-[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
+[data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
   transform-origin: top center;
   transform: translate3d(0, calc(-2px * var(--one-header-compact, 0)), 0)
     scale(calc(1 - 0.673 * var(--one-header-compact, 0)));
@@ -11961,12 +11951,12 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   will-change: transform;
 }
 
-[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-one-header-settling="true"] [data-agent-chat-brand-tile],
-[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-one-header-settling="true"] > div:last-child {
+[data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-one-header-settling="true"] [data-agent-chat-brand-tile],
+[data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-one-header-settling="true"] > div:last-child {
   transition: transform 220ms var(--motion-curve-enter, cubic-bezier(0.19, 1, 0.22, 1));
 }
 
-[data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
+[data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
   transform-origin: top center;
   transform: translate3d(0, calc(-70px * var(--one-header-compact, 0)), 0)
     scale(calc(1 - 0.05 * var(--one-header-compact, 0)));
@@ -11984,24 +11974,24 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   );
 }
 
-[data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) [data-one-transcript-viewport="true"] > [role="region"] {
+[data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
   padding-top: calc(188px + var(--agent-chat-header-safe-top));
 }
 
-[data-one-chat-split-section="true"]:has(> .agent-chat-header[data-agent-header-layout="compact"]) [data-one-transcript-viewport="true"] > [role="region"] {
+[data-one-chat-split-section="true"]:has(> .agent-chat-header[data-agent-header-layout="compact"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
   padding-top: calc(var(--one-chat-top-bar-height, 56px) + var(--agent-chat-header-safe-top, 0px) + 20px);
 }
 
 @media (max-width: 767px) {
-  [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
+  [data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile] {
     transform: translate3d(0, calc(-2px * var(--one-header-compact, 0)), 0)
       scale(calc(1 - 0.44 * var(--one-header-compact, 0)));
   }
-  [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
+  [data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
     transform: translate3d(0, calc(-26px * var(--one-header-compact, 0)), 0)
       scale(calc(1 - 0.05 * var(--one-header-compact, 0)));
   }
-  [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) [data-one-transcript-viewport="true"] > [role="region"] {
+  [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
     padding-top: calc(148px + var(--agent-chat-header-safe-top, 0px));
   }
 }

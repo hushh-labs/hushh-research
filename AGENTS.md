@@ -45,6 +45,21 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 | Governed owner-merge preflight | `./bin/hushh agents admin-merge --pr <number> --sha <head> --receipt <path>` |
 | Verify or bump uniform `YY.M.N` version | `./bin/hushh release verify-versions` / `./bin/hushh release bump <YY.M.N\|--next>` |
 
+## One system design map
+
+Before changing chat, a tool, memory, browser or scheduled work, use the [execution and recovery map](docs/architecture/modules/one.md). Identify the state owner, authority check and evidence for completion. Follow the [review cases](docs/architecture/modules/one.md#review-a-change) for overlapping work, refusal and recovery. Route product changes through `./bin/hushh agents route-task product-agent-development`.
+
+## Worktree and release map
+
+Use the [change tracking commands](docs/operations/releases/release-control-and-versioning.md#track-a-change-from-a-worktree-to-production) before combining branches, promoting a train, or removing a worktree. Keep timestamped results in ignored evidence.
+
+| Question | Source of truth |
+| --- | --- |
+| Who has local or pending work? | Match the worktree path and HEAD to the pushed branch, PR head, target, checks and queue entry. Keep unique local changes safe. |
+| Where did it land? | Trace the merge commit through freshly fetched `origin/dev`, `origin/uat` and `origin/main`. Back-sync upstream first. |
+| What runs on Dev and UAT? | Compare each branch to the web and API revisions receiving traffic. Verify schema receipts and capability switches independently. |
+| What runs on production? | Record the `stage` tag and its percentage separately from the revisions serving public traffic. Check the Edge and Private Pod image digests and routing for shared dependencies before staging. |
+
 ## CI monitoring, operator authority, and release governance
 
 - **One-way developer funnel, uniform `YY.M.N` versioning, and `UTC` release clock:** Follow [release control and versioning](docs/operations/releases/release-control-and-versioning.md) and `.agents/instructions.md`. Ordinary feature and fix PRs always target `dev`; multi-step work spanning multiple PRs tracks on Project 79 behind an off-by-default runtime switch outside `dev`. Direct PRs to `uat` fail closed in `PR Base Policy` unless they are a converged Release Train promotion (`train/*`, `release/*`, `ops/promote-dev-to-uat*`), a `main -> uat` parity sync (`ops/sync-main-to-uat*`), or an urgent UAT hotfix (`hotfix/uat-*`, requiring immediate back-sync to `dev`). Never hand-edit individual version manifests: `config/release-version.json` is the single source of truth across Web, Backend, Private Pods, iOS, and Android, and all release cutovers, month rollovers (`YY.M.1`), and status timestamps use **`UTC`**.

@@ -108,10 +108,30 @@ describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () 
     expect(apiFetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([1, 2, 3, 4])("keeps all %i identities visible and gates legacy availability", async count => {
+    const accounts = Array.from({ length: count }, (_, i) => ({
+      account_id: i ? String(i) : "default", status: "complete", connection_status: "connected",
+      events: [], free_windows: [], unreadable_calendars: [],
+    }));
+    const params = { firebaseIdToken: "token", date: "2030-01-01", timeZone: "UTC", durationMinutes: 30 as const };
+    apiFetch.mockResolvedValueOnce(shared({ accounts, account_limit: 5 }));
+    const status = await GoogleCalendarService.status("token", "custody-owner");
+    expect(status.account_limit).toBe(3);
+    expect(Boolean(status.over_limit)).toBe(count > 3);
+    apiFetch.mockResolvedValueOnce(Response.json({
+      accounts, date: params.date, time_zone: params.timeZone, complete: true, conflicts: [],
+      shared_free_windows: [{ start_at: "2030-01-01T09:00:00Z", end_at: "2030-01-01T10:00:00Z" }],
+    }));
+    const board = await GoogleCalendarService.boardDay(params);
+    expect(board.accounts).toHaveLength(count);
+    expect(board.complete).toBe(count <= 3);
+    expect(board.shared_free_windows).toHaveLength(count <= 3 ? 1 : 0);
+  });
+
   it("names the connected account and its calendar-list access from the agent's own answer", async () => {
     const status = await becomePrivateOwner();
     expect(status).toMatchObject({
-      connected: true, google_email: "owner@example.com", calendar_list_access: true, account_limit: 20, private_agent_required: true,
+      connected: true, google_email: "owner@example.com", calendar_list_access: true, account_limit: 1, private_agent_required: true,
       accounts: [{ account_id: "default", google_email: "owner@example.com", connected: true, status: "connected", calendar_list_access: true }],
     });
     privateStatus.mockResolvedValue({ connectorId: "calendar", status: "absent", accessLevel: null, capabilities: { read: false, manage: false } });
@@ -230,7 +250,9 @@ describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () 
     await becomePrivateOwner();
     apiFetch.mockClear();
     ownerPodRequest.mockImplementation(async () => Response.json({ sync: { state: "ready", changed: 1, full: false }, change_seq: 5, changes: [], complete: true }));
-    const result = await GoogleCalendarService.sync({ firebaseIdToken: "token", sinceSeq: 3, accountId: "work" });
+    await expect(GoogleCalendarService.sync({ firebaseIdToken: "token", sinceSeq: 3, accountId: "work" })).rejects.toMatchObject({ reasonCode: "calendar_account_unavailable" });
+    expect(ownerPodRequest).not.toHaveBeenCalled();
+    const result = await GoogleCalendarService.sync({ firebaseIdToken: "token", sinceSeq: 3, accountId: "default" });
     expect(result.change_seq).toBe(5);
     const [path, init] = ownerPodRequest.mock.calls[0];
     expect(path).toBe("calendar/sync");

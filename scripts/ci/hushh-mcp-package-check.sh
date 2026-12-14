@@ -9,6 +9,8 @@ if [ -x "$PROTOCOL_PYTHON" ]; then
   export HUSHH_MCP_PYTHON="$PROTOCOL_PYTHON"
 fi
 
+# shellcheck source=scripts/ci/web-common.sh
+source "$REPO_ROOT/scripts/ci/web-common.sh"
 cd "$PACKAGE_DIR"
-npm ci
+local_npm_ci
 npm run verify:package

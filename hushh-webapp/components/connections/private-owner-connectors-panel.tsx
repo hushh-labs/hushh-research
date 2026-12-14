@@ -18,7 +18,7 @@ import type { ConnectorsPanelPresentation, ConnectorDetailPresentation } from "@
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import type { PrepareRecovery } from "@/lib/connections/custom-connector-setup";
-import { connectorAccessPurpose } from "@/lib/agent/connector-access-copy";
+import { connectorAccessPurpose, googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import { openProfilePane } from "@/lib/navigation/profile-pane";
 
 /** Connector setup stays on the existing owner-vault and pod transport paths. */
@@ -70,6 +70,7 @@ export function PrivateOwnerConnectorsPanel(props: {
         {/* Header already renders `[Icon] <Label>` via origin-to-detail continuity; omit redundant eyebrow above the card. */}
         <SettingsGroup separatorInset>
           <SettingsRow title="Connection" description={entry.status} />
+          {entry.accountsCheckedAt ? <SettingsRow title="Accounts checked" description={entry.accountsCheckedAt} /> : null}
           <SettingsRow title="Purpose" description={entry.purpose} />
           {entry.connected ? (
             <SettingsRow
@@ -96,11 +97,7 @@ export function PrivateOwnerConnectorsPanel(props: {
           >
             {entryAccounts.map((account) => {
               const accountBusy = google.mailAccountBusyId === account.accountId;
-              const accountStatus = account.status === "needs_reauth"
-                ? "Sign in again"
-                : account.capabilities.manage
-                  ? `${account.isDefault ? "Primary · " : ""}Reading and changes`
-                  : `${account.isDefault ? "Primary · " : ""}Reading only`;
+              const accountStatus = googleAccountAccessLabel(account);
               return (
                 <SettingsRow
                   key={account.accountId}
@@ -288,11 +285,7 @@ export function PrivateOwnerConnectorsPanel(props: {
       permissions: entry.permissions,
       accounts: entryAccounts.map((account) => {
         const accountBusy = google.mailAccountBusyId === account.accountId;
-        const accountStatus = account.status === "needs_reauth"
-          ? "Sign in again"
-          : account.capabilities.manage
-            ? `${account.isDefault ? "Primary · " : ""}Reading and changes`
-            : `${account.isDefault ? "Primary · " : ""}Reading only`;
+        const accountStatus = googleAccountAccessLabel(account);
         return {
           key: account.accountId,
           email: account.email || "Google account",
@@ -319,7 +312,12 @@ export function PrivateOwnerConnectorsPanel(props: {
               },
         };
       }),
-      message: google.message, notes: ["Connect Google directly to Agent One. Your agent asks you to confirm changes."], busy: google.busy !== null || google.mailAccountBusyId !== null,
+      message: google.message,
+      notes: [
+        ...(entry.accountsCheckedAt ? [`Accounts checked ${entry.accountsCheckedAt}`] : []),
+        "Connect Google directly to Agent One. Your agent asks you to confirm changes.",
+      ],
+      busy: google.busy !== null || google.mailAccountBusyId !== null,
       background: entry.connected ? entry.backgroundPrep : null,
       actions: [
         ...(entry.canAddAccount ? [{ label: "Add another account", disabled, run: () => { void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount()); } }] : []),

@@ -1,5 +1,6 @@
 "use client";
 
+import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@/lib/morphy-ux/button";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
@@ -1234,11 +1235,7 @@ function GmailConnectorChatCard({ onOpenConnections, allowAction }: {
               {account.email || "Google account"}
             </span>
             <span className="shrink-0 text-muted-foreground">
-              {account.status === "needs_reauth"
-                ? "Sign in again"
-                : account.capabilities.manage
-                  ? "Reading & changes"
-                  : "Reading only"}
+              {googleAccountAccessLabel(account)}
             </span>
           </li>
         ))}

@@ -107,6 +107,39 @@ async def calendar_turn_refusal(tool_context: Any) -> Optional[dict[str, Any]]:
     return None
 
 
+async def calendar_booking_request(owner, query):
+    """The signed serving pod may inspect or stage. Firebase owns confirmation."""
+    import asyncio
+
+    from hushh_mcp.services.calendar_booking_links import BookingLinks
+    from hushh_mcp.services.calendar_booking_store import refusal
+    from hushh_mcp.services.pod_google_connections import PodGoogleConnections
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+
+    if not private_pod_runtime() and not _workspace_connector_pod_runtime():
+        return await BookingLinks().owner(owner, query)
+    message = "Booking links require hosted access to Google Calendar."
+    if not PodGoogleConnections._hosted_ace_brokered():
+        raise refusal(message=message)
+    try:
+        response = await asyncio.to_thread(
+            PodHubClient().post,
+            "/api/one/google/pod-access-token",
+            json={
+                "action": "calendar_review",
+                "service": "calendar",
+                "calendar_review": query.model_dump(mode="json", exclude_unset=True),
+            },
+        )
+        if response.status_code == 200:
+            return response.json()["data"]
+        if response.json().get("detail", {}).get("code") == "calendar_permission_required":
+            message = "Connect a writable Google Calendar account."
+    except Exception:
+        raise refusal(message=message) from None
+    raise refusal(message=message)
+
+
 def pod_connector_roster() -> list[Any]:
     """One's connector tools in an owner-cloud pod or activated Personal Sandbox."""
     if not _workspace_connector_pod_runtime():

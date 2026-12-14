@@ -24,7 +24,7 @@ from uuid import uuid4
 
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import BaseTool, FunctionTool, ToolContext
-from google.adk.tools.base_toolset import BaseToolset
+from google.adk.tools.base_toolset import BaseToolset, ToolPredicate
 
 from hushh_mcp.one_adk.advisor_tools import (
     prepare_advisor_review_brief,
@@ -38,7 +38,13 @@ from hushh_mcp.one_adk.finance_market_tools import (
     get_market_quotes,
     normalize_tickers,
 )
-from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
+from hushh_mcp.one_adk.native_portfolio_context import (
+    STATE_IN_POD_PORTFOLIO_MIRROR,
+    STATE_PORTFOLIO_THREAD_ID,
+    get_ephemeral_portfolio_mirror,
+)
+from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
+from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
 from hushh_mcp.runtime_settings import (
     one_finance_chat_semantic_brain_enabled,
     pod_mode,
@@ -49,24 +55,31 @@ logger = logging.getLogger(__name__)
 _TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$")
 _WALLET_ACTIONS = frozenset({"list", "add", "reveal"})
 _STATE_USER_ID = "hussh:user_id"
-_STATE_PENDING_DIRECTIVE = "temp:one_pending_directive"
+_STATE_AUTHENTICATED_POD_OWNER = "temp:one_authenticated_pod_owner"
 _STATE_EXECUTION_SURFACE = "temp:one_execution_surface"
 
 
 def _resolve_owner_authority(tool_context: ToolContext) -> tuple[str | None, str | None]:
-    """Verify session user_id matches pod owner identity (fail-closed in pod mode)."""
+    """Verify session user_id matches authenticated pod owner identity (fail-closed in pod mode)."""
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
     state_uid = str(getter(_STATE_USER_ID) or "").strip() if callable(getter) else ""
     ctx_uid = str(getattr(tool_context, "user_id", "") or "").strip()
     user_id = ctx_uid or state_uid
-    if not user_id:
+    if not user_id or user_id.startswith("anonymous:"):
         return None, "missing_owner_identity"
     if ctx_uid and state_uid and ctx_uid != state_uid:
         return None, "owner_identity_mismatch"
-    if pod_mode():
+    auth_pod_owner = (
+        str(getter(_STATE_AUTHENTICATED_POD_OWNER) or "").strip() if callable(getter) else ""
+    )
+    if auth_pod_owner and user_id != auth_pod_owner:
+        return None, "pod_owner_mismatch"
+    if pod_mode() and not auth_pod_owner:
         pod_owner = (os.getenv("HUSSH_ID") or "").strip()
-        if pod_owner and user_id != pod_owner:
+        # Live Confidential Sandbox pods set HUSSH_ID to the ha1_... agent handle rather
+        # than the owner's Firebase UID; do not falsely reject a verified UID against ha1_.
+        if pod_owner and not pod_owner.startswith("ha1_") and user_id != pod_owner:
             return None, "pod_owner_mismatch"
     return user_id, None
 
@@ -114,25 +127,157 @@ async def get_stock_verdict(ticker: str) -> dict[str, Any]:
     }
 
 
-def _load_in_pod_financial_mirror(
+def _normalize_holding_row(row: dict[str, Any]) -> dict[str, Any] | None:
+    sym = str(row.get("symbol") or row.get("ticker") or "").strip().upper()
+    if not sym:
+        return None
+    mv = _safe_float(row.get("market_value"))
+    cost_basis = _safe_float(row.get("cost_basis"))
+    gain_loss = _safe_float(row.get("unrealized_gain_loss"))
+    if gain_loss is None:
+        gain_loss = _safe_float(row.get("unrealized_gain"))
+    gain_pct = _safe_float(row.get("unrealized_gain_loss_pct"))
+    if gain_pct is None:
+        gain_pct = _safe_float(row.get("unrealized_gain_pct"))
+    if gain_pct is None and gain_loss is not None and cost_basis is not None and cost_basis > 0:
+        gain_pct = round((gain_loss / cost_basis) * 100.0, 2)
+    return {
+        "symbol": sym,
+        "name": str(row.get("name") or sym)[:80],
+        "currency": str(row.get("currency") or "").strip().upper() or None,
+        "market_value": mv,
+        "cost_basis": cost_basis,
+        "unrealized_gain_loss": gain_loss,
+        "unrealized_gain_loss_pct": gain_pct,
+    }
+
+
+def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
+    """Unify flat test mirrors, PodPkmStore nested snapshots, and browser read_portfolio_context results."""
+    snapshot = raw.get("portfolio_snapshot")
+    snap_dict: dict[str, Any] = snapshot if isinstance(snapshot, dict) else {}
+
+    holdings_obj = raw.get("holdings")
+    if isinstance(holdings_obj, list):
+        raw_rows = holdings_obj
+        declared_count = int(raw.get("holding_count") or len(raw_rows))
+    elif isinstance(holdings_obj, dict) and isinstance(holdings_obj.get("positions"), list):
+        raw_rows = holdings_obj["positions"]
+        declared_count = int(holdings_obj.get("total_count") or len(raw_rows))
+    elif isinstance(snap_dict.get("holdings"), dict) and isinstance(
+        snap_dict["holdings"].get("positions"), list
+    ):
+        raw_rows = snap_dict["holdings"]["positions"]
+        declared_count = int(snap_dict["holdings"].get("total_count") or len(raw_rows))
+    elif isinstance(raw.get("top_holdings"), list):
+        raw_rows = raw["top_holdings"]
+        declared_count = int(raw.get("holding_count") or len(raw_rows))
+    else:
+        raw_rows = []
+        declared_count = int(raw.get("holding_count") or 0)
+
+    normalized_holdings = [
+        norm
+        for item in raw_rows
+        if isinstance(item, dict)
+        for norm in (_normalize_holding_row(item),)
+        if norm is not None
+    ]
+
+    raw_perf = raw.get("performance")
+    perf: dict[str, Any] = raw_perf if isinstance(raw_perf, dict) else {}
+    raw_snap_perf = snap_dict.get("performance")
+    snap_perf: dict[str, Any] = raw_snap_perf if isinstance(raw_snap_perf, dict) else {}
+
+    total_value = (
+        _safe_float(raw.get("total_value"))
+        or _safe_float(snap_dict.get("total_value"))
+        or _safe_float(perf.get("value"))
+        or _safe_float(snap_perf.get("value"))
+    )
+    cash_value = (
+        _safe_float(raw.get("cash_value"))
+        if raw.get("cash_value") is not None
+        else _safe_float(snap_dict.get("cash_value"))
+    )
+    currency = str(raw.get("currency") or snap_dict.get("currency") or "").strip().upper() or next(
+        (str(h["currency"]) for h in normalized_holdings if h.get("currency")),
+        "USD",
+    )
+    observation_date = (
+        str(
+            raw.get("observation_date")
+            or raw.get("statement_date")
+            or raw.get("as_of")
+            or snap_dict.get("as_of")
+            or ""
+        ).strip()
+        or None
+    )
+    derived_v1 = (
+        raw.get("financial_derived_v1")
+        if isinstance(raw.get("financial_derived_v1"), dict)
+        else raw.get("financial.derived_v1")
+        if isinstance(raw.get("financial.derived_v1"), dict)
+        else {}
+    )
+    nws_report = raw.get("nws_report") if isinstance(raw.get("nws_report"), dict) else None
+
+    out: dict[str, Any] = {
+        "currency": currency,
+        "observation_date": observation_date,
+        "is_stale_gt_30d": bool(
+            raw.get("is_stale_gt_30d") if "is_stale_gt_30d" in raw else raw.get("is_stale", False)
+        ),
+        "total_value": total_value,
+        "cash_value": cash_value,
+        "holding_count": max(len(normalized_holdings), declared_count),
+        "holdings": normalized_holdings,
+        "financial_derived_v1": derived_v1,
+    }
+    if nws_report is not None:
+        out["nws_report"] = nws_report
+    return out
+
+
+async def _load_in_pod_financial_mirror(
     tool_context: ToolContext, *, owner_id: str
 ) -> dict[str, Any] | None:
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
     mirror = getter(STATE_IN_POD_PORTFOLIO_MIRROR) if callable(getter) else None
     if isinstance(mirror, dict):
-        return mirror
-    try:
-        from hushh_mcp.services.pod_pkm_store import get_pod_pkm_store
+        return _normalize_financial_mirror(mirror)
 
-        store = get_pod_pkm_store()
+    thread_id = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip() if callable(getter) else ""
+    if not thread_id:
+        inv_ctx = getattr(tool_context, "_invocation_context", None)
+        session = getattr(inv_ctx, "session", None)
+        thread_id = str(getattr(session, "id", "") or "").strip()
+    if thread_id:
+        ephemeral = get_ephemeral_portfolio_mirror(owner_id, thread_id)
+        if isinstance(ephemeral, dict):
+            return _normalize_financial_mirror(ephemeral)
+
+    try:
+        from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
+
+        store = await resolve_pod_pkm_store(owner_id)
         if store is not None:
-            loaded = store.read_financial_mirror(owner_id=owner_id)
+            loaded = await store.read_financial_mirror(
+                owner_user_id=owner_id, expected_owner_id=owner_id
+            )
             if isinstance(loaded, dict):
-                return loaded
+                return _normalize_financial_mirror(loaded)
     except Exception:  # noqa: BLE001 - fail closed when mirror unavailable
         return None
     return None
+
+
+def _portfolio_device_bridge_available(tool_context: ToolContext) -> bool:
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    return bool(getter(STATE_PORTFOLIO_CONTEXT_ENABLED)) if callable(getter) else False
 
 
 async def read_portfolio_snapshot(
@@ -145,8 +290,18 @@ async def read_portfolio_snapshot(
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
     del portfolio_id
-    mirror = _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
+    mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
     if not isinstance(mirror, dict):
+        if _portfolio_device_bridge_available(tool_context):
+            return {
+                "status": "needs_portfolio_context",
+                "section": section,
+                "next_tool": "read_portfolio_context",
+                "message": (
+                    "Call read_portfolio_context(section='holdings', source='active', detail='expanded') "
+                    "to decrypt the owner's active portfolio from their unlocked vault."
+                ),
+            }
         return {
             "status": "no_portfolio",
             "section": section,
@@ -179,7 +334,7 @@ async def read_plaid_financial_posture(
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
-    mirror = _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
+    mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
     if not isinstance(mirror, dict):
         return {
             "status": "not_connected",
@@ -187,6 +342,11 @@ async def read_plaid_financial_posture(
             "institution_count": 0,
             "account_count": 0,
             "has_nws_report": False,
+            "note": (
+                "Plaid is not linked; the owner may still have an imported brokerage statement "
+                "in their unlocked vault. Call read_portfolio_context alone before stating "
+                "there is no portfolio."
+            ),
         }
     raw_derived = mirror.get("financial_derived_v1")
     derived_v1: dict[str, Any] = raw_derived if isinstance(raw_derived, dict) else {}
@@ -396,23 +556,17 @@ async def run_portfolio_optimizer(
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
     del portfolio_id
 
-    state = getattr(tool_context, "state", None)
-    getter = getattr(state, "get", None)
-    mirror = getter(STATE_IN_POD_PORTFOLIO_MIRROR) if callable(getter) else None
+    mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
     if not isinstance(mirror, dict):
-        # Attempt PodPkmStore load directly if mirror was not preloaded onto state.
-        try:
-            from hushh_mcp.services.pod_pkm_store import get_pod_pkm_store
-
-            store = get_pod_pkm_store()
-            if store is not None:
-                loaded = store.read_financial_mirror(owner_id=user_id)
-                if isinstance(loaded, dict):
-                    mirror = loaded
-        except Exception:  # noqa: BLE001 - fall through to empty check
-            mirror = None
-
-    if not isinstance(mirror, dict):
+        if _portfolio_device_bridge_available(tool_context):
+            return {
+                "status": "needs_portfolio_context",
+                "next_tool": "read_portfolio_context",
+                "message": (
+                    "Call read_portfolio_context(section='holdings', source='active', detail='expanded') "
+                    "first to decrypt the owner's portfolio holdings, then call run_portfolio_optimizer again."
+                ),
+            }
         return {
             "status": "no_portfolio",
             "message": "No encrypted portfolio mirror is available yet. Read or import a portfolio first.",
@@ -517,6 +671,7 @@ async def search_verified_advisors(
     query: str = "",
     specialty: str = "",
     holding_loss: str = "",
+    max_results: int = 5,
 ) -> dict[str, Any]:
     """Search SEC/FINRA verified financial advisors, optionally anchored on a losing holding."""
     user_id, auth_err = _resolve_owner_authority(tool_context)
@@ -529,6 +684,7 @@ async def search_verified_advisors(
         tool_context=tool_context,
         query=combined_query,
         specialty=specialty,
+        max_results=max_results,
     )
     if isinstance(result, dict) and holding_loss.strip():
         result = {**result, "holding_loss_context": holding_loss.strip()[:80]}
@@ -750,7 +906,16 @@ async def propose_wallet_card_action(
 
     state_obj: Any = getattr(tool_context, "state", None)
     if isinstance(state_obj, dict) or hasattr(state_obj, "__setitem__"):
-        state_obj[f"{_STATE_PENDING_DIRECTIVE}:wallet"] = directive
+        canonical_payload: dict[str, Any] = {
+            "actionId": action_id,
+            "slots": {"card_ref": clean_ref} if clean_ref else {},
+            "needsConfirmation": False,
+            "trustedActivationRequired": False,
+        }
+        state_obj[f"{_STATE_PENDING_DIRECTIVE}:{action_id}"] = {
+            "kind": "action",
+            "payload": canonical_payload,
+        }
     return {
         "status": "directive_ready",
         "action_id": action_id,
@@ -788,8 +953,8 @@ class FinanceDomainToolset(BaseToolset):
 
     name: str = "finance_domain"
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *, tool_filter: ToolPredicate | None = None) -> None:
+        super().__init__(tool_filter=tool_filter)
         self._tools: tuple[BaseTool, ...] = tuple(FunctionTool(fn) for fn in FINANCE_DOMAIN_TOOLS)
         self.declared_tools: tuple[BaseTool, ...] = self._tools
         self.declared_names: tuple[str, ...] = tuple(tool.name for tool in self._tools)
@@ -811,18 +976,45 @@ class FinanceDomainToolset(BaseToolset):
         from hushh_mcp.runtime_settings import one_finance_cross_agent_flywheel_enabled
 
         owner_id = ""
+        thread_id = ""
+        device_bridge_enabled = False
+        has_live_mirror = False
         if readonly_context is not None:
             state = getattr(readonly_context, "state", None)
             getter = getattr(state, "get", None)
             if callable(getter):
-                owner_id = str(getter(_STATE_USER_ID) or "").strip()
+                owner_id = str(
+                    getter(_STATE_AUTHENTICATED_POD_OWNER) or getter(_STATE_USER_ID) or ""
+                ).strip()
+                thread_id = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip()
+                device_bridge_enabled = bool(getter(STATE_PORTFOLIO_CONTEXT_ENABLED))
+                has_live_mirror = isinstance(getter(STATE_IN_POD_PORTFOLIO_MIRROR), dict)
         if not owner_id:
-            owner_id = (os.getenv("HUSSH_ID") or "").strip()
+            env_owner = (os.getenv("HUSSH_ID") or "").strip()
+            if env_owner and not env_owner.startswith("ha1_"):
+                owner_id = env_owner
+        if not has_live_mirror and owner_id and thread_id:
+            has_live_mirror = isinstance(get_ephemeral_portfolio_mirror(owner_id, thread_id), dict)
+        if device_bridge_enabled and not has_live_mirror:
+            # When no in-pod/ephemeral mirror exists yet on a device-bridge-enabled turn,
+            # route directly to read_portfolio_context alone so the unlocked browser vault
+            # decrypts holdings in 1 hop instead of bouncing through needs_portfolio_context
+            # or mistaking Plaid not_connected for an empty statement portfolio.
+            resolved = [
+                tool
+                for tool in resolved
+                if tool.name
+                not in {
+                    "read_portfolio_snapshot",
+                    "run_portfolio_optimizer",
+                    "read_plaid_financial_posture",
+                }
+            ]
         if one_finance_cross_agent_flywheel_enabled(owner_id):
             from hushh_mcp.one_adk.finance_flywheel import get_weekly_money_flywheel
 
             resolved.append(FunctionTool(get_weekly_money_flywheel))
-        return resolved
+        return [tool for tool in resolved if self._is_tool_selected(tool, readonly_context)]
 
 
 __all__ = [

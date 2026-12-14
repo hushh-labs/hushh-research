@@ -1,5 +1,5 @@
 import { readNativeAdkTurn } from "@/lib/a2ui/native-adk-visual-stream";
-import { sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
+import { PodNotReachedError, sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
 import { browserTaskProgress } from "@/lib/computer-use/chat-progress";
 import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/kai/portfolio-chat-context";
 import { executePlaidConnectorClientTool, normalizePlaidToolRequest } from "@/lib/kai/plaid-vault/plaid-chat-client-tools";
@@ -23,12 +23,22 @@ export async function admitsNativeCloudChat(
   locationChatReview = false,
   locationChatConversation = false,
   visualMode?: typeof DEV_FINANCE_VISUAL_MODE,
+  onWaking?: () => void,
 ): Promise<boolean> {
-  const response = await ApiService.ownerPodRequest("agent-chat/capabilities", {
-    headers, signal, cache: "no-store",
-  }, false, undefined, undefined, isCurrent);
+  const active = () => !signal?.aborted && isCurrent();
+  const response = await sendWhileAgentWakes(
+    () => {
+      signal?.throwIfAborted();
+      if (!active()) throw new DOMException("Agent turn cancelled", "AbortError");
+      return ApiService.ownerPodRequest("agent-chat/capabilities", {
+        headers, signal, cache: "no-store",
+      }, false, undefined, undefined, active);
+    },
+    { signal, isOwnerAgent: async () => active(), onWaking: () => onWaking?.() },
+  );
   if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
+    void response.body?.cancel().catch(() => undefined);
+    if (response.status >= 500) throw new PodNotReachedError();
     return false;
   }
   const payload = await response.json().catch(() => null) as {
@@ -273,13 +283,17 @@ export async function streamNativeCloudChat(input: {
       handlers.onBrowserTaskCreated?.(progress.taskId);
     }, input.locationChatReview, (directive, sessionId) => {
       if (!active()) return;
-      if (sessionId && sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
+      if (sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
       if (!started) {
         started = true;
         handlers.onStart?.({ conversationId });
       }
-      if (deliveredDirectives.has(directive.id)) return;
+      if (!active() || deliveredDirectives.has(directive.id)) return;
       deliveredDirectives.add(directive.id);
+      if (sessionId === conversationId && (directive.payload.type === "calendar.booking_requests" || (directive.payload.type === "calendar.review_booking" && typeof directive.payload.reviewId === "string"))) {
+        handlers.onSpecialistDirective?.({delegateAgentId: "agent_calendar", directive: {kind: "action", payload: directive.payload}, message: "Review your Calendar settings", stateChanged: false});
+        return;
+      }
       const toolEvent = parseNativeClientDirectiveToToolEvent(directive, conversationId);
       if (toolEvent) {
         handlers.onToolWaiting?.(toolEvent);

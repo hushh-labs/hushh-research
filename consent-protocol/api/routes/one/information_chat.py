@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS
 from hushh_mcp.services.information_chat_service import InformationChatService
 from hushh_mcp.services.owner_placement_guard import hub_content_owner
+from hushh_mcp.services.product_activity import bind_execution_surface
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +37,15 @@ async def information_chat(
     if not request.message:
         raise HTTPException(status_code=422, detail="message is required")
     try:
-        result: dict[str, Any] = await _service().handle_turn(
-            user_id=token_data["user_id"],
-            message=request.message,
-            consent_token=token_data.get("token", ""),
-            conversation_id=request.conversation_id,
-        )
+        # InformationChatService executes through run_specialist_adk_turn, where
+        # ProductActivityPlugin already emits execution_observed for agent_personal_information.
+        with bind_execution_surface("chat"):
+            result: dict[str, Any] = await _service().handle_turn(
+                user_id=token_data["user_id"],
+                message=request.message,
+                consent_token=token_data.get("token", ""),
+                conversation_id=request.conversation_id,
+            )
         return result
     except CHAT_KEY_ERRORS:
         # Refuse with the recoverable chat-key message (app handler), not a 500.

@@ -104,6 +104,28 @@ describe("chat history body gesture", () => {
     view.unmount();
   });
 
+  it.each([false, true])("tracks a horizontal trackpad swipe from open=%s without stealing vertical scroll or zoom", (open) => {
+    vi.useFakeTimers();
+    const { transcript, drawer, onOpen, onClose } = mountGesture(open);
+    const origin = open ? drawer : transcript;
+    function wheel(dx: number, dy: number, ctrlKey = false) {
+      const event = new WheelEvent("wheel", { deltaX: dx, deltaY: dy, clientX: 150, ctrlKey, bubbles: true, cancelable: true });
+      act(() => { origin.dispatchEvent(event); });
+      return event.defaultPrevented;
+    }
+    const delta = open ? 48 : -48;
+    expect(wheel(delta, 100)).toBe(false);
+    expect(wheel(delta, 0, true)).toBe(false);
+    expect(wheel(-delta, 1)).toBe(false);
+    expect(wheel(delta, 1)).toBe(true);
+    expect(drawer.style.transform).toBe(`translate3d(${open ? -48 : -272}px, 0, 0)`);
+    expect(wheel(delta, 1)).toBe(true);
+    act(() => vi.advanceTimersByTime(155));
+    expect(open ? onClose : onOpen).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(300));
+    expect(drawer.style.transform).toBe("");
+  });
+
   it("tracks the finger with the portalled panel and visible scrim without moving the body; commits through the owner", () => {
     const { drawer, overlay, transcript, onOpen } = mountGesture();
 

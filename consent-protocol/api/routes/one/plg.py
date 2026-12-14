@@ -179,6 +179,7 @@ class Observation(BaseModel):
     actionId: str = Field(min_length=1, max_length=256)
     phase: Literal["started", "returned", "failed", "cancelled", "blocked"]
     result: Literal["success", "error", "expected_error"] | None = None
+    surface: Literal["chat", "voice", "direct_ui"] | None = None
 
 
 @router.get("/activity", include_in_schema=False)
@@ -187,8 +188,23 @@ async def activity_admission(uid: str = Depends(require_firebase_auth_read_only)
         result = await run_in_threadpool(product_activity.admission, uid)
     except Exception:
         raise HTTPException(503, "Product observation unavailable", headers=NO_STORE) from None
+    advertise_surface = (
+        os.getenv("ONE_PLG_ACTIVITY_SURFACE_ADVERTISE") == "true"
+        or os.getenv("ONE_METRICS_FEATURE_SURFACE_EXPORT") == "true"
+    )
     return JSONResponse(
-        {"enabled": result is not None, **({**result, "resultVersion": 1} if result else {})},
+        {
+            "enabled": result is not None,
+            **(
+                {
+                    **result,
+                    "resultVersion": 1,
+                    **({"surfaceVersion": 1} if advertise_surface else {}),
+                }
+                if result
+                else {}
+            ),
+        },
         headers=NO_STORE,
     )
 
@@ -205,16 +221,57 @@ async def report_activity(request: Request, uid: str = Depends(require_firebase_
     try:
         payload = Observation.model_validate_json(body)
         UUID(payload.generation)
-        recorded = await run_in_threadpool(
-            product_activity.observe,
-            uid,
-            payload.generation,
-            payload.actionId,
-            payload.phase,
-            "client_reported",
-            payload.operationId,
-            **({"event_result": payload.result} if payload.result is not None else {}),
-        )
+
+        def _record() -> bool:
+            if payload.result is not None and payload.surface is not None:
+                return bool(
+                    product_activity.observe(
+                        uid,
+                        payload.generation,
+                        payload.actionId,
+                        payload.phase,
+                        "client_reported",
+                        payload.operationId,
+                        event_result=payload.result,
+                        surface=payload.surface,
+                    )
+                )
+            if payload.result is not None:
+                return bool(
+                    product_activity.observe(
+                        uid,
+                        payload.generation,
+                        payload.actionId,
+                        payload.phase,
+                        "client_reported",
+                        payload.operationId,
+                        event_result=payload.result,
+                    )
+                )
+            if payload.surface is not None:
+                return bool(
+                    product_activity.observe(
+                        uid,
+                        payload.generation,
+                        payload.actionId,
+                        payload.phase,
+                        "client_reported",
+                        payload.operationId,
+                        surface=payload.surface,
+                    )
+                )
+            return bool(
+                product_activity.observe(
+                    uid,
+                    payload.generation,
+                    payload.actionId,
+                    payload.phase,
+                    "client_reported",
+                    payload.operationId,
+                )
+            )
+
+        recorded = await run_in_threadpool(_record)
     except (ValueError, ValidationError):
         raise HTTPException(400, "Invalid product observation", headers=NO_STORE) from None
     except Exception:

@@ -89,10 +89,12 @@ import { ApiService } from "@/lib/services/api-service";
 import type { ApiFetchOptions } from "@/lib/services/api-service";
 import * as turnLocation from "@/lib/agent/turn-location";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { PodSendUnconfirmedError, AgentWakeTimeoutError } from "@/lib/agent/owner-pod-wake";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ChatKeyRefusalError, noteChatKeyAccepted } from "@/lib/vault/one-chat-key";
 import {
   AGENT_TURN_DETACH_REASON,
+  AGENT_TURN_STOP_SENT_REASON,
   clearWatchedAgentTurns,
   detachAttachedAgentTurns,
   isAgentTurnWatched,
@@ -121,6 +123,129 @@ describe("native Cloud chat", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     publishValidatedAuthSessionOwner(null);
+  });
+
+  it("retries only the read when a cold pod explicitly says it is waking", async () => {
+    vi.useFakeTimers();
+    try {
+      const pod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+        .mockResolvedValueOnce(Response.json({}, { status: 503, headers: { "X-Hussh-Pod-State": "waking" } }))
+        .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }))
+        .mockResolvedValueOnce(new Response('event: start\ndata: {"sessionId":"native-thread"}\n\nevent: done\ndata: {}\n\n',
+          { headers: { "Content-Type": "text/event-stream" } }));
+      let wake!: () => void;
+      const waking = new Promise<void>(resolve => { wake = resolve; });
+      const turn = streamAgentChat({ ...input, handlers: {
+        onNativeOutput: vi.fn(), onStreamHealth: state => { if (state.kind === "waking") wake(); },
+      } });
+      await waking;
+      await vi.advanceTimersByTimeAsync(2_000);
+      await turn;
+      expect(pod.mock.calls.map(([path]) => path)).toEqual(["agent-chat/capabilities", "agent-chat/capabilities", "agent-chat"]);
+      expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds a stalled capability read without posting a turn on either transport", async () => {
+    vi.useFakeTimers();
+    try {
+      let reading!: () => void;
+      const started = new Promise<void>(resolve => { reading = resolve; });
+      const pod = vi.mocked(ApiService.ownerPodRequest).mockReset().mockImplementationOnce((_, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+          reading();
+        }));
+      const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
+      const result = expect(turn).rejects.toThrow(/your message was not sent/);
+      await started;
+      await vi.advanceTimersByTimeAsync(30_000);
+      await result;
+      expect(pod).toHaveBeenCalledTimes(1);
+      expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not interpret service failure as an older compatible pod", async () => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockReset().mockResolvedValueOnce(
+      Response.json({ code: "SANDBOX_HYDRATION_FAILED" }, { status: 503, headers: { "X-Hussh-Pod-State": "unavailable" } }),
+    );
+    await expect(streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } }))
+      .rejects.toThrow(/your message was not sent/);
+    expect(pod).toHaveBeenCalledTimes(1);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("checks history on retry when native delivery is unconfirmed, without a second send", async () => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockRejectedValueOnce(new PodSendUnconfirmedError());
+    const onComplete = vi.fn();
+    await expect(streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn(), onComplete } }))
+      .rejects.toMatchObject({
+        name: "AgentChatStreamLostError", conversationId: input.conversationId,
+        message: expect.stringMatching(/may not have been sent/),
+      });
+    expect(pod.mock.calls.filter(([path]) => path === "agent-chat")).toHaveLength(1);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a confirmed pre-send wake timeout from unknown delivery", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockRejectedValueOnce(new AgentWakeTimeoutError());
+    await expect(streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } }))
+      .rejects.toThrow(/your message was not sent/);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it.each(["background", "navigation", "owner", "vault", "stop", "complete", "review"] as const)(
+    "recovers only admitted unfinished native turns after %s", async reason => {
+      clearWatchedAgentTurns();
+      const abort = new AbortController();
+      const start = 'event: start\ndata: {"sessionId":"native-thread"}\n\n';
+      const terminal = reason === "complete" ? 'event: done\ndata: {}\n\n'
+        : reason === "review" ? 'event: review\ndata: {}\n\n' : "";
+      vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+        new Response(start + terminal, { headers: { "Content-Type": "text/event-stream" } }),
+      );
+      const onStart = vi.fn(() => {
+        if (reason === "complete" || reason === "review") return;
+        if (reason === "owner") publishValidatedAuthSessionOwner(null);
+        if (reason === "vault") advanceVaultSessionEpoch();
+        if (reason === "stop") abort.abort();
+        else if (reason === "navigation") abort.abort(AGENT_TURN_DETACH_REASON);
+        else detachAttachedAgentTurns();
+      });
+      const onNativeOutput = vi.fn(output => {
+        if (output.status === "complete" || output.status === "awaiting_review") detachAttachedAgentTurns();
+      });
+      try {
+        const turn = streamAgentChat({ ...input, signal: abort.signal, handlers: { onStart, onNativeOutput } });
+        if (reason === "stop") await expect(turn).rejects.toMatchObject({ name: "AbortError" });
+        else await expect(turn).resolves.toMatchObject({ detached: true });
+        expect(onStart).toHaveBeenCalledTimes(1);
+        if (reason === "complete") {
+          expect(onNativeOutput.mock.calls.filter(([output]) => output.status === "complete")).toHaveLength(1);
+        }
+        expect(isAgentTurnWatched(input.userId, input.conversationId))
+          .toBe(reason === "background" || reason === "navigation" || reason === "review");
+      } finally {
+        clearWatchedAgentTurns();
+      }
+    },
+  );
+
+  it("refuses a native directive before the matching session starts", async () => {
+    const directive = 'event: client_directive\ndata: {"id":"dir-1","kind":"action","payload":{"actionId":"preferences.set_theme","theme":"dark"}}\n\n';
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      directive + 'event: done\ndata: {}\n\n', { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const handlers = { onStart: vi.fn(), onToolWaiting: vi.fn() };
+    await expect(streamAgentChat({ ...input, handlers })).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    expect(handlers.onStart).not.toHaveBeenCalled();
+    expect(handlers.onToolWaiting).not.toHaveBeenCalled();
   });
 
   it("delivers a named one-hour Location proposal alongside a native Browser receipt", async () => {
@@ -2567,8 +2692,13 @@ describe("a turn the app stops reading keeps running server-side", () => {
     }
   });
 
-  it("leaving the chat detaches, while any other abort cancels", async () => {
-    for (const [reason, watched] of [[AGENT_TURN_DETACH_REASON, true], [undefined, false]] as const) {
+  it("only sends Stop when neither detaching nor closing a queue-cancelled stream", async () => {
+    for (const [reason, watched, stops] of [
+      [AGENT_TURN_DETACH_REASON, true, 0],
+      [AGENT_TURN_STOP_SENT_REASON, false, 0],
+      [undefined, false, 1],
+    ] as const) {
+      vi.mocked(ApiService.agentChatRequest).mockClear();
       clearWatchedAgentTurns();
       mockTransport.aborted = false;
       const controller = new AbortController();
@@ -2580,6 +2710,10 @@ describe("a turn the app stops reading keeps running server-side", () => {
         conversationId: "thread-left", vaultOwnerToken: "owner-token", signal: controller.signal });
       expect(result.detached).toBe(watched);
       expect(isAgentTurnWatched("user-1", "thread-left")).toBe(watched);
+      const requests = vi.mocked(ApiService.agentChatRequest).mock.calls.filter(
+        ([path]) => path === "/api/one/agent-chat/runs/thread-left/stop",
+      );
+      expect(requests).toHaveLength(stops);
     }
   });
 

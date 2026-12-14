@@ -514,8 +514,10 @@ async def manage_connector(
 
             try:
                 await credentials.ensure_loaded()
-                cred = await asyncio.to_thread(
-                    credentials.active_connector_credential, normalized_provider
+                provider_creds = await asyncio.to_thread(
+                    credentials.connector_account_credentials,
+                    normalized_provider,
+                    include_hub_bridge=True,
                 )
             except credentials.ConnectorCredentialsUnavailable:
                 return {
@@ -525,54 +527,36 @@ async def manage_connector(
                     "operation": normalized_op,
                     "message": f"Could not inspect {label} connection status right now.",
                 }
-            accounts_roster: list[dict[str, Any]] = []
-            try:
-                provider_creds = await asyncio.to_thread(
-                    lambda: credentials.connector_account_credentials(
-                        normalized_provider, include_hub_bridge=True
-                    )
-                )
-                for idx, p_cred in enumerate(provider_creds):
-                    acct_email = (
-                        getattr(p_cred, "email", None)
-                        or getattr(p_cred, "account_email", None)
-                        or getattr(p_cred, "account_id", None)
-                        or f"{label} account {idx + 1}"
-                    )
-                    accounts_roster.append(
-                        {
-                            "email": str(acct_email)[:80],
-                            "status": str(getattr(p_cred, "status", "connected")),
-                            "primary": not bool(getattr(p_cred, "account_id", "")),
-                        }
-                    )
-                if cred is None or cred.status != credentials.STATUS_CONNECTED:
-                    connected_alt = next(
-                        (c for c in provider_creds if c.status == credentials.STATUS_CONNECTED),
-                        None,
-                    )
-                    if connected_alt is not None:
-                        cred = connected_alt
-                    elif cred is None and provider_creds:
-                        cred = provider_creds[0]
-            except credentials.ConnectorCredentialsUnavailable:
-                cred = cred
-            connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)
-            needs_reauth = bool(cred is not None and cred.status == credentials.STATUS_NEEDS_REAUTH)
-            status = (
-                "manage_available"
-                if connected
-                else ("reconnect_required" if needs_reauth else "connect_required")
+            # Status, permissions and the displayed roster must describe the same lookup.
+            accounts_roster = [
+                {
+                    "email": (cred.account_email or f"{label} account {index}")[:80],
+                    "status": cred.status,
+                    "primary": not cred.account_id,
+                }
+                for index, cred in enumerate(provider_creds, start=1)
+            ]
+            connected = any(cred.status == credentials.STATUS_CONNECTED for cred in provider_creds)
+            needs_reauth = any(
+                cred.status == credentials.STATUS_NEEDS_REAUTH for cred in provider_creds
             )
-            message = (
-                f"{label} is connected and ready."
-                if connected
-                else (
-                    f"{label} needs reconnection. Use the card here to refresh access."
-                    if needs_reauth
-                    else f"{label} is not connected yet. Use the card here to link your account."
+            if connected:
+                readable = any(
+                    credentials.connector_permissions(cred)["capabilities"]["read"]
+                    for cred in provider_creds
                 )
-            )
+                if readable:
+                    status = "manage_available"
+                    message = f"{label} has a linked account with read permission."
+                else:
+                    status = "permission_required"
+                    message = f"{label} is linked. Review reading permission before continuing."
+            elif needs_reauth:
+                status = "reconnect_required"
+                message = f"{label} needs reconnection. Use the card here to refresh access."
+            else:
+                status = "connect_required"
+                message = f"{label} is not connected yet. Use the card here to link your account."
             return _finish(
                 {
                     "status": status,

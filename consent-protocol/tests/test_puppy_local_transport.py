@@ -320,3 +320,30 @@ def test_selection_never_reads_a_new_environment_variable():
         if 'os.getenv("' in line
     }
     assert names <= {"PUPPY_INFERENCE_RELAY_URL", "HUSSH_ID"}
+
+
+@pytest.mark.parametrize(
+    ("capability", "expected"),
+    [("json_schema", "json_schema"), ("unexpected", "requested capability")],
+)
+async def test_selected_runtime_capability_refusal_is_not_an_offline_device(capability, expected):
+    broker = pb.PuppyBroker()
+    socket = _Socket()
+
+    async def refuse(frame):
+        if frame["type"] == "inference.request":
+            await broker.deliver(
+                KEY,
+                {
+                    "type": "inference.error",
+                    "requestId": frame["requestId"],
+                    "code": "UNSUPPORTED_CAPABILITY",
+                    "capability": capability,
+                },
+            )
+
+    await broker.register(KEY, send=refuse, close=socket.close, epoch=1)
+    transport = local.PuppyLocalBrokerTransport(hushh_id=KEY[0], device_id=KEY[1], broker=broker)
+    stream = await transport.aio.models.generate_content_stream(model="local", contents="x")
+    with pytest.raises(local.PuppyCapabilityUnsupported, match=expected):
+        await anext(stream)

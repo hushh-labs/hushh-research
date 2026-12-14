@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MIGRATION_NAME = "174_hushh_tech_uat_client_foundation.sql"
 DRIVE_RETIREMENT_MIGRATION_NAME = "360_uat_drive_collection_retirement.sql"
 MATRIX_REFERRAL_READER_MIGRATION_NAME = "483_one_matrix_referral_period_reader.sql"
-FEED_ATTENTION_MIGRATION_NAME = "489_feed_attention.sql"
+FEED_ATTENTION_MIGRATION_NAME = "491_feed_attention.sql"
 UAT_OVERLAY_NAMES = (
     MIGRATION_NAME,
     DRIVE_RETIREMENT_MIGRATION_NAME,

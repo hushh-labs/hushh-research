@@ -990,6 +990,9 @@ def test_invitation_ordinal_review_is_client_only_and_owner_conversation_grant_b
     result = asyncio.run(tools.calendar_invitations(ctx))
     assert result["events"][0]["ordinal"] == 1
     assert result["directive"]["payload"]["type"] == "calendar.invitations"
+    maybe = asyncio.run(tools.open_calendar_invitation(ctx, 1, "tentative"))
+    assert maybe["status"] == "review_required"
+    assert maybe["directive"]["payload"]["decision"] == "tentative"
     opened = asyncio.run(tools.open_calendar_invitation(ctx, 1, "accepted"))
     assert opened["status"] == "review_required"
     assert opened["directive"]["payload"] == {
@@ -1471,6 +1474,19 @@ def test_calendar_fresh_ambiguous_account_requires_selection_without_provider_re
     result = asyncio.run(tools.calendar_summary(_context()))
     assert result["reason_code"] == "calendar_account_required"
     assert [item["account_id"] for item in result["accounts"]] == list(ports)
+    assert all(port.last_list is None for port in ports.values())
+
+
+def test_calendar_legacy_inventory_requires_explicit_selection(monkeypatch):
+    ports = _account_ports(monkeypatch)
+
+    async def inventory(**_):
+        return {"accounts": [{"account_id": str(i), "status": "connected"} for i in range(4)]}
+
+    ports["default"].connections.calendar_accounts_status = inventory
+    result = asyncio.run(tools.calendar_summary(_context()))
+    assert result["reason_code"] == "account_cap_exceeded"
+    assert result["complete"] is False and len(result["accounts"]) == 4
     assert all(port.last_list is None for port in ports.values())
 
 

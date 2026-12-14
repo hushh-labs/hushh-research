@@ -1825,6 +1825,7 @@ async def _assert_account_generation_cycles(conn, database_url, monkeypatch):
 
 async def test_exact_owner_identity_batch_reads_do_not_rebind_retired_or_unknown_generations(
     monkeypatch,
+    database_url,
 ):
     """Exercise the bounded SQL projection; lifecycle guard qualification is above."""
     from collections import OrderedDict
@@ -1839,13 +1840,14 @@ async def test_exact_owner_identity_batch_reads_do_not_rebind_retired_or_unknown
     from hushh_mcp.services.connection_network_service import ConnectionNetworkService
     from hushh_mcp.services.connections_service import ConnectionsService
 
-    server = postgres_harness.TempPostgres()
+    # This test needs its own public schema but shares the module server.
+    name = "identity_" + uuid4().hex
+    url = str(make_url(database_url).set(database=name))
+    admin = await asyncpg.connect(database_url)
     engine = None
     guard = None
     try:
-        with patch.object(postgres_harness, "MIGRATIONS", []):
-            server.start()
-        url = f"postgresql://hushh@/postgres?host={server.dir}&port={server.port}"
+        await admin.execute(f'CREATE DATABASE "{name}" TEMPLATE template0')
         engine = create_engine(
             url,
             poolclass=QueuePool,
@@ -1956,7 +1958,10 @@ async def test_exact_owner_identity_batch_reads_do_not_rebind_retired_or_unknown
             await guard.close()
         if engine is not None:
             engine.dispose()
-        server.stop()
+        try:
+            await admin.execute(f'DROP DATABASE IF EXISTS "{name}"')
+        finally:
+            await admin.close()
 
 
 def test_recovery_erasure_reference_indexes_replay_validate_and_roll_back(database_url):

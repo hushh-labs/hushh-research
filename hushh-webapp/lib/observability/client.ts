@@ -36,7 +36,10 @@ import {
 import { validateAndSanitizeEvent } from "@/lib/observability/schema";
 import { redactObservabilityLogValue } from "@/lib/observability/log-redactor";
 import { resolveClientVersion } from "@/lib/observability/client-version";
-import { snapshotProductActivityScope } from "./product-activity-scope";
+import {
+  inferObservationSurfaceFromPathname,
+  snapshotProductActivityScope,
+} from "./product-activity-scope";
 import { publishTrackedEvent } from "./tracked-event-bus";
 import { deriveOneFeatureDimensions } from "./one-feature-dimensions";
 
@@ -126,11 +129,17 @@ export function trackEvent<T extends ObservabilityEventName>(
   publishTrackedEvent(eventName, validation.sanitized);
 
   // Only admitted enum identifiers leave via the private pilot channel. Pin
-  // identity before the import; GA sampling cannot change observation receipt.
+  // identity and surface synchronously before the dynamic import so a route
+  // transition cannot attribute this event to the destination; GA sampling
+  // cannot change observation receipt.
   const productScope = snapshotProductActivityScope();
+  const productSurface =
+    typeof window !== "undefined"
+      ? inferObservationSurfaceFromPathname(window.location.pathname)
+      : undefined;
   const { action, result } = validation.sanitized;
   void import("@/lib/observability/product-activity-client").then(({ observeProductEvent }) => {
-    observeProductEvent(eventName, action, result, productScope);
+    observeProductEvent(eventName, action, result, productScope, productSurface);
   }).catch(() => undefined);
   if (!shouldSample(resolveObservabilitySampleRate())) return false;
 

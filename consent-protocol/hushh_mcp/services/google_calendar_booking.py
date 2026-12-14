@@ -418,21 +418,21 @@ def validate_plan(
     if action == "create":
         meeting_type = str(payload.get("meeting_type") or "google_meet")
         meeting_link = str(payload.get("meeting_link") or "").strip()
-        if booking_source == "board":
+        if booking_source == "board" or payload.get("meeting_type") or meeting_link:
             validate_meeting_place(meeting_type, meeting_link, location)
         plan.update(
             {
                 "title": title,
                 "attendees": attendees,
                 "description": description,
-                "location": meeting_link
-                if booking_source == "board" and meeting_type == "external_link"
-                else location,
+                "location": meeting_link if meeting_type == "external_link" else location,
                 "conference_request_id": f"meet_{secrets.token_urlsafe(18)}",
             }
         )
         if booking_source == "board":
             plan.update(board_create_fields(payload, account_id, meeting_type, meeting_link))
+        elif payload.get("meeting_type"):
+            plan.update(meeting_type=meeting_type, meeting_link=meeting_link)
         if "opening_selection" in payload:
             selection = _opening_selection(payload["opening_selection"], plan)
             plan["opening_selection"] = selection.model_dump(mode="json", exclude_defaults=True)
@@ -616,17 +616,52 @@ def booking_event_id(user_id: str, plan: dict[str, Any]) -> str:
     return base64.b32hexencode(digest).decode().lower()
 
 
+def _event_time(value: dict[str, Any]) -> date | datetime:
+    if "date" in value and "dateTime" not in value:
+        return date.fromisoformat(value["date"])
+    if "date" in value:
+        raise ValueError("Ambiguous event time")
+    moment = datetime.fromisoformat(value["dateTime"])
+    if moment.tzinfo is None:
+        zone = ZoneInfo(value["timeZone"])
+        local = moment.replace(tzinfo=zone)
+        if local.utcoffset() != local.replace(fold=1).utcoffset():
+            raise ValueError("Ambiguous or nonexistent local time")
+        moment = local
+    return moment.astimezone(UTC)
+
+
+def _reviewed_fields(event: dict[str, Any]) -> tuple:
+    start, end = (_event_time(event[key]) for key in ("start", "end"))
+    if end <= start:
+        raise ValueError("Invalid event window")
+    reminders = event.get("reminders", {"useDefault": True})
+    conference = event.get("conferenceData") or {}
+    request = conference.get("createRequest") or {}
+    solution = conference.get("conferenceSolution") or {}
+    kind = (solution.get("key") or request.get("conferenceSolutionKey") or {}).get("type")
+    if (request.get("status") or {}).get("statusCode") == "failure":
+        raise ValueError("Conference creation failed")
+    return (
+        start,
+        end,
+        *(event.get(key) or "" for key in ("summary", "location", "description")),
+        frozenset(item["email"].strip().casefold() for item in event.get("attendees", [])),
+        reminders.get("useDefault", False),
+        sorted((item["method"], item["minutes"]) for item in reminders.get("overrides", [])),
+        sorted(event.get("recurrence", [])),
+        kind or ("hangoutsMeet" if event.get("hangoutLink") else "unknown" if conference else None),
+    )
+
+
 def _same_booking(event: dict[str, Any], plan: dict[str, Any]) -> bool:
-    """An existing event that is exactly the one this plan would create."""
     try:
         return (
-            event.get("status") != "cancelled"
-            and instant(str((event.get("start") or {}).get("dateTime")))
-            == instant(plan["start_at"])
-            and instant(str((event.get("end") or {}).get("dateTime"))) == instant(plan["end_at"])
-            and str(event.get("summary") or "").strip() == str(plan.get("title") or "").strip()
+            event.get("status") == "confirmed"
+            and not event.get("attendeesOmitted")
+            and _reviewed_fields(event) == _reviewed_fields(event_payload(plan))
         )
-    except (TypeError, ValueError):
+    except (AttributeError, KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
         return False
 
 
@@ -638,10 +673,19 @@ async def execute_create(
     plan: dict[str, Any],
     binding: tuple[str, ...] | None,
     before_write: Callable[[], Awaitable[None]] | None = None,
+    link_booking_id: str | None = None,
 ) -> dict[str, Any]:
+    if link_booking_id is not None and (
+        not before_write or not binding or plan.get("booking_source") != "booking_link"
+    ):
+        raise GoogleConnectionError("Missing booking authority", status_code=403)
     if not str(plan.get("conference_request_id") or "").strip():
         plan["conference_request_id"] = f"meet_legacy_{proposal_id.removeprefix('gcal_')}"
-    if plan.get("booking_source") != "board" and not plan.get("shared_opening_selection"):
+    if (
+        link_booking_id is None
+        and plan.get("booking_source") != "board"
+        and not plan.get("shared_opening_selection")
+    ):
         calendar._reject_new_conflicts(
             planned=plan.get("primary_conflicts", plan.get("conflicts")),
             current=await plan_conflicts(
@@ -664,7 +708,8 @@ async def execute_create(
         if plan.get("attendee_grant_binding") or plan.get("mail_attendee_grant")
         else before_write
     )
-    event_id = booking_event_id(user_id, plan)
+    payload = calendar._event_payload(plan)
+    event_id = link_booking_id or payload.get("id") or booking_event_id(user_id, plan)
 
     async def insert(payload: dict[str, Any]) -> dict[str, Any]:
         return await calendar._request(
@@ -685,11 +730,10 @@ async def execute_create(
             **({"before_write": dispatch_guard} if dispatch_guard is not None else {}),
         )
 
-    payload = calendar._event_payload(plan)
     try:
         return await insert({**payload, "id": event_id})
     except GoogleConnectionError as exc:
-        if exc.reason_code != "calendar_event_exists":
+        if exc.reason_code not in {"calendar_event_exists", "calendar_timeout"}:
             raise
     # The same intent already exists: a retry after an uncertain answer, or a double
     # click. Reconcile against Google instead of creating a second meeting.
@@ -700,10 +744,18 @@ async def execute_create(
         access="manage",
         expected_binding=binding,
     )
-    if _same_booking(existing, plan):
+    if existing.get("id") == event_id and _same_booking(existing, plan):
         return existing
-    # A different or cancelled event holds the id; the new booking is a new meeting.
-    return await insert(payload)
+    cancelled = existing.get("status") == "cancelled"
+    raise GoogleConnectionError(
+        "The previous booking was cancelled. Review recovery before booking again."
+        if cancelled
+        else "The existing event differs from the review. Review it again.",
+        status_code=409,
+        reason_code="calendar_cancelled_requires_review"
+        if cancelled
+        else "calendar_diverged_requires_review",
+    )
 
 
 def reject_board_conflicts(*, planned: object, current: list[dict[str, Any]]) -> None:

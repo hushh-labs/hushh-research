@@ -1,0 +1,165 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hushh
+"""Correlate Edge transport and private runtime phases without owner or route values."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import secrets
+import time
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+
+import httpx
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+logger = logging.getLogger(__name__)
+_ROUTES = {
+    "api/one/pod/agent-chat": "chat",
+    "api/one/pod/agent-chat/capabilities": "capabilities",
+    "api/one/pod/goals-plan": "goals",
+    "api/one/pod/memory/rewrite": "memory",
+    "api/one/pod/puppy/probe": "puppy_probe",
+    "api/one/pod/live/readiness": "live",
+    "api/one/pod/gmail/followups/brief": "mail_brief",
+    "api/one/pod/tasks/worker": "scheduled",
+}
+# Keep the random correlation number distinct from UID-like string arguments
+# throughout logging. Only the edge wire format can populate this context.
+_pod_request: ContextVar[int | None] = ContextVar("sandbox_pod_request", default=None)
+
+
+def bind_pod_request(request_id: str):
+    match = re.fullmatch(r"edge_([0-9a-f]{32})", request_id)
+    return _pod_request.set(int(match[1], 16) if match else None)
+
+
+def reset_pod_request(token) -> None:
+    _pod_request.reset(token)
+
+
+def pod_phase(phase: str, started: float, *, records: int | None = None) -> None:
+    request_id = _pod_request.get()
+    if request_id is not None:
+        logger.info(
+            "sandbox_pod.phase request_id=edge_%032x phase=%s elapsed_ms=%d records=%s",
+            request_id,
+            phase,
+            (time.monotonic() - started) * 1000,
+            records if records is not None else "-",
+        )
+
+
+@dataclass
+class _Trace:
+    started: float = field(default_factory=time.monotonic)
+    phase: str = "admission"
+    attempts: int = 0
+    outcome: str = "ok"
+    times: dict[str, int] = field(default_factory=dict)
+
+    def elapsed(self) -> int:
+        return int((time.monotonic() - self.started) * 1000)
+
+
+_current: ContextVar[_Trace | None] = ContextVar("sandbox_edge_timing", default=None)
+
+
+def edge_phase(phase: str) -> None:
+    trace = _current.get()
+    if trace is not None:
+        trace.phase = phase
+        trace.times[phase] = trace.elapsed()
+        if phase == "lease":
+            trace.attempts += 1
+            trace.outcome = "ok"
+
+
+def edge_failure(exc: BaseException) -> None:
+    trace = _current.get()
+    if trace is None:
+        return
+    if isinstance(exc, httpx.ReadTimeout):
+        trace.outcome = "read_timeout"
+    elif isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout)):
+        trace.outcome = "connect_failed"
+    elif isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        trace.outcome = "timeout"
+    elif isinstance(exc, httpx.RemoteProtocolError):
+        trace.outcome = "protocol_error"
+    elif isinstance(exc, asyncio.CancelledError):
+        trace.outcome = "cancelled"
+    else:
+        trace.outcome = "failed"
+
+
+class EdgeRequestTiming:
+    """One summary after ASGI delivery, including body failures after headers."""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+        # The standalone Uvicorn factory has no root log handler. Enable only
+        # these fixed-field events, never URL logging from HTTP clients.
+        if not logger.hasHandlers():
+            logger.addHandler(logging.StreamHandler())
+            logger.setLevel(logging.INFO)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+            or not scope["path"].startswith("/u/")
+            or scope["method"] == "OPTIONS"
+        ):
+            await self.app(scope, receive, send)
+            return
+        route = _ROUTES.get(scope["path"].split("/", 3)[-1].rstrip("/"), "other")
+        trace = _Trace()
+        token = _current.set(trace)
+        request_id = secrets.randbits(128)
+        header = (b"x-request-id", f"edge_{request_id:032x}".encode("ascii"))
+        status = 0
+        complete = False
+
+        async def forward(message: Message) -> None:
+            nonlocal status, complete
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                message["headers"] = [
+                    h for h in message.get("headers", ()) if h[0].lower() != header[0]
+                ] + [header]
+            await send(message)
+            if message["type"] == "http.response.body":
+                if message.get("body") and "client_first_byte" not in trace.times:
+                    trace.times["client_first_byte"] = trace.elapsed()
+                complete = not message.get("more_body", False)
+
+        try:
+            headers = [h for h in scope["headers"] if h[0].lower() != header[0]]
+            await self.app({**scope, "headers": [*headers, header]}, receive, forward)
+        except BaseException as exc:
+            edge_failure(exc)
+            raise
+        finally:
+            _current.reset(token)
+            if trace.outcome == "ok" and not complete:
+                trace.outcome = "incomplete"
+            if trace.outcome == "ok" and status >= 400:
+                trace.outcome = "http_error"
+            log = (
+                logger.warning
+                if status >= 500 or trace.outcome not in {"ok", "http_error"}
+                else logger.info
+            )
+            log(
+                "sandbox_edge.request request_id=edge_%032x route=%s phase=%s outcome=%s status=%d attempts=%d elapsed_ms=%d milestones_ms=%s",
+                request_id,
+                route,
+                trace.phase,
+                trace.outcome,
+                status,
+                trace.attempts,
+                trace.elapsed(),
+                trace.times,
+            )
