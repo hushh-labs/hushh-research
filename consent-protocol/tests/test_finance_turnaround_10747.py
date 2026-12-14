@@ -1494,7 +1494,41 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     cold_names = {t.name for t in await toolset.get_tools(cold_ro)}
     assert "read_portfolio_snapshot" not in cold_names
     assert "run_portfolio_optimizer" not in cold_names
+    assert "read_plaid_financial_posture" not in cold_names
     assert "get_market_quotes" in cold_names
+
+    # Partial in-pod financial mirror (e.g. financial.derived_v1 WITHOUT portfolio_snapshot)
+    # MUST NOT swallow event: portfolio_context; it must fall back cleanly to the browser vault.
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.native_portfolio_context import NativePortfolioContext
+
+    partial_mirror = {
+        "source": "pod_pkm_store",
+        "owner_id": "owner-q3-test",
+        "financial.derived_v1": {"accounts": []},
+    }
+    partial_ctx = NativePortfolioContext(
+        "owner-q3-test",
+        "thread-q3-cold",
+        "run-partial-1",
+        b"binding",
+        prefetched_mirror=partial_mirror,
+    )
+    fake_call_event = SimpleNamespace(
+        author="one",
+        partial=False,
+        get_function_calls=lambda: [
+            genai_types.FunctionCall(
+                id="call-partial-1",
+                name="read_portfolio_context",
+                args={"section": "holdings", "source": "active", "detail": "expanded"},
+            )
+        ],
+    )
+    offered = partial_ctx.offer(fake_call_event)
+    assert offered is not None and offered.startswith(b"event: portfolio_context\n")
+    partial_ctx.finish()
 
     # Once browser holdings hydrate RAM mirror (and even after a performance-only merge),
     # holdings stay intact and both snapshot + optimizer reappear immediately.
@@ -1602,8 +1636,8 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     )
     assert table_comp["rows"][0][0] == "Elena Vance, CFA"
     assert table_comp["rows"][0][2] == "CRD 847934"
-    # Never fabricate "$0" as a fee disclosure.
-    assert table_comp["rows"][1][3] == "Disclosed in advisor plan prior to engagement"
+    # Never fabricate "$0" as a fee disclosure, and keep table cell compact to avoid scrollbars.
+    assert table_comp["rows"][1][3] == "In advisor plan (Form ADV)"
 
     # 3. propose_wallet_card_action("list") emits canonical client_directive SSE frame for wallet.list.
     wallet_state: dict[str, object] = {"hussh:user_id": "owner-q8-test"}
