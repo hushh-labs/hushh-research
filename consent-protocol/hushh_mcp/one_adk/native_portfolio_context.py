@@ -29,7 +29,52 @@ from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
 PORTFOLIO_READ_TIMEOUT = 20
 STATE_IN_POD_PORTFOLIO_MIRROR = "temp:one_in_pod_portfolio_mirror"
+STATE_PORTFOLIO_THREAD_ID = "temp:one_thread_id"
+_EPHEMERAL_MIRROR_TTL_SECONDS = 900.0
+_EPHEMERAL_MIRROR_MAX_ENTRIES = 64
+_ephemeral_mirrors: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 _pending: dict[str, NativePortfolioContext] = {}
+
+
+def cache_ephemeral_portfolio_mirror(owner: str, thread: str, payload: dict[str, Any]) -> None:
+    """Keep a short-lived RAM-only, owner+thread-bound mirror for same-session finance tools.
+
+    Never writes to disk, SQLite, or ADK persisted session events; strictly scoped by
+    ``(owner, thread)`` so no cross-user leakage is possible.
+    """
+    clean_owner = str(owner or "").strip()
+    clean_thread = str(thread or "").strip()
+    if not clean_owner or not clean_thread or not isinstance(payload, dict):
+        return
+    if payload.get("status") not in {"ok", None}:
+        return
+    now = time.monotonic()
+    expired = [
+        k for k, (ts, _) in _ephemeral_mirrors.items() if now - ts > _EPHEMERAL_MIRROR_TTL_SECONDS
+    ]
+    for key in expired:
+        _ephemeral_mirrors.pop(key, None)
+    if len(_ephemeral_mirrors) >= _EPHEMERAL_MIRROR_MAX_ENTRIES:
+        oldest = min(_ephemeral_mirrors.items(), key=lambda item: item[1][0])[0]
+        _ephemeral_mirrors.pop(oldest, None)
+    _ephemeral_mirrors[(clean_owner, clean_thread)] = (now, dict(payload))
+
+
+def get_ephemeral_portfolio_mirror(owner: str, thread: str) -> dict[str, Any] | None:
+    """Read an owner+thread-bound RAM-only portfolio mirror if still fresh."""
+    clean_owner = str(owner or "").strip()
+    clean_thread = str(thread or "").strip()
+    if not clean_owner or not clean_thread:
+        return None
+    entry = _ephemeral_mirrors.get((clean_owner, clean_thread))
+    if entry is None:
+        return None
+    ts, payload = entry
+    if time.monotonic() - ts > _EPHEMERAL_MIRROR_TTL_SECONDS:
+        _ephemeral_mirrors.pop((clean_owner, clean_thread), None)
+        return None
+    return dict(payload)
+
 
 InPodFinancialMirrorReader = Callable[[str], Awaitable[dict[str, Any] | None]]
 
@@ -287,6 +332,9 @@ class NativePortfolioContext:
                     ttl_seconds=60,
                 )
                 tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
+                if isinstance(in_pod, dict) and in_pod.get("status") == "ok":
+                    cache_ephemeral_portfolio_mirror(self.owner, self.thread, in_pod)
+                    tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = dict(in_pod)
                 record_finance_stage("portfolio_bounce", 0.0)
                 return {
                     "status": "read_complete",
@@ -332,6 +380,9 @@ class NativePortfolioContext:
                 ttl_seconds=60,
             )
             tool_context.state[STATE_RECEIPT_RESULT] = self._handoff
+            if isinstance(result, dict) and result.get("status") == "ok":
+                cache_ephemeral_portfolio_mirror(self.owner, self.thread, result)
+                tool_context.state[STATE_IN_POD_PORTFOLIO_MIRROR] = dict(result)
             return {"status": "read_complete", "content_redacted": True, "section": section}
         finally:
             self.close()
