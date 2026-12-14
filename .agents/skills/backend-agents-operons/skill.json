@@ -27,8 +27,7 @@
     "docs/architecture/one/one-agent-hierarchy.md",
     "consent-protocol/docs/reference/kai-agents.md",
     "docs/architecture/ai/README.md",
-    "docs/architecture/modules/one.md",
-    ".agents/skills/backend-agents-operons/references/agent-architecture-doctrine.md"
+    "docs/architecture/modules/one.md"
   ],
   "required_commands": [
     "cd consent-protocol && uv run pytest tests/agents -q",

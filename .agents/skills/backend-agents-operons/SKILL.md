@@ -50,7 +50,6 @@ Non-owned surfaces:
 3. `consent-protocol/docs/reference/kai-agents.md`
 4. `docs/architecture/ai/README.md`
 5. `docs/architecture/modules/one.md`
-6. `.agents/skills/backend-agents-operons/references/agent-architecture-doctrine.md`
 
 ## Workflow
 
