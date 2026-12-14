@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import { AmbientChromeController } from "../../components/app-ui/ambient-chrome-mask";
 import { AgentChatWorkspace } from "../../components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "../../components/agent/agent-dock";
 import { AgentBarSurface } from "../../components/agent/agent-bar-surface";
@@ -31,6 +32,7 @@ if (location.search.includes("model_frame=1")) {
   }} /></div>);
 } else root.render(
   <AgentDockProvider>
+    <AmbientChromeController enabled />
     <div className="fixed inset-x-0 bottom-0 z-50 p-3">
       <AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary>
     </div>
