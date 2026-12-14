@@ -51,6 +51,8 @@ export const ONE_LOCATION_JOURNEY_ACTIONS = [
   "public_link_opened",
   "public_link_shared",
   "public_link_revoked",
+  "location_permission_requested",
+  "location_setup_started",
 ] as const;
 
 export type OneLocationJourneyAction = (typeof ONE_LOCATION_JOURNEY_ACTIONS)[number];

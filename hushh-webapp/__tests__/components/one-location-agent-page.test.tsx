@@ -3633,6 +3633,9 @@ describe("OneLocationAgentPage", () => {
 
     expect(screen.queryByText("Ready for private sharing")).toBeNull();
     expect(screen.getByText("Connected · Location receiving unavailable")).toBeTruthy();
+    expect(
+      screen.getByTestId("one-location-share-send-link-fallback"),
+    ).toBeEnabled();
 
     fireEvent.click(
       screen.getByRole("button", {
