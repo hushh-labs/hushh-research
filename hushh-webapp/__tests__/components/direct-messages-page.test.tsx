@@ -15,6 +15,7 @@ import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { CacheService } from "@/lib/services/cache-service";
 import { DirectMessagesServiceRequestError } from "@/lib/services/direct-messages-service";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
+import { DIRECT_MESSAGE_MAX_LENGTH } from "@/lib/direct-messages/limits";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { registerDirectMessageVideoCases, registerDirectMessagePhotoPreviewCase, registerDirectMessageReplyCases, registerDirectMessageVoiceCases } from "./direct-message-media-cases";
@@ -150,7 +151,6 @@ vi.mock("@/components/wallet/wallet-shared-card-message", () => ({
 
 vi.mock("@/lib/services/direct-messages-service", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/services/direct-messages-service")>()),
-  DIRECT_MESSAGE_MAX_LENGTH: 2_000,
   DirectMessagesService: {
     listConversations: (...args: unknown[]) => mocks.listConversations(...args),
     getConversationWithPerson: (...args: unknown[]) =>
@@ -1341,6 +1341,127 @@ describe("DirectMessagesPage", () => {
     },
   );
 
+
+  it("preserves a bounded message draft through overflow typing, whole-paste rejection, and IME input", async () => {
+    const write = vi.spyOn(MessagesDraftService, "write").mockResolvedValue(true);
+    render(<VaultContext.Provider value={{ vaultKey: "ab".repeat(32) } as never}><ConnectionThread /></VaultContext.Provider>);
+    const input = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input).toBeEnabled());
+    expect(input).toHaveAttribute("maxlength", String(DIRECT_MESSAGE_MAX_LENGTH));
+    const initial = "a".repeat(DIRECT_MESSAGE_MAX_LENGTH - 1);
+    fireEvent.change(input, { target: { value: initial } });
+    input.setSelectionRange(initial.length, initial.length);
+    expect(fireEvent.paste(input, { clipboardData: { getData: () => "bc" } })).toBe(false);
+    expect(input).toHaveValue(initial);
+    expect(screen.getByText(/Paste not added/)).toBeVisible();
+    input.setSelectionRange(0, 2);
+    expect(fireEvent.paste(input, { clipboardData: { getData: () => "xyz" } })).toBe(true);
+    const full = `xyz${initial.slice(2)}`;
+    // JSDOM does not perform the browser's default clipboard insertion.
+    fireEvent.change(input, { target: { value: full } });
+    expect(input).toHaveValue(full);
+    expect(screen.getByText(/Character limit reached/)).toBeVisible();
+    input.setSelectionRange(full.length, full.length);
+    fireEvent.keyDown(input, { key: "b" });
+    expect(screen.getByText(/Character limit reached/)).toBeVisible();
+    fireEvent.change(input, { target: { value: `${full}b` } });
+    expect(input).toHaveValue(full);
+    expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+    await waitFor(() => expect(write.mock.calls.at(-1)?.[3]).toBe(full));
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "你好" } });
+    fireEvent.compositionEnd(input, { data: "好" });
+    expect(input).toHaveValue("你好");
+    expect(screen.queryByText(/Your text wasn’t changed/)).toBeNull();
+    await waitFor(() => expect(write.mock.calls.at(-1)?.[3]).toBe("你好"));
+    fireEvent.compositionStart(input);
+    const composedAtLimit = `${initial}好`;
+    fireEvent.change(input, { target: { value: composedAtLimit } });
+    fireEvent.compositionEnd(input, { data: "好" });
+    expect(input).toHaveValue(composedAtLimit);
+    expect(screen.queryByText(/Your text wasn’t changed/)).toBeNull();
+    await waitFor(() => expect(write.mock.calls.at(-1)?.[3]).toBe(composedAtLimit));
+    expect(write.mock.calls.every(call => call[3].length <= DIRECT_MESSAGE_MAX_LENGTH)).toBe(true);
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { length: DIRECT_MESSAGE_MAX_LENGTH - 2, replace: false, accepted: true },
+    { length: DIRECT_MESSAGE_MAX_LENGTH - 1, replace: false, accepted: false },
+    { length: DIRECT_MESSAGE_MAX_LENGTH, replace: true, accepted: true },
+  ])("keeps emoji insertion within the UTF-16 message limit: $length, replacement $replace", async ({ length, replace, accepted }) => {
+    const write = vi.spyOn(MessagesDraftService, "write").mockResolvedValue(true);
+    render(<VaultContext.Provider value={{ vaultKey: "ab".repeat(32) } as never}><ConnectionThread /></VaultContext.Provider>);
+    const input = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input).toBeEnabled());
+    const original = "a".repeat(length);
+    fireEvent.change(input, { target: { value: original } });
+    input.setSelectionRange(replace ? length - 2 : length, length);
+    fireEvent.click(screen.getByRole("button", { name: "Choose emoji" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Use 😀" })[0]!);
+    const expected = accepted ? `${original.slice(0, replace ? -2 : original.length)}😀` : original;
+    expect(input).toHaveValue(expected);
+    if (!accepted) expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+    await waitFor(() => expect(write.mock.calls.at(-1)?.[3]).toBe(expected));
+    expect(write.mock.calls.every(call => call[3].length <= DIRECT_MESSAGE_MAX_LENGTH)).toBe(true);
+  });
+
+  it("keeps the message edit intact when a paste or committed change exceeds the message limit", async () => {
+    const message = { ...visibleMessage, senderIsViewer: true, content: "Original to edit" };
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [message], canSend: true, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByText(message.content);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Edit", exact: true }));
+    const input = await screen.findByRole("textbox", { name: "Edit message" }) as HTMLTextAreaElement;
+    const full = "a".repeat(DIRECT_MESSAGE_MAX_LENGTH);
+    fireEvent.change(input, { target: { value: full } });
+    expect(input).toHaveAttribute("maxlength", String(DIRECT_MESSAGE_MAX_LENGTH));
+    input.setSelectionRange(full.length, full.length);
+    expect(fireEvent.paste(input, { clipboardData: { getData: () => "bc" } })).toBe(false);
+    expect(input).toHaveValue(full);
+    expect(screen.getByText(/Paste not added/)).toBeVisible();
+    fireEvent.change(input, { target: { value: `${full}b` } });
+    expect(input).toHaveValue(full);
+    input.setSelectionRange(0, 2);
+    expect(fireEvent.paste(input, { clipboardData: { getData: () => "😀" } })).toBe(true);
+    const replacement = `😀${full.slice(2)}`;
+    fireEvent.change(input, { target: { value: replacement } });
+    mocks.editMessage.mockResolvedValueOnce({ ...message, content: replacement });
+    fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+    await waitFor(() => expect(mocks.editMessage).toHaveBeenCalledWith({ idToken: "test-token", conversationId: message.conversationId, messageId: message.id, content: replacement }));
+  });
+
+  it.each(["owner", "route"] as const)("retires queued emoji caret changes and limit feedback when the %s changes", async (change) => {
+    const view = renderConnectionThread();
+    const input = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(input).toBeEnabled());
+    const original = "a".repeat(DIRECT_MESSAGE_MAX_LENGTH - 1);
+    fireEvent.change(input, { target: { value: original } });
+    input.setSelectionRange(original.length, original.length);
+    fireEvent.click(screen.getByRole("button", { name: "Choose emoji" }));
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { frames.push(callback); return frames.length; });
+    fireEvent.click(screen.getAllByRole("button", { name: "Use 😀" })[0]!);
+    expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+    if (change === "owner") mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("next-owner-token") };
+    else {
+      mocks.search = "person=next-person";
+      const next = { ...mocks.conversation, id: "next-conversation", peerPersonRef: "next-person", peerDisplayName: "Next peer" };
+      mocks.getConversationWithPerson.mockResolvedValue({ conversation: next, peerPersonRef: "next-person", peerDisplayName: "Next peer", canSend: true, disconnectedNotice: null });
+      mocks.getConversationMessages.mockResolvedValue({ conversation: next, items: [], canSend: true, nextBefore: null });
+    }
+    view.rerender(connectionThread());
+    const nextInput = await screen.findByRole("textbox", { name: change === "owner" ? "Message Ankit Kumar Singh" : "Message Next peer" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(nextInput).toBeEnabled());
+    expect(screen.queryByText(/Your text wasn’t changed/)).toBeNull();
+    fireEvent.change(nextInput, { target: { value: "Current draft" } });
+    nextInput.setSelectionRange(0, 0);
+    act(() => { for (const frame of [...frames]) frame(0); });
+    expect(nextInput).toHaveValue("Current draft");
+    expect(nextInput.selectionStart).toBe(0);
+    expect(nextInput.selectionEnd).toBe(0);
+  });
 
   it("offers the full emoji picker and a voice recorder for the selected person", async () => {
     const view = renderConnectionThread();
