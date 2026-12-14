@@ -64,6 +64,7 @@ import {
 } from "@/lib/vault/one-chat-key";
 import {
   AGENT_TURN_DETACH_REASON,
+  AGENT_TURN_STOP_SENT_REASON,
   registerAttachedAgentTurn,
   watchDetachedAgentTurn,
 } from "@/lib/agent/agent-chat-turn-watch";
@@ -4063,10 +4064,10 @@ async function streamAgentChatAttempt(input: {
     },
   };
   const abort = () => {
-    // A detach reason means the caller stopped reading (it left the chat); the
-    // server keeps the turn. Any other abort is the caller cancelling.
+    // Detaching keeps the server turn. A queue-owned Stop already sent the
+    // cancellation. Repeating it could stop a later turn in the same thread.
     if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detached = true;
-    else void stopOnServer();
+    else if (input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON) void stopOnServer();
     liveness.stop();
     agent.abortRun();
     finishTerminalRun();

@@ -439,6 +439,7 @@ import { isCalendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-r
 import { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
 import {
   AGENT_TURN_DETACH_REASON,
+  AGENT_TURN_STOP_SENT_REASON,
   isAgentTurnWatched,
   settleWatchedAgentTurn,
   subscribeAgentTurnSettled,
@@ -8779,6 +8780,7 @@ export function AgentChatWorkspace({
     let nameConversationId: string | null = turnConversationId;
     let preferredNameTurnCompleted = false;
     let turnStopped = false;
+    let stopSettlement: Promise<void> | undefined;
     let settledTurnCacheAndNotice = false;
     let locationEnableIssued = false;
     const receiveScheduleProposal = (proposal: FileScheduleProposal | PodScheduleReview) => {
@@ -9091,12 +9093,10 @@ export function AgentChatWorkspace({
         });
       }
 
-      // Stop: settle the bubble now, ask the running turn to stop on the server
-      // within a bounded timeout, and always abort the client stream so the
-      // serial operation queue unlocks immediately for the next prompt.
-      const stopThisTurn = async () => {
-        if (turnStopped || streamAbortController.signal.aborted) return;
-        turnStopped = true;
+      // Disable Stop immediately. Only the server receipt can confirm a live
+      // turn stopped. The queue also owns the IDs returned by that receipt.
+      const requestStop = async () => {
+        const liveQueue = turnQueue?.liveConversationId ? turnQueue : null;
         turnQueue?.stopAccepting();
         if (isTurnSessionActive()) {
           if (isWorkspaceMountedRef.current) slowNotice.finish("stopped");
@@ -9104,47 +9104,54 @@ export function AgentChatWorkspace({
           sendingImmediatelyRef.current = null;
           setSendingImmediately(false);
           flushAssistantDelta();
-          updateMessage(assistantMessageId, (message) => ({
-            ...message,
-            text: message.text || TURN_STOPPED_TEXT,
-            status: "done",
-            isThinkingStreaming: false,
-            structuredExperiences: withoutSyncingReceiptCard(message.structuredExperiences),
-            streamEvents: settleVisibleStreamEvents(message.streamEvents, "blocked"),
-          }));
-          patchTurnSessionState({
-            isChatLoading: false,
-            isStreaming: false,
-            stoppableTurn: false,
-            stop: null,
-            abort: null,
-          });
+          patchTurnSessionState({ stoppableTurn: false, stop: null });
         }
-        const stopOutcome = turnQueue
+        const outcome = liveQueue
           ? await Promise.race([
-              turnQueue.stop(),
+              liveQueue.stop(),
               new Promise<{ stopped: false; waiting: string[] }>((resolve) =>
                 window.setTimeout(() => resolve({ stopped: false, waiting: [] }), 1500),
               ),
             ])
           : null;
-        if (isWorkspaceMountedRef.current && isTurnSessionActive() && stopOutcome?.waiting.length) {
-          setQueuedPlacement(stopOutcome.waiting, "waiting");
-        }
-        // Abort immediately if the server did not acknowledge /stop; if /stop
-        // succeeded, allow a brief graceful drain for RUN_FINISHED before
-        // forcing client abort so a lingering socket can never wedge the queue.
-        if (!streamAbortController.signal.aborted) {
-          if (stopOutcome?.stopped) {
-            window.setTimeout(() => {
-              if (!streamAbortController.signal.aborted) {
-                streamAbortController.abort();
-              }
-            }, 1500);
-          } else {
-            streamAbortController.abort();
+        if (isTurnSessionActive()) {
+          if (isWorkspaceMountedRef.current && outcome?.waiting.length) {
+            setQueuedPlacement(outcome.waiting, "waiting");
           }
+          updateMessage(assistantMessageId, (message) => {
+            const settled = {
+              ...message,
+              isThinkingStreaming: false,
+              structuredExperiences: withoutSyncingReceiptCard(message.structuredExperiences),
+              streamEvents: settleVisibleStreamEvents(message.streamEvents, "blocked"),
+            };
+            if (outcome && !outcome.stopped) {
+              return {
+                ...settleAssistantMessageError(
+                  settled, "Could not confirm that One stopped. Reopen this chat to check.",
+                ),
+                stopUnconfirmed: true,
+              };
+            }
+            return { ...settled, text: message.text || TURN_STOPPED_TEXT, status: "done" };
+          });
+          patchTurnSessionState({ isChatLoading: false, isStreaming: false, abort: null });
         }
+        // Let an acknowledged run drain its terminal event. Closing our reader
+        // must never submit a second conversation-scoped Stop.
+        const closeReader = () => {
+          if (!streamAbortController.signal.aborted) {
+            streamAbortController.abort(liveQueue ? AGENT_TURN_STOP_SENT_REASON : undefined);
+          }
+        };
+        if (outcome?.stopped) window.setTimeout(closeReader, 1500);
+        else closeReader();
+      };
+      const stopThisTurn = async () => {
+        if (turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive()) return;
+        turnStopped = true;
+        stopSettlement = requestStop();
+        await stopSettlement;
       };
 
       patchTurnSessionState({ stop: stopThisTurn });
@@ -9318,7 +9325,7 @@ export function AgentChatWorkspace({
               ? current : [...current, boundReview]);
           },
           onStart: ({ conversationId: nextConversationId }) => {
-            if (streamAbortController.signal.aborted || !isTurnSessionActive()) return;
+            if (turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive()) return;
             if (nextConversationId) {
               if (!queuedSettlementGateRef.current) {
                 let release: () => void = () => {};
@@ -9696,7 +9703,7 @@ export function AgentChatWorkspace({
             }));
           },
           onComplete: ({ conversationId: nextConversationId }) => {
-            if (streamAbortController.signal.aborted || !isTurnSessionActive()) return;
+            if (turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive()) return;
             preferredNameTurnCompleted = true;
             setActiveToolCalls([]);
             if (isWorkspaceMountedRef.current) slowNotice.finish("answered");
@@ -9737,7 +9744,7 @@ export function AgentChatWorkspace({
             finalizeSettledTurn(finalConversationId, true);
           },
           onError: (message) => {
-            if (streamAbortController.signal.aborted || !isTurnSessionActive()) return;
+            if (turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive()) return;
             preferredNameTurnCompleted = false;
             setActiveToolCalls([]);
             // The error in the transcript owns this turn; only server strain
@@ -9758,7 +9765,7 @@ export function AgentChatWorkspace({
           },
         },
       });
-      if (!isTurnSessionActive()) return;
+      if (turnStopped || !isTurnSessionActive()) return;
       if (streamResult.detached) {
         // The app stopped reading (native background); the server keeps the
         // turn. The bubble stays in progress until the turn watch reports the
@@ -9818,7 +9825,7 @@ export function AgentChatWorkspace({
       });
       finalizeSettledTurn(finalConversationId, true);
     } catch (error) {
-      if (!isTurnSessionActive()) return;
+      if (turnStopped || !isTurnSessionActive()) return;
       setActiveToolCalls([]);
       if (streamAbortController.signal.aborted) {
         finishCanceledTurn();
@@ -9883,6 +9890,8 @@ export function AgentChatWorkspace({
         abort: null,
       });
     } finally {
+      // A terminal frame can arrive before the Stop response.
+      if (stopSettlement) await stopSettlement;
       if (isTurnSessionActive()) {
         setActiveToolCalls([]);
       }
@@ -12531,7 +12540,7 @@ export function AgentChatWorkspace({
         </AlertDialog>
       </div>
     ) : null;
-  const latestRetryableAssistantId =
+  const latestAssistantResponse =
     [...visibleMessages]
       .reverse()
       .find(
@@ -12540,7 +12549,9 @@ export function AgentChatWorkspace({
           !message.ephemeral &&
           message.status !== "streaming" &&
           message.text.trim().length > 0,
-      )?.id ?? null;
+      );
+  const latestRetryableAssistantId =
+    latestAssistantResponse?.stopUnconfirmed ? null : latestAssistantResponse?.id ?? null;
   const latestTranscriptMessageId = visibleMessages.findLast((message) => !message.ephemeral)?.id;
   const latestFinanceMessageIdRef = useRef(latestTranscriptMessageId);
   latestFinanceMessageIdRef.current = latestTranscriptMessageId;

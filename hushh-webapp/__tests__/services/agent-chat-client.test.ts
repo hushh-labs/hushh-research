@@ -93,6 +93,7 @@ import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ChatKeyRefusalError, noteChatKeyAccepted } from "@/lib/vault/one-chat-key";
 import {
   AGENT_TURN_DETACH_REASON,
+  AGENT_TURN_STOP_SENT_REASON,
   clearWatchedAgentTurns,
   detachAttachedAgentTurns,
   isAgentTurnWatched,
@@ -2615,8 +2616,13 @@ describe("a turn the app stops reading keeps running server-side", () => {
     }
   });
 
-  it("leaving the chat detaches, while any other abort cancels", async () => {
-    for (const [reason, watched] of [[AGENT_TURN_DETACH_REASON, true], [undefined, false]] as const) {
+  it("only sends Stop when neither detaching nor closing a queue-cancelled stream", async () => {
+    for (const [reason, watched, stops] of [
+      [AGENT_TURN_DETACH_REASON, true, 0],
+      [AGENT_TURN_STOP_SENT_REASON, false, 0],
+      [undefined, false, 1],
+    ] as const) {
+      vi.mocked(ApiService.agentChatRequest).mockClear();
       clearWatchedAgentTurns();
       mockTransport.aborted = false;
       const controller = new AbortController();
@@ -2628,6 +2634,10 @@ describe("a turn the app stops reading keeps running server-side", () => {
         conversationId: "thread-left", vaultOwnerToken: "owner-token", signal: controller.signal });
       expect(result.detached).toBe(watched);
       expect(isAgentTurnWatched("user-1", "thread-left")).toBe(watched);
+      const requests = vi.mocked(ApiService.agentChatRequest).mock.calls.filter(
+        ([path]) => path === "/api/one/agent-chat/runs/thread-left/stop",
+      );
+      expect(requests).toHaveLength(stops);
     }
   });
 

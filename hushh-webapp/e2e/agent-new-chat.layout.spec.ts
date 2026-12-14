@@ -221,6 +221,34 @@ for (const width of [375, 1440]) {
         await page.screenshot({ path: testInfo.outputPath("finished-reload.png") });
       }
     }
+    // Do not send RUN_FINISHED. A forced reader close must not issue a
+    // second Stop, including after an acknowledgement or a service failure.
+    for (const acknowledged of [true, false]) {
+      const path = "**/agent-chat/runs/*/stop";
+      const stops: string[] = [];
+      await page.route(path, route => {
+        stops.push(route.request().method());
+        return acknowledged
+          ? route.fulfill({ json: { stopped: true, returned: [] } })
+          : route.fulfill({ status: 503, json: { detail: "Unavailable" } });
+      });
+      await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1");
+      await page.getByRole("textbox", { name: "Message One" }).fill("Name one shape.");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await expect(indicator).toBeVisible();
+      await page.getByRole("button", { name: "Stop One", exact: true }).click();
+      if (acknowledged) {
+        await expect(transcript.getByText("Stopped.", { exact: true })).toBeVisible();
+      } else {
+        await expect(transcript.getByText(/Could not confirm that One stopped/)).toBeVisible();
+        await expect(transcript.getByText("Stopped.", { exact: true })).toHaveCount(0);
+        await expect(transcript.getByRole("button", { name: /try again/i })).toHaveCount(0);
+      }
+      await page.clock.fastForward(2_000);
+      await expect(indicator).toHaveCount(0);
+      expect(stops).toEqual(["POST"]);
+      await page.unroute(path);
+    }
     expect(pageErrors).toEqual([]);
   });
 }
