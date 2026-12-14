@@ -39,6 +39,29 @@ def _events(caplog):
     return events
 
 
+@pytest.fixture
+def timing_events(monkeypatch):
+    # The process-wide privacy filter can mask even gateway-issued IDs before
+    # caplog sees them. Check correlation at the emitter and privacy at both
+    # boundaries without bypassing or modifying the production filter.
+    events = []
+    original = sandbox_timing.logger.log
+
+    def capture(level, message, *args, **kwargs):
+        events.append(message % args)
+        original(level, message, *args, **kwargs)
+
+    for name in ("info", "warning"):
+        level = getattr(logging, name.upper())
+        monkeypatch.setattr(
+            sandbox_timing.logger,
+            name,
+            lambda message, *args, _level=level, **kw: capture(_level, message, *args, **kw),
+        )
+    yield events
+    assert not any(_MARKER in msg for msg in events)
+
+
 @pytest.mark.parametrize(
     ("phase", "outcome"),
     [
@@ -49,7 +72,9 @@ def _events(caplog):
         ("stream", "read_timeout"),
     ],
 )
-async def test_wake_and_midstream_failures_are_distinguishable(caplog, monkeypatch, phase, outcome):
+async def test_wake_and_midstream_failures_are_distinguishable(
+    caplog, monkeypatch, phase, outcome, timing_events
+):
     caplog.set_level(logging.INFO, logger=sandbox_timing.__name__)
     manager, app = _gateway()
     lease = manager._leases[_MARKER]
@@ -95,13 +120,13 @@ async def test_wake_and_midstream_failures_are_distinguishable(caplog, monkeypat
         (event,) = _events(caplog)
         assert f"phase={phase} outcome={outcome}" in event
         if requests:
-            assert requests[0] in event
+            assert requests[0] in timing_events[0]
     finally:
         await manager.aclose()
 
 
 async def test_parallel_requests_have_independent_storage_and_gateway_evidence(
-    caplog, tmp_path, monkeypatch
+    caplog, tmp_path, monkeypatch, timing_events
 ):
     caplog.set_level(logging.INFO, logger=sandbox_timing.__name__)
     manager, app = _gateway()
@@ -139,7 +164,7 @@ async def test_parallel_requests_have_independent_storage_and_gateway_evidence(
         assert re.fullmatch("edge_[0-9a-f]{32}", rid)
         assert response.json()["observed"] == rid
         ids.add(rid)
-        items = [msg for msg in _events(caplog) if rid in msg]
+        items = [msg for msg in timing_events if rid in msg]
         assert sum("sandbox_edge.request" in msg for msg in items) == 1
         assert any("first_byte" in msg and "outcome=ok" in msg for msg in items)
         assert sum("phase=received " in msg for msg in items) == 1
@@ -148,6 +173,7 @@ async def test_parallel_requests_have_independent_storage_and_gateway_evidence(
         assert any("replay_verified" in msg and "records=1" in msg for msg in items)
         assert any("replay_since_verified" in msg and "records=1" in msg for msg in items)
     assert len(ids) == 3
+    assert len(_events(caplog)) == len(timing_events)
     start = len(_events(caplog))
     sandbox_timing.pod_phase("outside_request", 0)
     assert len(_events(caplog)) == start
