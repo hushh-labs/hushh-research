@@ -15,6 +15,7 @@ import {
   formatInfoRequestReference,
   formatLocationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { VaultContext, type VaultContextType } from "@/lib/vault/vault-context";
 import { ConsentCenterService } from "@/lib/services/consent-center-service";
 import { PersonProfileService } from "@/lib/services/person-profile-service";
@@ -603,4 +604,163 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     expect(getCenterSpy).toHaveBeenNthCalledWith(3, expect.objectContaining({ force: true }));
     expect(getCenterSpy).toHaveBeenNthCalledWith(4, expect.objectContaining({ force: true }));
   });
+
+  describe("information card recovery", () => {
+    const emptyLedger = { actor: "investor" as const,
+      summary: { pending: 0, active: 0, previous: 0 }, incoming_requests: [], active_grants: [], history: [] };
+    const cancelledBundle = (bundleId = SAMPLE_UUID) => ({
+      personRef: "person-peer", bundleId, purpose: "Verify contact details", durationSeconds: 3600, cancelled: true,
+      items: [{ requestId: "request-1", scopeRef: "contact", label: "Email", sensitivity: null, status: "cancelled" as const }],
+    });
+    const card = (owner = false, bundleId = SAMPLE_UUID) => (
+      <DirectMessageSharedContent content={formatInfoRequestReference(bundleId)} senderIsViewer={owner} />
+    );
+    const authorize = () => {
+      mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
+      mockAuthState.userId = "user-recipient";
+    };
+
+    it.each(["missing", "failed"])("shows a settled %s result and retries the shared ledger only on demand", async (initial) => {
+      authorize();
+      let retryStarted = false;
+      let finishRetry!: (value: Awaited<ReturnType<typeof ConsentCenterService.getCenter>>) => void;
+      const retryResponse = new Promise<Awaited<ReturnType<typeof ConsentCenterService.getCenter>>>((resolve) => { finishRetry = resolve; });
+      const getCenter = vi.spyOn(ConsentCenterService, "getCenter").mockImplementation(async (params) => {
+        if (!params.force) {
+          if (initial === "failed") throw new Error("Private transport failure");
+          return emptyLedger;
+        }
+        retryStarted = true;
+        return params.view === "history" ? retryResponse : emptyLedger;
+      });
+      render(<DirectMessageSharedLedgerProvider>{card()}</DirectMessageSharedLedgerProvider>);
+      await screen.findByText(initial === "missing" ? "Live status is unavailable here." : "Live status is temporarily unavailable.");
+      expect(screen.queryByText("Pending")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Checking/)).not.toBeInTheDocument();
+      expect(getCenter).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(retryStarted).toBe(true));
+      const retry = screen.getByRole("button", { name: "Retrying\u2026" });
+      expect(retry).toBeDisabled();
+      fireEvent.click(retry);
+      expect(getCenter).toHaveBeenCalledTimes(4);
+      await act(async () => finishRetry({ ...emptyLedger, history: [{ id: "cancel-event", kind: "history", status: "cancelled",
+        action: "cancel", bundle_id: SAMPLE_UUID, reason: "Request withdrawn" }] }));
+      await screen.findByText("Cancelled");
+      expect(screen.queryByText("Live status is unavailable here.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+      await act(async () => {});
+      expect(getCenter).toHaveBeenCalledTimes(4);
+    });
+
+    it("recovers a failed standalone read using a forced canonical refresh", async () => {
+      authorize();
+      const getCenter = vi.spyOn(ConsentCenterService, "getCenter").mockImplementation(async (params) => {
+        if (!params.force) throw new Error("private transport details");
+        return { ...emptyLedger, active_grants: params.view === "incoming" ? [{ id: "grant-event", kind: "active_grant",
+          status: "active", action: "approve", bundle_id: SAMPLE_UUID, reason: "Contact verified" }] : [] };
+      });
+      render(card());
+      await screen.findByText("Live status is temporarily unavailable.");
+      expect(screen.queryByText("private transport details")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByText("Shared");
+      expect(getCenter).toHaveBeenCalledTimes(4);
+      expect(getCenter).toHaveBeenNthCalledWith(3, expect.objectContaining({ force: true }));
+      expect(getCenter).toHaveBeenNthCalledWith(4, expect.objectContaining({ force: true }));
+    });
+
+    it("recovers an owner read without falling back to another authority", async () => {
+      authorize();
+      const getCenter = vi.spyOn(ConsentCenterService, "getCenter");
+      const getOwner = vi.spyOn(PersonProfileService, "getInformationRequest")
+        .mockRejectedValueOnce(new Error("Not found")).mockResolvedValue(cancelledBundle());
+      render(<VaultContext.Provider value={createVaultContext()}>
+        <DirectMessageSharedLedgerProvider>{card(true)}</DirectMessageSharedLedgerProvider>
+      </VaultContext.Provider>);
+      await screen.findByText("Live status is temporarily unavailable.");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      await screen.findByText("Cancelled");
+      expect(getOwner).toHaveBeenCalledTimes(2);
+      expect(getCenter).not.toHaveBeenCalled();
+    });
+
+    it.each(["bundle", "account"])("retires an old owner retry when the %s changes", async (change) => {
+      authorize();
+      let finishOld!: (value: ReturnType<typeof cancelledBundle>) => void;
+      const oldResponse = new Promise<ReturnType<typeof cancelledBundle>>((resolve) => { finishOld = resolve; });
+      vi.spyOn(PersonProfileService, "getInformationRequest")
+        .mockRejectedValueOnce(new Error("Unavailable")).mockImplementationOnce(() => oldResponse)
+        .mockResolvedValue(cancelledBundle(SECOND_UUID));
+      const view = render(<VaultContext.Provider value={createVaultContext()}>{card(true)}</VaultContext.Provider>);
+      await screen.findByText("Live status is temporarily unavailable.");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      if (change === "account") mockAuthState.userId = "another-owner";
+      view.rerender(<VaultContext.Provider value={createVaultContext()}>{card(true, change === "bundle" ? SECOND_UUID : SAMPLE_UUID)}</VaultContext.Provider>);
+      await screen.findByText("Cancelled");
+      await act(async () => finishOld({ ...cancelledBundle(), purpose: "Retired private purpose" }));
+      expect(screen.queryByText("Retired private purpose")).not.toBeInTheDocument();
+      expect(screen.getByText("Verify contact details")).toBeTruthy();
+    });
+
+    it("does not re-admit a cached in-flight owner read after a vault session retires", async () => {
+      authorize();
+      let finishOld!: (value: ReturnType<typeof cancelledBundle>) => void;
+      const oldResponse = new Promise<ReturnType<typeof cancelledBundle>>((resolve) => { finishOld = resolve; });
+      const getOwner = vi.spyOn(PersonProfileService, "getInformationRequest")
+        .mockImplementationOnce(() => oldResponse).mockResolvedValue(cancelledBundle());
+      render(<VaultContext.Provider value={createVaultContext()}>
+        <DirectMessageSharedLedgerProvider>{card(true)}</DirectMessageSharedLedgerProvider>
+      </VaultContext.Provider>);
+      await waitFor(() => expect(getOwner).toHaveBeenCalledTimes(1));
+      act(() => advanceVaultSessionEpoch());
+      await screen.findByText("Cancelled");
+      await act(async () => finishOld({ ...cancelledBundle(), purpose: "Retired session details" }));
+      expect(screen.queryByText("Retired session details")).not.toBeInTheDocument();
+      expect(getOwner).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps locked owners distinct from unavailable and retires their pending retry", async () => {
+      authorize();
+      let finishOld!: (value: ReturnType<typeof cancelledBundle>) => void;
+      const oldResponse = new Promise<ReturnType<typeof cancelledBundle>>((resolve) => { finishOld = resolve; });
+      const getOwner = vi.spyOn(PersonProfileService, "getInformationRequest")
+        .mockRejectedValueOnce(new Error("Unavailable")).mockImplementationOnce(() => oldResponse);
+      vi.spyOn(ConsentCenterService, "getCenter").mockResolvedValue(emptyLedger);
+      const view = render(<VaultContext.Provider value={createVaultContext()}>{card(true)}</VaultContext.Provider>);
+      await screen.findByText("Live status is temporarily unavailable.");
+      fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      view.rerender(<VaultContext.Provider value={createVaultContext({ isVaultUnlocked: false, vaultOwnerToken: null })}>
+        {card(true)}</VaultContext.Provider>);
+      await screen.findByText("Unlock your vault to view live request details.");
+      await act(async () => finishOld({ ...cancelledBundle(), purpose: "Retired private purpose" }));
+      expect(screen.queryByText("Retired private purpose")).not.toBeInTheDocument();
+      expect(screen.queryByText("Cancelled")).not.toBeInTheDocument();
+      expect(screen.queryByText("Live status is unavailable here.")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+      expect(getOwner).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps cancellation recovery on the real Cancel action without offering a status retry", async () => {
+      authorize();
+      const getOwner = vi.spyOn(PersonProfileService, "getInformationRequest").mockResolvedValue({
+        ...cancelledBundle(), cancelled: false,
+        items: cancelledBundle().items.map((item) => ({ ...item, status: "pending" as const })),
+      });
+      const cancel = vi.spyOn(PersonProfileService, "cancelInformationRequest").mockRejectedValue(new Error("Private failure"));
+      const getCenter = vi.spyOn(ConsentCenterService, "getCenter");
+      render(<VaultContext.Provider value={createVaultContext()}>{card(true)}</VaultContext.Provider>);
+      await screen.findByText("Pending");
+      fireEvent.click(screen.getByRole("button", { name: "Cancel request" }));
+      await screen.findByText("Could not cancel this request right now.");
+      expect(screen.getByRole("button", { name: "Cancel request" })).toBeEnabled();
+      expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+      expect(screen.getByText("Pending")).toBeTruthy();
+      expect(getOwner).toHaveBeenCalledTimes(1);
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect(getCenter).not.toHaveBeenCalled();
+    });
+
+  });
+
 });

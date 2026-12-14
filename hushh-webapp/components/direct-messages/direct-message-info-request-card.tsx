@@ -10,8 +10,10 @@
  */
 
 import Link from "next/link";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/hooks/use-auth";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { VaultContext } from "@/lib/vault/vault-context";
 import {
   PersonProfileService,
@@ -152,86 +154,87 @@ export function DirectMessageInfoRequestCard({
   const isVaultUnlocked = Boolean(vault?.isVaultUnlocked);
   const sharedLedger = useDirectMessageSharedLedger();
 
-  const [ownerView, setOwnerView] = useState<LiveInfoRequestView | null>(null);
-  const [ownerLoading, setOwnerLoading] = useState(false);
-  const [standaloneView, setStandaloneView] = useState<LiveInfoRequestView | null>(null);
-  const [standaloneLoading, setStandaloneLoading] = useState(false);
+  const authGeneration = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, () => null);
+  const vaultEpoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
+  const scope = useMemo(() => ({ user, userId, bundleId, senderIsViewer, vaultOwnerToken,
+    isVaultUnlocked, authGeneration, vaultEpoch }),
+  [user, userId, bundleId, senderIsViewer, vaultOwnerToken, isVaultUnlocked, authGeneration, vaultEpoch]);
+  const scopeRef = useRef(scope); scopeRef.current = scope;
+  const [read, setRead] = useState<{
+    scope: typeof scope; view: LiveInfoRequestView | null; loading: boolean; error: string | null;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const sequenceRef = useRef(0);
-
+  const ownerBundle = sharedLedger?.consent.getOwnerBundle;
+  const invalidateOwnerBundle = sharedLedger?.consent.invalidateOwnerBundle;
+  const ownerReadScopeRef = useRef(scope);
+  const hasSharedLedger = Boolean(sharedLedger);
   const useOwnerEndpoint = Boolean(senderIsViewer && vaultOwnerToken && isVaultUnlocked);
+
+  const isCurrentScope = useCallback(() => scopeRef.current === scope
+    && getAuthSessionGeneration() === authGeneration
+    && snapshotVaultSessionEpoch() === vaultEpoch, [scope, authGeneration, vaultEpoch]);
 
   const loadOwnerBundle = useCallback(async () => {
     if (!useOwnerEndpoint || !vaultOwnerToken) return;
+    if (ownerReadScopeRef.current !== scope) {
+      ownerReadScopeRef.current = scope;
+      invalidateOwnerBundle?.(bundleId);
+    }
     const seq = ++sequenceRef.current;
-    setOwnerLoading(true);
+    setRead((previous) => ({ scope, view: previous?.scope === scope ? previous.view : null,
+      loading: true, error: null }));
     setLocalError(null);
     try {
-      const bundle = sharedLedger
-        ? await sharedLedger.consent.getOwnerBundle(bundleId)
-        : await PersonProfileService.getInformationRequest({
-            bundleId,
-            vaultOwnerToken,
-          });
-      if (seq !== sequenceRef.current) return;
-      setOwnerView(bundle ? viewFromOwnerBundle(bundle) : null);
+      const bundle = ownerBundle
+        ? await ownerBundle(bundleId)
+        : await PersonProfileService.getInformationRequest({ bundleId, vaultOwnerToken });
+      if (seq !== sequenceRef.current || !isCurrentScope()) return;
+      setRead({ scope, view: bundle ? viewFromOwnerBundle(bundle) : null, loading: false, error: null });
     } catch {
-      if (seq === sequenceRef.current) {
-        setLocalError("Live status is temporarily unavailable.");
+      if (seq === sequenceRef.current && isCurrentScope()) {
+        setRead({ scope, view: null, loading: false, error: "Live status is temporarily unavailable." });
       }
-    } finally {
-      if (seq === sequenceRef.current) setOwnerLoading(false);
     }
-  }, [bundleId, sharedLedger, useOwnerEndpoint, vaultOwnerToken]);
+  }, [bundleId, invalidateOwnerBundle, isCurrentScope, ownerBundle, scope, useOwnerEndpoint, vaultOwnerToken]);
 
-  const loadStandaloneConsent = useCallback(async () => {
-    if (sharedLedger || useOwnerEndpoint || !user || !userId) return;
+  const loadStandaloneConsent = useCallback(async (force = false) => {
+    if (hasSharedLedger || useOwnerEndpoint || !user || !userId) return;
     const seq = ++sequenceRef.current;
-    setStandaloneLoading(true);
+    setRead((previous) => ({ scope, view: previous?.scope === scope ? previous.view : null,
+      loading: true, error: null }));
     setLocalError(null);
     try {
       const idToken = await user.getIdToken();
-      if (seq !== sequenceRef.current) return;
+      if (seq !== sequenceRef.current || !isCurrentScope()) return;
       const [incoming, history] = await Promise.all([
-        ConsentCenterService.getCenter({
-          idToken,
-          userId,
-          actor: "investor",
-          view: "incoming",
-        }).catch(() => null),
-        ConsentCenterService.getCenter({
-          idToken,
-          userId,
-          actor: "investor",
-          view: "history",
-        }).catch(() => null),
+        ConsentCenterService.getCenter({ idToken, userId, actor: "investor", view: "incoming", force }).catch(() => null),
+        ConsentCenterService.getCenter({ idToken, userId, actor: "investor", view: "history", force }).catch(() => null),
       ]);
-      if (seq !== sequenceRef.current) return;
+      if (seq !== sequenceRef.current || !isCurrentScope()) return;
       const allEntries = [
         ...(incoming?.incoming_requests ?? []),
         ...(incoming?.active_grants ?? []),
         ...(history?.history ?? []),
       ];
-      setStandaloneView(viewFromConsentEntries(allEntries, bundleId, senderIsViewer));
+      setRead({ scope, view: viewFromConsentEntries(allEntries, bundleId, senderIsViewer), loading: false,
+        error: !incoming && !history ? "Live status is temporarily unavailable." : null });
     } catch {
-      if (seq === sequenceRef.current) {
-        setLocalError("Live status is temporarily unavailable.");
+      if (seq === sequenceRef.current && isCurrentScope()) {
+        setRead({ scope, view: null, loading: false, error: "Live status is temporarily unavailable." });
       }
-    } finally {
-      if (seq === sequenceRef.current) setStandaloneLoading(false);
     }
-  }, [bundleId, senderIsViewer, sharedLedger, useOwnerEndpoint, user, userId]);
+  }, [bundleId, hasSharedLedger, isCurrentScope, scope, senderIsViewer, useOwnerEndpoint, user, userId]);
 
   // Owner-sent card: fetch owner bundle once per shared revision.
   const sharedConsentRevision = sharedLedger?.consent.revision ?? 0;
   useEffect(() => {
     if (!useOwnerEndpoint) {
-      setOwnerView(null);
       return;
     }
     void loadOwnerBundle();
-    if (sharedLedger || typeof window === "undefined") {
+    if (hasSharedLedger || typeof window === "undefined") {
       return () => {
         sequenceRef.current += 1;
       };
@@ -242,7 +245,7 @@ export function DirectMessageInfoRequestCard({
       sequenceRef.current += 1;
       window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onChanged);
     };
-  }, [loadOwnerBundle, sharedConsentRevision, sharedLedger, useOwnerEndpoint]);
+  }, [loadOwnerBundle, sharedConsentRevision, hasSharedLedger, useOwnerEndpoint]);
 
   // Recipient / locked requester card: trigger shared cached Consent Center load.
   const ensureBundleLoaded = sharedLedger?.consent.ensureBundleLoaded;
@@ -289,19 +292,39 @@ export function DirectMessageInfoRequestCard({
     [bundleId, senderIsViewer, sharedLedger, useOwnerEndpoint],
   );
 
-  const view = useOwnerEndpoint
-    ? ownerView
-    : sharedLedger
-      ? sharedView
-      : standaloneView;
-  const loading = useOwnerEndpoint
-    ? ownerLoading
-    : sharedLedger
-      ? sharedLedger.consent.loading
-      : standaloneLoading;
-  const error =
-    localError ??
-    (!useOwnerEndpoint && sharedLedger ? sharedLedger.consent.error : null);
+  const currentRead = read?.scope === scope ? read : null;
+  const view = useOwnerEndpoint ? currentRead?.view ?? null : sharedLedger ? sharedView : currentRead?.view ?? null;
+  const loading = useOwnerEndpoint || !sharedLedger ? Boolean(currentRead?.loading) : sharedLedger.consent.loading;
+  const readError = useOwnerEndpoint || !sharedLedger ? currentRead?.error : sharedLedger.consent.error;
+  const error = localError ?? readError;
+  const locked = senderIsViewer && !isVaultUnlocked && !view;
+  const settled = useOwnerEndpoint || !sharedLedger
+    ? Boolean(currentRead && !currentRead.loading)
+    : sharedLedger.consent.loaded || Boolean(sharedLedger.consent.error);
+  const unavailable = !locked && !view && !loading && settled;
+  const [retrying, setRetrying] = useState(false);
+  const retryRef = useRef(false);
+  useEffect(() => { setLocalError(null); setRetrying(false); retryRef.current = false; }, [scope]);
+  const retry = async () => {
+    if (retryRef.current || loading || locked || !user || !userId) return;
+    retryRef.current = true;
+    setRetrying(true);
+    setLocalError(null);
+    try {
+      if (useOwnerEndpoint) {
+        sharedLedger?.consent.invalidateOwnerBundle(bundleId);
+        await loadOwnerBundle();
+      } else if (sharedLedger) {
+        await sharedLedger.consent.refresh();
+      } else {
+        await loadStandaloneConsent(true);
+      }
+    } catch {
+      if (isCurrentScope()) setLocalError("Live status is temporarily unavailable.");
+    } finally {
+      if (isCurrentScope()) { retryRef.current = false; setRetrying(false); }
+    }
+  };
 
   const handleCancel = async () => {
     if (!vaultOwnerToken || !userId || busy) return;
@@ -368,19 +391,29 @@ export function DirectMessageInfoRequestCard({
         </p>
       ) : null}
 
-      {senderIsViewer && !isVaultUnlocked && !view ? (
+      {locked ? (
         <p className="text-xs text-muted-foreground">
           Unlock your vault to view live request details.
         </p>
       ) : null}
 
-      {error ? (
+      {unavailable && !error ? (
+        <p role="status" className="text-xs text-muted-foreground">Live status is unavailable here.</p>
+      ) : null}
+
+      {!locked && error ? (
         <p role="alert" className="text-xs text-destructive">
           {error}
         </p>
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
+        {!locked && user && userId && (unavailable || readError || retrying) ? (
+          <Button type="button" variant="none" size="sm" disabled={loading || retrying}
+            onClick={() => void retry()} className="min-h-11 px-2.5 text-xs">
+            {loading || retrying ? "Retrying\u2026" : "Try again"}
+          </Button>
+        ) : null}
         {view?.canReview ? (
           <Link
             href={reviewHref}
