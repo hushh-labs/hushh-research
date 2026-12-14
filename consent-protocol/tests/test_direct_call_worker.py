@@ -16,6 +16,7 @@ from hushh_mcp.services.direct_call_policy import CallError
 @pytest.fixture
 def config(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "uat")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
     monkeypatch.setenv("DIRECT_CALLS_TASKS_ENABLED", "1")
     monkeypatch.setenv("DIRECT_CALLS_TASK_ORIGIN", "https://api.uat.hushh.ai")
     return direct_call_tasks.TaskConfig.load()
@@ -75,6 +76,12 @@ def test_named_task_contains_only_call_and_expiry(config, monkeypatch):
 
 def test_task_config_refuses_cross_environment_origin(config, monkeypatch):
     monkeypatch.setenv("DIRECT_CALLS_TASK_ORIGIN", "https://evil.example")
+    with pytest.raises(CallError):
+        direct_call_tasks.TaskConfig.load()
+
+
+def test_task_config_refuses_other_project(config, monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-dev")
     with pytest.raises(CallError):
         direct_call_tasks.TaskConfig.load()
 

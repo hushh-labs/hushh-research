@@ -35,7 +35,7 @@ class TaskConfig:
         environment = os.getenv("ENVIRONMENT", "").lower()
         value = _ORIGINS.get(environment)
         origin = os.getenv("DIRECT_CALLS_TASK_ORIGIN", "")
-        if not value or origin not in value[1]:
+        if not value or origin not in value[1] or os.getenv("GOOGLE_CLOUD_PROJECT", "") != value[0]:
             raise CallError("CALL_VOIP_UNAVAILABLE", "Calling delivery is unavailable.", 503)
         return cls(value[0], origin)
 
