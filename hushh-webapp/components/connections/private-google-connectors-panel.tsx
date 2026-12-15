@@ -344,8 +344,9 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     const hosted = primary?.custody === 'hub';
     const connected = statuses[connector] === 'connected';
     const calendarDetail = connector === 'calendar' && activeDetailConnector === connector;
+    const calendarRead = !!readable[connector] && primary?.capabilities.read === true;
     const calendarAccess = connector === 'calendar' && connected && primary?.status === 'connected'
-      ? { read: !!readable[connector] && primary.capabilities.read, manage: !!managed[connector] && primary.capabilities.manage }
+      ? { read: calendarRead, manage: calendarRead && !!managed[connector] && primary.capabilities.manage }
       : null;
     const missingCheck = calendarDetail && connected && !primary;
     const accountLead = primary?.email ?? (providerAccounts.length === 1 ? providerAccounts[0]?.email : null);
@@ -367,7 +368,9 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     const lockedDown = backgroundConfig.sessionOnlyLockdown;
     const bgEnabled = !lockedDown && backgroundConfig.backgroundPrepEnabled && backgroundConfig.connectors[connector];
     return { connector, label: LABELS[connector], status, purpose: connectorAccessPurpose(connector), connected: statuses[connector] === 'connected',
-      accounts: providerAccounts,
+      accounts: calendarAccess ? providerAccounts.map(account => account === primary
+        ? { ...account, capabilities: { ...account.capabilities, ...calendarAccess } }
+        : account) : providerAccounts,
       accountsCheckedAt: check?.checkedAt,
       canDisconnect: connected && !hosted && !missingCheck,
       canAddAccount: connected && !hosted && !missingCheck && providerAccounts.length < MAX_PRIVATE_MAIL_ACCOUNTS,

@@ -280,18 +280,22 @@ describe("supported connector catalog", () => {
     expect(state.overview).toHaveBeenCalledTimes(1);
   });
 
-  it.each([false, true])('shows private Calendar changes only from the confirmed manage capability (%s)', async manage => {
+  it.each([
+    [true, true, true], [true, true, false], [true, false, true], [false, true, true],
+  ])('checks Calendar read=%s account read=%s and manage=%s before showing changes', async (read, accountRead, manage) => {
     state.privatePlacement.mockResolvedValue(true);
     state.ownerPodRequest.mockImplementation(async (path: string) => Response.json(path === "connectors/calendar/accounts"
       ? { accounts: [{
           accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc",
           provider: "google", status: "connected", isDefault: true, email: "primary@example.test",
-          capabilities: { read: true, manage: true },
+          capabilities: { read: accountRead, manage: true },
         }] }
-      : { connectorId: path.split('/')[1], status: 'connected', accessLevel: 'manage', capabilities: { read: true, manage } }));
+      : { connectorId: path.split('/')[1], status: 'connected', accessLevel: 'manage', capabilities: { read, manage } }));
     render(<ConnectorsPanel open surface="profile" activeConnector="calendar" {...callbacks} />);
     const permissions = await screen.findByRole('group', { name: 'Calendar permissions' });
-    expect(within(permissions).getByText('Create events').parentElement).toHaveTextContent(manage ? 'Allowed · review required' : 'Not enabled');
+    const allowed = read && accountRead && manage;
+    expect(Boolean(screen.queryByText('Primary · Reading & changes'))).toBe(allowed);
+    expect(within(permissions).getByText('Create events').parentElement).toHaveTextContent(allowed ? 'Allowed · review required' : 'Not enabled');
     expect(state.calendarStartConnect).not.toHaveBeenCalled();
     expect(state.calendarStartNativeConnect).not.toHaveBeenCalled();
   });

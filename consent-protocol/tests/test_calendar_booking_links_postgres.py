@@ -16,6 +16,7 @@ import pytest_asyncio
 from fastapi import FastAPI
 from google.adk.tools import FunctionTool
 from pydantic import ValidationError
+from sqlalchemy.engine import make_url
 
 from api.routes.one import calendar_booking_links as routes
 from hushh_mcp.agents.calendar import booking_tools as tools
@@ -30,6 +31,7 @@ from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest
 from hushh_mcp.services.calendar_booking_store import BookingStore
 from hushh_mcp.services.google_calendar_booking import event_payload
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+from tests.helpers.isolated_postgres import is_isolated_command_url
 
 guest = {
     "guest_email": "Sam@example.com",
@@ -127,8 +129,12 @@ class Fake(google.GoogleLinkProvider):
 @pytest_asyncio.fixture
 async def engine(monkeypatch):
     url = os.getenv("ONE_COMMAND_TEST_DATABASE_URL", "")
-    if not url.startswith("postgresql://command_test@127.0.0.1:"):
+    if not url:
         pytest.skip("Requires isolated postgres")
+    target = make_url(url)
+    if not is_isolated_command_url(target):
+        pytest.fail("Booking tests require an isolated command database")
+    url = target.set(drivername="postgresql").render_as_string(hide_password=False)
     schema = "booking_" + uuid4().hex
     pool = await asyncpg.create_pool(
         url, server_settings={"search_path": schema}, min_size=1, max_size=6
