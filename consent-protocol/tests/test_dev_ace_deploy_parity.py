@@ -13,10 +13,12 @@ Proves that:
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BACKEND_DEPLOY = REPO_ROOT / "scripts" / "deploy" / "backend-deploy.sh"
@@ -413,3 +415,68 @@ def test_uat_sandbox_edge_gateway_reconciles_strictly_after_traffic_promotion() 
     )
     reconcile_block = workflow[reconcile_idx : reconcile_idx + 400]
     assert "steps.promote-uat-traffic.outputs.promoted == 'true'" in reconcile_block
+
+
+def test_dev_edge_consumes_only_the_requested_pod_release(tmp_path: Path) -> None:
+    project = "hushh-pda-dev"
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/deploy-dev-implementation.yml").read_text()
+    )
+    step = next(
+        item
+        for job in workflow["jobs"].values()
+        for item in job.get("steps", [])
+        if item.get("id") == "reconcile-dev-sandbox-cluster"
+    )
+    source, digest = "a" * 40, "sha256:" + "b" * 64
+    release = {
+        "sourceRevision": source,
+        "image": f"gcr.io/{project}/consent-protocol-pod@{digest}",
+        "publisher": {"environment": "dev", "runId": "123"},
+    }
+    # Run the actual workflow step with a fake archive and an inert reconciler.
+    stub = r"""
+    gcloud() {
+      case "$1 $2 $3" in
+        "run services describe") echo '{"status":{"traffic":[{"percent":100,"revisionName":"sandbox-edge-gateway-current"}]}}' ;;
+        "run revisions describe") [[ "$4" == sandbox-edge-gateway-current ]] && printf '%s' "$CURRENT" ;;
+        "storage cat gs://hushh-pda-dev_cloudbuild/pod-releases/$POD_SOURCE/$GITHUB_RUN_ID/release.json") printf '%s' "$ARCHIVE" ;;
+        *) return 1 ;;
+      esac
+    }
+    bash() { printf '%s' "${HUSSH_SANDBOX_EDGE_IMAGE:-unpinned}"; }
+    """
+
+    mirror = f"us-central1-docker.pkg.dev/{project}/one-pod-release/consent-protocol-pod"
+
+    def invoke(record, *, current=None):
+        return subprocess.run(  # noqa: S603 - local synthetic workflow fixture
+            ["/bin/bash", "-c", stub + step["run"]],
+            env={
+                "POD_SOURCE": source,
+                "BUILD_POD_IMAGE": "true" if current is None else "false",
+                "GCP_REGION": "us-central1",
+                "CURRENT": current or "",
+                "GITHUB_RUN_ID": "123",
+                "GCP_PROJECT_ID": project,
+                "ARCHIVE": json.dumps(record),
+            },
+            cwd=tmp_path,
+            text=True,
+            capture_output=True,
+        )
+
+    result = invoke(release)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{mirror}@{digest}"
+    current = mirror + "@sha256:" + "d" * 64
+    assert invoke(release, current=current).stdout == current
+    assert invoke(release, current="").returncode != 0
+    for wrong in (
+        {"sourceRevision": "c" * 40},
+        {"publisher": {"environment": "dev", "runId": "124"}},
+        {"image": "other:latest"},
+    ):
+        result = invoke(release | wrong)
+        assert result.returncode != 0
+        assert not result.stdout
