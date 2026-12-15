@@ -61,7 +61,6 @@ import { chatNavigation, chatRenameReceipt, openReviewedChat } from "@/lib/agent
 import { coreFileReplacement, describeDirectiveForOwner, nativeActionReview } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
-import { useRotatingWakeMessage } from "@/components/app-ui/boot-surface";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import {
@@ -2997,9 +2996,19 @@ export function AgentChatWorkspace({
       chatWake.isWaking ||
       chatWake.isWarmingUp ||
       chatWake.livePresence === "waking");
-  const rotatingWakeStatus = useRotatingWakeMessage(isAgentWaking);
+  const wakeStatus = chatWake.isChecking && !isTurnWaking && !chatWake.isWaking
+    ? "Checking connection…"
+    : "Starting your agent…";
 
-  const isWritingResponse = isStreaming && hasResponseOutput;
+  const liveReply = isStreaming
+    ? messages.findLast(message => message.role === "assistant" && message.status === "streaming")
+    : undefined;
+  const finishingResponse = Boolean(liveReply && (
+    (liveReply.textSettled && liveReply.text) ||
+    (!liveReply.text && (liveReply.nativeSurfaces?.size || liveReply.structuredExperiences?.length ||
+      liveReply.structuredExperience || liveReply.locationChatProposal))
+  ));
+  const isWritingResponse = isStreaming && hasResponseOutput && !finishingResponse;
   const isTurnReconnecting = isStreaming && slowNoticeState === "connecting";
   const headerToolCalls = isWritingResponse || isTurnReconnecting ? [] : activeToolCalls;
   const headerTool = headerToolCalls.at(-1);
@@ -3053,11 +3062,12 @@ export function AgentChatWorkspace({
     if (isToolWorking) return "Working";
     if (directiveConnectWaiting) return "Waiting";
     if (isVisiblePkmMemoryWorking) return "Saving to Memory";
+    if (finishingResponse) return "Finishing…";
     if (queuedPrompts.length > 0 && isQueueWarmingWait)
-      return `${rotatingWakeStatus} · ${queuedPrompts.length} queued`;
+      return `${wakeStatus} · ${queuedPrompts.length} queued`;
     if (queuedPrompts.length > 0) return `${queuedPrompts.length} queued`;
-    if (isQueueWarmingWait || isTurnWaking || slowNoticeState === "waking" || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking")
-      return rotatingWakeStatus;
+    if (isAgentWaking || chatWake.isChecking || slowNoticeState === "waking")
+      return wakeStatus;
     if (isChatLoading || isStreaming) return ONE_TURN_PHASE_LABELS.thinking;
     if (chatWake.livePresence === "gone") return "Not responding";
     if (milestoneMoment || replyJustFinished) return "Done";
@@ -3071,14 +3081,14 @@ export function AgentChatWorkspace({
     directiveConnectWaiting,
     replyJustFinished,
     milestoneMoment,
-    chatWake.isWaking,
-    chatWake.isWarmingUp,
     chatWake.livePresence,
     isChatLoading,
     isQueueWarmingWait,
     isTurnReconnecting,
-    isTurnWaking,
     isWritingResponse,
+    finishingResponse,
+    isAgentWaking,
+    chatWake.isChecking,
     isVisiblePkmMemoryWorking,
     emailDraftOpen,
     isPuppySurface,
@@ -3087,7 +3097,7 @@ export function AgentChatWorkspace({
     isVoiceConnecting,
     isVaultUnlocked,
     queuedPrompts.length,
-    rotatingWakeStatus,
+    wakeStatus,
     slowNoticeState,
     tokenIsFresh,
     applicationOwnerId,
@@ -3098,7 +3108,7 @@ export function AgentChatWorkspace({
 
   const pendingReplyPhase: OneTurnPendingPhase = isTurnReconnecting
     ? "reconnecting"
-    : isTurnWaking || chatWake.isWaking || slowNoticeState === "waking"
+    : isAgentWaking || slowNoticeState === "waking"
       ? "waking"
       : headerTool || isToolWorking || isVisiblePkmMemoryWorking
         ? "working"
@@ -3113,7 +3123,7 @@ export function AgentChatWorkspace({
     if (isPuppySurface || authLoading || !applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken || !tokenIsFresh) {
       return null;
     }
-    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking") {
+    if (chatWake.isChecking || isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking") {
       return null;
     }
     if (chatWake.livePresence === "gone") {
@@ -3130,6 +3140,7 @@ export function AgentChatWorkspace({
     activeToolCalls.length,
     applicationOwnerId,
     authLoading,
+    chatWake.isChecking,
     chatWake.isWaking,
     chatWake.isWarmingUp,
     chatWake.livePresence,
@@ -7682,7 +7693,7 @@ export function AgentChatWorkspace({
       );
     };
 
-    const flushAssistantDelta = () => {
+    const flushAssistantDelta = (textSettled = false) => {
       assistantFlushFrame = null;
       if (!isTurnSessionActive()) {
         pendingAssistantDelta = "";
@@ -7693,9 +7704,10 @@ export function AgentChatWorkspace({
       }
       const delta = pendingAssistantDelta;
       pendingAssistantDelta = "";
-      if (!delta) return;
-      updateMessage(assistantMessageId, (message) => message.receiptRedacted ? message : ({
+      if (!delta && !textSettled) return;
+      updateMessage(assistantMessageId, (message) => message.receiptRedacted || (!delta && !message.text) ? message : ({
         ...message,
+        textSettled,
         text: message.ephemeral ? delta : `${message.text}${delta}`,
         status: "streaming",
         isThinkingStreaming: false,
@@ -7713,7 +7725,7 @@ export function AgentChatWorkspace({
         return;
       }
       if (assistantFlushFrame !== null) return;
-      assistantFlushFrame = window.requestAnimationFrame(flushAssistantDelta);
+      assistantFlushFrame = window.requestAnimationFrame(() => flushAssistantDelta());
     };
 
     const cancelAssistantFlush = () => {
@@ -9168,6 +9180,7 @@ export function AgentChatWorkspace({
             updateMessage(assistantMessageId, (message) => ({
               ...message,
               text: outputText,
+              textSettled: !output.partialText,
               ...(output.surfaces.size > 0
                 ? { nativeSurfaces: new Map(output.surfaces) }
                 : {}),
@@ -9524,6 +9537,11 @@ export function AgentChatWorkspace({
           onToken: (delta) => {
             if (streamAbortController.signal.aborted || turnStopped) return;
             queueAssistantDelta(delta);
+          },
+          onTextEnd: () => {
+            if (streamAbortController.signal.aborted || turnStopped || !isTurnSessionActive()) return;
+            if (assistantFlushFrame !== null) window.cancelAnimationFrame(assistantFlushFrame);
+            flushAssistantDelta(true);
           },
           onSources: (sources) => {
             if (streamAbortController.signal.aborted) return;
@@ -10077,14 +10095,15 @@ export function AgentChatWorkspace({
 
     let pendingAssistantDelta = "";
     let assistantFlushFrame: number | null = null;
-    const flushAssistantDelta = () => {
+    const flushAssistantDelta = (textSettled = false) => {
       assistantFlushFrame = null;
       if (!chatSessionRef.current.isCurrent(chatEpoch)) { pendingAssistantDelta = ""; return; }
       const delta = pendingAssistantDelta;
       pendingAssistantDelta = "";
-      if (!delta) return;
-      updateMessage(assistantMessageId, (message) => message.receiptRedacted ? message : ({
+      if (!delta && !textSettled) return;
+      updateMessage(assistantMessageId, (message) => message.receiptRedacted || (!delta && !message.text) ? message : ({
         ...message,
+        textSettled,
         text: `${message.text}${delta}`,
         status: "streaming",
       }));
@@ -10093,7 +10112,7 @@ export function AgentChatWorkspace({
       markResponseOutput(delta);
       pendingAssistantDelta += delta;
       if (assistantFlushFrame !== null) return;
-      assistantFlushFrame = window.requestAnimationFrame(flushAssistantDelta);
+      assistantFlushFrame = window.requestAnimationFrame(() => flushAssistantDelta());
     };
     const cancelAssistantFlush = () => {
       if (assistantFlushFrame !== null) {
@@ -10189,6 +10208,11 @@ export function AgentChatWorkspace({
           onToken: (delta) => {
             if (streamAbortController.signal.aborted) return;
             queueAssistantDelta(delta);
+          },
+          onTextEnd: () => {
+            if (streamAbortController.signal.aborted) return;
+            if (assistantFlushFrame !== null) window.cancelAnimationFrame(assistantFlushFrame);
+            flushAssistantDelta(true);
           },
           onSources: (sources) => {
             if (streamAbortController.signal.aborted) return;
@@ -10352,14 +10376,15 @@ export function AgentChatWorkspace({
     // smoothly as the full agent tier (one commit per frame, not per token).
     let pendingAssistantDelta = "";
     let assistantFlushFrame: number | null = null;
-    const flushAssistantDelta = () => {
+    const flushAssistantDelta = (textSettled = false) => {
       assistantFlushFrame = null;
       if (!chatSessionRef.current.isCurrent(chatEpoch)) { pendingAssistantDelta = ""; return; }
       const delta = pendingAssistantDelta;
       pendingAssistantDelta = "";
-      if (!delta) return;
+      if (!delta && !textSettled) return;
       updateIntroMessage(assistantMessageId, (message) => ({
         ...message,
+        textSettled,
         text: `${message.text}${delta}`,
         status: "streaming",
       }));
@@ -10368,7 +10393,7 @@ export function AgentChatWorkspace({
       markResponseOutput(delta);
       pendingAssistantDelta += delta;
       if (assistantFlushFrame !== null) return;
-      assistantFlushFrame = window.requestAnimationFrame(flushAssistantDelta);
+      assistantFlushFrame = window.requestAnimationFrame(() => flushAssistantDelta());
     };
     const cancelAssistantFlush = () => {
       if (assistantFlushFrame !== null) {
@@ -10488,6 +10513,11 @@ export function AgentChatWorkspace({
             if (streamAbortController.signal.aborted) return;
             assistantHasToken = true;
             queueAssistantDelta(delta);
+          },
+          onTextEnd: () => {
+            if (streamAbortController.signal.aborted) return;
+            if (assistantFlushFrame !== null) window.cancelAnimationFrame(assistantFlushFrame);
+            flushAssistantDelta(true);
           },
           onToolWaiting: stageIntroNavigation,
           onComplete: () => {
@@ -13029,8 +13059,13 @@ export function AgentChatWorkspace({
                 updateMessage(mirrorMessageId, (message) => ({
                   ...message,
                   text: nextText,
+                  textSettled: false,
                   status: "streaming",
                 }));
+              },
+              onTextEnd: () => {
+                if (!isStillMirroring()) return;
+                updateMessage(mirrorMessageId, message => ({ ...message, textSettled: true }));
               },
               onNativeOutput: (output) => {
                 if (!isStillMirroring()) return;
@@ -13043,6 +13078,7 @@ export function AgentChatWorkspace({
                 updateMessage(mirrorMessageId, (message) => ({
                   ...message,
                   text: outputText,
+                  textSettled: !output.partialText,
                 }));
               },
               onLocationProposal: (proposal) => {
@@ -14528,7 +14564,7 @@ export function AgentChatWorkspace({
                   isPuppySurface,
                   activeToolCalls: headerToolCalls,
                   statusText,
-                })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
+                })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                   icon={headerTool?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
                   presenceDot={headerPresenceDot} />
               </div>

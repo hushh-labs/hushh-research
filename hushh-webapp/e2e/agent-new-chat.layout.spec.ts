@@ -239,6 +239,7 @@ for (const width of [375, 1440]) {
       await expect(transcript.getByText(firstToken, { exact: true })).toBeVisible();
       await expect(indicator).toHaveCount(0);
       await expect(subtitle).toHaveText("Writing…");
+      await expect(pendingRow.locator("[data-agent-streaming-cursor]")).toHaveCount(1);
       await expect(subtitle.locator(":scope > span")).toHaveCSS("opacity", "1");
       expect(Math.abs((await pendingRow.boundingBox())!.y - pendingY)).toBeLessThanOrEqual(2);
       if (name === "simple" || name === "finance") {
@@ -249,9 +250,16 @@ for (const width of [375, 1440]) {
         ...(tool ? [{ type: "TOOL_CALL_RESULT", toolCallId, messageId: `${name}-result`, role: "tool", content: "{}" }] : []),
         { type: "TEXT_MESSAGE_CONTENT", messageId: answerId, delta: tail },
         { type: "TEXT_MESSAGE_END", messageId: answerId },
-        { type: "RUN_FINISHED", threadId, runId },
       );
+      // The text ends before final cards and the durable turn receipt.
       await expect(transcript.getByText(firstToken + tail, { exact: true })).toBeVisible();
+      await expect(pendingRow.locator('[data-agent-streaming-cursor]')).toHaveCount(0);
+      await expect(indicator).toHaveCount(0);
+      await expect(subtitle).toHaveText("Finishing…");
+      await expect(subtitle.locator(".animate-spin")).toHaveCount(0);
+      await expect(pendingRow.locator("[data-agent-streaming]")).toHaveCount(1);
+      if (name === "simple") await page.screenshot({ path: testInfo.outputPath("text-settled.png") });
+      await emit({ type: "RUN_FINISHED", threadId, runId });
       await expect(subtitle).toHaveText("Ready");
       await expect(indicator).toHaveCount(0);
       if (name === "simple") {
@@ -670,6 +678,66 @@ async function openNativeChat(page: Page, respond: (message: string) => string |
   await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&native=1");
   return { turns, writes, titles };
 }
+
+test("One distinguishes checking the connection from starting the agent", async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 375, height: 844 });
+  await page.route("http://localhost/**", route =>
+    new URL(route.request().url()).pathname === "/new-chat-fixture"
+      ? route.fulfill({
+          contentType: "text/html; charset=utf-8",
+          body: `<!doctype html><meta charset="utf-8"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>`,
+        })
+      : route.fulfill({ json: {} }));
+  await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&wake=1");
+  const subtitle = page.getByTestId("agent-chat-header-status");
+  await expect(subtitle).toHaveText("Checking connection…");
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-waking")));
+  await expect(subtitle).toHaveText("Starting your agent…");
+  await expect(subtitle.locator(":scope > span")).toHaveCSS("opacity", "1");
+  await expect(page.getByRole("textbox", { name: "Message One" })).toBeEditable();
+  await page.screenshot({ path: testInfo.outputPath("starting-agent.png") });
+  expect(await page.evaluate(() => performance.getEntriesByName("hushh:wake:mount:verdict").length)).toBe(1);
+});
+
+test("native settled prose stops blinking before the run receipt", async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      if (String(input) !== "/fixture-pod/agent-chat") return original(input, init);
+      const { threadId } = JSON.parse(String(init?.body));
+      const encoder = new TextEncoder();
+      return new Response(new ReadableStream({
+        start(controller) {
+          const emit = (event: string, data: unknown) =>
+            controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`));
+          emit("start", { sessionId: threadId });
+          emit("message", { author: "one", partial: true, content: { parts: [{ text: "Mercury" }] } });
+          window.addEventListener("fixture-settle", () => {
+            emit("message", { author: "one", partial: false, id: "answer", content: { parts: [{ text: "Mercury is closest." }] } });
+          }, { once: true });
+          window.addEventListener("fixture-done", () => {
+            emit("done", {});
+            controller.close();
+          }, { once: true });
+        },
+      }), { headers: { "content-type": "text/event-stream" } });
+    };
+  });
+  await openNativeChat(page, () => { throw new Error("Unexpected second transport"); });
+  await page.getByRole("textbox", { name: "Message One" }).fill("Which planet is closest?");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  const row = page.locator('[data-message-role="assistant"]').last();
+  const cursor = row.locator("[data-agent-streaming-cursor]");
+  await expect(cursor).toHaveCount(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-settle")));
+  await expect(row).toContainText("Mercury is closest.");
+  await expect(cursor).toHaveCount(0);
+  await expect(row).toHaveAttribute("data-message-status", "streaming");
+  await expect(page.getByTestId("agent-chat-header-status")).toHaveText("Finishing…");
+  await page.screenshot({ path: testInfo.outputPath("native-text-settled.png") });
+  await page.evaluate(() => window.dispatchEvent(new Event("fixture-done")));
+  await expect(row).toHaveAttribute("data-message-status", "done");
+});
 
 test("native chat keeps both answers in order when the next question is already queued", async ({ page }, testInfo) => {
   await page.addInitScript(() => {

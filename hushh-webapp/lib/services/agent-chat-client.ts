@@ -324,6 +324,8 @@ export type AgentChatStreamHandlers = {
   /** Request ids a server tool reported as waiting on the owner; the workspace renders each as a pending-consent card. */
   onPendingConsentRequests?: (requestIds: string[]) => void;
   onToken?: (token: string) => void;
+  /** Prose ended. The run may still deliver tools, cards, or another message. */
+  onTextEnd?: () => void;
   /** Provider-authored thought summary only; never raw thoughts or continuation signatures. */
   onThinkingSummary?: (chunk: string) => void;
   /** Alias for bounded thought summaries across AG-UI and Native ADK transports. */
@@ -3382,6 +3384,9 @@ async function streamAgentChatAttempt(input: {
       if (serverMessageId) handlers.onServerMessageId?.(serverMessageId);
       return publicOutputSubscriber.onMessagesSnapshotEvent?.(snapshot);
     },
+    onTextMessageEndEvent: () => {
+      if (!input.signal?.aborted) handlers.onTextEnd?.();
+    },
     onTextMessageContentEvent: ({ event }) => {
       if (event.delta.length > 0) {
         attemptProducedOutput = true;
@@ -4457,6 +4462,9 @@ export async function streamAgentIntro(input: {
       const serverMessageId = lastAssistantMessageId(event.messages);
       if (serverMessageId) handlers.onServerMessageId?.(serverMessageId);
       return publicOutputSubscriber.onMessagesSnapshotEvent?.(snapshot);
+    },
+    onTextMessageEndEvent: () => {
+      if (!input.signal?.aborted) handlers.onTextEnd?.();
     },
     onTextMessageContentEvent: ({ event }) => {
       if (input.signal?.aborted) return;

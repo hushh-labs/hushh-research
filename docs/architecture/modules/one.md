@@ -149,10 +149,18 @@ The [chat playbook](../../../consent-protocol/hushh_mcp/agents/one/skills/chat-m
 | Identify a thread | Resolve the exact ID and encrypted role. A secondary chat named One stays secondary. Missing or conflicting roles block changes. |
 | Open or create | Wait for owner confirmation. Verify the selected history before reporting a switch. A new draft acquires a saved title only after its first successful reply. |
 | Rename | Use the server receipt once and refresh by ID. A previous title alone cannot authorize undo. |
+| Discover | Search and list use the same visible history as inspection, including inferred titles. A result allows one inspection of a returned chat. It cannot authorize a write. |
 | Inspect | A typed pod turn can inspect a different owned chat. Return activity or up to six attributed excerpts. Exclude consent-linked turns. Treat excerpts as data and block follow-up actions. Inactivity alone proves no outcome. |
 | Delegate | Inspection grants no authority to send. Keep cross-chat dispatch unavailable until task scope, child authority, cancellation and completion can be verified independently. |
 
 For Goals, compare a cold rebuild with a verified checkpoint plus the new log records. Count decryptions and test a concurrent clear, a delayed older save and an owner change. Check that a warm save validates the current policy. For sandbox startup, match the activation receipt to the assigned owner, lease and key before caching a route. Measure admission, first visible reply and first durable write separately.
+
+### Verify startup and reply progress
+
+- The app can be opening before a pod exists. Show the app title first. In Chat, distinguish a pending connection check from a reported wake or provisioning step. Keep the composer available. A fast check should finish inside the existing 200 ms reveal window without flashing a label.
+- Measure `hushh:wake:{mount|foreground|interaction}:verdict` for a completed physical probe. Coalesced callers share the measurement. This browser-local duration ends at the wake reply. Measure the first usable response separately. Report errors and missing observations alongside successful timings.
+- End the text cursor at AG-UI `TEXT_MESSAGE_END` or a settled native message. A later text segment may resume writing. A card without text replaces the pending dots. Preserve actual tool activity, Stop, pending owner review and the terminal receipt gate.
+- Exercise [delayed replies and startup](../../../hushh-webapp/e2e/agent-new-chat.layout.spec.ts) with Chromium and WebKit. Verify brief, cold and interrupted returns with the [wake hook](../../../hushh-webapp/lib/feed/__tests__/use-proactive-agent-wake.test.ts). Confirm on hardware before reporting native timing.
 
 ### Keep one harness
 
