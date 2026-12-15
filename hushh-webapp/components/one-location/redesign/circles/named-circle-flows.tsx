@@ -641,7 +641,7 @@ export type CreateCircleFlowProps = {
   /** Location hides the choice and retains the existing family default. */
   showCircleType?: boolean;
   onLoadPeople: CirclePeoplePageLoader;
-  onAddPeople: (circleId: string, userIds: string[]) => Promise<unknown>;
+  onAddPeople: (circleId: string, userIds: string[]) => Promise<string[]>;
   onComplete: (circleId: string) => void;
   pathname?: string;
   backLayerQuery?: Readonly<Record<string, string>>;

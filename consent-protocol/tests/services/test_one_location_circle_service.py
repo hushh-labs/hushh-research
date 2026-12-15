@@ -2353,9 +2353,7 @@ def test_add_direct_connections_rolls_back_when_chunk_skips_non_member(
             events.append(("chunk", kwargs))
             or {
                 "addedUserIds": list(kwargs["invitee_user_ids"][:-1]),
-                "skippedReasons": {
-                    kwargs["invitee_user_ids"][-1]: "direct_connection_required"
-                },
+                "skippedReasons": {kwargs["invitee_user_ids"][-1]: "direct_connection_required"},
             }
         ),
     )
