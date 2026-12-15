@@ -9809,6 +9809,11 @@ html.native-full-window-overlays:not([data-native-full-window-covered]) :is(
     padding-top: calc(var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top, var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px)))) !important;
     padding-right: max(var(--agent-chat-header-inline-gutter, 16px), env(safe-area-inset-right, 0px)) !important;
   }
+  /* Drive detail has a Back control opposite Close. Match their gutters. */
+  html:not(.native-reserved-chrome) [data-chat-detail-pane] .profile-pane-header--inner,
+  html.native-full-window-overlays [data-chat-detail-pane] .profile-pane-header--inner {
+    padding-left: max(var(--agent-chat-header-inline-gutter, 16px), env(safe-area-inset-left, 0px)) !important;
+  }
   html:not(.native-reserved-chrome) :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-close,
   html.native-full-window-overlays :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-close {
     top: calc(var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top, var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px)))) !important;

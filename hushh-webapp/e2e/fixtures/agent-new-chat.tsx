@@ -18,6 +18,15 @@ if (typingProof) {
   // Keep the app stream parser and history client behind its transport boundary.
   // eslint-disable-next-line no-restricted-syntax -- The fixture implements the browser transport stub.
   ApiService.agentChatRequest = (path, init) => fetch(path, init);
+  // Keep status and wake checks on the same synthetic owner as the transport.
+  const wake = new URLSearchParams(location.search).has("wake");
+  ApiService.getPersonalAgentStatus = async () => wake
+    ? { state: "active", health: "healthy", deploymentTarget: "ace" } : {};
+  if (wake) {
+    ApiService.wakePod = () => new Promise(resolve => {
+      window.addEventListener("fixture-waking", () => resolve({ state: "waking", etaMs: 12000 }), { once: true });
+    });
+  }
   if (new URLSearchParams(location.search).has("native")) {
     window.addEventListener("fixture-sign-out", () => publishValidatedAuthSessionPrincipal(null));
     // eslint-disable-next-line no-restricted-syntax -- Synthetic pod transport, confined to the loopback fixture.

@@ -283,7 +283,7 @@ function scoreAdvisorPersonalFit(
   // users prioritize different advisor specialties and styles.
   const effectiveStyle =
     signals.personaRisk === "aggressive" || signals.portfolioRisk === "aggressive"
-      ? signals.personaRisk
+      ? "aggressive"
       : signals.personaRisk;
 
   if (effectiveStyle === "aggressive") {
@@ -372,6 +372,9 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
   const abort = useRef<AbortController | null>(null);
   const saving = useRef(false);
   const pending = useRef(false);
+  const connectionsCacheRef = useRef<{ userId: string; items: AdvisorCandidate[]; expiresAt: number } | null>(null);
+  const personaRiskRef = useRef(personaRisk);
+  personaRiskRef.current = personaRisk;
 
   const countryMeta = useMemo(
     () =>
@@ -586,6 +589,13 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
             ? appliedLocation.country === "US"
             : appliedLocation.country === "US" && appliedLocation.postalCode.length >= 3);
 
+        const cachedConnections =
+          connectionsCacheRef.current &&
+          connectionsCacheRef.current.userId === context.userId &&
+          connectionsCacheRef.current.expiresAt > Date.now()
+            ? connectionsCacheRef.current.items
+            : null;
+
         const [recommendedResult, connectionsResult, globalResult, nearbyResult] =
           await Promise.all([
             advisorRequest<{ items: AdvisorCandidate[] }>(
@@ -595,13 +605,26 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
               { scope: "recommended", service, ...(query ? { query } : {}) },
               controller.signal,
             ),
-            advisorRequest<{ items: AdvisorCandidate[] }>(
-              context,
-              "/candidates",
-              "POST",
-              { scope: "connections" },
-              controller.signal,
-            ).catch(() => ({ items: [] as AdvisorCandidate[] })),
+            cachedConnections
+              ? Promise.resolve({ items: cachedConnections })
+              : advisorRequest<{ items: AdvisorCandidate[] }>(
+                  context,
+                  "/candidates",
+                  "POST",
+                  { scope: "connections" },
+                  controller.signal,
+                )
+                  .then((res) => {
+                    if (Array.isArray(res.items)) {
+                      connectionsCacheRef.current = {
+                        userId: context.userId,
+                        items: res.items,
+                        expiresAt: Date.now() + 60_000,
+                      };
+                    }
+                    return res;
+                  })
+                  .catch(() => ({ items: [] as AdvisorCandidate[] })),
             advisorRequest<{ items: AdvisorCandidate[] }>(
               context,
               "/candidates",
@@ -684,7 +707,7 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
         );
         const portfolioSignals = readCachedPortfolioSignals(context.userId);
         const investorSignals: InvestorContextSignals = {
-          personaRisk,
+          personaRisk: personaRiskRef.current,
           ...portfolioSignals,
         };
 
@@ -777,7 +800,7 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
     })();
 
     return () => controller.abort();
-  }, [context, enabled, service, choosing, query, appliedLocation, attempt, personaRisk]);
+  }, [context, enabled, service, choosing, query, appliedLocation, attempt]);
 
   const suggestedServices = useMemo(() => {
     if (matches.length > 0 || fallbackMatches.length === 0) return [];

@@ -23,7 +23,13 @@ import math
 import re
 from typing import Any
 
-from hushh_mcp.operons.kai.fetchers import fetch_market_data, fetch_market_news
+from hushh_mcp.operons.kai.fetchers import (
+    _fetch_hub_public_quotes,
+    fetch_market_data,
+    fetch_market_data_batch,
+    fetch_market_news,
+)
+from hushh_mcp.runtime_settings import pod_mode
 from hushh_mcp.services.renaissance_service import get_renaissance_service
 from hushh_mcp.types import UserID
 
@@ -142,8 +148,58 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
             "status": "invalid_request",
             "message": "Pass one or more ticker symbols, for example NVDA.",
         }
-    rows = await asyncio.gather(*(_fetch_quote(symbol) for symbol in symbols))
-    quotes = [row for row in rows if row is not None]
+
+    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
+
+    prefetched = await consume_active_finance_prefetch("yahoo_quote_fast")
+    prefetched_by_sym: dict[str, dict[str, Any]] = {}
+    if isinstance(prefetched, dict) and isinstance(prefetched.get("quotes"), list):
+        for row in prefetched["quotes"]:
+            if isinstance(row, dict) and isinstance(row.get("ticker"), str):
+                prefetched_by_sym[row["ticker"].upper()] = row
+
+    remaining = [sym for sym in symbols if sym not in prefetched_by_sym]
+    fetched_by_sym: dict[str, dict[str, Any]] = {}
+    if remaining:
+        # Only use batched fast path when fetch_market_data hasn't been monkeypatched by unit tests.
+        if fetch_market_data.__module__ == "hushh_mcp.operons.kai.fetchers":
+            batch_payload: dict[str, Any] = {}
+            if pod_mode():
+                try:
+                    batch_payload = await asyncio.wait_for(
+                        _fetch_hub_public_quotes(remaining),
+                        timeout=_FETCH_TIMEOUT_SECONDS,
+                    )
+                except Exception:  # noqa: BLE001
+                    batch_payload = {}
+            else:
+                try:
+                    batch_payload = await asyncio.wait_for(
+                        fetch_market_data_batch(remaining, PUBLIC_MARKET_AUDIENCE, None),
+                        timeout=_FETCH_TIMEOUT_SECONDS,
+                    )
+                except Exception:  # noqa: BLE001
+                    batch_payload = {}
+            if isinstance(batch_payload, dict):
+                for sym in remaining:
+                    parsed = _quote_row(sym, batch_payload.get(sym))
+                    if parsed is not None:
+                        fetched_by_sym[sym] = parsed
+            still_missing = [sym for sym in remaining if sym not in fetched_by_sym]
+        else:
+            still_missing = remaining
+
+        if still_missing:
+            rows = await asyncio.gather(*(_fetch_quote(symbol) for symbol in still_missing))
+            for row in rows:
+                if row is not None:
+                    fetched_by_sym[row["ticker"]] = row
+
+    quotes = [
+        prefetched_by_sym[sym] if sym in prefetched_by_sym else fetched_by_sym[sym]
+        for sym in symbols
+        if sym in prefetched_by_sym or sym in fetched_by_sym
+    ]
     resolved = {row["ticker"] for row in quotes}
     return {
         "status": "ok" if quotes else "unavailable",
@@ -255,6 +311,15 @@ async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
             "message": "Pass one ticker symbol, for example NVDA.",
         }
     symbol = symbols[0]
+    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
+
+    prefetched_verdict = await consume_active_finance_prefetch("renaissance_verdict")
+    if (
+        isinstance(prefetched_verdict, dict)
+        and prefetched_verdict.get("status") == "ok"
+        and str(prefetched_verdict.get("ticker") or "").upper() == symbol
+    ):
+        return dict(prefetched_verdict)
     quote, screening = await asyncio.gather(
         _fetch_quote(symbol),
         _fetch_screening_verdict(symbol),

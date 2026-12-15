@@ -871,12 +871,56 @@ async def test_submission_admission_refusal_remains_closed_503(monkeypatch):
     submit.assert_not_awaited()
 
 
-async def test_main_chat_forwarded_prop_sets_canonical_one_title():
-    main_state, _ = pod_agent_chat.trusted_state(_turn(mainChat=True), _owner())
-    assert main_state.get("hussh:thread_title") == "One"
+async def test_main_chat_hint_cannot_write_a_title_or_role_on_an_existing_session():
+    for hint in (True, False, "true"):
+        state, _ = pod_agent_chat.trusted_state(_turn(mainChat=hint), _owner())
+        assert state["temp:hussh:request_main_chat"] is (hint is True)
+        assert "hussh:thread_title" not in state
+        assert "hussh:is_main_chat" not in state
 
-    side_state, _ = pod_agent_chat.trusted_state(_turn(), _owner())
-    assert "hussh:thread_title" not in side_state
+
+async def test_pod_history_keeps_main_inside_limit_and_protects_unresolved_targets():
+    def row(key, updated, state):
+        return SimpleNamespace(id=key, state=state, events=[], last_update_time=updated)
+
+    main = row("main", 1, {"hussh:is_main_chat": True})
+    legacy = row("legacy", 2, {"hussh:thread_title": "One"})
+    other = row("other", 3, {"hussh:is_main_chat": False, "hussh:thread_title": "  oNe "})
+    sessions = AsyncMock()
+    sessions.list_sessions.return_value = SimpleNamespace(sessions=[legacy, other, main])
+    owner = SimpleNamespace(owner="owner", sessions=sessions)
+    result = await pod_agent_chat.conversations("owner", limit=2, owner=owner)
+    assert [(item["id"], item["is_main_chat"]) for item in result["conversations"]] == [
+        ("other", False),
+        ("main", True),
+    ]
+    duplicate = row("duplicate", 4, {"hussh:is_main_chat": True})
+    sessions.list_sessions.return_value.sessions.append(duplicate)
+    result = await pod_agent_chat.conversations("owner", limit=4, owner=owner)
+    assert {item["id"]: item["is_main_chat"] for item in result["conversations"]} == {
+        "duplicate": None,
+        "main": None,
+        "legacy": None,
+        "other": False,
+    }
+    for target in (main, legacy):
+        sessions.get_session.return_value = target
+        with pytest.raises(HTTPException) as refused:
+            await pod_agent_chat.rename(target.id, pod_agent_chat.Rename(title="edit"), owner)
+        assert refused.value.status_code == 409
+        with pytest.raises(HTTPException) as refused:
+            await pod_agent_chat.delete(target.id, owner)
+        assert refused.value.status_code == 409
+    sessions.delete_owned_session.assert_not_awaited()
+    sessions.set_title.assert_not_awaited()
+    sessions.get_session.return_value = other
+    sessions.set_title.return_value = other
+    renamed = await pod_agent_chat.rename("other", pod_agent_chat.Rename(title="oNe"), owner)
+    assert renamed["is_main_chat"] is False
+    assert (await pod_agent_chat.delete("other", owner))["deleted"] is True
+    sessions.delete_owned_session.assert_awaited_once_with(
+        app_name="hussh_one", user_id="owner", session_id="other"
+    )
 
 
 @pytest.mark.parametrize(

@@ -1801,6 +1801,23 @@ describe("retired One Live relay", () => {
 });
 
 
+it("binds pod chat deletion to the derived chat key and exact target", async () => {
+  const request = vi.spyOn(ApiService, "agentChatRequest").mockResolvedValue(Response.json({ deleted: true }));
+  const vaultKey = "0f".repeat(32);
+  try {
+    await ApiService.deleteAgentChatConversation({ conversationId: "thread:side", vaultOwnerToken: "owner", vaultKey });
+    const [path, init] = request.mock.calls[0]!;
+    expect(path).toBe("/api/one/agent-chat/conversations/thread%3Aside");
+    expect(init.method).toBe("DELETE");
+    const headers = new Headers(init.headers);
+    expect(headers.get("Authorization")).toBe("Bearer owner");
+    expect(headers.get("X-Hussh-Chat-Key")).toMatch(/^hck1\.[a-f0-9]{64}$/);
+    expect(JSON.stringify(init)).not.toContain(vaultKey);
+  } finally {
+    request.mockRestore();
+  }
+});
+
 describe("ApiService Browser activity persistence", () => {
   it("sends only exact conversation/task ids to the bound pod and refuses foreign or retired receipts", async () => {
     const conversationId = "thread.native:one-1";
