@@ -1844,7 +1844,8 @@ describe("AG-UI Agent One client", () => {
     const specialist_read = { schema_version: "specialist_read.v1", connector: "mail", status: "ok",
       sources: [], truncated: false, metadata_only: true };
     vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
-      messages: ["assistant", "user"].map((role) => ({ id: role, role, content: "Answer",
+      conversation_id: "c1",
+      messages: ["assistant", "user"].map((role) => ({ id: role, conversation_id: "c1", role, content: "Answer",
         metadata: { specialist_read, provider_subject: "PRIVATE" } })),
     })));
     const messages = await getAgentChatHistory({ vaultKey: TEST_VAULT_KEY, conversationId: "c1", vaultOwnerToken: "fixture" });
@@ -1887,7 +1888,8 @@ describe("AG-UI Agent One client", () => {
       content: { steps: [{ id: "call-1", tool: "discover_workspace_tools", status: "done", provider: "calendar" }] } };
     const receipt = { v: 1, kind: "browser_sign_in", state: "completed", task_id: "browser_" + "a".repeat(32), operation_id: "operation_123" };
     vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
-      messages: ["assistant", "user"].map((role) => ({ id: role, role, content: "Answer", metadata: { turnActivity,
+      conversation_id: "c1",
+      messages: ["assistant", "user"].map((role) => ({ id: role, conversation_id: "c1", role, content: "Answer", metadata: { turnActivity,
         compactActivityReceipts: [receipt, { ...receipt, password: "PRIVATE" }] } })),
     })));
     const messages = await getAgentChatHistory({ vaultKey: TEST_VAULT_KEY, conversationId: "c1", vaultOwnerToken: "fixture" });
@@ -2396,8 +2398,9 @@ describe("AG-UI Agent One client", () => {
 
   it("projects legacy history before messages reach UI caches", async () => {
     vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
+      conversation_id: "c1",
       messages: [
-        { id: "r1", role: "reasoning", content: "Private reasoning" },
+        { id: "r1", conversation_id: "c1", role: "reasoning", content: "Private reasoning" },
         { id: "a1", conversation_id: "c1", role: "assistant", status: "complete",
           content: "Public answer", thought: "Private reasoning", reasoning: "Private reasoning",
           metadata: { kind: "answer", thought: "Private reasoning" } },
@@ -3268,6 +3271,34 @@ describe("stream health for the slow-reply notice", () => {
     await run((signal) => signals.push(signal.kind));
     // Headers, then each chunk.
     expect(signals.filter((kind) => kind === "bytes")).toHaveLength(3);
+  });
+
+  describe("conversation history identity", () => {
+    const request = { vaultKey: TEST_VAULT_KEY, conversationId: "c1", vaultOwnerToken: "fixture" };
+    const row = { id: "m1", conversation_id: "c1", role: "user", content: "Hello" };
+
+    it.each([true, false])("accepts an empty owned transcript with pending=%s", async (pending) => {
+      vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(
+        Response.json({ conversation_id: "c1", messages: [], turn: { pending } }),
+      );
+      const messages = await getAgentChatHistory(request);
+      expect(messages).toEqual([]);
+      expect(messages._pageMeta).toEqual({ hasMore: false, oldestCursor: null });
+    });
+
+    it.each([
+      ["missing response identity", { messages: [] }],
+      ["wrong empty conversation", { conversation_id: "c2", messages: [] }],
+      ["wrong envelope", { conversation_id: "c2", messages: [row] }],
+      ["missing messages", { conversation_id: "c1" }],
+      ["non-array messages", { conversation_id: "c1", messages: {} }],
+      ["invalid row", { conversation_id: "c1", messages: [null] }],
+      ["missing row identity", { conversation_id: "c1", messages: [{ ...row, conversation_id: undefined }] }],
+      ["mixed rows", { conversation_id: "c1", messages: [row, { ...row, id: "m2", conversation_id: "c2" }] }],
+    ])("rejects %s before returning a cacheable page", async (_, payload) => {
+      vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(Response.json(payload));
+      await expect(getAgentChatHistory(request)).rejects.toThrow("Invalid chat history response.");
+    });
   });
 
   it("tags status 404 on stale pre-cutover conversation history fetches", async () => {

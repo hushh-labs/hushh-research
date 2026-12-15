@@ -1143,12 +1143,13 @@
       "exact_tables": [
         "conversations",
         "direct_message_blocks",
+        "direct_message_conversation_preferences",
         "direct_message_reactions"
       ],
       "id": "direct_message_relationship_state",
       "lifecycle_status": "current",
       "owner": "iam-consent-governance",
-      "primary_access_path": "Firebase-authenticated Direct Messages service and /api/one/messages routes. Conversation creation and message insertion lock and verify only the canonical active connections pair; they never infer eligibility from Circle membership, trusted_connections, or a connection origin. Read paths remain participant-scoped after a connection ends."
+      "primary_access_path": "Firebase-authenticated Direct Messages service and /api/one/messages routes. Conversation creation and message insertion lock and verify only the canonical active connections pair; they never infer eligibility from Circle membership, trusted_connections, or a connection origin. Read paths remain participant-scoped after a connection ends. Private mute, favorite, pin and archive setters bind the authenticated owner to that existing participant history; they never grant send access. Push eligibility checks the recipient's saved mute both before dispatch and at the provider boundary."
     },
     {
       "data_class": "personal_metadata",
@@ -7712,9 +7713,9 @@
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
     "action_gateway": "077bcc6aed9a7a20be76596566f0802272e7030f4efa1b24affcbe47edfde10a",
-    "agent_registry": "777fa1b2a84ef0a77706b227ca024c48696db7eca7a77453a10d52793e65e81a",
+    "agent_registry": "85302f04ffd1d0e73c72f1b8b9c2a91d906ddd05a554b5d639ba21c4aae25e18",
     "cache_manifest": "2e8085f0a31f8d18f58876870730f0653495be82aee656ab4ffb64b6451387bf",
-    "data_plane": "541b4eee178fb89c2a9131f6a56917090282e69363013ef402b3d4d1b02c8e56",
+    "data_plane": "03c5e1633be1522f877798c6679d82426e6c1c811ece26b4680e9153f7d42443",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "e41dd31083cc58d8863f60862d3dae7a934b7a31bdce2a2600f21cf6fa8192e2",
     "route_index": "071d4654fef6adb5ab526099b62404bb58042b9314f6194f5e1661348c689442",

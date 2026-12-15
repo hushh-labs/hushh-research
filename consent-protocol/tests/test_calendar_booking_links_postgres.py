@@ -16,7 +16,9 @@ import httpx
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
+from google.adk.tools import FunctionTool
 from pydantic import ValidationError
+from sqlalchemy.engine import make_url
 
 from api.routes.one import calendar_booking_links as routes
 from hushh_mcp.agents.calendar import booking_tools as tools
@@ -31,6 +33,7 @@ from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest
 from hushh_mcp.services.calendar_booking_store import BookingStore
 from hushh_mcp.services.google_calendar_booking import event_payload
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+from tests.helpers.isolated_postgres import is_isolated_command_url
 
 guest = {
     "guest_email": "Sam@example.com",
@@ -128,8 +131,12 @@ class Fake(google.GoogleLinkProvider):
 @pytest_asyncio.fixture
 async def engine(monkeypatch):
     url = os.getenv("ONE_COMMAND_TEST_DATABASE_URL", "")
-    if not url.startswith("postgresql://command_test@127.0.0.1:"):
+    if not url:
         pytest.skip("Requires isolated postgres")
+    target = make_url(url)
+    if not is_isolated_command_url(target):
+        pytest.fail("Booking tests require an isolated command database")
+    url = target.set(drivername="postgresql").render_as_string(hide_password=False)
     schema = "booking_" + uuid4().hex
     pool = await asyncpg.create_pool(
         url, server_settings={"search_path": schema}, min_size=1, max_size=6
@@ -166,8 +173,20 @@ async def submit(engine, token, key):
     return await engine.act(token, PublicAction(action="submit", guest=guest, hold_id=key))
 
 
+def test_booking_instructions_preserve_explicit_single_use():
+    agents = Path(tools.__file__).resolve().parents[1]
+    for instructions in (
+        (agents / "one/skills/calendar-scheduling/SKILL.md").read_text(),
+        (agents / "calendar/agent.yaml").read_text(),
+        FunctionTool(tools.propose_calendar_booking_link).description,
+    ):
+        assert "single-use" in instructions and "settings.max_uses=1" in instructions
+        assert "with omitted settings" not in instructions
+
+
 @pytest.mark.asyncio
-async def test_minimal_adk_default(engine, monkeypatch):
+@pytest.mark.parametrize("max_uses", [None, 1], ids=["default", "single-use"])
+async def test_adk_booking_link_review_and_confirmation(engine, monkeypatch, max_uses):
     ctx = SimpleNamespace(
         state={
             "hussh:user_id": owner,
@@ -179,7 +198,14 @@ async def test_minimal_adk_default(engine, monkeypatch):
     monkeypatch.setattr(tools, "calendar_booking_request", engine.owner)
     monkeypatch.setattr(tools, "calendar_turn_refusal", AsyncMock(return_value=None))
     monkeypatch.setattr(tools, "require_action", AsyncMock(return_value=None))
-    response = await tools.propose_calendar_booking_link(ctx, title="Quick Chat")
+    args = {"title": "Quick Chat"}
+    if max_uses is not None:
+        args["settings"] = {"max_uses": max_uses}
+    response = await FunctionTool(tools.propose_calendar_booking_link).run_async(
+        args=args, tool_context=ctx
+    )
+    assert response["status"] == "success"
+    assert response["event"]["max_uses"] == max_uses
     review = await engine.owner(
         owner, OwnerRequest(action="preview", id=response["directive"]["payload"]["reviewId"])
     )
@@ -188,12 +214,27 @@ async def test_minimal_adk_default(engine, monkeypatch):
     assert event["conflict_account_ids"] == ["other", "default", "third"]
     assert event["duration_minutes"] == 30 and event["location_config"]["kind"] == "google_meet"
     assert event["requires_owner_confirmation"] is False
+    assert event["max_uses"] == max_uses
     assert (event["minimum_notice_minutes"], event["booking_window_days"]) == (15, 30)
     assert (event["before_buffer_minutes"], event["after_buffer_minutes"]) == (0, 0)
     assert review["schedule_preview"] == AvailabilitySchedule.booking_default(
         "Asia/Kolkata"
     ).model_dump(mode="json")
     assert not (await engine.owner(owner, OwnerRequest()))["links"]
+    confirmed = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    assert confirmed["event"]["max_uses"] == max_uses
+    assert (await engine.owner(owner, OwnerRequest()))["links"] == [confirmed]
+
+
+def test_booking_link_requires_manage_and_selects_writable_account():
+    accounts = {"default": {"access_level": "read"}}
+    with pytest.raises(GoogleConnectionError) as denied:
+        google.resolve(EventType(max_uses=1), accounts)
+    assert denied.value.reason_code == "calendar_permission_required"
+    accounts["other"] = {"access_level": "manage"}
+    resolved = google.resolve(EventType(max_uses=1), accounts)
+    assert resolved.destination_account_id == "other"
+    assert resolved.max_uses == 1
 
 
 def test_guests_can_book_evenings_and_weekends_by_default():

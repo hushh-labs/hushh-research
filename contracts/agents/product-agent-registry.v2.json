@@ -294,7 +294,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "95515fa64d759299b015ece825602aea576ac43da911f5edf78d88e1ad87f11a",
+      "system_instruction_sha256": "b39693b95b428f03e1da7cb3a6f2e643fb57ea067d2e9e848216d185815a4916",
       "telemetry_namespace": "agent.calendar",
       "tools": [
         {
@@ -382,7 +382,7 @@
           "required_scope": "cap.one.invoke"
         },
         {
-          "description": "Immediately propose a default booking link or review an edit.",
+          "description": "Review a booking link creation or edit. For a single-use link set settings.max_uses=1.",
           "name": "propose_calendar_booking_link",
           "py_func": "hushh_mcp.agents.calendar.booking_tools.propose_calendar_booking_link",
           "required_scope": "cap.one.invoke"

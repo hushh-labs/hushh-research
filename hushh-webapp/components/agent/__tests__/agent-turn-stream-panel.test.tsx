@@ -123,7 +123,10 @@ it("opens a native statement picker only for a live owner action message", async
     },
   });
   const props = { streamEvents: [], responseText: "", isStreaming: false, nativeSurfaces };
-  const view = render(<AgentTurnStreamPanel {...props} />);
+  const view = render(<AgentTurnStreamPanel {...props} isStreaming nativeFinanceActionMessageId="owner-message" />);
+  expect(screen.queryByTestId("one-thinking-indicator")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Upload your portfolio" })).toBeNull();
+  view.rerender(<AgentTurnStreamPanel {...props} />);
   expect(screen.getByText("Portfolio upload offered.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Upload your portfolio" })).toBeNull();
   view.rerender(<AgentTurnStreamPanel {...props} nativeFinanceActionMessageId="owner-message" />);

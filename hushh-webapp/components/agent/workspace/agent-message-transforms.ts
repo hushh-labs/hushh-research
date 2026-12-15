@@ -140,6 +140,8 @@ export type AgentMessage = {
   thinkingSummary?: string;
   /** True while the model is actively streaming thought summary chunks. */
   isThinkingStreaming?: boolean;
+  /** End of this text segment, independent of receipts and action readiness. */
+  textSettled?: boolean;
   /** Why a partial answer stopped, shown below the text that did arrive. */
   errorNotice?: string;
   /** The stream was lost, not the turn: Retry checks history before resending. */

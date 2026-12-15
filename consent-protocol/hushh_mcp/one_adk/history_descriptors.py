@@ -7,6 +7,7 @@ import re
 import uuid
 from typing import Any
 
+from hushh_mcp.one_adk.conversation_identity import main_chat_role
 from hushh_mcp.one_adk.finance_a2ui import native_finance_history_descriptor
 from hushh_mcp.one_adk.finance_chat_cards import finance_card_history_descriptor
 from hushh_mcp.one_adk.history_projection import (
@@ -758,6 +759,8 @@ def normalize_thread_category(raw: Any) -> str | None:
 
 
 def _session_title(session: Any) -> str:
+    if main_chat_role(session) is True:
+        return "One"
     authored = str((session.state or {}).get("hussh:thread_title") or "").strip()
     if authored:
         return authored
@@ -826,7 +829,7 @@ def _infer_session_category(session: Any, title: str) -> str:
 def _session_category_projection(session: Any) -> tuple[str | None, str]:
     """Return ``(category, source)`` where source is ``custom``, ``auto``, or ``pinned``."""
     title = _session_title(session)
-    if title.strip().lower() == "one":
+    if main_chat_role(session) is True:
         return None, "pinned"
     state = getattr(session, "state", None) or {}
     authored = normalize_thread_category(state.get(STATE_THREAD_CATEGORY))

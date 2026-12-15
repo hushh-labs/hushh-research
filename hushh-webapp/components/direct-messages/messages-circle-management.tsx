@@ -215,4 +215,3 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
     </DialogContent>
   </Dialog>;
 }
-
