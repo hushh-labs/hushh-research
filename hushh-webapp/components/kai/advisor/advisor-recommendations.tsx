@@ -135,7 +135,7 @@ function matchesSearchFilter(person: AdvisorCandidate, rawQuery: string): boolea
   return haystack.includes(needle);
 }
 
-type PooledCandidate = {
+export type PooledCandidate = {
   advisor: AdvisorCandidate;
   inNetwork: boolean;
   isNearby: boolean;
@@ -200,7 +200,7 @@ function dedupeAdvisorPool(
   return [...byIdentity.values()];
 }
 
-type InvestorContextSignals = {
+export type InvestorContextSignals = {
   personaRisk: "aggressive" | "balanced" | "conservative";
   portfolioRisk: "aggressive" | "moderate" | "conservative" | "unknown";
   hasLosers: boolean;
@@ -240,7 +240,7 @@ function readCachedPortfolioSignals(userId: string): Omit<InvestorContextSignals
   return { portfolioRisk, hasLosers, isConcentrated, totalValue };
 }
 
-function scoreAdvisorPersonalFit(
+export function scoreAdvisorPersonalFit(
   entry: PooledCandidate,
   service: AdvisorService,
   signals: InvestorContextSignals,
@@ -273,33 +273,45 @@ function scoreAdvisorPersonalFit(
     }
   }
 
-  // Genuine persona-driven differentiation: aggressive, conservative, and balanced
-  // users prioritize different advisor specialties and styles.
-  const effectiveStyle =
-    signals.personaRisk === "aggressive" || signals.portfolioRisk === "aggressive"
-      ? "aggressive"
-      : signals.personaRisk;
+  // Genuine persona-driven differentiation: explicit Conservative or Aggressive
+  // persona choices always take precedence (e.g. a user with an aggressive
+  // portfolio choosing Conservative to de-risk). When persona is balanced, adapt
+  // to the observed portfolio risk posture.
+  const effectiveStyle: "aggressive" | "balanced" | "conservative" =
+    signals.personaRisk === "conservative"
+      ? "conservative"
+      : signals.personaRisk === "aggressive"
+        ? "aggressive"
+        : signals.portfolioRisk === "aggressive"
+          ? "aggressive"
+          : signals.portfolioRisk === "conservative"
+            ? "conservative"
+            : "balanced";
 
   if (effectiveStyle === "aggressive") {
     const growthFit =
-      /\b(growth|equity|tech|concentrated|tax|stock|active|portfolio management|wealth|cfa)\b/.test(text);
-    const conservativeOnly =
-      /\b(conservative|income only|fixed income|preservation only|annuit)\b/.test(text) && !growthFit;
-    if (growthFit) {
-      score += 22;
+      /\b(growth|high-growth|equity|tech|concentrated|stock|active|capital appreciation|cfa|rsus|options|entrepreneur)\b/.test(text);
+    const conservativeTilt =
+      /\b(conservative|capital preservation|preservation|fixed income|income only|dividend income|annuit)\b/.test(text);
+    if (growthFit && !conservativeTilt) {
+      score += 24;
       reasons.push("Fits your aggressive growth persona");
-    } else if (conservativeOnly) {
+    } else if (growthFit) {
+      score += 12;
+      reasons.push("Offers growth-capable equity guidance");
+    } else if (conservativeTilt) {
       score -= 10;
     }
-    if (servicesLower.some((s) => s.includes("portfolio management") || s.includes("tax"))) {
-      score += 10;
+    if (servicesLower.some((s) => s.includes("tax"))) {
+      score += 8;
     }
   } else if (effectiveStyle === "conservative") {
     const preservationFit =
-      /\b(conservative|preservation|income|dividend|retirement|estate|fiduciary|chfc|cfp|risk|steady)\b/.test(text);
-    const aggressiveOnly = /\b(high-growth|aggressive|options|venture|speculative)\b/.test(text) && !preservationFit;
+      /\b(conservative|capital preservation|preservation|income|dividend|retirement|estate|chfc|fixed income|steady|wealth protection)\b/.test(text);
+    const aggressiveOnly =
+      /\b(high-growth|aggressive|options|venture|speculative|concentrated)\b/.test(text) && !preservationFit;
     if (preservationFit) {
-      score += 22;
+      score += 24;
       reasons.push("Fits your conservative capital-preservation persona");
     } else if (aggressiveOnly) {
       score -= 10;
@@ -309,7 +321,7 @@ function scoreAdvisorPersonalFit(
     }
   } else {
     const balancedFit =
-      /\b(balanced|holistic|comprehensive|diversif|financial planning|cfp|portfolio|retirement|tax)\b/.test(text);
+      /\b(balanced|holistic|comprehensive|diversif|financial planning|cfp|retirement|tax)\b/.test(text);
     if (balancedFit) {
       score += 20;
       reasons.push("Fits your balanced investing persona");
@@ -794,7 +806,7 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
     })();
 
     return () => controller.abort();
-  }, [context, enabled, service, choosing, query, appliedLocation, attempt]);
+  }, [context, enabled, service, choosing, query, appliedLocation, attempt, personaRisk]);
 
   const suggestedServices = useMemo(() => {
     if (matches.length > 0 || fallbackMatches.length === 0) return [];

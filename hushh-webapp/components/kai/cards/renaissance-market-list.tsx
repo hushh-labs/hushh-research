@@ -29,7 +29,11 @@ import {
 } from "@/lib/kai/market-value-format";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import { isMarketSessionOpen, useLiveMarketQuotes } from "@/lib/kai/use-live-market-quotes";
-import type { StockQuoteLoader } from "@/lib/services/public-stock-quote";
+import {
+  loadPublicStockQuotesBatch,
+  type PublicStockQuote,
+  type StockQuoteLoader,
+} from "@/lib/services/public-stock-quote";
 import { getTickerUniverseSnapshot, preloadTickerUniverse } from "@/lib/kai/ticker-universe-cache";
 import { resolveEquitySector } from "@/lib/kai/sector-classification";
 
@@ -161,6 +165,7 @@ export function RiaPicksList({
   const [visibleCount, setVisibleCount] = useState(PICKS_BATCH_SIZE);
   const endOfList = useRef<HTMLDivElement>(null);
   const [factsBySymbol, setFactsBySymbol] = useState<Record<string, KaiMarketCompanyFacts>>({});
+  const [searchedQuotesBySymbol, setSearchedQuotesBySymbol] = useState<Record<string, PublicStockQuote>>({});
 
   useEffect(() => {
     onSelectedSymbolChange?.(selectedRow?.symbol ?? null);
@@ -355,6 +360,49 @@ export function RiaPicksList({
   const visibleSymbolsKey = networkSymbols.join(",");
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
+  const preloadedSymbols = useMemo(
+    () =>
+      new Set(
+        rows
+          .map((row) => String(row.quote_symbol || row.symbol || "").trim().toUpperCase())
+          .filter(Boolean),
+      ),
+    [rows],
+  );
+  const missingSearchedSymbols = useMemo(() => {
+    if (!debouncedQuery || isTypingDebouncePending || selectedRow) return [];
+    const out: string[] = [];
+    for (const row of currentPageRows) {
+      const sym = String(row.quote_symbol || row.symbol || "").trim().toUpperCase();
+      if (!sym || preloadedSymbols.has(sym)) continue;
+      if (typeof row.price === "number" && Number.isFinite(row.price) && row.price > 0) continue;
+      if (searchedQuotesBySymbol[sym]) continue;
+      out.push(sym);
+    }
+    return out.slice(0, 20);
+  }, [
+    currentPageRows,
+    debouncedQuery,
+    isTypingDebouncePending,
+    preloadedSymbols,
+    searchedQuotesBySymbol,
+    selectedRow,
+  ]);
+  const missingSearchedSymbolsKey = missingSearchedSymbols.join(",");
+  useEffect(() => {
+    if (!missingSearchedSymbolsKey) return;
+    const controller = new AbortController();
+    const batchSymbols = missingSearchedSymbolsKey.split(",");
+    void loadPublicStockQuotesBatch(batchSymbols, controller.signal, false)
+      .then((batch) => {
+        if (!controller.signal.aborted && Object.keys(batch).length > 0) {
+          setSearchedQuotesBySymbol((current) => ({ ...current, ...batch }));
+        }
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [missingSearchedSymbolsKey]);
+
   const { quotes: liveQuotes, flashBySymbol } = useLiveMarketQuotes({
     symbols: networkSymbols,
     enabled: Boolean(loadQuote?.live) && isMarketSessionOpen("US") && !selectedRow && networkSymbols.length > 0,
@@ -362,28 +410,38 @@ export function RiaPicksList({
     trackClock: false,
   });
   const liveRowsBySymbol = useMemo(() => {
-    if (Object.keys(liveQuotes).length === 0) return null;
+    const hasLive = Object.keys(liveQuotes).length > 0;
+    const hasSearched = Object.keys(searchedQuotesBySymbol).length > 0;
+    if (!hasLive && !hasSearched) return null;
     const map: Record<string, KaiHomeRenaissanceItem> = {};
     for (const row of [...rows, ...currentPageRows]) {
       const key = String(row.quote_symbol || row.symbol || "").trim().toUpperCase();
       if (!key || key in map) continue;
       const live = liveQuotes[key];
-      if (live && !live.stale) {
+      const searched = searchedQuotesBySymbol[key];
+      const rowHasPrice = typeof row.price === "number" && Number.isFinite(row.price) && row.price > 0;
+      const chosen =
+        live && (!live.stale || !rowHasPrice)
+          ? live
+          : !rowHasPrice && searched
+            ? searched
+            : null;
+      if (chosen && Number.isFinite(chosen.price) && chosen.price > 0) {
         map[key] = {
           ...row,
-          price: live.price,
+          price: chosen.price,
           change_pct:
-            typeof live.changePct === "number" && Number.isFinite(live.changePct)
-              ? live.changePct
+            typeof chosen.changePct === "number" && Number.isFinite(chosen.changePct)
+              ? chosen.changePct
               : row.change_pct,
-          as_of: live.quotedAt || row.as_of,
-          quoted_at: live.quotedAt || row.quoted_at,
-          degraded: false,
+          as_of: chosen.quotedAt || row.as_of,
+          quoted_at: chosen.quotedAt || row.quoted_at,
+          degraded: Boolean(chosen.stale && chosen.delayed),
         };
       }
     }
     return map;
-  }, [currentPageRows, liveQuotes, rows]);
+  }, [currentPageRows, liveQuotes, rows, searchedQuotesBySymbol]);
   useEffect(() => {
     if (!loadCompanyFacts || !visibleSymbolsKey) return;
     const controller = new AbortController();
@@ -581,7 +639,9 @@ export function RiaPicksList({
   const filters: NativeWorkspaceSurfaceRow[] = [];
   if (availableSources.length > 1) filters.push({ key: "list-source", label: "List source", enabled: Boolean(onSourceChange), choices: availableSources.map(source => ({ key: source.id, label: `${source.label}${source.state === "ready" ? "" : ` · ${source.state}`}`, selected: source.id === activeSource?.id, run: () => onSourceChange?.(source.id) })) });
   if (sectors.length) filters.push({ key: "sector", label: "Sector", choices: ["all", ...sectors].map(value => ({ key: value, label: value === "all" ? "All sectors" : value, selected: sectorFilter === value, run: () => setSectorFilter(value) })) });
-  const companies: NativeWorkspaceSurfaceRow[] = currentPageRows.map((row, index) => {
+  const companies: NativeWorkspaceSurfaceRow[] = currentPageRows.map((baseRow, index) => {
+    const symKey = String(baseRow.quote_symbol || baseRow.symbol || "").trim().toUpperCase();
+    const row = (symKey && liveRowsBySymbol?.[symKey]) || baseRow;
     const rowCurrency = inferListingCurrency(
       row.quote_symbol || row.symbol,
       (row as { currency?: string | null }).currency ?? factsBySymbol[row.quote_symbol || row.symbol]?.currency,
