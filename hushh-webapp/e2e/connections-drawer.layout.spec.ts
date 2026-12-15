@@ -591,15 +591,25 @@ for (const { width, native } of [...[390, 768, 1440].map(width => ({ width, nati
     const searchBox = (await search.boundingBox())!;
     const connectorBox = (await connectors.boundingBox())!;
     const drawerBox = (await chats.boundingBox())!;
-    expect(connectorBox.y).toBeGreaterThan(searchBox.y + searchBox.height);
+    // Search and New Chat share the bottom control row. The Connectors
+    // footer must stay above both and clear the scrollable history.
+    const newChat = chats.getByRole("button", { name: "Create new chat", exact: true });
+    await expect(newChat).toBeVisible();
+    const newBox = (await newChat.boundingBox())!;
+    expect(connectorBox.y).toBeGreaterThanOrEqual(drawerBox.y);
+    expect(connectorBox.y + connectorBox.height).toBeLessThanOrEqual(Math.min(searchBox.y, newBox.y));
+    expect(searchBox.y + searchBox.height).toBeLessThanOrEqual(drawerBox.y + drawerBox.height + 1);
+    expect(newBox.y + newBox.height).toBeLessThanOrEqual(drawerBox.y + drawerBox.height + 1);
+    expect(newBox.x).toBeGreaterThanOrEqual(searchBox.x + searchBox.width);
+    expect(Math.min(newBox.width, newBox.height) + 0.0001).toBeGreaterThanOrEqual(44);
     expect(connectorBox.y + connectorBox.height).toBeLessThanOrEqual(drawerBox.y + drawerBox.height + 1);
     expect(await chats.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-    // Both app panes share the reference's four rounded corners.
+    // The drawer attaches to the opposite edge from Profile.
     const corners = await chats.evaluate((element) => {
       const style = getComputedStyle(element);
       return [style.borderTopLeftRadius, style.borderTopRightRadius, style.borderBottomRightRadius, style.borderBottomLeftRadius];
     });
-    expect(corners).toEqual(Array(4).fill(reference.radius));
+    expect(corners).toEqual(reference.mirroredCorners);
     const close = chats.getByRole("button", { name: "Close chat history", exact: true });
     const closeBox = (await close.boundingBox())!;
     const target = await close.evaluate(element => {
@@ -640,7 +650,19 @@ for (const { width, native } of [...[390, 768, 1440].map(width => ({ width, nati
           webkitBlur: style.getPropertyValue("-webkit-backdrop-filter"),
         };
       });
-      expect(material).toEqual(reference.material);
+      // The leading pane casts its shadow to the right. Full-width panes
+      // have no outer shadow. Use this engine's computed color serialization.
+      const expectedShadow = await page.evaluate(({ fullWidth, dark }) => {
+        const sample = document.createElement("div");
+        sample.style.boxShadow = fullWidth ? "none" : dark
+          ? "16px 0 44px rgba(0,0,0,0.52), 2px 0 10px rgba(0,0,0,0.28)"
+          : "12px 0 36px rgba(15,23,42,0.12), 2px 0 8px rgba(15,23,42,0.05)";
+        document.body.append(sample);
+        const value = getComputedStyle(sample).boxShadow;
+        sample.remove();
+        return value;
+      }, { fullWidth: reference.material.shadow === "none", dark });
+      expect(material).toEqual({ ...reference.material, shadow: expectedShadow });
     }
     await close.click();
     await expect(opener).toBeFocused();

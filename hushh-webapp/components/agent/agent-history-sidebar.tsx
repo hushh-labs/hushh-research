@@ -497,9 +497,8 @@ export function AgentHistorySidebar({
               aria-current={active ? "page" : undefined}
               title={title}
             >
-              <span className="flex min-w-0 items-center gap-2.5">
-              <span data-agent-history-row-title
-                className={cn("min-w-0 flex-1 truncate leading-[1.35]", isMobileMode ? "text-[13.5px]" : "text-[13.5px]")}>
+              <span className="flex min-w-0 items-center gap-2">
+              <span data-agent-history-row-title className="min-w-0 truncate text-[13.5px] leading-[1.35]">
                 {title}
               </span>
 
