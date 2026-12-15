@@ -13,6 +13,7 @@ import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { compactRange, dayLabel, intervalOf, organizerName, type InvitationClash } from "@/lib/calendar/calendar-invitation-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import { CalendarJoinLink } from "./calendar-join-link";
+import { CopyMessage } from "./calendar-copy-message";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
@@ -107,8 +108,10 @@ export function DeclineReasonSheet({ title, organizer, initial, busy, notice, on
 }
 
 /** The email One wrote, for the owner to read and edit before anything is sent. A decline or an offered time. */
-export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, onSend, onBack, onClose }: {
+export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, mailBlocked = false, onSend, onBack, onClose }: {
   draft: MailDraft; offer: boolean; organizerFirst: string; busy: boolean; notice: string | null;
+  /** Mail could not send this offered time: the message as it stands can be copied and sent another way. */
+  mailBlocked?: boolean;
   onSend: (body: string) => void; onBack: () => void; onClose: () => void;
 }) {
   const field = useId();
@@ -129,6 +132,7 @@ export function DraftReplySheet({ draft, offer, organizerFirst, busy, notice, on
       <p className={styles.hint}>{offer ? `One will decline the invite, hold the time for you and email this to ${organizerFirst}.` : `One will decline the invite and email this reply to ${organizerFirst}.`}</p>
     </form>
     <Notice text={notice} />
+    {mailBlocked ? <CopyMessage text={body} /> : null}
   </Sheet>;
 }
 

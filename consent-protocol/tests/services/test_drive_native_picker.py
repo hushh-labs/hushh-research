@@ -335,24 +335,27 @@ async def test_callback_claim_and_new_picker_start_use_connection_before_attempt
     service, _, drive = native_picker
     old, _ = await start(service)
 
+    # The two database transactions need both workers. Listen for their signals on the loop.
+    loop = asyncio.get_running_loop()
+
     class StartGateStore(DriveNativePickerStore):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)
-            self.connection_locked = threading.Event()
+            self.connection_locked = asyncio.Event()
             self.continue_start = threading.Event()
 
         def _selection_policy(self, connection, user_id, *, feature="google_drive_picker"):
-            self.connection_locked.set()
+            loop.call_soon_threadsafe(self.connection_locked.set)
             if not self.continue_start.wait(timeout=3):
                 raise RuntimeError("test did not release native Picker start")
             return super()._selection_policy(connection, user_id, feature=feature)
 
     class CallbackProbeStore(DriveNativePickerStore):
-        connection_requested = threading.Event()
+        connection_requested = asyncio.Event()
 
         @classmethod
         def _lock(cls, connection, params):
-            cls.connection_requested.set()
+            loop.call_soon_threadsafe(cls.connection_requested.set)
             return super()._lock(connection, params)
 
     starter = StartGateStore(db=drive.lifecycle.db)
@@ -369,9 +372,9 @@ async def test_callback_claim_and_new_picker_start_use_connection_before_attempt
     )
     callback_task = None
     try:
-        assert await asyncio.to_thread(starter.connection_locked.wait, 2)
+        await asyncio.wait_for(starter.connection_locked.wait(), timeout=2)
         callback_task = asyncio.create_task(callback.claim_callback(attempt_id=old["attemptId"]))
-        assert await asyncio.to_thread(callback.connection_requested.wait, 2)
+        await asyncio.wait_for(callback.connection_requested.wait(), timeout=2)
         starter.continue_start.set()
         start_result, callback_result = await asyncio.wait_for(
             asyncio.gather(start_task, callback_task), timeout=3
@@ -411,14 +414,14 @@ async def test_confirm_cancel_race_keeps_confirmed_attempt_and_reports_its_winne
     class PauseAfterConfirmationStore(DriveNativePickerStore):
         def __init__(self, **kwargs):
             super().__init__(**kwargs)
-            self.confirmed = threading.Event()
-            self.release_confirm = threading.Event()
+            # Both signals stay on the event loop. The database needs the executor to commit.
+            self.confirmed = asyncio.Event()
+            self.release_confirm = asyncio.Event()
 
         async def complete_confirmation(self, **kwargs):
             documents = await super().complete_confirmation(**kwargs)
             self.confirmed.set()
-            if not await asyncio.to_thread(self.release_confirm.wait, 3):
-                raise RuntimeError("test did not release native Picker confirmation")
+            await asyncio.wait_for(self.release_confirm.wait(), timeout=3)
             return documents
 
     store = PauseAfterConfirmationStore(db=drive.lifecycle.db)
@@ -427,7 +430,7 @@ async def test_confirm_cancel_race_keeps_confirmed_attempt_and_reports_its_winne
         raced.confirm(user_id="owner", attempt_id=result["attemptId"])
     )
     try:
-        assert await asyncio.to_thread(store.confirmed.wait, 2)
+        await asyncio.wait_for(store.confirmed.wait(), timeout=2)
         assert await raced.cancel(user_id="owner", attempt_id=result["attemptId"]) == "confirmed"
         store.release_confirm.set()
         documents = await asyncio.wait_for(confirm_task, timeout=3)

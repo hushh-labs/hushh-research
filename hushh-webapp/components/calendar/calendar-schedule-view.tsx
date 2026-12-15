@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Layers, Play, Plus, RefreshCw } from "@/components/icons";
+import { ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Layers, Play, Plus, RefreshCw } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { MorphyCombobox, type MorphyComboboxOption } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
@@ -43,6 +43,15 @@ function periodHeading(period: SchedulePeriod, date: string, today: string): str
     return `${sameMonth ? Number(first.slice(8)) : dateText(first, { day: "numeric", month: "short" })}–${dateText(last, { day: "numeric", month: "short", year: "numeric" })}`;
   }
   return dateText(date, { weekday: "long", day: "numeric", month: "long", ...(date.slice(0, 4) !== today.slice(0, 4) ? { year: "numeric" } : {}) });
+}
+
+/** The calendar mark with today's day of the month inside it, as on a phone's calendar icon. */
+function TodayGlyph({ today }: { today: string }) {
+  const day = String(Number(today.slice(8)));
+  return <svg className={styles.dateGlyph} data-today-glyph={day} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4.5" width="18" height="16.5" rx="3" /><path d="M8 2.5v4M16 2.5v4M3 9.5h18" />
+    <text x="12" y="18.2" textAnchor="middle" fill="currentColor" stroke="none" fontSize="8.6" fontWeight="700" style={{ fontFamily: "inherit", fontVariantNumeric: "tabular-nums" }}>{day}</text>
+  </svg>;
 }
 
 function VideoGlyph() {
@@ -241,7 +250,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
           <div className={styles.controls}>
             <MorphyCombobox
               aria-label="Calendar view"
-              leadingIcon={<CalendarDays className="size-4 text-white/90" aria-hidden="true" />}
+              leadingIcon={<TodayGlyph today={today} />}
               size="sm"
               variant="pill"
               value={select}

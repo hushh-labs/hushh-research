@@ -941,11 +941,48 @@ export function DashboardMasterView({
       }));
   }, [activeSource, displayedPortfolio, sortedHoldingsDraft]);
 
+  const syntheticCashPosition = useMemo(() => {
+    if (isHoldingsEditing) return null;
+    const cashAmount = model.canonicalModel.totals.cashValue;
+    if (!Number.isFinite(cashAmount) || cashAmount <= 0) return null;
+    const hasExplicitCash = sourceHoldingRows.some(
+      (holding) =>
+        !holding.pending_delete &&
+        (holding.is_cash_equivalent === true ||
+          String(holding.symbol || "").trim().toUpperCase() === "CASH"),
+    );
+    if (hasExplicitCash) return null;
+    const syntheticCashEntry: ManagedHolding = {
+      client_id: "synthetic-cash-balance",
+      symbol: "CASH",
+      name: "Cash & Money Market Sweep",
+      quantity: cashAmount,
+      price: 1,
+      market_value: cashAmount,
+      cost_basis: cashAmount,
+      unrealized_gain_loss: 0,
+      unrealized_gain_loss_pct: 0,
+      is_cash_equivalent: true,
+      asset_type: "Cash & Cash Equivalents",
+      sector: "Cash & Cash Equivalents",
+      currency: resolvePortfolioCurrency(displayedPortfolio),
+      pending_delete: false,
+    };
+    return groupHoldingPositions([syntheticCashEntry])[0] ?? null;
+  }, [
+    displayedPortfolio,
+    isHoldingsEditing,
+    model.canonicalModel.totals.cashValue,
+    sourceHoldingRows,
+  ]);
+
   const allocationFilteredHoldingRows = useMemo(() => {
     const positions = groupHoldingPositions(sourceHoldingRows).sort(
       compareHoldingsByMarketValueDesc,
     );
-    if (!selectedAllocationName) return positions;
+    if (!selectedAllocationName) {
+      return syntheticCashPosition ? [...positions, syntheticCashPosition] : positions;
+    }
     const selectedSymbols = new Set(
       model.canonicalModel.positions
         .filter((position) => {
@@ -978,35 +1015,15 @@ export function DashboardMasterView({
     // If the user selected the Cash filter and cash is counted in the portfolio total
     // (via account_summary.cash_balance) without an explicit holding row, synthesize a
     // read-only Cash & Sweep row so the Cash tab never says "No results found".
-    if (selectedAllocationName === "Cash" && filtered.length === 0) {
-      const cashAmount = model.canonicalModel.totals.cashValue;
-      if (Number.isFinite(cashAmount) && cashAmount > 0) {
-        const syntheticCashEntry: ManagedHolding = {
-          client_id: "synthetic-cash-balance",
-          symbol: "CASH",
-          name: "Cash & Money Market Sweep",
-          quantity: cashAmount,
-          price: 1,
-          market_value: cashAmount,
-          cost_basis: cashAmount,
-          unrealized_gain_loss: 0,
-          unrealized_gain_loss_pct: 0,
-          is_cash_equivalent: true,
-          asset_type: "Cash & Cash Equivalents",
-          sector: "Cash & Cash Equivalents",
-          currency: resolvePortfolioCurrency(displayedPortfolio),
-          pending_delete: false,
-        };
-        return groupHoldingPositions([syntheticCashEntry]);
-      }
+    if (selectedAllocationName === "Cash" && filtered.length === 0 && syntheticCashPosition) {
+      return [syntheticCashPosition];
     }
     return filtered;
   }, [
-    displayedPortfolio,
     model.canonicalModel.positions,
-    model.canonicalModel.totals.cashValue,
     selectedAllocationName,
     sourceHoldingRows,
+    syntheticCashPosition,
   ]);
 
   const mobileHoldingRows = useMemo(() => {
@@ -1652,22 +1669,31 @@ export function DashboardMasterView({
   }, []);
 
   const holdingsTableDenominator = useMemo(
-    () => holdingsTotalForWeights(sourceHoldingRows),
-    [sourceHoldingRows],
+    () =>
+      holdingsTotalForWeights(
+        syntheticCashPosition ? [...sourceHoldingRows, syntheticCashPosition] : sourceHoldingRows,
+      ),
+    [sourceHoldingRows, syntheticCashPosition],
   );
 
   const selectedHolding = useMemo(() => {
-    const holding = groupHoldingPositions(sourceHoldingRows).find((row) => row.client_id === selectedHoldingId);
+    const holding =
+      syntheticCashPosition && selectedHoldingId === syntheticCashPosition.client_id
+        ? syntheticCashPosition
+        : groupHoldingPositions(sourceHoldingRows).find((row) => row.client_id === selectedHoldingId);
     return holding ? toHoldingViewModel(holding, holdingsTableDenominator, {
       source: activeSource === "statement" ? "Statement" : "Linked account",
       valuationKind: activeSource === "statement" ? "statement" : "linked",
       statementAsOf: activeSource === "statement" ? displayedPortfolio?.account_info?.statement_period_end : null,
     }) : null;
-  }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator, activeSource, displayedPortfolio]);
+  }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator, activeSource, displayedPortfolio, syntheticCashPosition]);
   const selectedEntries = useMemo(() => {
-    const position = groupHoldingPositions(sourceHoldingRows).find(row => row.client_id === selectedHoldingId);
+    const position =
+      syntheticCashPosition && selectedHoldingId === syntheticCashPosition.client_id
+        ? syntheticCashPosition
+        : groupHoldingPositions(sourceHoldingRows).find(row => row.client_id === selectedHoldingId);
     return (position?.entries ?? []).map(row => toHoldingViewModel(row, holdingsTableDenominator));
-  }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator]);
+  }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator, syntheticCashPosition]);
   const loadHoldingHistory = useStockHistoryLoader(userId);
 
   const openHoldingEntries = useCallback((holdingId: string) => {
@@ -2432,6 +2458,43 @@ export function DashboardMasterView({
                 </SurfaceInset>
               ) : null}
 
+              {!isHoldingsEditing && (model.allocation.length > 1 || Boolean(syntheticCashPosition)) ? (
+                <div
+                  className="flex flex-wrap items-center gap-1.5"
+                  role="group"
+                  aria-label="Filter holdings by asset class"
+                  data-testid="holdings-bucket-filters"
+                >
+                  {[
+                    { key: null as string | null, label: "All" },
+                    ...Array.from(
+                      new Set([
+                        ...model.allocation.map((entry) => entry.name),
+                        ...(syntheticCashPosition ? ["Cash"] : []),
+                      ]),
+                    ).map((bucket) => ({ key: bucket, label: bucket })),
+                  ].map((option) => {
+                    const active = selectedAllocationName === option.key;
+                    return (
+                      <button
+                        key={option.label}
+                        type="button"
+                        onClick={() => setSelectedAllocationName(option.key)}
+                        aria-pressed={active}
+                        className={cn(
+                          "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                          active
+                            ? "border-foreground bg-foreground text-background"
+                            : "border-border/70 bg-background/80 text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
               <div className="relative md:hidden">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -2514,7 +2577,9 @@ export function DashboardMasterView({
                 open={Boolean(selectedHolding) && !isModalOpen && !entriesOpenedFrom}
                 holding={selectedHolding}
                 entries={selectedEntries}
-                canManageHoldings={canEditStatement}
+                canManageHoldings={
+                  canEditStatement && selectedHoldingId !== "synthetic-cash-balance"
+                }
                 onManageEntries={() => {
                   if (!isHoldingsEditing) {
                     const committed = lastCommittedHoldingsPortfolioRef.current;

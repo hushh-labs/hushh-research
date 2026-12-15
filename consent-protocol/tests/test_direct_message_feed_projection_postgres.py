@@ -575,6 +575,55 @@ def test_delivery_replay_and_rollback_preserve_encrypted_history_and_rls(
     )
 
 
+@pytest.mark.parametrize(
+    "visibility_column", ["deleted_for_recipient_at", "deleted_for_everyone_at"]
+)
+def test_attachment_read_waits_for_competing_deletion(
+    projection_db, monkeypatch, visibility_column
+):
+    from hushh_mcp.services.direct_messages_service import DirectMessagesError
+
+    _seed_people(projection_db)
+    service = _message_service(projection_db, monkeypatch)
+    raw = b"%PDF-1.4\nprivate document"
+    sent = service.send_message(
+        "alice",
+        recipient_user_id="bob",
+        content="",
+        attachment={
+            "name": "private.pdf",
+            "mimeType": "application/pdf",
+            "data": base64.urlsafe_b64encode(raw).decode().rstrip("="),
+        },
+    )
+    conversation, message = sent["conversation"]["id"], sent["message"]["id"]
+    entered = Event()
+    original = service._message_for_participant
+
+    def observe(*args, **kwargs):
+        entered.set()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_message_for_participant", observe)
+    # Hold the row until after the concurrent reader tries to acquire its
+    # share lock. The reader must observe the committed deletion, not bytes.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with projection_db.engine.begin() as connection:
+            connection.execute(
+                text(
+                    f"UPDATE messages SET {visibility_column}=clock_timestamp() WHERE id=CAST(:id AS UUID)"
+                ),
+                {"id": message},
+            )
+            read = pool.submit(service.get_attachment, "bob", conversation, message)
+            assert entered.wait(5)
+            time.sleep(0.2)
+            assert not read.done()
+        with pytest.raises(DirectMessagesError) as denied:
+            read.result(timeout=5)
+    assert denied.value.code == "DIRECT_MESSAGE_NOT_FOUND"
+
+
 def test_voice_bytes_reply_and_attachment_authority_round_trip(projection_db, monkeypatch):
     from hushh_mcp.services.direct_messages_service import DirectMessagesError
 

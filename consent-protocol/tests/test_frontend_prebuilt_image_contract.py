@@ -245,8 +245,12 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
                 mail_env_tail, 'MAIL_API_ENDPOINT=${_MAIL_API_ENDPOINT}${stage_backend_env}"'
             )
             cmd_anchor = "cmd=(\n  gcloud run deploy"
+            historical["substitutions"]["_TRAFFIC_POSTURE"] = "live"
             min_parse_prefix = (
-                'if [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then\n'
+                'if [[ "${_TRAFFIC_POSTURE}" == stage_dark ]]; then\n'
+                '  [[ "${_DEPLOY_ENV}" == production && "${_CLOUD_RUN_NO_TRAFFIC}" == true && -n "$stage_backend_env" ]] || exit 1\n'
+                '  frontend_min_flags=("--min-instances=0")\n'
+                'elif [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then\n'
                 '  frontend_raw_min="${_CLOUD_RUN_MIN_INSTANCES}"\n'
                 "  frontend_min_flags=(\n"
                 '    "--min=$${frontend_raw_min%%:*}"\n'
@@ -264,6 +268,7 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
                 cmd_anchor, min_parse_prefix + cmd_anchor
             )
             old_min_block = (
+                '  "--max=${_CLOUD_RUN_MAX_INSTANCES}"\n'
                 '  "--min=${_CLOUD_RUN_MIN_INSTANCES}"\n'
                 '  "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}"\n'
                 '  "--min-instances=0"\n'
@@ -273,6 +278,16 @@ def test_recorded_recovery_frontend_recipes_preserve_the_reviewed_build_contract
             )
             assert deploy_step["args"][1].count(old_min_block) == 1
             deploy_step["args"][1] = deploy_step["args"][1].replace(old_min_block, new_min_block)
+            old_iam = 'if [[ -z "${_SECRET_PREFIX}" ]]; then\n  cmd+=("--allow-unauthenticated")'
+            new_iam = (
+                'if [[ "${_TRAFFIC_POSTURE}" != stage_dark ]]; then\n'
+                '  cmd+=("--max=${_CLOUD_RUN_MAX_INSTANCES}")\n'
+                "fi\n"
+                'if [[ -z "${_SECRET_PREFIX}" && "${_TRAFFIC_POSTURE}" != stage_dark ]]; then\n'
+                '  cmd+=("--allow-unauthenticated")'
+            )
+            assert deploy_step["args"][1].count(old_iam) == 1
+            deploy_step["args"][1] = deploy_step["args"][1].replace(old_iam, new_iam)
         assert historical == reviewed
     assert changed == 3
 

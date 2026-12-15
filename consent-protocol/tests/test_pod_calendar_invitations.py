@@ -1,6 +1,7 @@
 """Invitations for a private custody: the owner's own session, the agent's own login, allowlisted answers."""
 
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi import HTTPException
@@ -69,6 +70,9 @@ def _raw(identity="invite-1", **over):
 
 
 class _Schedule:
+    # What the service says about the one organisation whose calendars stayed hidden.
+    workspace_domain: Any = "Example.COM"
+
     def __init__(self):
         self.reads, self.decisions, self.replies, self.day_views = [], [], [], []
 
@@ -124,6 +128,7 @@ class _Schedule:
         return {
             "date": kwargs["date"],
             "time_zone": kwargs["time_zone"],
+            "workspace_domain": self.workspace_domain,
             "you": {
                 "complete": False,
                 "accounts": [
@@ -424,6 +429,26 @@ def test_the_day_view_is_read_for_the_invitation_the_list_named_and_carries_only
     ):
         assert _post(served, DAY_VIEW, {**WINDOW, "id": _digest(), **refused}).status_code == 422
     assert len(served.schedule.day_views) == 1
+
+
+def test_the_day_view_names_the_hidden_work_domain_only_as_a_bare_domain(served):
+    first = _post(served, DAY_VIEW, {**WINDOW, "id": _digest(), "date": DAY})
+    assert first.status_code == 200 and first.json()["workspace_domain"] == "example.com"
+    # Anything that is an address, a path, free text or not text at all is dropped, never relayed to the owner.
+    for value in (
+        None,
+        "",
+        7,
+        "someone@example.com",
+        "example.com/login",
+        "two words.com",
+        "example",
+        "x" * 300 + ".com",
+    ):
+        served.schedule.workspace_domain = value
+        answered = _post(served, DAY_VIEW, {**WINDOW, "id": _digest(), "date": DAY})
+        assert answered.status_code == 200
+        assert answered.json()["workspace_domain"] is None, value
 
 
 def test_a_chosen_days_openings_carry_the_accounts_and_never_a_provider_id():

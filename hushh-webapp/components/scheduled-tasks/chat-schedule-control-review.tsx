@@ -62,7 +62,7 @@ export function ChatScheduleControlReview({
   useEffect(() => {
     const requestScope = new AbortController();
     request.current = requestScope;
-    void client.status(requestScope.signal).then(value => {
+    void client.status(requestScope.signal, ONE_TASK_TEMPLATE).then(value => {
       if (!requestScope.signal.aborted) setStatus(value);
     }).catch(() => {
       if (!requestScope.signal.aborted) setError("Could not load scheduled runs. Check your agent and ask again.");
@@ -175,9 +175,9 @@ export function ChatScheduleControlReview({
           {canReview && vaultOwnerToken && (reviewing
             ? <ScheduledRunApprovalDialog inline key={`${task.id}:${task.revision}`}
               task={task} client={client} vaultOwnerToken={vaultOwnerToken} onExit={exitReview} />
-            : <Button type="button" disabled={disabled || acting} onClick={() => setReviewing(true)}>Review action</Button>)}
+            : <Button className="min-h-11" type="button" disabled={disabled || acting} onClick={() => setReviewing(true)}>Review action</Button>)}
           {!reviewing && canCancel && (
-            <Button
+            <Button className="min-h-11"
               type="button"
               variant="plain"
               disabled={disabled || acting || attempted.current}
@@ -191,15 +191,15 @@ export function ChatScheduleControlReview({
       task ? <>
         <p className="font-medium">{task.title}</p>
         <p className="text-muted-foreground">
-          {task.repeat} · {formatLocalScheduleDateTime(task.next_run_at)}
+          {task.repeat} · {formatLocalScheduleDateTime(task.next_run_at, task.timezone)}
         </p>
         <div className="flex flex-wrap gap-2">
-          {canControl && <Button type="button" disabled={disabled || acting || attempted.current}
+          {canControl && <Button className="min-h-11" type="button" disabled={disabled || acting || attempted.current}
             onClick={() => void runControlOperation(cancelOp ? "cancel" : pause ? "pause" : "resume")}>
             {pendingOperation === offer.operation ? CONTROL_PROGRESS[pendingOperation] : label}
           </Button>}
           {!cancelOp && canCancel && (
-            <Button
+            <Button className="min-h-11"
               type="button"
               variant="plain"
               disabled={disabled || acting || attempted.current}
@@ -217,16 +217,16 @@ export function ChatScheduleControlReview({
       </> : matches.length ? <>
         <p>Which run do you mean?</p>
         <div className="flex flex-wrap gap-2">
-          {matches.map(item => <Button key={item.id} type="button" variant="plain" disabled={disabled}
-            onClick={() => setSelectedId(item.id)}>{item.title} · {item.repeat} · {formatLocalScheduleDateTime(item.next_run_at)}</Button>)}
+          {matches.map(item => <Button className="h-auto min-h-11 whitespace-normal" key={item.id} type="button" variant="plain" disabled={disabled}
+            onClick={() => setSelectedId(item.id)}>{item.title} · {item.repeat} · {formatLocalScheduleDateTime(item.next_run_at, item.timezone)}</Button>)}
         </div>
       </> : <>
         <p>{showOtherRuns ? "There are no runs that can be changed right now."
           : offer.referToLast ? "I could not find a recent run to change in this chat."
           : "No scheduled runs match that name."}</p>
-        {!showOtherRuns && tasks.length > 0 && <Button type="button" variant="plain" disabled={disabled}
+        {!showOtherRuns && tasks.length > 0 && <Button className="min-h-11" type="button" variant="plain" disabled={disabled}
           onClick={() => setShowOtherRuns(true)}>Choose another run</Button>}
       </>}
-    {!reviewing && <Button type="button" variant="plain" disabled={acting} onClick={onDismiss}>Dismiss</Button>}
+    {!reviewing && <Button className="min-h-11" type="button" variant="plain" disabled={acting} onClick={onDismiss}>Dismiss</Button>}
   </section>;
 }

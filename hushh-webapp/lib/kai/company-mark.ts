@@ -32,6 +32,7 @@ const localCompanyMarks = new Map([
   ["SAP", "/brand/email-domains/sap.png"],
   ["SONY", "/brand/email-domains/sony.png"],
   ["SPOT", "/brand/email-domains/spotify.png"],
+  ["SPY", "/brand/holdings/spdr.svg"],
   ["TEAM", "/brand/email-domains/atlassian.png"],
   ["TSLA", "/brand/email-domains/tesla.png"],
   ["UBER", "/brand/email-domains/uber.png"],

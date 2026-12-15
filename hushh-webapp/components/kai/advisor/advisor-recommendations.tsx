@@ -12,6 +12,11 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { KaiProfileService } from "@/lib/services/kai-profile-service";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import { derivePortfolioRiskBucket, type RiskClassifiableHolding } from "@/lib/kai/portfolio-risk";
+import {
+  marketFromHoldings,
+  readRememberedPortfolioMarketRegion,
+  readSelectedMarketRegion,
+} from "@/lib/kai/market-region";
 import { requireFinanceSession, type FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import { advisorRequest } from "@/lib/advisor-review/service";
 import type { AdvisorCandidate } from "@/lib/advisor-review/contract";
@@ -55,7 +60,36 @@ export type EnrichedAdvisorMatch = {
   isNearby: boolean;
 };
 
-function detectDefaultCountry(): AdvisorCountryCode {
+function detectDefaultCountry(userId?: string): AdvisorCountryCode {
+  if (userId) {
+    // Prefer the user's active Market region or portfolio holdings region (e.g. USD/US portfolio)
+    // before falling back to browser timezone so a US portfolio defaults to United States.
+    const selectedRegion = readSelectedMarketRegion(userId);
+    if (selectedRegion === "US" || selectedRegion === "IN") {
+      return selectedRegion;
+    }
+    const rememberedRegion = readRememberedPortfolioMarketRegion(userId);
+    if (rememberedRegion === "US" || rememberedRegion === "IN") {
+      return rememberedRegion;
+    }
+    const cache = CacheService.getInstance();
+    const cached =
+      cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
+      cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
+    const portfolioObj =
+      cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
+        ? (cached.portfolio as Record<string, unknown>)
+        : cached;
+    const holdings = (portfolioObj && Array.isArray(portfolioObj.holdings) ? portfolioObj.holdings : []) as Array<{
+      symbol?: string | null;
+      currency?: string | null;
+      iso_currency_code?: string | null;
+    }>;
+    const inferredRegion = marketFromHoldings(holdings);
+    if (inferredRegion === "US" || inferredRegion === "IN") {
+      return inferredRegion;
+    }
+  }
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
     if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta") return "IN";
@@ -323,7 +357,9 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
   const [error, setError] = useState<string | null>(null);
   const [matches, setMatches] = useState<EnrichedAdvisorMatch[]>([]);
   const [fallbackMatches, setFallbackMatches] = useState<EnrichedAdvisorMatch[]>([]);
-  const [country, setCountry] = useState<AdvisorCountryCode>(() => detectDefaultCountry());
+  const [country, setCountry] = useState<AdvisorCountryCode>(() =>
+    detectDefaultCountry(context.userId),
+  );
   const [postalInput, setPostalInput] = useState("");
   const [radiusMiles, setRadiusMiles] = useState(25);
   const [appliedLocation, setAppliedLocation] = useState<AppliedAdvisorLocation | null>(null);

@@ -79,22 +79,18 @@ direct source push.
 
 ## Runtime Terminals
 
-Telemetry-first default: when a coding agent is driving the work, run the server
-IN the agent's own terminal session (in-process / background terminal) so the
-agent streams live logs, errors, and telemetry directly. This is the default for
-agent-run servers because direct log access is required for monitoring and fast
-fix loops. Use a visible OS terminal window only when the developer explicitly
-asks to watch logs themselves, or when the agent has no managed terminal.
+### Start with the smallest failing journey
 
-Canonical local runtime = THREE separate in-session terminals, one per
-component, launched from the root workspace aligned on the active base (`dev` by default, or `uat` when explicitly validating UAT) unless an isolated worktree test is explicitly needed and torn down after completion. There is no combined `stack` command — it was removed so each
-component's telemetry stays isolated and readable. Launch each canonical command
-DIRECTLY (not the `terminal` wrapper, which always pops a visible OS window),
-each as its own background/async terminal in the agent:
+1. Record the candidate commit, base and affected surface. Run the exact failing action before editing. Keep one nearby case that already works as a control. Capture status codes, timings and visible results without request bodies, personal data or credentials.
+2. Use three agent-owned terminals so proxy, backend and web logs stay separate. Start from the active base or the isolated worktree containing the change. Confirm the configured cloud project, database and pod revision. A local web page can reach shared data and a deployed pod. Use the [reviewer preflight](../../reviewer-app-testing/references/reviewer-rehearsal-preflight.md) before signed-in tests.
+3. Replay both cases after the change. For chat, verify the visible response, tool receipt and restored conversation separately. Check interruption, immediate follow-up, background return and reload. Use `?perf=1` for frame pacing and measure the first visible response separately from server completion and cold compilation.
+4. Check the fetched base against the tested commit before pushing. Inspect the intersecting change and rerun affected paths if it moved. Preserve any unique work if the earlier base is no longer an ancestor. Run hosted gates on the resulting head. A local pass cannot certify a deployed revision or physical device.
 
-1. Cloud SQL proxy — terminal 1: `./bin/hushh proxy --mode local`
-2. Backend — terminal 2: `./bin/hushh backend --mode local --reload`
-3. Frontend — terminal 3: `./bin/hushh web --mode local`
+| Order | Command | Ready when |
+| --- | --- | --- |
+| 1 | `./bin/hushh proxy --mode local` | The intended instance listens on the configured loopback port |
+| 2 | `./bin/hushh backend --mode local --reload` | The worker reports application startup complete |
+| 3 | `./bin/hushh web --mode local` | The affected route and its required API requests succeed |
 
 Session Naming Standard: At completion, name and summarize the task/session with a clear, professional, descriptive title reflecting the scope (e.g., `Fix Setup Onboarding, Morphy KYC Polish & Local Server Stack`).
 
@@ -122,23 +118,65 @@ Notes:
 2. Backend (`./bin/hushh backend --mode local --reload`) runs uvicorn on `:8000`
    (ENVIRONMENT=development for local). Confirm: `Uvicorn running on
    http://127.0.0.1:8000` and `Application startup complete`.
-3. Frontend (`./bin/hushh web --mode local`) runs bounded-memory webpack on
-   `:3000`; reserve `-- --turbopack` for attended profiling sessions.
+3. The frontend uses Turbopack on `:3000`. If the worktree has a verified shared
+   dependency link outside the resolver root and Turbopack cannot resolve Next,
+   stop only that web process. Keep the activated local profile and use
+   `npm --prefix hushh-webapp run dev:webpack -- --hostname 127.0.0.1 --port 3000`.
+   Check the package manifest and lockfile match the dependency owner. Never
+   install through the link. Follow the host resource guard for both commands.
 
-To confirm all three are healthy in-session: `./bin/hushh doctor --mode local`,
-`curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/docs` (expect 200),
-web origin `http://localhost:3000`, and `lsof -ti :6543` (proxy) / `:8000`
-(backend) / `:3000` (frontend) each showing a bound listener.
+### Connected Chat on localhost
+
+Run `./bin/hushh doctor --mode local` and check the owner and address of each
+listener with `lsof -nP -iTCP -sTCP:LISTEN`. A page load only proves the web
+server answered. Before a signed rehearsal, check the following in order.
+
+1. Use the exact browser origin, including scheme, hostname and port. Dev allows
+   `http://localhost:3000` and `http://127.0.0.1:3000`. These have separate browser
+   storage. If a teammate owns `[::1]:3000`, use the IPv4 command above only
+   after confirming `127.0.0.1:3000` is free. Keep other sessions untouched.
+2. In a headless browser, verify a request from that page to the local API
+   succeeds. Check the Dev gateway preflight for the intended method and
+   headers. An HTTP 204 without a matching `Access-Control-Allow-Origin`
+   blocks the browser. Use an admitted origin instead of widening CORS.
+3. Record the web and API commits separately from the serving gateway and Pod
+   images. Compare the platform digest when the published image is an index.
+   A prepared image or a ready standby alone cannot identify the owner's
+   running Pod. Keep synthetic loopback storage separate from personal vaults.
+4. Report cold compilation, first visible text, tool completion and restored
+   state separately. Label the runtime profile and active capabilities when
+   measuring prompt size. Keep signed-in browser work in the background and
+   leave the person's selected tab and focus unchanged.
+
+Before running the local pre-PR checks, compare `git diff --stat origin/dev...HEAD`
+with `git diff --stat origin/dev HEAD` using the freshly fetched destination.
+The first shows your changes since the common ancestor. The check selector
+uses the second. If upstream changes pull unrelated code into the check,
+reconcile the destination once and rerun the affected checks on the combined
+tree. Preserve the history of published branches.
+
+Before a shared Dev deployment, run the workflow's read-only release input
+check from the reviewed Main checkout. Use the freshly fetched Dev candidate
+and Main control commits. A green application check alone can miss a changed
+sandbox reconciler. If the check fails, sync the reviewed tooling downstream
+and qualify the new commit before dispatch.
+
+```bash
+sha=$(git rev-parse origin/dev)
+main=$(git rev-parse origin/main)
+PYTHONPATH=scripts/ci python3 - "$sha" "$main" <<'PY'
+import sys
+from uat_exact_ci import verify_privileged_release_inputs
+verify_privileged_release_inputs(sys.argv[1], sys.argv[2])
+PY
+```
 
 ### Native restart playbook (agent-driven)
 
 1. Prefer the built-in hot-reload first: with `--reload` running, a code change
    restarts the backend worker automatically — no manual restart needed.
-2. For a full restart, stop the relevant agent-managed terminal cleanly (kill
-   the managed terminal/process), then verify the ports are free before
-   relaunching: `lsof -ti :6543` (proxy), `:8000` (backend), and `:3000`
-   (frontend) should each be empty; if a stray listener remains, terminate it
-   before relaunch.
+2. For a full restart, stop only the affected task-owned process. Confirm
+   its listener has closed on the intended address before relaunching.
 3. Relaunch the same in-session command(s) from the three-terminal list; keep
    each terminal in the agent so telemetry resumes streaming immediately.
    Restart only the component that changed — e.g. backend code edits restart the

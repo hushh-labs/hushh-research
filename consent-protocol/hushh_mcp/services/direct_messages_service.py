@@ -1024,10 +1024,11 @@ class DirectMessagesService:
         *,
         include_hidden: bool = False,
         for_update: bool = False,
+        for_share: bool = False,
     ) -> dict[str, Any] | None:
         """Read one message through the same participant-only projection as history."""
 
-        if for_update:
+        if for_update or for_share:
             # Whole-chat deletion locks conversation before messages. Hold the
             # same parent-first order before the reaction trigger reads it too.
             conversation = self._execute_one(
@@ -1043,8 +1044,8 @@ class DirectMessagesService:
             )
             if conversation is None:
                 return None
-            locked = self._execute_one(
-                """
+            if for_update:
+                lock_query = """
                 SELECT message.id
                 FROM messages message
                 JOIN conversations conversation ON conversation.id = message.conversation_id
@@ -1054,7 +1055,21 @@ class DirectMessagesService:
                     conversation.participant_a_user_id, conversation.participant_b_user_id
                   )
                 FOR UPDATE OF message
-                """,
+                """
+            else:
+                lock_query = """
+                SELECT message.id
+                FROM messages message
+                JOIN conversations conversation ON conversation.id = message.conversation_id
+                WHERE message.id = CAST(:message_id AS UUID)
+                  AND message.conversation_id = CAST(:conversation_id AS UUID)
+                  AND :viewer_user_id IN (
+                    conversation.participant_a_user_id, conversation.participant_b_user_id
+                  )
+                FOR SHARE OF message
+                """
+            locked = self._execute_one(
+                lock_query,
                 {
                     "viewer_user_id": viewer_user_id,
                     "conversation_id": conversation_id,
@@ -2087,49 +2102,57 @@ class DirectMessagesService:
         viewer = self._normalize_user_id(viewer_user_id, field="viewerUserId")
         conversation_key = self._normalize_conversation_id(conversation_id)
         message_key = self._normalize_message_id(message_id)
-        row = self._message_for_participant(viewer, conversation_key, message_key)
-        hidden = row and (
-            row.get("deleted_for_everyone_at") is not None
-            or row.get("deleted_for_sender_at") is not None
-            and row.get("sender_user_id") == viewer
-            or row.get("deleted_for_recipient_at") is not None
-            and row.get("sender_user_id") != viewer
-        )
-        if not row or hidden:
-            raise DirectMessagesError(
-                "DIRECT_MESSAGE_NOT_FOUND", "Message was not found.", status_code=404
+        # Keep the participant's visibility decision and byte read in one
+        # transaction. The shared row lock allows concurrent readers while a
+        # delete waits, and rechecks visibility if a deletion won the race.
+        with self._transaction() as connection:
+            row = self._message_for_participant(
+                viewer, conversation_key, message_key, for_share=connection is not None
             )
-        _, metadata = _opened_message_content(self._cipher.open(row))
-        if not metadata:
-            raise DirectMessagesError(
-                "DIRECT_MESSAGE_ATTACHMENT_NOT_FOUND", "Attachment was not found.", status_code=404
+            hidden = row and (
+                row.get("deleted_for_everyone_at") is not None
+                or row.get("deleted_for_sender_at") is not None
+                and row.get("sender_user_id") == viewer
+                or row.get("deleted_for_recipient_at") is not None
+                and row.get("sender_user_id") != viewer
             )
-        stored = self._execute_one(
-            """SELECT ciphertext, iv, size_bytes FROM direct_message_attachments
-               WHERE message_id=CAST(:message_id AS UUID)""",
-            {"message_id": message_key},
-        )
-        if not stored:
-            raise DirectMessagesError(
-                "DIRECT_MESSAGE_ATTACHMENT_UNAVAILABLE",
-                "This attachment could not be opened. Please try again later.",
-                status_code=503,
+            if not row or hidden:
+                raise DirectMessagesError(
+                    "DIRECT_MESSAGE_NOT_FOUND", "Message was not found.", status_code=404
+                )
+            _, metadata = _opened_message_content(self._cipher.open(row))
+            if not metadata:
+                raise DirectMessagesError(
+                    "DIRECT_MESSAGE_ATTACHMENT_NOT_FOUND",
+                    "Attachment was not found.",
+                    status_code=404,
+                )
+            stored = self._execute_one(
+                """SELECT ciphertext, iv, size_bytes FROM direct_message_attachments
+                   WHERE message_id=CAST(:message_id AS UUID)""",
+                {"message_id": message_key},
             )
-        content = self._cipher.open_attachment(
-            {
-                **stored,
-                "conversation_id": conversation_key,
-                "message_id": message_key,
-                "sender_user_id": row["sender_user_id"],
-            }
-        )
-        if len(content) != int(stored["size_bytes"]) or len(content) != metadata["size"]:
-            raise DirectMessagesError(
-                "DIRECT_MESSAGE_ATTACHMENT_UNAVAILABLE",
-                "This attachment could not be opened. Please try again later.",
-                status_code=503,
+            if not stored:
+                raise DirectMessagesError(
+                    "DIRECT_MESSAGE_ATTACHMENT_UNAVAILABLE",
+                    "This attachment could not be opened. Please try again later.",
+                    status_code=503,
+                )
+            content = self._cipher.open_attachment(
+                {
+                    **stored,
+                    "conversation_id": conversation_key,
+                    "message_id": message_key,
+                    "sender_user_id": row["sender_user_id"],
+                }
             )
-        return {"content": content, "mimeType": metadata["mimeType"], "name": metadata["name"]}
+            if len(content) != int(stored["size_bytes"]) or len(content) != metadata["size"]:
+                raise DirectMessagesError(
+                    "DIRECT_MESSAGE_ATTACHMENT_UNAVAILABLE",
+                    "This attachment could not be opened. Please try again later.",
+                    status_code=503,
+                )
+            return {"content": content, "mimeType": metadata["mimeType"], "name": metadata["name"]}
 
     def delete_conversation(self, viewer_user_id: str, conversation_id: str) -> dict[str, Any]:
         """Hide existing history for this participant; preserve the peer's copy.

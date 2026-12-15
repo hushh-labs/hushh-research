@@ -6,6 +6,7 @@ import { connectionAvatarInitials } from "@/components/connections/connection-pe
 import { overviewFacts } from "@/components/kai/views/portfolio-display-facts";
 import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
 import { sinceBought } from "@/lib/kai/portfolio-performance";
+import { localCompanyMark, matchesLocalCompanyMark } from "@/lib/kai/company-mark";
 import type { PortfolioData } from "@/components/kai/types/portfolio";
 import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
 
@@ -159,5 +160,10 @@ describe("Issue #10926 Finance P0 fixes", () => {
     expect(facts.change).toBeCloseTo(bought!.gain, 2);
     expect(facts.changePct).toBeCloseTo(bought!.pct!, 2);
     expect(facts.unitemizedBalance).toBeCloseTo(6_896.64, 2);
+  });
+
+  it("provides a local SPDR mark for SPY so ETF avatars never render blank white", () => {
+    expect(localCompanyMark("SPY")).toBe("/brand/holdings/spdr.svg");
+    expect(matchesLocalCompanyMark("SPY", "SPDR S&P 500 ETF Trust")).toBe(true);
   });
 });

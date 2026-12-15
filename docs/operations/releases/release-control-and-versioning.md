@@ -97,7 +97,9 @@ stateDiagram-v2
 ```
 
 - **Never rebuild mutable trunk at Production cutover:** Freezing `v26.M.N` locks one signed manifest of Web, Backend, and Private Pod image digests plus database and mobile compatibility floors. Downstream rings promote that exact verified bundle.
-- **Cold Dark Staging costs zero idle pod compute:** Staging revisions on `stage.one.hussh.ai` and `stage.api.hussh.ai` carry `0%` public traffic while the Production sandbox warm pool stays scaled to `0` idle pods until active rehearsal or cutover.
+- **Cold dark staging** keeps the public web, API and sandbox Edge revisions serving 100% of traffic. Each staged web and API revision receives the `stage` tag at 0%. The staged API uses a separate Edge tag and a dedicated sandbox pool with zero idle pods. Shared Sentinel configuration, public service scaling and IAM stay unchanged.
+- **Before staging** verify that the serving Edge targets the live API. If it targets stage, stop before moving the tag. Dark staging may observe the shared schema and verify the active account-deletion boundary. A required migration, deletion fence or live routing correction needs a separately governed production transition. Never use a dark status receipt as the live rollback source.
+- **Capacity and completion** require separate reservations for the staged API and independent fallback. Each is limited to two instances. Keep the SQL reserve, existing revisions and active worker in the calculation. After staging, verify exact tags, public traffic, the staged Edge route, health and retained capacity. Record owner acceptance separately. Release health alone does not prove private owner isolation.
 - **Zero-click-gate safety:** Trunk holds unpromoted trains safely behind `deploy/production-dark-stage-hold.json` without adding manual reviewer click-gates. Urgent Production fixes branch cleanly from the live serving `v26.M.N` tag so held trunk work never leaks into a live hotfix.
 
 ### 5. Two Places to Check What Is Live in Five Seconds

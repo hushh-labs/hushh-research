@@ -215,6 +215,7 @@ export function AdvisorDiscovery({ context, onChoose }: {
         ? `★ ${person.rating.toFixed(1)} (${person.reviewCount})`
         : "Verified · No reviews yet";
     const trustParts = [
+      person.firmName || null,
       regLabel,
       feeLabel,
       person.locality || null,

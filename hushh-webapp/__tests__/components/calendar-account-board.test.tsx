@@ -6,6 +6,8 @@ import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
 import { calendarDate } from "@/components/calendar/calendar-schedule-presentation";
 import { clearScheduleBriefAnswers } from "@/components/calendar/use-schedule-brief";
+import { CacheService } from "@/lib/services/cache-service";
+import { invalidateScheduleSnapshots } from "@/lib/calendar/calendar-schedule-resource";
 
 const mocks = vi.hoisted(() => ({
   readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
@@ -118,6 +120,8 @@ describe("three-account Calendar board", () => {
       accounts: board.accounts.map(account => ({ account_id: account.account_id, google_email: account.google_email, connection_status: "connected", status: "complete", events: account.events, unreadable_calendars: [] })) }));
     mocks.readLibrary.mockRejectedValue(new Error("Meeting files are checked in their own tests"));
     clearScheduleBriefAnswers();
+    // Every test starts like a fresh page load: no remembered Schedule from an earlier test.
+    CacheService.getInstance().clear();
     mocks.readBrief.mockResolvedValue({ model_ran: true, items: [] });
     mocks.readWorkspace.mockRejectedValue(new Error("Notes are read in their own tests"));
     mocks.fileStates.notes = "unavailable"; mocks.fileStates.recording = "unavailable";
@@ -140,6 +144,27 @@ describe("three-account Calendar board", () => {
   });
 
   afterEach(() => vi.useRealTimers());
+
+  it("clears day and range snapshots for every coverage level of the changed owner", async () => {
+    const cache = CacheService.getInstance();
+    const keys = new Set<string>();
+    const unsubscribe = cache.subscribe(event => {
+      if (event.type === "set" && event.key.startsWith("calendar_schedule_")) keys.add(event.key);
+    });
+    try {
+      const view = render(page());
+      await waitFor(() => expect(keys.size).toBe(2));
+      view.rerender(page({ ...status, unsupported_account_count: 1 }));
+      await waitFor(() => expect(keys.size).toBe(4));
+      expect(mocks.readRange).toHaveBeenLastCalledWith(expect.objectContaining({ unsupportedAccountCount: 1 }));
+      invalidateScheduleSnapshots("other");
+      for (const key of keys) expect(cache.peek(key)).not.toBeNull();
+      invalidateScheduleSnapshots("owner");
+      for (const key of keys) expect(cache.peek(key)).toBeNull();
+    } finally {
+      unsubscribe();
+    }
+  });
 
   it("offers Add account in the top-right account menu only while fewer than three accounts are connected and the runtime admits another", async () => {
     // Like Mail's mailbox menu. Three is a menu rule, not the capacity: the backend keeps five, nothing

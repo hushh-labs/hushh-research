@@ -82,7 +82,7 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!saving && plan.title.trim() && plan.outcome.trim()) {
-      onSave({ ...plan, steps: editing ? undefined : draftTasks.map(task => task.title.trim()).filter(Boolean) });
+      onSave({ ...plan, steps: editing && !initial.steps ? undefined : draftTasks.map(task => task.title.trim()).filter(Boolean) });
     }
   }
 
@@ -111,7 +111,7 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
           <Input id={id + "-target-date"} type="date" value={plan.targetDate ?? ""}
             onChange={event => setPlan({ ...plan, targetDate: event.target.value || null })} />
         </div>
-        {!editing ? (
+        {!editing || initial.steps ? (
           <fieldset className="min-w-0 space-y-2">
             <legend className="ui-text-form-label">{initial.steps ? "Proposed tasks" : "New tasks"}</legend>
             {draftTasks.map((task, index) => (
@@ -154,14 +154,14 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
       </fieldset>
       {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="none" onClick={onCancel} disabled={saving || saveRecovery?.checking}>
+        <Button className="min-h-11" type="button" variant="none" onClick={onCancel} disabled={saving || saveRecovery?.checking}>
           {saveRecovery ? "Close review" : "Cancel"}
         </Button>
-        {saveRecovery ? <Button type="button" variant="none" onClick={saveRecovery.onCheckStatus}
+        {saveRecovery ? <Button className="min-h-11" type="button" variant="none" onClick={saveRecovery.onCheckStatus}
           disabled={saveRecovery.checking}>{saveRecovery.checking ? "Checking…" : "Check status"}</Button> : null}
-        <Button type="submit" disabled={saving || !plan.title.trim() || !plan.outcome.trim() ||
+        <Button className="min-h-11" type="submit" disabled={saving || !plan.title.trim() || !plan.outcome.trim() ||
           (saveRecovery && (saveRecovery.checking || !saveRecovery.canRetry))}>
-          {saving ? "Saving…" : saveRecovery ? "Retry save" : "Save goal"}
+          {saving ? "Saving…" : saveRecovery ? "Retry save" : editing ? "Save changes" : "Save goal"}
         </Button>
       </div>
     </form>
