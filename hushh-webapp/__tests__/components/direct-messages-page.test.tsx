@@ -381,6 +381,76 @@ describe("DirectMessagesPage", () => {
     return { create, revoke, enterViewport, decode };
   }
 
+  it("keeps message info current through receipt refresh and hides it when the row is removed", async () => {
+    mocks.liveMessageEvents = true;
+    let stream!: ReadableStreamDefaultController<Uint8Array>;
+    mocks.openEvents.mockResolvedValueOnce(new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } })));
+    const outgoing = { ...visibleMessage, senderIsViewer: true, deliveredAt: null };
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [outgoing], canSend: true, nextBefore: null });
+    renderConnectionThread();
+    fireEvent.contextMenu(await screen.findByText(outgoing.content));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
+    const dialog = screen.getByRole("dialog", { name: "Message info" });
+    expect(dialog).toHaveTextContent("Awaiting receipt");
+    const updated = { ...outgoing, deliveredAt: "2026-10-06T10:02:00Z", readAt: "2026-10-06T10:03:00Z" };
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [updated], canSend: true, nextBefore: null });
+    await act(async () => stream.enqueue(new TextEncoder().encode("event: direct_message\ndata: {\"conversationId\":\"conversation-1\"}\n\n")));
+    await waitFor(() => expect(dialog).toHaveTextContent("Confirmed"));
+    expect(dialog.querySelectorAll("time")).toHaveLength(2);
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [{ ...updated, deletedForEveryoneAt: "2026-10-06T10:04:00Z" }], canSend: true, nextBefore: null });
+    await act(async () => stream.enqueue(new TextEncoder().encode("event: direct_message\ndata: {\"conversationId\":\"conversation-1\"}\n\n")));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument());
+  });
+
+  it.each(["route", "owner"])("retires message info across a %s change", async boundary => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null });
+    const view = renderConnectionThread();
+    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
+    const dialog = screen.getByRole("dialog", { name: "Message info" });
+    expect(dialog).not.toHaveTextContent("Read");
+    if (boundary === "route") mocks.search = "";
+    else {
+      mocks.user = { uid: "different-owner", getIdToken: vi.fn().mockResolvedValue("other-token") };
+      act(() => publishValidatedAuthSessionOwner("different-owner"));
+    }
+    view.rerender(connectionThread());
+    expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument();
+    if (boundary === "route") {
+      mocks.search = "person=person-1";
+      view.rerender(connectionThread());
+      await screen.findByText(visibleMessage.content);
+      expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument();
+    }
+  });
+
+  it("returns focus to the message options after closing message info", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null });
+    renderConnectionThread();
+    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Message info" })).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Message options" })).toHaveFocus());
+  });
+
+  it.each(["lock", "token"])("retires message info without stealing focus after a vault %s change", async boundary => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage], canSend: true, nextBefore: null });
+    const vault = { vaultKey: "ab".repeat(32), vaultOwnerToken: "test-owner-token", isVaultUnlocked: true };
+    const content = (value: typeof vault) => <VaultContext.Provider value={value as never}><ConnectionThread /></VaultContext.Provider>;
+    const view = render(content(vault));
+    fireEvent.contextMenu(await screen.findByText(visibleMessage.content));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
+    expect(screen.getByRole("dialog", { name: "Message info" })).toBeVisible();
+    const options = screen.getByRole("button", { name: "Message options", hidden: true });
+    const focus = vi.spyOn(options, "focus");
+    view.rerender(content({ ...vault, ...(boundary === "lock" ? { isVaultUnlocked: false, vaultKey: "" } : { vaultOwnerToken: "replacement-token" }) }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument());
+    await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+    expect(focus).not.toHaveBeenCalled();
+    view.rerender(content(vault));
+    expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument();
+  });
+
   it("confirms whole-chat deletion and removes it only after acknowledgment", async () => {
     const invalidateFeed = vi.spyOn(CacheSyncService, "onFeedHistoryMutated");
     let finish!: () => void;
