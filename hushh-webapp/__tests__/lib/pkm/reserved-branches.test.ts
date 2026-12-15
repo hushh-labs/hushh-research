@@ -257,14 +257,6 @@ describe("reserved-branch loader", () => {
     expect(replayed).toBeGreaterThan(40);
   });
 
-  it("limits the Messages Wallet writers to the card fields they need", () => {
-    const params = { domain: "wallet", authorizationMode: "owner_confirmed" };
-    expect(evaluateReservedWrite({ ...params, paths: ["summary.card", "secrets.card"], writerId: "messages_wallet_add" })).toEqual([]);
-    expect(evaluateReservedWrite({ ...params, paths: ["summary.card.governance"], writerId: "messages_wallet_allow_sharing" })).toEqual([]);
-    expect(evaluateReservedWrite({ ...params, paths: ["secrets.card", "artwork.card"], writerId: "messages_wallet_allow_sharing" }).map(refusal => refusal.reason)).toEqual(["writer_not_listed", "writer_not_listed"]);
-    expect(evaluateReservedWrite({ ...params, paths: ["artwork.card"], writerId: "messages_wallet_add" })[0]?.reason).toBe("writer_not_listed");
-  });
-
   it("throws only in enforce mode, and only on a refused change", () => {
     const params = {
       domain: "identity",

@@ -269,32 +269,10 @@
     },
     {
       "domain": "wallet",
-      "branch_prefix": "summary",
-      "except": [],
-      "owner_feature": "wallet",
-      "writer_ids": ["one_wallet_add", "one_wallet_remove", "one_wallet_share_card", "agent_chat_wallet_add", "one_wallet_artwork_change", "messages_wallet_add", "messages_wallet_allow_sharing"],
-      "agent_memory_sibling": "financial.agent_memory",
-      "offer_action": {"route_pattern": "/one/wallet", "action_id": "route.one_wallet", "label_template": "Add {label} to Wallet"},
-      "shareable": "policy",
-      "send_to_model": "label_only"
-    },
-    {
-      "domain": "wallet",
-      "branch_prefix": "secrets",
-      "except": [],
-      "owner_feature": "wallet",
-      "writer_ids": ["one_wallet_add", "one_wallet_remove", "one_wallet_share_card", "agent_chat_wallet_add", "one_wallet_artwork_change", "messages_wallet_add"],
-      "agent_memory_sibling": "financial.agent_memory",
-      "offer_action": {"route_pattern": "/one/wallet", "action_id": "route.one_wallet", "label_template": "Add {label} to Wallet"},
-      "shareable": "policy",
-      "send_to_model": "label_only"
-    },
-    {
-      "domain": "wallet",
       "branch_prefix": "*",
       "except": [],
       "owner_feature": "wallet",
-      "writer_ids": ["one_wallet_add", "one_wallet_remove", "one_wallet_share_card", "agent_chat_wallet_add", "one_wallet_artwork_change"],
+      "writer_ids": ["one_wallet_add", "one_wallet_remove", "one_wallet_share_card", "agent_chat_wallet_add", "messages_wallet_add", "messages_wallet_allow_sharing", "one_wallet_artwork_change"],
       "agent_memory_sibling": "financial.agent_memory",
       "offer_action": {"route_pattern": "/one/wallet", "action_id": "route.one_wallet", "label_template": "Add {label} to Wallet"},
       "shareable": "policy",

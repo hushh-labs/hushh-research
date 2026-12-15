@@ -55,7 +55,7 @@ it("saves a private card, requires explicit opt-in and returns only the confirme
   vi.mocked(WalletService.listCardSummaries).mockResolvedValue([allowedCard]);
   fireEvent.click(screen.getByRole("button", { name: "Allow sharing" }));
   await waitFor(() => expect(props.onConfigured).toHaveBeenCalledExactlyOnceWith("card-1"));
-  expect(WalletService.updateCardGovernance).toHaveBeenCalledWith(expect.objectContaining({ cardId: "card-1", governance: { shareable: true }, surface: "chat" }));
+  expect(WalletService.updateCardGovernance).toHaveBeenCalledWith(expect.objectContaining({ cardId: "card-1", governance: { shareable: true }, surface: "chat", source: "messages_wallet_allow_sharing" }));
   expect(WalletCardAccessService.share).not.toHaveBeenCalled();
 });
 
