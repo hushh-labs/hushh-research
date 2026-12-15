@@ -322,7 +322,9 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       if (pathname !== ROUTES.ONE_WALLET) return undefined;
       return {
         backHref: ROUTES.ONE_HOME,
-        width: "content",
+        // Location's agent column: the top bar, the tab strip and the cards
+        // under it are one measure.
+        width: "agent",
         align: "center",
         suppressFallbackTitle: true,
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Wallet" }],
@@ -455,7 +457,8 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const setupBackHref = resolveCapabilitySetupBackHref(pathname, originHref);
       return {
         backHref: setupBackHref || ROUTES.ONE_HOME,
-        width: "content",
+        // Finance renders in Location's agent column, so its top bar does too.
+        width: "agent",
         align: "center",
         suppressFallbackTitle: true,
         items: [{ label: "Finance" }],
@@ -981,7 +984,8 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        // Mail's workspace shares Location's agent column (see gmail-receipts-page.tsx).
+        width: "agent",
         align: "center",
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Mail" }],
       };
