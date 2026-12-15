@@ -10,7 +10,6 @@ from __future__ import annotations
 import argparse
 import json
 import runpy
-import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -28,7 +27,8 @@ EXPECTED_MAX_DEPTH = 1
 class SubagentBudget:
     max_threads: int
     max_depth: int
-    open_agents: int
+    host_slots: int | None
+    open_agents: int | None
     recovery_slot: int
     requested_lanes: int
     default_max_new_lanes: int
@@ -67,14 +67,26 @@ def _load_agent_config(root: Path) -> tuple[int | None, int | None, list[str]]:
 def compute_budget(
     root: Path,
     *,
-    open_agents: int,
+    open_agents: int | None,
     requested_lanes: int,
     recovery_slot: int,
     max_new_lanes: int,
     close_hung: bool,
+    host_slots: int | None = None,
+    write_paths: tuple[str, ...] = (),
 ) -> SubagentBudget:
     max_threads, max_depth, errors = _load_agent_config(root)
-    if open_agents < 0:
+    if host_slots is not None and host_slots < 1:
+        errors.append("host_slots must include at least the parent")
+    claimed: set[Path] = set()
+    for name in write_paths:
+        path = Path(name)
+        if path.is_absolute() or ".." in path.parts or not path.parts:
+            errors.append(f"expected a repository-relative file: {name}")
+        elif path in claimed:
+            errors.append(f"duplicate write claim: {path}")
+        claimed.add(path)
+    if open_agents is not None and open_agents < 0:
         errors.append("open_agents must be >= 0")
     if requested_lanes < 0:
         errors.append("requested_lanes must be >= 0")
@@ -90,12 +102,13 @@ def compute_budget(
         errors.append(f"agents.max_depth must stay {EXPECTED_MAX_DEPTH}; found {max_depth}")
 
     configured_threads = max_threads if isinstance(max_threads, int) else 0
-    effective_available = configured_threads - recovery_slot - max(open_agents, 0)
-    effective_available = max(0, effective_available)
-    if close_hung:
+    limit = min(configured_threads, host_slots) if host_slots is not None else configured_threads
+    effective_available = max(0, limit - recovery_slot - (open_agents or 0))
+    if close_hung or errors:
         effective_available = 0
-    recommended = min(max(requested_lanes, 0), max_new_lanes, effective_available)
-    safe = requested_lanes <= recommended and not errors
+    recommended = min(max(requested_lanes, 0), max(max_new_lanes, 0), effective_available)
+    verified = host_slots is not None and open_agents is not None
+    safe = verified and requested_lanes <= recommended and not errors and not close_hung
     guidance = [
         "Keep .agents/config.json at max_threads=6 and max_depth=1.",
         "Reserve one thread for recovery, synthesis, or governor-style follow-up.",
@@ -104,10 +117,13 @@ def compute_budget(
         "If close_agent hangs once in a turn, stop close/spawn attempts and continue locally.",
         "If a child returns too much output, ask it for a compact handoff instead of re-waiting.",
     ]
+    if not verified:
+        guidance.insert(0, "Estimate only. Supply verified --host-slots and --open-agents or child states before dispatch.")
     return SubagentBudget(
+        host_slots=host_slots,
         max_threads=configured_threads,
         max_depth=max_depth if isinstance(max_depth, int) else 0,
-        open_agents=max(open_agents, 0),
+        open_agents=open_agents,
         recovery_slot=recovery_slot,
         requested_lanes=max(requested_lanes, 0),
         default_max_new_lanes=max_new_lanes,
@@ -125,6 +141,7 @@ def _text(payload: SubagentBudget) -> str:
     lines = [
         "Subagent Budget",
         f"Configured cap: max_threads={payload.max_threads}, max_depth={payload.max_depth}",
+        f"Host slots including parent: {payload.host_slots if payload.host_slots is not None else 'unknown'}",
         f"Open agents supplied: {payload.open_agents}",
         f"Reserved recovery slot: {payload.recovery_slot}",
         f"Default max new lanes: {payload.default_max_new_lanes}",
@@ -148,7 +165,12 @@ def _text(payload: SubagentBudget) -> str:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Compute safe subagent fan-out budget.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
-    parser.add_argument("--open-agents", type=int, default=0)
+    parser.add_argument("--host-slots", type=int, help="Verified total host slots including parent.")
+    children = parser.add_mutually_exclusive_group()
+    children.add_argument("--open-agents", type=int)
+    children.add_argument("--child-state", action="append", choices=("running", "idle", "stalled", "cleanup-failed", "unclosed"),
+                          help="Repeat for every retained child. All consume a slot.")
+    parser.add_argument("--write-path", action="append", default=[], help="Repeat per file per owner to detect duplicate claims.")
     parser.add_argument("--requested-lanes", type=int, default=DEFAULT_MAX_NEW_LANES)
     parser.add_argument("--recovery-slot", type=int, default=DEFAULT_RECOVERY_SLOT)
     parser.add_argument("--max-new-lanes", type=int, default=DEFAULT_MAX_NEW_LANES)
@@ -165,7 +187,9 @@ def main() -> int:
     args = parse_args()
     payload = compute_budget(
         args.root.resolve(),
-        open_agents=args.open_agents,
+        host_slots=args.host_slots,
+        open_agents=len(args.child_state) if args.child_state else args.open_agents,
+        write_paths=tuple(args.write_path),
         requested_lanes=args.requested_lanes,
         recovery_slot=args.recovery_slot,
         max_new_lanes=args.max_new_lanes,

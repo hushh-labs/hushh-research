@@ -5,6 +5,9 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -215,9 +218,36 @@ def _agent_names(payload: dict[str, Any]) -> set[str]:
     return {str(lane["agent"]) for lane in payload.get("lanes", [])}
 
 
+def _budget_checks(root: Path) -> list[str]:
+    command = [sys.executable, str(ROUTER_PATH.with_name("subagent_budget.py")), "--root", str(root), "--json"]
+    host = ["--host-slots", "3"]
+    empty = host + ["--open-agents", "0"]
+    cases = [
+        ([], 2, False),
+        (host, 2, False),
+        (empty, 2, True),
+        (host + ["--open-agents", "1"], 1, False),
+        (host + ["--open-agents", "2"], 0, False),
+        (host + ["--child-state", "stalled", "--child-state", "running"], 0, False),
+        (host + ["--child-state", "cleanup-failed", "--requested-lanes", "1"], 1, True),
+        (empty + ["--close-hung"], 0, False),
+        (empty + ["--write-path", "a", "--write-path", "./a"], 0, False),
+        (empty + ["--write-path", "a", "--write-path", "b"], 2, True),
+        (["--open-agents", "0", "--host-slots", "9", "--requested-lanes", "8", "--max-new-lanes", "8"], 5, False),
+    ]
+    errors = []
+    for args, expected, safe in cases:
+        result = subprocess.run(command + args, capture_output=True, text=True)
+        payload = json.loads(result.stdout)
+        actual = (payload["recommended_new_lanes"], payload["safe_to_spawn_requested_lanes"], result.returncode)
+        if actual != (expected, safe, 0 if safe else 1):
+            errors.append(f"budget {args}: expected {expected} lanes, safe={safe}, got {actual}")
+    return errors
+
+
 def run(root: Path) -> list[str]:
     router = _load_router()
-    errors: list[str] = []
+    errors = _budget_checks(root)
     for scenario in SCENARIOS:
         payload = router.route_delegation(
             root=root,
@@ -259,7 +289,7 @@ def main() -> int:
         for error in errors:
             print(f"ERROR: {error}")
         return 1
-    print(f"Agent router smoke passed: {len(SCENARIOS)} scenarios")
+    print(f"Agent router smoke passed: {len(SCENARIOS)} routing scenarios and budget checks")
     return 0
 
 
