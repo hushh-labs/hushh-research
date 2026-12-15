@@ -111,7 +111,9 @@ def test_sc4_single_use_destroy_zeroizes_key_and_forbids_instance_reuse() -> Non
 
     receipt = manager.release_and_destroy(lease.lease_id, owner_id="owner_alice")
     assert receipt.key_zeroized is True
-    assert receipt.sandbox_terminated is True
+    assert receipt.sandbox_terminated is False
+    assert audit.entries()[-1].event_type == "SANDBOX_LOCAL_KEY_ZEROIZED"
+    assert manager.release_and_destroy(lease.lease_id, owner_id="owner_alice") == receipt
     assert all(b == 0 for b in lease.nvme_ephemeral_key)
     assert manager.warm_pool_size() == 1
 
@@ -119,6 +121,135 @@ def test_sc4_single_use_destroy_zeroizes_key_and_forbids_instance_reuse() -> Non
         manager.register_virgin_instance("sbx-virgin-001")
     assert reuse_err.value.code == SC4_SINGLE_USE_VIOLATION
     audit.verify_chain()
+
+
+@pytest.mark.parametrize("statuses", [(202,), (200,), (404,), (503, 202), (409, 409)])
+async def test_claim_delete_does_not_prove_guest_termination(monkeypatch, statuses):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
+        ClaimDeletion,
+        LiveK8sSandboxClaimClient,
+    )
+
+    router = AceComputeBackend().build_hub_sandbox_router(audit_hmac_key=b"t" * 32)
+    client = LiveK8sSandboxClaimClient(
+        api_server="https://invalid.example", on_demand_scale_pool=False
+    )
+    router.claim_client = client
+    deletes = []
+
+    def request(method, path, payload):
+        if method == "POST":
+            return 201, {
+                "metadata": {"uid": "original-claim"},
+                "status": {
+                    "sandbox": {"name": "original", "podIPs": ["192.0.2.1"]},
+                    "conditions": [{"type": "Ready", "status": "True"}],
+                },
+            }
+        assert method == "DELETE"
+        assert not any(record.nvme_ephemeral_key)
+        deletes.append((path, payload))
+        return statuses[len(deletes) - 1], {}
+
+    monkeypatch.setattr(client, "_request_json", request)
+    session = router.allocate_turn_sandbox(
+        owner_id="alice", workspace_id="ws_a", billing_space_id="bs_a"
+    )
+    record = router._sessions[session.lease_id][0]
+    with pytest.raises(SandboxAdmissionError):
+        router.teardown_turn_sandbox(session.lease_id, owner_id="bob")
+    assert any(record.nvme_ephemeral_key) and not deletes
+    for status in statuses:
+        if status in (503, 409):
+            with pytest.raises(RuntimeError):
+                router.teardown_turn_sandbox(session.lease_id, owner_id="alice")
+        else:
+            receipt = router.teardown_turn_sandbox(session.lease_id, owner_id="alice")
+            assert receipt.key_zeroized and not receipt.sandbox_terminated
+            assert session.lease_id not in router._sessions
+            assert record.claim_name == session.claim_name
+            assert record.claim_uid == "original-claim"
+            assert record.deletion is (
+                ClaimDeletion.UNKNOWN if status == 404 else ClaimDeletion.ACCEPTED
+            )
+            assert router.teardown_turn_sandbox(session.lease_id, owner_id="alice") == receipt
+        assert not any(record.nvme_ephemeral_key)
+        with pytest.raises(SandboxAdmissionError):
+            router.get_session(session.lease_id, owner_id="alice")
+        process = AsyncMock()
+        with pytest.raises(SandboxAdmissionError):
+            await router.coordinate_browser_terminal_handoff(
+                lease_id=session.lease_id,
+                owner_id="alice",
+                browser_task_id="browser",
+                proc_manager=process,
+                proc_id="proc",
+                takeover_completed=True,
+                callback_token=session.lease_id,
+            )
+        process.write_stdin.assert_not_called()
+        process.set_control_mode.assert_not_called()
+    assert len(deletes) == len(statuses)
+    for path, payload in deletes:
+        assert path.endswith("/" + session.claim_name)
+        assert payload["preconditions"] == {"uid": "original-claim"}
+
+
+def test_revocation_failure_blocks_access_and_retries_only_original_lease():
+    from unittest.mock import Mock
+
+    router = AceComputeBackend().build_hub_sandbox_router(audit_hmac_key=b"t" * 32)
+    router.sentinel_control = Mock()
+    router.sentinel_control.revoke_lease.side_effect = [TimeoutError(), 1]
+    params = dict(owner_id="alice", workspace_id="ws_a", billing_space_id="bs_a")
+    first = router.allocate_turn_sandbox(**params)
+    key = router._sessions[first.lease_id][0].nvme_ephemeral_key
+    with pytest.raises(TimeoutError):
+        router.teardown_turn_sandbox(first.lease_id, owner_id="alice")
+    assert not any(key)
+    with pytest.raises(SandboxAdmissionError):
+        router.get_session(first.lease_id, owner_id="alice")
+    replacement = router.allocate_turn_sandbox(**params)
+    assert replacement.lease_id != first.lease_id
+    receipt = router.teardown_turn_sandbox(first.lease_id, owner_id="alice")
+    assert receipt.sandbox_terminated
+    assert router.teardown_turn_sandbox(first.lease_id, owner_id="alice") == receipt
+    assert router.claim_client.deleted_claims == [first.claim_name]
+    assert router.allocate_turn_sandbox(**params).lease_id == replacement.lease_id
+    with pytest.raises(SandboxAdmissionError):
+        router.teardown_turn_sandbox(first.lease_id, owner_id="bob")
+
+
+def test_missing_claim_uid_does_not_authorize_name_only_teardown(monkeypatch):
+    from unittest.mock import Mock
+
+    from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
+        ClaimDeletion,
+        ClaimedSandboxEndpoint,
+        LiveK8sSandboxClaimClient,
+    )
+
+    client = LiveK8sSandboxClaimClient(api_server="https://invalid.example")
+    request = Mock()
+    monkeypatch.setattr(client, "_request_json", request)
+    endpoint = ClaimedSandboxEndpoint("claim", client.namespace, "sandbox", "192.0.2.1")
+    assert client.delete_allocated_claim(endpoint) is ClaimDeletion.UNKNOWN
+    request.assert_not_called()
+
+
+def test_same_name_replacement_is_not_deleted_or_treated_as_proof():
+    router = AceComputeBackend().build_hub_sandbox_router(audit_hmac_key=b"t" * 32)
+    session = router.allocate_turn_sandbox(
+        owner_id="alice", workspace_id="ws_a", billing_space_id="bs_a"
+    )
+    claims = router.claim_client.active_claims
+    replacement = dataclasses.replace(claims[session.claim_name])
+    claims[session.claim_name] = replacement
+    receipt = router.teardown_turn_sandbox(session.lease_id, owner_id="alice")
+    assert receipt.key_zeroized and not receipt.sandbox_terminated
+    assert claims[session.claim_name] is replacement
 
 
 def test_sc7_egress_ssrf_metadata_tunnel_and_raw_protocol_blocks() -> None:

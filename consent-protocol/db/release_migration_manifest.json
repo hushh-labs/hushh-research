@@ -420,7 +420,8 @@
     "487_stripe_identity_profile_verification.sql",
     "488_one_product_activity_surface.sql",
     "489_one_location_circle_trip_duration_720h.sql",
-    "492_calendar_booking_links.sql"
+    "492_calendar_booking_links.sql",
+    "494_direct_message_conversation_preferences.sql"
   ],
   "environment_overlays": {
     "uat": [
@@ -903,6 +904,7 @@
     "488_one_product_activity_surface.sql": "rollback/488_one_product_activity_surface.rollback.sql",
     "489_one_location_circle_trip_duration_720h.sql": "rollback/489_one_location_circle_trip_duration_720h.rollback.sql",
     "491_feed_attention.sql": "rollback/491_feed_attention.rollback.sql",
-    "492_calendar_booking_links.sql": "rollback/492_calendar_booking_links.rollback.sql"
+    "492_calendar_booking_links.sql": "rollback/492_calendar_booking_links.rollback.sql",
+    "494_direct_message_conversation_preferences.sql": "rollback/494_direct_message_conversation_preferences.rollback.sql"
   }
 }

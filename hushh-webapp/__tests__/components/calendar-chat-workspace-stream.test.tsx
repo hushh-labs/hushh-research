@@ -1152,7 +1152,7 @@ it.each(["untouched", "edited-and-cleared", "edited-inflight", "owner-replaced",
   rememberInAppChat("owner", "same-conversation");
   clearAgentChatHistoryCache("owner");
   vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({ conversations: [{ id: "same-conversation", title: "Existing chat", status: "active", message_count: 1 }] }));
-  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () => Response.json({ messages: [{ id: "history-user", conversation_id: "same-conversation", role: "user", status: "complete", content: "Earlier conversation" }] }));
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () => Response.json({ conversation_id: "same-conversation", messages: [{ id: "history-user", conversation_id: "same-conversation", role: "user", status: "complete", content: "Earlier conversation" }] }));
   const read = vi.spyOn(CalendarInsightsService, "read").mockResolvedValue({ title: "Review", sources: [{ title: "Notes", url: "https://docs.google.com/document/d/f", text: "Private recovery source" }] });
   const refusal = new Response(`data: ${JSON.stringify({ type: "RUN_ERROR", code: "CHAT_KEY_REQUIRED", message: "Unlock" })}\n\n`, { headers: { "Content-Type": "text/event-stream" } });
   let releaseRefusal!: (response: Response) => void;
@@ -1243,7 +1243,7 @@ it("does not retry a restored Calendar day search in the device time zone", asyn
   vi.mocked(ApiService.listAgentChatConversations).mockResolvedValue(Response.json({ conversations: [
     { id: "same-conversation", title: "Calendar chat", status: "active", message_count: 2 },
   ] }));
-  vi.mocked(ApiService.getAgentChatHistory).mockResolvedValue(Response.json({ messages: [
+  vi.mocked(ApiService.getAgentChatHistory).mockResolvedValue(Response.json({ conversation_id: "same-conversation", messages: [
     { id: "calendar-day-user", conversation_id: "same-conversation", role: "user", status: "complete", content: request },
     { id: "calendar-day-answer", conversation_id: "same-conversation", role: "assistant", status: "complete", content: "I found an opening." },
   ] }));
