@@ -193,13 +193,15 @@ export function ComputerUseTaskCard({
       activeStream?.abort();
       activeStream = null;
     };
+    // A rejected event aborts its reader but still needs an authoritative
+    // status read. Hiding, replacing or disposing the card retires the reader.
     const scheduleReconnectIfActive = (session: AbortController) => {
-      if (disposed || session.signal.aborted || document.hidden) return;
+      if (disposed || activeStream !== session || document.hidden) return;
       void controller
         .refresh()
         .catch(() => undefined)
         .finally(() => {
-          if (disposed || session.signal.aborted || document.hidden) return;
+          if (disposed || activeStream !== session || document.hidden) return;
           const latest = controller.getSnapshot().snapshot;
           if (!latest || !isComputerUseTerminal(latest.phase)) {
             reconnectTimer = setTimeout(() => {
@@ -217,6 +219,7 @@ export function ComputerUseTaskCard({
         const session = new AbortController();
         activeStream = session;
         void watchEvents(controller.binding, session.signal, (incoming) => {
+          if (session.signal.aborted || disposed || activeStream !== session) return;
           try {
             controller.applyEvent(incoming);
           } catch {
@@ -276,7 +279,7 @@ export function ComputerUseTaskCard({
     if (snapshot?.review) setReviewId(snapshot.review.id);
     else setOpen(true);
   }, [openReviewSignal, snapshot]);
-  const usable = state.verified && snapshot?.capability === "ready" && !isComputerUseTerminal(snapshot.phase);
+  const usable = state.verified === true && snapshot?.capability === "ready" && !isComputerUseTerminal(snapshot.phase);
   const isTerminal = Boolean(state.verified && snapshot && isComputerUseTerminal(snapshot.phase));
   const canPreview =
     usable
@@ -366,7 +369,8 @@ export function ComputerUseTaskCard({
               : snapshot?.code === "BROWSER_SCREEN_PROCESSING_REFUSED" || snapshot?.code === "BROWSER_DESTINATION_REFUSED"
                 ? "That destination was blocked by your browser access boundary. Approve the site or start a fresh task."
                 : null;
-  const message = !state.verified && !state.pending ? "Couldn’t reach the browser. Check again to reconnect."
+  const message = state.verified === false && !state.pending ? "Couldn’t reach the browser. Check again to reconnect."
+    : !state.verified ? "Checking browser availability…"
     : snapshot?.credentialEntryActive ? "Signing in privately. AI screen viewing is paused."
     : snapshot?.code === "BROWSER_CREDENTIAL_SUBMITTED" ? "Sign-in submitted. Checking the website…"
     : snapshot?.code === "BROWSER_MODEL_RATE_LIMITED" ? "Your AI is busy. Try this task again later."
@@ -427,7 +431,7 @@ export function ComputerUseTaskCard({
 
   const controls = useMemo(() => (
     <div className="flex flex-wrap items-center gap-1" aria-busy={state.pending}>
-      {!state.verified ? (
+      {state.verified === null ? null : !state.verified ? (
         <ShellActionSurface
           variant="pill"
           className={COMPACT_BROWSER_ACTION_CLASS}
@@ -532,7 +536,7 @@ export function ComputerUseTaskCard({
       <WorkspaceSplitPaneSurface
         controller={controller}
         snapshot={snapshot}
-        verified={state.verified}
+        verified={state.verified === true}
         canPreview={canPreview}
         statusMessage={message}
         controls={controls}
@@ -720,7 +724,7 @@ export function ComputerUseTaskCard({
             Stop
           </ShellActionSurface>
         ) : null}
-        {!state.verified && !open ? (
+        {state.verified === false && !open ? (
           <ShellActionSurface variant="pill" className={COMPACT_BROWSER_ACTION_CLASS} contentClassName="gap-1.5 sm:gap-1.5" disabled={state.pending}
             onClick={() => { void controller.refresh().catch(() => morphyToast.error("Browser is unavailable. Try again in a moment.")); }}>
             Check again
