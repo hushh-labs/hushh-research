@@ -42,9 +42,8 @@ def _read_secret(project: str, secret: str) -> str:
         check=False,
     )
     if result.returncode != 0:
-        err = (result.stderr or "").strip()
-        if err and "NOT_FOUND" not in err.upper():
-            sys.stderr.write(f"{err}\n")
+        if "NOT_FOUND" not in result.stderr:
+            sys.stderr.write(f"Could not read GCP secret: {secret}.\n{result.stderr}")
             raise SystemExit(result.returncode)
         return ""
     return (result.stdout or "").strip()

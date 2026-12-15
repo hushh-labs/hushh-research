@@ -1275,7 +1275,9 @@ def test_sync_frontend_runtime_secrets_prefers_environment_specific_ids(
         sync_script, "_upsert_secret", lambda _p, name, value: written.__setitem__(name, value)
     )
     monkeypatch.setattr(
-        sys, "argv", ["sync_frontend_runtime_secrets.py", "--project", "p", "--environment", environment]
+        sys,
+        "argv",
+        ["sync_frontend_runtime_secrets.py", "--project", "p", "--environment", environment],
     )
     assert sync_script.main() == 0
     assert written == {
@@ -1429,7 +1431,10 @@ printf '[%s]' "$val"
                 "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
                 "NEXT_PUBLIC_GTM_ID_STAGING": "GTM-STAGING",
             },
-            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-STAGING", "NEXT_PUBLIC_GTM_ID": "GTM-STAGING"},
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-STAGING",
+                "NEXT_PUBLIC_GTM_ID": "GTM-STAGING",
+            },
         ),
         (
             "uat",
@@ -1444,7 +1449,10 @@ printf '[%s]' "$val"
         ),
         (
             "uat",
-            {"FAIL_READ": "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT", "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK"},
+            {
+                "FAIL_READ": "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK",
+            },
             {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-FALLBACK"},
         ),
         (
@@ -1536,6 +1544,13 @@ hydrate_frontend_cloud "{captured}" "{profile}" "synthetic-project" ""
             {},
             None,
         ),
+        (
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "DENIED",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC-LOSE",
+            },
+            "DENIED",
+        ),
     ],
 )
 def test_materialize_ios_uat_build_contract_measurement_precedence(
@@ -1572,8 +1587,8 @@ args = sys.argv[1:]
 if args[:3] == ["secrets", "versions", "access"]:
     name = next((a.split("=", 1)[1] for a in args if a.startswith("--secret=")), "")
     val = secrets.get(name, "")
-    if not val:
-        sys.exit(1)
+    if val in ("", "DENIED"):
+        sys.exit("ERROR: PERMISSION_DENIED" if val else "ERROR: NOT_FOUND")
     sys.stdout.write(val)
     sys.exit(0)
 if args[:2] == ["secrets", "describe"]:
@@ -1598,42 +1613,41 @@ sys.exit(1)
             "GCP_PROJECT_ID": "hushh-pda-uat",
         },
     )
+    if expected_measurement == "DENIED":
+        assert res.returncode != 0
+        assert "Could not read GCP secret: NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT" in res.stderr
+        return
     assert res.returncode == 0, res.stderr
     emitted = dict(
-        line.split("=", 1) for line in github_env.read_text(encoding="utf-8").splitlines() if "=" in line
+        line.split("=", 1)
+        for line in github_env.read_text(encoding="utf-8").splitlines()
+        if "=" in line
     )
     assert emitted.get("NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID") == expected_measurement
 
 
-def test_materialize_ios_uat_build_contract_fails_on_non_not_found_secret_error(
-    tmp_path: Path,
+@pytest.mark.parametrize("workflow", ["release-ios-appstore.yml", "ship-android-playstore-v1.yml"])
+@pytest.mark.parametrize(
+    "specific,expected",
+    [
+        ("printf ' G-SPECIFIC\\n'", "G-SPECIFIC"),
+        ("printf ' \\t\\n'", "G-GENERIC"),
+        ("echo 'ERROR: NOT_FOUND' >&2; return 1", "G-GENERIC"),
+        ("echo 'ERROR: PERMISSION_DENIED' >&2; return 1", None),
+    ],
+)
+def test_store_workflows_resolve_environment_secret_first_or_fail(
+    workflow: str, specific: str, expected: str | None
 ) -> None:
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    github_env = tmp_path / "github_env.txt"
-    fake_gcloud = bin_dir / "gcloud"
-    fake_gcloud.write_text(
-        """#!/usr/bin/env python3
-import sys
-args = sys.argv[1:]
-if args[:3] == ["secrets", "versions", "access"]:
-    sys.stderr.write("ERROR: PERMISSION_DENIED: caller lacks secret accessor\\n")
-    sys.exit(1)
-sys.exit(1)
-""",
-        encoding="utf-8",
-    )
-    fake_gcloud.chmod(0o755)
-
-    ios_script = ROOT / "scripts" / "ci" / "materialize-ios-uat-build-contract.sh"
-    res = _run(
-        f'bash "{ios_script}"',
-        cwd=tmp_path,
-        env={
-            "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
-            "GITHUB_ENV": str(github_env),
-            "GCP_PROJECT_ID": "hushh-pda-uat",
-        },
-    )
-    assert res.returncode != 0
-    assert "PERMISSION_DENIED" in res.stderr
+    source = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+    helpers = re.findall(r"^ {10}first_secret\(\) \{\n.*?^ {10}\}\n", source, re.S | re.M)
+    assert len(helpers) == 2
+    for helper in helpers:
+        res = _run(
+            "set -euo pipefail\n"
+            f'gcloud() {{ case "$*" in *_ENV*) {specific} ;; *) echo G-GENERIC ;; esac; }}\n'
+            f'{helper}value="$(first_secret ID_ENV ID)"\nprintf %s "$value"',
+            env={"GCP_PROJECT_ID": "p", "PROD_GCP_PROJECT_ID": "p"},
+        )
+        assert (res.returncode == 0) is (expected is not None), res.stderr
+        assert res.stdout == (expected or "")
