@@ -19,8 +19,10 @@ import os
 import threading
 import time
 import urllib.parse
+import weakref
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List
 
 import httpx
@@ -36,6 +38,7 @@ from hushh_mcp.services.fmp_call_budget import is_budget_critical, record_fmp_ca
 from hushh_mcp.services.market_refresh_policy import (
     US_MARKET_OPEN_CACHE_TTL_SECONDS,
     ensure_market_price_request_allowed,
+    provider_negative_quote_ttl_seconds,
     provider_quote_cache_ttl_seconds,
     us_market_session_opened_at,
 )
@@ -103,6 +106,100 @@ _YAHOO_CHART_CONCURRENCY = max(
     1,
     int(os.getenv("KAI_YAHOO_CHART_CONCURRENCY", "6") or "6"),
 )
+_FINNHUB_CONCURRENCY = max(
+    1,
+    int(os.getenv("KAI_FINNHUB_CONCURRENCY", "8") or "8"),
+)
+_PMP_CONCURRENCY = max(
+    1,
+    int(os.getenv("KAI_PMP_CONCURRENCY", "3") or "3"),
+)
+_SEC_EDGAR_CONCURRENCY = max(
+    1,
+    int(os.getenv("KAI_SEC_EDGAR_CONCURRENCY", "5") or "5"),
+)
+
+_LOOP_PROVIDER_SEMAPHORES: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[str, asyncio.Semaphore]
+] = weakref.WeakKeyDictionary()
+_NEGATIVE_QUOTE_CACHE: dict[str, float] = {}
+_NEGATIVE_QUOTE_CACHE_LOCK = threading.RLock()
+_NEGATIVE_QUOTE_CACHE_MAX = 2000
+
+
+def _get_provider_semaphore(provider_name: str, limit: int) -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sems = _LOOP_PROVIDER_SEMAPHORES.get(loop)
+    if sems is None:
+        sems = {}
+        _LOOP_PROVIDER_SEMAPHORES[loop] = sems
+    key = f"{provider_name}:{limit}"
+    sem = sems.get(key)
+    if sem is None:
+        sem = asyncio.Semaphore(max(1, int(limit)))
+        sems[key] = sem
+    return sem
+
+
+def _parse_retry_after_seconds(response: httpx.Response | None) -> int | None:
+    if response is None:
+        return None
+    headers = getattr(response, "headers", None)
+    if not headers:
+        return None
+    raw_retry = headers.get("Retry-After")
+    if raw_retry:
+        cleaned = str(raw_retry).strip()
+        if cleaned.isdigit():
+            return max(1, min(3600, int(cleaned)))
+        try:
+            dt = parsedate_to_datetime(cleaned)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            delta = math.ceil((dt - datetime.now(timezone.utc)).total_seconds())
+            if delta > 0:
+                return min(3600, delta)
+        except Exception:  # noqa: BLE001
+            pass
+    raw_reset = headers.get("X-RateLimit-Reset")
+    if raw_reset:
+        cleaned_reset = str(raw_reset).strip()
+        try:
+            reset_val = float(cleaned_reset)
+            now_ts = time.time()
+            delta = (
+                math.ceil(reset_val - now_ts) if reset_val > 1_000_000_000 else math.ceil(reset_val)
+            )
+            if delta > 0:
+                return min(3600, delta)
+        except ValueError:
+            pass
+    return None
+
+
+def _is_symbol_negatively_cached(symbol: str) -> bool:
+    now = time.time()
+    with _NEGATIVE_QUOTE_CACHE_LOCK:
+        until = _NEGATIVE_QUOTE_CACHE.get(symbol)
+        if until is None:
+            return False
+        if until <= now:
+            _NEGATIVE_QUOTE_CACHE.pop(symbol, None)
+            return False
+        return True
+
+
+def _mark_symbol_negative_quote(symbol: str) -> None:
+    ttl = provider_negative_quote_ttl_seconds()
+    now = time.time()
+    with _NEGATIVE_QUOTE_CACHE_LOCK:
+        if len(_NEGATIVE_QUOTE_CACHE) >= _NEGATIVE_QUOTE_CACHE_MAX:
+            expired = [k for k, v in _NEGATIVE_QUOTE_CACHE.items() if v <= now]
+            for k in expired:
+                _NEGATIVE_QUOTE_CACHE.pop(k, None)
+            while len(_NEGATIVE_QUOTE_CACHE) >= _NEGATIVE_QUOTE_CACHE_MAX:
+                _NEGATIVE_QUOTE_CACHE.pop(next(iter(_NEGATIVE_QUOTE_CACHE)), None)
+        _NEGATIVE_QUOTE_CACHE[symbol] = now + ttl
 
 
 def _drop_expired_provider_cooldowns_locked(now: float) -> None:
@@ -135,13 +232,26 @@ def _set_provider_cooldown(key: str, duration_seconds: int) -> None:
         _PROVIDER_COOLDOWNS[key] = now + int(duration_seconds)
 
 
-def _mark_provider_cooldown(key: str, status_code: int | None) -> None:
+def _mark_provider_cooldown(
+    key: str,
+    status_code: int | None,
+    *,
+    response: httpx.Response | None = None,
+    symbol: str | None = None,
+) -> None:
     if status_code is None:
         return
-    duration = _PROVIDER_COOLDOWN_BY_STATUS.get(int(status_code))
+    code = int(status_code)
+    # Never let a single unknown/delisted symbol's 404 blacklist a global provider key.
+    target_key = key
+    if code == 404 and key.endswith(":global") and symbol:
+        provider_prefix = key.split(":", 1)[0]
+        target_key = f"{provider_prefix}:not_found:{symbol.upper().strip()}"
+    retry_after = _parse_retry_after_seconds(response) if code == 429 else None
+    duration = retry_after or _PROVIDER_COOLDOWN_BY_STATUS.get(code)
     if not duration:
         return
-    _set_provider_cooldown(key, duration)
+    _set_provider_cooldown(target_key, duration)
 
 
 def _mark_provider_cooldown_for_duration(key: str, duration_seconds: int) -> None:
@@ -158,6 +268,10 @@ def _provider_cooldown_key(provider_name: str, symbol: str) -> str | None:
     if provider_name == "pmp":
         return "pmp:global"
     return None
+
+
+def _provider_symbol_not_found(provider_name: str, symbol: str) -> bool:
+    return _provider_in_cooldown(f"{provider_name}:not_found:{symbol.upper().strip()}")
 
 
 def _market_data_cache_key(symbol: str, *, finnhub_enabled: bool, pmp_enabled: bool) -> str:
@@ -303,6 +417,9 @@ def _normalize_hub_public_quote_row(row: Any) -> Dict[str, Any] | None:
         "sector": "Unknown",
         "industry": "Unknown",
         "source": str(row.get("source") or "Hub Market Cache").strip(),
+        "instrument_type": str(
+            row.get("instrument_type") or ("INDEX" if symbol.startswith("^") else "EQUITY")
+        ),
         "fetched_at": as_of or now_iso,
         "quoted_at": as_of,
         "market_state": row.get("market_state"),
@@ -337,9 +454,11 @@ async def _fetch_hub_public_quotes(symbols: List[str]) -> Dict[str, Dict[str, An
     url = f"{base}/api/market/quotes"
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
     try:
-        async with httpx.AsyncClient(
+        async with market_http_client(
+            profile="hub_public_quotes",
             timeout=_HUB_PUBLIC_QUOTE_TIMEOUT,
             headers=headers,
+            client_cls=httpx.AsyncClient,
         ) as client:
             res = await client.get(url, params={"symbols": ",".join(normalized)})
         if res.status_code != 200:
@@ -623,13 +742,17 @@ async def _fetch_finnhub_quote(ticker: str) -> Dict[str, Any]:
     symbol = ticker.upper().strip()
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    async with market_http_client(
-        profile="finnhub",
-        timeout=timeout,
-        headers=headers,
-        price_request_hook=record_provider_request,
-        client_cls=httpx.AsyncClient,
-    ) as client:
+    semaphore = _get_provider_semaphore("finnhub", _FINNHUB_CONCURRENCY)
+    async with (
+        semaphore,
+        market_http_client(
+            profile="finnhub",
+            timeout=timeout,
+            headers=headers,
+            price_request_hook=record_provider_request,
+            client_cls=httpx.AsyncClient,
+        ) as client,
+    ):
         quote_res = await client.get(
             "https://finnhub.io/api/v1/quote", params={"symbol": symbol, "token": api_key}
         )
@@ -663,6 +786,7 @@ async def _fetch_finnhub_quote(ticker: str) -> Dict[str, Any]:
             "company_name": str(profile.get("name") or symbol),
             "sector": str(profile.get("finnhubIndustry") or "Unknown"),
             "industry": str(profile.get("finnhubIndustry") or "Unknown"),
+            "instrument_type": "INDEX" if symbol.startswith("^") else "EQUITY",
             "source": "Finnhub",
             "quoted_at": _quote_time_iso(quote.get("t")),
             "fetched_at": datetime.utcnow().isoformat(),
@@ -681,15 +805,21 @@ async def _fetch_pmp_quote(ticker: str) -> Dict[str, Any]:
         raise RuntimeError("pmp_daily_budget_critical")
 
     symbol = ticker.upper().strip()
+    if _provider_symbol_not_found("pmp", symbol):
+        raise RuntimeError("pmp_symbol_not_found_cached")
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    async with market_http_client(
-        profile="pmp_fmp",
-        timeout=timeout,
-        headers=headers,
-        price_request_hook=record_provider_request,
-        client_cls=httpx.AsyncClient,
-    ) as client:
+    semaphore = _get_provider_semaphore("pmp", _PMP_CONCURRENCY)
+    async with (
+        semaphore,
+        market_http_client(
+            profile="pmp_fmp",
+            timeout=timeout,
+            headers=headers,
+            price_request_hook=record_provider_request,
+            client_cls=httpx.AsyncClient,
+        ) as client,
+    ):
         try:
             quote_res = await client.get(
                 "https://financialmodelingprep.com/stable/quote",
@@ -700,7 +830,9 @@ async def _fetch_pmp_quote(ticker: str) -> Dict[str, Any]:
             raise
         record_fmp_call(endpoint="/stable/quote", status_code=quote_res.status_code)
         if not quote_res.is_success:
-            _mark_provider_cooldown("pmp:global", quote_res.status_code)
+            _mark_provider_cooldown(
+                "pmp:global", quote_res.status_code, response=quote_res, symbol=symbol
+            )
         quote_res.raise_for_status()
         quote_payload = (quote_res.json() if quote_res.content else []) or []
         row = quote_payload[0] if isinstance(quote_payload, list) and quote_payload else {}
@@ -718,7 +850,9 @@ async def _fetch_pmp_quote(ticker: str) -> Dict[str, Any]:
             raise
         record_fmp_call(endpoint="/stable/profile", status_code=details_res.status_code)
         if not details_res.is_success:
-            _mark_provider_cooldown("pmp:global", details_res.status_code)
+            _mark_provider_cooldown(
+                "pmp:global", details_res.status_code, response=details_res, symbol=symbol
+            )
         details_res.raise_for_status()
         details_payload = (details_res.json() if details_res.content else []) or []
         details = (
@@ -1153,7 +1287,7 @@ async def _fetch_yahoo_quotes(
     provider_symbols = {symbol: yahoo_listing_symbol(symbol) for symbol in symbols}
     timeout = httpx.Timeout(connect=4.0, read=_YAHOO_FAST_TIMEOUT_SECONDS, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
-    semaphore = asyncio.Semaphore(_YAHOO_CHART_CONCURRENCY)
+    semaphore = _get_provider_semaphore("yahoo_chart", _YAHOO_CHART_CONCURRENCY)
 
     async with market_http_client(
         profile="yahoo_chart",
@@ -1167,6 +1301,8 @@ async def _fetch_yahoo_quotes(
             async with semaphore:
                 if _provider_in_cooldown("yahoo_quote_fast:global"):
                     raise RuntimeError("yahoo_quote_fast_provider_cooldown")
+                if _is_symbol_negatively_cached(symbol):
+                    return None
                 params = {
                     "range": range_period,
                     "interval": "5m" if symbol.startswith("^") and range_period == "1d" else "1d",
@@ -1188,8 +1324,13 @@ async def _fetch_yahoo_quotes(
                 # the provider talking, so that one is raised for the caller's cooldown to see.
                 if res.status_code == 429 or res.status_code >= 500:
                     # A partial batch must still stop queued sends after throttling.
-                    _mark_provider_cooldown("yahoo_quote_fast:global", res.status_code)
+                    _mark_provider_cooldown(
+                        "yahoo_quote_fast:global", res.status_code, response=res, symbol=symbol
+                    )
                     res.raise_for_status()
+                if res.status_code == 404:
+                    _mark_symbol_negative_quote(symbol)
+                    return None
                 if res.status_code >= 400:
                     return None
                 payload = res.json() or {}
@@ -1531,6 +1672,7 @@ async def fetch_sec_filings(
     cached_public_information = get_market_runtime().public_information
 
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)", "Accept": "application/json"}
+    sec_semaphore = _get_provider_semaphore("sec_edgar", _SEC_EDGAR_CONCURRENCY)
     async with market_http_client(
         profile="sec_edgar",
         timeout=25.0,
@@ -1540,7 +1682,8 @@ async def fetch_sec_filings(
     ) as client:
 
         async def read_json(url: str) -> dict[str, Any]:
-            response = await client.get(url, timeout=25.0)
+            async with sec_semaphore:
+                response = await client.get(url, timeout=25.0)
             response.raise_for_status()
             return response.json()
 
@@ -1806,6 +1949,8 @@ def _quote_attempt_failed(
         _mark_provider_cooldown(
             provider_cooldown_key,
             exc.response.status_code if exc.response is not None else None,
+            response=exc.response,
+            symbol=symbol,
         )
     errors.append(_provider_error(provider_name, exc))
     _emit_realtime_telemetry(
@@ -1820,8 +1965,15 @@ def _quote_attempt_failed(
 
 
 async def _fetch_priority_quote(symbol, cache_key, providers, allow_slow_fallbacks):
+    if _is_symbol_negatively_cached(symbol):
+        raise RealtimeDataUnavailable(
+            "market_data",
+            f"Realtime quote unavailable for {symbol} (negative cache).",
+            retryable=False,
+        )
     errors: list[str] = []
     skip_yahoo_fast_for_symbol = False
+    saw_transient_throttle_or_timeout = False
     for provider_name, provider_fetch in providers:
         if provider_name == "yahoo_quote_fast" and skip_yahoo_fast_for_symbol:
             errors.append("yahoo_quote_fast:skipped_after_yfinance_timeout")
@@ -1832,9 +1984,13 @@ async def _fetch_priority_quote(symbol, cache_key, providers, allow_slow_fallbac
                 reason="yfinance_timeout_fast_mode",
             )
             continue
+        if _provider_symbol_not_found(provider_name, symbol):
+            errors.append(f"{provider_name}:symbol_not_found_cached")
+            continue
         started_at = time.perf_counter()
         provider_cooldown_key = _provider_cooldown_key(provider_name, symbol)
         if provider_cooldown_key and _provider_in_cooldown(provider_cooldown_key):
+            saw_transient_throttle_or_timeout = True
             errors.append(f"{provider_name}:provider_cooldown")
             _emit_realtime_telemetry(
                 "market_data_provider_skipped_cooldown",
@@ -1857,6 +2013,18 @@ async def _fetch_priority_quote(symbol, cache_key, providers, allow_slow_fallbac
                 duration_ms=int((time.perf_counter() - started_at) * 1000),
             )
         except Exception as exc:
+            err_text = str(exc).lower()
+            if (
+                (
+                    isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response is not None
+                    and (exc.response.status_code == 429 or exc.response.status_code >= 500)
+                )
+                or "timeout" in err_text
+                or "cooldown" in err_text
+                or "budget" in err_text
+            ):
+                saw_transient_throttle_or_timeout = True
             skip_yahoo_fast_for_symbol = (
                 _quote_attempt_failed(
                     exc,
@@ -1869,6 +2037,9 @@ async def _fetch_priority_quote(symbol, cache_key, providers, allow_slow_fallbac
                 )
                 or skip_yahoo_fast_for_symbol
             )
+
+    if errors and not saw_transient_throttle_or_timeout:
+        _mark_symbol_negative_quote(symbol)
 
     _emit_realtime_telemetry(
         "market_data_all_providers_failed",
@@ -2158,14 +2329,17 @@ async def fetch_market_news(
             (ticker.upper().strip(),),
             days_back=days_back,
         ),
-        cached=bool(consent_token),
+        cached=True,
     )
 
 
 async def fetch_market_company_facts(symbol: str) -> Dict[str, Any]:
     from hushh_mcp.market_data.ports import MarketDataRequest
 
-    return await _fetch_through_market_port(MarketDataRequest("ratios", (symbol.upper().strip(),)))
+    return await _fetch_through_market_port(
+        MarketDataRequest("ratios", (symbol.upper().strip(),)),
+        cached=True,
+    )
 
 
 async def fetch_price_target_consensus(
