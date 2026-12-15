@@ -681,7 +681,7 @@ class KaiPlugin : Plugin() {
         onBlock: (String?, String?, String) -> Unit,
     ) {
         val block = StringBuilder()
-        var line: String?
+        var line: String? = null
         while (shouldContinue() && reader.readLine().also { line = it } != null) {
             if (!shouldContinue()) break
             val current = line ?: continue
