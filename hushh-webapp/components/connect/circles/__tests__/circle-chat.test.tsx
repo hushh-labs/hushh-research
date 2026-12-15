@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/services/api-client";
+import { MAX_CHAT_TEXT } from "@/lib/circle-chat/crypto";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { CircleChat } from "../circle-chat";
 import { CircleChatMessageActionDialog } from "../circle-chat-message-action-dialog";
@@ -229,14 +230,14 @@ it("repairs a missed edit doorbell for an old sequence, without accepting a stal
   expect(api.resolve).toHaveBeenCalledWith(session, [old.id], expect.any(AbortSignal));
 });
 
-it("retains sealed edit retries, rejects empty drafts and prevents double submission", async () => {
+it.each([false, true])("retains sealed edit retries, rejects empty drafts and prevents double submission (Messages=%s)", async (messagesLane) => {
   const own = { ...message, senderUserId: "alice", content: { text: "Original" }, failed: false } as OpenChatMessage;
   const mutation = { ciphertext: "sealed", iv: "fresh", expectedRevision: 0 };
   api.sealMutation.mockResolvedValue(mutation);
   let finish!: (value: unknown) => void;
   api.edit.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockRejectedValueOnce(new ApiError("offline", 504)).mockResolvedValueOnce({ items: [] });
   const onResult = vi.fn(async () => {}), onClose = vi.fn();
-  render(<CircleChatMessageActionDialog session={session} message={own} action="edit" onResult={onResult} onClose={onClose} onAccessError={() => {}} />);
+  render(<CircleChatMessageActionDialog session={session} message={own} action="edit" messagesLane={messagesLane} onResult={onResult} onClose={onClose} onAccessError={() => {}} />);
   const save = screen.getByRole("button", { name: "Save changes" });
   const editor = screen.getByRole("textbox", { name: "Edit message text" });
   expect(save).toBeDisabled();
@@ -256,6 +257,92 @@ it("retains sealed edit retries, rejects empty drafts and prevents double submis
   expect(api.sealMutation).toHaveBeenCalledTimes(1);
   expect(api.edit.mock.calls.every(call => call[2] === mutation)).toBe(true);
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+function renderMessagesCircle() {
+  return render(<AgentDockProvider>
+    <AgentDockVoiceBoundary><AgentBarSurface><span>Talk to One</span></AgentBarSurface></AgentDockVoiceBoundary>
+    <CircleChat session={session} circleName="Family" initialOpen chatLane />
+  </AgentDockProvider>);
+}
+
+it("rejects a whole oversized Circle paste but accepts a fitting selection replacement and normalized line breaks", async () => {
+  renderMessagesCircle();
+  await screen.findByText("Incoming private message");
+  const editor = screen.getByRole("textbox", { name: "Message", exact: true }) as HTMLTextAreaElement;
+  const original = "a".repeat(MAX_CHAT_TEXT - 1);
+  fireEvent.change(editor, { target: { value: original } });
+  editor.setSelectionRange(original.length, original.length);
+  expect(fireEvent.paste(editor, { clipboardData: { getData: () => "xx" } })).toBe(false);
+  expect(editor).toHaveValue(original);
+  expect(screen.getByText(/Paste not added/)).toBeVisible();
+  editor.setSelectionRange(original.length - 2, original.length);
+  expect(fireEvent.paste(editor, { clipboardData: { getData: () => "x\r\ny" } })).toBe(true);
+  expect(api.prepare).not.toHaveBeenCalled();
+  expect(api.send).not.toHaveBeenCalled();
+});
+
+it("keeps the previous Circle draft when an oversized commit is rejected, then accepts IME text", async () => {
+  renderMessagesCircle();
+  await screen.findByText("Incoming private message");
+  const editor = screen.getByRole("textbox", { name: "Message", exact: true });
+  const full = "a".repeat(MAX_CHAT_TEXT);
+  fireEvent.change(editor, { target: { value: full } });
+  expect(screen.getByText(/Character limit reached/)).toBeVisible();
+  fireEvent.change(editor, { target: { value: `${full}b` } });
+  expect(editor).toHaveValue(full);
+  expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+  fireEvent.compositionStart(editor);
+  fireEvent.change(editor, { target: { value: "你好" } });
+  fireEvent.compositionEnd(editor, { data: "好" });
+  expect(editor).toHaveValue("你好");
+  expect(screen.queryByText(/Your text wasn’t changed/)).not.toBeInTheDocument();
+  expect(api.prepare).not.toHaveBeenCalled();
+});
+
+it.each([
+  { length: MAX_CHAT_TEXT - 2, replace: false, accepted: true },
+  { length: MAX_CHAT_TEXT - 1, replace: false, accepted: false },
+  { length: MAX_CHAT_TEXT, replace: true, accepted: true },
+])("keeps Circle emoji insertion within the UTF-16 limit ($length, replacement=$replace)", async ({ length, replace, accepted }) => {
+  renderMessagesCircle();
+  await screen.findByText("Incoming private message");
+  const editor = screen.getByRole("textbox", { name: "Message", exact: true }) as HTMLTextAreaElement;
+  const original = "a".repeat(length);
+  fireEvent.change(editor, { target: { value: original } });
+  editor.setSelectionRange(replace ? length - 2 : length, length);
+  fireEvent.click(screen.getByRole("button", { name: "Choose emoji" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Use 😀" })[0]!);
+  expect(editor).toHaveValue(accepted ? `${original.slice(0, replace ? -2 : original.length)}😀` : original);
+  if (!accepted) expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+  expect(api.prepare).not.toHaveBeenCalled();
+  if (!accepted) {
+    api.prepare.mockResolvedValue({ clientMessageId: "bounded-draft" });
+    api.send.mockResolvedValue({ ...message, id: "sent-bounded-draft", sequence: 2, senderUserId: session.userId });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(editor).toHaveValue(""));
+    expect(screen.queryByText(/Your text wasn’t changed/)).not.toBeInTheDocument();
+    expect(api.send).toHaveBeenCalledOnce();
+  }
+});
+
+it("preserves the last valid Circle edit instead of truncating an oversized paste or committed value", async () => {
+  const own = { ...message, senderUserId: "alice", content: { text: "Original" }, failed: false } as OpenChatMessage;
+  api.sealMutation.mockResolvedValue({ ciphertext: "sealed", iv: "fresh", expectedRevision: 0 });
+  api.edit.mockResolvedValue({ items: [] });
+  render(<CircleChatMessageActionDialog session={session} message={own} action="edit" messagesLane
+    onResult={async () => {}} onClose={() => {}} onAccessError={() => {}} />);
+  const editor = screen.getByRole("textbox", { name: "Edit message text" }) as HTMLTextAreaElement;
+  const full = "a".repeat(MAX_CHAT_TEXT);
+  fireEvent.change(editor, { target: { value: full } });
+  editor.setSelectionRange(full.length, full.length);
+  expect(fireEvent.paste(editor, { clipboardData: { getData: () => "b" } })).toBe(false);
+  fireEvent.change(editor, { target: { value: `${full}b` } });
+  expect(editor).toHaveValue(full);
+  expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(api.edit).toHaveBeenCalledOnce());
+  expect(api.sealMutation).toHaveBeenCalledWith(session, own, { text: full });
 });
 
 it("shows the transcript while its quoted message is still opening", async () => {

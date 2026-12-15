@@ -9,6 +9,7 @@ import { ONE_LOCATION_STATE_CHANGED_EVENT } from "@/lib/one-location/one-locatio
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
+import { MEMBER_ACTIONS_SHEET_QUERY } from "@/components/one-location/redesign/circles/circle-member-actions-menu";
 import type { OneLocationCircleDetail, OneLocationCircleSummary } from "@/lib/one-location/types";
 
 const mocks = vi.hoisted(() => ({ ownerId: "viewer", listCircles: vi.fn(), startChat: vi.fn(), stopChat: vi.fn(),
@@ -50,7 +51,7 @@ function detail(id: string): OneLocationCircleDetail {
       canManageCircle: true, canModerateInvites: true, canDeleteCircle: true, canLeaveCircle: false },
     members: [
       { userId: "viewer", displayName: "Owner", role: "owner", phoneVerified: true, secureLocationReady: true, relationship: "self", canConnect: false },
-      { userId: "teammate", displayName: "Teammate", role: "member", phoneVerified: true, secureLocationReady: true, relationship: "connected", canConnect: false },
+      { userId: "teammate", displayName: "Teammate", publicPersonRef: "person-teammate", role: "member", phoneVerified: true, secureLocationReady: true, relationship: "connected", canConnect: false },
     ],
   };
 }
@@ -259,6 +260,26 @@ describe("CircleMessagesPane saved selection", () => {
     expect(screen.getByTestId("circle-chat")).toHaveTextContent("room");
     expect(mocks.startChat).toHaveBeenCalledOnce();
     expect(mocks.stopChat).not.toHaveBeenCalled();
+  });
+
+  it("returns a member profile fallback to Messages while retaining the Circle chat", async () => {
+    const matchMedia = window.matchMedia;
+    const media = matchMedia(MEMBER_ACTIONS_SHEET_QUERY);
+    window.matchMedia = query => ({ ...media, media: query, matches: query === MEMBER_ACTIONS_SHEET_QUERY });
+    try {
+      mocks.listCircles.mockResolvedValue([circle("room")]);
+      render(<CircleMessagesPane active initialCircleId="room" />);
+      await screen.findByTestId("circle-chat");
+      fireEvent.click(screen.getByRole("button", { name: "Open room circle details" }));
+      const members = await screen.findByRole("dialog", { name: "Circle members" });
+      fireEvent.click(await within(members).findByRole("button", { name: "Actions for Teammate" }));
+      expect(await screen.findByRole("menuitem", { name: "View profile" })).toHaveAttribute(
+        "href", "/people/person-teammate?from=%2Fone%2Fmessages",
+      );
+      expect(mocks.startChat).toHaveBeenCalledOnce();
+      expect(mocks.stopChat).not.toHaveBeenCalled();
+      expect(mocks.router.push).not.toHaveBeenCalled();
+    } finally { window.matchMedia = matchMedia; }
   });
 
   it("cancels local Circle creation back to the same Messages search and selected chat", async () => {
