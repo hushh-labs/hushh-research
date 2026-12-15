@@ -52,8 +52,10 @@ import {
   markCalendarSetupOAuthReturn,
   type CalendarMeetingReturnContext,
 } from "@/lib/calendar/calendar-oauth-journey";
+import { calendarDisconnectReview } from "@/lib/calendar/calendar-account-status";
 import {
   GoogleCalendarService,
+  type CalendarDisconnectReview,
   type GoogleCalendarStatus,
 } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
@@ -150,6 +152,14 @@ export function CalendarAgentPage({
   const setBusy = (value: boolean) => { busyRef.current = value; setBusyState(value); };
   const [disconnectConfirmOpen, setDisconnectConfirmOpen] = useState(false);
   const [disconnectAccountId, setDisconnectAccountId] = useState("default");
+  /** The account and login the owner is looking at in the dialog; the removal is held to exactly this. */
+  const [disconnectReview, setDisconnectReview] = useState<CalendarDisconnectReview | null>(null);
+  /** Open the removal dialog for one account, bound to that account as it is shown now. */
+  const reviewDisconnect = (accountId = "default") => {
+    setDisconnectAccountId(accountId);
+    setDisconnectReview(calendarDisconnectReview(status, accountId));
+    setDisconnectConfirmOpen(true);
+  };
   const disconnectTriggerRef = useRef<HTMLButtonElement | null>(null);
   // Google's opener policy can sever the popup's WindowProxy, so
   // `popup.closed` is not evidence of anything. The shared handler settles on
@@ -581,7 +591,7 @@ export function CalendarAgentPage({
     }
   };
 
-  const disconnect = async (accountId = "default") => {
+  const disconnect = async (accountId = "default", review?: CalendarDisconnectReview | null) => {
     if (!user || !userId || busyRef.current) return;
     const operationOwnerId = userId;
     statusRequestRef.current += 1;
@@ -594,9 +604,7 @@ export function CalendarAgentPage({
         if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) {
           throw new Error("Calendar account changed.");
         }
-        return accountId === "default"
-          ? GoogleCalendarService.disconnect(idToken, operationOwnerId)
-          : GoogleCalendarService.disconnect(idToken, operationOwnerId, accountId);
+        return GoogleCalendarService.disconnect(idToken, operationOwnerId, accountId, review ?? undefined);
       });
     void morphyToast.promise(operation, {
       className: presentationStyles.toast,
@@ -620,6 +628,13 @@ export function CalendarAgentPage({
     } catch (error) {
       if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
       trackEvent("one_calendar_action", { route_id: "one_calendar", action: "disconnected", result: "error" });
+      // The agent now holds a different login under this name. Nothing was removed: show the account as it is
+      // now and keep the dialog open, so the owner confirms again.
+      if (error instanceof GoogleCalendarError && error.reasonCode === "calendar_connection_changed") {
+        const next = await refresh().catch(() => null);
+        if (next?.accounts?.some(account => account.account_id === accountId)) setDisconnectReview(calendarDisconnectReview(next, accountId));
+        else setDisconnectConfirmOpen(false);
+      }
       throw error;
     } finally {
       if (identityRef.current === identity && activeOwnerIdRef.current === operationOwnerId) setBusy(false);
@@ -679,7 +694,7 @@ export function CalendarAgentPage({
           <AlertDialogHeader className="text-center">
             <AlertDialogTitle>Disconnect Google Calendar?</AlertDialogTitle>
             <AlertDialogDescription>
-              Mail and your other calendars stay connected.
+              {disconnectReview?.email ? `${disconnectReview.email} will be disconnected. ` : ""}Mail and your other calendars stay connected.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-row justify-center gap-2">
@@ -689,7 +704,7 @@ export function CalendarAgentPage({
               disabled={busy}
               onClick={(event) => {
                 event.preventDefault();
-                void disconnect(disconnectAccountId).catch(() => undefined);
+                void disconnect(disconnectAccountId, disconnectReview).catch(() => undefined);
               }}
             >
               {busy ? (
@@ -707,7 +722,7 @@ export function CalendarAgentPage({
     { key: "status", label: checkingConnection ? "Checking Calendar connection…" : statusError || connectionLabel, detail },
     ...(!status && statusError ? [{ key: "retry", label: "Try again", run: refresh }] : []),
     ...(connected ? [{ key: "chat", label: "Try Calendar Agent with One", enabled: !busy, run: () => openCalendarChat("Summarize my calendar events and help me plan meetings") },
-      { key: "disconnect", label: "Disconnect Calendar", enabled: !busy, destructive: true, run: () => setDisconnectConfirmOpen(true) }] : []),
+      { key: "disconnect", label: "Disconnect Calendar", enabled: !busy, destructive: true, run: () => reviewDisconnect("default") }] : []),
   ] }];
   if (journeyVariant === "onboarding" && onFinishSetup && onSkipSetup) nativeRoot.push({ key: "setup", rows: [{
     key: "complete", label: connected ? "Finish Calendar setup" : "Skip Calendar setup", enabled: !busy && !(connected ? finishingSetup : skippingSetup),
@@ -716,8 +731,8 @@ export function CalendarAgentPage({
   // The illustrated connection hero owns both the permission disclosure and its Google action.
   const nativeModel = { owner: userId, onboarding: journeyVariant === "onboarding", rootOnly: !hasWorkspace && !showConnectHero, root: nativeRoot,
     webChild: popupWaiting || transitionPending, confirmation: disconnectConfirmOpen ? {
-      title: "Disconnect Google Calendar?", description: "This disconnects the selected Calendar account. Your Mail connection and other Calendar accounts stay available.",
-      confirm: { key: "confirm-disconnect", label: "Disconnect", destructive: true, enabled: !busy, pending: busy, run: () => disconnect(disconnectAccountId) },
+      title: "Disconnect Google Calendar?", description: `${disconnectReview?.email ? `${disconnectReview.email} will be disconnected. ` : "This disconnects the selected Calendar account. "}Your Mail connection and other Calendar accounts stay available.`,
+      confirm: { key: "confirm-disconnect", label: "Disconnect", destructive: true, enabled: !busy, pending: busy, run: () => disconnect(disconnectAccountId, disconnectReview) },
       cancelLabel: "Cancel", cancel: () => setDisconnectConfirmOpen(false),
     } : undefined };
   const connectSelectedFollowupMail = async (accountId: string) => {
@@ -826,9 +841,9 @@ export function CalendarAgentPage({
         onAddAccount={() => { void connect("manage", true, true, undefined, true, { mailAccess: true }); }}
         onReconnectAccount={(accountId) => { void connect("manage", true, true, accountId); }}
         onAllowMeetingFiles={(accountId, returnContext) => { void connect("manage", true, accountId !== "default", accountId === "default" ? undefined : accountId, true, { meetingReturn: returnContext }); }}
-        onDisconnectAccount={(accountId) => { setDisconnectAccountId(accountId); setDisconnectConfirmOpen(true); }}
+        onDisconnectAccount={reviewDisconnect}
         onChat={(prompt, slot, invitation, attendance) => openCalendarChat(slot || invitation || attendance ? undefined : prompt?.trim() || "Summarize my calendar events and help me plan meetings", slot, invitation, attendance)}
-        onDisconnect={() => { const trigger = document.activeElement; disconnectTriggerRef.current = trigger instanceof HTMLButtonElement ? trigger : null; setDisconnectConfirmOpen(true); }}
+        onDisconnect={() => { const trigger = document.activeElement; disconnectTriggerRef.current = trigger instanceof HTMLButtonElement ? trigger : null; reviewDisconnect("default"); }}
         onFollowupMailConnect={connectSelectedFollowupMail}
         connectionNotice={popupWaitingNotice} getIdToken={() => user.getIdToken()} connectionRevision={statusRequestRef.current} />
       {disconnectDialog}
@@ -959,7 +974,7 @@ export function CalendarAgentPage({
                           type="button"
                           className={`${presentationStyles.utility} text-[color:var(--app-destructive)] underline-offset-4 hover:underline focus-visible:underline`}
                           disabled={busy}
-                          onClick={() => setDisconnectConfirmOpen(true)}
+                          onClick={() => reviewDisconnect("default")}
                         >
                           Disconnect Calendar
                         </button>
