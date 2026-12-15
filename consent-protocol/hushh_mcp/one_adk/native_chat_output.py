@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 import time
 from typing import Any
@@ -89,7 +88,6 @@ _CLIENT_DIRECTIVE_PREFIXES: tuple[str, ...] = (
     "circle_chat.",
     "advisor_reviews.",
     "earnings.",
-    "goals.",
     "schedules.",
 )
 _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
@@ -1329,13 +1327,6 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                 parts.append({"functionResponse": {"name": response.name, "response": proposal}})
             continue
         if response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL):
-            # Only a live typed review owns the terms. A visual fallback would
-            # turn confirmation into another chat prompt without a proposal.
-            environment = os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower()
-            if environment != "dev" and not (
-                environment == "uat" and response.name == POD_SCHEDULE_TOOL
-            ):
-                continue
             project = (
                 pod_schedule_control_from_result
                 if response.name == POD_SCHEDULE_CONTROL_TOOL

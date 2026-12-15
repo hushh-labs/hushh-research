@@ -264,8 +264,9 @@ def test_zero_dead_letter_client_directives_across_backend_and_frontend() -> Non
         "circle_chat.send",
         "advisor_reviews.create",
         "earnings.update_request_pricing",
-        "goals.save_direct",
     )
+    # A generic directive cannot authorize a private goal write.
+    assert not _is_allowed_client_directive_action("goals.save_direct")
     for action_id in required_directives:
         assert _is_allowed_client_directive_action(action_id), f"Backend blocked {action_id}"
         assert f'"{action_id}"' in client_src, f"Client label missing for {action_id}"
