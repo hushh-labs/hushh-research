@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => ({
   getChallenge: vi.fn(),
   getCircleSelection: vi.fn(),
   getCircleWarsState: vi.fn(),
+  optInCircleWars: vi.fn(),
+  listCircles: vi.fn(),
   onReferralChange: () => {},
   claimReward: vi.fn(),
   recordAppOpen: vi.fn(),
@@ -92,7 +94,11 @@ vi.mock("@/lib/services/referral-service", () => ({
   },
 }));
 
-vi.mock("@/lib/services/circle-wars-service", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/services/circle-wars-service")>(), CircleWarsService: { getState: mocks.getCircleWarsState } }));
+vi.mock("@/lib/services/circle-wars-service", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/services/circle-wars-service")>(), CircleWarsService: { getState: mocks.getCircleWarsState, optIn: mocks.optInCircleWars } }));
+vi.mock("@/lib/one-location/service", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/one-location/service")>(),
+  OneLocationService: { listCircles: mocks.listCircles },
+}));
 import { VaultContext } from "@/lib/vault/vault-context";
 
 import { CacheService } from "@/lib/services/cache-service";
@@ -133,6 +139,40 @@ describe("formatCountdown", () => {
 });
 
 describe("ReferralDashboardPage", () => {
+  it.each([false, true])("You tab opens scheduled Circle selection and enrolls only on confirmation; expired=%s", async expired => {
+    const period = { status: "scheduled", round_id: "mentor-review-round", week_start: "2026-12-14",
+      starts_at: "2026-12-14T00:00:00Z", ends_at: expired ? "2026-12-15T00:00:00Z" : "2026-12-20T11:46:03Z",
+      timezone: "UTC", server_now: "2026-12-15T00:00:00Z", seconds_remaining: expired ? 0 : 474363 };
+    mocks.getCircleWarsState.mockResolvedValue({ period, participation: null });
+    mocks.listCircles.mockResolvedValue([{ id: "chosen-circle", name: "Our existing Circle", memberCount: 5 }]);
+    render(<VaultContext.Provider value={{ vaultOwnerToken: "synthetic-owner-token" } as never}>
+      <ReferralDashboardPage />
+    </VaultContext.Provider>);
+    expect(screen.getByRole("tab", { name: "You" })).toHaveAttribute("aria-selected", "true");
+    const join = await screen.findByRole("button", { name: "Join Circle Wars" });
+    if (expired) {
+      expect(join).toBeDisabled();
+      fireEvent.click(join);
+      expect(mocks.listCircles).not.toHaveBeenCalled();
+      expect(mocks.optInCircleWars).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      return;
+    }
+    expect(join).toBeEnabled();
+    fireEvent.click(join);
+    const dialog = screen.getByRole("dialog");
+    const choice = await within(dialog).findByRole("radio", { name: /Our existing Circle/ });
+    expect(mocks.listCircles).toHaveBeenCalledExactlyOnceWith("synthetic-owner-token");
+    expect(mocks.optInCircleWars).not.toHaveBeenCalled();
+    fireEvent.click(choice);
+    const enrolled = { period, participation: { status: "active", opted_in_at: period.server_now, team: null } };
+    mocks.optInCircleWars.mockResolvedValue(enrolled);
+    mocks.getCircleWarsState.mockResolvedValue(enrolled);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Join with this Circle" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(mocks.optInCircleWars).toHaveBeenCalledExactlyOnceWith("synthetic-owner-token", "chosen-circle");
+  });
+
   it("keeps handle withdrawal available when the independent referral summary fails", async () => {
     mocks.getSummary.mockRejectedValue(new Error("Summary unavailable"));
     render(<ReferralDashboardPage />);
@@ -597,6 +637,9 @@ describe("ReferralDashboardPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.workspaceOptions = null;
+    mocks.getCircleWarsState.mockReset().mockReturnValue(neverResolves());
+    mocks.optInCircleWars.mockReset();
+    mocks.listCircles.mockReset();
     mocks.shareLink.mockResolvedValue("web-share");
     CacheService.getInstance().clear();
     mocks.recordAppOpen.mockReturnValue(neverResolves());

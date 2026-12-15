@@ -112,6 +112,30 @@ afterEach(() => {
 });
 
 describe("ReferralsPanel", () => {
+  it("keeps active-period qualification and saved reward labels aligned in web and native drawers", async () => {
+    mockSummary();
+    vi.mocked(ReferralService.getPolicy).mockResolvedValue({ scoring_period: {
+      required_active_seconds: 900, coverage_scope: "verified_sources",
+    } } as never);
+    vi.mocked(ReferralService.getMilestones).mockResolvedValue({ earned: [],
+      next_milestone: { milestone_key: "voucher_10", threshold: 10, reward: "$25 Amazon voucher", progress: 5 },
+    });
+    render(<ReferralsPanel />);
+    const qualification = "After setup, a referral qualifies after 15 active minutes or one verified completed action.";
+    expect(await screen.findByText(qualification)).toBeInTheDocument();
+    expect(screen.getByText("Amazon voucher")).toBeInTheDocument();
+    expect(screen.queryByText("$25 Amazon voucher")).toBeNull();
+    expect(screen.queryByText(/New users only/)).toBeNull();
+    const model = renderHook(() => useReferralsPanelModel(true));
+    await waitFor(() => expect(model.result.current.policy?.scoring_period).toBeTruthy());
+    await waitFor(() => expect(model.result.current.gamification.milestones?.next_milestone).toBeTruthy());
+    const labels = projectNativeReferrals(model.result.current, () => {}).pages.flatMap(page => page.sections.flatMap(section => section.rows.map(row => row.label)));
+    expect(labels).toContain(qualification);
+    expect(labels).toContain("Amazon voucher");
+    expect(labels.join(" ")).not.toMatch(/\$25|New users only/);
+    model.unmount();
+  });
+
   it("native progress and editor actions use the live visit and ignore retired callbacks", async () => {
     mockSummary();
     vi.spyOn(ReferralService, "getHandle").mockResolvedValue({ handle: null });
