@@ -10,10 +10,10 @@
  */
 
 import Link from "next/link";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useAuth } from "@/hooks/use-auth";
-import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
-import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
@@ -59,7 +59,9 @@ export function DirectMessageLocationShareCard({
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
   const isVaultUnlocked = Boolean(vault?.isVaultUnlocked);
   const sharedLedger = useDirectMessageSharedLedger();
-  const scopeKey = JSON.stringify([userId, vaultOwnerToken, isVaultUnlocked, grantId, senderIsViewer]);
+  const authGeneration = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, () => null);
+  const vaultEpoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
+  const scopeKey = JSON.stringify([userId, vaultOwnerToken, isVaultUnlocked, grantId, senderIsViewer, authGeneration, vaultEpoch]);
   const currentScope = useRef(scopeKey);
   currentScope.current = scopeKey;
   const standaloneScope = useRef(scopeKey);
