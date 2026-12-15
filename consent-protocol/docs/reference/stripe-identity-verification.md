@@ -30,8 +30,17 @@ Enable the backend with `STRIPE_IDENTITY_ENABLED=true`, an Identity-capable
 `identity.verification_session.processing`, `verified`, `requires_input`,
 `canceled`, and `redacted` (the latter four use the same event prefix).
 The frontend roster entry is available in development and UAT. Production
-hides it. Testing in UAT requires the dedicated Identity bindings, a Stripe
-test webhook registered to the UAT backend, and a native-return check.
+hides it. The shared UAT API binds the two dedicated Secret Manager secrets
+and enables Identity when both are provisioned. Use a single Stripe sandbox
+for the test API key and the webhook at
+`https://api.uat.hushh.ai/api/one/identity-verification/webhook`.
+Grant the shared UAT runtime service account access to those two secrets.
+Test the Stripe return, webhook and verified badge in UAT, including the
+native return before claiming native acceptance.
+
+The UAT Test KYC panel uses synthetic steps and a separately labelled demo
+badge. Demo results are kept in the signed-in browser tab and never sent to
+the backend or stored as verification results.
 
 The provider integration adapts the [MIT Stripe Python redirect sample](https://github.com/stripe-samples/identity/blob/main/redirect/server/python/server.py).
 The [upstream license notice](../../hushh_mcp/services/stripe_identity_sample.LICENSE.txt)

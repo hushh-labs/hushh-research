@@ -17,6 +17,9 @@ _WORKSPACE_PROVIDERS = frozenset({"drive", "gmail", "calendar"})
 _CONTACTS_TOOL = "search_my_contacts"
 _PRIVATE_TOOLS = frozenset(
     {
+        "list_chats",
+        "search_chats",
+        "inspect_chat",
         DRIVE_READ_TOOL_NAME,
         "inspect_selected_drive_files",
         "read_workspace_tool",
@@ -26,6 +29,7 @@ _PRIVATE_TOOLS = frozenset(
 )
 _PRIVATE_SOURCES = frozenset(
     {
+        "pod_chat_history",
         DRIVE_PRIVATE_SOURCE,
         SELECTED_STATUS_SOURCE,
         "workspace_mcp",
@@ -176,6 +180,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         "propose_core_file_edit",
         "list_chats",
         "search_chats",
+        "inspect_chat",
         "rename_chat",
         "switch_chat",
         "start_new_chat",

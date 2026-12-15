@@ -73,6 +73,7 @@ describe("AgentHistorySidebar categorization and hussh One lockup", () => {
     },
     {
       id: "conv-fin",
+      is_main_chat: false,
       title: "Connect Plaid bank accounts for Q4 cashflow",
       category: "Finance",
       category_source: "auto",
