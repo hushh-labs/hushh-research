@@ -1,4 +1,5 @@
 import { act, render } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => {
@@ -299,7 +300,13 @@ describe("consent SSE stops retrying a permanent refusal", () => {
   it("explicit Retry restarts exhausted SSE when push returns the same degraded status", async () => {
     mocks.apiFetchStream.mockResolvedValue(streamResponse(503, "service unavailable"));
     let retry = () => {};
-    function RetryOwner() { retry = useConsentNotificationState().retryPushRegistration; return null; }
+    function RetryOwner() {
+      const { retryPushRegistration } = useConsentNotificationState();
+      useEffect(() => {
+        retry = retryPushRegistration;
+      }, [retryPushRegistration]);
+      return null;
+    }
     const view = render(<ConsentNotificationProvider><RetryOwner /></ConsentNotificationProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(50); });
     await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });
