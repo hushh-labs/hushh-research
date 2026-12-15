@@ -165,6 +165,19 @@ def _load_durable_keypair() -> Optional[PodKeyPair]:
     )
 
 
+def install_sandbox_lease_identity(expected_key_id: str) -> None:
+    """Replace the owner-free warmup identity once, before the server starts."""
+    global _STATE, _SIGNING
+    # A virgin standby must have no inherited owner key. Consume the lease
+    # file even on conflict so the normal environment precedence cannot skip it.
+    inherited_key = bool(os.environ.pop(POD_PRIVATE_KEY_ENV, "").strip())
+    pair = _load_durable_keypair()
+    if inherited_key or pair is None or pair.key_id != expected_key_id:
+        raise RuntimeError("SANDBOX_LEASE_IDENTITY_MISMATCH")
+    _STATE = (True, pair)
+    _SIGNING = None
+
+
 def _state() -> tuple[bool, PodKeyPair]:
     global _STATE
     if _STATE is None:

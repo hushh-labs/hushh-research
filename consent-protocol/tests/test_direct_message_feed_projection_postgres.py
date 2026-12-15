@@ -729,6 +729,7 @@ def projection_db():
                     "441_sms_alarm_capability.sql",
                     "295_direct_message_attachments.sql",
                     "327_direct_message_delivery_receipts.sql",
+                    "494_direct_message_conversation_preferences.sql",
                 ]
             )
 
