@@ -278,16 +278,47 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
       .toMatch(role === "requester" ? /^Decided / : /^Shared /);
   });
 
-  it("never turns an unknown consent state into a pending request action", async () => {
+  it("retires a location retry across same-account reauthentication", async () => {
+    mockAuthState.userId = "user-owner";
+    publishValidatedAuthSessionOwner("user-owner");
+    type State = Awaited<ReturnType<typeof OneLocationService.getState>>;
+    let finishOld!: (state: State) => void;
+    const active = { ownerGrants: [{
+      id: SAMPLE_UUID, ownerUserId: "user-owner", recipientUserId: "peer", recipientKeyId: "key",
+      status: "active", consentScope: "location.live", capabilityScopes: [], durationMode: "until_stopped",
+    }], receivedGrants: [] } as State;
+    const getState = vi.spyOn(OneLocationService, "getState")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockResolvedValue(active);
+    render(<VaultContext.Provider value={createVaultContext()}>
+      <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer />
+    </VaultContext.Provider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(getState).toHaveBeenCalledTimes(2));
+    act(() => {
+      publishValidatedAuthSessionOwner(null);
+      publishValidatedAuthSessionOwner("user-owner");
+    });
+    await screen.findByText("Active", { exact: true });
+    expect(getState).toHaveBeenCalledTimes(3);
+    await act(async () => finishOld({ ownerGrants: [], receivedGrants: [] } as State));
+    expect(screen.getByText("Active", { exact: true })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retrying…" })).toBeNull();
+  });
+
+  it.each(["unavailable", "incomplete"])("never turns an %s consent projection into a pending request action", async state => {
     mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
     mockAuthState.userId = "user-recipient";
     publishValidatedAuthSessionOwner("user-recipient");
     vi.spyOn(ConsentCenterService, "getCenter").mockResolvedValue({
       actor: "investor", summary: { pending: 0, active: 0, previous: 1 },
-      incoming_requests: [], active_grants: [], history: [{
-        id: "unknown", request_id: "r1", kind: "history", status: "unavailable", action: "",
-        bundle_id: SAMPLE_UUID, bundle_items: [{ request_id: "r1", label: "Work email", status: "unavailable" }],
+      incoming_requests: [{
+        id: "unknown", request_id: null, kind: "incoming_request", status: "preparing", action: "",
+        bundle_id: SAMPLE_UUID, bundle_complete: state !== "incomplete",
+        bundle_items: [{ request_id: "r1", label: "Work email", status: state === "incomplete" ? "pending" : "unavailable" }],
       }],
+      active_grants: [], history: [],
     } as Awaited<ReturnType<typeof ConsentCenterService.getCenter>>);
     render(<VaultContext.Provider value={createVaultContext()}>
       <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer={false} />

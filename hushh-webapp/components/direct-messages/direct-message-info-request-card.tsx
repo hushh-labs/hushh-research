@@ -184,7 +184,8 @@ function viewFromConsentEntries(
     const projection = fields.get(id);
     fields.set(id, projection && projection !== value ? "unavailable" : value);
   }
-  const status = summarizeStatuses(Array.from(fields.values()), false);
+  const status = matched.some(entry => entry.bundle_items?.length && entry.bundle_complete === false)
+    ? "mixed" : summarizeStatuses(Array.from(fields.values()), false);
   const current = Array.from(currentEntries).flatMap(([id, entry]) =>
     fields.get(id) === normalizedStatus(entry.status) ? [entry] : []);
   const labels = matched
