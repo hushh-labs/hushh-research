@@ -1,6 +1,8 @@
 """Map discoverable verified identities to secure review targets, never by name."""
 
+import os
 import threading
+import time
 from typing import Any
 
 from sqlalchemy import text
@@ -11,16 +13,20 @@ from hushh_mcp.services.finance_sharing_service import FinanceSharingError, one
 from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
 from hushh_mcp.services.ria_iam_service import _IAM_REQUIRED_TABLES, RIAIAMService
 
-_SCHEMA_CAPABILITIES_CACHE: dict[int, dict[str, bool]] = {}
+_SCHEMA_CAPABILITIES_CACHE: dict[int, tuple[float, dict[str, bool]]] = {}
 _SCHEMA_CAPABILITIES_LOCK = threading.RLock()
+_SCHEMA_CACHE_TTL_SECONDS = 60.0
 
 
 def _get_schema_capabilities(conn, engine) -> dict[str, bool]:
     engine_key = id(engine)
-    with _SCHEMA_CAPABILITIES_LOCK:
-        cached = _SCHEMA_CAPABILITIES_CACHE.get(engine_key)
-    if cached is not None:
-        return cached
+    use_cache = not os.getenv("PYTEST_CURRENT_TEST")
+    now = time.monotonic()
+    if use_cache:
+        with _SCHEMA_CAPABILITIES_LOCK:
+            cached_entry = _SCHEMA_CAPABILITIES_CACHE.get(engine_key)
+        if cached_entry is not None and cached_entry[0] > now:
+            return cached_entry[1]
 
     ready = one(
         conn,
@@ -65,10 +71,10 @@ def _get_schema_capabilities(conn, engine) -> dict[str, bool]:
         "has_mp": bool(table_flags.get("has_mp")),
         "has_firms": bool(table_flags.get("has_firms")),
     }
-    # Only cache when IAM tables are provisioned so post-migration test fixtures don't stick stale False.
-    if iam_ready:
+    # Only cache outside pytest (where fixtures mutate tables via ALTER TABLE) once IAM tables exist.
+    if use_cache and iam_ready:
         with _SCHEMA_CAPABILITIES_LOCK:
-            _SCHEMA_CAPABILITIES_CACHE[engine_key] = caps
+            _SCHEMA_CAPABILITIES_CACHE[engine_key] = (now + _SCHEMA_CACHE_TTL_SECONDS, caps)
     return caps
 
 
@@ -143,7 +149,7 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
         batch_rows = (
             conn.execute(
                 text(
-                    """SELECT r.id AS ria_profile_id,
+                    """SELECT to_jsonb(r)->>'id' AS ria_profile_id,
                     r.user_id,
                     p.public_person_ref,
                     r.display_name,
@@ -225,29 +231,31 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
             )
             mp_hint_by_uid = {str(mr["user_id"]): mr["location_hint"] for mr in mp_rows}
 
-        firm_by_rid: dict[Any, str | None] = {}
+        firm_by_rid: dict[str, str | None] = {}
         if has_firms and rows_by_uid:
             rids = [
-                r["ria_profile_id"] for r in rows_by_uid.values() if r["ria_profile_id"] is not None
+                str(r["ria_profile_id"]).strip()
+                for r in rows_by_uid.values()
+                if str(r["ria_profile_id"] or "").strip()
             ]
             if rids:
                 firm_rows = (
                     conn.execute(
                         text(
-                            """SELECT DISTINCT ON (fm.ria_profile_id)
-                            fm.ria_profile_id,
+                            """SELECT DISTINCT ON (fm.ria_profile_id::text)
+                            fm.ria_profile_id::text AS ria_profile_id,
                             NULLIF(rf.legal_name, '') AS legal_name
                             FROM ria_firm_memberships fm
                             JOIN ria_firms rf ON rf.id = fm.firm_id
-                            WHERE fm.ria_profile_id = ANY(:rids)
-                            ORDER BY fm.ria_profile_id, fm.created_at DESC"""
+                            WHERE fm.ria_profile_id::text = ANY(:rids)
+                            ORDER BY fm.ria_profile_id::text, fm.created_at DESC"""
                         ),
                         {"rids": rids},
                     )
                     .mappings()
                     .all()
                 )
-                firm_by_rid = {fr["ria_profile_id"]: fr["legal_name"] for fr in firm_rows}
+                firm_by_rid = {str(fr["ria_profile_id"]): fr["legal_name"] for fr in firm_rows}
 
         for uid in ordered_candidate_ids:
             row = rows_by_uid.get(uid)
@@ -269,7 +277,7 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                 continue
             city_area, country_code = contacts_by_uid.get(uid, (None, None))
             locality = city_area or country_code or mp_hint_by_uid.get(uid) or None
-            firm_name = firm_by_rid.get(row["ria_profile_id"]) or None
+            firm_name = firm_by_rid.get(str(row["ria_profile_id"] or "").strip()) or None
             fee_list = [
                 str(item).strip() for item in (row["fee_structure"] or []) if str(item).strip()
             ]
