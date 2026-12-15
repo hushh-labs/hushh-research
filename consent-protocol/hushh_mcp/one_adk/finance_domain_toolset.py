@@ -713,7 +713,7 @@ async def run_stock_debate(
     ticker: str,
     depth: Literal["quick", "standard", "deep"] = "standard",
 ) -> dict[str, Any]:
-    """Run the real 3-specialist AlphaAgents (arXiv:2508.11152) ADK stock committee on gemini-4-hydrogen.
+    """Run the real 3-specialist AlphaAgents (arXiv:2508.11152) ADK stock committee on `gemini-4-hydrogen`.
 
     Assembles a shared cached ticker dossier, runs the native ADK 2.15
     Sequential/Parallel/Loop committee graph (Fundamental, Sentiment, Valuation
@@ -791,7 +791,7 @@ async def run_stock_debate(
     round2_override = override_agents.get("round2") if isinstance(override_agents, dict) else None
     synth_override = override_agents.get("synthesis") if isinstance(override_agents, dict) else None
 
-    return await run_kai_stock_committee(
+    result = await run_kai_stock_committee(
         ticker=symbol,
         owner_id=user_id,
         session_id=session_id,
@@ -805,6 +805,7 @@ async def run_stock_debate(
         round2_sub_agents=round2_override,
         synthesis_agent=synth_override,
     )
+    return dict(result) if isinstance(result, dict) else {"status": "committee_unavailable"}
 
 
 async def search_verified_advisors(

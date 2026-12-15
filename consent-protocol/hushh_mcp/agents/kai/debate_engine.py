@@ -1285,7 +1285,7 @@ class DebateEngine:
         round2_sub_agents: Any = None,
         synthesis_agent: Any = None,
     ) -> tuple[DebateResult, Dict[str, Any]]:
-        """Execute the live ADK 2.15 AlphaAgents committee on gemini-4-hydrogen."""
+        """Execute the live ADK 2.15 AlphaAgents committee on `gemini-4-hydrogen`."""
         resolved_owner = str(owner_id or self.user_id or "debate-owner").strip()
         payload = await run_kai_stock_committee(
             ticker=ticker,
