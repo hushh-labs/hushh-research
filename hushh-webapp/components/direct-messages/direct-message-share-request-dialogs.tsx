@@ -16,6 +16,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
+import { HelperText } from "@/components/app-ui/typography";
 import { MessageWalletCardSetup } from "./message-wallet-card-setup";
 import {
   IllustratedRequestContent,
@@ -23,7 +24,8 @@ import {
   IllustratedRequestActions,
 } from "@/components/app-ui/illustrated-request-dialog";
 import { useAuth } from "@/hooks/use-auth";
-import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration, snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   snapshotVaultSessionEpoch,
@@ -33,6 +35,7 @@ import {
 import {
   AnswerRequestService,
   AnswerRequestAlreadyPendingError,
+  ANSWER_REQUEST_HELPER,
   type AnswerFormatPreference,
 } from "@/lib/services/answer-request-service";
 import {
@@ -152,19 +155,28 @@ export function DirectMessageAnswerRequestDialog({
   peerPersonRef,
   peerDisplayName,
   onSendOpaqueMessage,
+  presentation,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   peerPersonRef: string;
   peerDisplayName: string;
   onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
+  /** Messages exposes a single-purpose card; existing callers retain format choice. */
+  presentation?: "question" | "document";
 }) {
   const { user, userId } = useAuth();
+  const { isVaultUnlocked, vaultOwnerToken } = useVault();
+  const scope = useRef({ user, userId, peerPersonRef, open, isVaultUnlocked, vaultOwnerToken, presentation });
+  scope.current = { user, userId, peerPersonRef, open, isVaultUnlocked, vaultOwnerToken, presentation };
+  const lifetime = useRef(0);
+  const inFlight = useRef<symbol | null>(null);
   const questionId = useId();
   const questionHintId = useId();
   const [question, setQuestion] = useState("");
-  const [formatPreference, setFormatPreference] =
+  const [chosenFormat, setFormatPreference] =
     useState<AnswerFormatPreference>("either");
+  const formatPreference = presentation === "document" ? "pdf" : presentation === "question" ? "either" : chosenFormat;
   const [submitting, setSubmitting] = useState(false);
   const [alreadyRequested, setAlreadyRequested] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -176,6 +188,14 @@ export function DirectMessageAnswerRequestDialog({
   } | null>(null);
 
   useEffect(() => {
+    const retire = () => { lifetime.current += 1; inFlight.current = null; setSubmitting(false); };
+    retire();
+    const stopAuth = subscribeAuthSessionGeneration(retire);
+    const stopVault = subscribeVaultSessionEpoch(retire);
+    return () => { lifetime.current += 1; inFlight.current = null; stopAuth(); stopVault(); };
+  }, [user, userId, peerPersonRef, open, isVaultUnlocked, vaultOwnerToken, presentation]);
+
+  useEffect(() => {
     if (!open) {
       setError(null);
       setAlreadyRequested(false);
@@ -185,10 +205,23 @@ export function DirectMessageAnswerRequestDialog({
   useEffect(() => { setAlreadyRequested(false); }, [peerPersonRef, userId]);
 
   const trimmed = question.trim();
-  const canSubmit = trimmed.length >= 8 && trimmed.length <= 500 && !submitting && !alreadyRequested;
+  const canSubmit = Boolean(user && userId && isVaultUnlocked && vaultOwnerToken && trimmed.length >= 8 && trimmed.length <= 500 && !submitting && !alreadyRequested);
 
   const handleSubmit = async () => {
-    if (!user || !userId || !canSubmit) return;
+    if (!user || !userId || !canSubmit || inFlight.current || !vaultOwnerToken) return;
+    const principal = snapshotValidatedAuthSessionOwner();
+    if (!principal || principal.userId !== userId || !isValidatedAuthSessionOwnerCurrent(principal)) return;
+    const revision = lifetime.current;
+    const generation = getAuthSessionGeneration();
+    const epoch = snapshotVaultSessionEpoch();
+    const operation = Symbol();
+    inFlight.current = operation;
+    const isCurrent = () => lifetime.current === revision && inFlight.current === operation &&
+      scope.current.open && scope.current.user === user && scope.current.userId === userId &&
+      scope.current.peerPersonRef === peerPersonRef && scope.current.presentation === presentation &&
+      scope.current.isVaultUnlocked && scope.current.vaultOwnerToken === vaultOwnerToken &&
+      isValidatedAuthSessionOwnerCurrent(principal) &&
+      getAuthSessionGeneration() === generation && isVaultSessionEpochCurrent(epoch);
     const fingerprint = JSON.stringify([userId, peerPersonRef, formatPreference, trimmed]);
     if (idempotencyRef.current?.fingerprint !== fingerprint) {
       idempotencyRef.current = {
@@ -201,27 +234,34 @@ export function DirectMessageAnswerRequestDialog({
     setSubmitting(true);
     setError(null);
     try {
+      if (presentation === "question") {
+        await bootstrapCurrentUserMarketplaceRecipientKey({ userId, vaultOwnerToken, isCurrent });
+        if (!isCurrent()) return;
+      }
       const idToken = await user.getIdToken();
+      if (!isCurrent()) return;
       const { requestId } = await AnswerRequestService.create(
         idToken,
         peerPersonRef,
         {
           question: trimmed,
-          periodStart: start,
-          periodEnd: end,
+          ...(presentation === "question" ? {} : { periodStart: start, periodEnd: end }),
           engagementMode: "owner_deferred",
           formatPreference,
         },
-        { clientRequestId, preventPendingDuplicate: true },
+        { clientRequestId, preventPendingDuplicate: true, isEffectCurrent: isCurrent },
       );
+      if (!isCurrent()) return;
       await onSendOpaqueMessage(
         formatAnswerRequestReference(requestId),
         peopleShareMessageId(userId, peerPersonRef, formatAnswerRequestReference(requestId)),
       );
+      if (!isCurrent()) return;
       idempotencyRef.current = null;
       setQuestion("");
       onOpenChange(false);
     } catch (caught) {
+      if (!isCurrent()) return;
       if (caught instanceof AnswerRequestAlreadyPendingError) {
         idempotencyRef.current = null;
         setAlreadyRequested(true);
@@ -232,7 +272,7 @@ export function DirectMessageAnswerRequestDialog({
           : "Could not send this request. Retry to safely check the same request.",
       );
     } finally {
-      setSubmitting(false);
+      if (inFlight.current === operation) { inFlight.current = null; setSubmitting(false); }
     }
   };
 
@@ -246,6 +286,7 @@ export function DirectMessageAnswerRequestDialog({
         showCloseButton={!submitting}
       >
         <IllustratedRequestBody>
+          {!isVaultUnlocked ? <p role="status" className="text-sm text-muted-foreground">Unlock your vault to send this request.</p> : null}
           <div className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor={questionId} className="block font-medium">
@@ -263,7 +304,7 @@ export function DirectMessageAnswerRequestDialog({
                 rows={3}
                 minLength={8}
                 maxLength={500}
-                placeholder={formatPreference === "pdf" ? "For example, your latest statement." : "What would you like to know?"}
+                placeholder={formatPreference === "pdf" ? "For example, your latest statement." : "What is the best way to contact you?"}
                 aria-describedby={trimmed.length > 0 && trimmed.length < 8 ? questionHintId : undefined}
                 data-testid="dm-answer-request-input"
               />
@@ -272,7 +313,7 @@ export function DirectMessageAnswerRequestDialog({
               ) : null}
             </div>
 
-            <fieldset disabled={submitting} className="space-y-1.5">
+            {!presentation ? <fieldset disabled={submitting} className="space-y-1.5">
               <legend className="font-medium">Response</legend>
               <SegmentedControl
                 ariaLabel="Preferred format"
@@ -285,9 +326,12 @@ export function DirectMessageAnswerRequestDialog({
                 }}
                 className="h-auto w-full [&>button]:min-h-11"
               />
-            </fieldset>
+            </fieldset> : null}
 
-            <p className="text-sm text-muted-foreground">They choose what to share.</p>
+            {presentation === "question" ? <HelperText as="p">{ANSWER_REQUEST_HELPER}</HelperText> : <p className="text-sm text-muted-foreground">They choose what to share.</p>}
+            {presentation === "question" ? <HelperText as="p">
+              Zero-wake arrival: {peerDisplayName}&apos;s agent stays asleep until they tap Check with One.
+            </HelperText> : null}
 
             {error ? (
               <p role="alert" className="text-sm text-destructive">

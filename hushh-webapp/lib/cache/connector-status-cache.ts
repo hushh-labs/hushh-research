@@ -70,6 +70,8 @@ function stripeStatusCacheKey(userId: string, vaultEpoch: number): string {
     : `${STRIPE_STATUS_PREFIX}${userId}_e${vaultEpoch}`;
 }
 
+// Invalidation drops in-flight keys but cannot cancel an already running read.
+const pendingReads = new Set<{ userId: string }>();
 let epochWatcherBound = false;
 let grantMutationWatcherBound = false;
 
@@ -85,6 +87,7 @@ function ensureEpochPurgeSubscription(): void {
   if (!grantMutationWatcherBound && typeof window !== "undefined") {
     grantMutationWatcherBound = true;
     const invalidate = () => {
+      pendingReads.clear();
       const cache = CacheService.getInstance();
       cache?.invalidatePattern?.(PRIVATE_GOOGLE_PREFIX);
     };
@@ -93,45 +96,58 @@ function ensureEpochPurgeSubscription(): void {
   }
 }
 
-function fingerprintGoogleSnapshot(snapshot: PrivateGoogleConnectorSnapshot): string {
-  return GOOGLE_CONNECTORS.map(
-    (connector) =>
-      `${connector}:${snapshot.statuses[connector] ?? ""}:${snapshot.managed[connector] ? 1 : 0}:${snapshot.readable[connector] ? 1 : 0}`,
-  ).join("|");
+type GoogleStatusRow = {
+  status: PrivateGoogleConnectorStatusValue;
+  managed: boolean;
+  readable: boolean;
+};
+
+function rowKey(userId: string, epoch: number, connector: GoogleConnector) {
+  return `${privateGoogleCacheKey(userId, epoch)}:${connector}`;
 }
 
-/**
- * Synchronous, render-safe O(1) L1 peek for private Google connector metadata.
- * Returns null if cold, expired past the 10-minute SWR window, or outside the
- * active vault session epoch.
- */
+function peekRow(userId: string, epoch: number, connector: GoogleConnector) {
+  const cache = CacheService.getInstance();
+  const key = rowKey(userId, epoch, connector);
+  const row = cache?.peek?.<GoogleStatusRow>(key);
+  if (row && row.ageMs > CONNECTOR_STATUS_STALE_WINDOW_MS) {
+    cache.invalidate(key);
+    return null;
+  }
+  return row ?? null;
+}
+
+function addRow(data: PrivateGoogleConnectorSnapshot, connector: GoogleConnector, row: GoogleStatusRow) {
+  data.statuses[connector] = row.status;
+  data.managed[connector] = row.managed;
+  data.readable[connector] = row.readable;
+}
+
+/** A partial snapshot can paint completed rows but must never suppress an outstanding probe. */
 export function peekPrivateGoogleConnectorStatuses(
   userId: string | null | undefined,
   vaultEpoch: number,
 ): PeekedConnectorStatuses | null {
   ensureEpochPurgeSubscription();
   if (!userId || !isVaultSessionEpochCurrent(vaultEpoch)) return null;
-  const cache = CacheService.getInstance();
-  if (typeof cache?.peek !== "function") return null;
-  const key = privateGoogleCacheKey(userId, vaultEpoch);
-  const snapshot = cache.peek<PrivateGoogleConnectorSnapshot>(key);
-  if (!snapshot) return null;
-  if (snapshot.ageMs > CONNECTOR_STATUS_STALE_WINDOW_MS) {
-    cache.invalidate(key);
-    return null;
+  const data: PrivateGoogleConnectorSnapshot = { statuses: {}, managed: {}, readable: {} };
+  let ageMs = 0;
+  let isFresh = true;
+  let isStale = false;
+  for (const connector of GOOGLE_CONNECTORS) {
+    const row = peekRow(userId, vaultEpoch, connector);
+    if (!row) {
+      isFresh = false;
+      continue;
+    }
+    addRow(data, connector, row.data);
+    ageMs = Math.max(ageMs, row.ageMs);
+    isFresh &&= row.isFresh;
+    isStale ||= row.isStale;
   }
-  return {
-    data: snapshot.data,
-    isFresh: snapshot.isFresh,
-    isStale: snapshot.isStale,
-    ageMs: snapshot.ageMs,
-  };
+  return Object.keys(data.statuses).length ? { data, isFresh, isStale, ageMs } : null;
 }
 
-/**
- * Write-through update guarded by canonical snapshot fingerprint so unchanged
- * background polls never trigger redundant React subscriber updates.
- */
 export function writePrivateGoogleConnectorStatuses(
   userId: string,
   vaultEpoch: number,
@@ -141,72 +157,72 @@ export function writePrivateGoogleConnectorStatuses(
   if (!userId || !isVaultSessionEpochCurrent(vaultEpoch)) return false;
   const cache = CacheService.getInstance();
   if (typeof cache?.setIfChanged !== "function") return false;
-  const key = privateGoogleCacheKey(userId, vaultEpoch);
-  return cache.setIfChanged(
-    key,
-    snapshot,
-    CONNECTOR_STATUS_FRESH_TTL_MS,
-    fingerprintGoogleSnapshot(snapshot),
-  );
+  let changed = false;
+  for (const connector of GOOGLE_CONNECTORS) {
+    const status = snapshot.statuses[connector];
+    if (!status) continue;
+    const managed = !!snapshot.managed[connector];
+    const readable = !!snapshot.readable[connector];
+    if (cache.setIfChanged(
+      rowKey(userId, vaultEpoch, connector),
+      { status, managed, readable },
+      CONNECTOR_STATUS_FRESH_TTL_MS,
+      `${status}:${managed}:${readable}`,
+    )) changed = true;
+  }
+  return changed;
 }
 
-/**
- * Batched, single-flight status fetch for all 4 Google Workspace connectors.
- * - Returns cached snapshot immediately when fresh and `force` is not set.
- * - Coalesces N concurrent mounts/row clicks/prewarms into 1 parallel batch.
- * - Drops results silently if owner or vault epoch changed mid-flight.
- */
+/** Prewarm and detail share each provider flight. A slow sibling cannot age or delay another row. */
 export async function fetchPrivateGoogleConnectorStatuses(
   userId: string,
   vaultEpoch: number,
   options: {
     force?: boolean;
     isCurrent?: () => boolean;
+    connector?: GoogleConnector;
   } = {},
 ): Promise<PrivateGoogleConnectorSnapshot | null> {
   ensureEpochPurgeSubscription();
-  if (!userId || !isVaultSessionEpochCurrent(vaultEpoch)) return null;
-  const { force = false, isCurrent } = options;
-  if (!force) {
-    const warm = peekPrivateGoogleConnectorStatuses(userId, vaultEpoch);
-    if (warm?.isFresh) {
-      return warm.data;
-    }
-  }
+  const ownerCurrent = () => isVaultSessionEpochCurrent(vaultEpoch) && options.isCurrent?.() !== false;
+  if (!userId || !ownerCurrent()) return null;
+  const read = { userId };
+  const current = () => pendingReads.has(read) && ownerCurrent();
   const cache = CacheService.getInstance();
-  const key = privateGoogleCacheKey(userId, vaultEpoch);
-  const dedupeKey = force ? `${key}:force` : key;
-  const runFetch = async (): Promise<PrivateGoogleConnectorSnapshot> => {
-    const rows = await Promise.all(
-      GOOGLE_CONNECTORS.map(async (connector) => {
-        try {
-          const status = await privateGoogleStatus(connector);
-          return [
-            connector,
-            status.status as PrivateGoogleConnectorStatusValue,
-            Boolean(status.capabilities.manage),
-            Boolean(status.capabilities.read),
-          ] as const;
-        } catch {
-          return [connector, "unavailable" as const, false, false] as const;
-        }
-      }),
-    );
-    return {
-      statuses: Object.fromEntries(rows.map(([connector, status]) => [connector, status])),
-      managed: Object.fromEntries(rows.map(([connector, , manage]) => [connector, manage])),
-      readable: Object.fromEntries(rows.map(([connector, , , read]) => [connector, read])),
+  const data: PrivateGoogleConnectorSnapshot = { statuses: {}, managed: {}, readable: {} };
+  const connectors = options.connector ? [options.connector] : GOOGLE_CONNECTORS;
+  const load = async (connector: GoogleConnector) => {
+    const warm = !options.force && peekRow(userId, vaultEpoch, connector);
+    if (warm && warm.isFresh) {
+      addRow(data, connector, warm.data);
+      return;
+    }
+    const probe = async (): Promise<GoogleStatusRow> => {
+      try {
+        const { status, capabilities } = await privateGoogleStatus(connector);
+        return { status, managed: !!capabilities.manage, readable: !!capabilities.read };
+      } catch {
+        return { status: "unavailable", managed: false, readable: false };
+      }
     };
+    const row = typeof cache?.dedupe === "function"
+      ? await cache.dedupe(rowKey(userId, vaultEpoch, connector), probe)
+      : await probe();
+    if (!current()) return;
+    addRow(data, connector, row);
+    writePrivateGoogleConnectorStatuses(userId, vaultEpoch, {
+      statuses: { [connector]: row.status },
+      managed: { [connector]: row.managed },
+      readable: { [connector]: row.readable },
+    });
   };
-  const result =
-    typeof cache?.dedupe === "function"
-      ? await cache.dedupe<PrivateGoogleConnectorSnapshot>(dedupeKey, runFetch)
-      : await runFetch();
-  if (!isVaultSessionEpochCurrent(vaultEpoch) || isCurrent?.() === false) {
-    return null;
+  pendingReads.add(read);
+  try {
+    await Promise.all(connectors.map(load));
+    return current() ? data : null;
+  } finally {
+    pendingReads.delete(read);
   }
-  writePrivateGoogleConnectorStatuses(userId, vaultEpoch, result);
-  return result;
 }
 
 /**
@@ -227,8 +243,11 @@ export function prewarmPrivateGoogleConnectorStatuses(
   return fetchPrivateGoogleConnectorStatuses(userId, vaultEpoch).catch(() => null);
 }
 
-/** O(1) owner-scoped purge for explicit logout, disconnect reset, or tests. */
+/** Owner-scoped purge for explicit logout, disconnect reset, or tests. */
 export function purgePrivateGoogleConnectorStatuses(userId?: string | null): void {
+  for (const read of pendingReads) {
+    if (!userId || read.userId === userId) pendingReads.delete(read);
+  }
   const cache = CacheService.getInstance();
   if (userId) {
     cache?.invalidatePattern?.(`${PRIVATE_GOOGLE_PREFIX}${userId}_`);
