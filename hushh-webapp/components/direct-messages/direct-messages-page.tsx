@@ -17,6 +17,9 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import { toast } from "sonner";
+import { Capacitor } from "@capacitor/core";
+import { captureNativePhotos, pickNativeIosFiles, NativeAttachmentReadError } from "@/lib/services/native-attachment-picker";
+import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
@@ -73,8 +76,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import {
   ArrowBendUpLeft,
   ArrowLeft,
-  Check,
-  CheckCheck,
   Copy,
   Loader2,
   MessageCircle,
@@ -130,6 +131,8 @@ import { useChatAlertVisibility } from "@/lib/notifications/chat-alert-visibilit
 import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
 
 import styles from "./direct-messages-page.module.css";
+import { MessageDeliveryStatus } from "./message-delivery-status";
+import { connectionChoiceDetails } from "@/lib/direct-messages/connection-choice-details";
 import quietStyles from "./messages-quiet-action.module.css";
 import { DirectMessageSharedContent, MessageSearchText, directMessagePlainText } from "./direct-message-shared-content";
 import { messageSearchHasMatch } from "@/lib/direct-messages/message-search";
@@ -532,6 +535,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [threadError, setThreadError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [attachment, setAttachment] = useState<File | null>(null);
+  const attachmentPickerLease = useRef<object | null>(null);
+  const [openingAttachmentPicker, setOpeningAttachmentPicker] = useState<object | null>(null);
+  useEffect(() => subscribeAuthSessionGeneration(() => {
+    attachmentPickerLease.current = null;
+    setOpeningAttachmentPicker(null);
+  }), []);
   const [unconfirmedDraft, setUnconfirmedDraft] = useState<string | null>(null);
   const hasUnconfirmedSend = unconfirmedDraft !== null;
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -592,6 +601,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, []);
   const invalidateOperations = useCallback(() => {
     ++operationGeneration.current;
+    attachmentPickerLease.current = null;
     messageMenuOpening.current = null;
     replyFocus.current = null;
     editFocus.current = null;
@@ -1492,20 +1502,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     : inboxItems;
   const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
   const connectedPeople = connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
-  const matchingNames = new Map<string, number>();
-  for (const name of [...visibleConversations.map(conversationLabel), ...connectedPeople.map(person => person.displayName || "Connection")]) {
-    const key = name.trim().toLocaleLowerCase();
-    matchingNames.set(key, (matchingNames.get(key) ?? 0) + 1);
-  }
   const connectionEmails = new Map(connectedSearch.items.filter(person => person.publicPersonRef && person.email?.trim()).map(person => [person.publicPersonRef!, person.email!.trim()] as const));
-  const emailNames = new Map<string, number>();
-  for (const person of connectedSearch.items) {
-    if (!person.email?.trim()) continue;
-    const key = JSON.stringify([(person.displayName || "Connection").trim().toLocaleLowerCase(), person.email.trim().toLocaleLowerCase()]);
-    emailNames.set(key, (emailNames.get(key) ?? 0) + 1);
-  }
-  const duplicateNameEmail = (name: string, email?: string | null) => (matchingNames.get(name.trim().toLocaleLowerCase()) ?? 0) > 1 && email &&
-    email.toLocaleLowerCase() !== name.trim().toLocaleLowerCase() && emailNames.get(JSON.stringify([name.trim().toLocaleLowerCase(), email.toLocaleLowerCase()])) === 1 ? email : null;
+  const inboxChoiceDetails = connectionChoiceDetails([
+    ...visibleConversations.map(chat => ({ id: `chat:${chat.id}`, name: conversationLabel(chat), email: connectionEmails.get(chat.peerPersonRef ?? "") })),
+    ...connectedPeople.map(person => ({ id: `person:${person.userId}`, name: person.displayName || "Connection", email: person.email })),
+  ]);
+  const newChatChoiceDetails = connectionChoiceDetails(newChatPeople.map(person => ({
+    id: person.userId, name: person.displayName || "Connection", email: person.email,
+  })));
 
   const openConversation = (conversation: DirectMessageConversation) => {
     // Reopening the active route can be a router no-op. Refresh its exact
@@ -1584,6 +1588,57 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     attachmentDrafts.current.set(draftScope, file);
     setAttachment(file);
     setComposerError(null);
+  };
+
+  const attachmentPickerBusy = openingAttachmentPicker !== null && openingAttachmentPicker === attachmentPickerLease.current;
+  const openAttachmentPicker = async (kind: "photo" | "video" | "document") => {
+    if (!canCompose || recordingVoice || sendingSelections.current.has(draftScope) ||
+        sendAttempts.current.get(draftScope)?.unconfirmed || attachmentPickerLease.current) return;
+    const principal = snapshotValidatedAuthSessionOwner();
+    if (!principal || principal.userId !== userId) return;
+    const generation = operationGeneration.current;
+    const lease = {};
+    const current = () => attachmentPickerLease.current === lease && generation === operationGeneration.current &&
+      ownerRef.current === userId && selectionRef.current === routeSelection &&
+      readAdmission.current.admitted && readAdmission.current.lane === "people" &&
+      currentThread.current.canSend && isValidatedAuthSessionOwnerCurrent(principal);
+    attachmentPickerLease.current = lease;
+    const input = kind === "photo" ? photoInputRef.current : kind === "video" ? videoInputRef.current : documentInputRef.current;
+    try {
+      const native = Capacitor.isNativePlatform();
+      if (!native || kind !== "photo" && Capacitor.getPlatform() !== "ios") {
+        // Keep browser activation synchronous. The keyed input belongs only to this visit.
+        input?.click();
+        return;
+      }
+      setOpeningAttachmentPicker(lease);
+      const options = { reportUnreadableSelection: true };
+      const files = kind === "photo" ? await captureNativePhotos(1, options) : await pickNativeIosFiles(1, options);
+      if (!current()) return;
+      if (files === null) throw new Error("Native file selection failed");
+      const file = files[0];
+      const selectedTypes = kind === "photo" ? ["image/jpeg", "image/png", "image/webp"]
+        : kind === "video" ? ["video/mp4", "video/webm"]
+        : ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain"];
+      if (file && !selectedTypes.includes(file.type)) {
+        morphyToast.error(kind === "video" ? "Choose an MP4 or WebM video up to 5 MB."
+          : kind === "photo" ? "Choose a JPEG, PNG, or WebP photo up to 5 MB."
+          : "Choose a PDF, Word, or text file up to 5 MB.");
+        return;
+      }
+      if (file) chooseAttachment(file);
+    } catch (error) {
+      if (current()) morphyToast.error(error instanceof NativeAttachmentReadError
+        ? "Could not read the selected photo. Try choosing it again."
+        : kind === "photo"
+        ? "Could not open Photos. Check photo access in Settings and try again."
+        : "Could not read the selected file. Try choosing it again from Files.");
+    } finally {
+      if (attachmentPickerLease.current === lease) {
+        attachmentPickerLease.current = null;
+        setOpeningAttachmentPicker(null);
+      }
+    }
   };
 
   const sendDraft = async (event?: FormEvent<HTMLFormElement>, recordedAttachment?: File) => {
@@ -2244,7 +2299,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
             ) : null}
             {visibleConversations.map((conversation) => {
-              const email = duplicateNameEmail(conversationLabel(conversation), connectionEmails.get(conversation.peerPersonRef ?? ""));
+              const email = inboxChoiceDetails.get(`chat:${conversation.id}`);
               const active =
                 activeConversationId === conversation.id ||
                 requestedConversationId === conversation.id ||
@@ -2281,7 +2336,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </span>
                     {email ? <span className="text-xs text-muted-foreground">{email}</span> : null}
                     <span className={styles.conversationPreview}>
-                      {conversationPreview(conversation)}
+                      {conversation.latestMessage?.senderIsViewer && !conversation.latestMessage.deletedForEveryoneAt && !conversation.latestMessageRemoval
+                        ? <MessageDeliveryStatus message={conversation.latestMessage} className={styles.inboxDeliveryState} /> : null}
+                      <span>{conversationPreview(conversation)}</span>
                     </span>
                   </span>
                   <span className={styles.conversationMeta}>
@@ -2304,7 +2361,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               {connectedSearch.error ? <p role="status" className="text-sm text-muted-foreground">Connections could not be searched.</p> : null}
               {connectedPeople.map(person => {
                 const name = person.displayName || "Connection";
-                const email = duplicateNameEmail(name, person.email?.trim());
+                const email = inboxChoiceDetails.get(`person:${person.userId}`);
                 return <PersonSelectionSurface key={person.userId} className={styles.newChatPerson} aria-label={`Message ${name}${email ? `, ${email}` : ""}`}
                   disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
                   <ConnectionPersonAvatar userId={person.userId} label={name} photoUrl={person.photoUrl} size="list" />
@@ -2525,14 +2582,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         <button
                           type="button"
                           className={quietStyles.action}
-                          onClick={() => photoInputRef.current?.click()}
+                          disabled={attachmentPickerBusy}
+                          onClick={() => void openAttachmentPicker("photo")}
                         >
                           Share photo
                         </button>
                         <button
                           type="button"
                           className={quietStyles.action}
-                          onClick={() => documentInputRef.current?.click()}
+                          disabled={attachmentPickerBusy}
+                          onClick={() => void openAttachmentPicker("document")}
                         >
                           Share document
                         </button>
@@ -2671,17 +2730,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       </time>
                                     </span>
                                     {message.senderIsViewer ? (
-                                      <span
-                                        className={styles.messageDeliveryState}
-                                        aria-label={message.readAt ? "Read" : message.deliveredAt ? "Delivered" : "Sent"}
-                                        title={message.readAt ? "Read" : message.deliveredAt ? "Delivered" : "Sent"}
-                                      >
-                                        {message.readAt || message.deliveredAt ? (
-                                          <CheckCheck aria-hidden="true" className="h-3.5 w-3.5" />
-                                        ) : (
-                                          <Check aria-hidden="true" className="h-3.5 w-3.5" />
-                                        )}
-                                      </span>
+                                      <MessageDeliveryStatus message={message} className={styles.messageDeliveryState} />
                                     ) : null}
                                   </div>
                               </OneChatBubble>
@@ -2852,11 +2901,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     data-direct-message-inbox-composer={!hasRouteSelection || undefined}
                     onSubmit={(event) => void sendDraft(event)}
                   >
-                    <input ref={photoInputRef} hidden type="file" accept="image/jpeg,image/png,image/webp"
+                    <input key={`photo:${draftScope}:${lane}`} ref={photoInputRef} hidden type="file" accept="image/jpeg,image/png,image/webp"
                       onChange={(event) => { chooseAttachment(event.target.files?.[0]); event.target.value = ""; }} />
-                    <input ref={videoInputRef} hidden type="file" accept="video/mp4,video/webm"
+                    <input key={`video:${draftScope}:${lane}`} ref={videoInputRef} hidden type="file" accept="video/mp4,video/webm"
                       onChange={(event) => { chooseAttachment(event.target.files?.[0]); event.target.value = ""; }} />
-                    <input ref={documentInputRef} hidden type="file"
+                    <input key={`document:${draftScope}:${lane}`} ref={documentInputRef} hidden type="file"
                       accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,.pdf,.docx,.txt"
                       onChange={(event) => { chooseAttachment(event.target.files?.[0]); event.target.value = ""; }} />
                     {hasRouteSelection && isCurrentRead && !thread.canSend && messages.length > 0 ? (
@@ -2894,18 +2943,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <button type="button" className={styles.attachButton} aria-label="Add attachment"
-                          disabled={sending || recordingVoice || !canCompose || hasUnconfirmedSend}>
-                          <Plus className="h-5 w-5" aria-hidden="true" />
+                          disabled={sending || recordingVoice || !canCompose || hasUnconfirmedSend || attachmentPickerBusy}
+                          aria-busy={attachmentPickerBusy}>
+                          {attachmentPickerBusy ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Plus className="h-5 w-5" aria-hidden="true" />}
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start" side="top" className={styles.attachmentMenu} data-messages-type-scale>
-                        <DropdownMenuItem onSelect={() => photoInputRef.current?.click()}>
+                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("photo")}>
                           <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
                         </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => videoInputRef.current?.click()}>
+                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("video")}>
                           <Play className="h-4 w-4" aria-hidden="true" /> Video
                         </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => documentInputRef.current?.click()}>
+                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("document")}>
                           <FileText className="h-4 w-4" aria-hidden="true" /> Document
                         </DropdownMenuItem>
                         <p className={styles.attachmentLimit}>Up to 5 MB</p>
@@ -3147,7 +3197,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
             ) : null}
             {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
-              aria-label={`Message ${person.displayName || "connection"}`}
+              aria-label={`Message ${person.displayName || "connection"}${newChatChoiceDetails.has(person.userId) ? `, ${newChatChoiceDetails.get(person.userId)}` : ""}`}
               disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
               <ConnectionPersonAvatar
                 userId={person.userId}
@@ -3157,7 +3207,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 fromContacts={person.connectedFromContacts}
                 size="list"
               />
-              <span>{person.displayName || "Connection"}</span>
+              <span><span className="block">{person.displayName || "Connection"}</span>
+                {newChatChoiceDetails.has(person.userId) ? <span className="block text-xs text-muted-foreground">{newChatChoiceDetails.get(person.userId)}</span> : null}
+              </span>
             </PersonSelectionSurface>)}
             {newChatHasMore ? <Button type="button" variant="none" effect="fade" className={cn(styles.newChatMore, quietStyles.action)} disabled={newChatLoading}
               onClick={() => setNewChatPage((page) => page + 1)}>Load more</Button> : null}
