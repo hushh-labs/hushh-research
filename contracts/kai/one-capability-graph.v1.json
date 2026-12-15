@@ -64270,12 +64270,9 @@
   ],
   "semantic_diff": {
     "added": [
-      "actions:feed.attention.feedback",
-      "actions:feed.attention.view",
       "actions:route.one_vault",
       "actions:route.profile_preferences_panel",
       "actions:route.profile_trusted_devices",
-      "screens:screen:/calendar/book",
       "screens:screen:/one/vault"
     ],
     "breaking": [],
@@ -64319,7 +64316,7 @@
       "actions:credentials.share_confirm",
       "actions:route.one_pkm_logins"
     ],
-    "from_revision": "36ee41b7c57493f7",
+    "from_revision": "9a4ee16f96510735",
     "migrated": [],
     "removed": []
   },
