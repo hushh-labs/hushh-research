@@ -602,7 +602,8 @@
       },
       "voice_action_contract_file": "app/page.voice-action-contract.json",
       "voice_action_contract_ids": [
-        "onboarding.claim_one"
+        "onboarding.claim_one",
+        "onboarding.sign_in"
       ],
       "api_dependencies": [
         {
@@ -11843,5 +11844,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "19ebcb18a699009cee856c763c332d51ad5d98862e129354eb69692ae236775a"
+  "content_sha256": "11e868e81549671358a0c7c19163da56b1e09386cb04e9cb76b4b6c58dfced39"
 }

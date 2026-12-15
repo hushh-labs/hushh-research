@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { IntroStep } from "@/components/onboarding/IntroStep";
+import { GuestPreview } from "@/components/onboarding/guest-preview";
 import { resolveLocalOnboardingHandler } from "@/lib/agent/local-onboarding-actions";
 import { getVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
@@ -110,8 +111,14 @@ describe("IntroStep", () => {
     await waitFor(() => {
       expect(getVoiceSurfaceMetadata()).toMatchObject({
         screenId: "one_intro",
-        actions: [expect.objectContaining({ actionId: "onboarding.claim_one" })],
-        controls: [expect.objectContaining({ id: "onboarding_claim_one" })],
+        actions: [
+          expect.objectContaining({ actionId: "onboarding.claim_one" }),
+          expect.objectContaining({ actionId: "onboarding.sign_in" }),
+        ],
+        controls: [
+          expect.objectContaining({ id: "onboarding_claim_one" }),
+          expect.objectContaining({ id: "onboarding_sign_in" }),
+        ],
       });
       expect(resolveLocalOnboardingHandler("onboarding.claim_one")).not.toBeNull();
     });
@@ -142,4 +149,45 @@ describe("IntroStep", () => {
     expect(screen.getByRole("link", { name: "Blog" })).toHaveAttribute("href", "/blog");
     expect(screen.getByRole("link", { name: "Developers" })).toHaveAttribute("href", "/developers");
   });
+
+  it("offers returning people Sign in on the welcome, straight to sign-in", () => {
+    render(<IntroStep onLogin={vi.fn()} signInHref="/login?redirect=%2Fone%2Fkai" />);
+    const signIn = screen.getByRole("link", { name: "Sign in", exact: true });
+    expect(signIn).toHaveAttribute("href", "/login?redirect=%2Fone%2Fkai");
+    expect(signIn).toHaveAttribute("data-voice-control-id", "onboarding_sign_in");
+    expect(signIn.closest("p")).toHaveTextContent("Already have One? Sign in");
+    // One clear action: Sign up stays the only filled button on the welcome.
+    expect(screen.getAllByRole("button").filter((button) => /Sign up/.test(button.textContent ?? ""))).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Sign in" })).toBeNull();
+  });
+
+  it("defaults the Sign in link to the login route", () => {
+    render(<IntroStep onLogin={vi.fn()} />);
+    expect(screen.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute("href", "/login");
+  });
+
+  it("lets the voice phrase sign in open sign-in without the introduction", async () => {
+    const onLogin = vi.fn();
+    const view = render(<IntroStep onLogin={onLogin} />);
+    await waitFor(() => expect(resolveLocalOnboardingHandler("onboarding.sign_in")).not.toBeNull());
+    expect(await resolveLocalOnboardingHandler("onboarding.sign_in")?.({})).toEqual({
+      status: "started",
+      summary: "Opening sign-in.",
+      routeAfter: "/login",
+      screenAfter: "login",
+    });
+    expect(onLogin).toHaveBeenCalledOnce();
+    expect(screen.getByTestId("guest-preview")).toHaveAttribute("data-preview-step", "1");
+    view.unmount();
+    expect(resolveLocalOnboardingHandler("onboarding.sign_in")).toBeNull();
+  });
+
+  it.each(["circle", "connection"] as const)(
+    "keeps Sign in off a %s invitation preview, which has its own action",
+    (kind) => {
+      render(<GuestPreview invitation={{ kind, ownerName: "Ada" }} signInHref="/login" onStart={vi.fn()} />);
+      expect(screen.getByTestId("guest-preview")).toHaveAttribute("data-has-invitation", "true");
+      expect(screen.queryByRole("link", { name: "Sign in", exact: true })).toBeNull();
+    },
+  );
 });

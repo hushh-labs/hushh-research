@@ -31201,6 +31201,146 @@
     },
     {
       "aliases": [
+        "Sign in",
+        "sign in",
+        "log in",
+        "i already have an account",
+        "i already have one"
+      ],
+      "authorization": {
+        "guard_ids": [],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "onboarding.sign_in",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Opens sign-in from One's public welcome screen for someone who already has One, without the introduction.",
+      "execution": {
+        "binding_ref": "semantic_action:onboarding.sign_in",
+        "executor": {
+          "kind": "existing_ui_semantic_action",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "local_handler",
+          "status": "wired",
+          "target": "onboarding.sign_in"
+        }
+      },
+      "goal_id": "goal.onboarding.sign_in",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Sign in",
+      "navigation": {
+        "fallback": "onboarding.sign_in",
+        "routes": [
+          "/"
+        ],
+        "screens": [
+          "one_intro"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [],
+        "mounted_surface_required": true,
+        "requires_signed_in": false,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "sign in",
+        "log in",
+        "returning",
+        "account"
+      ],
+      "settlement_proof": "directive_ledger_settlement",
+      "side_effect": {
+        "classification": "client_semantic_action"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Connect with this person",
         "connect with them",
         "send a connection request"
@@ -58517,7 +58657,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "1dfe50c99e9f8bab662a1406be96ad0c57898e5f8ca04d68604223babc2949c7",
+      "projection_digest": "c1fef2d88038df685a2bf4ea704bf91c2dae8218ff0d19c7288e2297fada778d",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -58536,7 +58676,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "8e961c564beb3f76",
+      "source_revision": "324f689a01e1241a",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -60054,7 +60194,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "8e961c564beb3f76",
+    "source_revision": "324f689a01e1241a",
     "web": {
       "actions": [
         {
@@ -60097,7 +60237,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "ccafe6ef699d914df349fccbff427ce3cd8306c410d0a3d4d0dc62102a61175d",
+      "projection_digest": "90536cd1800049044528322b5d1d1f5a2a0aa083899d75d1476fa963df6abfa1",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60116,7 +60256,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "8e961c564beb3f76",
+      "source_revision": "324f689a01e1241a",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -61673,7 +61813,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "8e961c564beb3f76",
+  "revision": "324f689a01e1241a",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -61681,6 +61821,7 @@
         "analysis.confirm_preview",
         "calendar.invitation.review",
         "onboarding.claim_one",
+        "onboarding.sign_in",
         "wallet.add",
         "wallet.list",
         "wallet.reveal"
@@ -63770,10 +63911,13 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:onboarding.sign_in"
+    ],
     "breaking": [],
     "changed": [
-      "actions:onboarding.claim_one"
+      "actions:onboarding.claim_one",
+      "screens:screen:/"
     ],
     "compatible": [
       "actions:onboarding.claim_one"
@@ -66153,18 +66297,18 @@
     "capability_graph_evolution": "1d87e718d6ba77a7455e36d9fae871a2b06cee21f543a5df0c2d0c768948e7e5",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "463dcb74ea34d39c48a9baa7a592b6091b9d60b07f52ae6403e639da75d73cb9",
+    "kai_action_gateway": "fb861e0f348dd672c5257dc87cdbf4ce92607a48eab7bd154606b60488bb1493",
     "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
     "product_agent_registry": "7eb1c5f42cd2cc815ff281ebb1609364718e7d73e38397a34c510ddcbf8645f3",
-    "route_orchestration_index": "071d4654fef6adb5ab526099b62404bb58042b9314f6194f5e1661348c689442",
+    "route_orchestration_index": "76ebb86e8d71f5992687ac6f763783ee51957b88093b94433440e41945368d81",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "8e961c564beb3f76",
+  "source_revision": "324f689a01e1241a",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "8e961c564beb3f76",
+    "current_graph_revision": "324f689a01e1241a",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {

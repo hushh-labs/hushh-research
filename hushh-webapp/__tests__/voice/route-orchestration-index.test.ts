@@ -76,6 +76,7 @@ describe("One route orchestration index", () => {
         "analysis.confirm_preview",
         "calendar.invitation.review",
         "onboarding.claim_one",
+        "onboarding.sign_in",
         "wallet.add",
         "wallet.list",
         "wallet.reveal",

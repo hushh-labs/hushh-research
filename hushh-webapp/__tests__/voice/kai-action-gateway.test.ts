@@ -519,6 +519,19 @@ describe("kai-action-gateway", () => {
     ).toBe("requires_persona_switch");
   });
 
+  it.each(["sign in", "log in", "i already have an account"])(
+    "resolves %s on the welcome to the returning-person sign-in action",
+    (query) => {
+      const results = searchKaiActions({
+        query,
+        appRuntimeState: makeRuntimeState({
+          route: { pathname: "/", screen: "one_intro", subview: null },
+        }),
+      });
+      expect(results[0]?.action.action_id).toBe("onboarding.sign_in");
+    },
+  );
+
   it("orders executable commands before vault-locked unavailable commands", () => {
     const results = searchKaiActions({
       query: "analysis",

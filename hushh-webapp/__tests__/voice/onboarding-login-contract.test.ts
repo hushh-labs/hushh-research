@@ -118,4 +118,23 @@ describe("One Voice Login onboarding contracts", () => {
       },
     });
   });
+
+  it("exposes a root-only Sign in action for returning people", () => {
+    const contract = JSON.parse(readFileSync(introContractPath, "utf8"));
+    const signIn = contract.actions.find(
+      (action: { action_id: string }) => action.action_id === "onboarding.sign_in",
+    );
+    expect(signIn).toMatchObject({
+      label: "Sign in",
+      aliases: expect.arrayContaining(["sign in", "log in", "i already have an account"]),
+      reachability: { routes: ["/"], screens: ["one_intro"] },
+      execution_target: { path: "local_handler", target: "onboarding.sign_in" },
+      control_ids: ["onboarding_sign_in"],
+      risk_level: "low",
+    });
+    const claim = contract.actions.find(
+      (action: { action_id: string }) => action.action_id === "onboarding.claim_one",
+    );
+    for (const alias of signIn.aliases) expect(claim.aliases).not.toContain(alias);
+  });
 });

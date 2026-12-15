@@ -9,6 +9,8 @@ createRoot(document.getElementById("root")!).render(
         ? { kind: "circle", name: "Family Circle", ownerName: "Alex" }
         : undefined
     }
+    // Always offered; GuestPreview keeps it off invitation previews.
+    signInHref="/login"
     onStart={() => {
       document.documentElement.dataset.started = "true";
     }}

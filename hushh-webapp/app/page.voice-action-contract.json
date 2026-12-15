@@ -78,6 +78,35 @@
           }
         ]
       }
+    },
+    {
+      "action_id": "onboarding.sign_in",
+      "label": "Sign in",
+      "meaning": "Opens sign-in from One's public welcome screen for someone who already has One, without the introduction.",
+      "aliases": [
+        "sign in",
+        "log in",
+        "i already have an account",
+        "i already have one"
+      ],
+      "search_keywords": ["sign in", "log in", "returning", "account"],
+      "reachability": {
+        "routes": ["/"],
+        "screens": ["one_intro"],
+        "hidden_navigable": false,
+        "navigation_prerequisites": []
+      },
+      "guard_ids": [],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": {
+        "status": "wired",
+        "path": "local_handler",
+        "target": "onboarding.sign_in"
+      },
+      "control_ids": ["onboarding_sign_in"],
+      "state_exposure": [],
+      "docs_references": []
     }
   ],
   "search": {}

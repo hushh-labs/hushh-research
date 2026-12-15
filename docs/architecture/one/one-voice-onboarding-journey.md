@@ -63,9 +63,14 @@ first terminal acknowledgement.
 ## Command and provider authentication
 
 The public root route is the distinct `one_intro` command screen. Its single
-visible primary action, **Claim your One**, is the generated
-`onboarding.claim_one` local action. Command and tap call the same mounted
-handler, so the same post-sign-in destination remains intact. Research, Blog, and
+visible primary action, **Sign up** (contract label "Claim your One"), is the
+generated `onboarding.claim_one` local action. Command and tap call the same
+mounted handler, so the same post-sign-in destination remains intact. Under it,
+"Already have One? **Sign in**" is the secondary `onboarding.sign_in` local
+action for returning people: tap and the commands "sign in", "log in" and "I
+already have an account" open Login directly with the same return path,
+without the introduction. Invitation previews never show it; they keep their
+own action. Research, Blog, and
 Developers remain descriptive public navigation until each has a visible,
 wired generated action; One does not invent action identifiers for them.
 

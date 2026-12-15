@@ -48,12 +48,15 @@ export function GuestPreview({
   onStart,
   invitation,
   publicLinks = false,
+  signInHref,
   locationTypography = false,
   onReadyChange,
 }: {
   onStart: () => void;
   invitation?: GuestPreviewInvitation;
   publicLinks?: boolean;
+  /** Returning people skip the introduction. Only the public welcome passes this; invitations do not. */
+  signInHref?: string;
   /** Location's invitation host opts into its presentation scale only. */
   locationTypography?: boolean;
   onReadyChange?: (ready: boolean) => void;
@@ -153,6 +156,18 @@ export function GuestPreview({
                   <path d="M4 12h15M13 5l7 7-7 7" />
                 </svg>
               </Button>
+              {signInHref && !invitation && (
+                <p className={welcomeStyles.signIn}>
+                  Already have One?{" "}
+                  <Link
+                    href={signInHref}
+                    className={welcomeStyles.signInLink}
+                    data-voice-control-id="onboarding_sign_in"
+                  >
+                    Sign in
+                  </Link>
+                </p>
+              )}
               {publicLinks && (
                 <nav className={welcomeStyles.links} aria-label="Explore One">
                   <Link href={ROUTES.RESEARCH} className={welcomeStyles.link}>Research</Link>
