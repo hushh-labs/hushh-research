@@ -10,6 +10,9 @@ import {
   DirectMessageLocationShareDialog,
   DirectMessageWalletShareDialog,
 } from "@/components/direct-messages/direct-message-share-request-dialogs";
+import { DirectMessageCardRequestDialog } from "@/components/direct-messages/direct-message-card-request-dialog";
+import { bootstrapCurrentUserLocationRecipientKey } from "@/lib/one-location/key-bootstrap";
+import { bootstrapCurrentUserMarketplaceRecipientKey } from "@/lib/one-marketplace/key-bootstrap";
 import {
   formatAnswerRequestReference,
   formatInfoRequestReference,
@@ -82,6 +85,12 @@ vi.mock("@/lib/one-location/encryption", () => ({
     metadata: {},
   })),
 }));
+vi.mock("@/lib/one-location/key-bootstrap", () => ({
+  bootstrapCurrentUserLocationRecipientKey: vi.fn(),
+}));
+vi.mock("@/lib/one-marketplace/key-bootstrap", () => ({
+  bootstrapCurrentUserMarketplaceRecipientKey: vi.fn(),
+}));
 
 vi.mock("@/lib/services/wallet-card-share-service", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/services/wallet-card-share-service")>();
@@ -111,6 +120,9 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
   beforeEach(() => {
     vi.clearAllMocks();
     mockAuthState.userId = "user-owner";
+    publishValidatedAuthSessionOwner("user-owner");
+    vi.mocked(bootstrapCurrentUserLocationRecipientKey).mockResolvedValue({ userId: "user-owner", publicKeyJwk: { kty: "EC" } } as Awaited<ReturnType<typeof bootstrapCurrentUserLocationRecipientKey>>);
+    vi.mocked(bootstrapCurrentUserMarketplaceRecipientKey).mockResolvedValue({} as Awaited<ReturnType<typeof bootstrapCurrentUserMarketplaceRecipientKey>>);
     OneLocationStateResource.discardAll();
     mockVaultState.isVaultUnlocked = true;
     mockVaultState.vaultKey = "test-vault-key";
@@ -480,7 +492,7 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       periodEnd: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       engagementMode: "owner_deferred",
       formatPreference: wire,
-    }, { clientRequestId: expect.any(String), preventPendingDuplicate: true });
+    }, { clientRequestId: expect.any(String), preventPendingDuplicate: true, isEffectCurrent: expect.any(Function) });
     expect(onSendOpaqueMessage).toHaveBeenCalledExactlyOnceWith(formatAnswerRequestReference(UUID_V7_BUNDLE), expect.any(String));
   });
 
@@ -500,9 +512,112 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       fireEvent.click(screen.getByRole("button", { name: "Send request" }));
       await waitFor(() => expect(close).toHaveBeenCalledWith(false));
       expect(create).toHaveBeenCalledTimes(2);
-      expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+      expect(create.mock.calls[1].slice(0, 3)).toEqual(create.mock.calls[0].slice(0, 3));
+      expect(create.mock.calls[1][3]?.clientRequestId).toBe(create.mock.calls[0][3]?.clientRequestId);
       expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
     } finally { vi.useRealTimers(); }
+  });
+
+  it("sends the single question card without hidden date constraints or response choices", async () => {
+    const create = vi.spyOn(AnswerRequestService, "create").mockResolvedValue({ requestId: UUID_V7_BUNDLE });
+    const send = vi.fn().mockResolvedValue(undefined);
+    render(<DirectMessageAnswerRequestDialog open presentation="question" onOpenChange={vi.fn()}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={send} />);
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.getByText(/agent stays asleep until they tap Check with One/)).toBeVisible();
+    fireEvent.change(screen.getByPlaceholderText("What is the best way to contact you?"), { target: { value: "What is the best way to contact you?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    await waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(bootstrapCurrentUserMarketplaceRecipientKey).toHaveBeenCalledOnce();
+    expect(create).toHaveBeenCalledExactlyOnceWith("firebase-id-token", "peer-ref-1", {
+      question: "What is the best way to contact you?", engagementMode: "owner_deferred", formatPreference: "either",
+    }, { clientRequestId: expect.any(String), preventPendingDuplicate: true, isEffectCurrent: expect.any(Function) });
+  });
+
+  it.each(["question", "card"] as const)("rejects a fresh %s request after owner withdrawal despite retained props", async kind => {
+    const createQuestion = vi.spyOn(AnswerRequestService, "create");
+    const createCard = vi.spyOn(WalletCardAccessService, "createRequest");
+    const callback = vi.fn();
+    const props = { open: true, onOpenChange: vi.fn(), peerPersonRef: "peer-ref-1", peerDisplayName: "Bob" };
+    if (kind === "question") {
+      render(<DirectMessageAnswerRequestDialog {...props} presentation="question" onSendOpaqueMessage={callback} />);
+      fireEvent.change(screen.getByTestId("dm-answer-request-input"), { target: { value: "What is the best way to contact you?" } });
+    } else render(<DirectMessageCardRequestDialog {...props} onRequested={callback} />);
+    act(() => publishValidatedAuthSessionOwner(null));
+    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    await act(async () => {});
+    expect(bootstrapCurrentUserMarketplaceRecipientKey).not.toHaveBeenCalled();
+    expect(bootstrapCurrentUserLocationRecipientKey).not.toHaveBeenCalled();
+    expect(createQuestion).not.toHaveBeenCalled();
+    expect(createCard).not.toHaveBeenCalled();
+    expect(callback).not.toHaveBeenCalled();
+  });
+
+  it.each(["vault", "account", "peer", "close"] as const)("does not send a question after its %s is retired", async boundary => {
+    let finish!: () => void;
+    vi.mocked(bootstrapCurrentUserMarketplaceRecipientKey).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({} as Awaited<ReturnType<typeof bootstrapCurrentUserMarketplaceRecipientKey>>); }));
+    const create = vi.spyOn(AnswerRequestService, "create");
+    const props = { open: true, presentation: "question" as const, onOpenChange: vi.fn(), peerPersonRef: "peer-ref-1", peerDisplayName: "Bob", onSendOpaqueMessage: vi.fn() };
+    const view = render(<DirectMessageAnswerRequestDialog {...props} />);
+    fireEvent.change(screen.getByTestId("dm-answer-request-input"), { target: { value: "What is the best way to contact you?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    if (boundary === "peer") view.rerender(<DirectMessageAnswerRequestDialog {...props} peerPersonRef="other-peer" />);
+    else if (boundary === "close") view.rerender(<DirectMessageAnswerRequestDialog {...props} open={false} />);
+    else act(() => { if (boundary === "vault") advanceVaultSessionEpoch(); else { publishValidatedAuthSessionOwner("different-owner"); publishValidatedAuthSessionOwner("user-owner"); } });
+    await act(async () => finish());
+    expect(create).not.toHaveBeenCalled();
+    expect(props.onSendOpaqueMessage).not.toHaveBeenCalled();
+  });
+
+  it("requests a card without reading saved cards, retries the same request and refreshes only on acknowledgment", async () => {
+    const create = vi.spyOn(WalletCardAccessService, "createRequest")
+      .mockRejectedValueOnce(new Error("Response lost"))
+      .mockResolvedValueOnce({} as Awaited<ReturnType<typeof WalletCardAccessService.createRequest>>);
+    const readCards = vi.spyOn(WalletService, "listCardSummaries");
+    const share = vi.spyOn(WalletCardAccessService, "share");
+    const onRequested = vi.fn(), onOpenChange = vi.fn();
+    render(<DirectMessageCardRequestDialog open onOpenChange={onOpenChange} peerPersonRef="peer-ref-1" peerDisplayName="Bob" onRequested={onRequested} />);
+    expect(screen.getByRole("dialog", { name: "Request a card" })).toHaveAttribute("data-request-dialog", "card");
+    expect(screen.getByText("Ask Bob to choose a card to share with you.")).toBeVisible();
+    const submit = screen.getByRole("button", { name: "Send request" });
+    fireEvent.click(submit);
+    await screen.findByRole("alert");
+    expect(onRequested).not.toHaveBeenCalled();
+    fireEvent.click(submit);
+    await waitFor(() => expect(onRequested).toHaveBeenCalledOnce());
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1].slice(1)).toEqual(create.mock.calls[0].slice(1));
+    expect(readCards).not.toHaveBeenCalled();
+    expect(share).not.toHaveBeenCalled();
+  });
+
+  it.each(["vault", "account", "peer", "close"] as const)("does not create or publish a card request after its %s is retired", async boundary => {
+    let finish!: () => void;
+    vi.mocked(bootstrapCurrentUserLocationRecipientKey).mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ userId: "user-owner", publicKeyJwk: { kty: "EC" } } as Awaited<ReturnType<typeof bootstrapCurrentUserLocationRecipientKey>>); }));
+    const create = vi.spyOn(WalletCardAccessService, "createRequest");
+    const props = { open: true, onOpenChange: vi.fn(), peerPersonRef: "peer-ref-1", peerDisplayName: "Bob", onRequested: vi.fn() };
+    const view = render(<DirectMessageCardRequestDialog {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    if (boundary === "peer") view.rerender(<DirectMessageCardRequestDialog {...props} peerPersonRef="other-peer" />);
+    else if (boundary === "close") view.rerender(<DirectMessageCardRequestDialog {...props} open={false} />);
+    else act(() => { if (boundary === "vault") advanceVaultSessionEpoch(); else { publishValidatedAuthSessionOwner("different-owner"); publishValidatedAuthSessionOwner("user-owner"); } });
+    await act(async () => finish());
+    expect(create).not.toHaveBeenCalled();
+    expect(props.onRequested).not.toHaveBeenCalled();
+  });
+
+  it("does not refresh or dismiss a different chat after a card creation finishes late", async () => {
+    let finish!: () => void;
+    const create = vi.spyOn(WalletCardAccessService, "createRequest").mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({} as Awaited<ReturnType<typeof WalletCardAccessService.createRequest>>); }));
+    const props = { open: true, onOpenChange: vi.fn(), peerPersonRef: "peer-ref-1", peerDisplayName: "Bob", onRequested: vi.fn() };
+    const view = render(<DirectMessageCardRequestDialog {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    view.rerender(<DirectMessageCardRequestDialog {...props} peerPersonRef="other-peer" />);
+    await act(async () => finish());
+    expect(props.onRequested).not.toHaveBeenCalled();
+    expect(props.onOpenChange).not.toHaveBeenCalled();
   });
 
   it("does not publish another card for an equivalent pending document request", async () => {

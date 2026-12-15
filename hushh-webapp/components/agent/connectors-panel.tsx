@@ -179,7 +179,7 @@ export type PrivateGoogleAccountRow = {
   key: string;
   email: string;
   status: string;
-  primaryAction: ConnectorDetailAction;
+  primaryAction?: ConnectorDetailAction;
 };
 export type ConnectorDetailPresentation =
   | { kind: "private-google" | "private-stripe"; status: string; purpose: string; message: string; notes: readonly string[];
