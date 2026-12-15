@@ -7,13 +7,14 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
 import styles from "./direct-messages-page.module.css";
 
-export function DirectMessageInboxRow({ label, active, disabled, onOpen, onDelete, children }: {
+export function DirectMessageInboxRow({ label, active, disabled, onOpen, onDelete, children, actions }: {
   label: string;
   active: boolean;
   disabled: boolean;
   onOpen: () => void;
   onDelete: () => void;
   children: ReactNode;
+  actions?: ReactNode;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const held = useRef(false);
@@ -42,6 +43,7 @@ export function DirectMessageInboxRow({ label, active, disabled, onOpen, onDelet
       </DropdownMenuTrigger>
     </div>
     <DropdownMenuContent align="end" data-messages-type-scale>
+      {actions}
       <DropdownMenuItem variant="destructive" disabled={disabled} onSelect={onDelete}>
         <Trash2 className="size-4" aria-hidden="true" /> Delete chat
       </DropdownMenuItem>

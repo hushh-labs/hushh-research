@@ -52,6 +52,7 @@ import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
 import { DirectMessageVoiceRecorder } from "./direct-message-voice-recorder";
 import { DirectMessageVoicePlayer } from "./direct-message-voice-player";
 import { DirectMessageInboxRow } from "./direct-message-inbox-row";
+import { MessageMuteMenuItem } from "./message-mute-menu-item";
 import { shareFile } from "@/lib/share/share-file";
 import { isShareCancellationError } from "@/lib/share/share-link";
 import { CircleMessagesPane } from "@/components/connect/circles/circle-messages-pane";
@@ -2314,6 +2315,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   active={active}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
+                  actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
+                    ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()} /> : undefined}
                   onDelete={() => {
                     if (!userId) return;
                     const scopes = [JSON.stringify([userId, "conversation", conversation.id]),

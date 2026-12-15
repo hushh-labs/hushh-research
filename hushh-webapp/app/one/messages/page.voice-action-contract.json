@@ -20,6 +20,23 @@
   },
   "actions": [
     {
+      "action_id": "messages.people_mute_chat",
+      "label": "Mute or unmute a People chat",
+      "meaning": "Changes only this account's saved notifications for a participant chat after reading its current server setting.",
+      "aliases": [],
+      "search_keywords": ["messages", "mute", "unmute", "chat notifications"],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The open People chat menu requires a verified account, current chat and explicit user selection.",
+        "intended_handler": "MessageMuteMenuItem"
+      },
+      "control_ids": ["messages-people-mute-chat"],
+      "state_exposure": [],
+      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+    },
+    {
       "action_id": "route.messages_connections",
       "label": "Back to Connections",
       "meaning": "Navigates from Messages to connections.",
