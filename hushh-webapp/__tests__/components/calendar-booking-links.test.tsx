@@ -242,6 +242,67 @@ it("lists links with one tap copy and leaves a guest request for the owner to ap
   await waitFor(() => expect(sentBody(1)).toMatchObject({ action: "approve", id: "request" }));
   await waitFor(() => expect(screen.queryByText("Needs your approval")).toBeNull());
 });
+async function chooseSingleUse() {
+  render(<BookingWorkspace getIdToken={async () => "firebase"} />);
+  const more = await screen.findByRole("button", { name: "More actions for Quick chat" });
+  fireEvent.keyDown(more, { key: "Enter" });
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Copy single-use link" }));
+}
+const oneUse = { ...event, max_uses: 1 };
+const listed = () => response({ ...empty, links: [stored] });
+it("copies a single-use link only when the review and the saved link both carry exactly one use", async () => {
+  fetchMock
+    .mockResolvedValueOnce(listed())
+    .mockResolvedValueOnce(response({ id: "review", accounts, event: oneUse }))
+    .mockResolvedValueOnce(response({ id: "once", public_token: "once", event: oneUse, uses: 0 }))
+    .mockResolvedValue(listed());
+  await chooseSingleUse();
+  await waitFor(() =>
+    expect(writeText).toHaveBeenCalledWith(window.location.origin + "/calendar/book#once"),
+  );
+  expect(sentBody(1)).toMatchObject({ action: "review", event: { max_uses: 1, is_active: true } });
+  expect(sentBody(2)).toMatchObject({ action: "confirm", id: "review" });
+  expect(await screen.findAllByRole("button", { name: "Copy link for Quick chat" })).toHaveLength(2);
+});
+it("sends no confirm and copies nothing when the review loses the requested limit", async () => {
+  fetchMock
+    .mockResolvedValueOnce(listed())
+    .mockResolvedValueOnce(response({ id: "review", accounts, event }))
+    .mockResolvedValue(listed());
+  await chooseSingleUse();
+  expect((await screen.findByRole("alert")).textContent).toMatch(/One use was not set/);
+  expect(fetchMock.mock.calls.map((call) => JSON.parse(call[1].body).action)).toEqual(["workspace", "review"]);
+  expect(writeText).not.toHaveBeenCalled();
+});
+it.each([
+  ["no limit", { ...event }, 0],
+  ["a limit written as text", { ...event, max_uses: "1" }, 0],
+  ["a limit of two", { ...event, max_uses: 2 }, 0],
+  ["a null limit", { ...event, max_uses: null }, 0],
+  ["a paused link", { ...oneUse, is_active: false }, 0],
+  ["a link already used", oneUse, 1],
+])("does not copy a saved single-use link with %s and sends the owner to Booking Links", async (_name, saved, uses) => {
+  fetchMock
+    .mockResolvedValueOnce(listed())
+    .mockResolvedValueOnce(response({ id: "review", accounts, event: oneUse }))
+    .mockResolvedValueOnce(response({ id: "leaked", public_token: "leaked", event: saved, uses }))
+    .mockResolvedValue(listed());
+  await chooseSingleUse();
+  expect((await screen.findByRole("alert")).textContent).toMatch(/Check Booking Links before trying again/);
+  expect(writeText).not.toHaveBeenCalled();
+  // The list is read again, because the link may exist even though it cannot be trusted.
+  await waitFor(() => expect(sentBody(3)).toMatchObject({ action: "workspace" }));
+});
+it("sends the owner to Booking Links when confirming a single-use link fails", async () => {
+  fetchMock
+    .mockResolvedValueOnce(listed())
+    .mockResolvedValueOnce(response({ id: "review", accounts, event: oneUse }))
+    .mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({ detail: "boom" }) })
+    .mockResolvedValue(listed());
+  await chooseSingleUse();
+  expect((await screen.findByRole("alert")).textContent).toMatch(/Check Booking Links before trying again/);
+  expect(writeText).not.toHaveBeenCalled();
+});
 it("still lists a link whose place is missing instead of blanking the Calendar", async () => {
   const { location_config: _place, ...rest } = stored.event;
   fetchMock.mockResolvedValue(response({ ...empty, links: [{ ...stored, event: rest }] }));

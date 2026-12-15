@@ -6,7 +6,7 @@ import { Check, Link2, MoreHorizontal, Plus } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import {
-  chosenDestination, copyWhenReady, linkAddress, linkIsShareable, linkSummary, statusAccounts,
+  chosenDestination, copyWhenReady, isFreshOneUseLink, isOneUse, linkAddress, linkIsShareable, linkSummary, statusAccounts,
   type LinkFields,
 } from "@/lib/calendar/calendar-booking-link-model";
 import { ownerRequest, type Link, type Review, type Workspace } from "@/lib/services/calendar-booking-links";
@@ -17,6 +17,10 @@ import { BookingLinkDialog } from "./booking-link-dialog";
 export const BOOKING_CARD_CLASS = "mx-auto my-3 w-full min-w-0 max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-2xl p-0 text-sm [overflow-wrap:anywhere]";
 const secondary = "text-[color:var(--app-secondary-label)]";
 const message = (failure: unknown) => (failure instanceof Error && failure.message ? failure.message : "Try again.");
+/** A single-use link may already exist, so retrying could make a second one. */
+class UncertainSave extends Error {
+  constructor() { super("We could not confirm this link allows one use. Check Booking Links before trying again."); }
+}
 
 /** Booking links for the Invitations tab: one quiet row to make a link, then the links people can use. */
 export function BookingLinksCard({ getIdToken, status, preferredAccountId, close }: {
@@ -59,19 +63,34 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   const links = workspace?.links ?? [];
   const pending = workspace?.bookings.filter(booking => booking.status === "pending") ?? [];
 
-  async function saveLink(body: object): Promise<Link> {
+  /**
+   * Reviews, then confirms. A single-use request is checked twice: the review must carry exactly one
+   * use before anything is confirmed, and the saved link must be one active, unused use before its
+   * address can be copied.
+   */
+  async function saveLink(body: { id?: string; event: Record<string, unknown> }): Promise<Link> {
     const token = await getToken.current();
+    const single = isOneUse(body.event);
     const draft = await ownerRequest<Review>(token, { action: "review", ...body });
-    return ownerRequest<Link>(token, { action: "confirm", id: draft.id });
+    if (single && !isOneUse(draft.event)) throw new Error("One use was not set, so no link was made. Try again.");
+    let saved: Link;
+    try { saved = await ownerRequest<Link>(token, { action: "confirm", id: draft.id }); } catch (failure) { throw single ? new UncertainSave() : failure; }
+    if (single && !isFreshOneUseLink(saved)) throw new UncertainSave();
+    return saved;
   }
   const added = (link: Link) => setWorkspace(current => current && { ...current, links: [...current.links.filter(item => item.id !== link.id), link] });
   const replaced = (link: Link) => setWorkspace(current => current && { ...current, links: current.links.map(item => item.id === link.id ? link : item) });
 
   /** The copy starts inside the tap, so the link is on the clipboard as soon as it exists. */
-  async function create(event: object) {
+  async function create(event: Record<string, unknown>) {
     const made = saveLink({ event });
     const copiedLink = copyWhenReady(made.then(linkAddress));
-    const link = await made;
+    let link: Link;
+    try { link = await made; } catch (failure) {
+      // After an uncertain save the list may be missing a link that exists.
+      if (failure instanceof UncertainSave) setRevision(value => value + 1);
+      throw failure;
+    }
     added(link);
     if (await copiedLink) { setCopied(link.id); setNotice(""); } else setNotice("Link created. Use Copy link to share it.");
   }
