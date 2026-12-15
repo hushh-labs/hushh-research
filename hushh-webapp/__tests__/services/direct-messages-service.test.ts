@@ -18,6 +18,31 @@ import {
   normalizeDirectMessageContent,
 } from "@/lib/services/direct-messages-service";
 import { inspectVoiceMessage } from "@/lib/direct-messages/voice-message";
+import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
+
+describe("People notification preferences", () => {
+  it("uses the participant endpoint and sends only an explicit boolean setter", async () => {
+    apiFetch.mockResolvedValueOnce(Response.json({ conversationId: "chat/1", muted: true }));
+    await expect(DirectMessagePreferencesService.setMuted({ idToken: "owner-token", conversationId: "chat/1", muted: true }))
+      .resolves.toEqual({ conversationId: "chat/1", muted: true });
+    expect(apiFetch).toHaveBeenLastCalledWith("/api/one/messages/conversations/chat%2F1/preferences", expect.objectContaining({
+      method: "PATCH", cache: "no-store", body: '{"muted":true}',
+      headers: expect.objectContaining({ Authorization: "Bearer owner-token" }),
+    }));
+  });
+
+  it.each([
+    [503, { conversationId: "chat", muted: false }],
+    [200, { conversationId: "other", muted: false }],
+    [200, { conversationId: "chat", muted: "false" }],
+    [200, { conversationId: "chat" }],
+    [200, null],
+  ])("refuses unavailable, unrelated or unverified saved settings (%s)", async (status, payload) => {
+    apiFetch.mockResolvedValueOnce(Response.json(payload, { status }));
+    await expect(DirectMessagePreferencesService.get({ idToken: "token", conversationId: "chat" }))
+      .rejects.toThrow("could not be confirmed");
+  });
+});
 
 function voiceWav(durationMs = 1000): Uint8Array {
   const bytes = new Uint8Array(44 + durationMs * 32), view = new DataView(bytes.buffer);

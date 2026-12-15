@@ -5609,6 +5609,7 @@
       "voice_action_contract_file": "app/one/messages/page.voice-action-contract.json",
       "voice_action_contract_ids": [
         "messages.copy_text",
+        "messages.people_mute_chat",
         "messages.start_voice_call",
         "route.messages_connections"
       ],
@@ -11839,5 +11840,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "cf60fa0fcd90ec9daa50c0b4e65e766cbfb400102ea411743e2c6af9ff5f3fb5"
+  "content_sha256": "a0074a552b53d7d8b109cf8fdd171a42242ac5e741870dee497b2e30e0b282f1"
 }
