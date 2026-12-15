@@ -230,6 +230,9 @@ def _budget_checks(root: Path) -> list[str]:
         (host + ["--open-agents", "2"], 0, False),
         (host + ["--child-state", "stalled", "--child-state", "running"], 0, False),
         (host + ["--child-state", "cleanup-failed", "--requested-lanes", "1"], 1, True),
+        (host + ["--child-state", "idle", "--child-state", "idle"], 0, False),
+        (host + ["--child-state", "idle", "--child-state", "stalled"], 0, False),
+        (host + ["--child-state", "idle", "--close-hung"], 0, False),
         (empty + ["--close-hung"], 0, False),
         (empty + ["--write-path", "a", "--write-path", "./a"], 0, False),
         (empty + ["--write-path", "a", "--write-path", "b"], 2, True),
@@ -239,6 +242,10 @@ def _budget_checks(root: Path) -> list[str]:
     for args, expected, safe in cases:
         result = subprocess.run(command + args, capture_output=True, text=True)
         payload = json.loads(result.stdout)
+        if "--child-state" in args:
+            available = 0 if "--close-hung" in args else args.count("idle")
+            if payload["idle_candidates"] != available:
+                errors.append(f"budget {args}: expected {available} idle candidates")
         actual = (payload["recommended_new_lanes"], payload["safe_to_spawn_requested_lanes"], result.returncode)
         if actual != (expected, safe, 0 if safe else 1):
             errors.append(f"budget {args}: expected {expected} lanes, safe={safe}, got {actual}")
