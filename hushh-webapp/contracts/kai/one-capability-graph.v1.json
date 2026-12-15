@@ -51500,6 +51500,612 @@
     },
     {
       "aliases": [
+        "Edit public leaderboard handle"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "referrals.handle.edit",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "The person chooses an optional public alias in the visible editor. Editing the draft does not publish it. One may explain the editor but cannot choose an alias.",
+      "execution": {
+        "binding_ref": "render:referrals.handle.edit",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.referrals.handle.edit",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Edit public leaderboard handle",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/referrals"
+        ],
+        "screens": [
+          "one_referrals"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "referrals",
+        "leaderboard",
+        "public handle"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Save public leaderboard handle"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "referrals.handle.save",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "The person explicitly publishes the alias reviewed in their editor. One cannot submit or change a person's public alias.",
+      "execution": {
+        "binding_ref": "render:referrals.handle.save",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.referrals.handle.save",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Save public leaderboard handle",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/referrals"
+        ],
+        "screens": [
+          "one_referrals"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "referrals",
+        "save handle"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Clear public leaderboard handle"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "referrals.handle.clear",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "The person withdraws their chosen public alias. This changes no account name, earned coins, or referral relationship. One cannot clear the alias for them.",
+      "execution": {
+        "binding_ref": "render:referrals.handle.clear",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.referrals.handle.clear",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Clear public leaderboard handle",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/referrals"
+        ],
+        "screens": [
+          "one_referrals"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "referrals",
+        "clear handle",
+        "remove public alias"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Retry loading leaderboard handle"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "referrals.handle.reload",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "The person retries the unavailable owner-scoped handle read. This publishes no alias.",
+      "execution": {
+        "binding_ref": "render:referrals.handle.reload",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.referrals.handle.reload",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Retry loading leaderboard handle",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/referrals"
+        ],
+        "screens": [
+          "one_referrals"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "referrals",
+        "retry handle"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Open RIA Client Account Detail",
         "open account detail",
         "show client account detail",
@@ -58515,7 +59121,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "f85349c7f47514a697740cac41ede1ed947a64c7ea895984a3cd478ea23753ad",
+      "projection_digest": "8d364c7fa5ed66d241d59ba78460d9701258a6dc59adfdef649f40bd60d31017",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -58534,7 +59140,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "9a4ee16f96510735",
+      "source_revision": "9098cfac8b679d13",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -60052,7 +60658,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "9a4ee16f96510735",
+    "source_revision": "9098cfac8b679d13",
     "web": {
       "actions": [
         {
@@ -60095,7 +60701,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "86deaa7c05661595652cf2c883678fa131dde5193a6dc254365dfe0ee822a312",
+      "projection_digest": "a8e9ff871a97ae08eda7ef3e6813a59f76ccaf880e52691f22288150029035d5",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60114,7 +60720,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "9a4ee16f96510735",
+      "source_revision": "9098cfac8b679d13",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -61671,7 +62277,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "9a4ee16f96510735",
+  "revision": "9098cfac8b679d13",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -63768,12 +64374,17 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:referrals.handle.clear",
+      "actions:referrals.handle.edit",
+      "actions:referrals.handle.reload",
+      "actions:referrals.handle.save"
+    ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "9a4ee16f96510735",
     "migrated": [],
     "removed": []
   },
@@ -66147,18 +66758,18 @@
     "capability_graph_evolution": "1d87e718d6ba77a7455e36d9fae871a2b06cee21f543a5df0c2d0c768948e7e5",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "077bcc6aed9a7a20be76596566f0802272e7030f4efa1b24affcbe47edfde10a",
+    "kai_action_gateway": "edb19edda933870424e65b6903205b3566824054ee1473a96a1546607ff0bf28",
     "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
     "product_agent_registry": "7eb1c5f42cd2cc815ff281ebb1609364718e7d73e38397a34c510ddcbf8645f3",
-    "route_orchestration_index": "071d4654fef6adb5ab526099b62404bb58042b9314f6194f5e1661348c689442",
+    "route_orchestration_index": "7c484f292e0572f2254bd337909ceb0a5861acd2d2ce541c0cd1b680f4f2bf0a",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "9a4ee16f96510735",
+  "source_revision": "9098cfac8b679d13",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "9a4ee16f96510735",
+    "current_graph_revision": "9098cfac8b679d13",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -66562,6 +67173,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -67119,6 +67731,7 @@
           "975965c04f634896",
           "975c67f5a9788e64",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -67467,6 +68080,7 @@
           "975965c04f634896",
           "975c67f5a9788e64",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -68317,6 +68931,7 @@
           "985f269cad82aa7c",
           "9901faaed410026a",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -68798,6 +69413,7 @@
           "969e0e7ab203e4c0",
           "975965c04f634896",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -69742,6 +70358,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -70438,6 +71055,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -71132,6 +71750,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",

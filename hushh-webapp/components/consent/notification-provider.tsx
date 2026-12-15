@@ -707,6 +707,7 @@ export function ConsentNotificationProvider({
     null,
   );
   const [fcmInitGeneration, setFcmInitGeneration] = useState(0);
+  const [realtimeRetryGeneration, setRealtimeRetryGeneration] = useState(0);
   const [isRetryingPushRegistration, setIsRetryingPushRegistration] =
     useState(false);
   const { user, userId: applicationOwnerId } = useAuth();
@@ -1191,6 +1192,7 @@ export function ConsentNotificationProvider({
     pushRetryAttemptRef.current = 0;
     setIsRetryingPushRegistration(true);
     setFcmInitGeneration((current) => current + 1);
+    setRealtimeRetryGeneration((current) => current + 1);
   }, [user, applicationOwnerId]);
 
   useEffect(() => {
@@ -1611,7 +1613,7 @@ export function ConsentNotificationProvider({
         globalThis.clearTimeout(delayedConnectTimer);
       }
     };
-  }, [fcmInitStatus, prioritizeConsentRealtime, user, applicationOwnerId]);
+  }, [fcmInitStatus, prioritizeConsentRealtime, user, applicationOwnerId, realtimeRetryGeneration]);
 
   useEffect(() => {
     if (!user || !isVaultUnlocked) return;

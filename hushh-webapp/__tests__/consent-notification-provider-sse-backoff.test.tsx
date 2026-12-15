@@ -109,7 +109,7 @@ vi.mock("@/lib/feed/feed-events", () => ({
   dispatchFeedStateChanged: mocks.dispatchFeedStateChanged,
 }));
 
-import { ConsentNotificationProvider } from "@/components/consent/notification-provider";
+import { ConsentNotificationProvider, useConsentNotificationState } from "@/components/consent/notification-provider";
 
 /**
  * The request storm this file exists for.
@@ -294,6 +294,19 @@ describe("consent SSE stops retrying a permanent refusal", () => {
 
     // Six attempts maximum, with ordinary backoff or the provider's busy delay.
     expect(mocks.apiFetchStream).toHaveBeenCalledTimes(6);
+  });
+
+  it("explicit Retry restarts exhausted SSE when push returns the same degraded status", async () => {
+    mocks.apiFetchStream.mockResolvedValue(streamResponse(503, "service unavailable"));
+    let retry = () => {};
+    function RetryOwner() { retry = useConsentNotificationState().retryPushRegistration; return null; }
+    const view = render(<ConsentNotificationProvider><RetryOwner /></ConsentNotificationProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300_000); });
+    expect(mocks.apiFetchStream).toHaveBeenCalledTimes(6);
+    await act(async () => { retry(); await vi.advanceTimersByTimeAsync(50); });
+    expect(mocks.apiFetchStream).toHaveBeenCalledTimes(7);
+    view.unmount();
   });
   it("bounds repeated successful responses that immediately close", async () => {
     mocks.apiFetchStream.mockImplementation(async () => ({

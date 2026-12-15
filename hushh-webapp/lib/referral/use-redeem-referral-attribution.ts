@@ -8,6 +8,7 @@ import {
   readPendingAttribution,
 } from "@/lib/referral/pending-attribution";
 import { ReferralService } from "@/lib/services/referral-service";
+import { ApiError } from "@/lib/services/api-client";
 import { notifyReferralPresenceEligibilityChanged } from "@/lib/referral/presence-eligibility-events";
 
 /**
@@ -31,9 +32,10 @@ export function useRedeemReferralAttribution(): void {
     if (loading || !user) return;
     let cancelled = false;
     let pending = false;
+    let blocked = false;
     const redeem = async () => {
       const attributionId = readPendingAttribution();
-      if (cancelled || pending || !attributionId) return;
+      if (cancelled || blocked || pending || !attributionId) return;
       pending = true;
       try {
         const idToken = await user.getIdToken();
@@ -43,7 +45,12 @@ export function useRedeemReferralAttribution(): void {
           notifyReferralPresenceEligibilityChanged(userId ?? user.uid);
         }
         if (!cancelled && result.status !== "unavailable" && readPendingAttribution() === attributionId) clearPendingAttribution();
-      } catch { /* Preserve the attribution through transient failures. */ }
+      } catch (error) {
+        // Account cleanup is an admission refusal, not a connection failure.
+        // Keep the opaque receipt for a later authenticated session, without
+        // retrying a blocked account on each timer or network event.
+        if (error instanceof ApiError && error.status === 423) blocked = true;
+      }
       finally { pending = false; }
     };
     void redeem();

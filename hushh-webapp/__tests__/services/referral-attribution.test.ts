@@ -9,6 +9,7 @@ vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: hookAuth.user, load
 
 import { ReferralService } from "@/lib/services/referral-service";
 import { ApiService } from "@/lib/services/api-service";
+import { ApiError } from "@/lib/services/api-client";
 import {
   clearPendingAttribution,
   readPendingAttribution,
@@ -92,6 +93,20 @@ it("does not notify presence for an unavailable attribution bind", async () => {
     unmount();
     unsubscribe();
   }
+});
+
+it("retains an attribution without retry storms while this account is deletion-paused", async () => {
+  vi.useFakeTimers();
+  rememberPendingAttribution("pending-id");
+  const bind = vi.spyOn(ReferralService, "bind").mockRejectedValue(new ApiError("Cleanup paused", 423));
+  const view = renderHook(() => useRedeemReferralAttribution());
+  try {
+    await act(async () => {});
+    expect(bind).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(90_000); window.dispatchEvent(new Event("online")); });
+    expect(bind).toHaveBeenCalledOnce();
+    expect(readPendingAttribution()).toBe("pending-id");
+  } finally { view.unmount(); vi.useRealTimers(); }
 });
 
 it("records server attendance on resume even when the device calendar is behind", async () => {

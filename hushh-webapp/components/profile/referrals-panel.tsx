@@ -26,6 +26,10 @@ import { useAuth } from "@/lib/firebase/auth-context";
 import { useReferralStream } from "@/lib/referral/use-referral-stream";
 import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
 import { apiErrorCode } from "@/lib/services/api-client";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { useStaleResource } from "@/lib/cache/use-stale-resource";
+import { activityPeriodPresentation } from "@/lib/referral/activity-period-presentation";
+import { rewardDisplayTitle } from "@/lib/referral/reward-presentation";
 import {
   ReferralService,
   type CircleLeaderboardEntry,
@@ -34,6 +38,7 @@ import {
   type LeaderboardPage,
   type MilestoneProgress,
   type ReferralSummary,
+  type ReferralPolicy,
 } from "@/lib/services/referral-service";
 import { cn } from "@/lib/utils";
 import { isShareCancellationError, shareLink } from "@/lib/share/share-link";
@@ -72,6 +77,17 @@ export function useReferralsPanelModel(active = true) {
   // a different account or a later visit, including after leaving Profile.
   const visit = useMemo(() => ({ live: false, owner: userId, active }), [userId, active]);
   useLayoutEffect(() => { visit.live = active; return () => { visit.live = false; }; }, [visit, active]);
+  const { data: policy } = useStaleResource<ReferralPolicy>({
+    cacheKey: `referral_dashboard_${userId ?? "signed-out"}_policy`, enabled: !!user && active,
+    cacheTtlMs: 60_000, resourceLabel: "referral-policy", retainOnInvalidate: true,
+    isRequestCurrent: () => visit.live,
+    load: async () => {
+      if (!user || !visit.live) throw new Error("Sign in to see referral rules.");
+      const idToken = await user.getIdToken();
+      if (!visit.live) throw new Error("This referral visit ended.");
+      return ReferralService.getPolicy({ idToken });
+    },
+  });
   const [state, setState] = useState<LoadState>("loading");
   const [showProgress, setShowProgress] = useState(false);
   const [summary, setSummary] = useState<ReferralSummary | null>(null);
@@ -167,6 +183,8 @@ export function useReferralsPanelModel(active = true) {
       const idToken = await user.getIdToken();
       if (!visit.live) return false;
       const { handle } = await ReferralService.setHandle({ idToken, handle: handleDraft.current.trim() });
+      if (visit.live) gamificationSeq.current += 1;
+      if (userId) CacheSyncService.onReferralHandleMutated(userId, visit.live ? handle : undefined);
       if (!mounted.current || !visit.live) return false;
       setGamification((prev) => ({ ...prev, handle }));
       handleDraft.current = ""; handleRevision.current += 1; setHandleInput("");
@@ -187,7 +205,28 @@ export function useReferralsPanelModel(active = true) {
         if (mounted.current && visit.live) setHandleSaving(false);
       }
     }
-  }, [user, visit]);
+  }, [user, userId, visit]);
+
+  const onClearHandle = useCallback(async () => {
+    if (!user || !visit.live || handlePending.current === visit) return false;
+    handlePending.current = visit; setHandleSaving(true); setHandleErrorMessage(null);
+    try {
+      const idToken = await user.getIdToken();
+      if (!visit.live) return false;
+      await ReferralService.clearHandle({ idToken });
+      if (visit.live) gamificationSeq.current += 1;
+      if (userId) CacheSyncService.onReferralHandleMutated(userId, visit.live ? null : undefined);
+      if (!mounted.current || !visit.live) return false;
+      setGamification(previous => ({ ...previous, handle: null }));
+      handleDraft.current = ""; handleRevision.current += 1; setHandleInput("");
+      return true;
+    } catch {
+      if (visit.live) setHandleErrorMessage("Could not clear your handle. Try again.");
+      return false;
+    } finally {
+      if (handlePending.current === visit) { handlePending.current = null; if (visit.live) setHandleSaving(false); }
+    }
+  }, [user, userId, visit]);
 
   // Live push. While this is connected the numbers arrive as they change, and
   // the timer below stands down.
@@ -277,9 +316,9 @@ export function useReferralsPanelModel(active = true) {
   }, [userId]);
 
   return { state: ownsState ? state : "loading" as LoadState, summary: ownsState ? summary : null,
-    gamification: ownsState ? gamification : emptyGamification(), showProgress: ownsState && showProgress,
+    gamification: ownsState ? gamification : emptyGamification(), policy: ownsState ? policy : null, showProgress: ownsState && showProgress,
     setShowProgress, load, onCopy, onShare,
-    handleInput: ownsState ? handleInput : "", changeHandle, handleSaving: ownsState && handlePending.current === visit && handleSaving, handleErrorMessage: ownsState ? handleErrorMessage : null, onSaveHandle,
+    handleInput: ownsState ? handleInput : "", changeHandle, handleSaving: ownsState && handlePending.current === visit && handleSaving, handleErrorMessage: ownsState ? handleErrorMessage : null, onSaveHandle, onClearHandle,
     copyStatus: ownsState && copyOutcome?.link === link ? copyOutcome.copied ? "copied" as const : "error" as const : "idle" as const,
     current, handleRevision: () => handleRevision.current };
 }
@@ -292,7 +331,7 @@ function ReferralsPanelContent({ panePresentation = false }: { panePresentation?
 
 export function ReferralsPanelView({ panePresentation = false, model }: { panePresentation?: boolean; model: ReferralsPanelModel }) {
   const { state, summary, gamification, showProgress, setShowProgress, load, onCopy, onShare,
-    handleInput, changeHandle, handleSaving, handleErrorMessage, onSaveHandle } = model;
+    handleInput, changeHandle, handleSaving, handleErrorMessage, onSaveHandle, onClearHandle } = model;
   const icons = panePresentation ? {
     invite: PROFILE_ICONS.invite,
     link: PROFILE_ICONS.referralLink,
@@ -453,7 +492,7 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
             <SettingsRow
               icon={icons.progress}
               iconTone="capability"
-              title={gamification.milestones.next_milestone.reward}
+              title={rewardDisplayTitle(gamification.milestones.next_milestone.reward)}
               density="compact"
               description={
                 <div className="flex w-full flex-col gap-2 pt-1">
@@ -491,7 +530,7 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
               key={item.milestone_key}
               icon={icons.success}
               iconTone="capability"
-              title={item.reward}
+              title={rewardDisplayTitle(item.reward)}
               description="Earned"
               density="compact"
             />
@@ -523,7 +562,7 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
         </SettingsGroup>
       ) : null}
 
-      {gamification.handle === null ? (
+      {(
         <SettingsGroup
           title="Appear on the leaderboard"
           description="Your handle is public. Profile names follow your privacy settings."
@@ -540,7 +579,7 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
                   value={handleInput}
                   onChange={(event) => changeHandle(event.target.value)}
                   placeholder="your-handle"
-                  maxLength={32}
+                  maxLength={24}
                   aria-label="Leaderboard handle"
                 />
                 <Button
@@ -550,6 +589,7 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
                 >
                   Save
                 </Button>
+                {gamification.handle !== null ? <Button disabled={handleSaving} onClick={() => void onClearHandle()}>Clear handle</Button> : null}
               </div>
             }
           />
@@ -562,7 +602,7 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
             />
           ) : null}
         </SettingsGroup>
-      ) : null}
+      )}
 
       {gamification.leaderboard && gamification.leaderboard.entries.length > 0 ? (
         <SettingsGroup
@@ -612,7 +652,7 @@ export function ReferralsPanelView({ panePresentation = false, model }: { panePr
 
       <SettingsGroup
         title="Your referrals"
-        description={`${summary.required_active_minutes} active minutes · New users only`}
+        description={(model.policy && activityPeriodPresentation(model.policy)?.qualification) || `${summary.required_active_minutes} active minutes${summary.new_users_only ? " · New users only" : ""}`}
       >
         <SettingsRow
           icon={icons.qualified}

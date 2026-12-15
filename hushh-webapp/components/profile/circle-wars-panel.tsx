@@ -15,7 +15,7 @@ import { circleWarsClock, circleWarsRemainingMs, type CircleWarsClock } from "@/
 import { OneLocationService } from "@/lib/one-location/service";
 import type { OneLocationCircleKind, OneLocationCircleSummary } from "@/lib/one-location/types";
 import { ApiError, apiErrorCode } from "@/lib/services/api-client";
-import { CircleWarsService, type CircleWarsLeaderboard, type CircleWarsState } from "@/lib/services/circle-wars-service";
+import { CircleWarsService, circleWarsJoinAvailable, type CircleWarsLeaderboard, type CircleWarsState } from "@/lib/services/circle-wars-service";
 import { VaultContext } from "@/lib/vault/vault-context";
 
 type Props = {
@@ -106,6 +106,7 @@ export function useCircleWarsModel({ userId, view, refreshKey, token }: Pick<Pro
       previousRank.current = team ? { week: next.period.round_id, rank: team.rank } : null;
       setData(next);
       setClock(nextClock);
+      setSecondsRemaining(Math.ceil(circleWarsRemainingMs(nextClock) / 1000));
       previousPeriod.current = next.period.round_id;
       setBoard(standings);
       if (standings) {
@@ -182,6 +183,7 @@ export function useCircleWarsModel({ userId, view, refreshKey, token }: Pick<Pro
   useBackLayer(ROUTES.ONE_REFERRALS, open ? (creating ? 1 : 2) : 0, closePicker);
 
   const chooseCircle = () => {
+    if (!data || !circleWarsJoinAvailable(data.period) || secondsRemaining <= 0) return;
     setOpen(true);
     setCreating(false);
     setSelected("");
@@ -213,7 +215,7 @@ export function useCircleWarsModel({ userId, view, refreshKey, token }: Pick<Pro
   };
 
   const join = async () => {
-    if (!selected || actionBusy.current) return;
+    if (!selected || actionBusy.current || !data || !circleWarsJoinAvailable(data.period) || secondsRemaining <= 0) return;
     actionBusy.current = true;
     setBusy(true);
     // Supersede a background request that began before this mutation.
@@ -223,7 +225,9 @@ export function useCircleWarsModel({ userId, view, refreshKey, token }: Pick<Pro
       if (!alive.current) return;
       sequence.current += 1;
       setData(next);
-      setClock(circleWarsClock(next));
+      const nextClock = circleWarsClock(next);
+      setClock(nextClock);
+      setSecondsRemaining(Math.ceil(circleWarsRemainingMs(nextClock) / 1000));
       setOpen(false);
       morphyToast.success("You joined Circle Wars");
       await load();
@@ -258,6 +262,7 @@ export function useCircleWarsModel({ userId, view, refreshKey, token }: Pick<Pro
     } finally { actionBusy.current = false; if (alive.current) setBusy(false); }
   };
   return { data, board, error, offset, refreshing, open, creating, circles, circlesError, selected, busy, clock, secondsRemaining, movement,
+    canJoin: !!data && circleWarsJoinAvailable(data.period) && secondsRemaining > 0,
     load, loadCircles, chooseCircle, closePicker, backToCircles, create, join, loadPeople, addPeople,
     current, mutationPending,
     changeOpen: (next: boolean) => { if (!actionBusy.current) setOpen(next); },
@@ -274,7 +279,7 @@ function CircleWarsContent(props: Props & { token: string }) {
   return <CircleWarsBody {...view} model={model} />;
 }
 export function CircleWarsBody({ userId, view, onInvite, onViewRankings, model }: Props & { model: CircleWarsModel }) {
-  const { data, board, error, refreshing, open, creating, circles, circlesError, selected, busy, secondsRemaining, movement,
+  const { data, board, error, refreshing, open, creating, circles, circlesError, selected, busy, canJoin, secondsRemaining, movement,
     load, loadCircles, chooseCircle, closePicker, backToCircles, create, join, loadPeople, addPeople, select, openCreate, finishCreate, previousPage, nextPage, changeOpen } = model;
   const errorState = error ? <div role="status" className="space-y-2 text-sm">
     <p>Circle Wars could not refresh. {data ? "Showing the last update." : "Please try again."}</p>
@@ -319,7 +324,8 @@ export function CircleWarsBody({ userId, view, onInvite, onViewRankings, model }
               </fieldset>}
           <Button variant="muted" className="w-full" onClick={openCreate} disabled={busy}><PlusIcon className="mr-2 size-4" aria-hidden="true" />Create New Circle</Button>
           <div className={styles.joinNote}><ShieldCheck aria-hidden="true" /><p>By joining, you choose one Circle for this week. Only your new qualified referrals after joining count. Your friends join separately.</p></div>
-          <Button className="w-full" disabled={!selected || busy} onClick={() => void join()}>{busy ? "Joining…" : "Join with this Circle"}</Button>
+          {!canJoin ? <p role="status">Joining is unavailable for this round.</p> : null}
+          <Button className="w-full" disabled={!selected || busy || !canJoin} onClick={() => void join()}>{busy ? "Joining…" : "Join with this Circle"}</Button>
         </div>}
       </DialogContent>
     </Dialog>

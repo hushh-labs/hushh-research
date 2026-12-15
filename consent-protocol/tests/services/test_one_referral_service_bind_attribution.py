@@ -124,9 +124,17 @@ def test_self_referral_is_rejected_and_nothing_is_created():
         result = one_referral_service.bind_attribution(ATTRIBUTION_ID, referrer_and_user)
 
     assert result == {"status": "self_referral"}
-    # No UPDATE/INSERT call was made for the relationship or attribution bind.
+    # Retire this open without binding it or creating any relationship/credit.
     calls = [str(call.args[0]) for call in conn.execute.call_args_list]
-    assert not any("UPDATE one_referral_attributions" in sql for sql in calls)
+    retirement = [
+        call
+        for call in conn.execute.call_args_list
+        if "UPDATE one_referral_attributions" in str(call.args[0])
+    ]
+    assert len(retirement) == 1
+    assert "status = 'discarded'" in str(retirement[0].args[0])
+    assert "bound_user_id" not in str(retirement[0].args[0])
+    assert retirement[0].args[1] == {"aid": ATTRIBUTION_ID}
     assert not any("INSERT INTO one_referral_relationships" in sql for sql in calls)
 
 

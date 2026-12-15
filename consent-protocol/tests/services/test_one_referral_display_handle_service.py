@@ -67,11 +67,46 @@ def test_set_display_handle_writes_the_normalized_form():
     conn.execute.return_value = _Result([])
 
     with patch.object(handle_service, "get_db_connection", side_effect=lambda: _db(conn)):
-        result = handle_service.set_display_handle(USER, "Top Referrer")
+        result = handle_service.set_display_handle(USER, "Top-Referrer")
 
     params = conn.execute.call_args.args[1]
     assert params["normalized"] == "top-referrer"
-    assert result == "Top Referrer"
+    assert result == "Top-Referrer"
+
+
+@pytest.mark.parametrize(
+    "raw", ["test@example.com", "@safe-handle", "safe.handle", "Top Referrer", "café", "x" * 25]
+)
+def test_raw_public_alias_is_rejected_before_normalization_or_a_write(raw):
+    with patch.object(handle_service, "get_db_connection") as database:
+        with pytest.raises(handle_service.DisplayHandleError):
+            handle_service.set_display_handle(USER, raw)
+    database.assert_not_called()
+
+
+def test_invalid_stored_alias_is_hidden_from_public_bulk_reads():
+    from types import SimpleNamespace
+
+    conn = MagicMock()
+    conn.execute.return_value = _Result(
+        [
+            SimpleNamespace(user_id="invalid", handle="test@example.com"),
+            SimpleNamespace(user_id="valid", handle="Safe-Handle"),
+        ]
+    )
+    with patch.object(handle_service, "get_db_connection", side_effect=lambda: _db(conn)):
+        assert handle_service.get_display_handles(["invalid", "valid"]) == {"valid": "Safe-Handle"}
+
+
+def test_clearing_a_handle_is_owner_scoped_and_idempotent():
+    conn = MagicMock()
+    with patch.object(handle_service, "get_db_connection", side_effect=lambda: _db(conn)):
+        handle_service.clear_display_handle(USER)
+        handle_service.clear_display_handle(USER)
+    assert conn.execute.call_count == 2
+    for call in conn.execute.call_args_list:
+        assert "DELETE FROM one_referral_display_handles WHERE user_id = :uid" in str(call.args[0])
+        assert call.args[1] == {"uid": USER}
 
 
 def test_set_display_handle_surfaces_a_taken_handle_distinctly():

@@ -12,7 +12,7 @@ import { VaultContext } from "@/lib/vault/vault-context";
 import { type NativeDrawerRow, type NativeDrawerSection } from "@/lib/capacitor/native-drawers";
 import { useNativeWorkspace, useNativeWorkspacePresentation, type NativeWorkspaceContent } from "@/lib/capacitor/use-native-workspace";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
-import type { NativeWorkspaceChoice } from "@/lib/capacitor/native-workspace";
+import type { NativeWorkspaceChoice, NativeWorkspaceCircleDraft, NativeWorkspaceTextDraft } from "@/lib/capacitor/native-workspace";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -52,6 +52,7 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
     onAddPeople: circles.addPeople, onComplete: circles.finishCreate, pathname: ROUTES.ONE_REFERRALS, backLayerQuery: {} });
   const editing = circles.creating && creation.step === "details";
   const destination = useMemo(() => editing ? crypto.randomUUID() : null, [editing]);
+  const handleDestination = useMemo(() => model.handleEditor.editing ? crypto.randomUUID() : null, [model.handleEditor.editing]);
   const [windowIndex, setWindowIndex] = useState(0);
   const actions = new Map<string, (choice: NativeWorkspaceChoice) => void | Promise<unknown>>();
   const id = (key: string) => visit.handle(key);
@@ -78,7 +79,10 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
     if ((index + 1) * 40 < rows.length) result.push(action(`${key}-more`, "More", () => setWindowIndex(index + 1)));
     return result;
   };
-  if (circles.open) {
+  if (handleDestination) {
+    title = "Your leaderboard handle";
+    section("handle-editor", [read("handle-privacy", "Your handle is public. Profile names follow your privacy settings.")]);
+  } else if (circles.open) {
     if (circles.creating) {
       page = editing ? "circle-create" : "circle-people"; title = editing ? "Create a Circle" : "Add people";
       if (!editing) {
@@ -106,7 +110,8 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
       section("circles", paged("circles", rows));
       section("circle-join", [action("circle-create", "Create New Circle", circles.openCreate, { enabled: !circles.busy, chevron: true }),
         read("circle-consent", "By joining, you choose one Circle for this week. Only your new qualified referrals after joining count. Your friends join separately."),
-        action("circle-join", circles.busy ? "Joining…" : "Join with this Circle", circles.join, { enabled: !!circles.selected && !circles.busy, pending: circles.busy })]);
+        ...(!circles.canJoin ? [read("circle-closed", "Joining is unavailable for this round.")] : []),
+        action("circle-join", circles.busy ? "Joining…" : "Join with this Circle", circles.join, { enabled: !!circles.selected && !circles.busy && circles.canJoin, pending: circles.busy })]);
     }
   } else if (model.showHowItWorks) {
     page = "rules"; title = "How it works";
@@ -147,7 +152,7 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
         ...(!circles.data ? [read("team-loading", circles.error ? "Unable to load Circle Wars." : "Loading Circle Wars…")] : team ? [
           read("team-name", team.name, `Rank #${team.rank} · ${team.participating_members} participating members`), read("team-score", `${team.qualified_referrals} qualified referrals this week`, circles.movement || (team.next_rank !== null ? `You're ${team.referrals_to_next_rank} referrals away from Rank #${team.next_rank}!` : "Your Circle leads this week. Keep growing together.")),
           action("team-invite", "Invite Friends", model.onShare), action("team-ranking", "View Rankings", () => { model.setTab("standings"); model.setBoard("circles"); }),
-        ] : circles.data.participation ? [read("team-unavailable", "Your Circle is unavailable", "Your weekly selection is saved. Check your Circle membership to see its details.")] : [read("team-intro", "Circle Wars. Rise together."), action("team-join", "Join Circle Wars", circles.chooseCircle, { chevron: true })]),
+        ] : circles.data.participation ? [read("team-unavailable", "Your Circle is unavailable", "Your weekly selection is saved. Check your Circle membership to see its details.")] : [read("team-intro", "Circle Wars. Rise together."), action("team-join", "Join Circle Wars", circles.chooseCircle, { chevron: true, enabled: circles.canJoin }), ...(!circles.canJoin ? [read("team-closed", "Joining is unavailable for this round.")] : [])]),
         ...(circles.data ? [read("team-deadline", circles.secondsRemaining <= 0 ? "New round starting" : `${Math.ceil(circles.secondsRemaining / 60)}m left`, circles.data.period.timezone)] : []),
       ], "Your circle");
     } else if (model.tab === "standings") {
@@ -199,6 +204,12 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
         return paged("rewards", rows);
       }));
     }
+    section("handle", [
+      action("handle-edit", "Your leaderboard handle", model.handleEditor.begin, { enabled: model.handleEditor.ready && !model.handleEditor.busy && !model.handleEditor.loading, chevron: true }),
+      ...(model.handleEditor.handle !== null ? [action("handle-clear", "Clear handle", model.handleEditor.clear, { enabled: !model.handleEditor.busy })] : []),
+      ...(model.handleEditor.unavailable ? [action("handle-retry", "Try loading your handle again", model.handleEditor.reload)] : []),
+      ...(model.handleEditor.error ? [read("handle-error", model.handleEditor.error)] : []),
+    ]);
     section("help", [action("rules", "How it works", () => model.setShowHowItWorks(true), { chevron: true })]);
   }
   const tabs = page === "overview" ? { label: "Referrals", options: ([['you','You'],['standings','Ranking'],['rewards','Rewards']] as const).map(([value,label]) => {
@@ -207,10 +218,17 @@ function NativeReferralBody({ model, token, presentation }: { model: ReferralDas
   const content: NativeWorkspaceContent = { workspace: "referrals", title, page, sections, enabled: true,
     // Shell Back already unwinds the rules/picker/editor's authored Back layer.
     backEnabled: false, ...(tabs ? { tabs } : {}), ...(search ? { search } : {}) };
-  const editor = destination ? { destinationId: destination, current: creation.current, inputRevision: creation.inputRevision, mutationPending: creation.mutationPending,
-    draft: { name: creation.name, kind: creation.kind }, changeDraft: creation.changeDraft, busy: circles.busy || creation.saving, canSave: creation.canSubmit,
+  type EditorDraft = NativeWorkspaceCircleDraft | NativeWorkspaceTextDraft;
+  const editor = handleDestination ? { destinationId: handleDestination, current: model.handleEditor.current, inputRevision: model.handleEditor.inputRevision,
+    mutationPending: model.handleEditor.mutationPending, draft: { text: model.handleEditor.value },
+    changeDraft: (draft: EditorDraft, revision?: number) => "text" in draft && model.handleEditor.change(draft.text, revision),
+    busy: model.handleEditor.busy, canSave: model.handleEditor.canSave, error: model.handleEditor.error, save: model.handleEditor.save,
+    onSaved: model.handleEditor.close, onCancel: model.handleEditor.close,
+    textLabels: { label: "Leaderboard handle", placeholder: "your-handle", maximum: 24, submitLabel: "Save", cancelLabel: "Cancel" },
+  } : destination ? { destinationId: destination, current: creation.current, inputRevision: creation.inputRevision, mutationPending: creation.mutationPending,
+    draft: { name: creation.name, kind: creation.kind }, changeDraft: (draft: EditorDraft, revision?: number) => "name" in draft && creation.changeDraft(draft, revision), busy: circles.busy || creation.saving, canSave: creation.canSubmit,
     error: creation.error, save: creation.prepare, onSaved: creation.advance, onCancel: circles.backToCircles } : undefined;
-  const phase = useNativeWorkspace({ owner, content, actions, current, editor, presentationOwner: presentation.owner, contentFrame, back: () => { if (current()) unwindBackLayer(ROUTES.ONE_REFERRALS); } });
+  const phase = useNativeWorkspace<EditorDraft>({ owner, content, actions, current, editor, editorKind: handleDestination ? "text" : "circle", presentationOwner: presentation.owner, contentFrame, back: () => { if (current()) unwindBackLayer(ROUTES.ONE_REFERRALS); } });
   if (phase === "web") return <div aria-busy="true" />;
   return <AppPageShell as="div" ref={contentFrame} width="agent" aria-busy={phase === "checking"} data-native-referral-workspace={phase}
     nativeTest={{ routeId: ROUTES.ONE_REFERRALS, marker: phase === "native" ? "native-route-one-referrals" : "native-referral-admission", authState: "authenticated",

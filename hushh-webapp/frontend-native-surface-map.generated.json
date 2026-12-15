@@ -8759,7 +8759,7 @@
         },
         "voice_playbook": {
           "playbook_id": "route.one.referrals",
-          "purpose": "Open the referral dashboard directly so the person can share their referral link and read their coins, ranking, and reward progress. Invite opens the device share sheet directly and copies the invite link when sharing is unavailable. Individual and Circle rankings show ten entries per page. How it works shows the coins and rules; Back returns to the previous dashboard section. Viewing the dashboard never grants setup completion or referral credit.",
+          "purpose": "Open the referral dashboard directly so the person can share their referral link and read their coins, ranking, and reward progress. Invite opens the device share sheet directly and copies the invite link when sharing is unavailable. Individual and Circle rankings show ten entries per page. The person alone chooses, saves or clears their optional public handle. How it works shows the coins and rules; Back dismisses an open handle editor before returning to the previous dashboard section. Viewing the dashboard never grants setup completion or referral credit.",
           "screen": "one_referrals",
           "entry_cue": "",
           "proactivity": "ambient",
@@ -11839,5 +11839,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "cf60fa0fcd90ec9daa50c0b4e65e766cbfb400102ea411743e2c6af9ff5f3fb5"
+  "content_sha256": "eec238146333ecc71a2e31095068d4d3188c1643a361d01050341a547373ca31"
 }

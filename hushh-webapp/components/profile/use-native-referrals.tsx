@@ -1,6 +1,8 @@
 "use client";
 
 import { referralDisplayName } from "@/lib/referral/leaderboard-presentation";
+import { activityPeriodPresentation } from "@/lib/referral/activity-period-presentation";
+import { rewardDisplayTitle } from "@/lib/referral/reward-presentation";
 import { useLayoutEffect, useState } from "react";
 import { nativeDrawers, nativeDrawerAcknowledged, type NativeDrawerChoice, type NativeDrawerRow, type NativeDrawerSection, type NativeProfilePage } from "@/lib/capacitor/native-drawers";
 import { NativeProfileTextEditor } from "./native-display-name-editor";
@@ -42,19 +44,20 @@ export function projectNativeReferrals(model: ReferralsPanelModel, editHandle: (
     sections.push({ id: "referral-overview", title: "Overview · All contributions carry forward", rows: overview });
     if (g.milestones) {
       const next = g.milestones.next_milestone;
-      const milestone: NativeDrawerRow = next ? { ...read("referral-next", next.reward, undefined, `${next.progress}/${next.threshold}`, "referral-progress"),
+      const milestone: NativeDrawerRow = next ? { ...read("referral-next", rewardDisplayTitle(next.reward), undefined, `${next.progress}/${next.threshold}`, "referral-progress"),
         ...(next.threshold > 0 ? { progress: { value: Math.min(next.progress, next.threshold), total: next.threshold } } : {}) }
         : read("referral-next", "All milestones reached");
       sections.push({ id: "referral-rewards", title: "Your next reward", rows: [milestone,
-        ...g.milestones.earned.map((item, index) => read(`referral-earned-${index}`, item.reward, "Earned"))] });
+        ...g.milestones.earned.map((item, index) => read(`referral-earned-${index}`, rewardDisplayTitle(item.reward), "Earned"))] });
     }
     const engagement: NativeDrawerRow[] = [];
     if (g.engagement?.streak.current_run_days) engagement.push(read("referral-streak", "Dashboard streak", `${g.engagement.streak.current_run_days} consecutive days`, undefined, "referral-progress"));
     if (g.engagement?.flash.active) engagement.push(read("referral-flash", "Flash bonus is live", "Referrals qualifying now earn the configured coin boost"));
     if (engagement.length) sections.push({ id: "referral-engagement", title: "Keep it going", rows: engagement });
-    if (g.handle === null) sections.push({ id: "referral-handle", title: "Appear on the leaderboard", rows: [
+    sections.push({ id: "referral-handle", title: "Appear on the leaderboard", rows: [
       read("referral-handle-description", "Your handle is public. Profile names follow your privacy settings."),
-      action("referral-handle-edit", "Your leaderboard handle", editHandle, { chevron: true, artworkId: "referral-people" })] });
+      action("referral-handle-edit", "Your leaderboard handle", () => { model.changeHandle(g.handle ?? ""); editHandle(); }, { trailing: g.handle ?? undefined, chevron: true, artworkId: "referral-people" }),
+      ...(g.handle !== null ? [action("referral-handle-clear", "Clear handle", model.onClearHandle, { enabled: !model.handleSaving })] : [])] });
     if (g.leaderboard?.entries.length) sections.push({ id: "referral-leaderboard", title: "Leaderboard", rows: [
       ...(g.leaderboard.snapshot_generated_at ? [read("referral-as-of", `As of ${new Date(g.leaderboard.snapshot_generated_at).toLocaleString()}`)] : []),
       ...g.leaderboard.entries.map((entry, index) => read(`referral-rank-${index}`, `#${entry.rank} ${referralDisplayName(entry)}`, undefined, `${entry.points} coins`, entry.is_viewer ? "referral-success" : "referral-people")),
@@ -62,7 +65,7 @@ export function projectNativeReferrals(model: ReferralsPanelModel, editHandle: (
     if (g.circleLeaderboard?.length) sections.push({ id: "referral-team-leaderboard", title: "Team leaderboard",
       rows: g.circleLeaderboard.map((team, index) => read(`referral-team-${index}`, team.circle_name, undefined, String(team.contribution_count), "referral-people")) });
     sections.push({ id: "referral-counts", title: "Your referrals", rows: [
-      read("referral-requirement", `${summary.required_active_minutes} active minutes · New users only`),
+      read("referral-requirement", (model.policy && activityPeriodPresentation(model.policy)?.qualification) || `${summary.required_active_minutes} active minutes${summary.new_users_only ? " · New users only" : ""}`),
       read("referral-qualified", "Qualified", undefined, String(summary.qualified_count), "referral-qualified"),
       summary.in_progress_count > 0 ? action("referral-progress-open", "In progress", () => model.setShowProgress(value => !value),
         { trailing: String(summary.in_progress_count), chevron: true, artworkId: "referral-progress" }) : read("referral-in-progress", "In progress", undefined, "0", "referral-progress"),

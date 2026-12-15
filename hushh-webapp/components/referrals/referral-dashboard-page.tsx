@@ -12,7 +12,9 @@ import { ReferralInviteActions } from "./referral-invite-actions";
 import { ReferralHeroArtwork, REFERRAL_HERO_ARTWORK_SRC } from "./referral-hero-artwork";
 import { IndividualReferralRankings } from "./individual-referral-rankings";
 import { NativeReferralWorkspace } from "./native-referral-workspace";
+import { ReferralHandleEditor, useReferralHandleModel } from "./referral-handle-editor";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import type { User } from "firebase/auth";
 import { Coins, Users, Trophy, Flame } from "@/components/icons";
 import "./referral-dashboard.css";
@@ -114,6 +116,7 @@ function useReferralResource<T>(
     cacheKey: `referral_dashboard_${ownerId ?? "signed-out"}_${resource}`,
     enabled: Boolean(user),
     resourceLabel: `referral-${resource}`,
+    getRequestVersion: resource === "leaderboard" ? () => CacheSyncService.referralHandleVersion(ownerId) : undefined,
     load: async () => {
       if (!user) throw new Error("not signed in");
       return fetcher(await user.getIdToken());
@@ -198,6 +201,8 @@ export function ReferralDashboardPage() {
 
 export function useReferralDashboardModel() {
   const { user, userId } = useAuth();
+  const handleEditor = useReferralHandleModel(user, userId);
+  useBackLayer(ROUTES.ONE_REFERRALS, handleEditor.editing ? 2 : 0, handleEditor.close);
   const [tab, setTab] = useState<TabKey>("you");
   const [showHowItWorks, setShowHowItWorks] = useState(false);
   const closeHowItWorks = useCallback(() => {
@@ -300,7 +305,7 @@ export function useReferralDashboardModel() {
 
   return { user, userId, tab, setTab, board, setBoard, showHowItWorks, setShowHowItWorks, summaryRes, pointsRes,
     leaderboardRes, policyRes, milestonesRes, engagementRes, circleRefresh, link, onShare, reloadAll,
-    reloadSummary, reloadPoints, reloadLeaderboard, reloadMilestones, reloadPolicy, reloadEngagement, claims };
+    reloadSummary, reloadPoints, reloadLeaderboard, reloadMilestones, reloadPolicy, reloadEngagement, claims, handleEditor };
 }
 export type ReferralDashboardModel = ReturnType<typeof useReferralDashboardModel>;
 
@@ -355,6 +360,7 @@ function ReferralDashboardBody({ model }: { model: ReferralDashboardModel }) {
           ) : null}
         </>
       )}
+      <ReferralHandleEditor model={model.handleEditor} />
       </div>
       <div>
         <StandingsTab

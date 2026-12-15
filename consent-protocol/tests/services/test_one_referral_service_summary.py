@@ -98,6 +98,7 @@ def _conn_with_relationships(all_statuses: list[str]):
             return _Result([])
         if "one_referral_attributions" in sql:
             assert "referral_code_id = CAST(:code_id AS UUID)" in sql
+            assert "status <> 'discarded'" in sql  # self-opens retired at bind do not count
             assert params == {"uid": USER_ID, "code_id": _code_row().id}
             return _Result([SimpleNamespace(link_open_count=81, last_opened_at=NOW)])
         if "one_referral_policies" in sql:

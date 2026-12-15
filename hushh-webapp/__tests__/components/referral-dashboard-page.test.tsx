@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   getCircleLeaderboard: vi.fn(),
   getMilestones: vi.fn(),
   getEngagement: vi.fn(),
+  getHandle: vi.fn(), setHandle: vi.fn(), clearHandle: vi.fn(),
   getChallenge: vi.fn(),
   getCircleSelection: vi.fn(),
   getCircleWarsState: vi.fn(),
@@ -83,6 +84,7 @@ vi.mock("@/lib/services/referral-service", () => ({
     getCircleLeaderboard: mocks.getCircleLeaderboard,
     getMilestones: mocks.getMilestones,
     getEngagement: mocks.getEngagement,
+    getHandle: mocks.getHandle, setHandle: mocks.setHandle, clearHandle: mocks.clearHandle,
     getChallenge: mocks.getChallenge,
     getCircleSelection: mocks.getCircleSelection,
     claimReward: mocks.claimReward,
@@ -90,7 +92,7 @@ vi.mock("@/lib/services/referral-service", () => ({
   },
 }));
 
-vi.mock("@/lib/services/circle-wars-service", () => ({ CircleWarsService: { getState: mocks.getCircleWarsState } }));
+vi.mock("@/lib/services/circle-wars-service", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/services/circle-wars-service")>(), CircleWarsService: { getState: mocks.getCircleWarsState } }));
 import { VaultContext } from "@/lib/vault/vault-context";
 
 import { CacheService } from "@/lib/services/cache-service";
@@ -99,7 +101,8 @@ import { useDailyAppActivity } from "@/lib/referral/use-daily-app-activity";
 
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { navigateTopShellBack } from "@/lib/navigation/top-shell-back";
-import { ReferralDashboardPage, formatCountdown } from "@/components/referrals/referral-dashboard-page";
+import { ReferralDashboardPage, formatCountdown, useReferralDashboardModel } from "@/components/referrals/referral-dashboard-page";
+import { useReferralHandleModel } from "@/components/referrals/referral-handle-editor";
 
 const SUMMARY = {
   joined_count: 15,
@@ -130,6 +133,76 @@ describe("formatCountdown", () => {
 });
 
 describe("ReferralDashboardPage", () => {
+  it("keeps handle withdrawal available when the independent referral summary fails", async () => {
+    mocks.getSummary.mockRejectedValue(new Error("Summary unavailable"));
+    render(<ReferralDashboardPage />);
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Leaderboard handle" })).toHaveValue("existing-handle"));
+    fireEvent.click(screen.getByRole("button", { name: "Clear handle" }));
+    await waitFor(() => expect(mocks.clearHandle).toHaveBeenCalledWith({ idToken: "token-a" }));
+  });
+  it("Back closes the native handle editor before leaving the dashboard", async () => {
+    const hook = renderHook(() => useReferralDashboardModel());
+    await waitFor(() => expect(hook.result.current.handleEditor.handle).toBe("existing-handle"));
+    act(() => hook.result.current.handleEditor.begin());
+    expect(hook.result.current.handleEditor.editing).toBe(true);
+    act(() => { unwindBackLayer("/one/referrals"); });
+    expect(hook.result.current.handleEditor.editing).toBe(false);
+    expect(mocks.setHandle).not.toHaveBeenCalled();
+    expect(mocks.clearHandle).not.toHaveBeenCalled();
+    hook.unmount();
+  });
+  it("keeps the current handle editable and clears it through the authenticated service", async () => {
+    render(<ReferralDashboardPage />);
+    const field = await screen.findByRole("textbox", { name: "Leaderboard handle" });
+    await waitFor(() => expect(field).toHaveValue("existing-handle"));
+    fireEvent.change(field, { target: { value: "changed-handle" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save handle" }));
+    await waitFor(() => expect(mocks.setHandle).toHaveBeenCalledWith({ idToken: "token-a", handle: "changed-handle" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Clear handle" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Clear handle" }));
+    await waitFor(() => expect(mocks.clearHandle).toHaveBeenCalledWith({ idToken: "token-a" }));
+    await waitFor(() => expect(field).toHaveValue(""));
+    expect(screen.getByRole("button", { name: "Clear handle" })).toBeDisabled();
+  });
+
+  it("cannot publish an old owner's handle save into a replacement owner's editor or cache", async () => {
+    let finish!: (value: { handle: string }) => void;
+    mocks.setHandle.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const hook = renderHook(({ owner, user }) => useReferralHandleModel(user as never, owner), {
+      initialProps: { owner: "user-a", user: currentUser },
+    });
+    await waitFor(() => expect(hook.result.current.value).toBe("existing-handle"));
+    let saved!: Promise<boolean>;
+    act(() => { hook.result.current.change("old-draft"); saved = hook.result.current.save(); });
+    await waitFor(() => expect(mocks.setHandle).toHaveBeenCalledOnce());
+    mocks.getHandle.mockResolvedValue({ handle: "new-owner-handle" });
+    act(() => {
+      publishValidatedAuthSessionOwner("user-b");
+      currentUser = { uid: "user-b", getIdToken: mocks.getIdToken };
+      hook.rerender({ owner: "user-b", user: currentUser });
+    });
+    await waitFor(() => expect(hook.result.current.value).toBe("new-owner-handle"));
+    await act(async () => { finish({ handle: "old-confirmed" }); await saved; });
+    expect(hook.result.current.value).toBe("new-owner-handle");
+    expect(CacheService.getInstance().peek("referral_handle_user-a")).toBeNull();
+    hook.unmount();
+  });
+
+  it("reconciles a handle read begun before a newer save instead of overwriting the shared cache", async () => {
+    const hook = renderHook(() => useReferralHandleModel(currentUser as never, "user-a"));
+    await waitFor(() => expect(hook.result.current.value).toBe("existing-handle"));
+    let finish!: (value: { handle: string }) => void;
+    mocks.getHandle.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    let reload!: ReturnType<typeof hook.result.current.reload>;
+    act(() => { reload = hook.result.current.reload(); });
+    await waitFor(() => expect(mocks.getHandle).toHaveBeenCalledTimes(2));
+    await act(async () => { hook.result.current.change("saved-handle"); await hook.result.current.save(); });
+    await act(async () => { finish({ handle: "stale-handle" }); await reload; });
+    expect(CacheService.getInstance().peek<{ handle: string }>("referral_handle_user-a")?.data.handle).toBe("saved-handle");
+    expect(hook.result.current.value).toBe("saved-handle");
+    hook.unmount();
+  });
+
   it("preserves the complete dashboard with experimental native rendering disabled", async () => {
     const bootstrap = Object.getOwnPropertyDescriptor(window, "__HUSHH_NATIVE_DRAWER_BOOTSTRAP__");
     Object.defineProperty(window, "__HUSHH_NATIVE_DRAWER_BOOTSTRAP__", { configurable: true,
@@ -530,6 +603,10 @@ describe("ReferralDashboardPage", () => {
     mocks.hasSeenReferralIntroduction.mockReset().mockResolvedValue(true);
     mocks.markReferralIntroductionSeen.mockReset().mockResolvedValue(undefined);
     currentUser = { uid: "user-a", getIdToken: mocks.getIdToken };
+    publishValidatedAuthSessionOwner("user-a");
+    mocks.getHandle.mockResolvedValue({ handle: "existing-handle" });
+    mocks.setHandle.mockImplementation(async ({ handle }) => { mocks.getHandle.mockResolvedValue({ handle }); return { handle }; });
+    mocks.clearHandle.mockImplementation(async () => { mocks.getHandle.mockResolvedValue({ handle: null }); return { handle: null }; });
     mocks.getIdToken.mockResolvedValue("token-a");
     mocks.getSummary.mockResolvedValue(SUMMARY);
     mocks.getPoints.mockResolvedValue({ points: 2450, coins: 2450 });

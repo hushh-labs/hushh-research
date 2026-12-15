@@ -190,6 +190,45 @@ def test_viewer_row_not_duplicated_when_already_on_the_page(monkeypatch):
     assert viewer_lookup_calls == []
 
 
+@pytest.mark.parametrize("total", [0, 10, 11, 20, 21])
+def test_leaderboard_continues_only_when_a_following_row_exists(monkeypatch, total):
+    all_rows = [
+        SimpleNamespace(user_id=f"member-{rank}", cumulative_points=100 - rank, rank=rank)
+        for rank in range(1, total + 1)
+    ]
+    conn = MagicMock()
+    hydrated = []
+
+    def execute(query, params=None):
+        if "FROM one_referral_leaderboard_snapshots" in str(query):
+            return _Result([SimpleNamespace(snapshot_id=SNAPSHOT_ID, generated_at=GENERATED_AT)])
+        if "rank >" in str(query):
+            return _Result(
+                [row for row in all_rows if row.rank > params["after_rank"]][: params["limit"]]
+            )
+        raise AssertionError(str(query))
+
+    conn.execute.side_effect = execute
+    monkeypatch.setattr(
+        leaderboard_service, "get_display_handles", lambda ids: hydrated.extend(ids) or {}
+    )
+    seen = []
+    after = 0
+    with patch.object(leaderboard_service, "get_db_connection", side_effect=lambda: _db(conn)):
+        while True:
+            result = leaderboard_service.get_individual_leaderboard(limit=10, after_rank=after)
+            page = [row["rank"] for row in result["entries"]]
+            assert page == list(range(after + 1, min(after + 10, total) + 1))
+            seen.extend(page)
+            expected = seen[-1] if len(seen) < total else None
+            assert result["next_after_rank"] == expected
+            if expected is None:
+                break
+            after = result["next_after_rank"]
+    assert seen == list(range(1, total + 1))
+    assert len(hydrated) == total
+
+
 def test_get_milestone_progress_reports_earned_and_the_nearest_next_milestone(monkeypatch):
     earned_row = SimpleNamespace(
         milestone_key="tee_5",

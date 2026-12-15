@@ -3,6 +3,7 @@ import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { Button } from "@/lib/morphy-ux/morphy";
 import { ReferralRankingList, ReferralRankingRow } from "@/components/referrals/referral-ranking-row";
 import type { CircleWarsLeaderboard, CircleWarsState } from "@/lib/services/circle-wars-service";
+import { circleWarsJoinAvailable } from "@/lib/services/circle-wars-service";
 
 import styles from "./circle-wars.module.css";
 
@@ -37,6 +38,7 @@ export function CircleWarsOverview({ data, view, secondsRemaining, movement, onJ
   const team = data.participation?.team;
   const unavailable = Boolean(data.participation && !team);
   const activeCard = Boolean(team && view === "card");
+  const canJoin = circleWarsJoinAvailable(data.period) && secondsRemaining > 0;
 
   return <SurfaceCard className={`${styles.hero} !overflow-hidden`}>
     <div className={styles.heroTop}>
@@ -58,9 +60,10 @@ export function CircleWarsOverview({ data, view, secondsRemaining, movement, onJ
           {unavailable ? <p className={styles.support}>Your weekly selection is saved. Check your Circle membership to see its details.</p> : null}
         </>}
         <div className={styles.actions}>
-          {!data.participation ? <Button size="compact" className={styles.joinButton} onClick={onJoin}>Join Circle Wars<ArrowUpRight className="ml-1 size-3" aria-hidden="true" /></Button> : team ? <Button size="compact" onClick={onInvite}>Invite Friends<ArrowUpRight className="ml-1 size-3" aria-hidden="true" /></Button> : null}
+          {!data.participation ? <Button size="compact" className={styles.joinButton} disabled={!canJoin} onClick={onJoin}>Join Circle Wars<ArrowUpRight className="ml-1 size-3" aria-hidden="true" /></Button> : team ? <Button size="compact" onClick={onInvite}>Invite Friends<ArrowUpRight className="ml-1 size-3" aria-hidden="true" /></Button> : null}
           {activeCard ? <Button size="compact" variant="muted" onClick={onViewRankings}>View Rankings<ArrowRight className="ml-2 size-4" aria-hidden="true" /></Button> : null}
         </div>
+        {!data.participation && !canJoin ? <p role="status" className={styles.support}>Joining is unavailable for this round.</p> : null}
       </div>
       <CircleWarsEmblem />
     </div>
