@@ -32,10 +32,14 @@ test.beforeAll(async () => {
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       },
     }],
-    resolve: { alias: [{ find: "@", replacement: root }] },
+    resolve: { alias: [
+      { find: "@/lib/firebase/config", replacement: path.join(root, "e2e/fixtures/requester-consent-card-boundaries.tsx") },
+      { find: "@", replacement: root },
+    ] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
       outDir, emptyOutDir: false,
+      rolldownOptions: { output: { codeSplitting: false } },
       lib: { entry: path.join(root, "e2e/fixtures/memory-save-card.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" },
     },
   });
@@ -146,6 +150,8 @@ for (const theme of ["light", "dark"] as const)
       }
       for (const edges of columns) expect(Math.max(...edges) - Math.min(...edges)).toBeLessThan(0.5);
 
+      // The synthetic candidates have no verifiable payload. Saving must stay blocked.
+      await expect(card.getByRole("button", { name: "Save these 2 too" })).toBeDisabled();
       // Controls meet the 44 px target and nothing scrolls sideways.
       for (const control of [card.getByRole("button", { name: "Save these 2 too" }), card.getByRole("link", { name: "View Memory" }),
         card.getByText("Show what changed")]) {
