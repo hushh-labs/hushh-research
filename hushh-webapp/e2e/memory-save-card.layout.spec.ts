@@ -1,7 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
 
 /**
@@ -11,7 +10,7 @@ import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixture
  * columns whose digits line up row to row. Light and dark, phone and desktop.
  * Set MEMORY_SAVE_CARD_SHOT_DIR to capture one screenshot per theme and width.
  */
-let script: string;
+const modules = new Map<string, string>();
 let css: string;
 
 test.beforeAll(async () => {
@@ -20,8 +19,7 @@ test.beforeAll(async () => {
   const { Scanner } = await import("@tailwindcss/oxide");
   const scanner = new Scanner({});
   const candidates = new Set<string>();
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "memory-save-card-"));
-  await build({
+  const result = await build({
     configFile: false,
     logLevel: "error",
     oxc: { jsx: { runtime: "automatic" } },
@@ -38,12 +36,17 @@ test.beforeAll(async () => {
     ] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
-      outDir, emptyOutDir: false,
-      rolldownOptions: { output: { codeSplitting: false } },
-      lib: { entry: path.join(root, "e2e/fixtures/memory-save-card.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" },
+      write: false,
+      lib: { entry: path.join(root, "e2e/fixtures/memory-save-card.tsx"), formats: ["es"], fileName: () => "fixture.js" },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  const outputs = Array.isArray(result) ? result : [result];
+  for (const output of outputs) {
+    if (!("output" in output)) continue;
+    for (const chunk of output.output) {
+      if (chunk.type === "chunk") modules.set(chunk.fileName, chunk.code);
+    }
+  }
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs.readFileSync(path.join(root, "app/globals.css"), "utf8").replace(/^@source\s+[^;]+;\s*$/gm, ""),
@@ -68,7 +71,11 @@ async function open(page: Page, theme: "light" | "dark", state = "full") {
     body: `<!doctype html><html class="${theme === "dark" ? "dark" : ""}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`,
   }));
   await page.goto(`http://localhost/memory-save-card?state=${state}`);
-  await page.addScriptTag({ content: script });
+  // Serve the card and its lazy imports locally without copying public assets.
+  for (const [name, body] of modules) {
+    await page.route(`http://localhost/${name}`, (route) => route.fulfill({ contentType: "text/javascript", body }));
+  }
+  await page.addScriptTag({ type: "module", url: "http://localhost/fixture.js" });
   await awaitProductFont(page);
   await expect(page.getByTestId("memory-save-card")).toBeVisible();
 }

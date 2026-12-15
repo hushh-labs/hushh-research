@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
 
 /**
@@ -45,8 +44,7 @@ test.beforeAll(async () => {
   const { Scanner } = await import("@tailwindcss/oxide");
   const scanner = new Scanner({});
   const candidates = new Set<string>();
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "requester-consent-card-"));
-  await build({
+  const result = await build({
     configFile: false,
     logLevel: "error",
     oxc: { jsx: { runtime: "automatic" } },
@@ -68,12 +66,14 @@ test.beforeAll(async () => {
     },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
-      outDir, emptyOutDir: false,
+      write: false,
       rolldownOptions: { output: { codeSplitting: false } },
-      lib: { entry: path.join(root, "e2e/fixtures/requester-consent-card.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" },
+      lib: { entry: path.join(root, "e2e/fixtures/requester-consent-card.tsx"), name: "Fixture", formats: ["iife"] },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  const outputs = Array.isArray(result) ? result : [result];
+  script = outputs.flatMap((output) => "output" in output ? output.output : [])
+    .filter((chunk) => chunk.type === "chunk").map((chunk) => chunk.code).join("\n");
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs.readFileSync(path.join(root, "app/globals.css"), "utf8").replace(/^@source\s+[^;]+;\s*$/gm, ""),
