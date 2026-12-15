@@ -9,7 +9,6 @@ Enables real-time visualization of the multi-agent debate process.
 import asyncio
 import contextvars
 import html
-import json
 import logging
 import math
 import os
@@ -30,14 +29,23 @@ from api.routes.kai._streaming import (
 )
 from api.routes.kai.run_manager import KaiAnalyzeRunManager
 from hushh_mcp.agents.kai.debate_engine import DebateEngine
-from hushh_mcp.agents.kai.fundamental_agent import FundamentalAgent, FundamentalInsight
-from hushh_mcp.agents.kai.sentiment_agent import SentimentAgent, SentimentInsight
-from hushh_mcp.agents.kai.valuation_agent import ValuationAgent, ValuationInsight
+from hushh_mcp.agents.kai.fundamental_agent import FundamentalInsight
+from hushh_mcp.agents.kai.sentiment_agent import SentimentInsight
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    ALL_SPECIALIST_DESKS,
+    assess_committee_evidence,
+    enrich_quote_with_shared_company_facts,
+    fetch_shared_news,
+    fetch_shared_peer_quotes,
+    fetch_shared_sec_facts,
+    prepare_ticker_dossier,
+)
+from hushh_mcp.agents.kai.valuation_agent import ValuationInsight
+from hushh_mcp.operons.kai.fetchers import RealtimeDataUnavailable
 from hushh_mcp.operons.kai.llm import (
     get_gemini_unavailable_reason,
     is_gemini_ready,
     stream_gemini_response,
-    synthesize_debate_recommendation_card,
 )
 from hushh_mcp.services.consent_db import ConsentDBService
 from hushh_mcp.services.owner_placement_guard import hub_content_owner
@@ -1490,6 +1498,289 @@ Think step by step in 2-3 sentences about what you'll analyze and why it matters
 
 
 # ============================================================================
+# ADK STOCK COMMITTEE STREAM HELPERS
+# ============================================================================
+
+
+async def _load_stream_committee_dossier(
+    ticker: str,
+    *,
+    user_id: str,
+    consent_token: str,
+    renaissance_context: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Assemble shared cached filings, news, quotes, ratios, and peer quotes for the stream committee."""
+    from hushh_mcp.one_adk.finance_market_tools import get_cached_stock_verdict
+
+    verdict_bundle, shared_sec, shared_news = await asyncio.gather(
+        get_cached_stock_verdict(ticker),
+        fetch_shared_sec_facts(
+            ticker,
+            user_id=user_id,
+            consent_token=consent_token,
+        ),
+        fetch_shared_news(
+            ticker,
+            user_id=user_id,
+            consent_token=consent_token,
+        ),
+    )
+    raw_quote = verdict_bundle.get("quote") if isinstance(verdict_bundle, dict) else None
+    verdict_screening = (
+        verdict_bundle.get("screening") if isinstance(verdict_bundle, dict) else None
+    )
+    merged_screening: Dict[str, Any] = {}
+    if isinstance(verdict_screening, dict):
+        merged_screening.update(verdict_screening)
+    if isinstance(renaissance_context, dict):
+        for key, value in renaissance_context.items():
+            if value is not None and (
+                key not in merged_screening or merged_screening[key] in (None, "", [])
+            ):
+                merged_screening[key] = value
+    sec_facts = (
+        shared_sec
+        if isinstance(shared_sec, dict) and shared_sec
+        else (verdict_bundle.get("sec_facts") if isinstance(verdict_bundle, dict) else None)
+    )
+    news_items = (
+        shared_news
+        if isinstance(shared_news, list) and shared_news
+        else (verdict_bundle.get("news") if isinstance(verdict_bundle, dict) else None)
+    )
+    seed_peers = (
+        list(merged_screening.get("sector_peers") or [])
+        if isinstance(merged_screening.get("sector_peers"), list)
+        else []
+    )
+    quote, peer_quotes = await asyncio.gather(
+        enrich_quote_with_shared_company_facts(ticker, raw_quote),
+        fetch_shared_peer_quotes(
+            ticker,
+            seed_peers=seed_peers,
+            user_id=user_id,
+            consent_token=consent_token,
+        ),
+    )
+
+    async def _quote_fetcher(sym: str) -> dict[str, Any] | None:
+        if sym == ticker and isinstance(quote, dict):
+            return dict(quote)
+        if sym in peer_quotes:
+            return dict(peer_quotes[sym])
+        return None
+
+    async def _sec_fetcher(sym: str) -> dict[str, Any] | None:
+        if sym == ticker and isinstance(sec_facts, dict):
+            return dict(sec_facts)
+        return None
+
+    async def _news_fetcher(sym: str) -> list[dict[str, Any]] | None:
+        if sym == ticker and isinstance(news_items, list):
+            return list(news_items)
+        return None
+
+    async def _screening_fetcher(sym: str) -> dict[str, Any] | None:
+        if sym == ticker and merged_screening:
+            return dict(merged_screening)
+        return None
+
+    async def _peers_fetcher(sym: str) -> dict[str, dict[str, Any]]:
+        if sym == ticker:
+            return dict(peer_quotes)
+        return {}
+
+    dossier = await prepare_ticker_dossier(
+        ticker,
+        peers=list(peer_quotes.keys()),
+        quote_fetcher=_quote_fetcher,
+        sec_fetcher=_sec_fetcher,
+        news_fetcher=_news_fetcher,
+        screening_fetcher=_screening_fetcher,
+        peers_fetcher=_peers_fetcher,
+        use_dossier_cache=False,
+    )
+    return dict(dossier)
+
+
+async def _await_with_cancel(
+    coro: Any,
+    *,
+    check_disconnected: Callable[[], Any],
+    timeout: float,
+) -> tuple[Any, bool]:
+    """Run an awaitable while polling for cooperative cancellation or client disconnect."""
+    task = asyncio.create_task(coro)
+    deadline = asyncio.get_running_loop().time() + max(0.1, float(timeout))
+    try:
+        while not task.done():
+            if await check_disconnected():
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                return None, True
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+                raise asyncio.TimeoutError()
+            await asyncio.wait({task}, timeout=min(0.1, remaining))
+        return task.result(), False
+    except BaseException:
+        if not task.done():
+            task.cancel()
+            try:
+                await task
+            except BaseException:
+                pass
+        raise
+
+
+def _insights_from_stream_committee(
+    *,
+    committee_payload: Dict[str, Any],
+    dossier: Dict[str, Any],
+) -> tuple[FundamentalInsight, SentimentInsight, ValuationInsight]:
+    """Map ADK committee payload + dossier into typed streaming specialist insights."""
+    pillars_by_desk: dict[str, dict[str, Any]] = {}
+    for row in committee_payload.get("pillars") or []:
+        if isinstance(row, dict):
+            desk = str(row.get("specialist") or "").strip().lower()
+            if desk:
+                pillars_by_desk[desk] = row
+
+    fund_p = pillars_by_desk.get("fundamental", {})
+    sent_p = pillars_by_desk.get("sentiment", {})
+    val_p = pillars_by_desk.get("valuation", {})
+
+    raw_sec_facts = dossier.get("sec_facts")
+    sec_facts: dict[str, Any] = raw_sec_facts if isinstance(raw_sec_facts, dict) else {}
+    raw_quote = dossier.get("quote")
+    quote: dict[str, Any] = raw_quote if isinstance(raw_quote, dict) else {}
+    raw_peer_quotes = dossier.get("peer_quotes")
+    peer_quotes: dict[str, Any] = raw_peer_quotes if isinstance(raw_peer_quotes, dict) else {}
+    raw_news_items = dossier.get("news")
+    news_items: list[Any] = raw_news_items if isinstance(raw_news_items, list) else []
+
+    def _rec(pillar: dict[str, Any]) -> str:
+        if str(pillar.get("status") or "").lower() == "unavailable":
+            return "unavailable"
+        raw = str(pillar.get("stance") or "").strip().lower()
+        return raw if raw in {"buy", "hold", "reduce"} else "unavailable"
+
+    def _conf(pillar: dict[str, Any]) -> float:
+        val = pillar.get("confidence")
+        return float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else 0.0
+
+    fund_degraded = str(fund_p.get("status") or "").lower() == "unavailable"
+    sent_degraded = str(sent_p.get("status") or "").lower() == "unavailable"
+    val_degraded = str(val_p.get("status") or "").lower() == "unavailable"
+
+    key_drivers = list(committee_payload.get("key_drivers") or [])
+    key_risks = list(committee_payload.get("key_risks") or [])
+    fundamental = FundamentalInsight(
+        summary=str(fund_p.get("summary") or ""),
+        key_metrics=dict(sec_facts.get("latest_10k") or {})
+        if isinstance(sec_facts.get("latest_10k"), dict)
+        else {},
+        quant_metrics={},
+        business_moat=str(fund_p.get("summary") or ""),
+        financial_resilience=str(sec_facts.get("source") or "Unavailable"),
+        growth_efficiency=str(sec_facts.get("filing_date") or "Unavailable"),
+        bull_case=key_drivers[0] if key_drivers else "",
+        bear_case=key_risks[0] if key_risks else "",
+        sources=[str(sec_facts.get("source") or "SEC EDGAR")] if sec_facts else [],
+        confidence=_conf(fund_p),
+        recommendation=_rec(fund_p),
+        analysis_degraded=fund_degraded,
+    )
+
+    sent_stance = _rec(sent_p)
+    sent_rec = (
+        "bullish"
+        if sent_stance == "buy"
+        else "bearish"
+        if sent_stance == "reduce"
+        else "neutral"
+        if sent_stance == "hold"
+        else "unavailable"
+    )
+    sentiment = SentimentInsight(
+        summary=str(sent_p.get("summary") or ""),
+        sentiment_score=0.5 if sent_stance == "buy" else -0.5 if sent_stance == "reduce" else 0.0,
+        key_catalysts=key_drivers[:3],
+        news_highlights=[
+            {
+                "title": str(item.get("title") or ""),
+                "source": str(item.get("source") or ""),
+            }
+            for item in news_items[:5]
+            if isinstance(item, dict)
+        ],
+        sources=sorted(
+            {
+                str(item.get("source") or "").strip()
+                for item in news_items
+                if isinstance(item, dict) and str(item.get("source") or "").strip()
+            }
+        ),
+        confidence=_conf(sent_p),
+        recommendation=sent_rec,
+        analysis_degraded=sent_degraded,
+    )
+
+    val_metrics: dict[str, float] = {}
+    for metric_key in ("price", "pe_ratio", "forward_pe", "pb_ratio", "market_cap"):
+        raw_val = quote.get(metric_key)
+        if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+            val_metrics[metric_key] = float(raw_val)
+    if "price" in val_metrics:
+        val_metrics["current_price"] = val_metrics["price"]
+    val_stance = _rec(val_p)
+    val_rec = str(val_p.get("valuation_verdict") or "").strip().lower() or (
+        "undervalued"
+        if val_stance == "buy"
+        else "overvalued"
+        if val_stance == "reduce"
+        else "fair"
+        if val_stance == "hold"
+        else "unavailable"
+    )
+    price_targets: dict[str, float] = {}
+    target_price = quote.get("analyst_target_price")
+    if (
+        isinstance(target_price, (int, float))
+        and not isinstance(target_price, bool)
+        and target_price > 0
+    ):
+        price_targets["base_case"] = float(target_price)
+    market_snapshot_raw = dict(quote) if quote else None
+    if (
+        market_snapshot_raw
+        and "price" in market_snapshot_raw
+        and "last_price" not in market_snapshot_raw
+    ):
+        market_snapshot_raw["last_price"] = market_snapshot_raw["price"]
+    valuation = ValuationInsight(
+        summary=str(val_p.get("summary") or ""),
+        valuation_metrics=val_metrics,
+        peer_comparison={sym: dict(data) for sym, data in peer_quotes.items()},
+        price_targets=price_targets,
+        sources=[str(quote.get("source") or "Market Data")] if quote else [],
+        confidence=_conf(val_p),
+        recommendation=val_rec,
+        market_snapshot=market_snapshot_raw,
+        analysis_degraded=val_degraded,
+    )
+    return fundamental, sentiment, valuation
+
+
+# ============================================================================
 # STREAMING GENERATOR
 # ============================================================================
 
@@ -1896,18 +2187,10 @@ async def analyze_stream_generator(
         )
 
         # =========================================================================
-        # 3. STREAM AGENT THOUGHTS (Round 1 Pre-computation)
+        # 3. ADK ALPHAAGENTS STOCK COMMITTEE (Streaming with Cancel & Resume)
         # =========================================================================
 
-        # Initialize agents
-        fundamental_agent = FundamentalAgent(processing_mode="hybrid")
-        sentiment_agent = SentimentAgent(processing_mode="hybrid")
-        valuation_agent = ValuationAgent(processing_mode="hybrid")
         degraded_agents: list[str] = []
-
-        # =====================================================================
-        # PHASE 1: Parallel Agent Analysis
-        # =====================================================================
 
         # Kai thinking - orchestration reasoning
         yield create_event(
@@ -1915,7 +2198,7 @@ async def analyze_stream_generator(
             {
                 "phase": "analysis",
                 "round": 1,
-                "message": f"🧠 Starting analysis pipeline for {ticker}...",
+                "message": f"Starting AlphaAgents committee analysis for {ticker}...",
                 "tokens": [
                     "Activating",
                     "three",
@@ -1928,14 +2211,15 @@ async def analyze_stream_generator(
                 ],
             },
         )
-        await asyncio.sleep(0.05)
+        if await check_disconnected():
+            return
 
         yield create_event(
             "kai_thinking",
             {
                 "phase": "analysis",
                 "round": 1,
-                "message": "📊 Each agent will perform deep analysis using specialized tools and data sources...",
+                "message": "Loading shared cached SEC filings, recent news, ratios, and peer quotes...",
                 "tokens": [
                     "Fundamental:",
                     "SEC",
@@ -1946,9 +2230,9 @@ async def analyze_stream_generator(
                     "news,",
                     "catalysts.",
                     "Valuation:",
-                    "P/E,",
-                    "DCF",
-                    "models.",
+                    "multiples,",
+                    "peer",
+                    "quotes.",
                 ],
             },
         )
@@ -1989,579 +2273,237 @@ async def analyze_stream_generator(
             },
         )
 
-        # Parallelize the sequential agent calls to reduce 'Time-To-First-Token' for the debate engine.
-        concurrent_results = await asyncio.gather(
-            asyncio.wait_for(
-                fundamental_agent.analyze(
-                    ticker=ticker,
-                    user_id=user_id,
-                    consent_token=consent_token,
-                    context=context,
-                ),
-                timeout=remaining_timeout(),
+        provider_calls_count += 3
+        dossier, canceled_during_load = await _await_with_cancel(
+            _load_stream_committee_dossier(
+                ticker,
+                user_id=user_id,
+                consent_token=consent_token,
+                renaissance_context=renaissance_context,
             ),
-            asyncio.wait_for(
-                sentiment_agent.analyze(
-                    ticker=ticker,
-                    user_id=user_id,
-                    consent_token=consent_token,
-                    context=context,
-                ),
-                timeout=remaining_timeout(),
-            ),
-            asyncio.wait_for(
-                valuation_agent.analyze(
-                    ticker=ticker,
-                    user_id=user_id,
-                    consent_token=consent_token,
-                    context=context,
-                ),
-                timeout=remaining_timeout(),
-            ),
-            return_exceptions=True,
+            check_disconnected=check_disconnected,
+            timeout=remaining_timeout(),
         )
-        fundamental_first_res, sentiment_first_res, valuation_first_res = concurrent_results
-
-        if pre_agent_thinking_enabled:
-            llm_calls_count += 1
-            # Optional pre-analysis thinking stream for debug visibility.
-            async for token_event in stream_agent_thinking(
-                agent_name="Fundamental",
-                ticker=ticker,
-                prompt_context="Analyze SEC filings, revenue trends, cash flow, and business moat.",
-                request=request,
-                round_number=1,
-                phase="analysis",
-            ):
-                _ = remaining_timeout()
-                yield token_event
-
-                # Check for disconnection after each token
-                if await check_disconnected():
-                    logger.info(
-                        "[Kai Stream] Client disconnected during fundamental streaming, stopping..."
-                    )
-                    return
-
-        # Run actual fundamental analysis (this gets the structured data)
-        try:
-            max_agent_attempts = 3
-            fundamental_insight = None
-            fundamental_last_error: Optional[Exception] = None
-            for attempt in range(1, max_agent_attempts + 1):
-                try:
-                    provider_calls_count += 1
-                    if attempt == 1:
-                        if isinstance(fundamental_first_res, Exception):
-                            raise fundamental_first_res
-                        fundamental_insight = fundamental_first_res
-                    else:
-                        fundamental_insight = await asyncio.wait_for(
-                            fundamental_agent.analyze(
-                                ticker=ticker,
-                                user_id=user_id,
-                                consent_token=consent_token,
-                                context=context,
-                            ),
-                            timeout=remaining_timeout(),
-                        )
-                    fundamental_last_error = None
-                    break
-                except Exception as agent_err:
-                    fundamental_last_error = agent_err
-                    if _is_retryable_rate_limit_error(agent_err) and attempt < max_agent_attempts:
-                        retry_counts["fundamental"] = retry_counts.get("fundamental", 0) + 1
-                        retry_delay = min(8, 2**attempt)
-                        yield create_event(
-                            "warning",
-                            {
-                                "phase": "analysis",
-                                "round": 1,
-                                "agent": "fundamental",
-                                "code": "AGENT_RATE_LIMIT_RETRY",
-                                "retryable": True,
-                                "retry_in_seconds": retry_delay,
-                                "message": (
-                                    "Fundamental agent hit provider rate limits. "
-                                    f"Retrying from the same step in {retry_delay}s."
-                                ),
-                            },
-                        )
-                        yield create_event(
-                            "kai_thinking",
-                            {
-                                "phase": "analysis",
-                                "round": 1,
-                                "message": (
-                                    "Fundamental agent throttled by provider. "
-                                    f"Retrying in {retry_delay}s without restarting debate."
-                                ),
-                            },
-                        )
-                        await asyncio.sleep(retry_delay)
-                        continue
-                    break
-            if fundamental_last_error is not None or fundamental_insight is None:
-                raise fundamental_last_error or RuntimeError("Fundamental agent returned no output")
-            yield create_event(
-                "agent_complete",
-                {
-                    "agent": "fundamental",
-                    "summary": fundamental_insight.summary,
-                    "recommendation": fundamental_insight.recommendation,
-                    "confidence": fundamental_insight.confidence,
-                    "key_metrics": fundamental_insight.key_metrics,
-                    "quant_metrics": fundamental_insight.quant_metrics,
-                    "business_moat": fundamental_insight.business_moat,
-                    "financial_resilience": fundamental_insight.financial_resilience,
-                    "growth_efficiency": fundamental_insight.growth_efficiency,
-                    "bull_case": fundamental_insight.bull_case,
-                    "bear_case": fundamental_insight.bear_case,
-                    "sources": fundamental_insight.sources,
-                    "round": 1,
-                    "phase": "analysis",
-                },
-            )
-        except Exception as e:
-            logger.error("[Kai Stream] Fundamental agent error: %s", e)
-            yield create_event(
-                "agent_error",
-                {"agent": "fundamental", "error": str(e), "round": 1, "phase": "analysis"},
-            )
-            degraded_agents.append("fundamental")
-            fundamental_insight = _build_fallback_fundamental_insight(ticker, e)
-            yield create_event(
-                "warning",
-                {
-                    "phase": "analysis",
-                    "round": 1,
-                    "agent": "fundamental",
-                    "code": "AGENT_DEGRADED",
-                    "message": "Fundamental agent degraded to deterministic fallback.",
-                    "retryable": _is_retryable_rate_limit_error(e),
-                    "analysis_degraded": True,
-                },
-            )
-            yield create_event(
-                "agent_complete",
-                {
-                    "agent": "fundamental",
-                    "summary": fundamental_insight.summary,
-                    "recommendation": fundamental_insight.recommendation,
-                    "confidence": fundamental_insight.confidence,
-                    "key_metrics": fundamental_insight.key_metrics,
-                    "quant_metrics": fundamental_insight.quant_metrics,
-                    "business_moat": fundamental_insight.business_moat,
-                    "financial_resilience": fundamental_insight.financial_resilience,
-                    "growth_efficiency": fundamental_insight.growth_efficiency,
-                    "bull_case": fundamental_insight.bull_case,
-                    "bear_case": fundamental_insight.bear_case,
-                    "sources": fundamental_insight.sources,
-                    "fallback_used": True,
-                    "round": 1,
-                    "phase": "analysis",
-                },
-            )
-
-        # Check if client disconnected
-        if await request.is_disconnected():
+        if canceled_during_load or dossier is None:
             return
 
-        if pre_agent_thinking_enabled:
-            llm_calls_count += 1
-            # Optional pre-analysis thinking stream for debug visibility.
-            async for token_event in stream_agent_thinking(
-                agent_name="Sentiment",
-                ticker=ticker,
-                prompt_context="Analyze news sentiment, market catalysts, and momentum signals.",
-                request=request,
-                round_number=1,
-                phase="analysis",
-            ):
-                _ = remaining_timeout()
-                yield token_event
-
-                # Check for disconnection after each token
-                if await check_disconnected():
-                    logger.info(
-                        "[Kai Stream] Client disconnected during sentiment streaming, stopping..."
-                    )
-                    return
-
-        # Run actual sentiment analysis
-        try:
-            max_agent_attempts = 3
-            sentiment_insight = None
-            sentiment_last_error: Optional[Exception] = None
-            for attempt in range(1, max_agent_attempts + 1):
-                try:
-                    provider_calls_count += 1
-                    if attempt == 1:
-                        if isinstance(sentiment_first_res, Exception):
-                            raise sentiment_first_res
-                        sentiment_insight = sentiment_first_res
-                    else:
-                        sentiment_insight = await asyncio.wait_for(
-                            sentiment_agent.analyze(
-                                ticker=ticker,
-                                user_id=user_id,
-                                consent_token=consent_token,
-                                context=context,
-                            ),
-                            timeout=remaining_timeout(),
-                        )
-                    sentiment_last_error = None
-                    break
-                except Exception as agent_err:
-                    sentiment_last_error = agent_err
-                    if _is_retryable_rate_limit_error(agent_err) and attempt < max_agent_attempts:
-                        retry_counts["sentiment"] = retry_counts.get("sentiment", 0) + 1
-                        retry_delay = min(8, 2**attempt)
-                        yield create_event(
-                            "warning",
-                            {
-                                "phase": "analysis",
-                                "round": 1,
-                                "agent": "sentiment",
-                                "code": "AGENT_RATE_LIMIT_RETRY",
-                                "retryable": True,
-                                "retry_in_seconds": retry_delay,
-                                "message": (
-                                    "Sentiment agent hit provider rate limits. "
-                                    f"Retrying from the same step in {retry_delay}s."
-                                ),
-                            },
-                        )
-                        yield create_event(
-                            "kai_thinking",
-                            {
-                                "phase": "analysis",
-                                "round": 1,
-                                "message": (
-                                    "Sentiment agent throttled by provider. "
-                                    f"Retrying in {retry_delay}s without restarting debate."
-                                ),
-                            },
-                        )
-                        await asyncio.sleep(retry_delay)
-                        continue
-                    break
-            if sentiment_last_error is not None or sentiment_insight is None:
-                raise sentiment_last_error or RuntimeError("Sentiment agent returned no output")
+        evidence = assess_committee_evidence(dossier)
+        available_desks = [d for d in ALL_SPECIALIST_DESKS if evidence[d]["available"]]
+        unavailable_desks = [d for d in ALL_SPECIALIST_DESKS if not evidence[d]["available"]]
+        if len(available_desks) < 2:
+            for desk in unavailable_desks:
+                degraded_agents.append(desk)
+                yield create_event(
+                    "agent_complete",
+                    {
+                        "agent": desk,
+                        "status": "unavailable",
+                        "summary": evidence[desk]["reason"],
+                        "recommendation": "unavailable",
+                        "confidence": 0.0,
+                        "analysis_degraded": True,
+                        "round": 1,
+                        "phase": "analysis",
+                    },
+                )
             yield create_event(
-                "agent_complete",
+                "error",
                 {
-                    "agent": "sentiment",
-                    "summary": sentiment_insight.summary,
-                    "recommendation": sentiment_insight.recommendation,
-                    "confidence": sentiment_insight.confidence,
-                    "sentiment_score": sentiment_insight.sentiment_score,
-                    "key_catalysts": sentiment_insight.key_catalysts,
-                    "sources": sentiment_insight.sources,
-                    "round": 1,
-                    "phase": "analysis",
+                    "code": "COMMITTEE_INSUFFICIENT_EVIDENCE",
+                    "message": (
+                        f"Cannot complete stock committee debate for {ticker}: "
+                        f"insufficient verified evidence ({', '.join(unavailable_desks)} unavailable)."
+                    ),
+                    "ticker": ticker,
+                    "available_specialists": available_desks,
+                    "unavailable_specialists": unavailable_desks,
+                    "evidence_status": evidence,
+                    "retryable": True,
                 },
+                terminal=True,
             )
-        except Exception as e:
-            logger.error("[Kai Stream] Sentiment agent error: %s", e)
-            yield create_event(
-                "agent_error",
-                {"agent": "sentiment", "error": str(e), "round": 1, "phase": "analysis"},
-            )
-            degraded_agents.append("sentiment")
-            sentiment_insight = _build_fallback_sentiment_insight(ticker, e)
-            yield create_event(
-                "warning",
-                {
-                    "phase": "analysis",
-                    "round": 1,
-                    "agent": "sentiment",
-                    "code": "AGENT_DEGRADED",
-                    "message": "Sentiment agent degraded to deterministic fallback.",
-                    "retryable": _is_retryable_rate_limit_error(e),
-                    "analysis_degraded": True,
-                },
-            )
-            yield create_event(
-                "agent_complete",
-                {
-                    "agent": "sentiment",
-                    "summary": sentiment_insight.summary,
-                    "recommendation": sentiment_insight.recommendation,
-                    "confidence": sentiment_insight.confidence,
-                    "sentiment_score": sentiment_insight.sentiment_score,
-                    "key_catalysts": sentiment_insight.key_catalysts,
-                    "sources": sentiment_insight.sources,
-                    "fallback_used": True,
-                    "round": 1,
-                    "phase": "analysis",
-                },
-            )
-
-        if await request.is_disconnected():
             return
 
-        if pre_agent_thinking_enabled:
-            llm_calls_count += 1
-            # Optional pre-analysis thinking stream for debug visibility.
-            async for token_event in stream_agent_thinking(
-                agent_name="Valuation",
-                ticker=ticker,
-                prompt_context="Analyze P/E multiples, DCF valuation, and peer comparisons.",
-                request=request,
-                round_number=1,
-                phase="analysis",
-            ):
-                _ = remaining_timeout()
-                yield token_event
-
-                # Check for disconnection after each token
-                if await check_disconnected():
-                    logger.info(
-                        "[Kai Stream] Client disconnected during valuation streaming, stopping..."
-                    )
-                    return
-
-        # Run actual valuation analysis
+        llm_calls_count += len(available_desks) + 1
         try:
-            max_agent_attempts = 3
-            valuation_insight = None
-            valuation_last_error: Optional[Exception] = None
-            for attempt in range(1, max_agent_attempts + 1):
-                try:
-                    provider_calls_count += 1
-                    if attempt == 1:
-                        if isinstance(valuation_first_res, Exception):
-                            raise valuation_first_res
-                        valuation_insight = valuation_first_res
-                    else:
-                        valuation_insight = await asyncio.wait_for(
-                            valuation_agent.analyze(
-                                ticker=ticker,
-                                user_id=user_id,
-                                consent_token=consent_token,
-                                context=context,
-                            ),
-                            timeout=remaining_timeout(),
-                        )
-                    valuation_last_error = None
-                    break
-                except Exception as agent_err:
-                    valuation_last_error = agent_err
-                    if _is_retryable_rate_limit_error(agent_err) and attempt < max_agent_attempts:
-                        retry_counts["valuation"] = retry_counts.get("valuation", 0) + 1
-                        retry_delay = min(8, 2**attempt)
-                        yield create_event(
-                            "warning",
-                            {
-                                "phase": "analysis",
-                                "round": 1,
-                                "agent": "valuation",
-                                "code": "AGENT_RATE_LIMIT_RETRY",
-                                "retryable": True,
-                                "retry_in_seconds": retry_delay,
-                                "message": (
-                                    "Valuation agent hit provider rate limits. "
-                                    f"Retrying from the same step in {retry_delay}s."
-                                ),
-                            },
-                        )
-                        yield create_event(
-                            "kai_thinking",
-                            {
-                                "phase": "analysis",
-                                "round": 1,
-                                "message": (
-                                    "Valuation agent throttled by provider. "
-                                    f"Retrying in {retry_delay}s without restarting debate."
-                                ),
-                            },
-                        )
-                        await asyncio.sleep(retry_delay)
-                        continue
-                    break
-            if valuation_last_error is not None or valuation_insight is None:
-                raise valuation_last_error or RuntimeError("Valuation agent returned no output")
+            committee_outcome, canceled_during_committee = await _await_with_cancel(
+                debate_engine.run_adk_committee_debate(
+                    ticker=ticker,
+                    owner_id=user_id,
+                    session_id=f"kai-stream:{stream_id or user_id}",
+                    dossier=dossier,
+                ),
+                check_disconnected=check_disconnected,
+                timeout=remaining_timeout(),
+            )
+        except RealtimeDataUnavailable as committee_err:
+            detail_text = str(getattr(committee_err, "detail", "") or committee_err)
+            err_code = (
+                "COMMITTEE_INSUFFICIENT_EVIDENCE"
+                if "insufficient" in detail_text.lower()
+                else "COMMITTEE_UNAVAILABLE"
+            )
             yield create_event(
-                "agent_complete",
+                "error",
                 {
-                    "agent": "valuation",
-                    "summary": valuation_insight.summary,
-                    "recommendation": valuation_insight.recommendation,
-                    "confidence": valuation_insight.confidence,
-                    "valuation_metrics": valuation_insight.valuation_metrics,
-                    "peer_comparison": valuation_insight.peer_comparison,
-                    "peer_ranking": valuation_insight.peer_ranking,
-                    "price_targets": valuation_insight.price_targets,
-                    "sources": valuation_insight.sources,
-                    "round": 1,
-                    "phase": "analysis",
+                    "code": err_code,
+                    "message": detail_text
+                    or f"Stock committee analysis for {ticker} is temporarily unavailable.",
+                    "ticker": ticker,
+                    "dependency": getattr(committee_err, "source", "stock_committee"),
+                    "available_specialists": available_desks,
+                    "unavailable_specialists": unavailable_desks,
+                    "evidence_status": evidence,
+                    "retryable": True,
                 },
+                terminal=True,
             )
-        except Exception as e:
-            logger.error("[Kai Stream] Valuation agent error: %s", e)
-            yield create_event(
-                "agent_error",
-                {"agent": "valuation", "error": str(e), "round": 1, "phase": "analysis"},
-            )
-            degraded_agents.append("valuation")
-            valuation_insight = _build_fallback_valuation_insight(ticker, e)
-            yield create_event(
-                "warning",
-                {
-                    "phase": "analysis",
-                    "round": 1,
-                    "agent": "valuation",
-                    "code": "AGENT_DEGRADED",
-                    "message": "Valuation agent degraded to deterministic fallback.",
-                    "retryable": _is_retryable_rate_limit_error(e),
-                    "analysis_degraded": True,
-                },
-            )
-            yield create_event(
-                "agent_complete",
-                {
-                    "agent": "valuation",
-                    "summary": valuation_insight.summary,
-                    "recommendation": valuation_insight.recommendation,
-                    "confidence": valuation_insight.confidence,
-                    "valuation_metrics": valuation_insight.valuation_metrics,
-                    "peer_comparison": valuation_insight.peer_comparison,
-                    "peer_ranking": valuation_insight.peer_ranking,
-                    "price_targets": valuation_insight.price_targets,
-                    "sources": valuation_insight.sources,
-                    "fallback_used": True,
-                    "round": 1,
-                    "phase": "analysis",
-                },
-            )
+            return
 
-        if await request.is_disconnected():
+        if canceled_during_committee or committee_outcome is None:
+            return
+
+        debate_result, committee_payload = committee_outcome
+        fundamental_insight, sentiment_insight, valuation_insight = _insights_from_stream_committee(
+            committee_payload=committee_payload,
+            dossier=dossier,
+        )
+        for unavailable_desk in committee_payload.get("unavailable_specialists") or []:
+            if unavailable_desk not in degraded_agents:
+                degraded_agents.append(str(unavailable_desk))
+
+        # Emit per-specialist Round-1 completion events in canonical order.
+        yield create_event(
+            "agent_complete",
+            {
+                "agent": "fundamental",
+                "status": "unavailable" if fundamental_insight.analysis_degraded else "available",
+                "summary": fundamental_insight.summary,
+                "recommendation": fundamental_insight.recommendation,
+                "confidence": fundamental_insight.confidence,
+                "key_metrics": fundamental_insight.key_metrics,
+                "quant_metrics": fundamental_insight.quant_metrics,
+                "business_moat": fundamental_insight.business_moat,
+                "financial_resilience": fundamental_insight.financial_resilience,
+                "growth_efficiency": fundamental_insight.growth_efficiency,
+                "bull_case": fundamental_insight.bull_case,
+                "bear_case": fundamental_insight.bear_case,
+                "sources": fundamental_insight.sources,
+                "analysis_degraded": fundamental_insight.analysis_degraded,
+                "round": 1,
+                "phase": "analysis",
+            },
+        )
+        yield create_event(
+            "agent_complete",
+            {
+                "agent": "sentiment",
+                "status": "unavailable" if sentiment_insight.analysis_degraded else "available",
+                "summary": sentiment_insight.summary,
+                "recommendation": sentiment_insight.recommendation,
+                "confidence": sentiment_insight.confidence,
+                "sentiment_score": sentiment_insight.sentiment_score,
+                "key_catalysts": sentiment_insight.key_catalysts,
+                "sources": sentiment_insight.sources,
+                "analysis_degraded": sentiment_insight.analysis_degraded,
+                "round": 1,
+                "phase": "analysis",
+            },
+        )
+        yield create_event(
+            "agent_complete",
+            {
+                "agent": "valuation",
+                "status": "unavailable" if valuation_insight.analysis_degraded else "available",
+                "summary": valuation_insight.summary,
+                "recommendation": valuation_insight.recommendation,
+                "confidence": valuation_insight.confidence,
+                "valuation_metrics": valuation_insight.valuation_metrics,
+                "peer_comparison": valuation_insight.peer_comparison,
+                "peer_ranking": valuation_insight.peer_ranking,
+                "price_targets": valuation_insight.price_targets,
+                "sources": valuation_insight.sources,
+                "analysis_degraded": valuation_insight.analysis_degraded,
+                "round": 1,
+                "phase": "analysis",
+            },
+        )
+
+        if await check_disconnected():
             return
 
         # =====================================================================
-        # PHASE 2 & 3: Debate & Decision (Streaming)
+        # PHASE 2: Committee Consensus & Debate Progress Events
         # =====================================================================
+        rounds_executed = int(committee_payload.get("rounds_executed") or 1)
+        short_circuited = bool(committee_payload.get("short_circuited_round2"))
+        debate_highlights: list[dict[str, Any]] = []
 
-        # Kai thinking - starting debate
         yield create_event(
             "kai_thinking",
             {
                 "phase": "round1",
                 "round": 1,
-                "message": "⚖️ Now orchestrating multi-agent debate to reach consensus...",
+                "message": "Evaluating AlphaAgents specialist alignment and risk-weighted consensus...",
                 "tokens": [
-                    "Each",
-                    "agent",
-                    "will",
-                    "present",
-                    "their",
-                    "position",
-                    "in",
-                    "two",
-                    "rounds.",
-                    "Dissent",
-                    "will",
-                    "be",
-                    "captured.",
+                    "Weighing",
+                    "evidenced",
+                    "specialists",
+                    "under",
+                    risk_profile,
+                    "risk",
+                    "profile.",
                 ],
             },
         )
-
-        # NOTE: DebateEngine now handles all intermediate streaming (kai_thinking, agent_token, debate_round)
-        # We pipeline its generator directly to the output.
-
-        debate_result = None
-        current_round = 1
-        current_phase = "analysis"
-        debate_highlights: list[dict[str, Any]] = []
-
-        async for event in debate_engine.orchestrate_debate_stream(
-            fundamental_insight=fundamental_insight,
-            sentiment_insight=sentiment_insight,
-            valuation_insight=valuation_insight,
-            user_context=full_user_context,  # Redundant but keeps signature clean
-        ):
-            # If client disconnected, stop yielding
-            if await check_disconnected():
-                return
-            _ = remaining_timeout()
-            event_name = event.get("event", "message")
-            event_payload = event.get("data", {})
-            if isinstance(event_payload, str):
-                try:
-                    event_payload = json.loads(event_payload)
-                except json.JSONDecodeError:
-                    event_payload = {"message": event_payload}
-            elif not isinstance(event_payload, dict):
-                event_payload = {"value": event_payload}
-            normalized_payload = _normalize_analyze_event_payload(
-                event_name,
-                event_payload,
-                default_round=current_round,
-                default_phase=current_phase,
-            )
-            if event_name in {"debate_round", "round_start"}:
-                current_round = _safe_round(normalized_payload.get("round"), current_round)
-                current_phase = str(
-                    normalized_payload.get("phase")
-                    or ("debate" if current_round == 2 else "analysis")
-                )
-            elif event_name in {"agent_start", "agent_token", "agent_complete", "agent_error"}:
-                current_round = _safe_round(normalized_payload.get("round"), current_round)
-                current_phase = str(normalized_payload.get("phase") or current_phase)
-                if event_name == "agent_start" and current_round == 2:
-                    llm_calls_count += 1
-            elif event_name == "insight_extracted":
-                if len(debate_highlights) < 36:
-                    debate_highlights.append(
-                        {
-                            "type": normalized_payload.get("type"),
-                            "agent": normalized_payload.get("agent"),
-                            "content": str(normalized_payload.get("content") or "")[:360],
-                            "classification": normalized_payload.get("classification"),
-                            "confidence": normalized_payload.get("confidence"),
-                            "magnitude": normalized_payload.get("magnitude"),
-                            "score": normalized_payload.get("score"),
-                            "source": normalized_payload.get("source"),
-                        }
-                    )
-            yield create_event(event_name, normalized_payload)
-
-            # Check for disconnection after each event
-            if await check_disconnected():
-                logger.info("[Kai Stream] Client disconnected during debate streaming, stopping...")
-                return
-
-        # Access the final result from the engine state (cleaner than return value hacking)
-        # We need to reconstruct it or expose it.
-        # Let's assume for now we can rebuild the decision card from the stored rounds in the engine or similar.
-        # Actually, let's look at DebateEngine again.
-
-        # RE-READING my DebateEngine implementation:
-        # It calculates "result" at the end and returns it.
-        # To get this "result" object out of `async for`, we can't easily.
-        # BETTER APPROACH: Do the logic here.
-
-        # Wait, I can just recalculate it effectively or trust the engine to yield the "decision" event?
-        # My DebateEngine implementation DOES NOT yield "decision". It yields "debate_round", etc.
-        # So I need to calculate the decision here or add it to the engine.
-
-        # Let's use the engine's internal state to build the final card.
-        # Or better: call _build_consensus manually again? No, that's wasteful.
-
-        # Let's do this:
-        # The DebateEngine logic I wrote runs `_build_consensus` at the end.
-        # I will call that here to get the final object for the "decision" event.
-
-        debate_result = await asyncio.wait_for(
-            debate_engine._build_consensus(
-                fundamental_insight, sentiment_insight, valuation_insight
-            ),
-            timeout=remaining_timeout(),
+        yield create_event(
+            "round_start",
+            {
+                "round": 1,
+                "phase": "round1",
+                "message": "Round 1 committee assessment complete.",
+            },
         )
-        # Note: debate_engine.rounds is populated by the generator run!
-        debate_result.rounds = debate_engine.rounds
+        round1_statements = (
+            dict(debate_result.rounds[0].agent_statements)
+            if debate_result.rounds
+            else {
+                "fundamental": fundamental_insight.summary,
+                "sentiment": sentiment_insight.summary,
+                "valuation": valuation_insight.summary,
+            }
+        )
+        yield create_event(
+            "debate_round",
+            {
+                "round": 1,
+                "phase": "round1",
+                "agent_statements": round1_statements,
+                "short_circuited_round2": short_circuited,
+            },
+        )
+
+        if rounds_executed >= 2:
+            yield create_event(
+                "round_start",
+                {
+                    "round": 2,
+                    "phase": "debate",
+                    "message": "Round 2 adversarial cross-examination complete.",
+                },
+            )
+            yield create_event(
+                "debate_round",
+                {
+                    "round": 2,
+                    "phase": "debate",
+                    "agent_statements": round1_statements,
+                    "short_circuited_round2": False,
+                },
+            )
+
+        if await check_disconnected():
+            return
 
         # =====================================================================
         # FINAL DECISION EVENT
@@ -2572,19 +2514,16 @@ async def analyze_stream_generator(
             "kai_thinking",
             {
                 "phase": "decision",
-                "round": 2,
-                "message": "🎯 Synthesizing final recommendation from debate outcomes...",
+                "round": rounds_executed,
+                "message": "Synthesizing final recommendation from AlphaAgents committee...",
                 "tokens": [
                     "Weighting",
-                    "agent",
+                    "evidenced",
                     "votes",
                     "by",
                     risk_profile,
                     "risk",
                     "profile.",
-                    "Calculating",
-                    "confidence",
-                    "score.",
                 ],
             },
         )
@@ -2601,8 +2540,8 @@ async def analyze_stream_generator(
                 "kai_thinking",
                 {
                     "phase": "decision",
-                    "round": 2,
-                    "message": "✅ Consensus reached. All agents agree on the recommendation.",
+                    "round": rounds_executed,
+                    "message": "Consensus reached across evidenced committee specialists.",
                     "tokens": ["Unanimous", "agreement:", debate_result.decision.upper()],
                 },
             )
@@ -2624,9 +2563,9 @@ async def analyze_stream_generator(
                 "kai_thinking",
                 {
                     "phase": "decision",
-                    "round": 2,
+                    "round": rounds_executed,
                     "message": (
-                        f"⚠️ {decision_label} with {dissent_count} dissenting opinion"
+                        f"{decision_label} with {dissent_count} dissenting opinion"
                         f"{'' if dissent_count == 1 else 's'}."
                     ),
                     "tokens": [
@@ -2640,84 +2579,16 @@ async def analyze_stream_generator(
                 },
             )
 
-        if fully_degraded:
-            thesis = debate_result.final_statement
-            synthesis_payload = {"thesis": thesis, "short_recommendation": thesis}
-        else:
-            try:
-                synthesis_payload = await asyncio.wait_for(
-                    synthesize_debate_recommendation_card(
-                        ticker=ticker,
-                        risk_profile=risk_profile,
-                        user_context=full_user_context,
-                        renaissance_context=renaissance_context,
-                        fundamental_payload={
-                            "summary": fundamental_insight.summary,
-                            "recommendation": fundamental_insight.recommendation,
-                            "confidence": fundamental_insight.confidence,
-                            "business_moat": fundamental_insight.business_moat,
-                            "financial_resilience": fundamental_insight.financial_resilience,
-                            "growth_efficiency": fundamental_insight.growth_efficiency,
-                            "bull_case": fundamental_insight.bull_case,
-                            "bear_case": fundamental_insight.bear_case,
-                            "key_metrics": fundamental_insight.key_metrics,
-                            "quant_metrics": fundamental_insight.quant_metrics,
-                        },
-                        sentiment_payload={
-                            "summary": sentiment_insight.summary,
-                            "recommendation": sentiment_insight.recommendation,
-                            "confidence": sentiment_insight.confidence,
-                            "sentiment_score": sentiment_insight.sentiment_score,
-                            "key_catalysts": sentiment_insight.key_catalysts,
-                        },
-                        valuation_payload={
-                            "summary": valuation_insight.summary,
-                            "recommendation": valuation_insight.recommendation,
-                            "confidence": valuation_insight.confidence,
-                            "valuation_metrics": valuation_insight.valuation_metrics,
-                            "peer_comparison": valuation_insight.peer_comparison,
-                            "peer_ranking": valuation_insight.peer_ranking,
-                            "price_targets": valuation_insight.price_targets,
-                        },
-                        debate_payload={
-                            "decision": debate_result.decision,
-                            "confidence": debate_result.confidence,
-                            "consensus_reached": debate_result.consensus_reached,
-                            "agent_votes": debate_result.agent_votes,
-                            "dissenting_opinions": debate_result.dissenting_opinions,
-                            "final_statement": debate_result.final_statement,
-                        },
-                        highlights=debate_highlights,
-                        user_id=user_id,
-                        consent_token=consent_token,
-                    ),
-                    timeout=min(remaining_timeout(), 45.0),
-                )
-                if not isinstance(synthesis_payload, dict) or synthesis_payload.get("error"):
-                    synthesis_payload = _build_deterministic_synthesis(
-                        ticker=ticker,
-                        risk_profile=risk_profile,
-                        fundamental_insight=fundamental_insight,
-                        sentiment_insight=sentiment_insight,
-                        valuation_insight=valuation_insight,
-                        debate_result=debate_result,
-                        renaissance_context=renaissance_context,
-                    )
-            except Exception as synth_err:
-                logger.warning(
-                    "[Kai Stream] Synthesis card fallback for %s: %s",
-                    ticker,
-                    type(synth_err).__name__,
-                )
-                synthesis_payload = _build_deterministic_synthesis(
-                    ticker=ticker,
-                    risk_profile=risk_profile,
-                    fundamental_insight=fundamental_insight,
-                    sentiment_insight=sentiment_insight,
-                    valuation_insight=valuation_insight,
-                    debate_result=debate_result,
-                    renaissance_context=renaissance_context,
-                )
+        committee_summary = str(committee_payload.get("summary") or debate_result.final_statement)
+        synthesis_payload: Dict[str, Any] = {
+            "thesis": committee_summary,
+            "short_recommendation": committee_summary,
+            "key_drivers": list(committee_payload.get("key_drivers") or []),
+            "key_risks": list(committee_payload.get("key_risks") or []),
+            "action_plan": list(committee_payload.get("action_plan") or []),
+            "committee_artifact_id": committee_payload.get("artifact_id"),
+            "model_used": committee_payload.get("model_used"),
+        }
         short_recommendation = _synthesis_recommendation(
             synthesis_payload, debate_result, degraded_agents, _build_short_recommendation
         )
@@ -2894,12 +2765,19 @@ async def analyze_stream_generator(
                 "paper": "arXiv:2508.11152v1",
                 "paper_title": "AlphaAgents",
                 "paper_url": "https://arxiv.org/pdf/2508.11152",
-                "protocol": "round_robin_adversarial_debate",
-                "rounds_executed": len(debate_engine.rounds),
-                "turns_per_agent": 2,
+                "protocol": "adk_alphaagents_committee",
+                "rounds_executed": rounds_executed,
+                "short_circuited_round2": short_circuited,
+                "turns_per_agent": rounds_executed,
                 "consensus_method": "weighted_vote_by_risk_profile",
-                "consensus_threshold": 0.70,
+                "consensus_threshold": 0.65,
                 "consensus_reached": debate_result.consensus_reached,
+                "model_used": committee_payload.get("model_used"),
+                "artifact_id": committee_payload.get("artifact_id"),
+                "available_specialists": list(committee_payload.get("available_specialists") or []),
+                "unavailable_specialists": list(
+                    committee_payload.get("unavailable_specialists") or []
+                ),
             },
             "llm_synthesis": synthesis_payload,
             "company_strength_score": company_strength_score,
@@ -2975,8 +2853,13 @@ async def analyze_stream_generator(
                 ),
                 "context_integrity": context_integrity,
                 "renaissance_comparison": renaissance_comparison,
+                "committee_artifact_id": committee_payload.get("artifact_id"),
+                "available_specialists": list(committee_payload.get("available_specialists") or []),
+                "unavailable_specialists": list(
+                    committee_payload.get("unavailable_specialists") or []
+                ),
                 "raw_card": raw_card,
-                "round": 2,
+                "round": rounds_executed,
                 "phase": "decision",
             },
             terminal=True,

@@ -420,6 +420,19 @@ export async function dispatchA2uiSurfaceIntent(
       navigate(buildKaiImportRoute(href));
       return { handled: true, domain: "finance", action };
     }
+    if (action === "review_portfolio_import") {
+      if (ctx.vaultAccess?.userId) {
+        const { requestOpenChatStatementReview } = await import(
+          "@/lib/kai/import/chat-statement-import"
+        );
+        if (requestOpenChatStatementReview(ctx.vaultAccess.userId)) {
+          ctx.notifySuccess?.("Opened your uploaded holdings for review before saving to your vault.");
+          return { handled: true, domain: "finance", action };
+        }
+      }
+      navigate(buildKaiImportRoute(href));
+      return { handled: true, domain: "finance", action };
+    }
     if (action === "commit_portfolio_artifact") {
       const artifactId = target || stringDataField(ctx.surface, "artifact_id") || stringDataField(ctx.surface, "artifactId");
       const rawPortfolio = ctx.surface?.dataModel?.portfolio;

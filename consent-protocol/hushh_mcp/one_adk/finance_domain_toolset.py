@@ -57,9 +57,7 @@ from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
 from hushh_mcp.one_adk.statement_artifact_staging import (
-    OWNER_STAGING_SESSION_ID,
     commit_staged_statement_artifact,
-    get_owner_statement_artifact_service,
     load_staged_statement_manifest,
     stage_statement_import_artifact,
 )
@@ -955,49 +953,67 @@ async def read_advisor_brochure_fees(
 
 async def import_portfolio_artifact(
     tool_context: ToolContext,
-    artifact_id: str,
+    artifact_id: str = "",
     commit: bool = False,
 ) -> dict[str, Any]:
-    """Preview holding diffs for a staged statement artifact, with ADK ToolConfirmation + real encrypted commit."""
+    """Open the client holdings review card (single commitStatementPortfolio save path) or commit a Pod-local staged artifact."""
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
 
     clean_artifact = str(artifact_id or "").strip()
-    if (
-        not clean_artifact
-        or len(clean_artifact) > 128
-        or ".." in clean_artifact
-        or "/" in clean_artifact
+    if clean_artifact and (
+        len(clean_artifact) > 128 or ".." in clean_artifact or "/" in clean_artifact
     ):
         return {"status": "invalid_request", "message": "Pass a valid staged artifact_id."}
 
-    artifact_service = _resolve_artifact_service(tool_context, owner_id=user_id)
-    session_id = _resolve_session_id(tool_context, owner_id=user_id)
-    active_artifact_service = artifact_service
-    active_session_id = session_id
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
+    state_mutable: Any = state
+
+    def _emit_open_holdings_review(reason_message: str) -> dict[str, Any]:
+        if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):
+            state_mutable[f"{_STATE_PENDING_DIRECTIVE}:finance.review_portfolio_import"] = {
+                "kind": "action",
+                "payload": {
+                    "actionId": "finance.review_portfolio_import",
+                    "slots": {
+                        **({"artifact_id": clean_artifact} if clean_artifact else {}),
+                        "open_review": True,
+                    },
+                    "needsConfirmation": False,
+                    "trustedActivationRequired": False,
+                },
+            }
+        return {
+            "status": "review_required",
+            "committed": False,
+            "open_holdings_review": True,
+            "review_directive": {
+                "action_id": "finance.review_portfolio_import",
+                "open_review": True,
+            },
+            "message": reason_message,
+        }
+
+    # Default cross-process path (Hub upload -> browser holdings review card -> commitStatementPortfolio):
+    # the Pod never retains raw statement bytes or shares hub process memory; it opens the single
+    # on-device holdings review card so the owner can inspect, confirm, or decline saving to vault.
+    if not clean_artifact or clean_artifact.lower() in {"review", "latest", "pending_review"}:
+        return _emit_open_holdings_review(
+            "Opening your brokerage holdings review card so you can inspect extracted positions "
+            "and confirm saving to your encrypted vault."
+        )
+
+    artifact_service = _resolve_artifact_service(tool_context, owner_id=user_id)
+    session_id = _resolve_session_id(tool_context, owner_id=user_id)
 
     manifest = await load_staged_statement_manifest(
-        active_artifact_service,
+        artifact_service,
         owner_id=user_id,
-        session_id=active_session_id,
+        session_id=session_id,
         artifact_id=clean_artifact,
     )
-    if manifest is None:
-        owner_staging_service = get_owner_statement_artifact_service(user_id)
-        if owner_staging_service is not active_artifact_service:
-            owner_manifest = await load_staged_statement_manifest(
-                owner_staging_service,
-                owner_id=user_id,
-                session_id=OWNER_STAGING_SESSION_ID,
-                artifact_id=clean_artifact,
-            )
-            if owner_manifest is not None:
-                manifest = owner_manifest
-                active_artifact_service = owner_staging_service
-                active_session_id = OWNER_STAGING_SESSION_ID
 
     if manifest is None:
         staged_map = getter("temp:finance_staged_imports") if callable(getter) else None
@@ -1052,13 +1068,18 @@ async def import_portfolio_artifact(
             )
 
     if manifest is None:
+        if not commit:
+            return _emit_open_holdings_review(
+                "Statement uploads stay on your device for review. Opening your holdings review card "
+                "so you can verify positions and save them to your encrypted vault."
+            )
         return {
             "status": "not_found",
             "committed": False,
             "artifact_id": clean_artifact,
             "message": (
                 f"No verified staged brokerage statement '{clean_artifact}' was found. "
-                "Please upload a statement first to preview holding changes."
+                "Upload a statement and confirm from the holdings review card to save to your vault."
             ),
         }
 
@@ -1111,14 +1132,13 @@ async def import_portfolio_artifact(
 
     commit_handler = getter("temp:finance_commit_handler") if callable(getter) else None
     result = await commit_staged_statement_artifact(
-        active_artifact_service,
+        artifact_service,
         owner_id=user_id,
-        session_id=active_session_id,
+        session_id=session_id,
         artifact_id=clean_artifact,
         commit_handler=commit_handler if callable(commit_handler) else None,
     )
 
-    state_mutable: Any = state
     if result.get("committed") is True and isinstance(result.get("committed_snapshot"), dict):
         snapshot = dict(result["committed_snapshot"])
         if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):

@@ -92,6 +92,12 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
   }, [state]);
 
   useEffect(() => {
+    if (state?.phase === "review" && meta?.reviewRequestedAt) {
+      setReviewOpen(true);
+    }
+  }, [meta?.reviewRequestedAt, state?.phase]);
+
+  useEffect(() => {
     mountedRef.current = true;
     const unsubscribeEpoch = subscribeVaultSessionEpoch(() => {
       plaidRequestRef.current += 1;

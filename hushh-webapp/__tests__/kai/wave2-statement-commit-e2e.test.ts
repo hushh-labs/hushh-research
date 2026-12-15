@@ -6,16 +6,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dispatchA2uiSurfaceIntent } from "@/lib/a2ui/intent-registry";
 import {
   readChatStatementImport,
+  readChatStatementImportMeta,
   startChatStatementImport,
 } from "@/lib/kai/import/chat-statement-import";
 import { parseStateActionDirective } from "@/lib/services/agent-chat-client";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 /**
- * Proof 2 (Frontend E2E): Real statement upload -> staged review -> confirmed
- * encrypted vault save via `commitStatementPortfolio` -> simulated reload
- * reading holdings back from the encrypted vault, plus declined confirmation
- * that writes nothing.
+ * Proof 1 (Cross-process Hub upload + Pod chat tool -> single holdings review card
+ * -> commitStatementPortfolio -> encrypted vault save -> reload, plus decline that
+ * saves nothing).
+ *
+ * Notice the Hub upload response carries ZERO hub-staged artifact IDs and shares
+ * ZERO server memory with the Pod chat tool (`finance.review_portfolio_import`).
  */
 
 type EncryptedVaultRecord = {
@@ -91,17 +94,19 @@ async function decryptJson(vaultKey: string, record: EncryptedVaultRecord): Prom
   return JSON.parse(new TextDecoder().decode(plaintext)) as Record<string, unknown>;
 }
 
-function makeImportCompletionResponse(artifactId: string) {
+/**
+ * Simulates the Hub `/api/kai/portfolio/import/stream` completion frame.
+ * Zero hub staging metadata or raw bytes are retained on the hub.
+ */
+function makeHubImportCompletionResponse() {
   const envelope = {
     schema_version: "1.0",
-    stream_id: "import-proof2",
+    stream_id: "hub-import-run",
     stream_kind: "portfolio_import",
     seq: 1,
     event: "complete",
     terminal: true,
     payload: {
-      staged_artifact_id: artifactId,
-      staged_content_sha256: "a".repeat(64),
       portfolio_data_v2: {
         account_info: {
           brokerage: "Charles Schwab",
@@ -140,7 +145,7 @@ function makeImportCompletionResponse(artifactId: string) {
   return new Response(`event: complete\ndata: ${JSON.stringify(envelope)}\n\n`);
 }
 
-describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -> reload", () => {
+describe("Wave 2 Proof 1: cross-process Hub upload + Pod chat tool -> review -> encrypted vault save -> reload", () => {
   const USER_ID = "owner-vault-e2e";
   const VAULT_KEY = "test-vault-master-key-wave2-e2e";
   const VAULT_TOKEN = "HCT:test-vault-owner-token";
@@ -185,14 +190,13 @@ describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -
     vi.clearAllMocks();
   });
 
-  it("uploads, previews without writing, commits to encrypted vault on confirm, and reads holdings back after reload", async () => {
-    const artifactId = "stmt_proof2_schwab_dec.csv";
-    mocks.importPortfolioStream.mockResolvedValue(makeImportCompletionResponse(artifactId));
+  it("uploads on Hub (no shared memory), opens review from Pod chat tool, saves encrypted to vault on confirm, and reads back on reload", async () => {
+    mocks.importPortfolioStream.mockResolvedValue(makeHubImportCompletionResponse());
 
-    // 1. Upload statement -> pauses in staged review with ZERO vault writes.
+    // 1. Hub parses statement and returns portfolio_data_v2 with ZERO hub staging or vault writes.
     const uploaded = await startChatStatementImport({
       userId: USER_ID,
-      offerId: "offer-proof2",
+      offerId: "offer-cross-process",
       file: new File(["Symbol,Quantity,Price\nAAPL,40,210.50\nPRIVX,100,\n"], "schwab_dec.csv", {
         type: "text/csv",
       }),
@@ -203,18 +207,55 @@ describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -
     const reviewState = readChatStatementImport();
     expect(reviewState?.phase).toBe("review");
     if (reviewState?.phase === "review") {
-      expect(reviewState.stagedArtifactId).toBe(artifactId);
+      expect(reviewState.stagedArtifactId).toBeUndefined();
       expect(reviewState.portfolio.holdings).toHaveLength(2);
     }
     expect(mocks.saveMergedDomain).not.toHaveBeenCalled();
     expect(mocks.encryptedVaultStore.size).toBe(0);
 
-    // 2. Confirm via finance.commit_portfolio_artifact -> writes encrypted payload via real commitStatementPortfolio.
+    // 2. Pod chat tool (separate process, zero hub state) emits finance.review_portfolio_import directive.
+    const reviewDirective = parseStateActionDirective(
+      "/hussh:pending_directive:finance.review_portfolio_import",
+      {
+        kind: "action",
+        payload: {
+          actionId: "finance.review_portfolio_import",
+          slots: { open_review: true },
+          needsConfirmation: false,
+          trustedActivationRequired: false,
+        },
+      },
+      "thread-pod-isolated",
+    );
+    expect(reviewDirective).not.toBeNull();
+    expect(reviewDirective?.actionId).toBe("finance.review_portfolio_import");
+
+    const reviewNotify = vi.fn();
+    const reviewOutcome = await dispatchA2uiSurfaceIntent({
+      surfaceId: "pod-review-trigger",
+      intent: "finance.review_portfolio_import",
+      vaultAccess: {
+        userId: USER_ID,
+        vaultKey: VAULT_KEY,
+        vaultOwnerToken: VAULT_TOKEN,
+      },
+      notifySuccess: reviewNotify,
+    });
+    expect(reviewOutcome).toEqual({
+      handled: true,
+      domain: "finance",
+      action: "review_portfolio_import",
+    });
+    expect(readChatStatementImportMeta()?.reviewRequestedAt).toBeGreaterThan(0);
+    // Opening the review card still writes NOTHING to the vault until explicit user confirmation.
+    expect(mocks.saveMergedDomain).not.toHaveBeenCalled();
+
+    // 3. Owner confirms inside the single holdings review path -> real commitStatementPortfolio -> encrypted vault save.
     const notifySuccess = vi.fn();
     const notifyError = vi.fn();
     const outcome = await dispatchA2uiSurfaceIntent({
       surfaceId: "stmt-confirm-surface",
-      intent: `finance.commit_portfolio_artifact:${artifactId}`,
+      intent: "finance.commit_portfolio_artifact",
       vaultAccess: {
         userId: USER_ID,
         vaultKey: VAULT_KEY,
@@ -227,7 +268,7 @@ describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -
       handled: true,
       domain: "finance",
       action: "commit_portfolio_artifact",
-      target: artifactId,
+      target: undefined,
     });
     expect(notifyError).not.toHaveBeenCalled();
     expect(notifySuccess).toHaveBeenCalledWith(expect.stringContaining("Saved 2 holdings"));
@@ -236,11 +277,11 @@ describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -
     expect(mocks.onPortfolioUpserted).toHaveBeenCalledTimes(1);
     expect(readChatStatementImport()).toEqual({
       userId: USER_ID,
-      offerId: "offer-proof2",
+      offerId: "offer-cross-process",
       phase: "saved",
     });
 
-    // 3. Simulate full reload: wipe in-memory session state and decrypt saved financial domain back from vault.
+    // 4. Simulate full reload: wipe in-memory UI state and decrypt saved financial domain back from vault.
     advanceVaultSessionEpoch();
     const storedCiphertext = mocks.encryptedVaultStore.get(`${USER_ID}:financial`);
     expect(storedCiphertext).toBeDefined();
@@ -251,7 +292,7 @@ describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -
     const sources = reloaded.sources as Record<string, unknown>;
     expect(sources.active_source).toBe("statement");
     const portfolio = reloaded.portfolio as {
-      holdings: Array<{ symbol: string; quantity: number; price: number | null; market_value: number | null }>;
+      holdings: Array<{ symbol: string; quantity: number; price: number; market_value: number; cost_basis?: number }>;
     };
     expect(portfolio.holdings).toHaveLength(2);
     expect(portfolio.holdings[0]).toMatchObject({
@@ -261,12 +302,11 @@ describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -
       market_value: 8420,
       cost_basis: 7200,
     });
-    // Second holding preserves quantity and never fabricates missing cost basis on readback.
     expect(portfolio.holdings[1]).toMatchObject({
       symbol: "PRIVX",
       quantity: 100,
     });
-    expect((portfolio.holdings[1] as Record<string, unknown>).cost_basis).toBeUndefined();
+    expect(portfolio.holdings[1]?.cost_basis).toBeUndefined();
     const documents = reloaded.documents as {
       statements: Array<{ source?: { file_name?: string }; holdings?: unknown[] }>;
     };
@@ -276,8 +316,7 @@ describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -
   });
 
   it("saves nothing when confirmation is declined via finance.cancel_portfolio_artifact", async () => {
-    const artifactId = "stmt_declined_dec.csv";
-    mocks.importPortfolioStream.mockResolvedValue(makeImportCompletionResponse(artifactId));
+    mocks.importPortfolioStream.mockResolvedValue(makeHubImportCompletionResponse());
 
     // Seed an existing saved portfolio in the encrypted vault to prove decline leaves it untouched.
     const priorSeed = await encryptJson(VAULT_KEY, {
@@ -299,7 +338,7 @@ describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -
     const notifySuccess = vi.fn();
     const declined = await dispatchA2uiSurfaceIntent({
       surfaceId: "stmt-decline-surface",
-      intent: `finance.cancel_portfolio_artifact:${artifactId}`,
+      intent: "finance.cancel_portfolio_artifact",
       vaultAccess: {
         userId: USER_ID,
         vaultKey: VAULT_KEY,
@@ -311,7 +350,7 @@ describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -
       handled: true,
       domain: "finance",
       action: "cancel_portfolio_artifact",
-      target: artifactId,
+      target: undefined,
     });
     expect(readChatStatementImport()).toBeNull();
     expect(mocks.saveMergedDomain).not.toHaveBeenCalled();
@@ -324,30 +363,5 @@ describe("Wave 2 Proof 2: upload -> staging -> confirm -> encrypted vault save -
     expect((afterDecline.portfolio as { holdings: Array<{ symbol: string }> }).holdings).toEqual([
       { symbol: "VOO", quantity: 10, price: 500, market_value: 5000 },
     ]);
-  });
-
-  it("recognizes backend finance.commit_portfolio_artifact state directives as confirmed client actions", () => {
-    const toolEvent = parseStateActionDirective(
-      "/hussh:pending_directive:finance.commit_portfolio_artifact",
-      {
-        kind: "action",
-        payload: {
-          actionId: "finance.commit_portfolio_artifact",
-          slots: {
-            artifact_id: "stmt_directive_1",
-            content_sha256: "b".repeat(64),
-            file_name: "schwab.csv",
-            portfolio: { holdings: [{ symbol: "MSFT", quantity: 12, price: 420, market_value: 5040 }] },
-          },
-          needsConfirmation: false,
-          trustedActivationRequired: false,
-        },
-      },
-      "thread-wave2",
-    );
-    expect(toolEvent).not.toBeNull();
-    expect(toolEvent?.actionId).toBe("finance.commit_portfolio_artifact");
-    expect(toolEvent?.requiresConfirmation).toBe(true);
-    expect(toolEvent?.slots?.artifact_id).toBe("stmt_directive_1");
   });
 });
