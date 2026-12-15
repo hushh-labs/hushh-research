@@ -144,6 +144,84 @@ def test_open_free_adoption_and_router_coalesces_active_owner() -> None:
     assert third.sandbox_name == "sbx-open-2"
 
 
+def test_standby_finishes_owner_free_initialization_before_accepting_a_lease(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hushh_mcp.services.agent_sandbox import virgin_standby as standby
+
+    order: list[str] = []
+
+    class Listener:
+        def __init__(self, *, bind_host: str, port: int) -> None:
+            order.append("bind")
+
+        def serve_and_handoff(self) -> None:
+            order.append("serve")
+
+    monkeypatch.setattr(standby, "prewarm_runtime_imports", lambda: order.append("warm"))
+    monkeypatch.setattr(standby, "VirginStandbyRuntime", Listener)
+    monkeypatch.setattr(standby, "build_readiness_payload", lambda: {})
+    monkeypatch.setattr(standby.signal, "signal", lambda *_: None)
+    assert standby.main() == 0
+    assert order == ["warm", "bind", "serve"]
+
+
+def test_lease_replaces_warmup_identity_and_refuses_missing_or_mismatched_material(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hushh_mcp.services.agent_sandbox.virgin_standby import _derive_public_descriptor
+    from hushh_mcp.services.pod_self_registration import (
+        install_sandbox_lease_identity,
+        pod_signing_public_payload,
+    )
+
+    monkeypatch.delenv("HUSSH_POD_PRIVATE_KEY", raising=False)
+    monkeypatch.delenv("HUSSH_POD_PRIVATE_KEY_FILE", raising=False)
+    warm_signing_key = pod_signing_public_payload()
+    assert not pod_key_is_durable()
+    key_file = tmp_path / ".pod_key_once"
+    monkeypatch.setenv("HUSSH_POD_PRIVATE_KEY_FILE", str(key_file))
+    monkeypatch.setenv("HUSSH_UNLINK_POD_PRIVATE_KEY_AFTER_LOAD", "1")
+    raw = secrets.token_bytes(32)
+    public, expected = _derive_public_descriptor(raw)
+    with pytest.raises(RuntimeError, match="SANDBOX_LEASE_IDENTITY_MISMATCH"):
+        install_sandbox_lease_identity(expected)
+    key_file.write_bytes(base64.b64encode(secrets.token_bytes(32)))
+    with pytest.raises(RuntimeError, match="SANDBOX_LEASE_IDENTITY_MISMATCH"):
+        install_sandbox_lease_identity(expected)
+    assert not key_file.exists()
+    assert not pod_key_is_durable()
+    key_file.write_bytes(base64.b64encode(raw))
+    install_sandbox_lease_identity(expected)
+    assert not key_file.exists()
+    assert pod_key_is_durable()
+    assert pod_public_key_payload()["podPublicKey"] == public
+    assert pod_public_key_payload()["podKeyId"] == expected
+    assert pod_signing_public_payload() != warm_signing_key
+
+
+@pytest.mark.parametrize("source", ["missing", "matching", "conflicting"])
+def test_lease_refuses_inherited_key_and_consumes_any_one_time_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    from hushh_mcp.services.agent_sandbox.virgin_standby import _derive_public_descriptor
+    from hushh_mcp.services.pod_self_registration import install_sandbox_lease_identity
+
+    raw = secrets.token_bytes(32)
+    _, expected = _derive_public_descriptor(raw)
+    key_file = tmp_path / ".pod_key_once"
+    if source != "missing":
+        key_file.write_bytes(base64.b64encode(raw))
+    inherited = secrets.token_bytes(32) if source == "conflicting" else raw
+    monkeypatch.setenv("HUSSH_POD_PRIVATE_KEY", base64.b64encode(inherited).decode("ascii"))
+    monkeypatch.setenv("HUSSH_POD_PRIVATE_KEY_FILE", str(key_file))
+    monkeypatch.setenv("HUSSH_UNLINK_POD_PRIVATE_KEY_AFTER_LOAD", "1")
+
+    with pytest.raises(RuntimeError, match="SANDBOX_LEASE_IDENTITY_MISMATCH"):
+        install_sandbox_lease_identity(expected)
+    assert not key_file.exists()
+
+
 def test_pod_private_key_file_zeroed_and_unlinked_after_durable_load(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

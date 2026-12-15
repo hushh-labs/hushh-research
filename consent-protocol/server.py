@@ -1056,10 +1056,12 @@ async def shutdown_email_delivery_queue():
 
 @app.on_event("shutdown")
 async def shutdown_kai_retention():
-    """Release the shared analyze manager's expiry worker."""
+    """Release the shared analyze manager's expiry worker and pooled market HTTP clients."""
     from api.routes.kai.stream import shutdown_analyze_run_retention
+    from hushh_mcp.market_data.http_pool import close_pooled_http_clients
 
     await shutdown_analyze_run_retention()
+    await close_pooled_http_clients()
 
 
 @app.on_event("shutdown")

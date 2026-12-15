@@ -45,7 +45,12 @@ describe('private Google transition owner review', () => {
       onBack={vi.fn()} onClose={vi.fn()} onExternalModalChange={vi.fn()} />);
     expect(screen.getByRole("heading", { name: "What One knows" })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: "Connector setup draft" }), { target: { value: "Unfinished setup" } });
+    const pane = screen.getByRole("textbox", { name: "Connector setup draft" })
+      .closest<HTMLElement>("[data-history-connectors-scroll]")!;
+    pane.scrollTop = 180;
     fireEvent.click(screen.getByRole("button", { name: "Review Gmail" }));
+    expect(pane.scrollTop).toBe(0);
+    expect(screen.getByRole("heading", { name: "Gmail", exact: true })).toHaveFocus();
     expect(screen.queryByRole("heading", { name: "What One knows" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "What One can access" })).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Connector setup draft" })).toHaveValue("Unfinished setup");

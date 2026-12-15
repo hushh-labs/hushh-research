@@ -99,7 +99,7 @@ describe("agent chat history memory cache", () => {
   beforeEach(() => {
     clearAgentChatHistoryCache();
     vi.clearAllMocks();
-    mocks.list.mockResolvedValue([conversation]);
+    mocks.list.mockReset().mockResolvedValue([conversation]);
     mocks.history.mockResolvedValue(messages);
   });
 
@@ -223,9 +223,61 @@ describe("agent chat history memory cache", () => {
     } finally { clock.mockRestore(); }
   });
 
+  it.each([false, true])("reads back a rename once behind a pending list (forced=%s)", async (force) => {
+    const input = { userId: "rename-owner", vaultOwnerToken: "token", vaultKey: "ac".repeat(32) };
+    const renamed = { ...conversation, title: "Renamed" };
+    let stale!: (value: typeof conversation[]) => void;
+    let fresh!: (value: typeof conversation[]) => void;
+    mocks.list.mockImplementationOnce(() => new Promise(resolve => { stale = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { fresh = resolve; }));
+    const earlier = warmAgentChatHistoryCache({ ...input, force });
+    await Promise.resolve(); // The mutation completes after the request was sent.
+    const readers = Array.from({ length: 8 }, () => warmAgentChatHistoryCache({ ...input, force: true }));
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    stale([conversation]);
+    await vi.waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2), { timeout: 500 });
+    expect(peekAgentChatHistoryCache(input.userId)).toBeNull();
+    expect(mocks.history).not.toHaveBeenCalled();
+    fresh([renamed]);
+    for (const result of await Promise.all([earlier, ...readers])) {
+      expect(result.conversations).toEqual([renamed]);
+    }
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(mocks.history).toHaveBeenCalledTimes(1);
+    await flushEncryptedOwnerUiWritesForTests();
+    evictInMemoryAgentChatHistoryForTests(input.userId);
+    expect((await hydrateAgentChatHistoryFromEncryptedCache(input))?.conversations).toEqual([renamed]);
+  });
+
+  it("uses the newer readback after an obsolete request fails and propagates readback errors", async () => {
+    const input = { userId: "rename-failure", vaultOwnerToken: "token", vaultKey: "synthetic-key" };
+    mocks.list.mockRejectedValueOnce(new Error("obsolete request"))
+      .mockRejectedValueOnce(new Error("readback failed"));
+    const earlier = warmAgentChatHistoryCache(input);
+    const refresh = warmAgentChatHistoryCache({ ...input, force: true });
+    await expect(Promise.all([earlier, refresh])).rejects.toThrow("readback failed");
+    expect(mocks.list).toHaveBeenCalledTimes(2);
+    expect(peekAgentChatHistoryCache(input.userId)).toBeNull();
+    expect(mocks.history).not.toHaveBeenCalled();
+    await expect(warmAgentChatHistoryCache(input)).resolves.toMatchObject({ conversations: [conversation] });
+  });
+
+  it("cancels queued rename readback on lock without borrowing the next session", async () => {
+    const input = { userId: "locked", vaultOwnerToken: "token", vaultKey: "synthetic-key" };
+    let stale!: (value: typeof conversation[]) => void;
+    mocks.list.mockImplementationOnce(() => new Promise(resolve => { stale = resolve; }));
+    const earlier = warmAgentChatHistoryCache(input);
+    const refresh = warmAgentChatHistoryCache({ ...input, force: true });
+    clearAgentChatHistoryCache(input.userId);
+    stale([conversation]);
+    await expect(Promise.all([earlier, refresh])).rejects.toThrow("cache was invalidated");
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    expect(peekAgentChatHistoryCache(input.userId)).toBeNull();
+  });
+
   it("prefetches only the canonical One main chat on cold load and avoids force-refresh history storms", async () => {
-    const mainChat = { ...conversation, id: "conv-main", title: "One" };
-    const side1 = { ...conversation, id: "conv-side-1", title: "Portfolio review" };
+    const mainChat = { ...conversation, id: "conv-main", title: "Home", is_main_chat: true };
+    const side1 = { ...conversation, id: "conv-side-1", title: "  oNe ", is_main_chat: false };
     const side2 = { ...conversation, id: "conv-side-2", title: "Tax planning" };
     mocks.list.mockResolvedValue([side1, mainChat, side2]);
     mocks.history.mockResolvedValue(messages);
@@ -239,6 +291,8 @@ describe("agent chat history memory cache", () => {
 
     mocks.history.mockClear();
     await warmAgentChatHistoryCache({ ...input, force: true });
+    upsertAgentChatHistoryConversation({ ...input, conversationId: side1.id, messages: [] });
+    expect(peekAgentChatHistoryCache(input.userId)?.conversations[0].is_main_chat).toBe(false);
     // Main chat is already cached; force-refreshing the sidebar list must not
     // fan out parallel GET /history calls across conversations.
     expect(mocks.history).not.toHaveBeenCalled();

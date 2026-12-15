@@ -231,6 +231,7 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
     "chat_management": (
         "list_chats",
         "search_chats",
+        "inspect_chat",
         "rename_chat",
         "switch_chat",
         "start_new_chat",
@@ -805,6 +806,7 @@ def deduplicate_root_roster_tools(tools: list[Any]) -> list[Any]:
             "DriveToolset",
             "ContactsToolset",
             "ChatManagementToolset",
+            "ChatInspectionToolset",
             "CoreFilesToolset",
             "TasksAndFeedToolset",
             "PreferencesToolset",

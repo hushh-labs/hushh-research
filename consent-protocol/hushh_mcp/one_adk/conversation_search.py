@@ -13,6 +13,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+from hushh_mcp.one_adk.conversation_identity import main_chat_role
 from hushh_mcp.one_adk.history_descriptors import (
     _event_text,
     _safe_agent_history_metadata,
@@ -75,7 +76,11 @@ def _visible_text(row: dict[str, Any]) -> str:
 
 def _visible_title(session: Any, messages: list[dict[str, Any]]) -> str:
     state = session.state or {}
-    if state.get("hussh:thread_title") or state.get("hussh:thread_summary_title"):
+    if (
+        main_chat_role(session) is True
+        or state.get("hussh:thread_title")
+        or state.get("hussh:thread_summary_title")
+    ):
         return _session_title(session)[:160]
     # Sanitize before truncating: a legacy seed's terminal marker can occur
     # beyond the first 80 characters of the stored first-user-message title.
@@ -176,6 +181,7 @@ async def search_conversations(
         conversation = {
             "id": session.id,
             "title": _visible_title(session, projection["messages"]),
+            "is_main_chat": main_chat_role(session),
             "category": category,
             "category_source": source,
             "status": "active",
