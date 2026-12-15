@@ -380,7 +380,7 @@ describe("three-account Calendar board", () => {
     expect(screen.getByRole("button", { name: "Calendar account: third@example.com" }).querySelector("[data-photo-url]")).toHaveAttribute("data-photo-url", thirdPhoto);
     fireEvent.click(screen.getByRole("tab", { name: "Invitations" }));
     expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Schedule", "Invitations", "Insights"]);
-    const links = screen.getByText("Booking Links & Availability");
+    const links = screen.getByRole("heading", { name: "Booking Links" });
     expect(links.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
     expect(links.closest('[data-slot="card"]')).toHaveClass("mx-auto", "max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))]");
     // Invitations has no picker of its own: the account chip beside the profile is the one selector.
@@ -828,11 +828,41 @@ describe("three-account Calendar board", () => {
       expect(mocks.readBrief.mock.calls[0]![0].facts.tasks).toHaveLength(1);
     });
 
-    it("shows the schedule at once and never holds it for One", async () => {
-      mocks.readBrief.mockReturnValue(new Promise(() => undefined));
+    const brief = () => screen.queryByLabelText("From One") ?? screen.queryByRole("heading", { name: /From One|On your calendar/ });
+
+    it("shows the schedule at once, draws nothing while One reads, then reveals the brief only when it has something to say", async () => {
+      let answer!: (reply: unknown) => void;
+      mocks.readBrief.mockReturnValue(new Promise(resolve => { answer = resolve; }));
       render(page());
       expect(await screen.findByText("Planning review")).toBeInTheDocument();
-      expect(await screen.findByText("Reading your day…", {}, patient)).toBeInTheDocument();
+      await waitFor(() => expect(mocks.readBrief).toHaveBeenCalled(), patient);
+      expect(screen.queryByText("Reading your day…")).toBeNull();
+      expect(brief()).toBeNull();
+      await act(async () => answer({ model_ran: true, items: [{ kind: "overlap", headline: "Decide which meeting to keep", detail: "Both want you there.", meeting_refs: ["m1", "m2"] }] }));
+      expect(await shown("Decide which meeting to keep")).toBeInTheDocument();
+      expect(screen.queryByText("Reading your day…")).toBeNull();
+    });
+
+    it("draws nothing when One has nothing to suggest", async () => {
+      mocks.readBrief.mockResolvedValue({ model_ran: true, items: [] });
+      render(page());
+      expect(await screen.findByText("Planning review")).toBeInTheDocument();
+      await waitFor(() => expect(mocks.readBrief).toHaveBeenCalled(), patient);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(brief()).toBeNull();
+      expect(screen.queryByText("Reading your day…")).toBeNull();
+    });
+
+    it("draws nothing when One cannot answer and the calendar has no plain fact to show", async () => {
+      // One meeting, nothing overlapping, and a task for One to read: it is asked, and it fails.
+      mocks.boardDay.mockImplementation(async ({ date: day, timeZone }: { date: string; timeZone: string }) => ({ ...board, date: day, time_zone: timeZone, accounts: [board.accounts[0]], conflicts: [] }));
+      mocks.readBrief.mockRejectedValue(new Error("model unavailable"));
+      render(page(status, new Map(), { tasks: [{ id: "task-1", title: "Invite customers", dueDate: date }] }));
+      expect(await screen.findByText("Planning review")).toBeInTheDocument();
+      await waitFor(() => expect(mocks.readBrief).toHaveBeenCalled(), patient);
+      await new Promise(resolve => setTimeout(resolve, 300));
+      expect(brief()).toBeNull();
+      expect(screen.queryByText(/aren’t available right now/)).toBeNull();
     });
 
     it("shows only plain calendar facts, not under From One, when One is unavailable", async () => {
