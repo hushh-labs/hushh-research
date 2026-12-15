@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from dataclasses import asdict
 from typing import Any
 
@@ -26,6 +27,47 @@ MAX_RECORDS = 10_000
 MAX_BYTES = 8 * 1024 * 1024
 INTERVAL = 64
 logger = logging.getLogger(__name__)
+_CLOUD_RUN_ORIGIN_RE = re.compile(
+    r"^https://(?:(?P<tag>[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)---)?"
+    r"(?P<host>[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.a\.run\.app)$"
+)
+
+
+def _is_cloud_run_origin_alias_location(saved_location: object, current_location: object) -> bool:
+    """Allow safe log replay rebuild when only a Cloud Run traffic-tag prefix shifted."""
+    if not isinstance(saved_location, dict) or not isinstance(current_location, dict):
+        return False
+    if (
+        saved_location.get("provider") != "prefix_token"
+        or current_location.get("provider") != "prefix_token"
+        or set(saved_location) != {"provider", "origin", "prefix"}
+        or set(current_location) != {"provider", "origin", "prefix"}
+        or saved_location.get("prefix") != current_location.get("prefix")
+    ):
+        return False
+    saved_origin, current_origin = saved_location.get("origin"), current_location.get("origin")
+    if (
+        not isinstance(saved_origin, str)
+        or not isinstance(current_origin, str)
+        or saved_origin == current_origin
+        or saved_origin.count("---") > 1
+        or current_origin.count("---") > 1
+    ):
+        return False
+    saved_match = _CLOUD_RUN_ORIGIN_RE.fullmatch(saved_origin)
+    current_match = _CLOUD_RUN_ORIGIN_RE.fullmatch(current_origin)
+    if saved_match is None or current_match is None:
+        return False
+    saved_tag, current_tag = saved_match.group("tag"), current_match.group("tag")
+    saved_host, current_host = saved_match.group("host"), current_match.group("host")
+    if (
+        (saved_tag and "---" in saved_tag)
+        or (current_tag and "---" in current_tag)
+        or "---" in saved_host
+        or "---" in current_host
+    ):
+        return False
+    return saved_host == current_host
 
 
 def record_kinds() -> set[str]:
@@ -94,7 +136,8 @@ class OwnerRecoveryProjection:
         if (
             not isinstance(value, dict)
             or set(value) not in valid_keys
-            or any(value.get(k) != v for k, v in binding.items())
+            or value.get("kind") != binding["kind"]
+            or value.get("owner") != binding["owner"]
             or (
                 "schema" in value
                 and (type(value["schema"]) is not int or not 1 <= value["schema"] <= SCHEMA_VERSION)
@@ -104,6 +147,14 @@ class OwnerRecoveryProjection:
             or not isinstance(value["records"], list)
             or len(value["records"]) > self.max_records
         ):
+            raise PodLogTampered("Owner recovery projection binding invalid.")
+        if value.get("location") != binding["location"]:
+            if _is_cloud_run_origin_alias_location(value.get("location"), binding["location"]):
+                logger.warning(
+                    "pod.owner_recovery_projection_origin_alias_rebuild",
+                    extra={"owner": self.owner},
+                )
+                return None, [], SCHEMA_VERSION
             raise PodLogTampered("Owner recovery projection binding invalid.")
         cursor = PodLogCursor(**value["cursor"])
         previous = 0

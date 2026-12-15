@@ -211,6 +211,88 @@ async def test_prefix_token_store_projection_caches_tail_and_rejects_foreign_pre
         await OwnerRecoveryProjection(owner=OWNER).replay(log_b)
 
 
+async def test_prefix_token_store_cloud_run_tag_alias_rebuilds_and_rejects_foreign_hosts(
+    tmp_path,
+):
+    from hushh_mcp.services.pod_s3_object_store import PrefixTokenObjectStore
+
+    backing = LocalObjectStore(str(tmp_path / "pod_shared"))
+
+    class _FakePrefixSession:
+        def __init__(self, store_backing: LocalObjectStore) -> None:
+            self._backing = store_backing
+
+    def make_store(base_url: str) -> PrefixTokenObjectStore:
+        store = PrefixTokenObjectStore(
+            base_url,
+            token_provider=lambda: ("synthetic-grant", 900),
+            session=_FakePrefixSession(backing),
+        )
+        for attr in (
+            "get",
+            "get_with_generation",
+            "get_bounded_with_generation",
+            "get_bounded",
+            "put",
+            "put_if_generation",
+            "delete",
+            "list_page",
+            "list_prefix",
+        ):
+            if hasattr(backing, attr):
+                setattr(store, attr, getattr(backing, attr))
+        return store
+
+    prefix = f"/api/one/pod/storage-gateway/pods/{OWNER}"
+    stage_log = PodCommitLog(
+        make_store(f"https://stage---consent-protocol-rpphvsc3tq-uc.a.run.app{prefix}"),
+        DEK,
+        owner_id=OWNER,
+    )
+    await stage_log.append("pod_config_v1", {"hushh_id": OWNER, "config": {"sandbox": True}})
+    assert await OwnerRecoveryProjection(owner=OWNER).recover(stage_log) is not None
+
+    # Positive control: shifting from Cloud Run traffic-tag origin to canonical service host rebuilds safely.
+    live_log = PodCommitLog(
+        make_store(f"https://consent-protocol-rpphvsc3tq-uc.a.run.app{prefix}"),
+        DEK,
+        owner_id=OWNER,
+    )
+    rebuilt = await OwnerRecoveryProjection(owner=OWNER).replay(live_log)
+    assert [row["kind"] for row in rebuilt] == ["pod_config_v1"]
+    resealed = live_log._unseal(await backing.get(KEY))
+    assert resealed["location"]["origin"] == "https://consent-protocol-rpphvsc3tq-uc.a.run.app"
+
+    # Negative controls: foreign Cloud Run host, double tag, non-Cloud-Run host, or different prefix must still fail closed.
+    from hushh_mcp.services.pod_recovery_projection import _is_cloud_run_origin_alias_location
+
+    assert not _is_cloud_run_origin_alias_location(
+        {
+            "provider": "prefix_token",
+            "origin": "http://stage---consent-protocol-rpphvsc3tq-uc.a.run.app",
+            "prefix": prefix,
+        },
+        {
+            "provider": "prefix_token",
+            "origin": "https://consent-protocol-rpphvsc3tq-uc.a.run.app",
+            "prefix": prefix,
+        },
+    )
+    for foreign_url in (
+        f"https://other-service-rpphvsc3tq-uc.a.run.app{prefix}",
+        f"https://a---b---consent-protocol-rpphvsc3tq-uc.a.run.app{prefix}",
+        f"https://stage---hub.example{prefix}",
+        f"https://stage---consent-protocol-rpphvsc3tq-uc.a.run.app{prefix}/other",
+    ):
+        foreign_log = PodCommitLog(
+            make_store(foreign_url),
+            DEK,
+            owner_id=OWNER,
+        )
+        with pytest.raises(PodLogTampered):
+            await OwnerRecoveryProjection(owner=OWNER).replay(foreign_log)
+
+
 async def test_legacy_v1_checkpoint_upgrades_in_place_and_retains_browser_tasks(
     tmp_path, monkeypatch
 ):

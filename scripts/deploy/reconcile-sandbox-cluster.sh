@@ -946,6 +946,11 @@ if [[ "${DEPLOYED_EDGE_URL}" != "${EXISTING_EDGE_URL}" ]]; then
     --quiet
 fi
 
+if [[ "${DEPLOY_ENV}" == "production" ]]; then
+  echo "Verifying live production ${EDGE_SERVICE} routing invariant..."
+  python3 scripts/deploy/dark_sandbox_route.py --live --image "${EDGE_IMAGE_REF}" >/dev/null
+fi
+
 echo "Verifying ${DEPLOYED_EDGE_URL}/health..."
 curl -fsS --max-time 20 "${DEPLOYED_EDGE_URL}/health" >/dev/null
 echo "Confidential Sandbox cluster (${CLUSTER_NAME}) and ${EDGE_SERVICE} healthy at ${DEPLOYED_EDGE_URL}."

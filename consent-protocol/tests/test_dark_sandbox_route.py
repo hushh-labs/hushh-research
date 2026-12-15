@@ -322,3 +322,34 @@ def test_dark_schema_observation_preserves_live_replay(posture, phase, expected)
         timeout=5,
     )
     assert calls.splitlines() == expected
+
+
+def test_verify_live_enforces_canonical_hub_and_rejects_stage_hub(monkeypatch):
+    route = load_route()
+    rows = [{"percent": 100, "revisionName": LIVE}]
+    docs = {
+        route.API: {"status": {"url": HUB}},
+        route.EDGE: {"status": {"url": EDGE, "traffic": rows}},
+        LIVE: revision(
+            LIVE,
+            HUSSH_HUB_URL=HUB,
+            HUSSH_SANDBOX_POOL="hussh-one-warm-pool",
+            HUSSH_SANDBOX_EDGE_PUBLIC_URL=EDGE,
+        ),
+    }
+    monkeypatch.setattr(route, "describe", lambda kind, name: docs[name])
+    assert route.verify_live(image=IMAGE) == LIVE
+
+    # Negative controls: live gateway pointing to stage--- Hub, wrong pool, wrong URL, or wrong image must fail closed.
+    for key, invalid in (
+        ("HUSSH_HUB_URL", STAGE),
+        ("HUSSH_SANDBOX_POOL", f"one-{TAG}"),
+        ("HUSSH_SANDBOX_EDGE_PUBLIC_URL", DARK),
+    ):
+        env = docs[LIVE]["spec"]["containers"][0]["env"]
+        with monkeypatch.context() as patch:
+            patch.setitem(next(x for x in env if x["name"] == key), "value", invalid)
+            with pytest.raises(SystemExit):
+                route.verify_live(image=IMAGE)
+    with pytest.raises(SystemExit, match="image mismatch"):
+        route.verify_live(image="repo@sha256:" + "b" * 64)
