@@ -5,13 +5,21 @@ from typing import Any, Awaitable, Callable
 from hushh_mcp.market_data.ports import MarketDataRequest, get_bound_market_data_provider
 from hushh_mcp.services import market_provider_cache, market_provider_telemetry
 from hushh_mcp.services.legacy_market_data_adapter import LegacyMarketDataAdapter
-from hushh_mcp.services.market_refresh_policy import PRICE_MARKET_OPERATIONS
+from hushh_mcp.services.market_refresh_policy import (
+    CACHED_NON_PRICE_MARKET_OPERATIONS,
+    PRICE_MARKET_OPERATIONS,
+)
 
 
 class SharedMarketRuntime:
     async def fetch(self, request: MarketDataRequest, *, cached: bool = False) -> Any:
         provider = get_bound_market_data_provider() or LegacyMarketDataAdapter()
-        if (cached or request.operation in PRICE_MARKET_OPERATIONS) and provider.name != "fixture":
+        should_cache = (
+            cached
+            or request.operation in PRICE_MARKET_OPERATIONS
+            or request.operation in CACHED_NON_PRICE_MARKET_OPERATIONS
+        )
+        if should_cache and provider.name != "fixture":
             identity = provider.name
             if identity == "legacy":
                 from hushh_mcp.operons.kai import fetchers

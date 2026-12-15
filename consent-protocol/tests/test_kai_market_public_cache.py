@@ -728,7 +728,7 @@ async def test_catalog_miss_verifies_one_daily_chart_and_excludes_predecessor(mo
 
     for symbol, overrides in (
         ("OTHER", {"exchangeName": "TOR"}),
-        ("FUND", {"instrumentType": "MUTUALFUND"}),
+        ("FUTR", {"instrumentType": "FUTURE"}),
         ("EURO", {"currency": "EUR"}),
     ):
         listing.update(currency="USD", instrumentType="EQUITY", exchangeName="NGM")

@@ -19,27 +19,66 @@ calls/day) and drive an adaptive throttle instead of guessing.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from hushh_mcp.services.market_refresh_policy import get_market_provider_tier_policy
 
 logger = logging.getLogger(__name__)
 
 _LOCK = threading.RLock()
 _DAILY_COUNTS: dict[str, int] = {}
+_SHARED_SYNC_TS: dict[str, float] = {}
 _SNAPSHOT_DIR = Path(__file__).resolve().parents[2] / "tmp" / "fmp_call_budget"
+_SHARED_SYNC_INTERVAL_SECONDS = 30.0
+
+
+def _environment_tier() -> str:
+    env = (
+        str(
+            os.getenv("ENVIRONMENT")
+            or os.getenv("HUSHH_ENVIRONMENT")
+            or os.getenv("NODE_ENV")
+            or "development"
+        )
+        .strip()
+        .lower()
+    )
+    if env in {"prod", "production"}:
+        return "production"
+    if env in {"uat", "staging"}:
+        return "uat"
+    return "development"
 
 
 def _default_daily_limit() -> int:
+    explicit_env_limit = str(os.getenv("FMP_ENV_DAILY_CALL_LIMIT", "") or "").strip()
+    if explicit_env_limit:
+        try:
+            return max(1, int(explicit_env_limit))
+        except ValueError:
+            pass
     raw = str(os.getenv("FMP_DAILY_CALL_LIMIT", "250")).strip()
     try:
-        return max(1, int(raw))
+        total = max(1, int(raw))
     except ValueError:
-        return 250
+        total = 250
+    # When FMP_DAILY_CALL_LIMIT is explicitly overridden in unit tests, honor it directly.
+    if "FMP_DAILY_CALL_LIMIT" in os.environ:
+        return total
+    # Partition shared 250/day Basic quota so non-Production (UAT/Dev) never starves Production.
+    prod_share = get_market_provider_tier_policy().fmp_prod_budget_share
+    if _environment_tier() == "production":
+        return max(1, int(round(total * prod_share)))
+    non_prod_pool = max(10, total - int(round(total * prod_share)))
+    return max(5, non_prod_pool // 2)
 
 
 def _today_key(now: datetime | None = None) -> str:
@@ -112,7 +151,66 @@ def record_fmp_call(
             day_key,
             endpoint,
         )
+    _schedule_shared_budget_sync(day_key, local_count=count)
     return count
+
+
+async def _sync_shared_budget_entry(day_key: str, local_count: int) -> None:
+    """Synchronize replica-local FMP counts through Postgres L2 `kai_market_cache_entries`."""
+    if os.getenv("TESTING", "").strip().lower() in {"1", "true", "yes"}:
+        return
+    try:
+        from db.connection import get_pool
+        from hushh_mcp.services.market_cache_store import get_market_cache_store_service
+
+        store = get_market_cache_store_service()
+        await store.ensure_table()
+        cache_key = f"budget:fmp:v1:{_environment_tier()}:{day_key}"
+        pool = await get_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                INSERT INTO kai_market_cache_entries (
+                    cache_key, payload_json, fresh_until, stale_until, provider_status_json, updated_at
+                )
+                VALUES (
+                    $1,
+                    jsonb_build_object('calls', $2::int),
+                    NOW() + INTERVAL '2 days',
+                    NOW() + INTERVAL '3 days',
+                    '{"provider":"fmp_budget"}'::jsonb,
+                    NOW()
+                )
+                ON CONFLICT (cache_key) DO UPDATE SET
+                    payload_json = jsonb_build_object(
+                        'calls',
+                        GREATEST(
+                            COALESCE((kai_market_cache_entries.payload_json->>'calls')::int, 0) + 1,
+                            $2::int
+                        )
+                    ),
+                    updated_at = NOW()
+                RETURNING (payload_json->>'calls')::int AS calls
+                """,
+                cache_key,
+                int(local_count),
+            )
+        shared_calls = int(row["calls"]) if row and row["calls"] is not None else local_count
+        with _LOCK:
+            _DAILY_COUNTS[day_key] = max(_DAILY_COUNTS.get(day_key, 0), shared_calls)
+            _SHARED_SYNC_TS[day_key] = time.time()
+    except Exception as exc:  # noqa: BLE001 - fail-safe fallback to process-local counter
+        logger.debug("[FMP Budget] shared DB sync skipped: %s", type(exc).__name__)
+
+
+def _schedule_shared_budget_sync(day_key: str, *, local_count: int) -> None:
+    if os.getenv("TESTING", "").strip().lower() in {"1", "true", "yes"}:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    loop.create_task(_sync_shared_budget_entry(day_key, local_count))
 
 
 def get_calls_used_today() -> int:
