@@ -774,14 +774,14 @@ export function DirectMessageLocationShareDialog({
         <TaskSurfaceHeader>
           <DialogTitle>Share live location with {peerDisplayName}</DialogTitle>
           <DialogDescription>
-            Your {precision === "approximate" ? "approximate" : "precise"} location is encrypted for {peerDisplayName}. You can stop sharing anytime.
+            Choose how long to share your {precision === "approximate" ? "approximate" : "precise"} location. You can stop sharing anytime.
           </DialogDescription>
         </TaskSurfaceHeader>
         <TaskSurfaceBody>
           <div className="space-y-3">
             {!isVaultUnlocked ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Unlock your vault before sharing your live location.
+                Unlock to share your live location.
               </p>
             ) : sharingOff ? (
               <p role="alert" className="text-sm text-destructive">
@@ -789,11 +789,11 @@ export function DirectMessageLocationShareDialog({
               </p>
             ) : loadingRecipient ? (
               <p role="status" className="text-sm text-muted-foreground">
-                Checking {peerDisplayName}&apos;s encrypted location key…
+                Checking whether {peerDisplayName} can receive your location…
               </p>
             ) : !recipientReady ? (
               <p role="status" className="text-sm text-muted-foreground">
-                {peerDisplayName} needs to unlock Hussh once before receiving an encrypted location share.
+                {peerDisplayName} needs to open and unlock One before you can share your location.
               </p>
             ) : (
               <fieldset disabled={submitting} className="space-y-1.5">
