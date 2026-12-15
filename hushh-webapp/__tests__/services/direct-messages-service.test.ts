@@ -49,6 +49,16 @@ const conversation = {
 };
 
 describe("DirectMessagesService", () => {
+  it.each([undefined, null, "2026-10-02T10:03:30Z", 42])("keeps recorded delivery distinct from a read fallback (%s)", async recorded => {
+    const readAt = "2026-10-02T10:04:00Z";
+    const message = { ...conversation.latestMessage, senderIsViewer: true, deliveredAt: readAt, readAt,
+      ...(recorded === undefined ? {} : { deliveryAcknowledgedAt: recorded }) };
+    apiFetch.mockResolvedValueOnce(Response.json({ conversation, items: [message], canSend: true }));
+    const result = await DirectMessagesService.getConversationMessages({ idToken: "auth", conversationId: conversation.id });
+    expect(result.items[0]?.deliveredAt).toBe(readAt);
+    expect(result.items[0]?.readAt).toBe(readAt);
+    expect(result.items[0]?.deliveryAcknowledgedAt).toBe(typeof recorded === "string" ? recorded : recorded === undefined ? undefined : null);
+  });
   it("deletes the whole chat through the authenticated service and verifies the acknowledgment", async () => {
     apiFetch.mockResolvedValueOnce(Response.json({ conversationId: "chat/1", deleted: true, scope: "me" }));
     await expect(DirectMessagesService.deleteConversation({ idToken: "auth", conversationId: "chat/1" }))

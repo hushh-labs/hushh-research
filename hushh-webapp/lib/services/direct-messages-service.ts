@@ -39,6 +39,8 @@ export type DirectMessage = {
   createdAt: string;
   readAt: string | null;
   deliveredAt?: string | null;
+  /** Actual server delivery acknowledgement; never a read-time fallback. */
+  deliveryAcknowledgedAt?: string | null;
   editedAt?: string | null;
   deletedForEveryoneAt?: string | null;
   replyTo?: DirectMessageReplyPreview | null;
@@ -207,6 +209,8 @@ function parseMessage(value: unknown): DirectMessage | null {
     createdAt,
     readAt: asTrimmedString(source.readAt),
     deliveredAt: asTrimmedString(source.deliveredAt) ?? asTrimmedString(source.readAt),
+    ...(Object.prototype.hasOwnProperty.call(source, "deliveryAcknowledgedAt")
+      ? { deliveryAcknowledgedAt: asTrimmedString(source.deliveryAcknowledgedAt) } : {}),
     editedAt: asTrimmedString(source.editedAt),
     deletedForEveryoneAt: asTrimmedString(source.deletedForEveryoneAt),
     replyTo: parseReplyPreview(source.replyTo),
