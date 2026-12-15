@@ -219,7 +219,7 @@ export type ConnectorsPanelPresentation = {
     groups: readonly { title: "Connected" | "Available"; entries: readonly ConnectorListEntry[] }[];
     retry: () => Promise<boolean>;
   };
-  confirmation: (ConnectorConfirmCopy & { busy: boolean; confirm: () => void; cancel: () => void }) | null;
+  confirmation: (ConnectorConfirmCopy & { reviewId?: string; busy: boolean; confirm: () => void; cancel: () => void }) | null;
   webBody: ReactNode;
 };
 function connectorAccountDetail(
