@@ -16,6 +16,8 @@ import { VaultContext } from "@/lib/vault/vault-context";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import type { OneLocationGrant } from "@/lib/one-location/types";
+import { parseTimestamp } from "@/lib/one-location/share-countdown";
+import { useShareClock } from "@/lib/one-location/use-share-clock";
 import {
   dispatchFeedStateChanged,
   FEED_STATE_CHANGED_EVENT,
@@ -26,11 +28,11 @@ import { Button } from "@/lib/morphy-ux/button";
 import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
 import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 
-function isGrantActive(grant: OneLocationGrant | null): boolean {
+function isGrantActive(grant: OneLocationGrant | null, nowMs: number): boolean {
   if (!grant || grant.status !== "active") return false;
   if (grant.expiresAt) {
     const exp = Date.parse(grant.expiresAt);
-    if (Number.isFinite(exp) && exp <= Date.now()) return false;
+    if (Number.isFinite(exp) && exp <= nowMs) return false;
   }
   return true;
 }
@@ -150,7 +152,13 @@ export function DirectMessageLocationShareCard({
     }
   };
 
-  const active = isGrantActive(grant ?? null);
+  const expiresAtMs = parseTimestamp(grant?.expiresAt);
+  const nowMs = useShareClock(Boolean(
+    grant?.status === "active" && expiresAtMs !== null && expiresAtMs > Date.now(),
+  ));
+  const active = isGrantActive(grant ?? null, Math.max(nowMs, Date.now()));
+  const endValue = grant?.status === "revoked" ? grant.revokedAt : grant?.expiresAt;
+  const endAtMs = parseTimestamp(endValue);
 
   return (
     <div
@@ -181,6 +189,18 @@ export function DirectMessageLocationShareCard({
               ? durationText(grant)
               : "This location share has ended."}
       </p>
+
+      {grant && endAtMs !== null && endValue ? (
+        <p className="text-xs text-muted-foreground">
+          {active ? "Ends " : "Ended "}
+          <time dateTime={endValue}>
+            {new Intl.DateTimeFormat(undefined, {
+              year: "numeric", month: "short", day: "numeric",
+              hour: "numeric", minute: "2-digit", timeZoneName: "short",
+            }).format(endAtMs)}
+          </time>
+        </p>
+      ) : null}
 
       {error ? (
         <p role="alert" className="text-xs text-destructive">

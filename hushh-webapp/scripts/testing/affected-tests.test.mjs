@@ -142,6 +142,7 @@ test("release keeps the named account-deletion owner unless this attempt owns it
   const ordinary = buildPlan({ env: baseEnv });
   assert.ok(ordinary.coreFiles.includes(DELETE_TEST));
   assert.ok(ordinary.directFiles.includes(DELETE_TEST));
+  assert.ok(!ordinary.excludeFiles.includes(DELETE_TEST));
 
   const untrustedOwnerFlag = buildPlan({
     env: { ...baseEnv, CI_ACCOUNT_DELETION_CLIENT_OWNED: "1" },
@@ -186,12 +187,12 @@ test("focused related tests count as completed work when no direct tests remain"
   assert.equal(fullRuns, 0);
 });
 
-test("release deduplicates tests already selected by related imports", () => {
+test("release deduplicates direct and core tests already selected by related imports", () => {
   const plan = {
     effectiveLevel: "release",
     fallbackReason: null,
     relatedFiles: ["lib/services/agent-chat-client.ts"],
-    directFiles: [],
+    directFiles: [DIRECT_TEST],
     coreFiles: [DIRECT_TEST, DELETE_TEST],
     excludeFiles: [],
   };

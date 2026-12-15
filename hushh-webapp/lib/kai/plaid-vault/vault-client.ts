@@ -85,12 +85,16 @@ function requireToken(value: string, label: string): string {
   return token;
 }
 
+const PLAID_VAULT_REQUEST_TIMEOUT_MS = 15_000;
+
 async function post<T>(
   endpoint: PlaidVaultEndpoint,
   vaultOwnerToken: string,
   body: Record<string, unknown>
 ): Promise<T> {
   const token = requireToken(vaultOwnerToken, "A vault-owner token");
+  const controller = new AbortController();
+  const timeoutHandle = setTimeout(() => controller.abort(), PLAID_VAULT_REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
     const bodyJson = JSON.stringify(body);
@@ -99,6 +103,7 @@ async function post<T>(
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: bodyJson,
+          signal: controller.signal,
         })
       : await ApiService.apiFetch(`${PLAID_VAULT_BASE_PATH}/${endpoint}`, {
           method: "POST",
@@ -107,10 +112,18 @@ async function post<T>(
             Authorization: `Bearer ${token}`,
           },
           body: bodyJson,
+          signal: controller.signal,
         });
   } catch (error) {
-    const message = error instanceof Error ? error.message : FALLBACK_MESSAGES[endpoint];
-    throw new PlaidVaultError(endpoint, 0, message || FALLBACK_MESSAGES[endpoint]);
+    const timedOut = error instanceof DOMException && error.name === "AbortError";
+    const message = timedOut
+      ? "Plaid took too long to respond. Please try again or upload a statement instead."
+      : error instanceof Error
+        ? error.message
+        : FALLBACK_MESSAGES[endpoint];
+    throw new PlaidVaultError(endpoint, timedOut ? 504 : 0, message || FALLBACK_MESSAGES[endpoint]);
+  } finally {
+    clearTimeout(timeoutHandle);
   }
   if (!response.ok) {
     const message = await readErrorMessage(response, FALLBACK_MESSAGES[endpoint]);

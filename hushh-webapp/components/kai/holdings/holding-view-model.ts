@@ -29,19 +29,30 @@ export function finiteNumber(value: unknown): number | null {
   return Number.isFinite(number) ? number : null;
 }
 
+/** A subtotal of priced entries cannot establish position weights. */
+export function holdingsTotalForWeights(holdings: readonly HoldingsListItem[]): number | null {
+  const active = holdings.filter(row => !row.pending_delete);
+  let total = 0;
+  for (const row of active.length ? active : holdings) {
+    const value = finiteNumber(row.market_value);
+    if (row.market_value_unavailable || value === null) return null;
+    total += value;
+  }
+  return Number.isFinite(total) && total > 0 ? total : null;
+}
+
 export function toHoldingViewModel(
   holding: HoldingsListItem,
-  totalMarketValue: number,
+  totalMarketValue: number | null,
   context?: { source?: string; statementAsOf?: string | null; valuationKind?: "statement" | "linked" },
 ): HoldingMobileCardViewModel {
-  const explicitMarketValue = finiteNumber(holding.market_value);
-  const marketValue = explicitMarketValue ?? 0;
+  const marketValue = holding.market_value_unavailable ? null : finiteNumber(holding.market_value);
   const shares = finiteNumber(holding.quantity) ?? 0;
   const costBasis = finiteNumber(holding.cost_basis);
   const gainLossValue =
     finiteNumber(holding.unrealized_gain_loss) ??
-    (!holding.entries?.length && !holding.market_value_unavailable && explicitMarketValue !== null && costBasis !== null
-      ? explicitMarketValue - costBasis
+    (!holding.entries?.length && marketValue !== null && costBasis !== null
+      ? marketValue - costBasis
       : null);
   const gainLossPct =
     finiteNumber(holding.unrealized_gain_loss_pct) ??
@@ -80,7 +91,9 @@ export function toHoldingViewModel(
     identifierType: holding.identifier_type,
     showCompanyLogo: holding.showCompanyLogo ?? holdingHasCompanyLogo(holding),
     portfolioWeightPct:
-      totalMarketValue > 0 ? (marketValue / totalMarketValue) * 100 : 0,
+      marketValue !== null && totalMarketValue !== null && Number.isFinite(totalMarketValue) && totalMarketValue > 0
+        ? (marketValue / totalMarketValue) * 100
+        : null,
     sector: resolvedSector || null,
     isCash: holding.is_cash_equivalent === true,
     pendingDelete: Boolean(holding.pending_delete),

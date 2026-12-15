@@ -125,6 +125,99 @@ describe("native Cloud chat", () => {
     publishValidatedAuthSessionOwner(null);
   });
 
+  const stream = (frames: string) => new Response(frames, { headers: { "Content-Type": "text/event-stream" } });
+  const busy = 'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n';
+  const start = 'event: start\ndata: {"sessionId":"native-thread"}\n\n';
+
+  it("measures native response text once, excluding startup, activity and whitespace", async () => {
+    const marks = vi.spyOn(performance, "mark");
+    const phases = () => marks.mock.calls.map(([name]) => name)
+      .filter(name => name.startsWith("hushh:agent-chat:"));
+    const prefix = ["hushh:agent-chat:wire-start", "hushh:agent-chat:response-headers"];
+    try {
+      vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async () => {
+        expect(phases()).toEqual(prefix.slice(0, 1));
+        return stream(start +
+          'event: activity\ndata: {"label":"reasoning","phase":"thought","summary":"Checking"}\n\n' +
+          'data: {"author":"one","partial":true,"content":{"parts":[{"text":"  "}]}}\n\n' +
+          'data: {"author":"one","partial":true,"content":{"parts":[{"text":"Ready"}]}}\n\n' +
+          'event: done\ndata: {}\n\n');
+      });
+      const onNativeOutput = vi.fn(output => {
+        if (!output.partialText.trim() && !output.settledText.trim()) expect(phases()).toEqual(prefix);
+      });
+      await streamAgentChat({ ...input, handlers: { onNativeOutput } });
+      expect(onNativeOutput).toHaveBeenCalled();
+      expect(phases()).toEqual([...prefix, "hushh:agent-chat:first-text"]);
+    } finally {
+      marks.mockRestore();
+    }
+  });
+
+  it("keeps one native turn while a stopped predecessor releases the pod", async () => {
+    vi.useFakeTimers();
+    try {
+      const pod = vi.mocked(ApiService.ownerPodRequest)
+        .mockImplementationOnce(async (_route, _init, _streaming, admitted) => {
+          admitted?.("pod-a");
+          return stream(busy);
+        })
+        .mockResolvedValueOnce(stream(busy))
+        .mockResolvedValueOnce(stream(start + 'event: done\ndata: {}\n\n'));
+      const onNativeOutput = vi.fn();
+      const onStart = vi.fn();
+      const turn = streamAgentChat({ ...input, handlers: { onNativeOutput, onStart } });
+      const settled = expect(turn).resolves.toMatchObject({ conversationId: "native-thread" });
+      await vi.waitFor(() => expect(pod).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settled;
+      const sends = pod.mock.calls.slice(1);
+      expect(sends).toHaveLength(3);
+      expect(new Set(sends.map(call => call[1]?.body)).size).toBe(1);
+      expect(sends.slice(1).map(call => call[4])).toEqual(["pod-a", "pod-a"]);
+      expect(onStart).toHaveBeenCalledTimes(1);
+      expect(onNativeOutput.mock.calls.map(([view]) => view.status)).toEqual(["streaming", "complete"]);
+      expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never repeats a native request after start, even for a busy error in the same chunk", async () => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async (_route, _init, _streaming, admitted) => {
+      admitted?.("pod-a");
+      return stream(start + busy);
+    });
+    const onNativeOutput = vi.fn();
+    await expect(streamAgentChat({ ...input, handlers: { onNativeOutput } })).rejects.toThrow(/finishing active work/);
+    expect(pod).toHaveBeenCalledTimes(2);
+    expect(onNativeOutput).toHaveBeenCalledWith(expect.objectContaining({ errorCode: "POD_CHAT_BUSY" }));
+  });
+
+  it.each(["exhausted", "aborted", "owner changed"] as const)("bounds native refusal retries when %s", async reason => {
+    vi.useFakeTimers();
+    try {
+      const pod = vi.mocked(ApiService.ownerPodRequest).mockImplementation(async (_route, _init, _streaming, admitted) => {
+        admitted?.("pod-a");
+        return stream(busy);
+      });
+      const onNativeOutput = vi.fn();
+      const controller = new AbortController();
+      const turn = streamAgentChat({ ...input, signal: controller.signal, handlers: { onNativeOutput } });
+      const failure = expect(turn).rejects.toThrow();
+      await vi.waitFor(() => expect(pod).toHaveBeenCalledTimes(2));
+      if (reason === "aborted") controller.abort();
+      if (reason === "owner changed") publishValidatedAuthSessionOwner(null);
+      await vi.advanceTimersByTimeAsync(12_000);
+      await failure;
+      expect(pod).toHaveBeenCalledTimes(reason === "exhausted" ? 5 : 2);
+      expect(onNativeOutput).toHaveBeenCalledTimes(reason === "exhausted" ? 1 : 0);
+      expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("retries only the read when a cold pod explicitly says it is waking", async () => {
     vi.useFakeTimers();
     try {
@@ -236,6 +329,29 @@ describe("native Cloud chat", () => {
       }
     },
   );
+
+  it("offers one review for private Mail follow-ups without dispatching an action", async () => {
+    const proposalId = "gmail_todo_" + "a".repeat(32);
+    const payload = {
+      type: "gmail.create_todos", proposalId, summary: "Add follow-ups for this email to your To-do list?",
+      messages: [{ subject: "Workshop", sender: "Taylor" }], confirmLabel: "Add to To-do list",
+      todos: [{ id: proposalId + ":1", title: "Follow up: Workshop" }],
+    };
+    const frame = (id: string, proposal: typeof payload) =>
+      "event: client_directive\ndata: " + JSON.stringify({ id, kind: "action", payload: proposal }) + "\n\n";
+    const review = frame("review", payload);
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(stream(
+      start + frame("wrong", { ...payload, todos: [{ id: "other:1", title: "Other" }] }) +
+      review + review + 'event: done\ndata: {}\n\n',
+    ));
+    const onSpecialistDirective = vi.fn();
+    const onToolWaiting = vi.fn();
+    await streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn(), onSpecialistDirective, onToolWaiting } });
+    expect(onSpecialistDirective).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      delegateAgentId: "agent_email", directive: { kind: "action", payload }, stateChanged: false,
+    }));
+    expect(onToolWaiting).not.toHaveBeenCalled();
+  });
 
   it("refuses a native directive before the matching session starts", async () => {
     const directive = 'event: client_directive\ndata: {"id":"dir-1","kind":"action","payload":{"actionId":"preferences.set_theme","theme":"dark"}}\n\n';

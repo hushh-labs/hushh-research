@@ -91,14 +91,62 @@ interface ImportProgressViewProps {
   onChooseFile?: (file: File) => void;
 }
 
-type ImportStatusProps = Pick<ImportProgressViewProps, "stage" | "fileName" | "fileSize" | "errorMessage">;
+type ImportStatusProps = Pick<
+  ImportProgressViewProps,
+  "stage" | "fileName" | "fileSize" | "errorMessage" | "liveHoldings" | "holdingsTotal" | "extractionProgress"
+>;
 
-function ImportStatusContent({ stage, fileName, fileSize, errorMessage, percent, slow, stalledStartup }: ImportStatusProps & { percent: number; slow: boolean; stalledStartup?: boolean }) {
+function resolveStepBadge(stage: keyof typeof stageLabels): string {
+  if (stage === "idle" || stage === "uploading") return "Step 1 of 3";
+  if (stage === "indexing" || stage === "scanning" || stage === "thinking" || stage === "extracting") {
+    return "Step 2 of 3";
+  }
+  if (stage === "normalizing" || stage === "validating") return "Step 3 of 3";
+  if (stage === "complete") return "Ready";
+  return "";
+}
+
+function ImportStatusContent({
+  stage,
+  fileName,
+  fileSize,
+  errorMessage,
+  liveHoldings,
+  holdingsTotal,
+  extractionProgress,
+  percent,
+  slow,
+  stalledStartup,
+}: ImportStatusProps & { percent: number; slow: boolean; stalledStartup?: boolean }) {
   const failed = stage === "error";
+  const foundCount = extractionProgress?.foundCount ?? liveHoldings?.length ?? 0;
+  const stepBadge = resolveStepBadge(stage);
+  const countDetail =
+    foundCount > 0
+      ? typeof holdingsTotal === "number" && holdingsTotal > foundCount
+        ? `${foundCount} of ${holdingsTotal} holdings read`
+        : `${foundCount} ${foundCount === 1 ? "holding" : "holdings"} found so far`
+      : null;
+
+  const primaryLine = failed
+    ? errorMessage || "Try again or choose a different statement."
+    : stage === "complete"
+      ? "Ready to review"
+      : stalledStartup
+        ? "Connection is taking longer than expected. You can keep waiting or retry."
+        : countDetail
+          ? `${stepBadge ? `${stepBadge} · ` : ""}${stageLabels[stage]} (${countDetail})`
+          : slow
+            ? `${stepBadge ? `${stepBadge} · ` : ""}${stageLabels[stage]}. Still working. Larger statements take a little longer.`
+            : `${stepBadge ? `${stepBadge} · ` : ""}${stageLabels[stage]}`;
+
   return <section aria-label="Statement import status" className="space-y-2">
     <div role="status" className="min-h-10 ui-text-row-description text-muted-foreground">
-      <p>{failed ? errorMessage || "Try again or choose a different statement." : stage === "complete" ? "Ready to review" : stalledStartup ? "Connection is taking longer than expected. You can keep waiting or retry." : slow ? `${stageLabels[stage]}. Still working. Larger statements take a little longer.` : stageLabels[stage]}</p>
-      <p className="min-h-4 truncate">{fileName}{typeof fileSize === "number" && fileSize > 0 ? ` · ${fileSizeLabel(fileSize)}` : ""}</p>
+      <p className="font-medium text-foreground">{primaryLine}</p>
+      <p className="min-h-4 truncate">
+        {fileName}
+        {typeof fileSize === "number" && fileSize > 0 ? ` · ${fileSizeLabel(fileSize)}` : ""}
+      </p>
     </div>
     {!failed ? <AppStreamProgressMeter value={percent} label="Statement import progress" className="h-1.5 bg-muted" indicatorClassName="bg-[var(--app-accent)] motion-safe:duration-300 motion-safe:ease-out" /> : null}
   </section>;
@@ -123,8 +171,8 @@ export function ImportProgressView({ stage, errorMessage, fileName, fileSize, li
   const showRetry = Boolean(onRetry && (failed || progress.stalledStartup));
   return <PortfolioReviewFrame
     status={stage === "complete" || stage === "error"
-      ? <ImportStatusContent stage={stage} fileName={fileName} fileSize={fileSize} errorMessage={errorMessage} percent={stage === "complete" ? 100 : 0} slow={false} stalledStartup={false} />
-      : <ImportStatusContent stage={stage} fileName={fileName} fileSize={fileSize} errorMessage={errorMessage} {...progress} />}
+      ? <ImportStatusContent stage={stage} fileName={fileName} fileSize={fileSize} errorMessage={errorMessage} liveHoldings={liveHoldings} holdingsTotal={holdingsTotal} extractionProgress={extractionProgress} percent={stage === "complete" ? 100 : 0} slow={false} stalledStartup={false} />
+      : <ImportStatusContent stage={stage} fileName={fileName} fileSize={fileSize} errorMessage={errorMessage} liveHoldings={liveHoldings} holdingsTotal={holdingsTotal} extractionProgress={extractionProgress} {...progress} />}
     actions={<div className="flex min-h-11 flex-wrap items-center gap-2">
       {onChooseFile ? (
         <input

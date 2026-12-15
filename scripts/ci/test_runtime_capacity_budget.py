@@ -251,6 +251,33 @@ class RuntimeCapacityBudgetTest(unittest.TestCase):
             ):
                 budget.evaluate(profile, "production", {"database_max_connections": live})
 
+    def test_dark_pair_reserves_both_revisions_without_changing_serving_policy(self):
+        profile = json.loads(budget.DEFAULT_PROFILE.read_text())
+        original = copy.deepcopy(profile)
+        args = mock.Mock(
+            environment="production", phase="pre-deploy", profile=budget.DEFAULT_PROFILE,
+            candidate_service=["consent-protocol"], additional_candidate_service=["consent-protocol"],
+            frontend_only=False, resolve_profile_only=False,
+        )
+        config = budget.dark_api_pair(profile, args)["environments"]["production"]
+        self.assertEqual(profile, original)
+        api = config["services"]["consent-protocol"]
+        self.assertEqual(budget.candidate_connections("consent-protocol", api)["connections"], 14)
+        _, extra = budget.candidate_reservations(
+            config, "production", "pre-deploy", ("consent-protocol",),
+            frozenset({"consent-protocol"}), frozenset(), None,
+        )
+        self.assertEqual([row["connections"] for row in extra], [14])
+        api["candidate"]["max_instances"] = 10
+        self.assertEqual(config, original["environments"]["production"])
+        for key, value in (
+            ("environment", "uat"), ("phase", "post-release"), ("profile", Path("override")),
+            ("candidate_service", None), ("additional_candidate_service", []),
+            ("frontend_only", True), ("resolve_profile_only", True),
+        ):
+            with mock.patch.object(args, key, value), self.assertRaises(budget.BudgetError):
+                budget.dark_api_pair(profile, args)
+
     def test_production_admission_boundary_counts_reserve(self) -> None:
         profile = json.loads(budget.DEFAULT_PROFILE.read_text())
         config = profile["environments"]["production"]

@@ -31,6 +31,7 @@ import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { buildPersonProfileRoute, ROUTES } from "@/lib/navigation/routes";
 import { Button } from "@/lib/morphy-ux/button";
 import { StatusPill } from "@/lib/morphy-ux/ui/surface-primitives";
+import { parseRequestProgress } from "@/components/agent/consent/request-progress";
 import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 
 type ResolvedStatus =
@@ -48,7 +49,15 @@ type LiveInfoRequestView = {
   status: ResolvedStatus;
   canCancel: boolean;
   canReview: boolean;
+  cancelledAt: string | null;
 };
+
+function eventTime(value: unknown): string | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const millis = typeof value === "number" ? value : Date.parse(value);
+  const date = new Date(millis);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}
 
 function summarizeStatuses(statuses: string[], cancelled: boolean): ResolvedStatus {
   if (cancelled) return "cancelled";
@@ -93,6 +102,7 @@ function statusBadge(status: ResolvedStatus): {
 }
 
 function viewFromOwnerBundle(bundle: InformationRequestBundle): LiveInfoRequestView {
+  const progress = parseRequestProgress(bundle.progress);
   const status = summarizeStatuses(
     bundle.items.map((item) => item.status),
     bundle.cancelled,
@@ -103,6 +113,8 @@ function viewFromOwnerBundle(bundle: InformationRequestBundle): LiveInfoRequestV
     status,
     canCancel: status === "pending" && !bundle.cancelled,
     canReview: false,
+    cancelledAt: status === "cancelled" && progress?.outcome === "cancelled"
+      ? eventTime(progress.decidedAt) : null,
   };
 }
 
@@ -130,12 +142,18 @@ function viewFromConsentEntries(
             : [],
     )
     .filter(Boolean);
+  const cancellations = matched
+    .filter(entry => String(entry.action).toUpperCase() === "CANCELLED")
+    .map(entry => eventTime(entry.issued_at))
+    .filter((stamp): stamp is string => stamp !== null)
+    .sort((left, right) => Date.parse(right) - Date.parse(left));
   return {
     purpose: matched[0]?.reason ?? null,
     labels: Array.from(new Set(labels)),
     status,
     canCancel: false,
     canReview: !senderIsViewer && status === "pending",
+    cancelledAt: status === "cancelled" ? cancellations[0] ?? null : null,
   };
 }
 
@@ -395,6 +413,17 @@ export function DirectMessageInfoRequestCard({
         <p className="text-xs text-muted-foreground">
           {view.labels.slice(0, 3).join(" · ")}
           {view.labels.length > 3 ? ` +${view.labels.length - 3} more` : ""}
+        </p>
+      ) : null}
+
+      {view?.status === "cancelled" && view.cancelledAt ? (
+        <p className="text-xs text-muted-foreground">
+          Cancelled <time dateTime={view.cancelledAt}>
+            {new Intl.DateTimeFormat(undefined, {
+              year: "numeric", month: "short", day: "numeric",
+              hour: "numeric", minute: "2-digit", timeZoneName: "short",
+            }).format(new Date(view.cancelledAt))}
+          </time>
         </p>
       ) : null}
 

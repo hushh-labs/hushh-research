@@ -411,7 +411,7 @@ class PodChatContext:
         from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
         from hushh_mcp.one_adk.native_pod_chat import run_native_pod_chat
 
-        self._active_conversation_id = str(getattr(turn, "session_id", "") or "").strip() or None
+        self._active_conversation_id = turn.thread_id
 
         async def prepare():
             from hushh_mcp.hushh_adk.product_activity import product_activity_plugins

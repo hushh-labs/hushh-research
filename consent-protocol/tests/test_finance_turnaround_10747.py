@@ -1076,6 +1076,8 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
     from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
 
     toolset = fdt.FinanceDomainToolset()
+    # Exercise the ENVIRONMENT fallback even on an activated local Dev profile.
+    monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
     # Flag OFF in Production (and via instant kill-switch in UAT) -> returns empty tool list.
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
@@ -1637,7 +1639,7 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     assert table_comp["rows"][0][0] == "Elena Vance, CFA"
     assert table_comp["rows"][0][2] == "CRD 847934"
     # Never fabricate "$0" as a fee disclosure, and keep table cell compact to avoid scrollbars.
-    assert table_comp["rows"][1][3] == "In advisor plan (Form ADV)"
+    assert table_comp["rows"][1][3] == "Form ADV"
 
     # 3. propose_wallet_card_action("list") emits canonical client_directive SSE frame for wallet.list.
     wallet_state: dict[str, object] = {"hussh:user_id": "owner-q8-test"}

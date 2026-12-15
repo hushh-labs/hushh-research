@@ -209,6 +209,10 @@ def pod_schedule_proposal_from_result(result: object) -> dict[str, Any] | None:
         or not 0 < len(tz.strip()) <= 64
     ):
         return None
+    try:
+        ZoneInfo(tz.strip())
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
     instant, end = payload.get("run_at"), payload.get("ends_at")
     goal_title = payload.get("goal_title")
     if goal_title is not None and (

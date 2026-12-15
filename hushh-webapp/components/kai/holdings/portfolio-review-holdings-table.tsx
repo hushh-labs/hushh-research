@@ -86,7 +86,7 @@ export const PortfolioReviewHoldingsTable = memo(function PortfolioReviewHolding
       accessorKey: "market_value",
       header: "Market Value",
       cell: ({ row: { original: position } }) => (
-        <span className="font-semibold">{formatReviewMoney(position.market_value, position.currency || position.iso_currency_code)}</span>
+        <span className="font-semibold">{formatReviewMoney(position.market_value_unavailable ? null : position.market_value, position.currency || position.iso_currency_code)}</span>
       ),
     },
     {

@@ -311,9 +311,117 @@ def _calendar_label(calendar: dict[str, Any]) -> dict[str, str]:
     return {"id": str(calendar.get("id") or ""), "name": str(calendar.get("name") or "")}
 
 
+# Consumer mail domains. An address here says nothing about an organisation, so it never selects
+# an account to ask on someone's behalf and never prompts "sign in with your work account".
+_PERSONAL_MAIL_DOMAINS = frozenset(
+    {
+        "gmail.com",
+        "googlemail.com",
+        "outlook.com",
+        "hotmail.com",
+        "live.com",
+        "msn.com",
+        "yahoo.com",
+        "icloud.com",
+        "me.com",
+        "mac.com",
+        "aol.com",
+        "proton.me",
+        "protonmail.com",
+    }
+)
+
+
+def workspace_domain(email: object) -> str | None:
+    """The organisation an address belongs to, or None for a personal mailbox or no address."""
+    address = str(email or "").strip().casefold()
+    local, _, domain = address.rpartition("@")
+    if not local or not domain or "." not in domain or domain in _PERSONAL_MAIL_DOMAINS:
+        return None
+    return domain
+
+
 class CalendarAccountBoardService:
     def __init__(self, connections: GoogleConnectionService | None = None) -> None:
         self.connections = connections or get_google_connection_service()
+
+    async def owner_identities(self, *, user_id: str) -> tuple[list[dict[str, Any]], int]:
+        """The owner's connected Google accounts and how many this runtime admits.
+
+        Used only to decide whose credential may ask about a colleague and whose address is the
+        owner's own. A list that cannot be read, or that does not hold together, is ``([], 0)``:
+        nothing is then asked through another account and nobody is called the owner.
+        """
+        if not callable(getattr(self.connections, "calendar_accounts_status", None)):
+            return [], 0
+        try:
+            status = await self.connections.calendar_accounts_status(
+                user_id=user_id, include_pictures=False
+            )
+        except GoogleConnectionError:
+            return [], 0
+        listed = status.get("accounts", []) if isinstance(status, dict) else []
+        identities = [item for item in listed if isinstance(item, dict)]
+        capacity = calendar_account_capacity(status if isinstance(status, dict) else None)
+        if (
+            len(identities) != len(listed)
+            or len(identities) > capacity
+            or len({item.get("account_id") for item in identities}) != len(identities)
+        ):
+            return [], 0
+        return identities, capacity
+
+    async def colleague_busy(
+        self,
+        *,
+        user_id: str,
+        emails: list[str],
+        identities: list[dict[str, Any]],
+        invited_account_id: str,
+        start_at: str,
+        end_at: str,
+    ) -> dict[str, dict[str, Any]]:
+        """Busy time of people the invited account could not see, asked through the owner's own
+        connected account in their organisation.
+
+        A personal address invited to a work meeting cannot see its colleagues' calendars, while
+        the owner's work account can. Each person is asked about only through another connected,
+        healthy account whose address is on the same domain, never through a personal mailbox and
+        never by guessing. Free/busy only: Google returns intervals, never a title. Only answers
+        that are ``known`` are returned; anyone still hidden stays unknown for the caller, and an
+        account that cannot answer never fails the day.
+        """
+        pending = list(dict.fromkeys(emails))
+        found: dict[str, dict[str, Any]] = {}
+        for identity in identities:
+            if not pending:
+                break
+            account_id = str(identity.get("account_id") or "")
+            domain = workspace_domain(identity.get("google_email"))
+            if not identity.get("connected") or account_id == invited_account_id or not domain:
+                continue
+            asked = [email for email in pending if workspace_domain(email) == domain]
+            if not asked:
+                continue
+            try:
+                schedule = account_schedule(account_id, self.connections)
+                binding = await schedule._read_binding(user_id)
+                answers = await schedule.calendar.attendee_freebusy(
+                    user_id=user_id,
+                    start_at=start_at,
+                    end_at=end_at,
+                    emails=asked,
+                    expected_binding=binding,
+                )
+                await schedule.calendar._check_read_binding(user_id, binding)
+            except GoogleConnectionError:
+                # This account could not help; those people stay unknown, never free.
+                continue
+            for email, answer in answers.items():
+                if answer.get("status") == "known":
+                    found[email] = answer
+                    pending = [item for item in pending if item != email]
+        return found
 
     async def invitation_coverage(
         self,
@@ -643,6 +751,7 @@ class CalendarAccountBoardService:
         time_zone: str,
         date: str,
         limit: int = 20,
+        people_busy: list[tuple[datetime, datetime]] | None = None,
     ) -> dict[str, Any]:
         """Openings on one local day that fit the invitation's full length on every connected account.
 
@@ -654,7 +763,9 @@ class CalendarAccountBoardService:
         which calendar) was not read and why. The original requested interval is held back as
         busy so it is never offered as the alternative, past time is never offered, and the
         owner's active holds count as busy because each one is an opaque event on the calendar.
-        Nothing is written.
+        ``people_busy`` is the busy time of the other people on the invitation whose calendars
+        could be read: an opening is then free for them too. A person who could not be read is
+        left out of it (unknown never blocks and is never taken as free). Nothing is written.
         """
         unchecked: dict[str, Any] = {
             "date": date,
@@ -679,7 +790,7 @@ class CalendarAccountBoardService:
         if any(item["status"] != "checked" for item in accounts):
             # An unread account leaves the day unknown. Say which, and offer nothing from it.
             return {**unchecked, "accounts": accounts}
-        blocked = _union_busy([owner_busy, [(start, end)]])
+        blocked = _union_busy([owner_busy, [(start, end)], list(people_busy or [])])
         gaps = CalendarScheduleService._free_gaps(
             day_start,
             day_end,

@@ -4588,7 +4588,7 @@ export function LocationImmersiveMap({
                     className="h-11 rounded-full border-border/60 bg-muted/80 pl-9 pr-4 focus-visible:ring-2 focus-visible:ring-inset"
                     data-testid="one-location-map-search"
                     inputMode="search"
-                    placeholder="Search"
+                    placeholder="Search people"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
                   />

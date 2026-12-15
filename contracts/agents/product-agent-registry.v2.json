@@ -3620,8 +3620,8 @@
             }
           ],
           "performance": {
-            "latency_p95_ms": 45000,
-            "max_output_tokens": 8192
+            "latency_p95_ms": 25000,
+            "max_output_tokens": 2048
           },
           "privacy": {
             "context_allowlist": [
@@ -5798,7 +5798,7 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "24f71bb9d035ffade18f246a4d6fae3273e28a364e7499832606f139468f51d2",
+      "system_instruction_sha256": "b649079e6ab4f228d68bed17e0c4193ef016477c1db88291679750efedd41b2f",
       "telemetry_namespace": "agent.one",
       "tools": [
         {

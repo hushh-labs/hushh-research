@@ -200,15 +200,20 @@ async def test_in_pod_financial_mirror_serves_portfolio_and_plaid_zero_bounce_wi
             STATE_IN_POD_PORTFOLIO_MIRROR: True,
         }
         cue = _build_finance_cue(cue_state.get, typed_finance_chat=True)
-        assert "call read_portfolio_context alone" not in cue
+        assert "read_portfolio_context alone" not in cue.lower()
         assert "batch it in parallel" in cue
+        cue_state[STATE_IN_POD_PORTFOLIO_MIRROR] = False
+        cold = _build_finance_cue(cue_state.get, typed_finance_chat=True)
+        assert "read_portfolio_context alone" in cold
+        assert "batch it in parallel" not in cold
     finally:
         agui_turn_timing._CURRENT_TURN.reset(token)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("ids", [("a", "b"), (None, None), ("repeat", "repeat")])
-async def test_overlapping_optimizer_cards_are_single_use_per_read(monkeypatch, ids):
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_overlapping_optimizer_cards_are_single_use_per_read(monkeypatch, ids, reverse):
     from hushh_mcp.one_adk import native_portfolio_context as portfolio
     from hushh_mcp.one_adk.finance_accelerator_plugin import STATE_FINANCE_ROUTE_ID
     from hushh_mcp.one_adk.native_chat_output import _finance_tool_a2ui_surfaces
@@ -253,5 +258,8 @@ async def test_overlapping_optimizer_cards_are_single_use_per_read(monkeypatch, 
 
     first = await stage("AAA", ids[0])
     second = await stage("BBB", ids[1])
-    assert (losers(first), losers(second)) == (["AAA"], ["BBB"])
+    if reverse:
+        assert (losers(second), losers(first)) == (["BBB"], ["AAA"])
+    else:
+        assert (losers(first), losers(second)) == (["AAA"], ["BBB"])
     assert losers(first) == losers(second) == []
