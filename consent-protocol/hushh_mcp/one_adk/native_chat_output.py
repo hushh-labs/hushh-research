@@ -100,6 +100,8 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "drive.connect",
         "contacts.connect",
         "consent.cancel_request",
+        "finance.review_portfolio_import",
+        "finance.commit_portfolio_artifact",
     }
 )
 _CLIENT_DIRECTIVE_ACTION_ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,127}$")

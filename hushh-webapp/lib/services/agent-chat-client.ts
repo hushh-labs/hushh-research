@@ -533,6 +533,7 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "circle_chat.send": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",
+  "finance.review_portfolio_import": "Review imported portfolio holdings",
   "finance.commit_portfolio_artifact": "Save imported portfolio to vault",
 };
 

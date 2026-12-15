@@ -28,6 +28,7 @@ export type ChatStatementImportMeta = {
   stageLabel?: string;
   holdingsCount?: number;
   stagedArtifactId?: string | null;
+  reviewRequestedAt?: number;
 };
 type ImportRequest = {
   userId: string;
@@ -124,6 +125,25 @@ export function discardActiveChatStatementReview(
     return false;
   }
   publish(null);
+  return true;
+}
+
+/**
+ * Signal the single holdings review card to open for an uploaded statement
+ * waiting in browser memory (no hub/pod shared memory required).
+ */
+export function requestOpenChatStatementReview(userId: string): boolean {
+  if (!state || state.userId !== userId || state.phase !== "review") {
+    return false;
+  }
+  publish(state, {
+    userId: state.userId,
+    offerId: state.offerId,
+    fileName: state.fileName,
+    holdingsCount: state.portfolio.holdings?.length,
+    ...(state.stagedArtifactId ? { stagedArtifactId: state.stagedArtifactId } : {}),
+    reviewRequestedAt: Date.now(),
+  });
   return true;
 }
 

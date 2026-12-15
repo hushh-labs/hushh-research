@@ -8405,6 +8405,32 @@ export function AgentChatWorkspace({
         }
       }
 
+      if (toolEvent.actionId === "finance.review_portfolio_import") {
+        if (userId) {
+          const { requestOpenChatStatementReview } = await import(
+            "@/lib/kai/import/chat-statement-import"
+          );
+          if (requestOpenChatStatementReview(userId)) {
+            return {
+              status: "succeeded",
+              actionId: toolEvent.actionId,
+              label: toolEvent.label,
+              routeBefore: pathname,
+              resultSummary:
+                "Opened your holdings review card so you can inspect positions and confirm saving to your encrypted vault.",
+            };
+          }
+        }
+        router.push("/kai/import");
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: "Opened the statement upload and holdings review flow.",
+        };
+      }
+
       if (toolEvent.actionId === "finance.commit_portfolio_artifact") {
         const artifactId = String(
           toolEvent.slots?.artifact_id ?? toolEvent.slots?.artifactId ?? "",

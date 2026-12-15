@@ -779,104 +779,157 @@ async def test_proof1b_missing_evidence_marks_unavailable_and_excludes_from_vote
 
 
 @pytest.mark.asyncio
-async def test_proof2_backend_upload_staging_to_confirm_directive_and_owner_isolation():
-    """Proof 2 (Backend): upload stages into owner-isolated PodEncryptedArtifactService and connects confirm to finance.commit_portfolio_artifact."""
+async def test_proof2a_cross_process_pod_chat_tool_opens_review_without_hub_memory(monkeypatch):
+    """Proof 1 (Backend / Pod side): chat tool in an isolated Pod opens the single holdings review card without hub memory."""
     from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.native_chat_output import (
+        _client_directive_frames,
+        _finance_tool_a2ui_surfaces,
+    )
+    from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
     from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
-    from hushh_mcp.one_adk.statement_artifact_staging import (
-        OWNER_STAGING_SESSION_ID,
-        clear_owner_statement_artifact_services,
-        get_owner_statement_artifact_service,
-        stage_statement_import_artifact,
-    )
 
-    clear_owner_statement_artifact_services()
-    canonical_v2 = {
-        "holdings": [
-            {
-                "symbol": "AAPL",
-                "name": "Apple Inc.",
-                "quantity": 40,
-                "price": 210.50,
-                "market_value": 8420.00,
-                "cost_basis": 7200.00,
-            },
-            {
-                "symbol": "PRIVX",
-                "name": "Private Equity Co.",
-                "quantity": 100,
-                "price": None,
-                "market_value": None,
-                "cost_basis": None,
-            },
-        ],
-        "account_summary": {"cash_balance": 2500.00, "total_value": None, "currency": "USD"},
-        "account_info": {"brokerage": "Charles Schwab", "statement_period_end": "2026-12-15"},
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setenv("HUSSH_POD_MODE", "0")
+
+    # Pod process has its own fresh, empty artifact service (zero shared memory with Hub).
+    pod_state: dict[str, Any] = {
+        "hussh:user_id": "owner-pod-isolated",
+        "temp:kai_artifact_service": PodEncryptedArtifactService(owner_id="owner-pod-isolated"),
     }
-    staged = await stage_statement_import_artifact(
-        get_owner_statement_artifact_service("owner-stage-e2e"),
-        owner_id="owner-stage-e2e",
-        session_id=OWNER_STAGING_SESSION_ID,
-        file_name="schwab_statement.csv",
-        mime_type="text/csv",
-        raw_bytes=b"Symbol,Quantity,Price,Market Value\nAAPL,40,210.50,8420.00\nPRIVX,100,,\n",
-        incoming_holdings=canonical_v2["holdings"],
-        cash_balance=2500.00,
-        observation_date="2026-12-15",
-        currency="USD",
-        canonical_portfolio=canonical_v2,
-    )
-    art_id = staged["artifact_id"]
+    pod_ctx = SimpleNamespace(user_id="owner-pod-isolated", state=pod_state)
 
-    # 1. Cross-owner isolation: another user cannot preview or commit this staged statement.
-    intruder_ctx = SimpleNamespace(
-        user_id="intruder-user",
-        state={"hussh:user_id": "intruder-user"},
-        tool_confirmation=SimpleNamespace(confirmed=True),
-    )
-    intruder_res = await fdt.import_portfolio_artifact(intruder_ctx, art_id, commit=True)
-    assert intruder_res["status"] == "not_found" and intruder_res["committed"] is False
+    # Calling import_portfolio_artifact with default/latest opens the single holdings review card.
+    res = await fdt.import_portfolio_artifact(pod_ctx)
+    assert res["status"] == "review_required"
+    assert res["committed"] is False
+    assert res["open_holdings_review"] is True
+    directive = pod_state[f"{STATE_PENDING_DIRECTIVE}:finance.review_portfolio_import"]
+    assert directive["kind"] == "action"
+    assert directive["payload"]["actionId"] == "finance.review_portfolio_import"
+    assert directive["payload"]["slots"]["open_review"] is True
 
-    # 2. Preview (commit=False) discovers the upload-staged artifact across sessions without saving.
-    preview_ctx = SimpleNamespace(
-        user_id="owner-stage-e2e",
-        state={"hussh:user_id": "owner-stage-e2e"},
+    # Real Pod SSE projector emits the client_directive frame over the wire (not dropped by allowlist).
+    fake_event = SimpleNamespace(
+        id="evt_review_1",
+        partial=False,
+        actions=SimpleNamespace(state_delta=dict(pod_state)),
+        content=None,
     )
-    preview = await fdt.import_portfolio_artifact(preview_ctx, art_id, commit=False)
-    assert preview["status"] == "staged"
-    assert preview["committed"] is False
-    assert preview["artifact_verified"] is True
-    assert preview["holding_diff_preview"]["added_count"] == 2
+    sse_frames = _client_directive_frames(fake_event)  # type: ignore[arg-type]
+    assert len(sse_frames) == 1
+    assert sse_frames[0].startswith("event: client_directive\ndata: ")
+    wire_directive = json.loads(sse_frames[0].split("data: ", 1)[1].strip())
+    assert wire_directive["kind"] == "action"
+    assert wire_directive["payload"]["actionId"] == "finance.review_portfolio_import"
+    assert wire_directive["payload"]["slots"]["open_review"] is True
 
-    # 3. Declined / unconfirmed commit saves NOTHING and requires confirmation.
-    declined_ctx = SimpleNamespace(
-        user_id="owner-stage-e2e",
-        state={"hussh:user_id": "owner-stage-e2e"},
-        tool_confirmation=SimpleNamespace(confirmed=False),
-    )
-    declined = await fdt.import_portfolio_artifact(declined_ctx, art_id, commit=True)
-    assert declined["status"] == "confirmation_required"
-    assert declined["committed"] is False
+    # Native A2UI projector renders the single holdings review/upload surface cleanly.
+    surfaces = _finance_tool_a2ui_surfaces("import_portfolio_artifact", res, res["status"])
+    assert len(surfaces) == 1
 
-    # 4. Confirmed commit emits canonical finance.commit_portfolio_artifact directive carrying portfolio payload.
-    confirm_state: dict[str, Any] = {"hussh:user_id": "owner-stage-e2e"}
-    confirmed_ctx = SimpleNamespace(
-        user_id="owner-stage-e2e",
-        state=confirm_state,
-        tool_confirmation=SimpleNamespace(confirmed=True),
+    # Also verify portfolio.py has zero hub-side statement staging references.
+    portfolio_route_src = (CONSENT_ROOT / "api" / "routes" / "kai" / "portfolio.py").read_text(
+        encoding="utf-8"
     )
-    confirmed = await fdt.import_portfolio_artifact(confirmed_ctx, art_id, commit=True)
-    assert confirmed["status"] == "commit_directive_ready"
-    assert confirmed["committed"] is False
-    assert confirmed["awaiting_client_vault_write"] is True
-    directive_entry = confirm_state[f"{STATE_PENDING_DIRECTIVE}:finance.commit_portfolio_artifact"]
-    assert directive_entry["payload"]["actionId"] == "finance.commit_portfolio_artifact"
-    slots = directive_entry["payload"]["slots"]
-    assert slots["artifact_id"] == art_id
-    assert slots["file_name"] == "schwab_statement.csv"
-    assert len(slots["portfolio"]["holdings"]) == 2
-    assert slots["portfolio"]["holdings"][1]["symbol"] == "PRIVX"
-    assert slots["portfolio"]["holdings"][1]["price"] is None
+    assert "stage_statement_import_artifact" not in portfolio_route_src
+    assert "get_owner_statement_artifact_service" not in portfolio_route_src
+
+
+@pytest.mark.asyncio
+async def test_proof2b_zero_raw_statement_bytes_remain_on_hub_after_finish_fail_or_cancel():
+    """Proof 2: no raw statement bytes remain on the hub after parsing finishes, fails, or is cancelled."""
+    import asyncio
+
+    from api.routes.kai._streaming import CanonicalSSEStream
+    from api.routes.kai.import_run_manager import KaiPortfolioImportRunManager
+
+    raw_sentinel = b"Account,Symbol,Quantity,Value\nSECRET_ACCT_998877,NVDA,50,6800.00\n"
+    sentinel_text = "SECRET_ACCT_998877"
+    manager = KaiPortfolioImportRunManager(retention_seconds=60, store=False)
+
+    def _assert_zero_raw_bytes(run_record: Any) -> None:
+        assert run_record.content == b""
+        serialized = json.dumps(
+            {
+                "public": run_record.to_public_dict(),
+                "events": run_record.events,
+                "terminal_frame": run_record.terminal_frame,
+            },
+            default=str,
+        )
+        assert sentinel_text not in serialized
+
+    # 1. Finish (completed)
+    async def _complete_gen(run_rec, _req):
+        stream = CanonicalSSEStream("portfolio_import")
+        yield stream.event("stage", {"stage": "extracting", "progress_pct": 25})
+        yield stream.event(
+            "complete",
+            {
+                "portfolio_data_v2": {
+                    "holdings": [{"symbol": "NVDA", "quantity": 50, "market_value": 6800.0}]
+                },
+                "success": True,
+            },
+            terminal=True,
+        )
+
+    _, completed_run = await manager.start_or_get_active(
+        user_id="owner-complete",
+        filename="statement.csv",
+        content=raw_sentinel,
+        is_csv_upload=True,
+        generator_factory=_complete_gen,
+    )
+    assert completed_run.worker_task is not None
+    await completed_run.worker_task
+    assert completed_run.status == "completed"
+    _assert_zero_raw_bytes(completed_run)
+
+    # 2. Fail (error)
+    async def _failing_gen(run_rec, _req):
+        stream = CanonicalSSEStream("portfolio_import")
+        yield stream.event("stage", {"stage": "extracting", "progress_pct": 10})
+        raise RuntimeError("corrupt pdf table")
+
+    _, failed_run = await manager.start_or_get_active(
+        user_id="owner-fail",
+        filename="broken.pdf",
+        content=raw_sentinel,
+        is_csv_upload=False,
+        generator_factory=_failing_gen,
+    )
+    assert failed_run.worker_task is not None
+    await failed_run.worker_task
+    assert failed_run.status == "failed"
+    _assert_zero_raw_bytes(failed_run)
+
+    # 3. Cancel (cancel_run mid-stream)
+    started_evt = asyncio.Event()
+
+    async def _slow_gen(run_rec, req):
+        stream = CanonicalSSEStream("portfolio_import")
+        yield stream.event("stage", {"stage": "extracting", "progress_pct": 15})
+        started_evt.set()
+        for _ in range(50):
+            if await req.is_disconnected():
+                return
+            await asyncio.sleep(0.02)
+
+    _, canceled_run = await manager.start_or_get_active(
+        user_id="owner-cancel",
+        filename="slow.pdf",
+        content=raw_sentinel,
+        is_csv_upload=False,
+        generator_factory=_slow_gen,
+    )
+    await asyncio.wait_for(started_evt.wait(), timeout=2.0)
+    await manager.cancel_run(run_id=canceled_run.run_id, user_id="owner-cancel")
+    assert canceled_run.worker_task is not None
+    await canceled_run.worker_task
+    assert canceled_run.status == "canceled"
+    _assert_zero_raw_bytes(canceled_run)
 
 
 @pytest.mark.asyncio
@@ -1065,6 +1118,384 @@ async def test_proof3_live_analyze_route_reaches_adk_committee_and_enforces_evid
     )
     assert unavailable_resp.status_code == 503, unavailable_resp.text
     assert unavailable_resp.json()["detail"]["dependency"] == "stock_committee"
+
+
+@pytest.mark.asyncio
+async def test_proof3b_live_analyze_run_start_stream_reaches_adk_committee_resume_cancel_and_evidence_gate(
+    shared_hub_owner, vault_owner_token_for_user, monkeypatch
+):
+    """Proof 3 (Product Debate Screen): POST /api/kai/analyze/run/start reaches ADK committee with progress events, resume, cancel, and insufficient-evidence gate."""
+    import asyncio
+
+    import httpx
+    from fastapi import FastAPI
+
+    from api.routes.kai import run_manager as run_manager_mod
+    from api.routes.kai import stream as stream_mod
+    from api.routes.kai.run_manager import KaiAnalyzeRunManager
+    from hushh_mcp.agents.kai import debate_engine as de_mod
+    from hushh_mcp.agents.kai import stock_committee_adk as committee_mod
+    from hushh_mcp.one_adk import finance_market_tools as fmt
+    from hushh_mcp.services.consent_db import ConsentDBService
+
+    committee_mod.clear_committee_caches()
+    monkeypatch.setattr(ConsentDBService, "is_token_active", AsyncMock(return_value=True))
+    monkeypatch.setattr(ConsentDBService, "log_operation", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        run_manager_mod,
+        "FeedService",
+        lambda: SimpleNamespace(record_event=lambda **_kw: None),
+    )
+
+    local_run_manager = KaiAnalyzeRunManager(retention_seconds=60, store=False)
+    monkeypatch.setattr(stream_mod, "_RUN_MANAGER", local_run_manager)
+    monkeypatch.setattr(
+        stream_mod,
+        "get_symbol_master_service",
+        lambda: SimpleNamespace(
+            classify=lambda sym: SimpleNamespace(
+                reason="symbol_master_match", tradable=sym.upper() == "NVDA"
+            ),
+            get_ticker_metadata=lambda sym: {
+                "title": "NVIDIA CORP",
+                "sector_primary": "Technology",
+                "industry_primary": "Semiconductors",
+                "sic_description": "SEMICONDUCTORS & RELATED DEVICES",
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "get_renaissance_service",
+        lambda: SimpleNamespace(
+            get_analysis_context=AsyncMock(
+                return_value={
+                    "ticker": "NVDA",
+                    "company_name": "NVIDIA Corporation",
+                    "tier": "KING",
+                    "is_investable": True,
+                    "is_avoid": False,
+                    "conviction_weight": 0.85,
+                    "recommendation_bias": "BUY",
+                    "investment_thesis": "Leading AI accelerator ecosystem.",
+                    "sector": "Semiconductors",
+                    "sector_peers": ["AMD", "AVGO"],
+                }
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "get_pkm_service",
+        lambda: SimpleNamespace(
+            get_index_v2=AsyncMock(
+                return_value=SimpleNamespace(
+                    domain_summaries={
+                        "financial": {"holdings_count": 3, "risk_profile": "balanced"}
+                    }
+                )
+            )
+        ),
+    )
+    monkeypatch.setattr(stream_mod, "is_gemini_ready", lambda: True)
+    monkeypatch.setattr(
+        fmt,
+        "get_cached_stock_verdict",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "ticker": "NVDA",
+                "quote": {
+                    "name": "NVIDIA Corporation",
+                    "price": 136.25,
+                    "pe_ratio": 44.2,
+                    "market_cap": 3_340_000_000_000.0,
+                    "analyst_target_price": 165.0,
+                    "change_percent_today": 1.85,
+                    "source": "shared_quote_cache",
+                    "as_of": "2026-12-15T08:00:00Z",
+                },
+                "screening": {
+                    "is_investable": True,
+                    "is_avoid": False,
+                    "sector_peers": ["AMD", "AVGO"],
+                },
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "fetch_shared_sec_facts",
+        AsyncMock(
+            return_value={
+                "ticker": "NVDA",
+                "source": "SEC EDGAR",
+                "filing_date": "2026-02-26",
+                "latest_10k": {"revenue": 130_497_000_000, "net_income": 72_880_000_000},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "fetch_shared_news",
+        AsyncMock(
+            return_value=[
+                {
+                    "title": "NVIDIA data center revenue accelerates",
+                    "source": "Reuters",
+                    "published_at": "2026-12-14T15:00:00Z",
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "fetch_shared_peer_quotes",
+        AsyncMock(
+            return_value={
+                "AMD": {"ticker": "AMD", "price": 141.2, "pe_ratio": 36.1},
+                "AVGO": {"ticker": "AVGO", "price": 182.4, "pe_ratio": 34.8},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "enrich_quote_with_shared_company_facts",
+        AsyncMock(side_effect=lambda _sym, q: dict(q) if isinstance(q, dict) else None),
+    )
+
+    committee_calls: list[dict[str, Any]] = []
+    real_run_committee = committee_mod.run_kai_stock_committee
+
+    async def _instrumented_stream_committee(**kwargs):
+        committee_calls.append(
+            {
+                "ticker": kwargs.get("ticker"),
+                "has_sec": bool((kwargs.get("dossier") or {}).get("sec_facts")),
+                "news_count": len((kwargs.get("dossier") or {}).get("news") or []),
+                "peer_count": len((kwargs.get("dossier") or {}).get("peer_quotes") or {}),
+            }
+        )
+        kwargs["stage1_sub_agents"] = [
+            _StubSpecialist(
+                name="kai_fundamental_analyst",
+                state_key=committee_mod.TEMP_KEY_FUNDAMENTAL,
+                payload={
+                    "recommendation": "buy",
+                    "confidence": 0.85,
+                    "summary": "10-K revenue and cash flow support durable growth.",
+                },
+                calls=[],
+            ),
+            _StubSpecialist(
+                name="kai_sentiment_analyst",
+                state_key=committee_mod.TEMP_KEY_SENTIMENT,
+                payload={
+                    "recommendation": "bullish",
+                    "confidence": 0.78,
+                    "summary": "Hyperscale demand headlines remain constructive.",
+                },
+                calls=[],
+            ),
+            _StubSpecialist(
+                name="kai_valuation_analyst",
+                state_key=committee_mod.TEMP_KEY_VALUATION,
+                payload={
+                    "recommendation": "buy",
+                    "confidence": 0.76,
+                    "valuation_verdict": "undervalued",
+                    "summary": "Multiple attractive vs AMD and AVGO peers.",
+                },
+                calls=[],
+            ),
+        ]
+        kwargs["synthesis_agent"] = _StubSpecialist(
+            name="kai_synthesis_agent",
+            state_key=committee_mod.TEMP_KEY_DECISION_CARD,
+            payload={
+                "thesis": "Buy NVDA on verified 10-K filings, news catalysts, and peer valuation.",
+                "key_drivers": ["Data-center revenue growth"],
+                "key_risks": ["Supply tightness"],
+            },
+            calls=[],
+        )
+        return await real_run_committee(**kwargs)
+
+    monkeypatch.setattr(de_mod, "run_kai_stock_committee", _instrumented_stream_committee)
+
+    def _parse_sse(raw_text: str) -> list[dict[str, Any]]:
+        envelopes: list[dict[str, Any]] = []
+        for line in raw_text.splitlines():
+            if line.startswith("data:"):
+                payload_text = line[len("data:") :].strip()
+                if payload_text:
+                    envelopes.append(json.loads(payload_text))
+        return envelopes
+
+    app = FastAPI()
+    app.include_router(stream_mod.router, prefix="/api/kai")
+    owner = "stream-committee-owner"
+    token = vault_owner_token_for_user(owner)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        # 1. Start via live POST /api/kai/analyze/run/start -> stream progress events -> reaches ADK committee.
+        debate_context_payload = {
+            "holdings": [
+                {"symbol": "NVDA", "quantity": 10, "price": 136.25, "market_value": 1362.5}
+            ],
+            "debate_context": {
+                "portfolio_snapshot": {"holdings_count": 1, "total_value": 1362.5},
+                "coverage": {"holdings_coverage": 1.0},
+            },
+        }
+        start_resp = await client.post(
+            "/api/kai/analyze/run/start",
+            json={
+                "user_id": owner,
+                "ticker": "NVDA",
+                "debate_session_id": "debate-sess-1",
+                "risk_profile": "balanced",
+                "context": debate_context_payload,
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert start_resp.status_code == 200, start_resp.text
+        run_id = start_resp.json()["run"]["run_id"]
+
+        stream_resp = await client.get(
+            f"/api/kai/analyze/run/{run_id}/stream",
+            params={"user_id": owner, "cursor": 0},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert stream_resp.status_code == 200, stream_resp.text
+        frames = _parse_sse(stream_resp.text)
+        events = [f["event"] for f in frames]
+        assert "start" in events
+        assert events.count("agent_start") == 3
+        assert events.count("agent_complete") == 3, frames[-1]
+        assert "round_start" in events
+        assert "debate_round" in events
+        assert events[-1] == "decision"
+        decision_payload = frames[-1]["payload"]
+        assert decision_payload["decision"] == "buy"
+        assert decision_payload["committee_artifact_id"].startswith("kai_committee_nvda_")
+        assert (
+            decision_payload["raw_card"]["alphaagents_trace"]["protocol"]
+            == "adk_alphaagents_committee"
+        )
+        assert len(committee_calls) == 1
+        assert committee_calls[0] == {
+            "ticker": "NVDA",
+            "has_sec": True,
+            "news_count": 1,
+            "peer_count": 2,
+        }
+
+        # 2. Cursor resume replays only frames strictly after cursor=3 through terminal decision.
+        resume_resp = await client.get(
+            f"/api/kai/analyze/run/{run_id}/stream",
+            params={"user_id": owner, "cursor": 3},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert resume_resp.status_code == 200, resume_resp.text
+        resumed = _parse_sse(resume_resp.text)
+        assert len(resumed) == len(frames) - 3
+        assert resumed[0]["seq"] == 4
+        assert resumed[-1]["event"] == "decision"
+
+        # 3. Too little evidence via POST /api/kai/analyze/run/start emits terminal COMMITTEE_INSUFFICIENT_EVIDENCE (no decision vote!).
+        monkeypatch.setattr(stream_mod, "fetch_shared_sec_facts", AsyncMock(return_value=None))
+        monkeypatch.setattr(stream_mod, "fetch_shared_news", AsyncMock(return_value=[]))
+        monkeypatch.setattr(stream_mod, "fetch_shared_peer_quotes", AsyncMock(return_value={}))
+
+        start_low = await client.post(
+            "/api/kai/analyze/run/start",
+            json={
+                "user_id": owner,
+                "ticker": "NVDA",
+                "debate_session_id": "debate-sess-low-evidence",
+                "risk_profile": "balanced",
+                "context": debate_context_payload,
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert start_low.status_code == 200, start_low.text
+        low_run_id = start_low.json()["run"]["run_id"]
+        low_stream = await client.get(
+            f"/api/kai/analyze/run/{low_run_id}/stream",
+            params={"user_id": owner, "cursor": 0},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert low_stream.status_code == 200, low_stream.text
+        low_frames = _parse_sse(low_stream.text)
+        assert all(f["event"] != "decision" for f in low_frames)
+        assert low_frames[-1]["event"] == "error"
+        assert low_frames[-1]["payload"]["code"] == "COMMITTEE_INSUFFICIENT_EVIDENCE"
+        assert set(low_frames[-1]["payload"]["unavailable_specialists"]) == {
+            "fundamental",
+            "sentiment",
+        }
+        # Committee was NOT even invoked when evidence was insufficient!
+        assert len(committee_calls) == 1
+
+        # 4. Cooperative cancel via POST /api/kai/analyze/run/{run_id}/cancel stops an in-flight committee run cleanly.
+        monkeypatch.setattr(
+            stream_mod,
+            "fetch_shared_sec_facts",
+            AsyncMock(
+                return_value={
+                    "ticker": "NVDA",
+                    "source": "SEC EDGAR",
+                    "latest_10k": {"revenue": 130_497_000_000},
+                }
+            ),
+        )
+        monkeypatch.setattr(
+            stream_mod,
+            "fetch_shared_news",
+            AsyncMock(return_value=[{"title": "NVIDIA update", "source": "Reuters"}]),
+        )
+        entered_committee = asyncio.Event()
+
+        async def _slow_committee(**kwargs):
+            del kwargs
+            entered_committee.set()
+            await asyncio.sleep(30.0)
+            return {"status": "committee_unavailable"}
+
+        monkeypatch.setattr(de_mod, "run_kai_stock_committee", _slow_committee)
+
+        cancel_start = await client.post(
+            "/api/kai/analyze/run/start",
+            json={
+                "user_id": owner,
+                "ticker": "NVDA",
+                "debate_session_id": "debate-sess-cancel",
+                "risk_profile": "balanced",
+                "context": debate_context_payload,
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert cancel_start.status_code == 200, cancel_start.text
+        cancel_run_id = cancel_start.json()["run"]["run_id"]
+        await asyncio.wait_for(entered_committee.wait(), timeout=5.0)
+        cancel_resp = await client.post(
+            f"/api/kai/analyze/run/{cancel_run_id}/cancel",
+            params={"user_id": owner},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert cancel_resp.status_code == 200, cancel_resp.text
+        cancel_stream = await client.get(
+            f"/api/kai/analyze/run/{cancel_run_id}/stream",
+            params={"user_id": owner, "cursor": 0},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert cancel_stream.status_code == 200, cancel_stream.text
+        cancel_frames = _parse_sse(cancel_stream.text)
+        assert cancel_frames[-1]["event"] == "aborted"
+        assert cancel_frames[-1]["payload"]["code"] == "ANALYZE_RUN_CANCELED"
+    await local_run_manager.stop_retention()
 
 
 @pytest.mark.asyncio

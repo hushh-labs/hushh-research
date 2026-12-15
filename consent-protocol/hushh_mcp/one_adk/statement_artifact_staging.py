@@ -36,27 +36,6 @@ SUPPORTED_STATEMENT_MIME_TYPES = frozenset(
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 MANIFEST_SUFFIX = ".manifest.json"
 COMMIT_RECEIPT_PREFIX = "commit_"
-OWNER_STAGING_SESSION_ID = "__owner_statement_staging__"
-
-_OWNER_STATEMENT_ARTIFACT_SERVICES: dict[str, PodEncryptedArtifactService] = {}
-
-
-def get_owner_statement_artifact_service(owner_id: str) -> PodEncryptedArtifactService:
-    """Return the owner-isolated PodEncryptedArtifactService shared between upload staging and chat tools."""
-    clean_owner = str(owner_id or "").strip()
-    if not clean_owner:
-        raise ValueError("owner_id is required for statement artifact staging.")
-    existing = _OWNER_STATEMENT_ARTIFACT_SERVICES.get(clean_owner)
-    if existing is None:
-        existing = PodEncryptedArtifactService(owner_id=clean_owner)
-        _OWNER_STATEMENT_ARTIFACT_SERVICES[clean_owner] = existing
-    return existing
-
-
-def clear_owner_statement_artifact_services() -> None:
-    """Clear in-process owner statement staging services (primarily for tests)."""
-    _OWNER_STATEMENT_ARTIFACT_SERVICES.clear()
-
 
 PortfolioVaultCommitHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
@@ -510,6 +489,20 @@ async def commit_staged_statement_artifact(
         },
     )
 
+    # Clear raw uploaded statement bytes and staging manifest after confirmed commit.
+    delete_fn = getattr(artifact_service, "delete_artifact", None)
+    if callable(delete_fn):
+        for stale_name in (artifact_id, _manifest_filename(artifact_id)):
+            try:
+                await delete_fn(
+                    app_name=app_name,
+                    user_id=owner_id,
+                    session_id=session_id,
+                    filename=stale_name,
+                )
+            except Exception:  # noqa: BLE001 - best-effort raw byte cleanup
+                pass
+
     return {
         "status": "ok",
         "committed": True,
@@ -530,13 +523,10 @@ async def commit_staged_statement_artifact(
 __all__ = [
     "COMMIT_RECEIPT_PREFIX",
     "MANIFEST_SUFFIX",
-    "OWNER_STAGING_SESSION_ID",
     "PortfolioVaultCommitHandler",
     "SUPPORTED_STATEMENT_MIME_TYPES",
-    "clear_owner_statement_artifact_services",
     "commit_staged_statement_artifact",
     "compute_holding_diff_preview",
-    "get_owner_statement_artifact_service",
     "load_staged_statement_manifest",
     "stage_statement_import_artifact",
 ]
