@@ -25,7 +25,7 @@
       "meaning": "Explicitly retries rendering one failed document, information or location card in the current conversation. The card rechecks its existing participant, vault and consent guards; retry does not resend a request or change sharing permissions.",
       "aliases": [],
       "search_keywords": ["messages", "retry", "unavailable card"],
-      "risk_level": "low",
+      "risk_level": "medium",
       "execution_policy": "manual_only",
       "execution_target": {
         "status": "unwired",
