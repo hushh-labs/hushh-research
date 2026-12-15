@@ -498,7 +498,10 @@ export function AgentHistorySidebar({
               title={title}
             >
               <span className="flex min-w-0 items-center gap-2">
-              <span data-agent-history-row-title className="min-w-0 truncate text-[13.5px] leading-[1.35]">
+              <span data-agent-history-row-title className={cn(
+                "min-w-0 text-[13.5px] leading-[1.35]",
+                isMobileMode ? "whitespace-normal [overflow-wrap:anywhere]" : "truncate",
+              )}>
                 {title}
               </span>
 
@@ -1002,6 +1005,7 @@ export function AgentHistorySidebar({
                 className={footerButtonClassName}
                 contentClassName={isMobileMode ? "gap-[var(--app-side-pane-row-gap)] sm:gap-[var(--app-side-pane-row-gap)]" : undefined}
                 onClick={(event) => onOpenConnectors(event.currentTarget)}
+                data-chat-connectors-button
                 aria-label="Open Connectors"
                 title={railMode ? "Connectors" : undefined}
               >

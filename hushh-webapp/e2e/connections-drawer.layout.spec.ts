@@ -281,9 +281,11 @@ for (const width of [390, 1440])
     // The shipped section uses Profile's reading-width shell. Keep this
     // bounded on desktop and viewport-wide without overflow on a phone.
     await page.setViewportSize({ width, height: 820 });
+    await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
     await page.evaluate(() => (window as unknown as { __renderConnectorsSettingsPage: () => void }).__renderConnectorsSettingsPage());
     const shell = page.locator('main[data-app-shell-width]');
-    await expect(shell.getByRole("heading", { name: "Connected" })).toBeVisible();
+    await expect(shell.getByRole("heading", { name: "Google Workspace", exact: true })).toBeVisible();
+    await expect(shell.getByRole("button", { name: /^Gmail Connected/ })).toBeVisible();
     const readingMeasure = await page.evaluate(() => {
       // Ask CSS to resolve the authored measure; custom properties preserve
       // their units, so multiplying a px value by the root font size is wrong.
@@ -296,7 +298,7 @@ for (const width of [390, 1440])
     });
     expect(readingMeasure).toBeGreaterThan(0);
     const rootFontSize = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).fontSize));
-    expect(readingMeasure).toBeCloseTo(54 * rootFontSize, 0);
+    expect(readingMeasure).toBeCloseTo(47.5 * rootFontSize, 0);
     const box = (await shell.boundingBox())!;
     if (width > readingMeasure) {
       expect(box.width).toBeCloseTo(readingMeasure, 0);
@@ -952,14 +954,35 @@ for (const width of [390, 768])
 
 for (const theme of ["light", "dark"] as const)
   test(`chat sidebar closes from its own control and returns focus to the trigger in ${theme}`, async ({ page }) => {
+    await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
     await verifyChatHeaderControls(page, theme);
   });
+
+test("History keyboard focus follows connector detail and returns to its origin", async ({ page }) => {
+  await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
+  const opener = page.getByRole("button", { name: "Open drawer", exact: true });
+  await opener.press("Enter");
+  const openConnectors = page.getByRole("button", { name: "Open Connectors", exact: true });
+  await expect(openConnectors).toBeFocused();
+  await page.keyboard.press("Enter");
+  const drawer = page.getByRole("dialog", { name: "Connectors", exact: true });
+  const row = drawer.getByTestId("private-connector-row-gmail").getByRole("button", { name: /^Gmail\b/ });
+  await row.press("Enter");
+  await expect(drawer.getByRole("heading", { name: "Gmail", exact: true })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(row).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(openConnectors).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(opener).toBeFocused();
+});
 
 for (const width of [320, 390, 768, 1440])
   test(`mounted drawer retains chat and wraps controls at ${width}px`, async ({
     page,
   }, testInfo) => {
     await page.setViewportSize({ width, height: 820 });
+    await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
     const draft = page.getByRole("textbox", { name: "Chat draft" });
     await draft.fill("Keep my unsent draft");
     const handle = await draft.elementHandle();
@@ -992,26 +1015,31 @@ for (const width of [320, 390, 768, 1440])
         return Math.abs(box.y + box.height - 820);
       }).toBeLessThan(2);
     }
-    await expect(drawer.getByRole("heading", { name: "Connected" })).toBeVisible();
     const overlay = page.locator('[data-slot="dialog-overlay"], [data-slot="sheet-overlay"]').last();
     await expect(overlay).toBeVisible();
     expect(await overlay.evaluate((element) => getComputedStyle(element).backdropFilter)).toContain("blur(");
-    await expect(drawer.getByRole("heading", { name: "Available" })).toBeVisible();
-    for (const [connector, account, names] of [
-      ["Gmail", "mail-owner@synthetic.invalid", ["Disconnect Mail"]],
-      ["Google Drive", "drive-owner@synthetic.invalid", ["Disconnect Drive", "Choose files"]],
+    await expect(drawer.getByRole("heading", { name: "Google Workspace", exact: true })).toBeVisible();
+    for (const [connector, label, status, names] of [
+      ["gmail", "Gmail", "Connected", ["Add another account", "Disconnect"]],
+      ["drive", "Google Drive", "Not connected", ["Connect"]],
     ] as const) {
-      await drawer.getByRole("button", { name: new RegExp(`^${connector}\\b`) }).click();
-      await expect(drawer.locator(`[data-connector-detail="${connector === "Gmail" ? "gmail" : "google_drive"}"]`)).toBeFocused();
-      await expect(drawer.getByText(account)).toBeVisible();
-      if (connector === "Google Drive") {
+      const row = drawer.getByTestId(`private-connector-row-${connector}`).getByRole("button", { name: new RegExp(`^${label}\\b`) });
+      await expect(row).toHaveAccessibleName(new RegExp(`^${label} ${status}`));
+      await row.click();
+      const detail = drawer.getByTestId(`private-connector-detail-${connector}`);
+      await expect(drawer.getByRole("heading", { name: label, exact: true })).toBeFocused();
+      await expect(detail).toBeVisible();
+      await expect(detail.getByText("Connection", { exact: true })).toBeVisible();
+      if (connector === "drive") {
+        await expect(detail.getByText("Not connected", { exact: true })).toBeVisible();
         await expect(drawer.getByRole("button", { name: "Retry Drive" })).toHaveCount(0);
-        if (width === 1440) await testInfo.attach("Drive connected details", {
-          body: await page.screenshot({ path: testInfo.outputPath("drive-connected-details.png") }),
+        await expect(drawer.getByRole("button", { name: "Choose files" })).toHaveCount(0);
+      }
+      if (connector === "drive" && width === 1440) {
+        await testInfo.attach("Drive connection details", {
+          body: await page.screenshot({ path: testInfo.outputPath("drive-connection-details.png") }),
           contentType: "image/png",
         });
-        await expect(drawer.getByRole("button", { name: "Choose files", exact: true })).not.toBeVisible();
-        await drawer.getByText("Previously added files", { exact: true }).click();
       }
       for (const name of names) {
         const button = drawer.getByRole("button", { name, exact: true });
@@ -1022,7 +1050,7 @@ for (const width of [320, 390, 768, 1440])
         expect(bounds.x + bounds.width).toBeLessThanOrEqual(width + 1);
       }
       await drawer.getByRole("button", { name: "Back to connectors" }).click();
-      await expect(drawer.getByTestId(`profile-connector-row-${connector === "Gmail" ? "gmail" : "google_drive"}`).getByRole("button").first()).toBeFocused();
+      await expect(row).toBeFocused();
     }
     for (const name of ["Gmail", "Google Drive"]) {
       const button = drawer.getByRole("button", { name: new RegExp(`^${name}\\b`) });
@@ -1072,6 +1100,7 @@ for (const width of [320, 390, 768, 1440])
 for (const width of [320, 390, 1440])
   test(`connectors remain scrollable with a short ${width}px viewport`, async ({ page }) => {
     await page.setViewportSize({ width, height: 440 });
+    await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
     await page.getByRole("button", { name: "Open drawer", exact: true }).click();
     await page.getByLabel("Open Connectors", { exact: true }).click();
 
@@ -1080,7 +1109,7 @@ for (const width of [320, 390, 1440])
     await expect(dialog.getByRole("banner").getByRole("heading", { name: "One access", exact: true })).toBeVisible();
     await expect.poll(() => scrollRegion.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
 
-    const plaid = dialog.getByTestId("profile-connector-row-plaid").getByRole("button").first();
+    const plaid = dialog.getByTestId("private-connector-row-plaid").getByRole("button", { name: /Plaid/ });
     await plaid.scrollIntoViewIfNeeded();
     await expect(plaid).toBeVisible();
     const action = await plaid.boundingBox();
@@ -1096,6 +1125,7 @@ for (const width of [320, 390, 1440])
 for (const width of [390, 768, 1024]) {
   test(`dismissing Connectors returns the next hamburger open to chat history at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 820 });
+    await page.evaluate(() => { document.documentElement.dataset.privateConnectors = "true"; });
     const hamburger = page.getByRole("button", { name: "Open drawer", exact: true });
     const connectors = page.getByRole("dialog", { name: "Connectors", exact: true });
     const chats = page.getByRole("dialog", { name: "Agent chat history", exact: true });
