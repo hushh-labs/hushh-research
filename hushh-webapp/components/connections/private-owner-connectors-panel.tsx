@@ -106,7 +106,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                   description={accountStatus}
                   textOverflow="truncate"
                   trailing={
-                    account.status === "needs_reauth" ? (
+                    account.custody === "hub" ? undefined : account.status === "needs_reauth" ? (
                       <Button
                         variant="outline"
                         size="row"
@@ -151,7 +151,7 @@ export function PrivateOwnerConnectorsPanel(props: {
               Allow changes
             </Button>
           ) : null}
-          {!(showGoogleAccounts && entryAccounts.length > 1) ? (
+          {!entry.canConnect && !entry.canDisconnect ? null : !(showGoogleAccounts && entryAccounts.length > 1) ? (
             <Button
               variant={entry.connected ? "outline" : "default"}
               size="compact"
@@ -290,7 +290,7 @@ export function PrivateOwnerConnectorsPanel(props: {
           key: account.accountId,
           email: account.email || "Google account",
           status: accountStatus,
-          primaryAction: account.status === "needs_reauth"
+          primaryAction: account.custody === "hub" ? undefined : account.status === "needs_reauth"
             ? {
                 label: accountBusy ? "Working…" : "Reconnect",
                 disabled,
@@ -322,9 +322,9 @@ export function PrivateOwnerConnectorsPanel(props: {
       actions: [
         ...(entry.canAddAccount ? [{ label: "Add another account", disabled, run: () => { void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount()); } }] : []),
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),
-        { label: google.busy === entry.connector ? "Working…" : entry.connected ? (entryAccounts.length > 1 ? "Disconnect all" : "Disconnect") : "Connect", disabled,
-          destructive: entry.connected, run: () => { void google.run(entry.connector, entry.connected); } },
-        { label: "Refresh", disabled, run: () => { void google.refresh({ force: true, includeAccounts: true }); } },
+        ...(!entry.canConnect && !entry.canDisconnect ? [] : [{ label: google.busy === entry.connector ? "Working…" : entry.connected ? (entryAccounts.length > 1 ? "Disconnect all" : "Disconnect") : "Connect", disabled,
+          destructive: entry.connected, run: () => { void google.run(entry.connector, entry.connected); } }]),
+        { label: "Refresh", disabled: disabled || refreshingGoogle, run: triggerGoogleRefresh },
       ] } : selected === "plaid" ? plaid.detailPresentation
       : selected === "stripe" ? { kind: "private-stripe", status: stripe.checking ? "Checking Stripe tools and Sandbox account…" : STRIPE_CONNECTION_STATUS[stripe.status],
       purpose: "Use Payments and earnings to fund purchases and receive earnings. Stripe tool sign-in is optional for sharing.", message: "", busy: stripe.busy || stripe.checking,

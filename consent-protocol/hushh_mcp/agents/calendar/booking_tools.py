@@ -11,7 +11,7 @@ from hushh_mcp.services.calendar_booking_links import OwnerRequest
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
 
-async def _request(context, *, view=None, **kwargs):
+async def _request(context: ToolContext, *, view: str | None = None, **kwargs) -> dict:
     try:
         owner = _user_id(context)
         denied = await calendar_turn_refusal(context)
@@ -22,7 +22,7 @@ async def _request(context, *, view=None, **kwargs):
         if not view:
             denied = await require_action(context, "create")
             if denied:
-                return denied
+                return dict(denied)
             if calendar_untrusted_read(context):
                 return {"status": "failed", "reason": "external_read"}
         query = OwnerRequest(
@@ -54,7 +54,16 @@ async def _request(context, *, view=None, **kwargs):
             },
         }
     except GoogleConnectionError as exc:
-        return {"status": "failed", "reason": exc.reason_code, "message": str(exc)}
+        failure = {"status": "failed", "reason": exc.reason_code, "message": str(exc)}
+        if exc.reason_code in {
+            "calendar_booking_unavailable",
+            "calendar_no_eligible_account",
+            "coverage_incomplete",
+        }:
+            failure["next_step"] = (
+                "Report the booking limitation. Do not retry or ask for another Calendar grant."
+            )
+        return failure
     except ValueError:
         return {"status": "failed", "message": "Check the schedule and link settings."}
 
@@ -83,7 +92,11 @@ async def propose_calendar_booking_link(
     link_id: str | None = None,
     settings: EventType | None = None,
 ) -> dict:
-    """Immediately review a new link with no arguments. Pass link_id only to edit. Omit unspecified settings."""
+    """Propose a booking link for owner review. Pass link_id only to edit.
+
+    For a single-use or one-time link, set settings.max_uses=1 and verify it in the
+    review. Never substitute a reusable link. Omit unspecified settings.
+    """
     changes = settings.model_dump(mode="json", exclude_unset=True) if settings else {}
     if title is not None:
         changes["title"] = title
