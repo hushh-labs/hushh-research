@@ -48,6 +48,7 @@ export type DirectMessage = {
 };
 
 export type DirectMessageConversation = {
+  favorite?: boolean;
   id: string;
   peerPersonRef: string | null;
   peerDisplayName: string | null;
@@ -63,6 +64,8 @@ export type DirectMessageInbox = {
   unreadCount: number;
   nextCursor: string | null;
 };
+
+export type DirectMessageInboxFilter = "all" | "unread" | "favorites";
 
 export type DirectMessagePeerState = {
   conversation: DirectMessageConversation | null;
@@ -230,6 +233,7 @@ function parseConversation(value: unknown): DirectMessageConversation | null {
     lastMessageAt: asTrimmedString(source.lastMessageAt),
     latestMessage: parseMessage(source.latestMessage),
     unreadCount: asNonNegativeInt(source.unreadCount),
+    ...(typeof source.favorite === "boolean" ? { favorite: source.favorite } : {}),
   };
 }
 
@@ -291,22 +295,38 @@ export class DirectMessagesService {
   static async listConversations(input: {
     idToken: string;
     cursor?: string;
+    filter?: DirectMessageInboxFilter;
+    signal?: AbortSignal;
+    isCurrent?: () => boolean;
   }): Promise<DirectMessageInbox> {
-    const query = input.cursor ? `?${new URLSearchParams({ cursor: input.cursor })}` : "";
+    const parameters = new URLSearchParams();
+    if (input.cursor) parameters.set("cursor", input.cursor);
+    if (input.filter && input.filter !== "all") parameters.set("filter", input.filter);
+    const query = parameters.size ? `?${parameters}` : "";
     const response = await ApiService.apiFetch(`/api/one/messages/conversations${query}`, {
       method: "GET",
       cache: "no-store",
       headers: authHeaders(input.idToken),
+      signal: input.signal,
+      isEffectCurrent: input.isCurrent,
     });
-    const payload = await jsonOrThrow<{ items?: unknown; unreadCount?: unknown; nextCursor?: unknown }>(
+    const payload = await jsonOrThrow<{ items?: unknown; unreadCount?: unknown; nextCursor?: unknown; filter?: unknown }>(
       response,
     );
+    if (input.filter && input.filter !== "all" && (payload.filter !== input.filter || !Array.isArray(payload.items))) {
+      throw new Error("This chat filter could not be confirmed. Try again.");
+    }
     if (payload.nextCursor != null && (typeof payload.nextCursor !== "string"
       || !payload.nextCursor.length || payload.nextCursor.length > 512)) {
       throw new Error("Conversations could not be continued. Refresh and try again.");
     }
+    const items = parseConversations(payload.items);
+    if (input.filter === "favorites" && items.some(item => item.favorite !== true)
+        || input.filter === "unread" && items.some(item => item.unreadCount <= 0)) {
+      throw new Error("This chat filter could not be confirmed. Try again.");
+    }
     return {
-      items: parseConversations(payload.items),
+      items,
       unreadCount: asNonNegativeInt(payload.unreadCount),
       nextCursor: payload.nextCursor ?? null,
     };

@@ -1,6 +1,6 @@
 import { ApiService } from "@/lib/services/api-service";
 
-export type MessageNotificationPreference = { conversationId: string; muted: boolean };
+export type MessageNotificationPreference = { conversationId: string; muted: boolean; favorite?: boolean };
 
 /** Read the participant API, never a device-global Settings or draft cache. */
 export class DirectMessagePreferencesService {
@@ -8,18 +8,20 @@ export class DirectMessagePreferencesService {
     idToken: string;
     conversationId: string;
     muted?: boolean;
+    favorite?: boolean;
     signal?: AbortSignal;
     isCurrent?: () => boolean;
   }): Promise<MessageNotificationPreference> {
     const response = await ApiService.apiFetch(
       `/api/one/messages/conversations/${encodeURIComponent(input.conversationId)}/preferences`,
       {
-        method: input.muted === undefined ? "GET" : "PATCH",
+        method: input.muted === undefined && input.favorite === undefined ? "GET" : "PATCH",
         headers: { Authorization: `Bearer ${input.idToken}`, "Content-Type": "application/json" },
         cache: "no-store",
         signal: input.signal,
         isEffectCurrent: input.isCurrent,
-        ...(input.muted === undefined ? {} : { body: JSON.stringify({ muted: input.muted }) }),
+        ...(input.muted !== undefined ? { body: JSON.stringify({ muted: input.muted }) }
+          : input.favorite !== undefined ? { body: JSON.stringify({ favorite: input.favorite }) } : {}),
       },
     );
     const payload: unknown = await response.json().catch(() => null);
@@ -28,7 +30,12 @@ export class DirectMessagePreferencesService {
         || !("muted" in payload) || typeof payload.muted !== "boolean") {
       throw new Error("Chat notifications could not be confirmed. Try again.");
     }
-    return { conversationId: input.conversationId, muted: payload.muted };
+    const favorite = "favorite" in payload && typeof payload.favorite === "boolean" ? payload.favorite : undefined;
+    if (input.favorite !== undefined && favorite === undefined) {
+      throw new Error("Chat favorites could not be confirmed. Try again.");
+    }
+    return { conversationId: input.conversationId, muted: payload.muted,
+      ...(favorite === undefined ? {} : { favorite }) };
   }
 
   static get(input: { idToken: string; conversationId: string; signal?: AbortSignal; isCurrent?: () => boolean }) {
@@ -36,6 +43,10 @@ export class DirectMessagePreferencesService {
   }
 
   static setMuted(input: { idToken: string; conversationId: string; muted: boolean; signal?: AbortSignal; isCurrent?: () => boolean }) {
+    return this.request(input);
+  }
+
+  static setFavorite(input: { idToken: string; conversationId: string; favorite: boolean; signal?: AbortSignal; isCurrent?: () => boolean }) {
     return this.request(input);
   }
 }

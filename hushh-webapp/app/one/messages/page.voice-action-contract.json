@@ -20,6 +20,40 @@
   },
   "actions": [
     {
+      "action_id": "messages.filter_people_chats",
+      "label": "Filter People chats",
+      "meaning": "Shows All, Unread or Favorites while keeping the selected conversation open.",
+      "aliases": ["Unread chats", "Favorite chats"],
+      "search_keywords": ["messages", "all", "unread", "favorites", "filter"],
+      "risk_level": "low",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The visible People filters require the user's choice and current account.",
+        "intended_handler": "People chat filters"
+      },
+      "control_ids": ["messages-people-chat-filters"],
+      "state_exposure": [],
+      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+    },
+    {
+      "action_id": "messages.people_favorite_chat",
+      "label": "Add or remove a favorite chat",
+      "meaning": "Changes only this account's saved favorite for the selected People chat.",
+      "aliases": [],
+      "search_keywords": ["messages", "favorite", "chat"],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The current chat menu reads the saved setting before accepting an explicit change.",
+        "intended_handler": "MessageMuteMenuItem"
+      },
+      "control_ids": ["messages-people-favorite-chat"],
+      "state_exposure": [],
+      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+    },
+    {
       "action_id": "messages.people_mute_chat",
       "label": "Mute or unmute a People chat",
       "meaning": "Changes only this account's saved notifications for a participant chat after reading its current server setting.",

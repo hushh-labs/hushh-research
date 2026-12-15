@@ -52,6 +52,7 @@ const mocks = vi.hoisted(() => {
     listConversations: vi.fn(),
     getChatPreferences: vi.fn(),
     setChatMuted: vi.fn(),
+    setChatFavorite: vi.fn(),
     listConnectionsPage: vi.fn(),
     getConversationWithPerson: vi.fn(),
     getConversationMessages: vi.fn(),
@@ -128,7 +129,7 @@ vi.mock("@/hooks/use-auth", () => ({
 }));
 
 vi.mock("@/lib/services/direct-message-preferences-service", () => ({
-  DirectMessagePreferencesService: { get: mocks.getChatPreferences, setMuted: mocks.setChatMuted },
+  DirectMessagePreferencesService: { get: mocks.getChatPreferences, setMuted: mocks.setChatMuted, setFavorite: mocks.setChatFavorite },
 }));
 
 vi.mock("@/components/app-ui/app-page-shell", () => ({
@@ -302,8 +303,9 @@ describe("DirectMessagesPage", () => {
       canSend: true,
       disconnectedNotice: null,
     });
-    mocks.getChatPreferences.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: false });
+    mocks.getChatPreferences.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: false, favorite: false });
     mocks.setChatMuted.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: true });
+    mocks.setChatFavorite.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: false, favorite: true });
     mocks.getConversationMessages.mockResolvedValue({
       conversation: mocks.conversation,
       items: [],
@@ -397,6 +399,46 @@ describe("DirectMessagesPage", () => {
     };
     return { create, revoke, enterViewport, decode };
   }
+
+  it("filters the sidebar on the server while preserving the open conversation and All view", async () => {
+    const older = { ...mocks.conversation, id: "older-chat", peerPersonRef: "older-person", peerDisplayName: "Older unread", unreadCount: 1 };
+    mocks.listConversations.mockImplementation(async (input: { filter?: string }) => ({
+      items: input.filter === "unread" ? [older] : [mocks.conversation], nextCursor: null, unreadCount: 1,
+    }));
+    renderConnectionThread();
+    const composer = await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    const readCount = mocks.markConversationRead.mock.calls.length;
+    const filters = screen.getByRole("group", { name: "Filter People chats" });
+    fireEvent.click(within(filters).getByRole("button", { name: "Unread", exact: true }));
+    const list = screen.getByRole("navigation", { name: "Conversation list" });
+    expect(await within(list).findByRole("group", { name: "Older unread chat" })).toBeVisible();
+    expect(within(list).queryByRole("group", { name: "Ankit Kumar Singh chat" })).toBeNull();
+    expect(composer).toBeInTheDocument();
+    expect(mocks.listConversations).toHaveBeenCalledWith(expect.objectContaining({ filter: "unread", idToken: "test-token" }));
+    fireEvent.click(within(filters).getByRole("button", { name: "All", exact: true }));
+    expect(await within(list).findByRole("group", { name: "Ankit Kumar Singh chat" })).toBeVisible();
+    expect(mocks.markConversationRead).toHaveBeenCalledTimes(readCount);
+  });
+
+  it("removes a saved favorite immediately and keeps keyboard focus in the active filter", async () => {
+    let favorite = true;
+    mocks.getChatPreferences.mockImplementation(async () => ({ conversationId: "conversation-1", muted: false, favorite }));
+    mocks.setChatFavorite.mockImplementation(async () => { favorite = false; return { conversationId: "conversation-1", muted: false, favorite }; });
+    mocks.listConversations.mockImplementation(async (input: { filter?: string }) => ({
+      items: input.filter === "favorites" && !favorite ? [] : [{ ...mocks.conversation, favorite }], nextCursor: null, unreadCount: 0,
+    }));
+    renderConnectionThread();
+    await screen.findByRole("textbox", { name: "Message Ankit Kumar Singh" });
+    const filter = within(screen.getByRole("group", { name: "Filter People chats" })).getByRole("button", { name: "Favorites", exact: true });
+    fireEvent.click(filter);
+    const list = screen.getByRole("navigation", { name: "Conversation list" });
+    const row = await within(list).findByRole("group", { name: "Ankit Kumar Singh chat" });
+    fireEvent.keyDown(within(row).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Remove from favorites" }));
+    expect(await within(list).findByRole("heading", { name: "No favorite chats" })).toBeVisible();
+    expect(filter).toHaveFocus();
+    expect(mocks.setChatFavorite).toHaveBeenCalledWith(expect.objectContaining({ favorite: false, conversationId: "conversation-1" }));
+  });
 
   it("saves People mute from the existing chat menu with its current conversation", async () => {
     renderConnectionThread();

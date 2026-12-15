@@ -21,6 +21,15 @@ import { inspectVoiceMessage } from "@/lib/direct-messages/voice-message";
 import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
 
 describe("People notification preferences", () => {
+  it("requires a server-confirmed favorite and never sends unrelated settings", async () => {
+    apiFetch.mockResolvedValueOnce(Response.json({ conversationId: "chat", muted: true, favorite: true }));
+    await expect(DirectMessagePreferencesService.setFavorite({ idToken: "token", conversationId: "chat", favorite: true }))
+      .resolves.toEqual({ conversationId: "chat", muted: true, favorite: true });
+    expect(apiFetch).toHaveBeenLastCalledWith("/api/one/messages/conversations/chat/preferences", expect.objectContaining({ method: "PATCH", body: '{"favorite":true}' }));
+    apiFetch.mockResolvedValueOnce(Response.json({ conversationId: "chat", muted: false }));
+    await expect(DirectMessagePreferencesService.setFavorite({ idToken: "token", conversationId: "chat", favorite: false }))
+      .rejects.toThrow("favorites could not be confirmed");
+  });
   it("uses the participant endpoint and sends only an explicit boolean setter", async () => {
     apiFetch.mockResolvedValueOnce(Response.json({ conversationId: "chat/1", muted: true }));
     await expect(DirectMessagePreferencesService.setMuted({ idToken: "owner-token", conversationId: "chat/1", muted: true }))
@@ -72,6 +81,33 @@ const conversation = {
   },
   unreadCount: 1,
 };
+
+describe("Server-filtered People inbox", () => {
+  it.each(["unread", "favorites"] as const)("requests and verifies the whole %s collection", async filter => {
+    apiFetch.mockResolvedValueOnce(Response.json({ filter, items: [{ ...conversation, favorite: true }], unreadCount: 1, nextCursor: null }));
+    const result = await DirectMessagesService.listConversations({ idToken: "auth", filter, cursor: "continuation" });
+    expect(result.items[0]?.favorite).toBe(true);
+    expect(apiFetch).toHaveBeenLastCalledWith(`/api/one/messages/conversations?cursor=continuation&filter=${filter}`, expect.objectContaining({ method: "GET", cache: "no-store" }));
+  });
+
+  it("does not treat a legacy response that ignored the filter as an empty or matching collection", async () => {
+    apiFetch.mockResolvedValueOnce(Response.json({ items: [], unreadCount: 0 }));
+    await expect(DirectMessagesService.listConversations({ idToken: "auth", filter: "favorites" }))
+      .rejects.toThrow("filter could not be confirmed");
+  });
+
+  it.each(["unread", "favorites"] as const)("refuses rows that contradict the acknowledged %s filter", async filter => {
+    apiFetch.mockResolvedValueOnce(Response.json({ filter, items: [{ ...conversation, favorite: false, unreadCount: 0 }], nextCursor: null }));
+    await expect(DirectMessagesService.listConversations({ idToken: "auth", filter }))
+      .rejects.toThrow("filter could not be confirmed");
+  });
+
+  it("keeps an omitted favorite unknown in older conversation responses", async () => {
+    apiFetch.mockResolvedValueOnce(Response.json({ items: [conversation], unreadCount: 1 }));
+    const result = await DirectMessagesService.listConversations({ idToken: "auth" });
+    expect(result.items[0]).not.toHaveProperty("favorite");
+  });
+});
 
 describe("DirectMessagesService", () => {
   it("deletes the whole chat through the authenticated service and verifies the acknowledgment", async () => {

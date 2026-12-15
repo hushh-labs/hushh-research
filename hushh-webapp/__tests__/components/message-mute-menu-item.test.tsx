@@ -5,7 +5,7 @@ import { MessageMuteMenuItem } from "@/components/direct-messages/message-mute-m
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
-const api = vi.hoisted(() => ({ get: vi.fn(), setMuted: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), setMuted: vi.fn(), setFavorite: vi.fn() }));
 vi.mock("@/lib/services/direct-message-preferences-service", () => ({ DirectMessagePreferencesService: api }));
 
 function view(conversationId = "chat", getIdToken = async () => "owner-token") {
@@ -28,7 +28,7 @@ it("confirms a saved mute, coalesces taps and reloads it on reopening", async ()
   const mute = await screen.findByRole("menuitem", { name: "Mute chat" });
   fireEvent.click(mute); fireEvent.click(mute);
   await waitFor(() => expect(api.setMuted).toHaveBeenCalledTimes(1));
-  expect(screen.getByRole("menuitem", { name: "Saving notifications…" })).toHaveAttribute("data-disabled");
+  expect(screen.getByRole("menuitem", { name: "Saving chat settings…" })).toHaveAttribute("data-disabled");
   await act(async () => finish({ conversationId: "chat", muted: true }));
   expect(await screen.findByRole("menuitem", { name: "Unmute chat" })).toBeVisible();
   first.unmount(); api.get.mockResolvedValueOnce({ conversationId: "chat", muted: true });
@@ -41,7 +41,7 @@ it("reads again after an uncertain write instead of inventing an unmuted state",
   api.setMuted.mockRejectedValueOnce(new Error("transport interrupted"));
   render(view());
   fireEvent.click(await screen.findByRole("menuitem", { name: "Mute chat" }));
-  const retry = await screen.findByRole("menuitem", { name: "Retry chat notifications" });
+  const retry = await screen.findByRole("menuitem", { name: "Retry chat settings" });
   expect(screen.queryByRole("menuitem", { name: "Mute chat" })).toBeNull();
   api.get.mockResolvedValueOnce({ conversationId: "chat", muted: true });
   fireEvent.click(retry);
@@ -52,7 +52,7 @@ it("reads again after an uncertain write instead of inventing an unmuted state",
 it("keeps failed initial reads unknown and retries without a setter", async () => {
   api.get.mockRejectedValueOnce(new Error("unavailable"));
   render(view());
-  fireEvent.click(await screen.findByRole("menuitem", { name: "Retry chat notifications" }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Retry chat settings" }));
   expect(await screen.findByRole("menuitem", { name: "Mute chat" })).toBeVisible();
   expect(api.setMuted).not.toHaveBeenCalled();
 });
@@ -79,4 +79,35 @@ it("ignores an old chat read after changing conversations", async () => {
   expect(await screen.findByRole("menuitem", { name: "Unmute chat" })).toBeVisible();
   await act(async () => release({ conversationId: "chat", muted: false }));
   expect(screen.queryByRole("menuitem", { name: "Mute chat" })).toBeNull();
+});
+
+it("changes only the saved favorite and notifies the owning collection after confirmation", async () => {
+  api.get.mockResolvedValueOnce({ conversationId: "chat", muted: true, favorite: false });
+  api.setFavorite.mockResolvedValueOnce({ conversationId: "chat", muted: true, favorite: true });
+  const changed = vi.fn();
+  render(<DropdownMenu open><DropdownMenuTrigger>Chat options</DropdownMenuTrigger><DropdownMenuContent>
+    <MessageMuteMenuItem ownerId="alice" conversationId="chat" getIdToken={async () => "token"} onFavoriteChanged={changed} />
+  </DropdownMenuContent></DropdownMenu>);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Add to favorites" }));
+  expect(await screen.findByRole("menuitem", { name: "Remove from favorites" })).toBeVisible();
+  expect(screen.getByRole("menuitem", { name: "Unmute chat" })).toBeVisible();
+  expect(api.setFavorite).toHaveBeenCalledWith(expect.objectContaining({ idToken: "token", conversationId: "chat", favorite: true }));
+  expect(api.setMuted).not.toHaveBeenCalled();
+  expect(changed).toHaveBeenCalledExactlyOnceWith(true);
+});
+
+it("does not publish a favorite acknowledgment after the account retires", async () => {
+  api.get.mockResolvedValueOnce({ conversationId: "chat", muted: false, favorite: false });
+  let finish!: (value: { conversationId: string; muted: boolean; favorite: boolean }) => void;
+  api.setFavorite.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  const changed = vi.fn();
+  render(<DropdownMenu open><DropdownMenuTrigger>Chat options</DropdownMenuTrigger><DropdownMenuContent>
+    <MessageMuteMenuItem ownerId="alice" conversationId="chat" getIdToken={async () => "token"} onFavoriteChanged={changed} />
+  </DropdownMenuContent></DropdownMenu>);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "Add to favorites" }));
+  await waitFor(() => expect(api.setFavorite).toHaveBeenCalledOnce());
+  act(() => publishValidatedAuthSessionOwner("bob"));
+  await act(async () => finish({ conversationId: "chat", muted: false, favorite: true }));
+  expect(changed).not.toHaveBeenCalled();
+  expect(screen.queryByRole("menuitem", { name: "Remove from favorites" })).toBeNull();
 });
