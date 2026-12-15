@@ -72,6 +72,7 @@ export function MorphyCombobox({
   onPointerDown,
   ...restButtonProps
 }: MorphyComboboxProps) {
+  const listboxId = React.useId();
   const [open, setOpen] = React.useState(false);
   const [query, setQuery] = React.useState("");
   const [highlightedIndex, setHighlightedIndex] = React.useState(0);
@@ -208,6 +209,7 @@ export function MorphyCombobox({
             id={id}
             type="button"
             role="combobox"
+            aria-controls={listboxId}
             aria-expanded={open}
             aria-haspopup="listbox"
             disabled={disabled}
@@ -326,6 +328,7 @@ export function MorphyCombobox({
           ) : null}
 
           <div
+            id={listboxId}
             ref={listRef}
             role="listbox"
             tabIndex={-1}

@@ -6379,7 +6379,7 @@
         "route_refresh_completed"
       ],
       "realtime_policy": "not realtime",
-      "reviewer_fixture": "/one/vault",
+      "reviewer_fixture": "/login?redirect=%2Fone%2Fvault",
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
@@ -7697,5 +7697,5 @@
       ]
     }
   ],
-  "content_sha256": "ee0499b24706c0dc81937a4fe30e5a835738d49e9524522b06e2854cdbf07a1b"
+  "content_sha256": "0cc2d775a3b8321c3ace3bdc6834ad6c91899d9921b9b6e9cb4ea68c1483e37f"
 }
