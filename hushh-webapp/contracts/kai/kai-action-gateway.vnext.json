@@ -15518,6 +15518,206 @@
       }
     },
     {
+      "action_id": "messages.ask_question",
+      "surface_id": "one_messages",
+      "label": "Ask a question",
+      "aliases": [
+        "Request information"
+      ],
+      "search_keywords": [
+        "messages",
+        "ask",
+        "question"
+      ],
+      "meaning": "Opens the selected person's question review. The owner must engage and approve before an answer or payment.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/messages"
+        ],
+        "screens": [
+          "one_messages"
+        ],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Signed-in user; destination retains its existing access checks."
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The selected People chat owns question entry and explicit request submission.",
+        "intended_handler": "DirectMessageAnswerRequestDialog"
+      },
+      "control_ids": [
+        "messages-ask-question"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/messages"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.messages.ask_question",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "messages.ask_question",
+            "label": "Ask a question",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "messages.request_card",
+      "surface_id": "one_messages",
+      "label": "Request a card",
+      "aliases": [],
+      "search_keywords": [
+        "messages",
+        "request",
+        "card"
+      ],
+      "meaning": "Asks the selected person to choose a card to share. No saved card is read or shared by opening the review.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/messages"
+        ],
+        "screens": [
+          "one_messages"
+        ],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "Signed-in user; destination retains its existing access checks."
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The current People chat requires an explicit send and the existing Wallet request authority.",
+        "intended_handler": "DirectMessageCardRequestDialog"
+      },
+      "control_ids": [
+        "messages-request-card"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-voice-runtime-architecture.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/messages"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.messages.request_card",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "messages.request_card",
+            "label": "Request a card",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
       "action_id": "route.messages_connections",
       "surface_id": "one_messages",
       "label": "Back to Connections",

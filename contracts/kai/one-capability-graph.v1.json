@@ -17980,6 +17980,311 @@
     },
     {
       "aliases": [
+        "Ask a question",
+        "Request information"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "messages.ask_question",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Opens the selected person's question review. The owner must engage and approve before an answer or payment.",
+      "execution": {
+        "binding_ref": "render:messages.ask_question",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.messages.ask_question",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Ask a question",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/messages"
+        ],
+        "screens": [
+          "one_messages"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "messages",
+        "ask",
+        "question"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Request a card"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "messages.request_card",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Asks the selected person to choose a card to share. No saved card is read or shared by opening the review.",
+      "execution": {
+        "binding_ref": "render:messages.request_card",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.messages.request_card",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Request a card",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/messages"
+        ],
+        "screens": [
+          "one_messages"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "messages",
+        "request",
+        "card"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Back to Connections",
         "back to connections"
       ],
@@ -58515,7 +58820,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "f85349c7f47514a697740cac41ede1ed947a64c7ea895984a3cd478ea23753ad",
+      "projection_digest": "07e41851cfea2a3f47dadff9ae961dbe119d4b6b4407295c056dd4eb4e5130dc",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -58534,7 +58839,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "9a4ee16f96510735",
+      "source_revision": "8dadaea3ac6c8828",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -60052,7 +60357,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "9a4ee16f96510735",
+    "source_revision": "8dadaea3ac6c8828",
     "web": {
       "actions": [
         {
@@ -60095,7 +60400,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "86deaa7c05661595652cf2c883678fa131dde5193a6dc254365dfe0ee822a312",
+      "projection_digest": "2cb9125b18c86dc7a972fa280f2832aca49f5499a0ee6bf61b090c1b2357b86f",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60114,7 +60419,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "9a4ee16f96510735",
+      "source_revision": "8dadaea3ac6c8828",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -61671,7 +61976,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "9a4ee16f96510735",
+  "revision": "8dadaea3ac6c8828",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -63768,12 +64073,15 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:messages.ask_question",
+      "actions:messages.request_card"
+    ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "9a4ee16f96510735",
     "migrated": [],
     "removed": []
   },
@@ -66147,7 +66455,7 @@
     "capability_graph_evolution": "1d87e718d6ba77a7455e36d9fae871a2b06cee21f543a5df0c2d0c768948e7e5",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "077bcc6aed9a7a20be76596566f0802272e7030f4efa1b24affcbe47edfde10a",
+    "kai_action_gateway": "66c2a30a7c70f76ee7c0d10f25369088ab7e4c30822c07e0bb4d5be80fcffd1b",
     "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
@@ -66156,9 +66464,9 @@
     "route_orchestration_index": "071d4654fef6adb5ab526099b62404bb58042b9314f6194f5e1661348c689442",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "9a4ee16f96510735",
+  "source_revision": "8dadaea3ac6c8828",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "9a4ee16f96510735",
+    "current_graph_revision": "8dadaea3ac6c8828",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -66562,6 +66870,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -67119,6 +67428,7 @@
           "975965c04f634896",
           "975c67f5a9788e64",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -67467,6 +67777,7 @@
           "975965c04f634896",
           "975c67f5a9788e64",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -68317,6 +68628,7 @@
           "985f269cad82aa7c",
           "9901faaed410026a",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -68798,6 +69110,7 @@
           "969e0e7ab203e4c0",
           "975965c04f634896",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -69742,6 +70055,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -70438,6 +70752,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -71132,6 +71447,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",

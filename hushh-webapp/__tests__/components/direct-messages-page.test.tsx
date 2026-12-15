@@ -106,9 +106,10 @@ vi.mock("@/lib/direct-messages/navigate-direct-message", () => ({
 
 vi.mock("@/components/direct-messages/direct-message-share-request-dialogs", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/direct-messages/direct-message-share-request-dialogs")>()),
-  DirectMessageAnswerRequestDialog: ({ onSendOpaqueMessage }: {
+  DirectMessageAnswerRequestDialog: ({ onSendOpaqueMessage, presentation }: {
     onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
-  }) => { mocks.sharedSend = onSendOpaqueMessage; return <div data-testid="answer-request-dialog" />; },
+    presentation?: "question" | "document";
+  }) => { mocks.sharedSend = onSendOpaqueMessage; return <div data-testid="answer-request-dialog" data-presentation={presentation} />; },
 }));
 
 vi.mock("next/navigation", () => ({
@@ -1648,10 +1649,32 @@ describe("DirectMessagesPage", () => {
     const view = renderConnectionThread();
     await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" })).toBeEnabled());
     fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Ask or request doc" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Request a document" }));
     await screen.findByTestId("answer-request-dialog");
     return { view, send: mocks.sharedSend! };
   }
+
+  it("opens the question and card request flows separately from document and Wallet sharing", async () => {
+    const view = renderConnectionThread();
+    const openMenu = async () => {
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" })).toBeEnabled());
+      fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter" });
+    };
+    await openMenu();
+    expect(screen.queryByRole("menuitem", { name: "Request info" })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Share Wallet card" })).toBeVisible();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask a question" }));
+    expect(await screen.findByTestId("answer-request-dialog")).toHaveAttribute("data-presentation", "question");
+    view.unmount();
+    render(<VaultContext.Provider value={{ vaultKey: "ab".repeat(32), vaultOwnerToken: "test-vault-token", isVaultUnlocked: true } as never}><ConnectionThread /></VaultContext.Provider>);
+    await openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Request a card" }));
+    expect(await screen.findByRole("dialog", { name: "Request a card" })).toBeVisible();
+    expect(screen.getByText("Ask Ankit Kumar Singh to choose a card to share with you.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    expect(screen.queryByRole("dialog", { name: "Request a card" })).not.toBeInTheDocument();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
 
   it.each(["unmount", "return"] as const)("rejects a shared-card callback from an earlier visit after %s", async (change) => {
     const { view, send } = await openSharedSender();
