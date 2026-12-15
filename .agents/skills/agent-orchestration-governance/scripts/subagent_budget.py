@@ -11,8 +11,8 @@ import argparse
 import json
 import runpy
 from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-
 
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[4]
@@ -21,6 +21,7 @@ DEFAULT_RECOVERY_SLOT = 1
 DEFAULT_MAX_NEW_LANES = 2
 EXPECTED_MAX_THREADS = 6
 EXPECTED_MAX_DEPTH = 1
+CHILD_STATES = ("running", "idle", "stalled", "cleanup-failed", "unclosed")
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class SubagentBudget:
     host_slots: int | None
     open_agents: int | None
     idle_candidates: int | None
+    overdue_owners: list[str]
     recovery_slot: int
     requested_lanes: int
     default_max_new_lanes: int
@@ -65,6 +67,50 @@ def _load_agent_config(root: Path) -> tuple[int | None, int | None, list[str]]:
     return max_threads, max_depth, errors
 
 
+def _unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate roster field")
+    return fields
+
+
+def _read_roster(path: Path) -> tuple[int, int, list[str], list[tuple[str, str]]]:
+    children = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+    if not isinstance(children, list):
+        raise ValueError("expected a JSON array of child sessions")
+    now = datetime.now(timezone.utc)
+    owners, overdue, claims = set(), [], []
+    idle = 0
+    for index, item in enumerate(children):
+        if not isinstance(item, dict) or item.keys() - {"owner", "state", "checkpoint", "paths"}:
+            raise ValueError(f"invalid child record at index {index}")
+        owner, state, paths = item.get("owner"), item.get("state"), item.get("paths")
+        if not isinstance(owner, str) or not owner.strip() or owner.strip() != owner or not owner.isprintable():
+            raise ValueError(f"invalid owner at index {index}")
+        if owner in owners:
+            raise ValueError(f"duplicate owner: {owner}")
+        owners.add(owner)
+        if state not in CHILD_STATES:
+            raise ValueError(f"invalid state for {owner}")
+        if not isinstance(paths, list) or not all(isinstance(name, str) for name in paths):
+            raise ValueError(f"expected paths array for {owner}")
+        claims.extend((owner, name) for name in paths)
+        idle += state == "idle"
+        if state == "running" or "checkpoint" in item:
+            stamp = item.get("checkpoint")
+            try:
+                checkpoint = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError):
+                raise ValueError(f"expected UTC checkpoint YYYY-MM-DDTHH:MM:SSZ for {owner}") from None
+            if checkpoint.isoformat().replace("+00:00", "Z") != stamp:
+                raise ValueError(f"expected UTC checkpoint YYYY-MM-DDTHH:MM:SSZ for {owner}")
+            if checkpoint > now:
+                raise ValueError(f"future checkpoint for {owner}")
+            if state == "running" and now - checkpoint >= timedelta(minutes=10):
+                overdue.append(owner)
+    return len(children), idle, overdue, claims
+
+
 def compute_budget(
     root: Path,
     *,
@@ -76,18 +122,27 @@ def compute_budget(
     host_slots: int | None = None,
     write_paths: tuple[str, ...] = (),
     idle_agents: int | None = None,
+    roster: Path | None = None,
 ) -> SubagentBudget:
     max_threads, max_depth, errors = _load_agent_config(root)
     if host_slots is not None and host_slots < 1:
         errors.append("host_slots must include at least the parent")
-    claimed: set[Path] = set()
-    for name in write_paths:
+    overdue, claims = [], []
+    if roster is not None:
+        try:
+            open_agents, idle_agents, overdue, claims = _read_roster(roster)
+        except (OSError, ValueError) as exc:
+            errors.append(f"invalid roster: {exc}")
+    claims.extend(("parent/proposed", name) for name in write_paths)
+    claimed: dict[Path, str] = {}
+    for owner, name in claims:
         path = Path(name)
-        if path.is_absolute() or ".." in path.parts or not path.parts:
-            errors.append(f"expected a repository-relative file: {name}")
+        if (path.is_absolute() or ".." in path.parts or not path.parts or not name.strip()
+                or name.endswith("/") or "\x00" in name or "*" in name):
+            errors.append(f"expected a repository-relative file for {owner}: {name}")
         elif path in claimed:
-            errors.append(f"duplicate write claim: {path}")
-        claimed.add(path)
+            errors.append(f"duplicate write claim: {path} ({claimed[path]}, {owner})")
+        claimed[path] = owner
     if open_agents is not None and open_agents < 0:
         errors.append("open_agents must be >= 0")
     if idle_agents is not None and not 0 <= idle_agents <= (open_agents or 0):
@@ -126,11 +181,14 @@ def compute_budget(
         idle_candidates = 0
     elif idle_agents:
         guidance.insert(0, f"Check {idle_agents} idle session(s) for reusable ownership before spawning. Idle sessions still occupy slots.")
+    if overdue:
+        guidance.insert(0, f"Check live state and request a compact update from {', '.join(overdue)}. Retain slots and ownership.")
     if not verified:
-        guidance.insert(0, "Estimate only. Supply verified --host-slots and --open-agents or child states before dispatch.")
+        guidance.insert(0, "Estimate only. Supply verified --host-slots and --open-agents, child states or a roster before dispatch.")
     return SubagentBudget(
         host_slots=host_slots,
         idle_candidates=idle_candidates,
+        overdue_owners=overdue,
         max_threads=configured_threads,
         max_depth=max_depth if isinstance(max_depth, int) else 0,
         open_agents=open_agents,
@@ -154,6 +212,7 @@ def _text(payload: SubagentBudget) -> str:
         f"Host slots including parent: {payload.host_slots if payload.host_slots is not None else 'unknown'}",
         f"Open agents supplied: {payload.open_agents}",
         f"Idle candidates for reuse: {payload.idle_candidates if payload.idle_candidates is not None else 'unknown'}",
+        f"Overdue checkpoints: {', '.join(payload.overdue_owners) or 'none reported'}",
         f"Reserved recovery slot: {payload.recovery_slot}",
         f"Default max new lanes: {payload.default_max_new_lanes}",
         f"close_agent hung this turn: {payload.close_hung}",
@@ -179,7 +238,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--host-slots", type=int, help="Verified total host slots including parent.")
     children = parser.add_mutually_exclusive_group()
     children.add_argument("--open-agents", type=int)
-    children.add_argument("--child-state", action="append", choices=("running", "idle", "stalled", "cleanup-failed", "unclosed"),
+    children.add_argument("--roster", type=Path, help="Local JSON array of retained owners, states, UTC checkpoints and paths.")
+    children.add_argument("--child-state", action="append", choices=CHILD_STATES,
                           help="Repeat for every retained child. All consume a slot.")
     parser.add_argument("--write-path", action="append", default=[], help="Repeat per file per owner to detect duplicate claims.")
     parser.add_argument("--requested-lanes", type=int, default=DEFAULT_MAX_NEW_LANES)
@@ -199,6 +259,7 @@ def main() -> int:
     payload = compute_budget(
         args.root.resolve(),
         host_slots=args.host_slots,
+        roster=args.roster,
         open_agents=len(args.child_state) if args.child_state else args.open_agents,
         write_paths=tuple(args.write_path),
         idle_agents=args.child_state.count("idle") if args.child_state else None,

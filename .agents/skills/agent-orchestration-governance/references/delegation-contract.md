@@ -93,6 +93,12 @@ Use `--phase mid` with the router and record whether the parent spawned a new re
 3. At least every ten minutes and on blockers or handoff, report progress, checks, changed paths, blockers and next step. On a missed checkpoint, inspect live state and ask once for a compact update. A slow check with fresh progress can continue. If stalled, redirect or stop only the owned lane through supported controls. Keep working elsewhere.
 4. Before reassignment, verify the writer stopped, preserve and review partial changes, reconcile owned processes and temporary resources, then transfer ownership explicitly. Retain unresolved paths and count unclosed sessions. Record cleanup failures, retry safe cleanup and report outstanding ownership. Silence or a stop request cannot release a slot. Apply the close freeze circuit breaker below on management failure.
 
+### Local checkpoint roster
+
+Instead of counts or child states, run `subagent_budget.py --host-slots 3 --roster tmp/roster.json --requested-lanes 0 --json` with an ignored, uncommitted local file. Include each retained child exactly once and list only its exact repository-relative file claims. Supply parent and proposed files separately with `--write-path`. Example input is `[{"owner":"map","state":"running","checkpoint":"2026-12-15T23:52:00Z","paths":["AGENTS.md"]},{"owner":"peer","state":"idle","paths":[]}]`.
+
+Use `running`, `idle`, `stalled`, `cleanup-failed` or `unclosed`. Record the last actual UTC check-in for running owners. At ten minutes, `overdue_owners` names workers to follow up with. Recheck on each invocation. A missed check-in releases neither paths nor capacity. Resolve invalid input and conflicting claims before dispatch.
+
 ## Bounded defaults
 
 1. Keep `agents.max_threads = 6` unless a later review proves a different cap is necessary.
