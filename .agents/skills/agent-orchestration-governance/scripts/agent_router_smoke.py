@@ -8,7 +8,9 @@ import importlib.util
 import json
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 
@@ -249,6 +251,52 @@ def _budget_checks(root: Path) -> list[str]:
         actual = (payload["recommended_new_lanes"], payload["safe_to_spawn_requested_lanes"], result.returncode)
         if actual != (expected, safe, 0 if safe else 1):
             errors.append(f"budget {args}: expected {expected} lanes, safe={safe}, got {actual}")
+    now = datetime.now(timezone.utc)
+
+    def worker(owner, age, paths):
+        timestamp = (now - timedelta(minutes=age)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return dict(owner=owner, state="running", checkpoint=timestamp, paths=paths)
+
+    late = worker("late", 10, ["one"])
+    current = worker("current", 1, ["two"])
+    cleanup = dict(owner="cleanup", state="cleanup-failed", paths=["two"])
+    idle = dict(owner="idle", state="idle", paths=[])
+    with TemporaryDirectory() as directory:
+        roster = Path(directory) / "roster.json"
+
+        def check(value, extra=()):
+            roster.write_text(value, encoding="utf-8")
+            args = command + host + ["--roster", str(roster), "--requested-lanes", "0", *extra]
+            result = subprocess.run(args, capture_output=True, text=True)
+            return result.returncode, json.loads(result.stdout)
+
+        for children, overdue, reusable in (
+            ([late, current], ["late"], 0),
+            ([current, idle], [], 1),
+            ([late, cleanup], ["late"], 0),
+        ):
+            code, payload = check(json.dumps(children))
+            if (code or payload["errors"] or payload["overdue_owners"] != overdue
+                    or payload["idle_candidates"] != reusable or payload["effective_available_slots"] != 0):
+                errors.append(f"incorrect checkpoint or capacity for {children}")
+        invalid = [
+            ("[", ()), ("{}", ()), ('[{"owner":"one","owner":"two","state":"idle","paths":[]}]', ()),
+            (json.dumps([dict(idle, state="running")]), ()),
+            (json.dumps([dict(current, checkpoint="not UTC")]), ()),
+            (json.dumps([dict(current, checkpoint="2026-1-1T1:2:3Z")]), ()),
+            (json.dumps([dict(current, state="closed")]), ()),
+            (json.dumps([worker("future", -60, [])]), ()),
+            (json.dumps([current, dict(idle, owner="current")]), ()),
+            (json.dumps([current, cleanup]), ()),
+            (json.dumps([cleanup]), ("--write-path", "./two")),
+            (json.dumps([late]), ("--write-path", "one")),
+            (json.dumps([dict(current, paths=["../other"])]), ()),
+        ]
+        for value, extra in invalid:
+            code, payload = check(value, extra)
+            if (code != 1 or not payload["errors"] or payload["safe_to_spawn_requested_lanes"]
+                    or payload["effective_available_slots"] or payload["idle_candidates"]):
+                errors.append(f"unsafe roster accepted: {value} {extra}")
     return errors
 
 
