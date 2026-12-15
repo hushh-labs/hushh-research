@@ -28,6 +28,15 @@ describe("Message info", () => {
     expect(dialog).not.toHaveTextContent("Delivery");
   });
 
+  it("shows a separate recorded delivery acknowledgement when available", () => {
+    render(<MessageInfoDialog open onOpenChange={vi.fn()} sentAt={sentAt}
+      receipt={{ kind: "people", delivered: true, deliveredAt: "2026-12-15T08:00:30Z", readAt: "2026-12-15T08:01:00Z" }} />);
+    const dialog = screen.getByRole("dialog", { name: "Message info" });
+    expect(dialog.querySelectorAll("time")).toHaveLength(3);
+    expect(dialog.querySelector('time[datetime="2026-12-15T08:00:30.000Z"]')).not.toBeNull();
+    expect(dialog.querySelector('time[datetime="2026-12-15T08:01:00.000Z"]')).not.toBeNull();
+  });
+
   it.each([
     [0, 0, "No recipients"], [3, 2, "2 of 3"], [null, 0, "Receipt unavailable"],
     [2, 3, "Receipt unavailable"], [2, -1, "Receipt unavailable"],
