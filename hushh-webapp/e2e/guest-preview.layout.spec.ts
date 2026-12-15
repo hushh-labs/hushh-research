@@ -147,6 +147,51 @@ test("welcome headline and action remain usable when decorative images fail", as
   await expect(preview).toHaveAttribute("data-preview-step", "2");
 });
 
+for (const viewport of [
+  { width: 320, height: 568 },
+  { width: 390, height: 844 },
+  { width: 1440, height: 900 },
+]) {
+  for (const dark of [false, true]) {
+    test(`returning people reach Sign in from the welcome ${viewport.width}x${viewport.height} ${dark ? "dark" : "light"}`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.setContent(
+        `<html class="${dark ? "dark" : ""}"><head><base href="http://one-preview.test/"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}:root { --app-fullscreen-flow-content-offset: 0px; --app-scroll-bottom-pad: 0px; }</style></head><body><div id="root"></div></body></html>`,
+      );
+      await page.addScriptTag({ content: script });
+      await awaitProductFont(page);
+      const preview = page.getByTestId("guest-preview");
+      const cta = preview.getByRole("button", { name: "Sign up", exact: true });
+      const signIn = preview.getByRole("link", { name: "Sign in", exact: true });
+      await signIn.scrollIntoViewIfNeeded();
+      await expect(signIn).toBeInViewport();
+      const [ctaBox, linkBox] = [(await cta.boundingBox())!, (await signIn.boundingBox())!];
+      expect(linkBox.height, "44px target").toBeGreaterThanOrEqual(44);
+      expect(linkBox.y, "secondary sits under the primary").toBeGreaterThan(ctaBox.y + ctaBox.height - 1);
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        "no horizontal scrolling",
+      ).toBeLessThanOrEqual(1);
+      const color = await signIn.evaluate((element) => getComputedStyle(element).color);
+      expect(color, "link reads as an action, not muted copy").not.toBe(
+        await signIn.evaluate((element) => getComputedStyle(element.parentElement!).color),
+      );
+      const navigation = page.waitForRequest((request) => new URL(request.url()).pathname === "/login");
+      await page.route("http://one-preview.test/login", (route) => route.fulfill({ contentType: "text/html", body: "login" }));
+      await signIn.click();
+      await navigation;
+      await expect(page).toHaveURL("http://one-preview.test/login");
+    });
+  }
+}
+
+test("invitation previews keep their own action and show no Sign in", async ({ page }) => {
+  const preview = await mountPreview(page, { dark: false, viewport: { width: 390, height: 844, top: 59, bottom: 34 } });
+  await expect(preview).toHaveAttribute("data-has-invitation", "true");
+  await expect(preview.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
+});
+
 const STORY_TITLES = [
   "Big plans.Less busywork.",
   "Find answers.Not more tabs.",

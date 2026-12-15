@@ -168,7 +168,7 @@ function HomeContent() {
     }
     return (
       <div data-guest-entry-fallback="" className="contents">
-        <IntroStep onLogin={() => router.push(loginUrl)} />
+        <IntroStep onLogin={() => router.push(loginUrl)} signInHref={loginUrl} />
       </div>
     );
   }
@@ -229,7 +229,7 @@ function HomeContent() {
           authState="anonymous"
           dataState="loaded"
         />
-        <IntroStep onLogin={() => router.push(loginUrl)} />
+        <IntroStep onLogin={() => router.push(loginUrl)} signInHref={loginUrl} />
       </>
   );
 }
