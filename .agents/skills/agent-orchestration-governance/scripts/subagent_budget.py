@@ -29,6 +29,7 @@ class SubagentBudget:
     max_depth: int
     host_slots: int | None
     open_agents: int | None
+    idle_candidates: int | None
     recovery_slot: int
     requested_lanes: int
     default_max_new_lanes: int
@@ -74,6 +75,7 @@ def compute_budget(
     close_hung: bool,
     host_slots: int | None = None,
     write_paths: tuple[str, ...] = (),
+    idle_agents: int | None = None,
 ) -> SubagentBudget:
     max_threads, max_depth, errors = _load_agent_config(root)
     if host_slots is not None and host_slots < 1:
@@ -88,6 +90,8 @@ def compute_budget(
         claimed.add(path)
     if open_agents is not None and open_agents < 0:
         errors.append("open_agents must be >= 0")
+    if idle_agents is not None and not 0 <= idle_agents <= (open_agents or 0):
+        errors.append("idle count must be within the retained child count")
     if requested_lanes < 0:
         errors.append("requested_lanes must be >= 0")
     if recovery_slot < 1:
@@ -117,10 +121,16 @@ def compute_budget(
         "If close_agent hangs once in a turn, stop close/spawn attempts and continue locally.",
         "If a child returns too much output, ask it for a compact handoff instead of re-waiting.",
     ]
+    idle_candidates = idle_agents
+    if close_hung or errors:
+        idle_candidates = 0
+    elif idle_agents:
+        guidance.insert(0, f"Check {idle_agents} idle session(s) for reusable ownership before spawning. Idle sessions still occupy slots.")
     if not verified:
         guidance.insert(0, "Estimate only. Supply verified --host-slots and --open-agents or child states before dispatch.")
     return SubagentBudget(
         host_slots=host_slots,
+        idle_candidates=idle_candidates,
         max_threads=configured_threads,
         max_depth=max_depth if isinstance(max_depth, int) else 0,
         open_agents=open_agents,
@@ -143,6 +153,7 @@ def _text(payload: SubagentBudget) -> str:
         f"Configured cap: max_threads={payload.max_threads}, max_depth={payload.max_depth}",
         f"Host slots including parent: {payload.host_slots if payload.host_slots is not None else 'unknown'}",
         f"Open agents supplied: {payload.open_agents}",
+        f"Idle candidates for reuse: {payload.idle_candidates if payload.idle_candidates is not None else 'unknown'}",
         f"Reserved recovery slot: {payload.recovery_slot}",
         f"Default max new lanes: {payload.default_max_new_lanes}",
         f"close_agent hung this turn: {payload.close_hung}",
@@ -190,6 +201,7 @@ def main() -> int:
         host_slots=args.host_slots,
         open_agents=len(args.child_state) if args.child_state else args.open_agents,
         write_paths=tuple(args.write_path),
+        idle_agents=args.child_state.count("idle") if args.child_state else None,
         requested_lanes=args.requested_lanes,
         recovery_slot=args.recovery_slot,
         max_new_lanes=args.max_new_lanes,
