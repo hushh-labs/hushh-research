@@ -25,7 +25,7 @@
       "meaning": "Shows All, Unread or Favorites while keeping the selected conversation open.",
       "aliases": ["Unread chats", "Favorite chats"],
       "search_keywords": ["messages", "all", "unread", "favorites", "filter"],
-      "risk_level": "low",
+      "risk_level": "medium",
       "execution_policy": "manual_only",
       "execution_target": {
         "status": "unwired",
