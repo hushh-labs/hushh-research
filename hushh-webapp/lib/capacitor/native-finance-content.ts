@@ -14,10 +14,22 @@ const text = (value: unknown, maximum = 256): value is string => typeof value ==
 const number = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e18;
 export function nativeFinanceArtworkSource(source: unknown): boolean {
   if (typeof source !== "string" || source.length > 2048) return false;
+  if (source.startsWith("/api/market/logo/")) {
+    try {
+      const decoded = decodeURIComponent(source);
+      return !source.includes("?") && !source.includes("#") && /^\/api\/market\/logo\/[^/\\\x00-\x1f]{1,64}\.png$/i.test(decoded);
+    } catch { return false; }
+  }
   try {
     const url = new URL(source);
     if (url.protocol !== "https:" || url.username || url.password || url.port || url.hash || /^https:\/\/[^/?#]*:/i.test(source) || source.includes("#")) return false;
     if (url.hostname === "financialmodelingprep.com") return !url.search && /^\/image-stock\/[^/\\\x00-\x1f]{1,64}\.png$/.test(decodeURIComponent(url.pathname));
+    if (
+      ["api.hussh.si", "api.uat.hussh.si", "api.dev.hussh.si", "stage.api.hussh.ai", "one.hussh.si", "uat.hussh.si", "dev.hussh.si"].includes(url.hostname) ||
+      /^consent-protocol-[a-z0-9-]+\.a\.run\.app$/.test(url.hostname)
+    ) {
+      return !url.search && /^\/api\/market\/logo\/[^/\\\x00-\x1f]{1,64}\.png$/i.test(decodeURIComponent(url.pathname));
+    }
     return ["static.seekingalpha.com", "s.yimg.com", "media.zenfs.com"].includes(url.hostname) && url.pathname.length > 1;
   } catch { return false; }
 }

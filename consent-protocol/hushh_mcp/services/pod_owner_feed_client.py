@@ -72,6 +72,7 @@ class PodOwnerFeedClient:
         self._clock = clock
         self._lock = threading.Lock()
         self._cache: dict[tuple[str, str, str], _Cached] = {}
+        self._inflight_locks: dict[tuple[str, str, str], threading.Lock] = {}
 
     def _fetch(self, kind: str, params: dict[str, Any], command: Optional[dict]) -> Any:
         hub = self._hub
@@ -142,22 +143,52 @@ class PodOwnerFeedClient:
         now = self._clock()
         with self._lock:
             held = self._cache.get(key) if command is None and not fresh else None
+            key_lock = None
+            if held is None and command is None and not fresh:
+                key_lock = self._inflight_locks.get(key)
+                if key_lock is None:
+                    if len(self._inflight_locks) >= _MAX_CACHE_ENTRIES:
+                        for stale_k, existing_l in list(self._inflight_locks.items()):
+                            if not existing_l.locked():
+                                self._inflight_locks.pop(stale_k, None)
+                                break
+                    key_lock = threading.Lock()
+                    self._inflight_locks[key] = key_lock
         if held is not None and held.binding == binding and 0 <= now - held.fetched_at < self._ttl:
             return copy.deepcopy(held.projection)
-        try:
-            response = self._fetch(kind, query, command)
-            if getattr(response, "status_code", 0) != 200:
-                raise OwnerFeedUnavailable(
-                    f"owner feed refused status={getattr(response, 'status_code', 0)}"
+
+        def _fetch_and_open() -> dict:
+            try:
+                response = self._fetch(kind, query, command)
+                if getattr(response, "status_code", 0) != 200:
+                    raise OwnerFeedUnavailable(
+                        f"owner feed refused status={getattr(response, 'status_code', 0)}"
+                    )
+                body = response.json()
+                return self._open(
+                    body.get("envelope") if isinstance(body, dict) else None, kind, owner_id
                 )
-            body = response.json()
-            feed = self._open(
-                body.get("envelope") if isinstance(body, dict) else None, kind, owner_id
-            )
-        except OwnerFeedUnavailable:
-            raise
-        except Exception as exc:  # noqa: BLE001 - every failure is one typed state
-            raise OwnerFeedUnavailable(f"owner feed unavailable: {type(exc).__name__}") from None
+            except OwnerFeedUnavailable:
+                raise
+            except Exception as exc:  # noqa: BLE001 - every failure is one typed state
+                raise OwnerFeedUnavailable(
+                    f"owner feed unavailable: {type(exc).__name__}"
+                ) from None
+
+        if key_lock is not None:
+            with key_lock:
+                now_after_wait = self._clock()
+                with self._lock:
+                    held_after = self._cache.get(key)
+                if (
+                    held_after is not None
+                    and held_after.binding == binding
+                    and 0 <= now_after_wait - held_after.fetched_at < self._ttl
+                ):
+                    return copy.deepcopy(held_after.projection)
+                feed = _fetch_and_open()
+        else:
+            feed = _fetch_and_open()
         if command is not None or fresh:
             if self._binding() != binding:
                 raise OwnerFeedUnavailable("owner feed binding changed")
