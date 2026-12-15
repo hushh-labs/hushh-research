@@ -2479,12 +2479,22 @@ async function streamAgentChatAttempt(input: {
       input.signal?.addEventListener("abort", cancel, { once: true });
       const current = () => turnSessionCurrent() && !transportAbort.signal.aborted;
       try {
+        const nativeHandlers: AgentChatStreamHandlers = {
+          ...handlers,
+          onStart: (payload) => {
+            activityAttempt?.started();
+            handlers.onStart?.(payload);
+          },
+        };
         const output = await streamNativeCloudChat({
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, handlers, portfolio, plaid,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, handlers: nativeHandlers, portfolio, plaid,
           locationChatReview: !nativeResume && input.locationChatReview,
         });
-        if (output.status === "error") throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+        if (output.status === "error") {
+          activityAttempt?.settled("failed");
+          throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+        }
         if (!handlers.onNativeOutput && output.settledText) handlers.onToken?.(output.settledText);
         const interrupted = output.status === "awaiting_review";
         if (interrupted) {
@@ -2493,11 +2503,13 @@ async function streamAgentChatAttempt(input: {
             userId: input.userId, vaultOwnerToken: input.vaultOwnerToken, vaultKey: input.vaultKey,
             loadConnectorConfigurations: input.loadConnectorConfigurations, conversationId: threadId,
             transport: NATIVE_CLOUD_CHAT_TRANSPORT, handlers, isCurrent: current,
+            resumeTurn: (resumeInput) => streamAgentChatAttempt(resumeInput, activityAttempt),
           });
           if (!current() || !reviews.length) throw new Error("Reconnect to restore the connector review.");
           for (const review of reviews) handlers.onMcpReview?.(review);
           handlers.onInterrupt?.({ conversationId: threadId });
         } else {
+          activityAttempt?.settled("returned");
           handlers.onComplete?.({ conversationId: threadId });
         }
         return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
