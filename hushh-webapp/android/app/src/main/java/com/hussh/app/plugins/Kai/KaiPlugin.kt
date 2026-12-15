@@ -730,14 +730,15 @@ class KaiPlugin : Plugin() {
         val nativeStreamCall = beginKaiStream(request, pluginCall) ?: return
         HushhSharedHttpClient.streamExecutor.execute {
             try {
+                var streamCompleted = false
                 nativeStreamCall.execute().use { response ->
                     if (!response.isSuccessful) {
                         rejectStreamHttpError(pluginCall, response)
-                        return@execute
+                        return@use
                     }
                     val body = response.body ?: run {
                         runOnUiThreadSafe { pluginCall.reject("No response body") }
-                        return@execute
+                        return@use
                     }
                     body.byteStream().use { stream ->
                         openUtf8SseReader(stream).use { reader ->
@@ -746,11 +747,14 @@ class KaiPlugin : Plugin() {
                             }
                         }
                     }
+                    streamCompleted = true
                 }
-                if (kaiStreamCancelled || nativeStreamCall.isCanceled()) {
-                    runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
-                } else {
-                    runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                if (streamCompleted) {
+                    if (kaiStreamCancelled || nativeStreamCall.isCanceled()) {
+                        runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                    } else {
+                        runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                    }
                 }
             } catch (e: Exception) {
                 if (kaiStreamCancelled || nativeStreamCall.isCanceled()) {
@@ -827,14 +831,15 @@ class KaiPlugin : Plugin() {
         val nativeCall = beginPortfolioStream(request)
         HushhSharedHttpClient.streamExecutor.execute {
             try {
+                var streamCompleted = false
                 nativeCall.execute().use { response ->
                     if (!response.isSuccessful) {
                         rejectStreamHttpError(pluginCall, response)
-                        return@execute
+                        return@use
                     }
                     val body = response.body ?: run {
                         runOnUiThreadSafe { pluginCall.reject("No response body") }
-                        return@execute
+                        return@use
                     }
                     body.byteStream().use { stream ->
                         openUtf8SseReader(stream).use { reader ->
@@ -843,11 +848,14 @@ class KaiPlugin : Plugin() {
                             }
                         }
                     }
+                    streamCompleted = true
                 }
-                if (nativeCall.isCanceled()) {
-                    runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
-                } else {
-                    runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                if (streamCompleted) {
+                    if (nativeCall.isCanceled()) {
+                        runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                    } else {
+                        runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                    }
                 }
             } catch (e: Exception) {
                 if (nativeCall.isCanceled()) {
@@ -897,14 +905,15 @@ class KaiPlugin : Plugin() {
         val nativeCall = beginPortfolioStream(request)
         HushhSharedHttpClient.streamExecutor.execute {
             try {
+                var streamCompleted = false
                 nativeCall.execute().use { response ->
                     if (!response.isSuccessful) {
                         rejectStreamHttpError(pluginCall, response)
-                        return@execute
+                        return@use
                     }
                     val body = response.body ?: run {
                         runOnUiThreadSafe { pluginCall.reject("No response body") }
-                        return@execute
+                        return@use
                     }
                     body.byteStream().use { stream ->
                         openUtf8SseReader(stream).use { reader ->
@@ -913,11 +922,14 @@ class KaiPlugin : Plugin() {
                             }
                         }
                     }
+                    streamCompleted = true
                 }
-                if (nativeCall.isCanceled()) {
-                    runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
-                } else {
-                    runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                if (streamCompleted) {
+                    if (nativeCall.isCanceled()) {
+                        runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                    } else {
+                        runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                    }
                 }
             } catch (e: Exception) {
                 // The request URL carries user_id in its query, and Log.e is not
@@ -960,14 +972,15 @@ class KaiPlugin : Plugin() {
         val nativeCall = beginPortfolioStream(request)
         HushhSharedHttpClient.streamExecutor.execute {
             try {
+                var streamCompleted = false
                 nativeCall.execute().use { response ->
                     if (!response.isSuccessful) {
                         rejectStreamHttpError(pluginCall, response)
-                        return@execute
+                        return@use
                     }
                     val body = response.body ?: run {
                         runOnUiThreadSafe { pluginCall.reject("No response body") }
-                        return@execute
+                        return@use
                     }
                     body.byteStream().use { stream ->
                         openUtf8SseReader(stream).use { reader ->
@@ -976,11 +989,14 @@ class KaiPlugin : Plugin() {
                             }
                         }
                     }
+                    streamCompleted = true
                 }
-                if (nativeCall.isCanceled()) {
-                    runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
-                } else {
-                    runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                if (streamCompleted) {
+                    if (nativeCall.isCanceled()) {
+                        runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                    } else {
+                        runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                    }
                 }
             } catch (e: Exception) {
                 if (nativeCall.isCanceled()) {
