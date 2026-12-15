@@ -29,6 +29,7 @@ import {
 } from "@/lib/vault/session-epoch";
 import {
   AnswerRequestService,
+  AnswerRequestAlreadyPendingError,
   type AnswerFormatPreference,
 } from "@/lib/services/answer-request-service";
 import {
@@ -75,6 +76,7 @@ import {
 } from "@/lib/morphy-ux/ui/task-surfaces";
 import {
   formatAnswerRequestReference,
+  peopleShareMessageId,
   formatInfoRequestReference,
   formatLocationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
@@ -157,47 +159,49 @@ export function DirectMessageAnswerRequestDialog({
   peerDisplayName: string;
   onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
 }) {
-  const { user } = useAuth();
+  const { user, userId } = useAuth();
   const questionId = useId();
   const questionHintId = useId();
   const [question, setQuestion] = useState("");
   const [formatPreference, setFormatPreference] =
     useState<AnswerFormatPreference>("either");
   const [submitting, setSubmitting] = useState(false);
+  const [alreadyRequested, setAlreadyRequested] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Keep one idempotent request+message pair per unchanged draft so retry never duplicates.
   const idempotencyRef = useRef<{
     fingerprint: string;
     clientRequestId: string;
-    clientMessageId: string;
+    period: { start: string; end: string };
   } | null>(null);
 
   useEffect(() => {
     if (!open) {
       setError(null);
+      setAlreadyRequested(false);
       return;
     }
   }, [open]);
+  useEffect(() => { setAlreadyRequested(false); }, [peerPersonRef, userId]);
 
   const trimmed = question.trim();
-  const canSubmit = trimmed.length >= 6 && trimmed.length <= 500 && !submitting;
+  const canSubmit = trimmed.length >= 8 && trimmed.length <= 500 && !submitting && !alreadyRequested;
 
   const handleSubmit = async () => {
-    if (!user || !canSubmit) return;
-    const fingerprint = `${peerPersonRef}:${formatPreference}:${trimmed}`;
+    if (!user || !userId || !canSubmit) return;
+    const fingerprint = JSON.stringify([userId, peerPersonRef, formatPreference, trimmed]);
     if (idempotencyRef.current?.fingerprint !== fingerprint) {
       idempotencyRef.current = {
         fingerprint,
         clientRequestId: stableUuid(),
-        clientMessageId: stableUuid(),
+        period: defaultDateWindow(),
       };
     }
-    const { clientRequestId, clientMessageId } = idempotencyRef.current;
+    const { clientRequestId, period: { start, end } } = idempotencyRef.current;
     setSubmitting(true);
     setError(null);
     try {
       const idToken = await user.getIdToken();
-      const { start, end } = defaultDateWindow();
       const { requestId } = await AnswerRequestService.create(
         idToken,
         peerPersonRef,
@@ -208,16 +212,20 @@ export function DirectMessageAnswerRequestDialog({
           engagementMode: "owner_deferred",
           formatPreference,
         },
-        { clientRequestId },
+        { clientRequestId, preventPendingDuplicate: true },
       );
       await onSendOpaqueMessage(
         formatAnswerRequestReference(requestId),
-        clientMessageId,
+        peopleShareMessageId(userId, peerPersonRef, formatAnswerRequestReference(requestId)),
       );
       idempotencyRef.current = null;
       setQuestion("");
       onOpenChange(false);
     } catch (caught) {
+      if (caught instanceof AnswerRequestAlreadyPendingError) {
+        idempotencyRef.current = null;
+        setAlreadyRequested(true);
+      }
       setError(
         caught instanceof Error && caught.message
           ? caught.message
@@ -249,17 +257,18 @@ export function DirectMessageAnswerRequestDialog({
                 onChange={(event) => {
                   setQuestion(event.target.value);
                   setError(null);
+                  setAlreadyRequested(false);
                 }}
                 disabled={submitting}
                 rows={3}
-                minLength={6}
+                minLength={8}
                 maxLength={500}
                 placeholder={formatPreference === "pdf" ? "For example, your latest statement." : "What would you like to know?"}
-                aria-describedby={trimmed.length > 0 && trimmed.length < 6 ? questionHintId : undefined}
+                aria-describedby={trimmed.length > 0 && trimmed.length < 8 ? questionHintId : undefined}
                 data-testid="dm-answer-request-input"
               />
-              {trimmed.length > 0 && trimmed.length < 6 ? (
-                <p id={questionHintId} className="text-xs text-muted-foreground">Use at least 6 characters.</p>
+              {trimmed.length > 0 && trimmed.length < 8 ? (
+                <p id={questionHintId} className="text-xs text-muted-foreground">Use at least 8 characters.</p>
               ) : null}
             </div>
 
@@ -269,9 +278,11 @@ export function DirectMessageAnswerRequestDialog({
                 ariaLabel="Preferred format"
                 value={formatPreference}
                 options={FORMAT_OPTIONS}
-                onValueChange={(value) =>
-                  setFormatPreference(value as AnswerFormatPreference)
-                }
+                onValueChange={(value) => {
+                  setFormatPreference(value as AnswerFormatPreference);
+                  setAlreadyRequested(false);
+                  setError(null);
+                }}
                 className="h-auto w-full [&>button]:min-h-11"
               />
             </fieldset>
