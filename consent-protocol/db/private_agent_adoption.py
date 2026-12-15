@@ -543,13 +543,23 @@ def _matrix_reader_adoption_sql(entry: MigrationManifestEntryV2) -> str:
     # Matrix b69d7e2f7794083e4c836bb4cc71cab9351d5953, src/server/referral-rankings.sql.
     # Match complete definitions in the three signature slots declared by 483. Merely
     # adding a body hash to the predecessor set would reinstall the older viewer.
+    # PostgreSQL preserves the installer's line endings inside dollar-quoted bodies.
+    # Pin each entire release (LF or UAT's CRLF). Never normalize stored SQL or
+    # accept a mix of functions from different installations.
     qualification = """
   SELECT array_agg(encode(sha256(convert_to(pg_get_functiondef(id), 'UTF8')), 'hex')
-                   ORDER BY position) IS NOT DISTINCT FROM ARRAY[
-    '5655f7ae82d5f035372f6f80bf591460bfcf342bd8a4ced684f341cc6fa850ac',
-    'aa015de47404cc28679dc0bea4e0f1357049936359099358c6897cb6dca5787b',
-    '601fa554533b7843b002166225b978b7e98168218d3be844508d4014b5411c5b'
-  ] INTO preserve_reader
+                   ORDER BY position) IN (
+    ARRAY[
+      '5655f7ae82d5f035372f6f80bf591460bfcf342bd8a4ced684f341cc6fa850ac',
+      'aa015de47404cc28679dc0bea4e0f1357049936359099358c6897cb6dca5787b',
+      '601fa554533b7843b002166225b978b7e98168218d3be844508d4014b5411c5b'
+    ],
+    ARRAY[
+      '7c4dd4c7ca2d20707b4c7b14e1cf989216ce6dbc4c742ca18d14fad394c4ef63',
+      'a01aacb67244ca9264b86ee3b1473b1d68e0f8410a7c3a562f30de65ef761b5d',
+      'eb8886e9efd4d332e8aa725b89d310413cee0c1586440bb63e5fa02d541d1ec1'
+    ]
+  ) INTO preserve_reader
   FROM unnest(object_ids) WITH ORDINALITY AS signatures(id, position);
 """
     preflight, payload = entry.sql.split("END $matrix483_preflight$;", 1)

@@ -114,7 +114,7 @@ def test_replay_preserves_oids_owners_acls_and_definitions(matrix_db):
 
 
 @pytest.mark.db
-@pytest.mark.parametrize("successor", [False, True])
+@pytest.mark.parametrize("successor", [None, "lf", "crlf"])
 def test_canonical_asyncpg_replay_installs_one_atomic_batch_and_replays(matrix_db, successor):
     import asyncpg
 
@@ -130,7 +130,10 @@ def test_canonical_asyncpg_replay_installs_one_atomic_batch_and_replays(matrix_d
         try:
             with matrix_db.begin() as setup:
                 _source_stubs(setup)
-            await connection.execute(_matrix_successor() if successor else PAYLOAD.decode())
+            source = _matrix_successor() if successor else PAYLOAD.decode()
+            if successor == "crlf":
+                source = source.replace("\n", "\r\n")
+            await connection.execute(source)
             with matrix_db.connect() as check:
                 installed = _metadata(check)
             entries = build_manifest_entries(MIGRATIONS, (NAME,))
@@ -356,13 +359,19 @@ def test_483_execution_rejects_changed_history_and_ledger_checksum():
 
 
 @pytest.mark.db
-@pytest.mark.parametrize("damage", [None, "public", "settings", "partial", "body", "missing"])
+@pytest.mark.parametrize(
+    "damage", [None, "public", "settings", "partial", "body", "missing", "mixed"]
+)
 def test_matrix_successor_survives_or_fails_closed(matrix_db, damage):
     from db.private_agent_adoption import execution_sql
 
     with matrix_db.begin() as connection:
         _source_stubs(connection)
         source = _matrix_successor()
+        if damage == "mixed":
+            marker = "CREATE OR REPLACE FUNCTION metrics_dashboard.referral_rankings_for_viewer("
+            prefix, viewer = source.split(marker)
+            source = prefix + marker + viewer.replace("\n", "\r\n")
         if damage == "body":
             source = source.replace("verification-required", "unrecognized")
         connection.connection.cursor().execute(source)

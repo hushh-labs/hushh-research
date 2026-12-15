@@ -126,7 +126,9 @@ production reset; production promotion remains pending.
 - **Preserve the reviewed successor.** For Matrix
   [b69d7e2f](https://github.com/hushh-labs/hussh-matrix-dashboard/commit/b69d7e2f7794083e4c836bb4cc71cab9351d5953),
   replay and pending ledger execution verify all three function definitions
-  together. A match retains the reader, including viewer verification status
+  together. The source uses LF. The verified UAT installation retained CRLF
+  in the function bodies. Each complete set has its own pinned hashes. Mixed
+  sets and altered bodies fail verification. A match retains the reader, including viewer verification status
   and suppression of cached profile names. The existing ownership, source access
   and public execution checks still apply. Stop on any unrecognized installation.
   Adding a successor to the predecessor list would allow a downgrade.
