@@ -8,7 +8,7 @@ import { TodoListPkmService, type TodoListState } from "@/lib/services/todo-list
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { TODO_LIST_PKM_DOMAIN } from "@/lib/services/todo-list-pkm-service";
 import { deleteEncryptedOwnerUiRecords, readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
-import { parseMailBrief, type MailBrief, type ScanWindowDays } from "./mail-brief-client";
+import { parseMailBrief, type MailBrief } from "./mail-brief-client";
 import { visibleAttention } from "./mail-reminder-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { PRIVATE_MAIL_GRANTS_CHANGED, privateMailAccounts, type PrivateMailAccount } from "@/lib/services/private-google-connections";
@@ -55,8 +55,6 @@ type Session = {
   savedTasks?: Promise<TodoListState>;
   /** The owner's decisions about the Overview, for every mailbox: reminders set or written, snoozes, dismissals. */
   mailItems: TodoItem[];
-  /** The owner's one-time answer to "How far back should One look?". The scan starts when it is given. */
-  chooseScanWindow: (days: ScanWindowDays, mailbox?: { accountId: string; credentialId: string }) => void;
   /** All Mail: every readable mailbox, each read on its own. Empty when one mailbox is shown. */
   viewAll: boolean; lanes: MailLane[];
   /** In All Mail, work on one mailbox's item (draft, Follow-ups, Receipts) in that mailbox, without leaving All Mail. */
@@ -298,23 +296,12 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     manual.current.add("*");
     setBriefRevision(n => n + 1);
   }, []);
-  // The owner's answer belongs to the mailbox it was given for, and is sent until the pod confirms
-  // it saved it (a dropped request must not lose it), then forgotten.
-  const windowChoice = useRef(new Map<string, ScanWindowDays>());
-  const scopeNow = useRef(briefScope);
-  useEffect(() => { scopeNow.current = briefScope; }, [briefScope]);
-  const chooseScanWindow = useCallback((days: ScanWindowDays, mailbox?: { accountId: string; credentialId: string }) => {
-    const target = mailbox ? JSON.stringify([scope, mailbox.accountId, mailbox.credentialId]) : scopeNow.current;
-    windowChoice.current.set(target, days);
-    manual.current.add(target);
-    setBriefRevision(n => n + 1);
-  }, [scope]);
   // The children's effects have all read the owner's ask by now.
   useEffect(() => { manual.current.delete("*"); }, [briefRevision]);
   const lastGood = useCallback(() => { lastRecheckAt.current = 0; autoRechecks.current = 0; }, []);
   const readable = viewAll ? available : selected ? [selected] : [];
   const laneKey = (row: PrivateMailAccount) => JSON.stringify([scope, row.accountId, row.credentialId]);
-  const shared = { checkedAt, pausedAt, windowChoice, manual };
+  const shared = { checkedAt, pausedAt, manual };
 
   // A grant can be revoked while the app is closed. Reconcile disk against a successful inventory too.
   const grantSet = current && !current.failed ? JSON.stringify(current.accounts
@@ -349,7 +336,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   }), []);
   return <Context.Provider value={{ recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, focusMailbox, handoff, viewAll, lanes, refresh: retryNow,
     attentionCounts, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
-    mailItems: decided, chooseScanWindow, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief }}>
+    mailItems: decided, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief }}>
     {owner && vaultKey ? readable.map(row => (
       <BriefLane key={laneKey(row)} owner={owner} vaultKey={vaultKey} epoch={epoch} scope={laneKey(row)} account={row.accountId}
         connection={row.credentialId} address={row.email ?? ""} revision={briefRevision} shared={shared} onGood={lastGood}
@@ -362,7 +349,6 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
 type Shared = {
   checkedAt: { current: Map<string, number> };
   pausedAt: { current: Map<string, number> };
-  windowChoice: { current: Map<string, ScanWindowDays> };
   manual: { current: Set<string> };
 };
 
@@ -379,7 +365,7 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
   setSummaries: React.Dispatch<React.SetStateAction<Record<string, {updating: boolean; error: boolean}>>>;
 }) {
   useEffect(() => {
-    const { checkedAt, pausedAt, windowChoice, manual } = shared;
+    const { checkedAt, pausedAt, manual } = shared;
     const cache = { ownerId: owner, vaultKey, namespace: briefNamespace(account, connection) };
     const abort = new AbortController();
     const current = () => !abort.signal.aborted && snapshotVaultSessionEpoch() === epoch;
@@ -407,7 +393,6 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
       window.clearTimeout(retryTimer);
       pending = true;
       summarize(true, false);
-      const chosen = windowChoice.current.get(briefScope);
       void MailFollowupsService.brief({account, connection, address}, abort.signal, (wire, partial) => {
         if (!current()) return;
         if (partial) {
@@ -427,10 +412,8 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
           return;
         }
         void writeEncryptedOwnerUiRecord({ ...cache, value: wire }).catch(() => {});
-      }, chosen ? {scanWindowDays: chosen} : undefined).then(brief => {
+      }).then(brief => {
         if (!current()) return;
-        // Once the pod says the mailbox has its window, the answer is saved there and is not sent again.
-        if (chosen && brief.window && !brief.window.needed) windowChoice.current.delete(briefScope);
         failedScans = 0;
         onGood();
         if (brief.scanPaused) {

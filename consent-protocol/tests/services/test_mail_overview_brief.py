@@ -1212,16 +1212,13 @@ async def test_a_mailbox_that_changed_is_read_and_assessed_again():
 
 async def test_a_different_look_back_is_not_answered_from_another_windows_brief():
     fake = _moving()
-    windows = _Windows()
 
     async def answer(prompt):
         return _raw()
 
-    await _brief(fake, answer, scan_window_days=7, windows=windows)
+    await _brief(fake, answer, windows=_Windows(7))
     reads = len(fake.mailbox_reads)
-    other = _Windows()
-    other.saved[(OWNER, ACCOUNT)] = 30
-    await _brief(fake, answer, windows=other)
+    await _brief(fake, answer, windows=_Windows(30))
     assert len(fake.mailbox_reads) > reads
     assert _queried_days(fake) == ["7d", "30d"]
 
@@ -1251,86 +1248,35 @@ def _queried_days(fake):
 
 
 class _Windows:
-    """The owner's saved look-back by account, with the rules of the real store: the first choice only."""
+    """The window that stands for the mailbox, as the real store answers it."""
 
-    def __init__(self, **saved):
-        self.saved = dict(saved)
-        self.asked = []
+    def __init__(self, days):
+        self.days = days
 
     async def load(self, user_id, account):
-        return self.saved.get((user_id, account))
-
-    async def choose(self, user_id, account, days):
-        self.asked.append((user_id, account, days))
-        return self.saved.setdefault((user_id, account), days)
+        return self.days
 
 
 async def _answer_nothing(_prompt):
     return _raw()
 
 
-@pytest.mark.parametrize("chosen", [1, 7, 30, 90])
-async def test_a_fresh_shared_mailbox_is_read_over_exactly_the_window_the_owner_chose(chosen):
-    fake = _mailbox()
-    windows = _Windows()
-
-    result, _ = await _brief(fake, _answer_nothing, scan_window_days=chosen, windows=windows)
-
-    assert _queried_days(fake) == [f"{chosen}d"]
-    assert result["coverage"]["window_days"] == chosen
-    assert result["window"] == {"days": chosen, "needed": False, "choices": [1, 7, 30, 90]}
-    assert windows.saved == {(OWNER, result["account"]): chosen}
-
-
-@pytest.mark.parametrize("answer", [None, 0, 2, 21, 91, True, "7"])
-async def test_a_fresh_shared_mailbox_reads_nothing_until_the_owner_chooses_an_offered_window(
-    answer,
+@pytest.mark.parametrize("stored", [1, 7, 30, 90, 21])
+async def test_a_shared_mailbox_is_read_over_the_window_that_stands_for_it_and_nobody_is_asked(
+    stored,
 ):
     fake = _mailbox()
-    windows = _Windows()
-    runs = []
 
-    async def run(prompt):
-        runs.append(prompt)
-        return _raw()
+    result, _ = await _brief(fake, _answer_nothing, windows=_Windows(stored))
 
-    result, _ = await _brief(fake, run, scan_window_days=answer, windows=windows)
-
-    assert result["window"] == {"days": None, "needed": True, "choices": [1, 7, 30, 90]}
-    assert result["attention"] == [] and result["updates"] == []
-    assert fake.requests == [] and runs == [] and windows.asked == []
-
-
-async def test_only_the_first_choice_counts_and_the_saved_window_is_read_whatever_is_asked_later():
-    fake = _mailbox()
-    windows = _Windows()
-    first, _ = await _brief(fake, _answer_nothing, scan_window_days=7, windows=windows)
-    windows.saved[(OWNER, first["account"])] = 7
-
-    second, _ = await _brief(fake, _answer_nothing, scan_window_days=90, windows=windows)
-
-    assert _queried_days(fake) == ["7d", "7d"]
-    assert second["coverage"]["window_days"] == 7
-    assert windows.asked == [(OWNER, first["account"], 7)]
-
-
-async def test_a_mailbox_read_before_the_choice_existed_keeps_21_days_and_is_never_asked():
-    legacy = mail_overview.BRIEF_WINDOW_DAYS
-    fake = _mailbox()
-    windows = _Windows()
-    probe, _ = await _brief(fake, _answer_nothing, scan_window_days=1, windows=_Windows())
-    windows.saved[(OWNER, probe["account"])] = legacy
-    fake.requests.clear()
-
-    result, _ = await _brief(fake, _answer_nothing, windows=windows)
-
-    assert _queried_days(fake) == [f"{legacy}d"]
-    assert result["window"]["needed"] is False and result["window"]["days"] == legacy
-    assert windows.asked == []
+    assert _queried_days(fake) == [f"{stored}d"]
+    assert result["coverage"]["window_days"] == stored
+    # There is no question to answer: the answer carries no window to wait for.
+    assert "window" not in result
 
 
 class _ConnectionRows:
-    """A Gmail service with one connection row, as the real store reads and writes it."""
+    """A Gmail service with one connection row. Anything written to it is recorded."""
 
     def __init__(self, row):
         self.row = row
@@ -1342,34 +1288,39 @@ class _ConnectionRows:
 
     def execute_raw(self, sql, params):
         self.writes.append((" ".join(sql.split()), params))
-        if self.row.get("overview_scan_window_days") is None or (
-            self.row.get("overview_scan_window_account") != params["account"]
-        ):
-            self.row.update(
-                overview_scan_window_days=params["days"],
-                overview_scan_window_account=params["account"],
-            )
 
 
 def _connection(**over):
     return {"user_id": OWNER, "google_sub": "acct-1", **over}
 
 
-async def test_the_connection_row_store_asks_for_a_mailbox_with_no_saved_window():
+async def test_the_connection_row_store_reads_7_days_for_a_mailbox_with_no_saved_window():
     from hushh_mcp.services.mail_overview_window import ConnectionRowStore
 
-    store = ConnectionRowStore(_ConnectionRows(_connection(overview_scan_window_days=None)))
-    assert await store.load(OWNER, "acct-1") is None
+    rows = _ConnectionRows(_connection(overview_scan_window_days=None))
+    assert await ConnectionRowStore(rows).load(OWNER, "acct-1") == 7
+    assert rows.writes == []  # reading the default saves nothing
 
 
-async def test_the_connection_row_store_keeps_a_window_per_account():
+@pytest.mark.parametrize("stored", [1, 7, 30, 90, 21])
+async def test_the_connection_row_store_keeps_an_existing_window_and_never_resets_it(stored):
+    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
+
+    row = _connection(overview_scan_window_days=stored, overview_scan_window_account="acct-1")
+    rows = _ConnectionRows(row)
+    store = ConnectionRowStore(rows)
+    assert await store.load(OWNER, "acct-1") == stored
+    assert await store.load(OWNER, "acct-1") == stored
+    assert rows.writes == [] and rows.row == row
+
+
+async def test_a_second_google_account_starts_at_7_days_whatever_the_first_one_kept():
     from hushh_mcp.services.mail_overview_window import ConnectionRowStore
 
     row = _connection(overview_scan_window_days=30, overview_scan_window_account="acct-1")
     store = ConnectionRowStore(_ConnectionRows(row))
     assert await store.load(OWNER, "acct-1") == 30
-    # Connecting another Google account is another mailbox: asked again.
-    assert await store.load(OWNER, "acct-2") is None
+    assert await store.load(OWNER, "acct-2") == 7
 
 
 async def test_the_connection_row_store_reads_the_default_where_the_database_has_no_columns_yet():
@@ -1382,29 +1333,12 @@ async def test_the_connection_row_store_reads_the_default_where_the_database_has
     )
 
 
-async def test_the_connection_row_store_writes_only_an_offered_window_to_the_owners_own_row():
-    from hushh_mcp.services.mail_overview_window import ConnectionRowStore
-
-    rows = _ConnectionRows(_connection(overview_scan_window_days=None))
-    store = ConnectionRowStore(rows)
-
-    assert await store.choose(OWNER, "acct-1", 7) == 7
-    # A later answer, from another tab or device, never replaces the first.
-    assert await store.choose(OWNER, "acct-1", 90) == 7
-    for bad in (0, 21, 91, True, "7"):
-        with pytest.raises(ValueError):
-            await store.choose(OWNER, "acct-1", bad)
-    sql, params = rows.writes[0]
-    assert "WHERE user_id = :user_id AND google_sub = :account" in sql
-    assert "overview_scan_window_days IS NULL" in sql
-    assert params == {"user_id": OWNER, "account": "acct-1", "days": 7}
-
-
-def test_the_shared_and_private_scans_offer_the_same_windows():
-    from hushh_mcp.services.pod_mail_sync_state import WINDOW_CHOICES
+def test_the_shared_and_private_scans_share_their_windows_and_their_default():
+    from hushh_mcp.services.pod_mail_sync_state import DEFAULT_WINDOW_DAYS, WINDOW_CHOICES
 
     assert tuple(mail_overview.BRIEF_WINDOW_CHOICES) == tuple(WINDOW_CHOICES)
     assert mail_overview.BRIEF_WINDOW_MAX_DAYS == max(WINDOW_CHOICES)
+    assert mail_overview.BRIEF_FIRST_WINDOW_DAYS == DEFAULT_WINDOW_DAYS == 7
 
 
 async def test_an_empty_window_asks_the_model_nothing():

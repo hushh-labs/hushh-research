@@ -26,7 +26,6 @@ const session = vi.hoisted(() => ({
   recentScope: "scope",
   rememberRecent: () => undefined,
   mailItems: [] as unknown[],
-  chooseScanWindow: vi.fn(),
   choose: vi.fn(),
   viewAll: false,
   lanes: [] as unknown[],
@@ -281,7 +280,6 @@ describe("the owner's decisions about the Overview", () => {
       remindDue: (card: Card, when: Date) => Promise<void>;
       openEmail: (card: Card) => void;
     };
-    scanWindow: { onChoose: (days: number) => void; updating: boolean };
   };
   const view = () => panel.props as unknown as Panel;
   const evidence = { sourceId: source("ev"), from: "Maya", on: "2026-12-01", direction: "received", quote: "Please confirm the quote by Friday." };
@@ -508,13 +506,12 @@ describe("the owner's decisions about the Overview", () => {
     decide.mockResolvedValue({ success: true });
   });
 
-  it("hands the owner's one-time window choice to the session", () => {
-    const choose = vi.fn();
-    Object.assign(session, { brief: briefOf({ window: { days: null, needed: true } }), chooseScanWindow: choose });
+  it("goes straight to the board for a mailbox that was just connected: no question comes first", async () => {
+    Object.assign(session, { brief: briefOf({ attention: [], scanInProgress: true }) });
     mount();
-    view().scanWindow.onChoose(30);
-    expect(choose).toHaveBeenCalledWith(30);
-    Object.assign(session, { chooseScanWindow: () => undefined });
+    await screen.findByTestId("brief-stub");
+    expect(screen.queryByTestId("scan-window")).toBeNull();
+    expect(view()).not.toHaveProperty("scanWindow");
   });
 });
 
@@ -616,7 +613,7 @@ describe("All Mail", () => {
     expect(screen.queryByText("Nothing waiting")).toBeNull();
   });
 
-  it("shows a mailbox that failed without hiding the others, and asks one mailbox's window on its own", async () => {
+  it("shows a mailbox that failed without hiding the others, and a mailbox just connected shows its board", async () => {
     Object.assign(session, {
       viewAll: true,
       lanes: [
@@ -636,16 +633,14 @@ describe("All Mail", () => {
     Object.assign(session, {
       lanes: [
         lane(mailbox, brief([card("a_card", "routine")])),
-        lane(second, brief([], { window: { days: null, needed: true } })),
+        lane(second, brief([], { scanInProgress: true }), { updating: true }),
       ],
     });
     cleanup();
     mount();
     await screen.findByTestId("brief-stub");
-    const choose = vi.fn();
-    Object.assign(session, { chooseScanWindow: choose });
-    fireEvent.click(screen.getByTestId("scan-window-continue"));
-    expect(choose).toHaveBeenCalledWith(7, { accountId: "acct2", credentialId: "cred2" });
-    Object.assign(session, { chooseScanWindow: () => undefined });
+    // The mailbox that is still being read for the first time asks nothing and lists nothing.
+    expect(screen.queryByTestId("scan-window")).toBeNull();
+    expect(screen.queryByTestId("mailbox-status")).toBeNull();
   });
 });

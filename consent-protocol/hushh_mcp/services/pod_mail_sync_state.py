@@ -61,9 +61,10 @@ UNVERIFIED_RECOVERY_ATTEMPTS = 3
 ASSESSMENT_VERSION = 4
 # The contact counts kept per conversation are bounded: the people on one conversation, nothing more.
 _MAX_CONTACTS_PER_THREAD = 12
-# How far back a newly connected mailbox is read, in days. The owner picks one, once, when the
-# mailbox is connected. A mailbox that was already being read before this choice existed keeps the
-# window it was read with, and is never asked.
+# How far back a newly connected mailbox is read, in days, when it has no window of its own yet.
+DEFAULT_WINDOW_DAYS = 7
+# The windows a mailbox can already hold. The owner picked one of the first four while that choice
+# existed, and a mailbox read before that choice was read over 21 days. Each keeps its window.
 WINDOW_CHOICES = (1, 7, 30, 90)
 LEGACY_WINDOW_DAYS = 21
 # A reminder stays in view until the day it is about has passed. It is not a passing update: it
@@ -118,11 +119,6 @@ def fingerprint(identity: str) -> str:
     )
     digest = hashlib.sha256(shape.encode("utf-8")).hexdigest()[:12]
     return f"{ASSESSMENT_VERSION}:{digest}:{identity}"
-
-
-def is_window_choice(days: Any) -> bool:
-    """One of the offered windows, as a whole number (a boolean is not a number of days)."""
-    return type(days) is int and days in WINDOW_CHOICES
 
 
 def thread_marks(members: list[dict]) -> str:
@@ -181,7 +177,8 @@ class MailboxLedger:
         self.fingerprint = signature
         self.scan = _scan_state()
         self.history = _history_state()
-        # How far back this mailbox is read, chosen once by the owner. None: not chosen.
+        # How far back this mailbox is read. None: a mailbox that was just connected, which starts with
+        # the default window (`start_window`) and keeps it.
         self.window: dict[str, Any] = {"days": None, "at": 0.0}
         # thread id -> [signature, assessed_at, attention, updates, unverified, reminders, contacts,
         #               anchors, links]
@@ -193,26 +190,25 @@ class MailboxLedger:
 
     # -- the first scan's window ---------------------------------------------------------------
 
-    def needs_window(self) -> bool:
-        """True for a mailbox that was just connected and whose owner has not chosen how far back to
-        look. A mailbox already being read (or read before) is never asked."""
-        return (
-            self.window["days"] is None
-            and not self.threads
-            and not self.scan["started"]
-            and not self.history["id"]
-            and self.scan["state"] == "first"
-        )
-
     def window_days(self) -> int:
         days = self.window["days"]
-        return days if days in (*WINDOW_CHOICES, LEGACY_WINDOW_DAYS) else LEGACY_WINDOW_DAYS
+        return days if days in (*WINDOW_CHOICES, LEGACY_WINDOW_DAYS) else DEFAULT_WINDOW_DAYS
 
-    def choose_window(self, days: int, now: float) -> bool:
-        """Record the owner's choice. Only the first choice counts, and only before reading began."""
-        if not is_window_choice(days) or not self.needs_window():
+    def start_window(self, now: float) -> bool:
+        """Give a mailbox that was just connected its window, the default. True when it was given now.
+
+        A mailbox that already has a window, or that is being read or was read before, keeps what it
+        has: this never changes one.
+        """
+        if (
+            self.window["days"] is not None
+            or self.threads
+            or self.scan["started"]
+            or self.history["id"]
+            or self.scan["state"] != "first"
+        ):
             return False
-        self.window = {"days": days, "at": now}
+        self.window = {"days": DEFAULT_WINDOW_DAYS, "at": now}
         self.dirty = True
         return True
 
@@ -629,8 +625,8 @@ class MailboxLedger:
         ):
             ledger.window = {"days": window["days"], "at": float(window["at"])}
         elif threads or raw["scan"].get("started") or raw["history"].get("id"):
-            # A mailbox read before the window could be chosen keeps the window it was read with
-            # and is never asked, even if every saved finding was since cleared.
+            # A mailbox read before it had a window keeps the window it was read with, even if every
+            # saved finding was since cleared.
             ledger.window = {"days": LEGACY_WINDOW_DAYS, "at": 0.0}
         pending = raw.get("invalidatedAt")
         ledger.invalidated_at = float(pending) if isinstance(pending, (int, float)) else 0.0

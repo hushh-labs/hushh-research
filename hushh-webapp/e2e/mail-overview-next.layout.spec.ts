@@ -5,7 +5,7 @@ import { awaitProductFont } from "./fixtures/product-font";
 
 // The private Overview as an owner meets it: the sections in their order, two columns of cards on a wide
 // screen and one on a phone, the Reminders timeline, the "…" dialogs in the middle of the screen, and the
-// one-time "How far back should One look?" choice. The components are the real ones; only the mailbox
+// board of a mailbox that was just connected. The components are the real ones; only the mailbox
 // session and the Tasks write are stood in for (e2e/fixtures/mail-overview-next-*).
 test.use({ timezoneId: "Asia/Kolkata", locale: "en-US" });
 
@@ -206,26 +206,28 @@ for (const width of [360, 1024]) {
   }
 }
 
-for (const width of [360, 430, 1024]) {
+// A mailbox that was just connected goes straight to the board: no question first, no empty space where
+// one used to be, and what the first read finds arrives without moving anything.
+for (const width of [360, 375, 768, 1440]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`How far back should One look? ${theme} at ${width}px is asked once and starts the check`, async ({ page }, testInfo) => {
-      const errors = await open(page, width, theme, "window");
-      const form = page.getByTestId("scan-window");
-      await expect(form).toBeVisible();
-      await expect(form.getByText("How far back should One look?")).toBeVisible();
-      await expect(page.getByRole("radio")).toHaveCount(4);
-      await expect(page.getByLabel("Last 7 days")).toBeChecked();
-      await expect(form.getByText("Recommended")).toHaveCount(0);
-      await expect(page.getByRole("heading", { name: "Needs your attention" })).toHaveCount(0);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      for (const row of await boxes(page, "scan-window")) expect(row.right).toBeLessThanOrEqual(width);
-      const options = await form.locator("label").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
-      for (const height of options) expect(height).toBeGreaterThanOrEqual(48);
-      await page.screenshot({ path: testInfo.outputPath(`scan-window-${width}-${theme}.png`) });
-      await page.getByLabel("Last 30 days").check();
-      await page.getByTestId("scan-window-continue").click();
-      await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
+    test(`A just-connected mailbox ${theme} at ${width}px shows the board at once and nothing moves when cards arrive`, async ({ page }, testInfo) => {
+      const errors = await open(page, width, theme, "firstscan");
+      const attention = page.getByRole("heading", { name: "Needs your attention" });
+      await expect(attention).toBeVisible();
       await expect(page.getByTestId("scan-window")).toHaveCount(0);
+      await expect(page.getByRole("radio")).toHaveCount(0);
+      await expect(page.getByText("How far back should One look?")).toHaveCount(0);
+      await expect(page.getByLabel("Needs your attention").getByText("Checking…")).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      const before = (await attention.boundingBox())!;
+      await page.screenshot({ path: testInfo.outputPath(`first-scan-start-${width}-${theme}.png`) });
+
+      await expect(page.getByTestId("attention-card").first()).toBeVisible();
+      await expect(page.getByTestId("scan-window")).toHaveCount(0);
+      // The first section is where the finished board has it: nothing was held open above it.
+      const after = (await attention.boundingBox())!;
+      expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: testInfo.outputPath(`first-scan-done-${width}-${theme}.png`) });
       expect(errors).toEqual([]);
     });
   }

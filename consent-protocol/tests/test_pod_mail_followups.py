@@ -1175,17 +1175,6 @@ class _SavedWindow:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("chosen", [1, 7, 30, 90])
-async def test_a_single_pass_brief_reads_the_window_chosen_in_the_request(monkeypatch, chosen):
-    from hushh_mcp.services import pod_mail_sync_state as saved
-
-    # A request that names the window never needs the saved one.
-    monkeypatch.setattr(saved, "resolve_store", lambda owner: pytest.fail("store read"))
-    selection = SimpleNamespace(scan_window_days=chosen)
-    assert await mail._brief_window_days(selection, "owner", "slot-c", None) == chosen
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("saved_days", [1, 7, 30, 90])
 async def test_a_single_pass_brief_reads_the_window_the_mailbox_already_has(
     monkeypatch, saved_days
@@ -1193,8 +1182,19 @@ async def test_a_single_pass_brief_reads_the_window_the_mailbox_already_has(
     from hushh_mcp.services import pod_mail_sync_state as saved
 
     monkeypatch.setattr(saved, "resolve_store", lambda owner: _SavedWindow(saved_days))
-    selection = SimpleNamespace(scan_window_days=None)
-    assert await mail._brief_window_days(selection, "owner", "slot-c", None) == saved_days
+    assert await mail._brief_window_days("owner", "slot-c", None) == saved_days
+
+
+@pytest.mark.asyncio
+async def test_a_single_pass_brief_reads_7_days_for_a_mailbox_with_no_saved_window(monkeypatch):
+    from hushh_mcp.services import pod_mail_sync_state as saved
+
+    class NewMailbox:
+        async def load(self, *args):
+            return saved.MailboxLedger(args[0], args[1], args[2])
+
+    monkeypatch.setattr(saved, "resolve_store", lambda owner: NewMailbox())
+    assert await mail._brief_window_days("owner", "slot-c", None) == 7
 
 
 @pytest.mark.asyncio
@@ -1209,10 +1209,7 @@ async def test_a_single_pass_brief_reads_the_default_when_the_saved_window_canno
             raise RuntimeError("the object store is away")
 
     monkeypatch.setattr(saved, "resolve_store", lambda owner: Broken())
-    selection = SimpleNamespace(scan_window_days=None)
-    assert (
-        await mail._brief_window_days(selection, "owner", "slot-c", None) == brief.BRIEF_WINDOW_DAYS
-    )
+    assert await mail._brief_window_days("owner", "slot-c", None) == brief.BRIEF_WINDOW_DAYS
 
 
 # --- the draft as a stream ---------------------------------------------------------------------
