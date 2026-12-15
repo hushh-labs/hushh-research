@@ -108,6 +108,7 @@ function buildCardSummary(overrides: Partial<WalletCardSummary> & { cardId: stri
 describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuthState.userId = "user-owner";
     OneLocationStateResource.discardAll();
     mockVaultState.isVaultUnlocked = true;
     mockVaultState.vaultKey = "test-vault-key";
@@ -126,7 +127,7 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
     OneLocationStateResource.discardAll();
   });
 
-  it("reuses the created info-request bundle on retry and displays a visible error when posting the chat card fails", async () => {
+  it.each([false, true])("reuses an info-request retry only for the same owner (owner changed=%s)", async (ownerChanged) => {
     vi.spyOn(PersonProfileService, "getViewer").mockResolvedValue({
       personRef: "peer-ref-1",
       displayName: "Bob",
@@ -150,7 +151,7 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       .mockResolvedValueOnce(undefined);
     const onOpenChange = vi.fn();
 
-    render(
+    const view = render(
       <DirectMessageInfoRequestLauncher
         open={true}
         onOpenChange={onOpenChange}
@@ -185,14 +186,23 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
     const [firstToken, firstClientMsgId] = onSendOpaqueMessage.mock.calls[0]!;
     expect(firstToken).toBe(formatInfoRequestReference(UUID_V7_BUNDLE));
 
+    if (ownerChanged) {
+      mockAuthState.userId = "second-owner";
+      mockInfoRequestHook.submitWithReceipt.mockResolvedValue({ bundle: { bundleId: UUID_V7_GRANT } });
+      view.rerender(<DirectMessageInfoRequestLauncher open onOpenChange={onOpenChange}
+        peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSendOpaqueMessage} />);
+    }
     // Attempt 2 (retry with unchanged draft): MUST NOT create a duplicate bundle; reuses bundleId + clientMessageId.
     fireEvent.click(submitButton);
     await waitFor(() => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
-    expect(mockInfoRequestHook.submitWithReceipt).toHaveBeenCalledTimes(1);
+    expect(mockInfoRequestHook.submitWithReceipt).toHaveBeenCalledTimes(ownerChanged ? 2 : 1);
     expect(onSendOpaqueMessage).toHaveBeenCalledTimes(2);
-    expect(onSendOpaqueMessage.mock.calls[1]).toEqual([firstToken, firstClientMsgId]);
+    if (ownerChanged) {
+      expect(onSendOpaqueMessage.mock.calls[1]![0]).toBe(formatInfoRequestReference(UUID_V7_GRANT));
+      expect(onSendOpaqueMessage.mock.calls[1]![1]).not.toBe(firstClientMsgId);
+    } else expect(onSendOpaqueMessage.mock.calls[1]).toEqual([firstToken, firstClientMsgId]);
   });
 
   it.each(["timed", "until_stopped"] as const)("shares encrypted live location (%s) in-thread with persisted precision and idempotent retry without redirecting", async (durationMode) => {

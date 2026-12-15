@@ -244,16 +244,35 @@ export function parseScopeCatalogPage(payload: Record<string, unknown>, requeste
 
 async function jsonOrThrow<T>(response: Response): Promise<T> {
   const payload = (await response.json().catch(() => ({}))) as T & {
-    detail?: string;
+    detail?: string | { code?: unknown; message?: unknown };
   };
 
   if (!response.ok) {
-    throw new Error(payload.detail || "Person profile is unavailable.");
+    if (
+      response.status === 409 &&
+      typeof payload.detail === "object" &&
+      payload.detail?.code === "INFORMATION_REQUEST_ALREADY_PENDING"
+    ) {
+      throw new InformationRequestAlreadyPendingError();
+    }
+    throw new Error(
+      typeof payload.detail === "string" && payload.detail
+        ? payload.detail
+        : "Person profile is unavailable.",
+    );
   }
   return payload;
 }
 
 export class PersonProfileNotFoundError extends Error {}
+
+export class InformationRequestAlreadyPendingError extends Error {
+  readonly code = "INFORMATION_REQUEST_ALREADY_PENDING";
+  constructor() {
+    super("This request is already waiting for a response.");
+    this.name = "InformationRequestAlreadyPendingError";
+  }
+}
 
 export class PersonProfileService {
   private static readonly publicReads = new Map<string, object>();
@@ -446,6 +465,7 @@ export class PersonProfileService {
     idempotencyKey: string;
     vaultOwnerToken: string;
     priceBinding?: string;
+    preventPendingDuplicate?: boolean;
     signal?: AbortSignal;
   }): Promise<InformationRequestBundle> {
     const result = await jsonOrThrow<InformationRequestBundle>(
@@ -461,6 +481,7 @@ export class PersonProfileService {
           connector_key_id: input.connectorKeyId,
           idempotency_key: input.idempotencyKey,
           ...(input.priceBinding ? { price_binding: input.priceBinding } : {}),
+          ...(input.preventPendingDuplicate === true ? { prevent_pending_duplicate: true } : {}),
         }),
       }),
     );
