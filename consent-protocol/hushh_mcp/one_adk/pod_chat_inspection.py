@@ -12,15 +12,12 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 
 from hushh_mcp.one_adk import queued_input
-from hushh_mcp.one_adk.consent_redaction import redaction_for_history
-from hushh_mcp.one_adk.conversation_search import _visible_text
 from hushh_mcp.one_adk.external_read_boundary import STATE_CHAT_INSPECTION, STATE_EXECUTION_SURFACE
-from hushh_mcp.one_adk.history_projection import project_conversation_history
-from hushh_mcp.one_adk.output_privacy import public_text
 from hushh_mcp.one_adk.pod_chat_tools import (
     _CONVERSATION_ID_RE,
     _ONE_APP_NAME,
     _require_session_access,
+    _visible_chat_rows,
 )
 from hushh_mcp.one_adk.pod_chat_transport import turn_is_preparing
 from hushh_mcp.runtime_settings import pod_mode
@@ -32,31 +29,10 @@ _MAX_TEXT = 500
 
 
 def _excerpts(session: Session) -> dict[str, Any]:
-    # The destination has no grant lineage for another chat's shared information.
-    # Exclude every tagged turn, including currently live grants, before projection.
-    tagged, _ = redaction_for_history(session.state)
-    events = [
-        event
-        for event in session.events[-_EVENT_WINDOW:]
-        if event.invocation_id
-        and event.invocation_id not in tagged
-        and event.id
-        and _CONVERSATION_ID_RE.fullmatch(event.id)
-        and not (event.partial or event.interrupted or event.error_code or event.error_message)
-    ]
-    history = project_conversation_history(
-        events,
-        session.id,
-        _EVENT_WINDOW,
-        session_state=session.state,
-        project_event=lambda event: (public_text(event), None),
-    )
     messages = []
     truncated = len(session.events) > _EVENT_WINDOW
-    for row in reversed(history["messages"]):
-        text = _visible_text(row)
-        if not text:
-            continue
+    for row in reversed(_visible_chat_rows(session, session.events[-_EVENT_WINDOW:])):
+        text = row["text"]
         if len(messages) == _MAX_MESSAGES:
             truncated = True
             break

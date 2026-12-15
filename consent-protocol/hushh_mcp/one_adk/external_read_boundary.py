@@ -21,6 +21,7 @@ from hushh_mcp.services.connector_feature_admission import connector_feature_ena
 logger = logging.getLogger(__name__)
 
 STATE_EXECUTION_SURFACE = "temp:one_execution_surface"
+STATE_CHAT_TARGETS = "temp:one_chat_discovery_targets"
 STATE_CHAT_INSPECTION = "temp:one_chat_inspection_invocation"
 STATE_EXTERNAL_READ = "temp:one_external_read_invocation"
 STATE_EXTERNAL_READ_CONTINUATION = "temp:one_external_read_model_continuation"
@@ -141,6 +142,8 @@ DIRECT_MAIL_READ_TOOLS = frozenset(
     }
 )
 READ_TOOLS = {
+    "list_chats": None,
+    "search_chats": None,
     "inspect_chat": None,
     MAIL_TOOL: "gmail_chat_reads",
     "gmail_search_mail": "gmail_chat_reads",
@@ -810,6 +813,9 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
                 "invocation": tool_context.invocation_id,
                 "count": count + 1,
             }
+            if getattr(tool, "name", "") in {"list_chats", "search_chats"}:
+                tool_context.state[STATE_CHAT_INSPECTION] = tool_context.invocation_id
+                tool_context.state[STATE_CHAT_TARGETS] = []
             if getattr(tool, "name", "") not in _OWNER_AVAILABILITY_READ_TOOLS:
                 tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
             return None
@@ -884,8 +890,9 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
         if tool.name == "probe_private_connector":
             tool_context.state[STATE_PROBE_UNTRUSTED] = invocation
-        if tool.name == "inspect_chat":
+        if tool.name in {"inspect_chat", "list_chats", "search_chats"}:
             tool_context.state[STATE_CHAT_INSPECTION] = invocation
+            tool_context.state[STATE_CHAT_TARGETS] = []
     return None
 
 
@@ -955,6 +962,11 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         or tool_response.get("reason") in {"connector_read_complete", "missing_argument"}
     ):
         return
+    if name in {"list_chats", "search_chats"} and tool_response.get("source") == "pod_chat_history":
+        rows = tool_response.get("chats") or tool_response.get("matches") or []
+        tool_context.state[STATE_CHAT_TARGETS] = [
+            row["conversation_id"] for row in rows if not row["is_current"]
+        ]
     if name in READ_TOOLS and name not in _OWNER_AVAILABILITY_READ_TOOLS:
         tool_context.state[STATE_CALENDAR_REVIEW_EPOCH] = {
             "invocation": invocation,

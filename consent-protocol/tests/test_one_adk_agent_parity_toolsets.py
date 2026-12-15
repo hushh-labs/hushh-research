@@ -295,6 +295,7 @@ async def test_chat_management_toolset_gating_and_main_vs_secondary_operations(
         events=[
             Event(
                 id="e1",
+                invocation_id="turn-e1",
                 author="user",
                 content=genai_types.Content(
                     role="user", parts=[genai_types.Part(text="Check my morning brief")]
@@ -311,6 +312,7 @@ async def test_chat_management_toolset_gating_and_main_vs_secondary_operations(
         events=[
             Event(
                 id="e2",
+                invocation_id="turn-e2",
                 author="user",
                 content=genai_types.Content(
                     role="user", parts=[genai_types.Part(text="Review quarterly estimated taxes")]

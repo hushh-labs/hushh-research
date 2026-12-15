@@ -163,6 +163,7 @@ from hushh_mcp.one_adk.email_memory_turn import (
 from hushh_mcp.one_adk.email_specialist_context import admit_email_directive, email_task_context
 from hushh_mcp.one_adk.external_read_boundary import (
     STATE_CHAT_INSPECTION,
+    STATE_CHAT_TARGETS,
     STATE_EXECUTION_SURFACE,
     after_external_read_tool,
     before_external_read_tool,
@@ -2598,6 +2599,18 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     # must not turn it into a second operation in this invocation.
     invocation = getattr(tool_context, "invocation_id", None)
     if invocation and tool_context.state.get(STATE_CHAT_INSPECTION) == invocation:
+        # Discovery permits one read of a returned chat. Consume before dispatch.
+        from google.adk.tools import FunctionTool
+
+        from hushh_mcp.one_adk.pod_chat_inspection import inspect_chat
+
+        if (
+            type(tool) is FunctionTool
+            and tool.func is inspect_chat
+            and args.get("conversation_id") in (tool_context.state.get(STATE_CHAT_TARGETS) or [])
+        ):
+            tool_context.state[STATE_CHAT_TARGETS] = []
+            return None
         return {"status": "blocked", "reason": "connector_read_complete"}
     if getattr(tool_context, "invocation_id", None) in (
         tool_context.state.get(STATE_RECEIPT_PRIVATE) or []

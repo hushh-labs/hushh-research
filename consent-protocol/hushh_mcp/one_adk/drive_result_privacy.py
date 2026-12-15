@@ -17,6 +17,8 @@ _WORKSPACE_PROVIDERS = frozenset({"drive", "gmail", "calendar"})
 _CONTACTS_TOOL = "search_my_contacts"
 _PRIVATE_TOOLS = frozenset(
     {
+        "list_chats",
+        "search_chats",
         "inspect_chat",
         DRIVE_READ_TOOL_NAME,
         "inspect_selected_drive_files",
