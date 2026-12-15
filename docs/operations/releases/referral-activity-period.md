@@ -117,6 +117,22 @@ production reset; production promotion remains pending.
 
 ## Current UAT activation checklist
 
-- **Installed on `hushh-pda-uat`:** Migrations `480_one_referral_activity_period.sql`, `481_one_referral_presence.sql`, and `483_one_matrix_referral_period_reader.sql` (including the Dec 1 Matrix `#369` predecessor allowlist) are applied, and all three `metrics_dashboard.referral_*` SQL functions match the pinned `#448` period-aware reader hashes.
+- **Check the installed reader before replay.** Migration 483 pins Matrix #448.
+  A subsequent Matrix rollout can replace those functions independently of One.
+  Have the established SQL owner run Matrix's read-only
+  [projection verifier](https://github.com/hushh-labs/hussh-matrix-dashboard/blob/b69d7e2f7794083e4c836bb4cc71cab9351d5953/scripts/verify-referral-projection.sql) and compare the three signatures,
+  definitions, owners and grants with the release being preserved. The original
+  failure message can also indicate an unexpected definition or security setting.
+- **Preserve the reviewed successor.** For Matrix
+  [b69d7e2f](https://github.com/hushh-labs/hussh-matrix-dashboard/commit/b69d7e2f7794083e4c836bb4cc71cab9351d5953),
+  replay and pending ledger execution verify all three function definitions
+  together. The source uses LF. The verified UAT installation retained CRLF
+  in the function bodies. Each complete set has its own pinned hashes. Mixed
+  sets and altered bodies fail verification. A match retains the reader, including viewer verification status
+  and suppression of cached profile names. The existing ownership, source access
+  and public execution checks still apply. Stop on any unrecognized installation.
+  Adding a successor to the predecessor list would allow a downgrade.
+  Keep historical SQL, applied checksums and ledger rows intact. If the adapter
+  is reverted, pause UAT replay until the SQL owner verifies compatibility.
 - **Remaining operator step for UAT zero-start + live scores:** Align `consent-protocol` and `hushh-webapp` to the same qualified `uat` SHA using `Deploy to UAT` (`scope: all`), then run Step 5 (`configure_referral_uat.py scoring-period` dry-run followed by `--apply`) under an authorized `hushh-pda-uat` operator identity.
 - **Verification after activation:** Confirm OneApp UAT (`uat.one.hussh.ai`) and Matrix Dashboard (`metrics.hussh.si`, `environment=uat`, click **Refresh**) both start from `0` coins and `0` new-period referrals (Qualified and In progress) and increment by `+10` on verified completed actions.
