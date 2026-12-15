@@ -24,21 +24,35 @@ nothing derived from anyone's holdings, picks or vault. It is the same public po
 `/api/tickers/search`. Anything user-shaped stays on the authenticated routes where it belongs.
 """
 
+import base64
 import hashlib
 import logging
 import math
+import re
+import time
+import urllib.parse
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Query
+import httpx
+from fastapi import APIRouter, HTTPException, Path, Query, Response
 
 from api.routes.kai._market_presentation import quote_observation_fields
 from api.routes.kai.market_insights import _get_or_refresh_public_module
+from hushh_mcp.market_data.http_pool import market_http_client
 from hushh_mcp.market_data.ports import MarketDataRequest
 from hushh_mcp.operons.kai.fetchers import fetch_market_data_batch
 from hushh_mcp.services.market_cache_store import get_market_cache_store_service
+from hushh_mcp.services.market_insights_cache import market_insights_cache
 from hushh_mcp.services.market_provider_cache import _resolve_closed_shared_quote_fallback
-from hushh_mcp.services.market_refresh_policy import MarketPriceRefreshPaused
+from hushh_mcp.services.market_refresh_policy import (
+    MarketPriceRefreshPaused,
+    infer_symbol_exchange,
+    provider_live_quote_ttl_seconds,
+    provider_logo_ttl_seconds,
+    provider_quote_cache_ttl_seconds,
+    us_market_session_opened_at,
+)
 from hushh_mcp.types import UserID
 
 logger = logging.getLogger(__name__)
@@ -51,16 +65,17 @@ MAX_SYMBOLS = 50
 
 # Anything longer is not a ticker. Bounds the work before any of it reaches a provider.
 MAX_SYMBOL_LENGTH = 16
+_LOGO_SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9.-]{0,15}$")
+_MAX_LOGO_BYTES = 131_072
+_ALLOWED_LOGO_CONTENT_TYPES = frozenset({"image/png", "image/webp", "image/jpeg", "image/svg+xml"})
 
 # Audit identity for the shared path. There is no person behind a marquee render, and passing a
 # real user id would imply one.
 PUBLIC_AUDIENCE = UserID("public-market-quotes")
 
-# The fetcher applies the market-aware window itself; these are the outer bounds handed to the
-# module cache. Stale is generous on purpose — serving a quote a few minutes old beats serving a
-# blank strip when a provider is in cooldown.
+# Session-aware outer bounds handed to the module cache; driven by MarketProviderTierPolicy.
 FRESH_TTL_SECONDS = 120
-LIVE_FRESH_TTL_SECONDS = 2
+LIVE_FRESH_TTL_SECONDS = 15
 STALE_TTL_SECONDS = 3_600
 
 
@@ -102,6 +117,108 @@ def quotes_cache_key(symbols: list[str], *, live: bool = False) -> str:
     return f"quotes:public:{tier}:{digest}"
 
 
+def symbol_quote_cache_key(symbol: str) -> str:
+    return f"quotes:sym:v1:{symbol}"
+
+
+def _is_symbol_entry_fresh(
+    symbol: str,
+    fetched_at: float,
+    *,
+    now_ts: float,
+    fresh_ttl: int,
+    us_opened_at: float | None,
+) -> bool:
+    if now_ts - fetched_at > fresh_ttl:
+        return False
+    if (
+        infer_symbol_exchange(symbol) == "US"
+        and us_opened_at is not None
+        and fetched_at < us_opened_at
+    ):
+        return False
+    return True
+
+
+async def _load_delta_backed_quotes(
+    requested: list[str],
+    *,
+    fresh_ttl: int,
+) -> dict[str, Any]:
+    """Reuse per-symbol shared L1/L2 quote rows so overlapping portfolios fetch only delta tickers."""
+    now_ts = time.time()
+    us_opened_at = us_market_session_opened_at(datetime.fromtimestamp(now_ts, tz=timezone.utc))
+    store = get_market_cache_store_service()
+    merged: dict[str, Any] = {}
+    missing: list[str] = []
+
+    for sym in requested:
+        sym_key = symbol_quote_cache_key(sym)
+        l1 = market_insights_cache.peek(sym_key)
+        if (
+            l1 is not None
+            and isinstance(l1.value, dict)
+            and (finite_number(l1.value.get("price")) or 0) > 0
+            and _is_symbol_entry_fresh(
+                sym, l1.fetched_at, now_ts=now_ts, fresh_ttl=fresh_ttl, us_opened_at=us_opened_at
+            )
+        ):
+            merged[sym] = dict(l1.value)
+            continue
+        l2_row = None
+        try:
+            l2_entry = await store.get_entry(sym_key)
+            if (
+                l2_entry is not None
+                and isinstance(l2_entry.payload, dict)
+                and (finite_number(l2_entry.payload.get("price")) or 0) > 0
+                and _is_symbol_entry_fresh(
+                    sym,
+                    l2_entry.updated_at_ts,
+                    now_ts=now_ts,
+                    fresh_ttl=fresh_ttl,
+                    us_opened_at=us_opened_at,
+                )
+            ):
+                l2_row = dict(l2_entry.payload)
+                market_insights_cache.seed_entry(sym_key, l2_row, l2_entry.updated_at_ts)
+        except Exception:  # noqa: BLE001
+            l2_row = None
+        if l2_row is not None:
+            merged[sym] = l2_row
+        else:
+            missing.append(sym)
+
+    if missing:
+        fetched = await fetch_market_data_batch(missing, PUBLIC_AUDIENCE, None)
+        if isinstance(fetched, dict):
+            write_ts = time.time()
+            for sym, row in fetched.items():
+                if isinstance(row, dict) and (finite_number(row.get("price")) or 0) > 0:
+                    clean_sym = str(sym).strip().upper()
+                    merged[clean_sym] = row
+                    sym_key = symbol_quote_cache_key(clean_sym)
+                    market_insights_cache.seed_entry(sym_key, row, write_ts)
+                    try:
+                        await store.set_entry(
+                            cache_key=sym_key,
+                            payload=row,
+                            fresh_ttl_seconds=fresh_ttl,
+                            stale_ttl_seconds=STALE_TTL_SECONDS,
+                            provider_status={"provider": str(row.get("source") or "public_quotes")},
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
+
+    if not any(
+        (finite_number((row or {}).get("price")) or 0) > 0
+        for row in merged.values()
+        if isinstance(row, dict)
+    ):
+        raise RuntimeError("public_quotes_unavailable")
+    return {"quotes": merged}
+
+
 @router.get("/quotes")
 async def public_market_quotes(
     symbols: str = Query(
@@ -116,20 +233,16 @@ async def public_market_quotes(
     if not requested:
         raise HTTPException(status_code=400, detail="No valid ticker symbols were provided.")
     is_live = live is True
+    fresh_ttl = (
+        provider_live_quote_ttl_seconds(requested)
+        if is_live
+        else provider_quote_cache_ttl_seconds(FRESH_TTL_SECONDS)
+    )
 
     async def load() -> dict[str, Any]:
-        quotes = await fetch_market_data_batch(requested, PUBLIC_AUDIENCE, None)
-        if not isinstance(quotes, dict) or not any(
-            (finite_number((row or {}).get("price")) or 0) > 0
-            for row in quotes.values()
-            if isinstance(row, dict)
-        ):
-            # Keep the previous observed quote through a provider outage/cooldown.
-            raise RuntimeError("public_quotes_unavailable")
-        return {"quotes": quotes if isinstance(quotes, dict) else {}}
+        return await _load_delta_backed_quotes(requested, fresh_ttl=fresh_ttl)
 
     cache_key = quotes_cache_key(requested, live=is_live)
-    fresh_ttl = LIVE_FRESH_TTL_SECONDS if is_live else FRESH_TTL_SECONDS
     try:
         (
             payload,
@@ -208,3 +321,87 @@ async def public_market_quotes(
         "requested": len(requested),
         "cache": {"tier": cache_tier, "hit": bool(cache_hit), "age_seconds": int(age_seconds)},
     }
+
+
+async def _fetch_upstream_stock_logo(symbol: str) -> dict[str, Any]:
+    """Fetch public company logo once from Hub to protect client IP/portfolio privacy."""
+    candidates = [symbol]
+    if "." in symbol:
+        candidates.append(symbol.replace(".", "-"))
+    headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
+    async with market_http_client(
+        profile="hub_stock_logos",
+        timeout=4.0,
+        follow_redirects=False,
+        headers=headers,
+        client_cls=httpx.AsyncClient,
+    ) as client:
+        for candidate in dict.fromkeys(candidates):
+            encoded = urllib.parse.quote(candidate, safe="")
+            url = f"https://financialmodelingprep.com/image-stock/{encoded}.png"
+            try:
+                res = await client.get(url)
+            except httpx.RequestError:
+                continue
+            if res.status_code == 200 and res.content and len(res.content) <= _MAX_LOGO_BYTES:
+                ctype = (res.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
+                if ctype in _ALLOWED_LOGO_CONTENT_TYPES:
+                    return {
+                        "found": True,
+                        "content_type": ctype,
+                        "data_b64": base64.b64encode(res.content).decode("ascii"),
+                    }
+            if res.status_code == 429 or res.status_code >= 500:
+                break
+    return {"found": False}
+
+
+@router.get("/logo/{symbol}")
+async def public_market_logo(
+    symbol: Annotated[str, Path(min_length=1, max_length=16)],
+) -> Response:
+    """Serve 24h Hub-cached stock artwork so browsers never leak portfolio holdings to third parties."""
+    cleaned = str(symbol or "").strip().upper()
+    if cleaned.endswith(".PNG"):
+        cleaned = cleaned[:-4]
+    if re.fullmatch(r"(?:BRK|BF)\.[AB]", cleaned):
+        cleaned = cleaned.replace(".", "-")
+    if not _LOGO_SYMBOL_RE.fullmatch(cleaned):
+        raise HTTPException(status_code=400, detail="Invalid ticker symbol.")
+
+    logo_ttl = provider_logo_ttl_seconds()
+    cache_key = f"logo:sym:v1:{cleaned}"
+    try:
+        payload, _, _, _, _ = await _get_or_refresh_public_module(
+            key=cache_key,
+            fresh_ttl_seconds=logo_ttl,
+            stale_ttl_seconds=logo_ttl * 7,
+            fetcher=lambda: _fetch_upstream_stock_logo(cleaned),
+            warm_source="public_stock_logo",
+        )
+    except Exception:  # noqa: BLE001
+        payload = {"found": False}
+
+    if (
+        isinstance(payload, dict)
+        and payload.get("found")
+        and isinstance(payload.get("data_b64"), str)
+    ):
+        try:
+            raw_bytes = base64.b64decode(payload["data_b64"])
+            ctype = str(payload.get("content_type") or "image/png")
+            return Response(
+                content=raw_bytes,
+                media_type=ctype,
+                headers={
+                    "Cache-Control": f"public, max-age={logo_ttl}, stale-while-revalidate={logo_ttl * 7}",
+                    "X-Content-Type-Options": "nosniff",
+                },
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
+    return Response(
+        status_code=404,
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
