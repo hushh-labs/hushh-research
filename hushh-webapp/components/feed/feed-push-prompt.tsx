@@ -20,6 +20,8 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/lib/morphy-ux/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { normalizeBreadcrumbPathname } from "@/lib/navigation/back-navigation-graph";
+import { resolveTopShellBreadcrumb } from "@/lib/navigation/top-shell-breadcrumbs";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
@@ -469,6 +471,21 @@ export function isOneNotificationBannerSuppressedRoute(
   );
 }
 
+const AGENT_COLUMN_BANNER_CLASSNAME = "max-w-[var(--app-shell-agent)]";
+const READING_COLUMN_BANNER_CLASSNAME = "max-w-[var(--app-shell-reading)]";
+
+/**
+ * The recovery strip sits in the same column as the page under it. Pages in the
+ * shared agent column (Location, Mail, Calendar, Finance, Wallet, Files) get
+ * that column, so the strip shares its edges with the tab strip and the cards.
+ * Every other page keeps the narrower reading column.
+ */
+function notificationBannerMeasureClassName(pathname: string | null | undefined): string {
+  const path = normalizeBreadcrumbPathname(normalizeStaticExportPathname(pathname ?? ""));
+  const width = resolveTopShellBreadcrumb(path, null, { setupDismissed: true })?.width;
+  return width === "agent" ? AGENT_COLUMN_BANNER_CLASSNAME : READING_COLUMN_BANNER_CLASSNAME;
+}
+
 /**
  * Global One-wide notification permission flow:
  * - Presents a one-time Apple-style generic permission dialog ("Allow notifications?")
@@ -479,7 +496,7 @@ export function OneAppNotificationBanner({
   enabled = true,
   dialogEnabled = false,
   pathname,
-  maxWidthClassName = "max-w-[var(--app-shell-reading)]",
+  maxWidthClassName,
   className,
 }: {
   enabled?: boolean;
@@ -495,7 +512,7 @@ export function OneAppNotificationBanner({
       bannerAllowed={bannerAllowed}
       dialogEnabled={dialogEnabled}
       pathname={pathname}
-      maxWidthClassName={maxWidthClassName}
+      maxWidthClassName={maxWidthClassName ?? notificationBannerMeasureClassName(pathname)}
       className={className}
     />
   );
