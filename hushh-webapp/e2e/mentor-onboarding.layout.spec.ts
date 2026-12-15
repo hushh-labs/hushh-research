@@ -180,7 +180,7 @@ test("navigation supports focus, pips, arrows, pointer swipes, and explicit comp
   await page.mouse.up();
   await assertStory(page, 3);
   await expect(page.locator("html")).not.toHaveAttribute("data-completed");
-  await page.getByRole("button", { name: "Get started", exact: true }).click();
+  await page.getByRole("button", { name: "Sign up", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-completed", "finished");
 
   await mount(page);

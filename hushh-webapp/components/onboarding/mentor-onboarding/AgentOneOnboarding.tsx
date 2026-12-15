@@ -40,7 +40,7 @@ export function AgentOneOnboarding({
   index,
   onIndexChange,
   onComplete,
-  finalActionLabel = "Get started",
+  finalActionLabel = "Sign up",
   finalActionDisabled = false,
   invitationContent,
   motion = true,

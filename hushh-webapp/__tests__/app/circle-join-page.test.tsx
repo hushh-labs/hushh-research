@@ -125,7 +125,7 @@ describe("/circle/join landing", () => {
   it("lets a guest explore the welcome and four stories before signing in with the same code", async () => {
     render(<CircleJoinPage />);
     expect(screen.getByTestId("guest-preview")).toHaveAttribute("data-preview-step", "1");
-    fireEvent.click(screen.getByRole("button", { name: "Create your One", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     for (const [index, title] of [
       /Big plans\.\s*Less busywork\./,
       /Find answers\.\s*Not more tabs\./,
@@ -150,7 +150,7 @@ describe("/circle/join landing", () => {
   it("keeps an unavailable invitation recoverable without claiming membership", async () => {
     mockPublicPreview.mockRejectedValueOnce(new ApiError("expired", 404));
     render(<CircleJoinPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Create your One", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4: Stay in control" }));
     expect(await screen.findByText(/This invitation is unavailable/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Join this Circle" })).toBeDisabled();
@@ -161,7 +161,7 @@ describe("/circle/join landing", () => {
 
   it("lets an explicit first-story Skip retain the Circle destination through sign-in", async () => {
     render(<CircleJoinPage />);
-    fireEvent.click(screen.getByRole("button", { name: "Create your One", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Skip", exact: true })));
     expect(mockPush).toHaveBeenCalledExactlyOnceWith("/login?redirect=" + encodeURIComponent("/circle/join?code=" + CODE));
     expect(mockPreview).not.toHaveBeenCalled();
@@ -172,7 +172,7 @@ describe("/circle/join landing", () => {
     mockPublicPreview.mockRejectedValueOnce(new ApiError("Too many requests", 429));
     render(<CircleJoinPage />);
     expect(screen.queryByRole("button", { name: "Sign in" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Create your One", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4: Stay in control" }));
     expect(await screen.findByText(/Preview is temporarily unavailable/)).toBeInTheDocument();
     const action = screen.getByRole("button", { name: "Join this Circle" });
@@ -186,7 +186,7 @@ describe("/circle/join landing", () => {
     searchParams = new URLSearchParams();
     render(<CircleJoinPage />);
     expect(screen.getByTestId("guest-preview")).toHaveAttribute("data-preview-step", "1");
-    fireEvent.click(screen.getByRole("button", { name: "Create your One", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4: Stay in control" }));
     expect(await screen.findByText(/missing its code/)).toBeInTheDocument();
     expect(mockPublicPreview).not.toHaveBeenCalled();

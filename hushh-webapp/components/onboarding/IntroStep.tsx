@@ -37,9 +37,11 @@ export function IntroStep({ onLogin }: { onLogin?: () => void }) {
       {
         id: "onboarding_claim_one",
         actionId: "onboarding.claim_one",
-        label: "Get started",
+        label: "Sign up",
         purpose: "Continue to sign in.",
         voiceAliases: [
+          "sign up",
+          "create your one",
           "claim your one",
           "claim one",
           "get started",
@@ -51,10 +53,12 @@ export function IntroStep({ onLogin }: { onLogin?: () => void }) {
       {
         id: "onboarding_claim_one",
         actionId: "onboarding.claim_one",
-        label: "Get started",
+        label: "Sign up",
         type: "button",
         purpose: "Continue to sign in.",
         voiceAliases: [
+          "sign up",
+          "create your one",
           "claim your one",
           "claim one",
           "get started",

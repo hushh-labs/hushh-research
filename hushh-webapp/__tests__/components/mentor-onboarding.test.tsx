@@ -31,7 +31,7 @@ describe("mentor onboarding interaction contract", () => {
     expect(screen.getByRole("heading", { name: /Your information\.\s*Your call\./ })).toHaveFocus();
     expect(document.querySelectorAll(".ao-slide")).toHaveLength(1);
     expect(onComplete).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Get started", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     await waitFor(() => expect(onComplete).toHaveBeenCalledExactlyOnceWith("finished"));
   });
 
@@ -54,10 +54,10 @@ describe("mentor onboarding interaction contract", () => {
   it("keeps the current story and allows a retry when completion fails", async () => {
     const onComplete = vi.fn().mockRejectedValueOnce(new Error("route unavailable")).mockResolvedValueOnce(undefined);
     render(<Harness onComplete={onComplete} initialIndex={3} />);
-    fireEvent.click(screen.getByRole("button", { name: "Get started", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not continue. Please try again.");
     expect(screen.getByRole("heading", { name: /Your information\.\s*Your call\./ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Get started", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     await waitFor(() => expect(onComplete).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });

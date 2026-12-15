@@ -140,7 +140,7 @@ test("welcome headline and action remain usable when decorative images fail", as
   await page.addScriptTag({ content: script });
   const preview = page.getByTestId("guest-preview");
   await expect(preview.getByRole("heading", { name: "Your private AI agent for everyday life." })).toBeVisible();
-  const cta = preview.getByRole("button", { name: "Create your One", exact: true });
+  const cta = preview.getByRole("button", { name: "Sign up", exact: true });
   await cta.scrollIntoViewIfNeeded();
   await expect(cta).toBeInViewport();
   await cta.click();
@@ -186,7 +186,7 @@ test("welcome leads into four stories and only the last action starts", async ({
   for (const cue of ["Find a time", "Catch me up", "My access"]) {
     await expect(preview.getByText(cue, { exact: true })).toBeVisible();
   }
-  await preview.getByRole("button", { name: "Create your One", exact: true }).click();
+  await preview.getByRole("button", { name: "Sign up", exact: true }).click();
   await expect(preview).toHaveAttribute("data-preview-step", "2");
   await expect(storyCard(preview, 1).locator(".ao-back")).toBeDisabled();
   await storyCard(preview, 1).getByRole("button", { name: "Screen 2 of 4: Find your answers" }).click();
@@ -235,7 +235,7 @@ for (const viewport of [
       const welcomeTitle = preview.getByRole("heading", { level: 1 });
       await expect(welcomeTitle).toBeVisible();
       expect(await welcomeTitle.evaluate((element) => element.scrollWidth - element.clientWidth), "welcome title is not clipped").toBeLessThanOrEqual(1);
-      await preview.getByRole("button", { name: "Create your One", exact: true }).click();
+      await preview.getByRole("button", { name: "Sign up", exact: true }).click();
 
       for (let index = 1; index <= STORY_TITLES.length; index++) {
         const card = storyCard(preview, index);

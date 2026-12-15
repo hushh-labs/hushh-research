@@ -123,7 +123,7 @@ export function GuestPreview({
     ? "Join this Circle"
     : invitation
       ? "Accept invitation"
-      : "Get started";
+      : "Sign up";
 
   return (
     <FullscreenFlowShell
@@ -148,7 +148,7 @@ export function GuestPreview({
                 className={welcomeStyles.welcomeCta}
                 onClick={() => moveTo(1)}
               >
-                <span data-location-type-role="primary-action" className={welcomeStyles.ctaLabel}>Create your One</span>
+                <span data-location-type-role="primary-action" className={welcomeStyles.ctaLabel}>Sign up</span>
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
                   <path d="M4 12h15M13 5l7 7-7 7" />
                 </svg>

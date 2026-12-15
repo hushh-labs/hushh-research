@@ -1,7 +1,7 @@
 // Fixture for e2e/press-ripple.layout.spec.ts.
 //
 // Renders the real press primitives and the controls named in the founder
-// report: the core Buttons, the onboarding "Create your One" call to action
+// report: the core Buttons, the onboarding "Sign up" call to action
 // (Morphy Button, as guest-preview renders it), the Apple sign-in button
 // (AuthProviderButton, as AuthStep renders it), agent chat's follow-up chips
 // and the composer's Send (ShellActionSurface on an accent fill).
@@ -45,7 +45,7 @@ function Fixture() {
     <main className="flex flex-col items-start gap-4 p-4" data-testid="press-ripple">
       <StockButton>Stock action</StockButton>
       <MorphyButton variant="blue" effect="fill" size="prominent" fullWidth>
-        Create your One
+        Sign up
         <ArrowRight className="ml-2 h-5 w-5" aria-hidden="true" />
       </MorphyButton>
       <div className={`${authStyles.shell} w-full max-w-[430px] space-y-3`} data-testid="auth-providers">

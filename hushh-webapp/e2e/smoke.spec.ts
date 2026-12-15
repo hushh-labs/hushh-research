@@ -27,7 +27,7 @@ test.describe("Application Boot", () => {
       timeout: 15_000,
     });
     await expect(
-      page.getByRole("button", { name: "Create your One", exact: true }),
+      page.getByRole("button", { name: "Sign up", exact: true }),
     ).toBeVisible();
   });
 
@@ -40,7 +40,7 @@ test.describe("Application Boot", () => {
     });
     await page.goto("/", { waitUntil: "domcontentloaded" });
     await expect(
-      page.getByRole("button", { name: "Create your One", exact: true }),
+      page.getByRole("button", { name: "Sign up", exact: true }),
     ).toBeVisible({ timeout: 15_000 });
     await page.waitForTimeout(2000);
     // Filter out known non-critical errors (e.g., Firebase init without config).
