@@ -21,6 +21,7 @@ import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
 import { captureNativePhotos, pickNativeIosFiles, NativeAttachmentReadError } from "@/lib/services/native-attachment-picker";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
@@ -899,6 +900,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   useChatAlertVisibility(lane === "people" && isCurrentRead && hasRouteSelection && activeConversationId && !pendingSelection && !blockingLayer && !messageSearchOpen
     ? `direct-chat:${activeConversationId}` : null, messageListRef);
   const canCompose = hasRouteSelection && !pendingSelection && isCurrentRead && thread.canSend;
+  const cardActionScope = useRef({
+    enabled: false, peer: null as string | null, token: null as string | null,
+  });
+  cardActionScope.current = {
+    enabled: Boolean(lane === "people" && canCompose && !blockingLayer && !recordingVoice &&
+      !sending && !hasUnconfirmedSend && !attachmentPickerLease.current && vault?.isVaultUnlocked && vault.vaultOwnerToken),
+    peer: thread.peerPersonRef ?? requestedPersonRef,
+    token: vault?.vaultOwnerToken ?? null,
+  };
   const persistedDraft = useMessageDraft({ userId, scope: draftScope, vaultKey: vault?.vaultKey ?? null,
     enabled: Boolean(canCompose && !hasUnconfirmedSend && !sending), value: draft,
     setValue: text => { drafts.current.set(draftScope, text); setDraft(text); } });
@@ -1744,6 +1754,29 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     }
   };
 
+  /** Open review for a fresh operation without replaying the previous grant. */
+  const terminalCardReview = (message: DirectMessage) => {
+    const principal = snapshotValidatedAuthSessionOwner();
+    const epoch = snapshotVaultSessionEpoch();
+    const generation = operationGeneration.current;
+    const opening = cardActionScope.current;
+    return (mode: "info" | "location") => {
+      const current = cardActionScope.current;
+      if (!opening.enabled || !current.enabled || !opening.peer || current.peer !== opening.peer ||
+        current.token !== opening.token || !principal || principal.userId !== userId ||
+        !isValidatedAuthSessionOwnerCurrent(principal) || !isVaultSessionEpochCurrent(epoch) ||
+        !sharedSendVisit.active || operationGeneration.current !== generation ||
+        selectionRef.current !== routeSelection || ownerRef.current !== userId ||
+        readAdmission.current.ownerId !== userId || !readAdmission.current.admitted ||
+        readAdmission.current.resolvingSelection || readAdmission.current.lane !== "people" ||
+        !currentThread.current.canSend || !messagesRef.current.some(item =>
+          item.id === message.id && item.conversationId === message.conversationId &&
+          item.content === message.content && item.senderIsViewer && !item.deletedForEveryoneAt)) return;
+      // Review a fresh request. Opening this dialog never replays the old grant.
+      setShareDialogMode(mode);
+    };
+  };
+
   /** Send a hussh-native opaque share/request card with client idempotency. */
   const sendOpaqueShareMessage = async (
     opaqueContent: string,
@@ -2574,6 +2607,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 ) : null}
                 {visibleMessages.map((message, index) => {
                   const presentationEpoch = operationGeneration.current;
+                  const reviewAnother = terminalCardReview(message);
                   const opening = messageMenuOpening.current?.messageId === message.id &&
                     messageMenuOpening.current.conversationId === message.conversationId
                       ? messageMenuOpening.current : null;
@@ -2681,6 +2715,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       </button>
                                     ) : null}
                                     <DirectMessageSharedContent key={`${message.id}:${activeConversationId}`} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
+                                      onRequestAnother={cardActionScope.current.enabled ? () => reviewAnother("info") : undefined}
+                                      onShareAgain={cardActionScope.current.enabled ? () => reviewAnother("location") : undefined}
                                       searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
                                     {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}:${isCurrentRead}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
                                       if (!user) throw new Error("Sign in to open this attachment.");

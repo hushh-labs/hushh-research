@@ -50,9 +50,11 @@ function durationText(grant: OneLocationGrant): string {
 export function DirectMessageLocationShareCard({
   grantId,
   senderIsViewer,
+  onShareAgain,
 }: {
   grantId: string;
   senderIsViewer: boolean;
+  onShareAgain?: () => void;
 }) {
   const { userId } = useAuth();
   const vault = useContext(VaultContext);
@@ -281,6 +283,12 @@ export function DirectMessageLocationShareCard({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
+        {ended && senderIsViewer && isVaultUnlocked && onShareAgain ? (
+          <Button type="button" variant="none" size="sm" className="min-h-11 px-2.5 text-xs"
+            onClick={() => { if (currentScope.current === scopeKey) onShareAgain(); }}>
+            Share again
+          </Button>
+        ) : null}
         {isVaultUnlocked && (unavailable || error || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={retrying}
             onClick={() => void handleRetry()} className="min-h-11 px-2.5 text-xs">

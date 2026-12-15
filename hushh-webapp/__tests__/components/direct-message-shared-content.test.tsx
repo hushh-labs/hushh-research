@@ -155,6 +155,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
   });
 
   it.each(["requester", "owner"])("shows the canonical information cancellation time for the %s", async role => {
+    const requestAnother = vi.fn();
     const requestedAt = "2026-12-13T09:00:00Z";
     const cancelledAt = "2026-12-14T12:34:00Z";
     mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
@@ -173,12 +174,16 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
       }] : [],
     } as Awaited<ReturnType<typeof ConsentCenterService.getCenter>>));
     render(<VaultContext.Provider value={createVaultContext()}>
-      <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer={role === "requester"} />
+      <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer={role === "requester"} onRequestAnother={requestAnother} />
     </VaultContext.Provider>);
     await waitFor(() => expect(screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelector("time")).not.toBeNull());
     const time = screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelector("time");
     expect(time?.dateTime).toBe("2026-12-14T12:34:00.000Z");
     expect(time?.dateTime).not.toBe(requestedAt);
+    if (role === "requester") {
+      fireEvent.click(screen.getByRole("button", { name: "Request another" }));
+      expect(requestAnother).toHaveBeenCalledTimes(1);
+    } else expect(screen.queryByRole("button", { name: "Request another" })).toBeNull();
   });
 
   it("never substitutes the original request time for a missing cancellation event", async () => {
@@ -213,6 +218,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     { sender: true, shared: false, failure: "error" },
     { sender: false, shared: false, failure: "missing" },
   ])("keeps unavailable location honest and retries ($sender/$shared/$failure)", async ({ sender, shared, failure }) => {
+    const shareAgain = vi.fn();
     mockAuthState.userId = "user-owner";
     const grant = {
       id: SAMPLE_UUID, ownerUserId: "user-owner", recipientUserId: "user-peer",
@@ -227,13 +233,14 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     if (failure === "error") getState.mockRejectedValueOnce(new Error("offline"));
     else getState.mockResolvedValueOnce(state(failure === "unknown" ? "unrecognized" : null));
     getState.mockResolvedValue(state("active"));
-    const content = <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer={sender} />;
+    const content = <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer={sender} onShareAgain={shareAgain} />;
     render(<VaultContext.Provider value={createVaultContext()}>
       {shared ? <DirectMessageSharedLedgerProvider>{content}</DirectMessageSharedLedgerProvider> : content}
     </VaultContext.Provider>);
     await screen.findByText("Unavailable", { exact: true });
     expect(screen.queryByText("Ended", { exact: true })).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Share again" })).toBeNull();
     expect(screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`).querySelector("time")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByText("Active", { exact: true });
@@ -365,6 +372,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
   });
 
   it("shows the server end time and ends a timed location card without another network read", async () => {
+    const shareAgain = vi.fn();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-14T12:00:00Z"));
     mockAuthState.userId = "user-owner";
@@ -381,18 +389,22 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
       render(
         <VaultContext.Provider value={createVaultContext()}>
           <DirectMessageSharedLedgerProvider>
-            <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer />
+            <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer onShareAgain={shareAgain} />
           </DirectMessageSharedLedgerProvider>
         </VaultContext.Provider>,
       );
     });
     const card = screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`);
     expect(card.textContent).toContain("Active");
+    expect(screen.queryByRole("button", { name: "Share again" })).toBeNull();
     expect(card.textContent).toContain("Ends ");
     expect(card.querySelector("time")?.dateTime).toBe(expiresAt);
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(card.textContent).toContain("Ended");
     expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    expect(getState).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Share again" }));
+    expect(shareAgain).toHaveBeenCalledTimes(1);
     expect(getState).toHaveBeenCalledTimes(1);
   });
 
