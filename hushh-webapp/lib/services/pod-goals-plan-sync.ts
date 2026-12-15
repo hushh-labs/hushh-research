@@ -55,6 +55,8 @@ type Save = {
 };
 
 type SaveQueue = {
+  ownerId: string;
+  conflicted: boolean;
   current: () => boolean;
   active: boolean;
   pending?: Save;
@@ -178,20 +180,47 @@ async function readVersion(state: SaveQueue) {
   if (!response.ok) return null;
   const body = await response.json();
   if (!state.current() || !Array.isArray(body?.goals) || !Array.isArray(body.tasks)) return null;
-  return body;
+  if (body.planRevision !== undefined &&
+      (typeof body.planRevision !== "string" || !body.planRevision)) return null;
+  if (state.revision !== undefined && !body.planRevision) return null;
+  return {
+    revision: body.planRevision as string | undefined,
+    fingerprint: JSON.stringify({ goals: body.goals, tasks: body.tasks }),
+  };
+}
+
+function markConflict(state: SaveQueue) {
+  // Retain the last trusted base. Only a matching readback can establish a new one.
+  state.conflicted = true;
+  state.acknowledged = undefined;
+  state.pending?.finish(false);
+  state.pending = undefined;
 }
 
 async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): Promise<boolean> {
   if (!state.current()) return false;
   const fingerprint = JSON.stringify({ goals: payload.goals, tasks: payload.tasks });
-  if (state.acknowledged === fingerprint) return true;
   if (!(await ownerContentIsPrivate()) || !state.current()) return false;
+
+  // A local receipt cannot prove the plan still exists on the current pod.
+  if (state.conflicted || state.acknowledged === fingerprint) {
+    const observed = await readVersion(state);
+    if (!observed || !state.current()) return false;
+    if (observed.fingerprint !== fingerprint) {
+      markConflict(state);
+      return false;
+    }
+    state.conflicted = false;
+    state.revision = observed.revision;
+    state.acknowledged = fingerprint;
+    return true;
+  }
 
   // Read the base once per session. Older pods omit planRevision and accept only v1 fields.
   if (state.revision === undefined) {
     const base = await readVersion(state);
     if (!base || !state.current()) return false;
-    if (typeof base.planRevision === "string") state.revision = base.planRevision;
+    state.revision = base.revision;
   }
   state.acknowledged = undefined;
   try {
@@ -205,26 +234,26 @@ async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): P
     if (response.ok) {
       const receipt = await response.json();
       if (!state.current() || typeof receipt?.updated !== "boolean") return false;
+      if (state.revision !== undefined && !receipt.planRevision) return false;
       if (typeof receipt.planRevision === "string") state.revision = receipt.planRevision;
       state.acknowledged = fingerprint;
       return true;
     }
-    if (response.status !== 409 && response.status < 500) return false;
+    if (response.status === 409) {
+      markConflict(state);
+      return false;
+    }
+    if (response.status < 500) return false;
   } catch {
     // A timeout can follow a successful commit. Verify before acknowledging it.
   }
   const observed = await readVersion(state);
   if (!observed || !state.current()) return false;
-  if (JSON.stringify({ goals: observed.goals, tasks: observed.tasks }) !== fingerprint) {
-    // Never automatically rebase queued work over a different edit or clear.
-    if (observed.planRevision !== state.revision) {
-      state.pending?.finish(false);
-      state.pending = undefined;
-      state.revision = undefined;
-    }
+  if (observed.fingerprint !== fingerprint) {
+    if (observed.revision !== state.revision) markConflict(state);
     return false;
   }
-  state.revision = observed.planRevision;
+  state.revision = observed.revision;
   state.acknowledged = fingerprint;
   return true;
 }
@@ -245,13 +274,23 @@ export async function syncGoalsPlanToPodCustody(input: {
   userId: string;
   domainData: Record<string, unknown> | null | undefined;
 }): Promise<boolean> {
-  const current = ownerSession((input.userId || "").trim());
+  const ownerId = (input.userId || "").trim();
+  const current = ownerSession(ownerId);
   if (!current || typeof ApiService.ownerPodRequest !== "function") return false;
   const projected = projectPlan(input.domainData);
   if (!projected) return false;
   const { payload, itemRevisions } = projected;
   if (!queue?.current()) {
-    const next: SaveQueue = { active: false, current: () => queue === next && current() };
+    // Credential renewal must not turn a conflicted edit into an unconditional retry.
+    // Never carry pending payloads or acknowledgements across epochs.
+    const previous = queue?.ownerId === ownerId ? queue : undefined;
+    const next: SaveQueue = {
+      ownerId,
+      active: false,
+      current: () => queue === next && current(),
+      conflicted: previous?.conflicted ?? false,
+      revision: previous?.revision,
+    };
     queue = next;
   }
   const state = queue;

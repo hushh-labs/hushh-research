@@ -1,3 +1,4 @@
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { beforeEach, expect, it, vi } from "vitest";
 
 const session = vi.hoisted(() => ({ ownerId: "alice", generation: 1 }));
@@ -37,13 +38,15 @@ beforeEach(() => {
 
 it("bounds a held 20-edit burst to the active and newest saves", async () => {
   const revisions: number[] = [];
+  let stored = { planRevision: "0", goals: [], tasks: [] };
   let finish!: () => void;
   const held = new Promise<void>(resolve => { finish = resolve; });
   request.mockImplementation(async (_path, init) => {
-    if (init.method === "GET") return Response.json({ planRevision: "0", goals: [], tasks: [] });
+    if (init.method === "GET") return Response.json(stored);
     const rev = JSON.parse(init.body).goals[0].revision;
     revisions.push(rev);
     if (rev === 1) await held;
+    stored = { ...JSON.parse(init.body), planRevision: String(rev) };
     return Response.json({ planRevision: String(rev), updated: true });
   });
   const first = sync(1);
@@ -106,6 +109,9 @@ it("does not rebase queued saves over a conflicting clear", async () => {
     return new Response(null, { status: 409 });
   });
   expect(await Promise.all([sync(1), sync(2)])).toEqual([false, false]);
+  expect(await sync(2)).toBe(false);
+  advanceVaultSessionEpoch();
+  expect(await sync(2)).toBe(false);
   expect(bases).toEqual(["before"]);
 });
 
@@ -154,4 +160,54 @@ it.each(["goal", "task"])("does not let a delayed %s retry displace a queued del
   expect(await Promise.all([first, deletion, retry])).toEqual([true, true, false]);
   expect(await send(2)).toBe(false);
   expect(puts).toEqual([1, 0]);
+});
+
+it("rechecks the acknowledged plan and refuses to overwrite another device's clear", async () => {
+  let stored = { planRevision: "0", goals: [], tasks: [] };
+  let puts = 0;
+  request.mockImplementation(async (_path, init) => {
+    if (init.method === "GET") return Response.json(stored);
+    puts++;
+    stored = { ...JSON.parse(init.body), planRevision: "saved" };
+    return Response.json({ updated: true, planRevision: "saved" });
+  });
+  expect(await sync(1)).toBe(true);
+  stored = { planRevision: "cleared", goals: [], tasks: [] };
+  expect(await sync(1)).toBe(false);
+  expect(await sync(2)).toBe(false);
+  expect(puts).toBe(1);
+});
+
+it("rejects a matching readback when the vault epoch changes during verification", async () => {
+  let stored = { planRevision: "0", goals: [], tasks: [] };
+  request.mockImplementation(async (_path, init) => {
+    if (init.method === "GET") {
+      if (stored.planRevision === "saved") advanceVaultSessionEpoch();
+      return Response.json(stored);
+    }
+    stored = { ...JSON.parse(init.body), planRevision: "saved" };
+    return Response.json({ updated: true, planRevision: "saved" });
+  });
+  expect(await sync(1)).toBe(true);
+  expect(await sync(1)).toBe(false);
+});
+
+it("resumes conditional edits only after local state matches the remote plan", async () => {
+  const bases: string[] = [];
+  let stored = { planRevision: "initial", goals: [], tasks: [] };
+  request.mockImplementation(async (_path, init) => {
+    if (init.method === "GET") return Response.json(stored);
+    const body = JSON.parse(init.body);
+    bases.push(body.expected_plan_revision);
+    if (bases.length === 1) {
+      stored = { ...body, planRevision: "remote", goals: [{ ...body.goals[0], revision: 3 }] };
+      return new Response(null, { status: 409 });
+    }
+    return Response.json({ updated: true, planRevision: "saved" });
+  });
+  expect(await sync(1)).toBe(false);
+  expect(await sync(2)).toBe(false);
+  expect(await sync(3)).toBe(true);
+  expect(await sync(4)).toBe(true);
+  expect(bases).toEqual(["initial", "remote"]);
 });
