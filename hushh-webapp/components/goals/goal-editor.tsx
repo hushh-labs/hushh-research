@@ -154,14 +154,14 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
       </fieldset>
       {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="none" onClick={onCancel} disabled={saving || saveRecovery?.checking}>
+        <Button className="min-h-11" type="button" variant="none" onClick={onCancel} disabled={saving || saveRecovery?.checking}>
           {saveRecovery ? "Close review" : "Cancel"}
         </Button>
-        {saveRecovery ? <Button type="button" variant="none" onClick={saveRecovery.onCheckStatus}
+        {saveRecovery ? <Button className="min-h-11" type="button" variant="none" onClick={saveRecovery.onCheckStatus}
           disabled={saveRecovery.checking}>{saveRecovery.checking ? "Checking…" : "Check status"}</Button> : null}
-        <Button type="submit" disabled={saving || !plan.title.trim() || !plan.outcome.trim() ||
+        <Button className="min-h-11" type="submit" disabled={saving || !plan.title.trim() || !plan.outcome.trim() ||
           (saveRecovery && (saveRecovery.checking || !saveRecovery.canRetry))}>
-          {saving ? "Saving…" : saveRecovery ? "Retry save" : "Save goal"}
+          {saving ? "Saving…" : saveRecovery ? "Retry save" : editing ? "Save changes" : "Save goal"}
         </Button>
       </div>
     </form>

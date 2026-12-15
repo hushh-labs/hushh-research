@@ -35,17 +35,30 @@ function GoalProgress({ goal, tasks }: { goal: Goal; tasks: TodoItem[] }) {
   const linked = goal.taskIds.map(id => byId.get(id)).filter((task): task is TodoItem => !!task);
   const done = linked.filter(task => task.status === "done").length;
   const complete = linked.length === goal.taskIds.length;
-  const next = goal.status === "active" && complete ? linked.find(task => task.status === "pending") : undefined;
-  const days = goal.targetDate && goal.status === "active" ? differenceInCalendarDays(parseISO(goal.targetDate), new Date()) : null;
+  const pending = linked.filter(task => task.status === "pending");
+  const next = goal.status === "active" && complete ? pending[0] : undefined;
+  const today = new Date();
+  const target = goal.status === "active" ? goal.targetDate : null;
+  const days = target ? differenceInCalendarDays(parseISO(target), today) : null;
+  // A deadline alone cannot establish whether undated steps are on track.
+  let pace: string | undefined;
+  if (complete && linked.length && target && days !== null) {
+    if (days < 0 || pending.some(task => task.date && differenceInCalendarDays(parseISO(task.date), today) < 0)) {
+      pace = "Behind";
+    } else if (pending.every(task => task.date && task.date <= target)) {
+      pace = "On track";
+    }
+  }
   return (
     <div className="space-y-1 text-sm">
       <p>{!complete ? "Some linked tasks are unavailable. Progress is unconfirmed." :
         linked.length ? `${done} of ${linked.length} steps complete` : "No steps yet"}
         {days !== null && Number.isFinite(days) && (
-          <span> · {days === 0 ? "Due today" :
+          <span> · {pace && `${pace} · `}{days === 0 ? "Due today" :
             `${Math.abs(days)} ${Math.abs(days) === 1 ? "day" : "days"} ${days > 0 ? "left" : "overdue"}`}</span>
         )}
       </p>
+      {next && <p className="text-muted-foreground">Tell me when you finish a step.</p>}
       {linked.length > 0 && (
         <ol aria-label="Linked tasks" className="list-decimal space-y-1 pl-5">
           {linked.map(task => <li key={task.id}>{task === next && <strong>Next · </strong>}
@@ -57,9 +70,10 @@ function GoalProgress({ goal, tasks }: { goal: Goal; tasks: TodoItem[] }) {
 }
 
 export function ChatSavedGoalsCard({
-  offer, credentials, active, busy, onEditorOpenChange,
+  offer, credentials, active, busy, onEditorOpenChange, receiptGoalId,
 }: {
   offer: GoalWorkspaceOffer["workspace"];
+  receiptGoalId?: string;
   credentials: TodoWriteParams;
   active: boolean;
   busy: boolean;
@@ -181,10 +195,16 @@ export function ChatSavedGoalsCard({
 
   const items = offer.target === "goal" ? workspace?.goals : workspace?.tasks;
   const terms = query.trim().toLocaleLowerCase().split(/\s+/u);
-  const matches = (items ?? []).filter(item => item.status !== "deleted" &&
+  // Receipt IDs come only from this client's verified save, never the model.
+  const matches = (items ?? []).filter(item => item.status !== "deleted" && (!receiptGoalId || item.id === receiptGoalId) &&
     terms.every(term => item.title.toLocaleLowerCase().includes(term)));
-  const selected = matches.find(item => item.id === selectedId) ??
+  const selected = matches.find(item => item.id === (receiptGoalId ?? selectedId)) ??
     (query.trim() && matches.length === 1 ? matches[0] : undefined);
+  const linkedGoals = selected && !isGoal(selected) && selected.status === "done"
+    ? workspace?.goals.filter(goal => goal.status === "active" && goal.taskIds.includes(selected.id)) : undefined;
+  const linkedGoal = linkedGoals?.length === 1 ? linkedGoals[0] : undefined;
+  const offerSteps = selected && isGoal(selected) && selected.status === "active" &&
+    !selected.taskIds.length && offer.intent === "view";
   const completeLabel = selected && isGoal(selected) ? "Mark goal complete" : "Mark task complete";
   const heading = offer.target === "goal" ? "Saved goals" : "Saved tasks";
   const controlsDisabled = busy || saving || status !== "ready";
@@ -203,12 +223,16 @@ export function ChatSavedGoalsCard({
         }}>Refresh saved items</Button>
       )}
       {status === "ready" && (editor ? (
-        <GoalEditor editing initial={updatesApplied ? editor.goal : { ...editor.goal, ...offer.updates }} tasks={workspace?.tasks ?? []}
+        <GoalEditor editing initial={{
+          ...editor.goal,
+          ...(editor.goal.status === "active" && !editor.goal.taskIds.length ? { steps: [""] } : {}),
+          ...(!updatesApplied && offer.updates),
+        }} tasks={workspace?.tasks ?? []}
           owner={credentials} matchReview={editor.matchReview} error={null} saving={saving || busy}
           onSave={saveEdit} onCancel={closeEditor} />
       ) : (
         <>
-          {(!selected || searching) && <input type="search" aria-label={offer.target === "goal" ? "Find a saved goal" : "Find a saved task"}
+          {!receiptGoalId && (!selected || searching) && <input type="search" aria-label={offer.target === "goal" ? "Find a saved goal" : "Find a saved task"}
             placeholder={offer.target === "goal" ? "Find a saved goal" : "Find a saved task"}
             value={query} maxLength={160} disabled={saving}
             onChange={event => {
@@ -227,20 +251,26 @@ export function ChatSavedGoalsCard({
                   <GoalProgress goal={selected} tasks={workspace?.tasks ?? []} />
                 </>
               )}
+              {linkedGoal && (
+                <>
+                  <p className="font-medium">{linkedGoal.title}</p>
+                  <GoalProgress goal={linkedGoal} tasks={workspace?.tasks ?? []} />
+                </>
+              )}
               <div className="flex flex-wrap gap-2">
                 {isGoal(selected) && offer.intent !== "complete" && (
-                  <Button className="min-h-11" type="button" variant="plain" disabled={controlsDisabled}
+                  <Button className="min-h-11" type="button" variant={offerSteps ? undefined : "plain"} disabled={controlsDisabled}
                     onClick={() => {
                       if (isCurrent()) {
                         setEditor({ goal: selected, matchReview: beginGoalTaskReview(credentials.userId) });
                       }
-                    }}>Edit goal</Button>
+                    }}>{offerSteps ? "Add steps" : "Edit goal"}</Button>
                 )}
                 {(selected.status === "active" || selected.status === "pending") && (
-                  <Button className="min-h-11" type="button" disabled={controlsDisabled}
+                  <Button className="min-h-11" type="button" variant={offerSteps ? "plain" : undefined} disabled={controlsDisabled}
                     onClick={() => complete(selected)}>{saving ? "Saving…" : completeLabel}</Button>
                 )}
-                {(matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
+                {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
                   <Button className="min-h-11" type="button" variant="plain" disabled={saving}
                     onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}>Choose another item</Button>
                 )}
@@ -249,7 +279,7 @@ export function ChatSavedGoalsCard({
           ) : matches.length > 0 ? (
             <div role="group" aria-label="Matching items" className="max-h-64 space-y-1 overflow-auto">
               {matches.map(item => (
-                <Button key={item.id} type="button" variant="plain" disabled={controlsDisabled}
+                <Button key={item.id} type="button" variant={offerSteps ? undefined : "plain"} disabled={controlsDisabled}
                   className="h-auto min-h-11 w-full justify-start whitespace-normal break-words text-left"
                   onClick={() => { setSelectedId(item.id); setSearching(false); }}>
                   <span>{item.title}</span>
@@ -259,7 +289,7 @@ export function ChatSavedGoalsCard({
             </div>
           ) : (
             <p className="text-sm text-muted-foreground">
-              {query.trim() ? "No saved items match that search." : `No saved ${offer.target === "goal" ? "goals" : "tasks"} yet.`}
+              {receiptGoalId ? "This goal is no longer available." : query.trim() ? "No saved items match that search." : `No saved ${offer.target === "goal" ? "goals" : "tasks"} yet.`}
             </p>
           )}
         </>
