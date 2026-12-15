@@ -184,7 +184,7 @@ def create(authority: CallAuthority, db, user: str, payload: dict, proof: dict) 
     return authority.project(row, user)
 
 
-def offer(authority: CallAuthority, user: str, payload: dict, proof: dict) -> dict:
+def offer(authority: CallAuthority, user: str, payload: dict, proof: dict, *, staged=False) -> dict:
     authority.validate_envelopes(payload["offers"])
     row = authority.call(user, payload["callId"])
     authority.proof(user, "offer", payload, proof)
@@ -193,6 +193,7 @@ def offer(authority: CallAuthority, user: str, payload: dict, proof: dict) -> di
         user != call.caller
         or proof["deviceId"] != call.caller_device
         or call.state != "preparing"
+        or bool(row["offers"])
         or int(time.time()) >= call.expires_at
     ):
         raise CallError("CALL_ACTION_INVALID", "This call can no longer ring.")
@@ -211,11 +212,13 @@ def offer(authority: CallAuthority, user: str, payload: dict, proof: dict) -> di
     if not expected or expected != supplied or len(supplied) != len(payload["offers"]):
         raise CallError("CALL_ROSTER_CHANGED", "The recipient devices changed.")
     row = authority.one(
-        """UPDATE direct_calls SET state='ringing',revision=revision+1,
+        """UPDATE direct_calls SET state=:state,revision=revision+:increment,
         offers=CAST(:offers AS JSONB),caller_proof=CAST(:proof AS JSONB)
         WHERE id=CAST(:id AS UUID) RETURNING *""",
         {
             "id": call.id,
+            "state": "preparing" if staged else "ringing",
+            "increment": 0 if staged else 1,
             "offers": canonical(payload["offers"]),
             "proof": canonical({"payload": payload, "proof": proof}),
         },

@@ -194,12 +194,14 @@ cd consent-protocol
 python -m hushh_mcp.services.direct_call_voip --watch
 ```
 
-With `DIRECT_CALLS_TASKS_ENABLED=1`, the API creates an initial and a delayed
-recovery Cloud Task before committing an offer with iOS recipients. Failure to
-create either task rolls back the offer. A new delivery ID is generated for each
-transaction attempt, including a retry of the same signed offer. An early worker
-waits for the offer transaction and checks the committed outbox again; tasks
-recheck canonical state and stop at the call deadline. Both tasks and provider
+With `DIRECT_CALLS_TASKS_ENABLED=1`, the API commits the signed offer and outbox
+while the call remains `preparing`. It creates an initial and a delayed recovery
+Cloud Task outside database transactions, then revalidates authority and the
+device roster before marking the call `ringing`. If either task fails, terminal
+cleanup clears the call and outbox; an early task cannot ring a preparing call.
+Each publication attempt uses a fresh delivery ID. A crash before task creation
+can leave the call preparing until expiration and maintenance. Tasks recheck
+canonical state and stop at the call deadline. Both tasks and provider
 attempts are bounded: prolonged outages can exhaust them before a wake succeeds,
 so this is not a guaranteed independent recovery sweep. Delivery is at least once:
 an APNs acceptance followed by a database failure can produce a duplicate push,

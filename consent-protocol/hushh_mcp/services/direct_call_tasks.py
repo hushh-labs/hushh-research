@@ -69,7 +69,7 @@ def available() -> bool:
 
 
 def enqueue(call_id: str, expires_at: int, delivery_id: str) -> None:
-    """Create before offer commit; a worker retries while that commit is pending."""
+    """Create tasks after staging; an early worker retries while the call prepares."""
     config = TaskConfig.load()
     call_id = str(UUID(call_id))
     delivery_id = str(UUID(delivery_id))
@@ -92,7 +92,7 @@ def enqueue(call_id: str, expires_at: int, delivery_id: str) -> None:
             scopes=["https://www.googleapis.com/auth/cloud-platform"]
         )
         # A second, delayed task revisits committed pending work if the first
-        # task exhausts its retries. Both must be accepted before commit.
+        # task exhausts its retries. Both must be accepted before ringing.
         delay = min(15, max(0, expires_at - int(time.time()) - 5))
         recovery = {
             **task,

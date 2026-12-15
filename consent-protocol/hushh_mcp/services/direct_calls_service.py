@@ -107,26 +107,116 @@ class DirectCallsService:
 
     def offer(self, user: str, payload: dict, proof: dict) -> dict:
         self._require_release()
+        staged = tasks.enabled()
         with self.db.engine.begin() as conn:
             authority = CallAuthority(conn)
-            result = admission.offer(authority, user, payload, proof)
-            if (
-                tasks.enabled()
-                and conn.execute(
+            result = admission.offer(authority, user, payload, proof, staged=staged)
+            pending = (
+                conn.execute(
                     text(
-                        "SELECT 1 FROM direct_call_voip_outbox WHERE call_id=CAST(:id AS UUID) LIMIT 1"
+                        "SELECT device_id,token_generation FROM direct_call_voip_outbox WHERE call_id=CAST(:id AS UUID)"
                     ),
                     {"id": result["id"]},
-                ).first()
-            ):
-                # Publish the named task before commit. If enqueue fails, the
-                # offer rolls back; an early worker retries until it can see it.
-                # The signed nonce rolls back if this transaction fails. A new
-                # delivery ID for every attempt avoids reusing a spent task.
-                tasks.enqueue(result["id"], result["expiresAt"], str(uuid4()))
-                if int(time.time()) >= result["expiresAt"]:
-                    raise CallError("CALL_EXPIRED", "This call has expired.")
+                ).all()
+                if staged
+                else []
+            )
+            staged_tokens = {(item[0], str(item[1])) for item in pending}
+            if staged and not pending:
+                row = authority.one(
+                    "UPDATE direct_calls SET state='ringing',revision=revision+1 WHERE id=CAST(:id AS UUID) RETURNING *",
+                    {"id": result["id"]},
+                )
+                return authority.project(row, user)
+        if not pending:
             return result
+
+        try:
+            # A staged call remains preparing until both tasks exist. Provider
+            # IO runs outside all call, device and relationship transactions.
+            task_config = tasks.TaskConfig.load()
+            tasks.enqueue(result["id"], result["expiresAt"], str(uuid4()))
+            self._require_release()
+            if not tasks.enabled() or tasks.TaskConfig.load() != task_config:
+                raise CallError("CALL_VOIP_UNAVAILABLE", "Calling delivery is unavailable.", 503)
+            with self.db.engine.begin() as conn:
+                authority = CallAuthority(conn)
+                row = authority.call(user, result["id"])
+                call = authority.snapshot(row)
+                if (
+                    call.state != "preparing"
+                    or call.caller != user
+                    or call.caller_device != proof["deviceId"]
+                    or row["caller_proof"].get("proof", {}).get("nonce") != proof["nonce"]
+                    or canonical(row["offers"]) != canonical(payload["offers"])
+                    or int(time.time()) >= call.expires_at
+                ):
+                    raise CallError("CALL_ACTION_INVALID", "This call can no longer ring.")
+                authority.endpoints_active(call)
+                caller = authority.one(
+                    "SELECT device_public_key FROM trusted_devices WHERE user_id=:owner AND device_id=:device AND status='active' FOR UPDATE",
+                    {"owner": user, "device": proof["deviceId"]},
+                )
+                if not caller:
+                    raise CallError(
+                        "CALL_DEVICE_REVOKED", "A call device is no longer authorized.", 403
+                    )
+                verify_proof(
+                    caller["device_public_key"], user, "offer", payload, proof, int(time.time())
+                )
+                devices = (
+                    conn.execute(
+                        text("""SELECT k.device_id,k.key_id FROM direct_communication_keys k
+                    JOIN trusted_devices d ON d.device_id=k.device_id AND d.user_id=k.user_id
+                    WHERE k.user_id=:peer AND d.status='active' ORDER BY k.device_id FOR UPDATE OF d"""),
+                        {"peer": call.callee},
+                    )
+                    .mappings()
+                    .all()
+                )
+                expected = {(device["device_id"], str(device["key_id"])) for device in devices}
+                supplied = {(offer["deviceId"], offer["keyId"]) for offer in payload["offers"]}
+                if not expected or expected != supplied:
+                    raise CallError("CALL_ROSTER_CHANGED", "The recipient devices changed.")
+                tokens = conn.execute(
+                    text("""SELECT o.device_id,o.token_generation FROM direct_call_voip_outbox o
+                    JOIN direct_call_voip_tokens t ON t.device_id=o.device_id AND t.generation=o.token_generation
+                    WHERE o.call_id=CAST(:id AS UUID) FOR UPDATE OF t"""),
+                    {"id": call.id},
+                ).all()
+                if {(item[0], str(item[1])) for item in tokens} != staged_tokens:
+                    raise CallError(
+                        "CALL_VOIP_UNAVAILABLE", "Calling delivery is unavailable.", 503
+                    )
+                row = authority.one(
+                    "UPDATE direct_calls SET state='ringing',revision=revision+1 WHERE id=CAST(:id AS UUID) RETURNING *",
+                    {"id": call.id},
+                )
+                return authority.project(row, user)
+        except Exception:
+            # Commit terminal cleanup separately; never revive a concurrently
+            # cancelled or expired call, including when a task was accepted.
+            with self.db.engine.begin() as conn:
+                authority = CallAuthority(conn)
+                try:
+                    row = authority.call(user, result["id"], allow_finished=True)
+                except CallError as exc:
+                    if exc.code == "CALL_NOT_FOUND":
+                        row = None
+                    else:
+                        raise
+                if row and (
+                    row["state"] == "preparing"
+                    and row["caller_proof"].get("proof", {}).get("nonce") == proof["nonce"]
+                ):
+                    conn.execute(
+                        text(
+                            "UPDATE direct_calls SET state='cancelled',revision=revision+1 WHERE id=CAST(:id AS UUID)"
+                        ),
+                        {"id": result["id"]},
+                    )
+                    clear_call(conn, result["id"])
+            raise
 
     def read(self, user: str, payload: dict, proof: dict) -> dict:
         self._require_release()
