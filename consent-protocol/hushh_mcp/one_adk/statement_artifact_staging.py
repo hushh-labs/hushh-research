@@ -36,6 +36,27 @@ SUPPORTED_STATEMENT_MIME_TYPES = frozenset(
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 MANIFEST_SUFFIX = ".manifest.json"
 COMMIT_RECEIPT_PREFIX = "commit_"
+OWNER_STAGING_SESSION_ID = "__owner_statement_staging__"
+
+_OWNER_STATEMENT_ARTIFACT_SERVICES: dict[str, PodEncryptedArtifactService] = {}
+
+
+def get_owner_statement_artifact_service(owner_id: str) -> PodEncryptedArtifactService:
+    """Return the owner-isolated PodEncryptedArtifactService shared between upload staging and chat tools."""
+    clean_owner = str(owner_id or "").strip()
+    if not clean_owner:
+        raise ValueError("owner_id is required for statement artifact staging.")
+    existing = _OWNER_STATEMENT_ARTIFACT_SERVICES.get(clean_owner)
+    if existing is None:
+        existing = PodEncryptedArtifactService(owner_id=clean_owner)
+        _OWNER_STATEMENT_ARTIFACT_SERVICES[clean_owner] = existing
+    return existing
+
+
+def clear_owner_statement_artifact_services() -> None:
+    """Clear in-process owner statement staging services (primarily for tests)."""
+    _OWNER_STATEMENT_ARTIFACT_SERVICES.clear()
+
 
 PortfolioVaultCommitHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
 
@@ -166,6 +187,7 @@ async def stage_statement_import_artifact(
     total_value: float | None = None,
     observation_date: str | None = None,
     currency: str = "USD",
+    canonical_portfolio: Mapping[str, Any] | None = None,
     app_name: str = "one",
     artifact_id: str | None = None,
 ) -> dict[str, Any]:
@@ -231,6 +253,9 @@ async def stage_statement_import_artifact(
         "cash_balance": _finite_float(cash_balance),
         "total_value": _finite_float(total_value),
         "incoming_holdings": normalized_incoming,
+        "canonical_portfolio": dict(canonical_portfolio)
+        if isinstance(canonical_portfolio, Mapping)
+        else None,
         "holding_diff_preview": diff_with_id,
         "staged_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -390,6 +415,23 @@ async def commit_staged_statement_artifact(
     }
 
     if commit_handler is None:
+        canonical_portfolio = manifest.get("canonical_portfolio")
+        if not isinstance(canonical_portfolio, Mapping):
+            canonical_portfolio = {
+                "holdings": snapshot["holdings"],
+                "account_summary": {
+                    "cash_balance": snapshot["cash_balance"],
+                    "total_value": snapshot["total_value"],
+                    "currency": snapshot["currency"],
+                },
+                "account_info": {
+                    "statement_period_end": snapshot["observation_date"],
+                    "currency": snapshot["currency"],
+                },
+                "total_value": snapshot["total_value"],
+                "cash_balance": snapshot["cash_balance"],
+                "currency": snapshot["currency"],
+            }
         return {
             "status": "commit_directive_ready",
             "committed": False,
@@ -402,9 +444,11 @@ async def commit_staged_statement_artifact(
                 "action_id": "finance.commit_portfolio_artifact",
                 "artifact_id": artifact_id,
                 "content_sha256": snapshot["content_sha256"],
+                "file_name": str(manifest.get("file_name") or ""),
                 "holding_count": snapshot["holding_count"],
                 "currency": snapshot["currency"],
                 "observation_date": snapshot["observation_date"],
+                "portfolio": dict(canonical_portfolio),
                 "client_encrypted_vault_write_required": True,
             },
             "message": (
@@ -486,10 +530,13 @@ async def commit_staged_statement_artifact(
 __all__ = [
     "COMMIT_RECEIPT_PREFIX",
     "MANIFEST_SUFFIX",
+    "OWNER_STAGING_SESSION_ID",
     "PortfolioVaultCommitHandler",
     "SUPPORTED_STATEMENT_MIME_TYPES",
+    "clear_owner_statement_artifact_services",
     "commit_staged_statement_artifact",
     "compute_holding_diff_preview",
+    "get_owner_statement_artifact_service",
     "load_staged_statement_manifest",
     "stage_statement_import_artifact",
 ]
