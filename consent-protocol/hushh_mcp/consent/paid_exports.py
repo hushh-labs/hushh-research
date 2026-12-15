@@ -147,7 +147,8 @@ def _validated_package(
     envelope = ConsentExportEnvelopeSubmissionV2.model_validate(package.get("exportEnvelope"))
     expires_at = purchase["expires_at"]
     expires_at_ms = int(expires_at.timestamp() * 1000)
-    ciphertext = package.get("ciphertext")
+    raw_ciphertext = package.get("ciphertext")
+    ciphertext = raw_ciphertext if isinstance(raw_ciphertext, str) else ""
     validate_export_envelope_submission(
         envelope=envelope,
         encrypted_data=ciphertext,
@@ -256,7 +257,7 @@ async def export_is_admitted(
         ):
             return False
 
-    if is_paid_grant(metadata):
+    if grant is not None and is_paid_grant(metadata):
         from db.connection import get_pool
         from hushh_mcp.services.scope_commerce.service import COMMERCE_GATE
 
@@ -311,7 +312,7 @@ async def complete_paid_refresh(params: dict, grant_metadata: dict) -> bool:
             },
         )
         # The owning RPC retains original expiry and revision/lease CAS.
-        return await complete_refresh(conn, params)
+        return bool(await complete_refresh(conn, params))
 
 
 async def revoke_paid_export(db: Any, token: str) -> None:
@@ -322,7 +323,7 @@ async def revoke_paid_export(db: Any, token: str) -> None:
 
     grant = await token_grant(db, token)
     metadata = _metadata(grant.get("metadata")) if grant else {}
-    if is_paid_grant(metadata):
+    if grant is not None and is_paid_grant(metadata):
         await ScopeCommerceService().revoke_purchase(
             owner_user_id=str(grant["user_id"]),
             purchase_id=str(metadata["commerce_purchase_id"]),

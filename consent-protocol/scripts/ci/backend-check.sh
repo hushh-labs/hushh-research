@@ -23,6 +23,7 @@ if [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
   validation_check "Location action catalog" node ../hushh-webapp/scripts/voice/generate-one-location-workflow-card-catalog.mjs --check
 
   validation_check "Python lint" uv run ruff check .
+  validation_check "Import boundaries" uv run python scripts/verify_import_boundaries.py
   validation_check "Python types" uv run mypy --config-file pyproject.toml --ignore-missing-imports
   validation_check "Python security" uv run bandit -r hushh_mcp/ api/ server.py mcp_server.py mcp_remote.py server_a2a.py -c pyproject.toml -ll
 fi
