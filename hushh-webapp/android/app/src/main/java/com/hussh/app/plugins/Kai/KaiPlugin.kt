@@ -17,6 +17,8 @@ import java.io.InputStream
 import java.io.InputStreamReader
 import java.net.URLEncoder
 import java.nio.charset.CodingErrorAction
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Kai Plugin - Android Implementation
@@ -34,6 +36,7 @@ import java.nio.charset.CodingErrorAction
 class KaiPlugin : Plugin() {
     
     private val TAG = "KaiPlugin"
+    private val destroyed = AtomicBoolean(false)
     private val kaiStreamLock = Any()
     @Volatile private var activeKaiStreamCall: Call? = null
     @Volatile private var kaiStreamCancelled = false
@@ -55,20 +58,24 @@ class KaiPlugin : Plugin() {
     private val httpClient: OkHttpClient = HushhSharedHttpClient.streamClient(readTimeoutSeconds = 180)
 
     private fun runOnUiThreadSafe(action: () -> Unit) {
+        if (destroyed.get()) return
         val host = activity
         if (host == null) {
-            action()
+            if (!destroyed.get()) {
+                action()
+            }
             return
         }
         if (host.isDestroyed) return
         host.runOnUiThread {
-            if (!host.isDestroyed) {
+            if (!destroyed.get() && !host.isDestroyed) {
                 action()
             }
         }
     }
 
     override fun handleOnDestroy() {
+        destroyed.set(true)
         val kaiCall = synchronized(kaiStreamLock) {
             kaiStreamCancelled = true
             activeKaiStreamCall.also { activeKaiStreamCall = null }
@@ -90,6 +97,10 @@ class KaiPlugin : Plugin() {
     }
 
     private fun beginKaiStream(request: Request, pluginCall: PluginCall): Call? {
+        if (destroyed.get()) {
+            pluginCall.reject("Cancelled", "CANCELLED")
+            return null
+        }
         synchronized(kaiStreamLock) {
             if (activeKaiStreamCall != null) {
                 pluginCall.reject("KAI_STREAM_BUSY")
@@ -108,7 +119,11 @@ class KaiPlugin : Plugin() {
         }
     }
 
-    private fun beginPortfolioStream(request: Request): Call {
+    private fun beginPortfolioStream(request: Request, pluginCall: PluginCall): Call? {
+        if (destroyed.get()) {
+            pluginCall.reject("Cancelled", "CANCELLED")
+            return null
+        }
         val nativeCall = httpClient.newCall(request)
         synchronized(portfolioStreamLock) {
             activePortfolioStreamCalls.add(nativeCall)
@@ -660,13 +675,19 @@ class KaiPlugin : Plugin() {
         onBlock(eventName, eventId, dataLines.joinToString("\n"))
     }
 
-    private fun processSseStream(reader: BufferedReader, onBlock: (String?, String?, String) -> Unit) {
+    private fun processSseStream(
+        reader: BufferedReader,
+        shouldContinue: () -> Boolean = { true },
+        onBlock: (String?, String?, String) -> Unit,
+    ) {
         val block = StringBuilder()
         var line: String?
-        while (reader.readLine().also { line = it } != null) {
+        while (shouldContinue() && reader.readLine().also { line = it } != null) {
+            if (!shouldContinue()) break
             val current = line ?: continue
             if (current.isBlank()) {
                 if (block.isNotEmpty()) {
+                    if (!shouldContinue()) break
                     processSseBlock(block.toString(), onBlock)
                     block.setLength(0)
                 }
@@ -674,7 +695,7 @@ class KaiPlugin : Plugin() {
             }
             block.append(current).append('\n')
         }
-        if (block.isNotEmpty()) {
+        if (shouldContinue() && block.isNotEmpty()) {
             processSseBlock(block.toString(), onBlock)
         }
     }
@@ -728,44 +749,54 @@ class KaiPlugin : Plugin() {
 
         val pluginCall = call
         val nativeStreamCall = beginKaiStream(request, pluginCall) ?: return
-        HushhSharedHttpClient.streamExecutor.execute {
-            try {
-                var streamCompleted = false
-                nativeStreamCall.execute().use { response ->
-                    if (!response.isSuccessful) {
-                        rejectStreamHttpError(pluginCall, response)
-                        return@use
-                    }
-                    val body = response.body ?: run {
-                        runOnUiThreadSafe { pluginCall.reject("No response body") }
-                        return@use
-                    }
-                    body.byteStream().use { stream ->
-                        openUtf8SseReader(stream).use { reader ->
-                            processSseStream(reader) { eventName, eventId, dataText ->
-                                emitKaiSseBlock(eventName, eventId, dataText)
+        val isActiveKaiCall = {
+            !destroyed.get() && !nativeStreamCall.isCanceled() && activeKaiStreamCall === nativeStreamCall
+        }
+        try {
+            HushhSharedHttpClient.streamExecutor.execute {
+                try {
+                    var streamCompleted = false
+                    nativeStreamCall.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            rejectStreamHttpError(pluginCall, response)
+                            return@use
+                        }
+                        val body = response.body ?: run {
+                            runOnUiThreadSafe { pluginCall.reject("No response body") }
+                            return@use
+                        }
+                        body.byteStream().use { stream ->
+                            openUtf8SseReader(stream).use { reader ->
+                                processSseStream(reader, shouldContinue = isActiveKaiCall) { eventName, eventId, dataText ->
+                                    if (isActiveKaiCall()) {
+                                        emitKaiSseBlock(eventName, eventId, dataText)
+                                    }
+                                }
                             }
                         }
+                        streamCompleted = true
                     }
-                    streamCompleted = true
-                }
-                if (streamCompleted) {
-                    if (kaiStreamCancelled || nativeStreamCall.isCanceled()) {
+                    if (streamCompleted) {
+                        if (!isActiveKaiCall() || kaiStreamCancelled) {
+                            runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                        } else {
+                            runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!isActiveKaiCall() || kaiStreamCancelled) {
                         runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
                     } else {
-                        runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        android.util.Log.e(TAG, "streamKaiAnalysis error: ${e.javaClass.simpleName}")
+                        runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
                     }
+                } finally {
+                    finishKaiStream(nativeStreamCall)
                 }
-            } catch (e: Exception) {
-                if (kaiStreamCancelled || nativeStreamCall.isCanceled()) {
-                    runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
-                } else {
-                    android.util.Log.e(TAG, "streamKaiAnalysis error: ${e.javaClass.simpleName}")
-                    runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
-                }
-            } finally {
-                finishKaiStream(nativeStreamCall)
             }
+        } catch (_: RejectedExecutionException) {
+            finishKaiStream(nativeStreamCall)
+            runOnUiThreadSafe { pluginCall.reject("Too many concurrent streams are open", "KAI_STREAM_BUSY") }
         }
     }
 
@@ -828,45 +859,53 @@ class KaiPlugin : Plugin() {
             .addHeader("Accept-Encoding", "identity")
             .build()
         val pluginCall = call
-        val nativeCall = beginPortfolioStream(request)
-        HushhSharedHttpClient.streamExecutor.execute {
-            try {
-                var streamCompleted = false
-                nativeCall.execute().use { response ->
-                    if (!response.isSuccessful) {
-                        rejectStreamHttpError(pluginCall, response)
-                        return@use
-                    }
-                    val body = response.body ?: run {
-                        runOnUiThreadSafe { pluginCall.reject("No response body") }
-                        return@use
-                    }
-                    body.byteStream().use { stream ->
-                        openUtf8SseReader(stream).use { reader ->
-                            processSseStream(reader) { eventName, eventId, dataText ->
-                                emitPortfolioSseBlock(eventName, eventId, dataText)
+        val nativeCall = beginPortfolioStream(request, pluginCall) ?: return
+        val isActivePortfolioCall = { !destroyed.get() && !nativeCall.isCanceled() }
+        try {
+            HushhSharedHttpClient.streamExecutor.execute {
+                try {
+                    var streamCompleted = false
+                    nativeCall.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            rejectStreamHttpError(pluginCall, response)
+                            return@use
+                        }
+                        val body = response.body ?: run {
+                            runOnUiThreadSafe { pluginCall.reject("No response body") }
+                            return@use
+                        }
+                        body.byteStream().use { stream ->
+                            openUtf8SseReader(stream).use { reader ->
+                                processSseStream(reader, shouldContinue = isActivePortfolioCall) { eventName, eventId, dataText ->
+                                    if (isActivePortfolioCall()) {
+                                        emitPortfolioSseBlock(eventName, eventId, dataText)
+                                    }
+                                }
                             }
                         }
+                        streamCompleted = true
                     }
-                    streamCompleted = true
-                }
-                if (streamCompleted) {
-                    if (nativeCall.isCanceled()) {
+                    if (streamCompleted) {
+                        if (!isActivePortfolioCall()) {
+                            runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                        } else {
+                            runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!isActivePortfolioCall()) {
                         runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
                     } else {
-                        runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        android.util.Log.e(TAG, "streamPortfolioImport error: ${e.javaClass.simpleName}")
+                        runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
                     }
+                } finally {
+                    finishPortfolioStream(nativeCall)
                 }
-            } catch (e: Exception) {
-                if (nativeCall.isCanceled()) {
-                    runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
-                } else {
-                    android.util.Log.e(TAG, "streamPortfolioImport error: ${e.javaClass.simpleName}")
-                    runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
-                }
-            } finally {
-                finishPortfolioStream(nativeCall)
             }
+        } catch (_: RejectedExecutionException) {
+            finishPortfolioStream(nativeCall)
+            runOnUiThreadSafe { pluginCall.reject("Too many concurrent streams are open", "KAI_STREAM_BUSY") }
         }
     }
 
@@ -902,47 +941,55 @@ class KaiPlugin : Plugin() {
             .build()
 
         val pluginCall = call
-        val nativeCall = beginPortfolioStream(request)
-        HushhSharedHttpClient.streamExecutor.execute {
-            try {
-                var streamCompleted = false
-                nativeCall.execute().use { response ->
-                    if (!response.isSuccessful) {
-                        rejectStreamHttpError(pluginCall, response)
-                        return@use
-                    }
-                    val body = response.body ?: run {
-                        runOnUiThreadSafe { pluginCall.reject("No response body") }
-                        return@use
-                    }
-                    body.byteStream().use { stream ->
-                        openUtf8SseReader(stream).use { reader ->
-                            processSseStream(reader) { eventName, eventId, dataText ->
-                                emitPortfolioSseBlock(eventName, eventId, dataText)
+        val nativeCall = beginPortfolioStream(request, pluginCall) ?: return
+        val isActivePortfolioCall = { !destroyed.get() && !nativeCall.isCanceled() }
+        try {
+            HushhSharedHttpClient.streamExecutor.execute {
+                try {
+                    var streamCompleted = false
+                    nativeCall.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            rejectStreamHttpError(pluginCall, response)
+                            return@use
+                        }
+                        val body = response.body ?: run {
+                            runOnUiThreadSafe { pluginCall.reject("No response body") }
+                            return@use
+                        }
+                        body.byteStream().use { stream ->
+                            openUtf8SseReader(stream).use { reader ->
+                                processSseStream(reader, shouldContinue = isActivePortfolioCall) { eventName, eventId, dataText ->
+                                    if (isActivePortfolioCall()) {
+                                        emitPortfolioSseBlock(eventName, eventId, dataText)
+                                    }
+                                }
                             }
                         }
+                        streamCompleted = true
                     }
-                    streamCompleted = true
-                }
-                if (streamCompleted) {
-                    if (nativeCall.isCanceled()) {
+                    if (streamCompleted) {
+                        if (!isActivePortfolioCall()) {
+                            runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                        } else {
+                            runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    // The request URL carries user_id in its query, and Log.e is not
+                    // silenced by Capacitor's loggingBehavior; log the type only.
+                    if (!isActivePortfolioCall()) {
                         runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
                     } else {
-                        runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        android.util.Log.e(TAG, "streamPortfolioImportRun error: ${e.javaClass.simpleName}")
+                        runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
                     }
+                } finally {
+                    finishPortfolioStream(nativeCall)
                 }
-            } catch (e: Exception) {
-                // The request URL carries user_id in its query, and Log.e is not
-                // silenced by Capacitor's loggingBehavior; log the type only.
-                if (nativeCall.isCanceled()) {
-                    runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
-                } else {
-                    android.util.Log.e(TAG, "streamPortfolioImportRun error: ${e.javaClass.simpleName}")
-                    runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
-                }
-            } finally {
-                finishPortfolioStream(nativeCall)
             }
+        } catch (_: RejectedExecutionException) {
+            finishPortfolioStream(nativeCall)
+            runOnUiThreadSafe { pluginCall.reject("Too many concurrent streams are open", "KAI_STREAM_BUSY") }
         }
     }
 
@@ -969,45 +1016,53 @@ class KaiPlugin : Plugin() {
             .addHeader("Accept-Encoding", "identity")
             .build()
         val pluginCall = call
-        val nativeCall = beginPortfolioStream(request)
-        HushhSharedHttpClient.streamExecutor.execute {
-            try {
-                var streamCompleted = false
-                nativeCall.execute().use { response ->
-                    if (!response.isSuccessful) {
-                        rejectStreamHttpError(pluginCall, response)
-                        return@use
-                    }
-                    val body = response.body ?: run {
-                        runOnUiThreadSafe { pluginCall.reject("No response body") }
-                        return@use
-                    }
-                    body.byteStream().use { stream ->
-                        openUtf8SseReader(stream).use { reader ->
-                            processSseStream(reader) { eventName, eventId, dataText ->
-                                emitPortfolioSseBlock(eventName, eventId, dataText)
+        val nativeCall = beginPortfolioStream(request, pluginCall) ?: return
+        val isActivePortfolioCall = { !destroyed.get() && !nativeCall.isCanceled() }
+        try {
+            HushhSharedHttpClient.streamExecutor.execute {
+                try {
+                    var streamCompleted = false
+                    nativeCall.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            rejectStreamHttpError(pluginCall, response)
+                            return@use
+                        }
+                        val body = response.body ?: run {
+                            runOnUiThreadSafe { pluginCall.reject("No response body") }
+                            return@use
+                        }
+                        body.byteStream().use { stream ->
+                            openUtf8SseReader(stream).use { reader ->
+                                processSseStream(reader, shouldContinue = isActivePortfolioCall) { eventName, eventId, dataText ->
+                                    if (isActivePortfolioCall()) {
+                                        emitPortfolioSseBlock(eventName, eventId, dataText)
+                                    }
+                                }
                             }
                         }
+                        streamCompleted = true
                     }
-                    streamCompleted = true
-                }
-                if (streamCompleted) {
-                    if (nativeCall.isCanceled()) {
+                    if (streamCompleted) {
+                        if (!isActivePortfolioCall()) {
+                            runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                        } else {
+                            runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!isActivePortfolioCall()) {
                         runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
                     } else {
-                        runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        android.util.Log.e(TAG, "streamPortfolioAnalyzeLosers error: ${e.javaClass.simpleName}")
+                        runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
                     }
+                } finally {
+                    finishPortfolioStream(nativeCall)
                 }
-            } catch (e: Exception) {
-                if (nativeCall.isCanceled()) {
-                    runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
-                } else {
-                    android.util.Log.e(TAG, "streamPortfolioAnalyzeLosers error: ${e.javaClass.simpleName}")
-                    runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
-                }
-            } finally {
-                finishPortfolioStream(nativeCall)
             }
+        } catch (_: RejectedExecutionException) {
+            finishPortfolioStream(nativeCall)
+            runOnUiThreadSafe { pluginCall.reject("Too many concurrent streams are open", "KAI_STREAM_BUSY") }
         }
     }
 

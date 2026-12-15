@@ -963,7 +963,12 @@ async def import_portfolio_artifact(
 
     clean_artifact = str(artifact_id or "").strip()
     if clean_artifact and (
-        len(clean_artifact) > 128 or ".." in clean_artifact or "/" in clean_artifact
+        len(clean_artifact) > 128
+        or ".." in clean_artifact
+        or "/" in clean_artifact
+        or "\\" in clean_artifact
+        or "\x00" in clean_artifact
+        or clean_artifact.lower().startswith("user:")
     ):
         return {"status": "invalid_request", "message": "Pass a valid staged artifact_id."}
 
@@ -1163,11 +1168,11 @@ async def import_portfolio_artifact(
                         "artifact_id": clean_artifact,
                         "content_sha256": result.get("content_sha256"),
                         "file_name": directive_data.get("file_name"),
+                        "holding_count": directive_data.get("holding_count"),
                         "currency": diff_preview.get("currency"),
                         "observation_date": diff_preview.get("observation_date"),
-                        "portfolio": directive_data.get("portfolio"),
                     },
-                    "needsConfirmation": False,
+                    "needsConfirmation": True,
                     "trustedActivationRequired": False,
                 },
             }

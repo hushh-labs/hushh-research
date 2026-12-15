@@ -5,7 +5,7 @@ import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -20,6 +20,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * while multiplexing SSE streams cleanly over HTTP/2.
  */
 object HushhSharedHttpClient {
+    const val MAX_CONCURRENT_STREAMS = 12
+
     private val sharedConnectionPool = ConnectionPool(8, 5, TimeUnit.MINUTES)
 
     private val sharedDispatcher: Dispatcher = Dispatcher().apply {
@@ -42,18 +44,21 @@ object HushhSharedHttpClient {
 
     private val streamThreadIndex = AtomicInteger(1)
 
+    // Use direct handoff (SynchronousQueue) with core == max == 12 and allowCoreThreadTimeOut(true)
+    // so concurrent long-lived SSE streams launch immediately up to 12 workers, scale down to 0
+    // when idle, and fail fast with AbortPolicy instead of blocking Capacitor's Bridge.taskHandler.
     val streamExecutor: ExecutorService = ThreadPoolExecutor(
-        2,
-        12,
+        MAX_CONCURRENT_STREAMS,
+        MAX_CONCURRENT_STREAMS,
         60L,
         TimeUnit.SECONDS,
-        LinkedBlockingQueue(64),
+        SynchronousQueue(),
         ThreadFactory { runnable ->
             Thread(runnable, "hushh-stream-${streamThreadIndex.getAndIncrement()}").apply {
                 isDaemon = true
             }
         },
-        ThreadPoolExecutor.CallerRunsPolicy(),
+        ThreadPoolExecutor.AbortPolicy(),
     ).apply {
         allowCoreThreadTimeOut(true)
     }

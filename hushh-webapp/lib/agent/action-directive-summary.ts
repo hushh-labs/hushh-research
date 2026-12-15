@@ -186,6 +186,14 @@ export function describeDirectiveForOwner(
       const who = text(resolved.displayName);
       return who ? `Withdraw your request to ${who}.` : "Withdraw your request.";
     }
+    case "finance.review_portfolio_import":
+      return "Open your brokerage statement holdings review in chat before saving anything to your vault.";
+    case "finance.commit_portfolio_artifact": {
+      const fileName = text(resolved.file_name ?? resolved.fileName);
+      return fileName
+        ? `Save the reviewed holdings from ${fileName} to your encrypted vault. Nothing saves until you confirm.`
+        : "Save the reviewed brokerage statement holdings to your encrypted vault. Nothing saves until you confirm.";
+    }
     default: {
       const ready = `One is ready to ${midSentence(cleanLabel)}.`;
       return options?.requiresConfirmation === true
@@ -233,6 +241,33 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
     if (theme === "light" || theme === "dark" || theme === "system") {
       return { summary: `Switch to the ${theme} theme?`, details: [] };
     }
+  }
+  if (actionId === "finance.commit_portfolio_artifact") {
+    const artifactId = text(slots.artifact_id ?? slots.artifactId);
+    const contentSha256 = text(slots.content_sha256 ?? slots.contentSha256);
+    if (!artifactId || !/^[0-9a-f]{64}$/i.test(contentSha256)) {
+      return null;
+    }
+    const fileName = text(slots.file_name ?? slots.fileName);
+    const observationDate = text(slots.observation_date ?? slots.observationDate);
+    const rawCount = slots.holding_count ?? slots.holdingCount;
+    const holdingCount =
+      typeof rawCount === "number" && Number.isInteger(rawCount) && rawCount > 0 ? rawCount : null;
+    const details: Array<{ label: string; value: string }> = [];
+    if (fileName) details.push({ label: "Statement", value: fileName });
+    if (holdingCount !== null) {
+      details.push({
+        label: "Holdings",
+        value: `${holdingCount} position${holdingCount === 1 ? "" : "s"}`,
+      });
+    }
+    if (observationDate) details.push({ label: "Statement date", value: observationDate });
+    return {
+      summary: fileName
+        ? `Save the reviewed holdings from ${fileName} to your encrypted vault?`
+        : "Save the reviewed statement holdings to your encrypted vault?",
+      details,
+    };
   }
   return null;
 }

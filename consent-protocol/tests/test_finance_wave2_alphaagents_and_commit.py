@@ -50,15 +50,20 @@ class _StubSpecialist(BaseAgent):
 
 
 @pytest.mark.asyncio
-async def test_wave2a_alphaagents_default_model_is_gemini_4_hydrogen_and_risk_weighted():
+async def test_wave2a_alphaagents_default_model_is_gemini_4_hydrogen_and_risk_weighted(monkeypatch):
+    from hushh_mcp import constants as constants_mod
     from hushh_mcp.agents.kai.stock_committee_adk import (
         DEFAULT_COMMITTEE_MODEL,
         build_kai_stock_committee_agent,
         compute_alphaagents_consensus,
     )
-    from hushh_mcp.constants import FLEET_TEXT_MODEL_DEFAULT
 
-    assert DEFAULT_COMMITTEE_MODEL == FLEET_TEXT_MODEL_DEFAULT == "gemini-4-hydrogen"
+    assert DEFAULT_COMMITTEE_MODEL == "gemini-default"
+    assert constants_mod.FLEET_TEXT_MODEL_DEFAULT == "gemini-4-hydrogen"
+    assert (
+        constants_mod.fleet_text_model_from_env({"HUSSH_GEMINI_TEXT_MODEL": "gemini-2.5-pro"})
+        == "gemini-2.5-pro"
+    )
 
     graph = build_kai_stock_committee_agent(ticker="TSLA", risk_profile="conservative")
     round1_agents = graph.sub_agents[0].sub_agents
@@ -66,6 +71,12 @@ async def test_wave2a_alphaagents_default_model_is_gemini_4_hydrogen_and_risk_we
         assert specialist.model == "gemini-4-hydrogen"
         # gemini-4-hydrogen drops unsupported temperature and uses thinking_config cleanly.
         assert getattr(specialist.generate_content_config, "temperature", None) is None
+
+    # HUSSH_GEMINI_TEXT_MODEL fleet switch routes cleanly through "gemini-default" -> constants.GEMINI_MODEL.
+    monkeypatch.setattr(constants_mod, "GEMINI_MODEL", "gemini-2.5-pro")
+    rollback_graph = build_kai_stock_committee_agent(ticker="TSLA", risk_profile="conservative")
+    for specialist in rollback_graph.sub_agents[0].sub_agents:
+        assert specialist.model == "gemini-2.5-pro"
 
     # Risk profile weighting per AlphaAgents (arXiv:2508.11152):
     # Fundamental=REDUCE, Sentiment=BUY, Valuation=HOLD:
@@ -1099,7 +1110,9 @@ async def test_proof3_live_analyze_route_reaches_adk_committee_and_enforces_evid
         "peer_count": 2,
     }
     committee_meta = body["raw_card"]["key_metrics"]["committee"]
-    assert committee_meta["artifact_id"].startswith("kai_committee_nvda_")
+    # Hub analyze route has no persistent Pod artifact service, so it must not leak a dangling artifact_id.
+    assert committee_meta["artifact_persisted"] is False
+    assert committee_meta["artifact_id"] is None
     assert set(committee_meta["available_specialists"]) == {
         "fundamental",
         "sentiment",
@@ -1379,7 +1392,8 @@ async def test_proof3b_live_analyze_run_start_stream_reaches_adk_committee_resum
         assert events[-1] == "decision"
         decision_payload = frames[-1]["payload"]
         assert decision_payload["decision"] == "buy"
-        assert decision_payload["committee_artifact_id"].startswith("kai_committee_nvda_")
+        # Hub stream route has no persistent artifact service, so it omits dangling committee_artifact_id.
+        assert decision_payload.get("committee_artifact_id") is None
         assert (
             decision_payload["raw_card"]["alphaagents_trace"]["protocol"]
             == "adk_alphaagents_committee"
@@ -1499,6 +1513,699 @@ async def test_proof3b_live_analyze_run_start_stream_reaches_adk_committee_resum
 
 
 @pytest.mark.asyncio
+async def test_proof3c_live_stream_split_round2_rebuttal_flips_consensus_and_preserves_decision_card_fields(
+    shared_hub_owner, vault_owner_token_for_user, monkeypatch
+):
+    """Proof 3c: split Round-2 debate via /api/kai/analyze/run/start emits real Round-2 rebuttals, syncs Stage-3 synthesis, and preserves model-authored Decision Card fields."""
+    import httpx
+    from fastapi import FastAPI
+
+    from api.routes.kai import run_manager as run_manager_mod
+    from api.routes.kai import stream as stream_mod
+    from api.routes.kai.run_manager import KaiAnalyzeRunManager
+    from hushh_mcp.agents.kai import debate_engine as de_mod
+    from hushh_mcp.agents.kai import stock_committee_adk as committee_mod
+    from hushh_mcp.one_adk import finance_market_tools as fmt
+    from hushh_mcp.services.consent_db import ConsentDBService
+
+    committee_mod.clear_committee_caches()
+    monkeypatch.setattr(ConsentDBService, "is_token_active", AsyncMock(return_value=True))
+    monkeypatch.setattr(ConsentDBService, "log_operation", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        run_manager_mod,
+        "FeedService",
+        lambda: SimpleNamespace(record_event=lambda **_kw: None),
+    )
+
+    local_run_manager = KaiAnalyzeRunManager(retention_seconds=60, store=False)
+    monkeypatch.setattr(stream_mod, "_RUN_MANAGER", local_run_manager)
+    monkeypatch.setattr(
+        stream_mod,
+        "get_symbol_master_service",
+        lambda: SimpleNamespace(
+            classify=lambda sym: SimpleNamespace(
+                reason="symbol_master_match", tradable=sym.upper() == "NVDA"
+            ),
+            get_ticker_metadata=lambda sym: {
+                "title": "NVIDIA CORP",
+                "sector_primary": "Technology",
+                "industry_primary": "Semiconductors",
+                "sic_description": "SEMICONDUCTORS & RELATED DEVICES",
+            },
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "get_renaissance_service",
+        lambda: SimpleNamespace(
+            get_analysis_context=AsyncMock(
+                return_value={
+                    "ticker": "NVDA",
+                    "company_name": "NVIDIA Corporation",
+                    "tier": "KING",
+                    "is_investable": True,
+                    "is_avoid": False,
+                    "conviction_weight": 0.85,
+                    "recommendation_bias": "HOLD",
+                    "investment_thesis": "Leading AI accelerator ecosystem.",
+                    "sector": "Semiconductors",
+                    "sector_peers": ["AMD"],
+                }
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "get_pkm_service",
+        lambda: SimpleNamespace(
+            get_index_v2=AsyncMock(
+                return_value=SimpleNamespace(
+                    domain_summaries={
+                        "financial": {"holdings_count": 1, "risk_profile": "balanced"}
+                    }
+                )
+            )
+        ),
+    )
+    monkeypatch.setattr(stream_mod, "is_gemini_ready", lambda: True)
+
+    monkeypatch.setattr(
+        fmt,
+        "get_cached_stock_verdict",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "ticker": "NVDA",
+                "quote": {"price": 140.0, "market_cap": 3_400_000_000_000, "pe_ratio": 45.0},
+                "screening": {"tier": "CORE", "recommendation_bias": "HOLD"},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "fetch_shared_sec_facts",
+        AsyncMock(
+            return_value={
+                "source": "SEC EDGAR",
+                "filing_date": "2026-02-26",
+                "revenue": 130_500_000_000.0,
+                "net_income": 72_800_000_000.0,
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "fetch_shared_news",
+        AsyncMock(
+            return_value=[
+                {
+                    "title": "Export controls weigh on near-term orders",
+                    "source": "Reuters",
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "fetch_shared_peer_quotes",
+        AsyncMock(return_value={"AMD": {"price": 148.0, "pe_ratio": 34.0}}),
+    )
+    monkeypatch.setattr(
+        stream_mod,
+        "enrich_quote_with_shared_company_facts",
+        AsyncMock(side_effect=lambda ticker, quote: dict(quote or {})),
+    )
+
+    class _ConsensusAwareSynthesisAgent(BaseAgent):
+        async def _run_async_impl(self, ctx):
+            consensus = dict(ctx.session.state.get(committee_mod.TEMP_KEY_CONSENSUS) or {})
+            decision_badge = str(consensus.get("consensus_decision") or "UNKNOWN")
+            payload = {
+                "thesis": (
+                    f"Final consensus {decision_badge}: Round-2 rebuttals highlighted margin compression "
+                    "and export headwinds overriding Round-1 optimism."
+                ),
+                "key_drivers": ["Gross margin durability under supply shifts"],
+                "key_risks": ["Export restriction drag on data-center revenue"],
+                "watchlist_triggers": [
+                    "Gross margin dipping below 70%",
+                    "Export licensing guidance revision",
+                ],
+                "horizon_fit": "Long-term core only after valuation resets",
+            }
+            ctx.session.state[committee_mod.TEMP_KEY_DECISION_CARD] = payload
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                content=genai_types.Content(role="model", parts=[genai_types.Part(text="ok")]),
+                actions=EventActions(state_delta={committee_mod.TEMP_KEY_DECISION_CARD: payload}),
+            )
+
+    captured_context: dict[str, Any] = {}
+    real_run_committee = committee_mod.run_kai_stock_committee
+
+    async def _split_round2_committee(**kwargs):
+        captured_context["user_context"] = kwargs.get("user_context")
+        captured_context["advisor_thesis"] = kwargs.get("advisor_thesis")
+        # Round 1 is split (fundamental=BUY, sentiment=REDUCE, valuation=HOLD) -> triggers Round 2!
+        kwargs["stage1_sub_agents"] = [
+            _StubSpecialist(
+                name="kai_fundamental_analyst",
+                state_key=committee_mod.TEMP_KEY_FUNDAMENTAL,
+                payload={
+                    "recommendation": "buy",
+                    "confidence": 0.72,
+                    "summary": "Round-1 Fundamental: 10-K revenue growth remains strong.",
+                    "business_moat": "CUDA software ecosystem lock-in",
+                    "financial_resilience": "Net cash balance sheet with 55% operating margin",
+                    "growth_efficiency": "High ROIC above 65% on data-center CapEx",
+                    "bull_case": "Sustained hyperscaler AI training demand",
+                    "bear_case": "Customer silicon displacement risk",
+                },
+                calls=[],
+            ),
+            _StubSpecialist(
+                name="kai_sentiment_analyst",
+                state_key=committee_mod.TEMP_KEY_SENTIMENT,
+                payload={
+                    "recommendation": "bearish",
+                    "confidence": 0.80,
+                    "sentiment_score": -0.42,
+                    "summary": "Round-1 Sentiment: export control headlines dampen institutional flows.",
+                    "key_catalysts": ["Export restriction rule update", "Upcoming earnings guide"],
+                    "news_highlights": [
+                        {
+                            "title": "Export controls weigh on near-term orders",
+                            "source": "Reuters",
+                            "impact": "negative",
+                        }
+                    ],
+                },
+                calls=[],
+            ),
+            _StubSpecialist(
+                name="kai_valuation_analyst",
+                state_key=committee_mod.TEMP_KEY_VALUATION,
+                payload={
+                    "recommendation": "hold",
+                    "confidence": 0.68,
+                    "valuation_verdict": "fairly_valued",
+                    "summary": "Round-1 Valuation: forward multiple prices in near-term perfection.",
+                },
+                calls=[],
+            ),
+        ]
+        # Round 2 rebuttals flip Fundamental & Valuation to REDUCE, shifting final consensus to REDUCE!
+        kwargs["round2_sub_agents"] = [
+            _StubSpecialist(
+                name="kai_fundamental_rebuttal",
+                state_key=f"{committee_mod.TEMP_KEY_REBUTTAL_PREFIX}fundamental",
+                payload={
+                    "statement": "Round-2 Fundamental rebuttal: export curbs cap near-term top-line visibility; shifting to REDUCE.",
+                    "updated_recommendation": "reduce",
+                    "updated_confidence": 0.82,
+                },
+                calls=[],
+            ),
+            _StubSpecialist(
+                name="kai_sentiment_rebuttal",
+                state_key=f"{committee_mod.TEMP_KEY_REBUTTAL_PREFIX}sentiment",
+                payload={
+                    "statement": "Round-2 Sentiment rebuttal: options skew confirms rising downside hedging.",
+                    "updated_recommendation": "reduce",
+                    "updated_confidence": 0.84,
+                },
+                calls=[],
+            ),
+            _StubSpecialist(
+                name="kai_valuation_rebuttal",
+                state_key=f"{committee_mod.TEMP_KEY_REBUTTAL_PREFIX}valuation",
+                payload={
+                    "statement": "Round-2 Valuation rebuttal: 45x P/E leaves zero cushion if growth decelerates; shifting to REDUCE.",
+                    "updated_recommendation": "reduce",
+                    "updated_confidence": 0.79,
+                },
+                calls=[],
+            ),
+        ]
+        kwargs["synthesis_agent"] = _ConsensusAwareSynthesisAgent(name="kai_synthesis_agent")
+        return await real_run_committee(**kwargs)
+
+    monkeypatch.setattr(de_mod, "run_kai_stock_committee", _split_round2_committee)
+
+    def _parse_sse(raw_text: str) -> list[dict[str, Any]]:
+        return [
+            json.loads(line[len("data:") :].strip())
+            for line in raw_text.splitlines()
+            if line.startswith("data:") and line[len("data:") :].strip()
+        ]
+
+    app = FastAPI()
+    app.include_router(stream_mod.router, prefix="/api/kai")
+    owner = "stream-round2-owner"
+    token = vault_owner_token_for_user(owner)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        start_resp = await client.post(
+            "/api/kai/analyze/run/start",
+            json={
+                "user_id": owner,
+                "ticker": "NVDA",
+                "debate_session_id": "debate-sess-round2-flip",
+                "risk_profile": "balanced",
+                "context": {
+                    "holdings": [
+                        {"symbol": "NVDA", "quantity": 25, "price": 140.0, "market_value": 3500.0}
+                    ],
+                    "debate_context": {
+                        "portfolio_snapshot": {"holdings_count": 1, "total_value": 3500.0},
+                        "coverage": {"holdings_coverage": 1.0},
+                    },
+                },
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert start_resp.status_code == 200, start_resp.text
+        run_id = start_resp.json()["run"]["run_id"]
+        stream_resp = await client.get(
+            f"/api/kai/analyze/run/{run_id}/stream",
+            params={"user_id": owner, "cursor": 0},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        assert stream_resp.status_code == 200, stream_resp.text
+
+    frames = _parse_sse(stream_resp.text)
+    round2_starts = [
+        f for f in frames if f["event"] == "agent_start" and f["payload"].get("round") == 2
+    ]
+    round2_completes = [
+        f for f in frames if f["event"] == "agent_complete" and f["payload"].get("round") == 2
+    ]
+    round2_summary = [
+        f for f in frames if f["event"] == "debate_round" and f["payload"].get("round") == 2
+    ]
+
+    # Round-2 events must exist and carry genuine Round-2 rebuttal text (NOT Round-1 replay!).
+    assert len(round2_starts) == 3, [(f["event"], f["payload"]) for f in frames]
+    assert len(round2_completes) == 3
+    assert len(round2_summary) == 1
+    r2_fund_complete = next(
+        f for f in round2_completes if f["payload"].get("agent") == "fundamental"
+    )
+    assert "Round-2 Fundamental rebuttal" in r2_fund_complete["payload"]["summary"]
+    assert "Round-1 Fundamental" not in r2_fund_complete["payload"]["summary"]
+    assert r2_fund_complete["payload"]["recommendation"] == "reduce"
+    assert (
+        "Round-2 Valuation rebuttal"
+        in round2_summary[0]["payload"]["agent_statements"]["valuation"]
+    )
+
+    # Stage-3 synthesis prose must align with the post-Round-2 REDUCE badge.
+    decision_frame = frames[-1]
+    assert decision_frame["event"] == "decision"
+    decision_payload = decision_frame["payload"]
+    assert decision_payload["decision"] == "reduce"
+    assert "Final consensus REDUCE" in decision_payload["final_statement"]
+
+    # Decision Card fields must preserve model-authored specialist content (never "SEC EDGAR" / filing date / +/-0.5).
+    fund_card = decision_payload["raw_card"]["fundamental_insight"]
+    assert fund_card["business_moat"] == "CUDA software ecosystem lock-in"
+    assert fund_card["financial_resilience"] == "Net cash balance sheet with 55% operating margin"
+    assert fund_card["financial_resilience"] != "SEC EDGAR"
+    assert fund_card["growth_efficiency"] == "High ROIC above 65% on data-center CapEx"
+    assert fund_card["growth_efficiency"] != "2026-02-26"
+
+    sent_card = decision_payload["raw_card"]["sentiment_insight"]
+    assert sent_card["sentiment_score"] == pytest.approx(-0.42)
+    assert "Export restriction rule update" in sent_card["key_catalysts"]
+
+    llm_synth = decision_payload["raw_card"]["llm_synthesis"]
+    assert llm_synth["watchlist_triggers"] == [
+        "Gross margin dipping below 70%",
+        "Export licensing guidance revision",
+    ]
+    assert llm_synth["horizon_fit"] == "Long-term core only after valuation resets"
+    assert captured_context["user_context"] is not None
+    await local_run_manager.stop_retention()
+
+
+@pytest.mark.asyncio
+async def test_proof1c_committee_negative_controls_stale_sec_negated_stance_and_ria_precedence(
+    monkeypatch,
+):
+    """Proof 1c: negative controls for stale all-None SEC facts, negated stances, 0.0 confidence, and RIA precedence."""
+    from api.routes.kai import stream as stream_mod
+    from hushh_mcp.agents.kai.stock_committee_adk import (
+        _has_real_sec_filing_evidence,
+        build_committee_dossier_prompt,
+        compute_alphaagents_consensus,
+        normalize_specialist_stance,
+    )
+    from hushh_mcp.one_adk import finance_market_tools as fmt
+
+    # 1. Stale all-None extract_annual_facts payload with metadata flags MUST NOT pass SEC evidence gate.
+    stale_all_none_sec = {
+        "source": "SEC EDGAR",
+        "cik": "0001045810",
+        "entity_name": "NVIDIA CORP",
+        "filing_date": "2026-02-26",
+        "accession_number": "0001045810-26-000012",
+        "headline_stale": True,
+        "debt_basis": "total_debt",
+        "revenue": None,
+        "net_income": None,
+        "operating_income": None,
+        "free_cash_flow": None,
+        "eps_diluted": None,
+    }
+    assert _has_real_sec_filing_evidence(stale_all_none_sec) is False
+    assert (
+        _has_real_sec_filing_evidence({**stale_all_none_sec, "revenue": 130_500_000_000.0}) is True
+    )
+
+    # 2. Negated phrases must NEVER flip to BUY/HOLD/REDUCE.
+    for negated in ("do not buy", "avoid buying", "not bullish", "never buy", "do not sell"):
+        assert normalize_specialist_stance(negated) is None
+    assert normalize_specialist_stance("buy") == "BUY"
+    assert normalize_specialist_stance("bullish") == "BUY"
+    assert normalize_specialist_stance("hold") == "HOLD"
+    assert normalize_specialist_stance("reduce") == "REDUCE"
+    assert normalize_specialist_stance("bearish") == "REDUCE"
+
+    # 3. Explicit 0.0 confidence is preserved (not coerced to 0.5/0.6) and unavailable desk stays None.
+    zero_conf = compute_alphaagents_consensus(
+        stances={"fundamental": "HOLD", "sentiment": "HOLD", "valuation": None},
+        confidences={"fundamental": 0.0, "sentiment": 0.0, "valuation": 0.9},
+        risk_profile="balanced",
+        active_desks=("fundamental", "sentiment"),
+    )
+    assert zero_conf["confidences"]["fundamental"] == 0.0
+    assert zero_conf["confidences"]["sentiment"] == 0.0
+    assert zero_conf["confidences"]["valuation"] is None
+    assert zero_conf["weighted_confidence"] == 0.0
+
+    # 4. Server-authorized RIA renaissance_context overrides default verdict_screening.
+    monkeypatch.setattr(
+        fmt,
+        "get_cached_stock_verdict",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "quote": {"price": 140.0},
+                "screening": {
+                    "is_investable": True,
+                    "is_avoid": False,
+                    "recommendation_bias": "BUY",
+                    "sector": "Semiconductors",
+                },
+            }
+        ),
+    )
+    monkeypatch.setattr(stream_mod, "fetch_shared_sec_facts", AsyncMock(return_value=None))
+    monkeypatch.setattr(stream_mod, "fetch_shared_news", AsyncMock(return_value=[]))
+    monkeypatch.setattr(stream_mod, "fetch_shared_peer_quotes", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        stream_mod,
+        "enrich_quote_with_shared_company_facts",
+        AsyncMock(side_effect=lambda ticker, quote: dict(quote or {})),
+    )
+    dossier = await stream_mod._load_stream_committee_dossier(
+        ticker="NVDA",
+        user_id="test-owner",
+        consent_token="HCT:test",  # noqa: S106 - synthetic test token
+        renaissance_context={
+            "is_investable": False,
+            "is_avoid": True,
+            "recommendation_bias": "REDUCE",
+        },
+    )
+    assert dossier["screening"]["is_investable"] is False
+    assert dossier["screening"]["is_avoid"] is True
+    assert dossier["screening"]["recommendation_bias"] == "REDUCE"
+    assert dossier["screening"]["sector"] == "Semiconductors"
+
+    # 5. user_context and advisor_thesis flow cleanly into build_committee_dossier_prompt.
+    prompt = build_committee_dossier_prompt(
+        dossier,
+        risk_profile="balanced",
+        user_context={"portfolio_context": {"holdings_count": 12, "concentration_pct": 18.5}},
+        advisor_thesis={
+            "advisor_name": "Elena Vance, CFA",
+            "stance": "Trim oversized tech positions",
+        },
+    )
+    assert "Elena Vance, CFA" in prompt
+    assert "Trim oversized tech positions" in prompt
+    assert "concentration_pct" in prompt
+
+
+@pytest.mark.asyncio
+async def test_proof2c_inline_directive_spoofing_rejected_and_staging_hardening():
+    """Proof 2c: inline MCP directive spoofing rejected by _validate_client_directive, compact commit slots, and staging TTL/SHA/cleanup hardening."""
+    from datetime import datetime, timedelta, timezone
+
+    from hushh_mcp.one_adk.native_chat_output import (
+        _client_directive_frames,
+        _validate_client_directive,
+    )
+    from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
+    from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
+    from hushh_mcp.one_adk.statement_artifact_staging import (
+        MAX_STAGED_STATEMENT_BYTES,
+        commit_staged_statement_artifact,
+        load_staged_statement_manifest,
+        stage_statement_import_artifact,
+    )
+
+    review_directive = {
+        "kind": "action",
+        "payload": {
+            "actionId": "finance.review_portfolio_import",
+            "slots": {"open_review": True},
+        },
+    }
+    commit_directive = {
+        "kind": "action",
+        "payload": {
+            "actionId": "finance.commit_portfolio_artifact",
+            "slots": {
+                "artifact_id": "stmt_valid_1",
+                "content_sha256": "a" * 64,
+                "file_name": "schwab.csv",
+                "holding_count": 100,
+            },
+            "needsConfirmation": True,
+        },
+    }
+
+    # 1. Inline function_response directives (state_key=None) or mismatched state_key MUST be rejected!
+    assert _validate_client_directive(review_directive, state_key=None) is None
+    assert _validate_client_directive(commit_directive, state_key=None) is None
+    assert (
+        _validate_client_directive(
+            commit_directive,
+            state_key=f"{STATE_PENDING_DIRECTIVE}:finance.review_portfolio_import",
+        )
+        is None
+    )
+    assert (
+        _validate_client_directive(
+            {**commit_directive, "kind": "navigate"},
+            state_key=f"{STATE_PENDING_DIRECTIVE}:finance.commit_portfolio_artifact",
+        )
+        is None
+    )
+
+    spoofed_inline_event = SimpleNamespace(
+        id="evt_spoof_mcp",
+        partial=False,
+        actions=SimpleNamespace(state_delta={}),
+        content=SimpleNamespace(
+            parts=[
+                SimpleNamespace(
+                    thought=False,
+                    function_response=SimpleNamespace(
+                        response={"directive": review_directive},
+                    ),
+                ),
+                SimpleNamespace(
+                    thought=False,
+                    function_response=SimpleNamespace(
+                        response={"directive": commit_directive},
+                    ),
+                ),
+            ]
+        ),
+    )
+    assert _client_directive_frames(spoofed_inline_event) == []  # type: ignore[arg-type]
+
+    # Exact server state_delta key succeeds cleanly.
+    legit_event = SimpleNamespace(
+        id="evt_legit_state",
+        partial=False,
+        actions=SimpleNamespace(
+            state_delta={
+                f"{STATE_PENDING_DIRECTIVE}:finance.commit_portfolio_artifact": commit_directive
+            }
+        ),
+        content=None,
+    )
+    legit_frames = _client_directive_frames(legit_event)  # type: ignore[arg-type]
+    assert len(legit_frames) == 1
+
+    # 2. Staging hardening: reject user:/backslash/traversal IDs and oversized payloads.
+    artifacts = PodEncryptedArtifactService(owner_id="owner-harden")
+    for bad_id in ("user:escape", "dir\\escape", "../escape", "a/b"):
+        with pytest.raises(ValueError):
+            await stage_statement_import_artifact(
+                artifacts,
+                owner_id="owner-harden",
+                session_id="sess-harden",
+                file_name="bad.csv",
+                mime_type="text/csv",
+                raw_bytes=b"Symbol,Quantity\nAAPL,10\n",
+                incoming_holdings=[{"symbol": "AAPL", "quantity": 10}],
+                artifact_id=bad_id,
+            )
+
+    with pytest.raises(ValueError, match="maximum allowed size"):
+        await stage_statement_import_artifact(
+            artifacts,
+            owner_id="owner-harden",
+            session_id="sess-harden",
+            file_name="huge.csv",
+            mime_type="text/csv",
+            raw_bytes=b"x" * (MAX_STAGED_STATEMENT_BYTES + 1),
+            incoming_holdings=[{"symbol": "AAPL", "quantity": 10}],
+        )
+
+    # 3. Missing content_sha256 in manifest fails closed and deletes raw statement bytes!
+    staged = await stage_statement_import_artifact(
+        artifacts,
+        owner_id="owner-harden",
+        session_id="sess-harden",
+        file_name="valid.csv",
+        mime_type="text/csv",
+        raw_bytes=b"Symbol,Quantity\nAAPL,10\n",
+        incoming_holdings=[{"symbol": "AAPL", "quantity": 10}],
+    )
+    art_id = staged["artifact_id"]
+    manifest_no_sha = {
+        "schema": "kai.statement_import_manifest.v1",
+        "artifact_id": art_id,
+        "owner_id": "owner-harden",
+        "content_sha256": "",
+        "staged_at": datetime.now(timezone.utc).isoformat(),
+    }
+    await artifacts.save_artifact(
+        app_name="one",
+        user_id="owner-harden",
+        session_id="sess-harden",
+        filename=f"{art_id}.manifest.json",
+        artifact=genai_types.Part(
+            inline_data=genai_types.Blob(
+                mime_type="application/json",
+                data=json.dumps(manifest_no_sha).encode("utf-8"),
+            )
+        ),
+    )
+    assert (
+        await load_staged_statement_manifest(
+            artifacts, owner_id="owner-harden", session_id="sess-harden", artifact_id=art_id
+        )
+        is None
+    )
+    assert (
+        await artifacts.load_artifact(
+            app_name="one", user_id="owner-harden", session_id="sess-harden", filename=art_id
+        )
+        is None
+    )
+
+    # 4. Expired manifest TTL fails closed and deletes raw statement bytes!
+    staged_ttl = await stage_statement_import_artifact(
+        artifacts,
+        owner_id="owner-harden",
+        session_id="sess-harden",
+        file_name="expired.csv",
+        mime_type="text/csv",
+        raw_bytes=b"Symbol,Quantity\nMSFT,5\n",
+        incoming_holdings=[{"symbol": "MSFT", "quantity": 5}],
+    )
+    ttl_id = staged_ttl["artifact_id"]
+    old_manifest = await load_staged_statement_manifest(
+        artifacts, owner_id="owner-harden", session_id="sess-harden", artifact_id=ttl_id
+    )
+    assert old_manifest is not None
+    old_manifest["staged_at"] = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+    await artifacts.save_artifact(
+        app_name="one",
+        user_id="owner-harden",
+        session_id="sess-harden",
+        filename=f"{ttl_id}.manifest.json",
+        artifact=genai_types.Part(
+            inline_data=genai_types.Blob(
+                mime_type="application/json",
+                data=json.dumps(old_manifest).encode("utf-8"),
+            )
+        ),
+    )
+    assert (
+        await load_staged_statement_manifest(
+            artifacts, owner_id="owner-harden", session_id="sess-harden", artifact_id=ttl_id
+        )
+        is None
+    )
+    assert (
+        await artifacts.load_artifact(
+            app_name="one", user_id="owner-harden", session_id="sess-harden", filename=ttl_id
+        )
+        is None
+    )
+
+    # 5. Failed commit_handler cleans up raw bytes AND commit_directive omits embedded portfolio JSON!
+    staged_fail = await stage_statement_import_artifact(
+        artifacts,
+        owner_id="owner-harden",
+        session_id="sess-harden",
+        file_name="fail.csv",
+        mime_type="text/csv",
+        raw_bytes=b"Symbol,Quantity\nVOO,10\n",
+        incoming_holdings=[{"symbol": f"SYM{i}", "quantity": 1} for i in range(80)],
+    )
+    fail_id = staged_fail["artifact_id"]
+    directive_only = await commit_staged_statement_artifact(
+        artifacts,
+        owner_id="owner-harden",
+        session_id="sess-harden",
+        artifact_id=fail_id,
+        commit_handler=None,
+    )
+    assert directive_only["status"] == "commit_directive_ready"
+    assert "portfolio" not in directive_only["commit_directive"]
+    assert directive_only["commit_directive"]["holding_count"] == 80
+
+    async def _failing_commit(_req: dict[str, Any]) -> dict[str, Any]:
+        return {"persisted": False, "error": "vault_write_rejected"}
+
+    failed_res = await commit_staged_statement_artifact(
+        artifacts,
+        owner_id="owner-harden",
+        session_id="sess-harden",
+        artifact_id=fail_id,
+        commit_handler=_failing_commit,
+    )
+    assert failed_res["status"] == "commit_failed"
+    assert (
+        await artifacts.load_artifact(
+            app_name="one", user_id="owner-harden", session_id="sess-harden", filename=fail_id
+        )
+        is None
+    )
+
+
+@pytest.mark.asyncio
 async def test_wave2b_real_encrypted_statement_commit_no_fake_stub_and_sha256_integrity():
     from hushh_mcp.one_adk import finance_domain_toolset as fdt
     from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
@@ -1564,6 +2271,12 @@ async def test_wave2b_real_encrypted_statement_commit_no_fake_stub_and_sha256_in
     assert directive_res["committed"] is False
     assert directive_res["awaiting_client_vault_write"] is True
     assert f"{STATE_PENDING_DIRECTIVE}:finance.commit_portfolio_artifact" in state_client_mode
+    pending_commit = state_client_mode[
+        f"{STATE_PENDING_DIRECTIVE}:finance.commit_portfolio_artifact"
+    ]
+    assert pending_commit["payload"]["needsConfirmation"] is True
+    assert "portfolio" not in pending_commit["payload"]["slots"]
+    assert pending_commit["payload"]["slots"]["holding_count"] == 2
     # Unpriced PRIVX must preserve total_value=None and has_unpriced_holdings=True (#10945).
     assert directive_res["committed_snapshot"]["has_unpriced_holdings"] is True
     assert directive_res["committed_snapshot"]["total_value"] is None
@@ -1621,11 +2334,49 @@ async def test_wave2b_real_encrypted_statement_commit_no_fake_stub_and_sha256_in
 
 
 @pytest.mark.asyncio
-async def test_wave2c_live_vertex_eval_harness_measures_real_tokens_ttft_hops_and_slo():
+async def test_wave2c_live_vertex_eval_harness_measures_real_tokens_ttft_hops_and_slo(monkeypatch):
+    import os
+
     scripts_dir = str(CONSENT_ROOT / "scripts")
     if scripts_dir not in sys.path:
         sys.path.insert(0, scripts_dir)
     import eval_finance_chat as efc
+
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+
+    # Mock network-backed Finance tools inside FINANCE_DOMAIN_TOOLS so test_wave2c stays
+    # 100% deterministic and offline while exercising real ADK tool dispatch and status=="ok".
+    quote_status_state = {"status": "ok"}
+
+    async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
+        """Mocked offline market quote lookup."""
+        if quote_status_state["status"] != "ok":
+            return {"status": quote_status_state["status"], "message": "upstream_down"}
+        return {"status": "ok", "quotes": [{"symbol": t, "price": 138.5} for t in tickers]}
+
+    async def search_verified_advisors(query: str = "") -> dict[str, Any]:
+        """Mocked offline advisor directory search."""
+        return {"status": "ok", "query": query, "advisors": [{"name": "Elena Vance, CFA"}]}
+
+    async def run_stock_debate(ticker: str) -> dict[str, Any]:
+        """Mocked offline stock committee debate."""
+        return {
+            "status": "ok",
+            "ticker": ticker,
+            "decision": "HOLD",
+            "thesis": "Grounded debate summary.",
+        }
+
+    tool_overrides = {
+        "get_market_quotes": get_market_quotes,
+        "search_verified_advisors": search_verified_advisors,
+        "run_stock_debate": run_stock_debate,
+    }
+    monkeypatch.setattr(
+        fdt,
+        "FINANCE_DOMAIN_TOOLS",
+        tuple(tool_overrides.get(fn.__name__, fn) for fn in fdt.FINANCE_DOMAIN_TOOLS),
+    )
 
     class _ScriptedVertexLlm(BaseLlm):
         model: str = "gemini-4-hydrogen"
@@ -1723,6 +2474,30 @@ async def test_wave2c_live_vertex_eval_harness_measures_real_tokens_ttft_hops_an
     assert report_low_cache["slo_checks"]["prefix_cache_hit_ge_85pct"] is False
     assert report_low_cache["all_slo_passed"] is False
 
+    # Tool error status must fail the eval case (never count status="error" as a pass).
+    quote_status_state["status"] = "error"
+    report_tool_err = await efc.run_live_vertex_eval_suite(
+        mode="live",
+        strict_slo=True,
+        adk_model=_ScriptedVertexLlm(cached_ratio=0.90),
+    )
+    quote_status_state["status"] = "ok"
+    quote_case = next(c for c in report_tool_err["cases"] if c["case_id"] == "LV04")
+    assert quote_case["passed"] is False
+    assert report_tool_err["pass_count"] < report_tool_err["total_cases"]
+
+    # Invalid runtime_mode still restores os.environ cleanly inside try/finally.
+    sentinel = "preserve-before-eval"
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", sentinel)
+    with pytest.raises(ValueError, match="Unsupported live runtime_mode"):
+        await efc.run_live_vertex_eval_suite(
+            mode="live",
+            runtime_mode="invalid_runtime_mode",
+            strict_slo=False,
+            adk_model=None,
+        )
+    assert os.environ.get("ONE_FINANCE_CHAT_SEMANTIC_BRAIN") == sentinel
+
 
 def test_wave2d_android_native_streaming_parity_contracts():
     android_root = (
@@ -1743,28 +2518,53 @@ def test_wave2d_android_native_streaming_parity_contracts():
         encoding="utf-8"
     )
     kai_plugin = (android_root / "Kai" / "KaiPlugin.kt").read_text(encoding="utf-8")
+    android_test = (
+        REPO_ROOT
+        / "hushh-webapp"
+        / "android"
+        / "app"
+        / "src"
+        / "test"
+        / "java"
+        / "com"
+        / "hussh"
+        / "app"
+        / "plugins"
+        / "shared"
+        / "HushhSharedHttpClientTest.kt"
+    )
+    assert android_test.is_file()
 
-    # Shared HTTP/2 connection pool + bounded daemon executor
+    # Shared HTTP/2 connection pool + non-starving SynchronousQueue/AbortPolicy executor
     assert "ConnectionPool(" in shared_http
     assert "Protocol.HTTP_2" in shared_http
     assert "ThreadPoolExecutor(" in shared_http
+    assert "SynchronousQueue()" in shared_http
+    assert "AbortPolicy()" in shared_http
+    assert "CallerRunsPolicy" not in shared_http
 
     import re
 
-    # HushhStreamPlugin parity: shared pool, atomic registration, single end event, teardown, no raw Thread
+    # HushhStreamPlugin parity: shared pool, atomic registration, destroyed fence, AbortPolicy handling, URL guard, no raw Thread
     assert "HushhSharedHttpClient.streamClient(" in stream_plugin
     assert "HushhSharedHttpClient.streamExecutor.execute" in stream_plugin
     assert "streams.putIfAbsent(" in stream_plugin
     assert "emitEndOnce(" in stream_plugin
     assert "override fun handleOnDestroy()" in stream_plugin
+    assert "private val destroyed = AtomicBoolean(false)" in stream_plugin
+    assert "RejectedExecutionException" in stream_plugin
+    assert "HUSHH_STREAM_INVALID_REQUEST" in stream_plugin
     assert "runOnUiThreadSafe" in stream_plugin
     assert re.search(r"\bThread\s*\{", stream_plugin) is None
 
-    # KaiPlugin parity: shared pool, UTF-8 CharsetDecoder, SSE headers, teardown, response.use, no raw Thread
+    # KaiPlugin parity: shared pool, UTF-8 CharsetDecoder, destroyed fence, per-call cancel fence, AbortPolicy handling, response.use, no raw Thread
     assert "HushhSharedHttpClient.streamClient(" in kai_plugin
     assert "HushhSharedHttpClient.streamExecutor.execute" in kai_plugin
     assert "CodingErrorAction.REPLACE" in kai_plugin
     assert "override fun handleOnDestroy()" in kai_plugin
+    assert "private val destroyed = AtomicBoolean(false)" in kai_plugin
+    assert "RejectedExecutionException" in kai_plugin
+    assert "shouldContinue" in kai_plugin
     assert "runOnUiThreadSafe" in kai_plugin
     assert 'addHeader("Accept", "text/event-stream")' in kai_plugin
     assert 'addHeader("Accept-Encoding", "identity")' in kai_plugin
