@@ -42,6 +42,10 @@ def _read_secret(project: str, secret: str) -> str:
         check=False,
     )
     if result.returncode != 0:
+        err = (result.stderr or "").strip()
+        if err and "NOT_FOUND" not in err.upper():
+            sys.stderr.write(f"{err}\n")
+            raise SystemExit(result.returncode)
         return ""
     return (result.stdout or "").strip()
 

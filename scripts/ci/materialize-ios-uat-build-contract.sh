@@ -17,7 +17,23 @@ if [[ -z "$GITHUB_ENV_PATH" ]]; then
 fi
 
 get_secret() {
-  gcloud secrets versions access latest --secret="$1" --project="$PROJECT_ID" 2>/dev/null || true
+  local err_file rc value
+  err_file="$(mktemp)"
+  set +e
+  value="$(gcloud secrets versions access latest --secret="$1" --project="$PROJECT_ID" 2>"$err_file")"
+  rc=$?
+  set -e
+  if [[ "$rc" -ne 0 ]]; then
+    if [[ -s "$err_file" ]] && ! grep -qi "NOT_FOUND" "$err_file"; then
+      cat "$err_file" >&2
+      rm -f "$err_file"
+      exit "$rc"
+    fi
+    rm -f "$err_file"
+    return 0
+  fi
+  rm -f "$err_file"
+  printf '%s' "$value"
 }
 
 trim_ws() {

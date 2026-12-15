@@ -1235,6 +1235,17 @@ web_ci_build
             "GTM-STAGING",
         ),
         (
+            "dev",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+                "NEXT_PUBLIC_GTM_ID_UAT": "GTM-UAT",
+            },
+            "G-UAT",
+            "GTM-UAT",
+        ),
+        (
             "uat",
             {
                 "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "G-UAT-ONLY",
@@ -1293,6 +1304,88 @@ def test_sync_frontend_runtime_secrets_writes_nothing_when_all_unavailable(
     )
     assert sync_script.main() == 0
     assert written == {}
+
+
+def test_sync_frontend_runtime_secrets_read_secret_strips_and_fails_on_non_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sys.path.insert(0, str(ROOT / "scripts" / "ops"))
+    try:
+        import sync_frontend_runtime_secrets as sync_script
+    finally:
+        sys.path.pop(0)
+
+    monkeypatch.setattr(
+        sync_script,
+        "_run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=[], returncode=0, stdout="  G-TRIMMED\n", stderr=""
+        ),
+    )
+    assert sync_script._read_secret("p", "S") == "G-TRIMMED"
+
+    monkeypatch.setattr(
+        sync_script,
+        "_run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="ERROR: (gcloud) NOT_FOUND: missing"
+        ),
+    )
+    assert sync_script._read_secret("p", "S") == ""
+
+    monkeypatch.setattr(
+        sync_script,
+        "_run",
+        lambda *_args, **_kwargs: subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="ERROR: PERMISSION_DENIED"
+        ),
+    )
+    with pytest.raises(SystemExit):
+        sync_script._read_secret("p", "S")
+
+
+def test_upsert_gcp_secret_skips_version_add_when_payload_unchanged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sys.path.insert(0, str(ROOT / "scripts" / "ops"))
+    try:
+        import upsert_gcp_secret as upsert_script
+    finally:
+        sys.path.pop(0)
+
+    calls: list[list[str]] = []
+    monkeypatch.setattr(upsert_script, "_secret_exists", lambda _p, _s: True)
+    monkeypatch.setattr(upsert_script, "_get_latest_payload", lambda _p, _s: "G-H1KGXGZTCF")
+    monkeypatch.setattr(upsert_script, "_run", lambda cmd, **_kw: calls.append(cmd))
+    monkeypatch.setattr(
+        upsert_script.sys,
+        "stdin",
+        type("_Stdin", (), {"read": staticmethod(lambda: "G-H1KGXGZTCF")})(),
+    )
+    monkeypatch.setattr(
+        sys, "argv", ["upsert_gcp_secret.py", "--project", "p", "--secret", "S", "--stdin"]
+    )
+    assert upsert_script.main() == 0
+    assert calls == []
+
+
+def test_bootstrap_profiles_get_secret_value_trims_whitespace_only() -> None:
+    bootstrap = ROOT / "scripts" / "env" / "bootstrap_profiles.sh"
+    script = f"""
+set -euo pipefail
+GCLOUD_AVAILABLE="true"
+ADC_AVAILABLE="false"
+GCLOUD_TIMEOUT_SECONDS=5
+run_with_timeout() {{ shift; "$@"; }}
+gcloud() {{ printf '   \\t \\n'; }}
+eval "$(awk '/^trim_whitespace\\(\\)/,/^\\}}/' "{bootstrap}")"
+eval "$(awk '/^get_secret_value\\(\\)/,/^\\}}/' "{bootstrap}")"
+val="$(get_secret_value p S)"
+printf '[%s]' "$val"
+"""
+    res = _run(script)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout == "[]"
 
 
 @pytest.mark.parametrize(
@@ -1439,12 +1532,16 @@ hydrate_frontend_cloud "{captured}" "{profile}" "synthetic-project" ""
             },
             "G-GENERIC-FALLBACK",
         ),
+        (
+            {},
+            None,
+        ),
     ],
 )
 def test_materialize_ios_uat_build_contract_measurement_precedence(
     tmp_path: Path,
     measurement_secrets: dict[str, str],
-    expected_measurement: str,
+    expected_measurement: str | None,
 ) -> None:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -1505,4 +1602,38 @@ sys.exit(1)
     emitted = dict(
         line.split("=", 1) for line in github_env.read_text(encoding="utf-8").splitlines() if "=" in line
     )
-    assert emitted["NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID"] == expected_measurement
+    assert emitted.get("NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID") == expected_measurement
+
+
+def test_materialize_ios_uat_build_contract_fails_on_non_not_found_secret_error(
+    tmp_path: Path,
+) -> None:
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    github_env = tmp_path / "github_env.txt"
+    fake_gcloud = bin_dir / "gcloud"
+    fake_gcloud.write_text(
+        """#!/usr/bin/env python3
+import sys
+args = sys.argv[1:]
+if args[:3] == ["secrets", "versions", "access"]:
+    sys.stderr.write("ERROR: PERMISSION_DENIED: caller lacks secret accessor\\n")
+    sys.exit(1)
+sys.exit(1)
+""",
+        encoding="utf-8",
+    )
+    fake_gcloud.chmod(0o755)
+
+    ios_script = ROOT / "scripts" / "ci" / "materialize-ios-uat-build-contract.sh"
+    res = _run(
+        f'bash "{ios_script}"',
+        cwd=tmp_path,
+        env={
+            "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+            "GITHUB_ENV": str(github_env),
+            "GCP_PROJECT_ID": "hushh-pda-uat",
+        },
+    )
+    assert res.returncode != 0
+    assert "PERMISSION_DENIED" in res.stderr
