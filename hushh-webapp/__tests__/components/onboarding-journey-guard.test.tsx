@@ -9,6 +9,8 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { OnboardingJourneyGuard } from "@/components/onboarding/onboarding-journey-guard";
@@ -235,6 +237,26 @@ describe("OnboardingJourneyGuard", () => {
     expect(screen.queryByText("Checking setup...")).toBeNull();
     expect(bootstrapStateMock).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
+  });
+
+  it("hydrates the server session check even if sign-out settles before the route", async () => {
+    pathnameValue = "/one";
+    authState.user = null;
+    authState.loading = true;
+    const view = <OnboardingJourneyGuard><div>sign-in gate</div></OnboardingJourneyGuard>;
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(view);
+    expect(container.textContent).toBe("Checking secure session...");
+    authState.loading = false;
+    const onRecoverableError = vi.fn();
+    const root = await act(async () => hydrateRoot(container, view, { onRecoverableError }));
+    try {
+      expect(onRecoverableError).not.toHaveBeenCalled();
+      expect(container.textContent).toBe("sign-in gate");
+      expect(bootstrapStateMock).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+    }
   });
 
   it("labels authentication validation as a secure-session check, not setup", () => {
