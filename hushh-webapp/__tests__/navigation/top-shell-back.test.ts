@@ -70,7 +70,7 @@ describe("top shell back action", () => {
   it("gives Files a shared title and an authored parent at the root", () => {
     expect(resolveTopShellBreadcrumb("/one/files")).toEqual({
       backHref: "/one",
-      width: "profile",
+      width: "agent",
       align: "center",
       suppressFallbackTitle: false,
       items: [{ label: "One", href: "/one" }, { label: "Files" }],

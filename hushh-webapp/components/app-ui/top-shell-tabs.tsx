@@ -284,9 +284,10 @@ function TopShellTabsBody({
               // (no authenticated route reachable locally without reviewer
               // credentials) at desktop and mobile widths against Location
               // side by side.
-              tabSet.id === "wallet"
-                ? "h-9 w-full max-w-[1080px] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
-                : "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+              //
+              // Wallet joined 2026-12 and no longer has a wider rail of its own:
+              // its shell, its top bar and this strip are all the agent column.
+              "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
         )}
         role="tablist"
