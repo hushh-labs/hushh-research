@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 function enterStories() {
-  fireEvent.click(screen.getByRole("button", { name: "Create your One", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
   expect(screen.getByTestId("guest-preview")).toHaveAttribute("data-preview-step", "2");
 }
 
@@ -51,7 +51,7 @@ describe("IntroStep", () => {
     expect(screen.getByRole("button", { name: "Screen 1 of 4: Less busywork" })).toHaveAttribute("aria-current", "step");
     fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4: Stay in control" }));
     expect(onLogin).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Get started", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     await waitFor(() => expect(onLogin).toHaveBeenCalledOnce());
   });
 
@@ -120,7 +120,7 @@ describe("IntroStep", () => {
     expect(await resolveLocalOnboardingHandler("onboarding.claim_one")?.({})).toMatchObject({ status: "blocked" });
     expect(onLogin).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4: Stay in control" }));
-    expect(screen.getByRole("button", { name: "Get started", exact: true })).toHaveAttribute("data-voice-control-id", "onboarding_claim_one");
+    expect(screen.getByRole("button", { name: "Sign up", exact: true })).toHaveAttribute("data-voice-control-id", "onboarding_claim_one");
     expect(await resolveLocalOnboardingHandler("onboarding.claim_one")?.({})).toEqual({
       status: "started",
       summary: "Opening sign-in.",

@@ -870,7 +870,7 @@ final class AppUITests: XCTestCase {
         // public entry states without dumping an accessibility tree or account
         // content when none of the protected-session markers is present.
         for (code, label) in [
-            ("guest", "Create your One"),
+            ("guest", "Sign up"),
             ("reconnect", "Reconnect to continue securely"),
             ("welcome_loading", "Preparing welcome…"),
             ("chat_loading", "Opening chat…"),

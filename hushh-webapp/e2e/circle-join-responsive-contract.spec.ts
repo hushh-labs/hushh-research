@@ -42,7 +42,7 @@ function storyCard(preview: Locator, index: number) {
 }
 
 async function advanceToFinalStory(preview: Locator) {
-  await preview.getByRole("button", { name: "Create your One", exact: true }).click();
+  await preview.getByRole("button", { name: "Sign up", exact: true }).click();
   for (let index = 1; index < STORY_TITLES.length; index++) {
     await expect(preview.locator("[data-intro-v2-card]:visible")).toHaveCount(1);
     await expect(storyCard(preview, index).locator("[data-intro-v2-title]")).toHaveText(STORY_TITLES[index - 1]);
@@ -63,7 +63,7 @@ test("the public root stays reachable and preserves an explicit One invite throu
   const preview = page.getByTestId("guest-preview");
   await expect(preview).toHaveAttribute("data-preview-step", "1");
   await advanceToFinalStory(preview);
-  await preview.getByRole("button", { name: "Get started", exact: true }).click();
+  await preview.getByRole("button", { name: "Sign up", exact: true }).click();
   await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === "/?invite=one");
   await expect(page.getByTestId("auth-step-primary")).toBeVisible();
   await page.getByRole("button", { name: "Go back", exact: true }).click();
@@ -152,7 +152,7 @@ for (const viewport of VIEWPORTS) {
       expect(measurements.titleWidth).toBeLessThanOrEqual(1);
       expect(measurements.ellipsis).not.toBe("ellipsis");
       const cta = step === 1
-        ? preview.getByRole("button", { name: "Create your One", exact: true })
+        ? preview.getByRole("button", { name: "Sign up", exact: true })
         : preview.getByRole("button", {
             name: step === 5 ? "Join this Circle" : "Next",
             exact: true,
@@ -207,7 +207,7 @@ test("Skip preserves the invitation and opens sign-in without claiming membershi
   });
   await page.goto(ROUTE);
   const preview = page.getByTestId("guest-preview");
-  await preview.getByRole("button", { name: "Create your One", exact: true }).click();
+  await preview.getByRole("button", { name: "Sign up", exact: true }).click();
   await expect(preview).toHaveAttribute("data-preview-step", "2");
   await preview.getByRole("button", { name: "Skip", exact: true }).click();
   await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === ROUTE);

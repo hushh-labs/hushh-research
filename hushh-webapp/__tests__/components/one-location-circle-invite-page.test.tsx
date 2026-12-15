@@ -94,7 +94,7 @@ describe("OneLocationCircleInvitePageClient", () => {
     mockUseVault.mockReturnValue({ isVaultUnlocked: false, vaultOwnerToken: null });
     render(<OneLocationCircleInvitePageClient token="real_token" returnTo="/circle/join?invite=real_token" />);
     expect(mockResolveCircleInvite).toHaveBeenCalledWith("real_token");
-    fireEvent.click(screen.getByRole("button", { name: "Create your One", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4: Stay in control" }));
     await screen.findByText("Invited by hushh Social");
     fireEvent.click(screen.getByRole("button", { name: "Screen 1 of 4: Less busywork" }));
@@ -114,7 +114,7 @@ describe("OneLocationCircleInvitePageClient", () => {
     mockUseAuth.mockReturnValue({ loading: false, isAuthenticated: false, userId: null, user: null });
     mockUseVault.mockReturnValue({ isVaultUnlocked: false, vaultOwnerToken: null });
     render(<OneLocationCircleInvitePageClient />);
-    fireEvent.click(screen.getByRole("button", { name: "Create your One", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Sign up", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: "Screen 4 of 4: Stay in control" }));
     expect(await screen.findByText("Invited by hushh Social")).toBeInTheDocument();
     expect(mockClaimCircleInvite).not.toHaveBeenCalled();

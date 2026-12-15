@@ -5,7 +5,7 @@ import { AgentOneOnboarding } from "./mentor-onboarding/AgentOneOnboarding";
 
 /** The existing welcome/invitation host owns admission and routing. */
 export function IntroV2Carousel({
-  step, onStepChange, onStart, finalActionLabel = "Get started",
+  step, onStepChange, onStart, finalActionLabel = "Sign up",
   finalActionDisabled = false, invitationContent,
 }: {
   step: number;

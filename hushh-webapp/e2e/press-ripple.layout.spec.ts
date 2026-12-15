@@ -211,7 +211,7 @@ async function press(page: Page, control: Locator, settle: (r: PressReading) => 
 
 const TARGETS: Array<[string, (page: Page) => Locator]> = [
   ["stock Button", (page) => page.getByRole("button", { name: "Stock action" })],
-  ["Create your One", (page) => page.getByRole("button", { name: "Create your One" })],
+  ["Sign up", (page) => page.getByRole("button", { name: "Sign up" })],
   ["Apple sign-in", (page) => page.getByRole("button", { name: "Continue with Apple" })],
   ["Google sign-in", (page) => page.getByRole("button", { name: "Continue with Google" })],
   ["Microsoft sign-in", (page) => page.getByRole("button", { name: "Continue with Microsoft" })],

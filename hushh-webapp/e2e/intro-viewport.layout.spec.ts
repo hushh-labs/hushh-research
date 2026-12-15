@@ -45,8 +45,8 @@ for (const dark of [false, true]) {
         }
         const story = preview.locator(".ao-slide");
         const cta = step === 1
-          ? preview.getByRole("button", { name: "Create your One", exact: true })
-          : story.getByRole("button", { name: step === 5 ? "Get started" : "Next", exact: true });
+          ? preview.getByRole("button", { name: "Sign up", exact: true })
+          : story.getByRole("button", { name: step === 5 ? "Sign up" : "Next", exact: true });
         if (step > 1) {
           await expect(story.locator("[data-intro-v2-title]")).toHaveText(storyTitles[step - 2]);
           await expect(story).toBeVisible();
