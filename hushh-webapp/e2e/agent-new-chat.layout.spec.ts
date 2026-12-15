@@ -144,6 +144,7 @@ for (const width of [375, 1440]) {
       if (url.pathname === `/api/one/agent-chat/history/${threadId}` && savedTurn) {
         const created_at = new Date().toISOString();
         return json({
+          conversation_id: threadId,
           messages: [
             { id: "typing-proof-prompt", role: "user", content: savedTurn.prompt },
             { id: answerId, role: "assistant", content: savedTurn.answer },
@@ -758,5 +759,85 @@ for (const scenario of ["cancel", "confirm", "expired", "unverified", "multiple"
     expect(turns).toHaveLength(1);
     expect(writes).toEqual([]);
     for (const title of titles) expect(title).toEqual({ title: "One" });
+  });
+}
+
+for (const scenario of ["open", "wrong-thread", "draft", "preserve-input", "rename"] as const) {
+  test(`native history review: ${scenario}`, async ({ page }) => {
+    const target = "trip-2026";
+    const title = "Trip budget";
+    const payload = scenario === "draft"
+      ? { actionId: "chat.start_new", type: "chat.new", title }
+      : scenario === "rename" ? { actionId: "chat.rename_conversation", type: "chat.renamed", conversationId: target, title }
+      : { actionId: "chat.switch_conversation", type: "chat.switch", conversationId: target, title };
+    const answer = (text: string) => frame("message", { author: "one", content: { parts: [{ text }] } });
+    let proposed = false;
+    const { turns, writes } = await openNativeChat(page, () => {
+      if (proposed) return answer("Follow-up") + frame("done", {});
+      proposed = true;
+      return answer("Ready to review") + frame("client_directive", { id: "chat-action", kind: "action", payload }) + frame("done", {});
+    });
+    const reads: string[] = [];
+    const patches: { id: string; title: string }[] = [];
+    let verified = false;
+    await page.route("**/api/one/agent-chat/**", async route => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path.endsWith("/history/" + target)) {
+        reads.push(new URL(request.url()).search);
+        const id = scenario === "wrong-thread" ? "foreign" : target;
+        return route.fulfill({ json: { conversation_id: id, messages: [
+          { id: "prior", conversation_id: id, role: "user", status: "complete", content: "Saved thread" },
+        ] } });
+      }
+      const id = path.split("/").at(-1)!;
+      if (request.method() === "PATCH") {
+        patches.push({ id, title: request.postDataJSON().title });
+        return route.fulfill({ json: { id, title, is_main_chat: false } });
+      }
+      if (request.method() === "GET" && path.includes("/conversations/")) {
+        if (proposed) verified = true;
+        return route.fulfill({ json: { conversations: proposed && scenario === "rename" ? [{ id: target, title, is_main_chat: false, status: "active" }] : [] } });
+      }
+      return route.fallback();
+    });
+    const composer = page.getByRole("textbox", { name: "Message One" });
+    const send = async (text: string) => {
+      await composer.fill(text);
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+    };
+    await send("Manage my chat");
+    await expect(page.getByText("Ready to review", { exact: true })).toBeVisible();
+    const card = page.getByTestId("specialist-directive-card");
+    if (scenario === "rename") {
+      await expect.poll(() => verified).toBe(true);
+      await expect(card).toHaveCount(0);
+      expect(patches).toEqual([]);
+    } else {
+      await expect(card).toContainText(title);
+      expect(reads).toEqual([]);
+      if (scenario === "preserve-input") await composer.fill("Keep this local draft");
+      await card.getByTestId("specialist-directive-confirm").click();
+      await expect(card).toHaveCount(0);
+      if (scenario === "preserve-input") {
+        await expect(composer).toHaveValue("Keep this local draft");
+        expect(reads).toEqual([]);
+      } else if (scenario === "draft") {
+        expect(patches).toEqual([]);
+        await send("First message in budget chat");
+        await expect.poll(() => patches.length).toBe(1);
+        expect(turns[1]).not.toEqual(turns[0]);
+        expect(patches).toEqual([{ id: turns[1], title }]);
+      } else {
+        // A successful selection also checks current connector reviews outside the transcript cache.
+        expect(reads).toEqual(scenario === "open" ? ["?limit=30", "?limit=1"] : ["?limit=30"]);
+        if (scenario === "open") await expect(page.getByText("Saved thread", { exact: true })).toBeVisible();
+        else {
+          await expect(page.getByText("Saved thread", { exact: true })).toHaveCount(0);
+          await expect(page.getByText("Ready to review", { exact: true })).toBeVisible();
+        }
+      }
+    }
+    expect(writes).toEqual([]);
   });
 }
