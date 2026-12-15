@@ -123,6 +123,31 @@ async def get_pod_goals_plan(
     }
 
 
+def _legacy_base(current: store.GoalsSnapshot, body: dict[str, Any]) -> str:
+    """Pin safe legacy edits to the exact snapshot checked for omissions."""
+    incoming = store.validate_goals_plan_payload(body)
+    previous = current.plan
+    if current.cleared or (
+        previous is not None
+        and (
+            {g.id for g in previous.goals} - {g.id for g in incoming.goals}
+            or {t.id for t in previous.tasks} - {t.id for t in incoming.tasks}
+        )
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "GOALS_PLAN_REVISION_REQUIRED",
+                "message": (
+                    "Update your app and refresh Goals before replacing this plan. "
+                    "GET /api/one/pod/goals-plan, review the changes, then send its "
+                    "planRevision as expected_plan_revision in the PUT."
+                ),
+            },
+        )
+    return current.revision
+
+
 @router.put("/goals-plan")
 async def put_pod_goals_plan(
     payload: dict[str, Any] = Body(...),
@@ -134,9 +159,16 @@ async def put_pod_goals_plan(
         with _store_errors():
             body = dict(payload)
             expected = body.pop("expected_plan_revision", None)
+            log = await asyncio.to_thread(_log)
+            hushh_id = _hushh_id()
+            if expected is None:
+                current = await store.read_goals_snapshot(
+                    log, hushh_id=hushh_id, owner_user_id=owner
+                )
+                expected = _legacy_base(current, body)
             state, appended = await store.save_goals_snapshot(
-                await asyncio.to_thread(_log),
-                hushh_id=_hushh_id(),
+                log,
+                hushh_id=hushh_id,
                 owner_user_id=owner,
                 payload=body,
                 expected_revision=expected,

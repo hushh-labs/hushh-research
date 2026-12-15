@@ -138,3 +138,38 @@ async def test_retry_unrelated_conflict_rechecks_policy_and_key(fresh, monkeypat
     with pytest.raises(PodLogTampered):
         await goals.read_pod_goals_projection(wrong_key, **OWNER)
     assert (await goals.read_pod_goals_projection(fresh(), **OWNER))[0] == saved.plan
+
+
+@pytest.mark.parametrize("lost", ["goals", "tasks", "clear"])
+async def test_legacy_put_requires_revision_for_destructive_replacement(fresh, monkeypatch, lost):
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(route, "_admit_owner", AsyncMock(return_value="owner_a"))
+    monkeypatch.setattr(route, "_hushh_id", lambda: "pod_a")
+    monkeypatch.setattr(route, "_log", fresh)
+    assert (await route.put_pod_goals_plan(plan(1)))["updated"]
+    combined = {**plan(2), "tasks": [{"id": "a", "title": "Run"}]}
+    assert (await route.put_pod_goals_plan(combined))["updated"]
+    assert not (await route.put_pod_goals_plan(combined))["updated"]
+    if lost == "clear":
+        await route.delete_pod_goals_plan()
+        legacy = combined
+    else:
+        legacy = {**combined, lost: []}
+    before = await route.get_pod_goals_plan()
+    with pytest.raises(HTTPException) as refused:
+        await route.put_pod_goals_plan(legacy)
+    assert refused.value.status_code == 409
+    assert refused.value.detail["code"] == "GOALS_PLAN_REVISION_REQUIRED"
+    assert "expected_plan_revision" in refused.value.detail["message"]
+    assert await route.get_pod_goals_plan() == before
+    result = await route.put_pod_goals_plan(
+        {**legacy, "expected_plan_revision": before["planRevision"]}
+    )
+    assert result["updated"] and result["planRevision"] != before["planRevision"]
+
+
+async def test_internal_projection_can_replace_after_explicit_clear(fresh):
+    await goals.clear_pod_goals_projection(fresh(), **OWNER)
+    saved, _, appended = await goals.write_pod_goals_projection(fresh(), **OWNER, payload=plan(1))
+    assert appended and saved.goals[0].id == "a"

@@ -244,6 +244,7 @@ class GoalsSnapshot:
     config: PodConfig
     revision: str
     head_seq: int
+    cleared: bool
 
     def require_plan(self) -> PodGoalsPlanPayload:
         if self.plan is None:
@@ -367,7 +368,12 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
             if len(sealed) <= 2 * 1024 * 1024:
                 cache.sealed = sealed
         return GoalsSnapshot(
-            plan, ts, config, saved["sha"] if saved else "0", cursor.seq if cursor else 0
+            plan,
+            ts,
+            config,
+            saved["sha"] if saved else "0",
+            cursor.seq if cursor else 0,
+            cleared=saved is not None and saved["payload"].get("cleared") is True,
         )
 
 

@@ -1572,6 +1572,87 @@ def test_stm_uses_documented_model_window_and_calibrates_whole_request():
 
 
 @pytest.mark.asyncio
+async def test_legacy_secondary_needs_unique_main_in_current_owner_snapshot(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from fastapi import HTTPException
+
+    from api.routes.one import pod_agent_chat
+    from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, main_chat_role
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+        PodAdkSessionUnavailable,
+    )
+    from hushh_mcp.services.chat_key import ChatKeyMismatchError
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+    from tests.helpers.chat_keys import OTHER_CHAT_KEY
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"x" * 32, owner_id="HA1legacy")
+    projection = PodAdkSessionProjection(owner_id="owner", hushh_id="HA1legacy", log=log)
+
+    def client(cipher=None):
+        repo = PodAdkSessionRepository(projection=projection, require_access=AsyncMock())
+        return EncryptedAdkSessionService(cipher or static_chat_cipher(), repository=repo)
+
+    service = client()
+    scope = dict(app_name="hussh_one", user_id="owner")
+
+    async def seed(name, state, app="hussh_one", cipher=None):
+        row = Session(id=name, app_name=app, user_id="owner", state=state)
+        await service._repository.create(
+            app=app, user="owner", session=name, **client(cipher)._encode(row)
+        )
+
+    await seed("legacy", {"hussh:thread_title": "One"})
+    await seed("foreign", {MAIN_CHAT: True}, "puppy")
+    owner = SimpleNamespace(owner="owner", sessions=service)
+    assert main_chat_role(await service.get_session(**scope, session_id="legacy")) is None
+    with pytest.raises(HTTPException):
+        await pod_agent_chat.delete("legacy", owner)
+    await seed("home", {MAIN_CHAT: True, "hussh:thread_title": "Home"})
+    for i in range(12):
+        await seed(f"extra-{i}", {})
+    cold = client()
+    cold_decode = Mock(wraps=cold._decode_timed)
+    monkeypatch.setattr(cold, "_decode_timed", cold_decode)
+    unresolved = await cold.get_session(**scope, session_id="legacy")
+    assert main_chat_role(unresolved, "unverified-hint") is None
+    assert cold_decode.call_count <= 6
+    listing = await pod_agent_chat.conversations("owner", limit=20, owner=owner)
+    roles = {item["id"]: item["is_main_chat"] for item in listing["conversations"]}
+    assert roles["legacy"] is False and roles["home"] is True and "foreign" not in roles
+    reader = client()
+    decode = Mock(wraps=reader._decode_timed)
+    monkeypatch.setattr(reader, "_decode_timed", decode)
+    legacy = await reader.get_session(**scope, session_id="legacy")
+    assert main_chat_role(legacy) is False and MAIN_CHAT not in legacy.state
+    assert decode.call_count <= 2
+    with pytest.raises(PodAdkSessionUnavailable):
+        await reader.get_session(**{**scope, "user_id": "other"}, session_id="legacy")
+    with pytest.raises(ChatKeyMismatchError):
+        await client(static_chat_cipher(OTHER_CHAT_KEY)).get_session(**scope, session_id="legacy")
+    renamed = await pod_agent_chat.rename("legacy", pod_agent_chat.Rename(title="Renamed"), owner)
+    assert renamed["is_main_chat"] is False
+    page, _, _ = await reader.scan_sessions_page(**scope, after_session_id="home")
+    assert main_chat_role(next(row for row in page if row.id == "legacy")) is False
+    await pod_agent_chat.delete("extra-0", owner)
+    assert await reader.get_session(**scope, session_id="extra-0") is None
+    await seed("broken", {MAIN_CHAT: "true"})
+    assert main_chat_role(await reader.get_session(**scope, session_id="legacy")) is None
+    await service.delete_session(**scope, session_id="broken")
+    await seed("unreadable", {}, cipher=static_chat_cipher(OTHER_CHAT_KEY))
+    assert main_chat_role(await reader.get_session(**scope, session_id="legacy")) is None
+    await service.delete_session(**scope, session_id="unreadable")
+    assert main_chat_role(await reader.get_session(**scope, session_id="legacy")) is False
+    await seed("second", {MAIN_CHAT: True})
+    assert main_chat_role(await reader.get_session(**scope, session_id="legacy")) is None
+    with pytest.raises(HTTPException):
+        await pod_agent_chat.delete("legacy", owner)
+    assert MAIN_CHAT not in (await service.get_session(**scope, session_id="legacy")).state
+
+
+@pytest.mark.asyncio
 async def test_pod_chat_role_survives_restart_conflicting_turns_and_two_devices(tmp_path):
     from unittest.mock import AsyncMock
 

@@ -12,9 +12,21 @@ def main_chat_role(session: Any, main_id: str = "") -> bool | None:
     role = state.get(MAIN_CHAT)
     if MAIN_CHAT in state and type(role) is not bool:
         return None
+    proof = getattr(session, "_verified_chat_main", None)
+    if proof:
+        if proof[:3] != (session.app_name, session.user_id, session.id):
+            return None
+        if main_id and main_id != proof[3]:
+            return None
+        main_id = proof[3]
     if main_id:
+        if not isinstance(session.id, str) or not session.id.strip():
+            return None
         matches = session.id == main_id
-        return matches if role is None or role is matches else None
+        if role is None:
+            # A raw caller hint cannot resolve an unmarked legacy record.
+            return False if proof and not matches else None
+        return role if role is matches else None
     return role
 
 

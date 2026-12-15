@@ -12,7 +12,7 @@ import asyncio
 import builtins
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from hushh_mcp.one_adk import pod_adk_checkpoint as checkpoint
@@ -47,6 +47,8 @@ def _count_live_and_tombstone(entries: dict[Any, dict[str, Any]]) -> tuple[int, 
 @dataclass
 class SessionRows:
     data: list[dict[str, Any]]
+    # References to the exact admitted ciphertext snapshot, never persisted.
+    chat_snapshot: dict[tuple[str, str], dict] | None = field(default=None, repr=False)
 
 
 class PodAdkSessionProjection:
@@ -69,6 +71,8 @@ class PodAdkSessionProjection:
         self._loaded = False
         self._checkpoint_generation = ABSENT
         self._checkpoint_seq = 0
+        # Only an owner-key sealed optimization, never an authority or checkpoint.
+        self.chat_role_cache: dict[str, str] | None = None
 
     async def snapshot(
         self, *, force_save: bool = False
@@ -294,7 +298,7 @@ class PodAdkSessionRepository:
         self._validate_identity(app, session)
         _, entries = await self._snapshot(user)
         row = entries.get((app, session))
-        return SessionRows([dict(row)] if row and not row.get("deleted") else [])
+        return SessionRows([dict(row)] if row and not row.get("deleted") else [], entries)
 
     async def list(
         self,
@@ -302,7 +306,6 @@ class PodAdkSessionRepository:
         app: str,
         user: str,
         chat_marker: str,
-        include_main: Callable[[dict], bool] | None = None,
     ) -> SessionRows:
         _, entries = await self._snapshot(user)
         rows = [
@@ -311,12 +314,7 @@ class PodAdkSessionRepository:
             if owner_app == app and not value.get("deleted")
         ]
         rows.sort(key=lambda row: row["_sequence"], reverse=True)
-        recent = rows[:100]
-        if include_main and len(rows) > len(recent):
-            for row in rows[100:]:
-                if include_main(row):
-                    recent.append(row)
-        return SessionRows(recent)
+        return SessionRows(rows[:100], entries)
 
     async def scan_page(
         self, *, app: str, user: str, chat_marker: str, after_session_id: str, limit: int
@@ -327,7 +325,7 @@ class PodAdkSessionRepository:
             for (owner_app, session), value in entries.items()
             if owner_app == app and session > after_session_id and not value.get("deleted")
         ]
-        return SessionRows(sorted(rows, key=lambda row: row["session_id"])[:limit])
+        return SessionRows(sorted(rows, key=lambda row: row["session_id"])[:limit], entries)
 
     async def delete(self, *, app: str, user: str, session: str, chat_marker: str) -> SessionRows:
         self._validate_identity(app, session)
