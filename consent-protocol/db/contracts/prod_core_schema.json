@@ -1,7 +1,7 @@
 {
   "contract_name": "prod_core_schema",
-  "expected_migration_version": 492,
-  "expected_schema_head": 492,
+  "expected_migration_version": 494,
+  "expected_schema_head": 494,
   "migration_version_policy": "exact",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -366,7 +366,8 @@
     "scope_commerce_posting_admission",
     "scope_commerce_queue_continuous_refresh_v1",
     "scope_commerce_payout_account_claims_v1",
-    "enforce_stripe_payout_source_binding"
+    "enforce_stripe_payout_source_binding",
+    "guard_direct_message_preferences"
   ],
   "required_tables": {
     "account_deletion_tombstones": [
@@ -1476,6 +1477,16 @@
       "blocker_user_id",
       "created_at",
       "id"
+    ],
+    "direct_message_conversation_preferences": [
+      "archived_at",
+      "conversation_id",
+      "created_at",
+      "favorite",
+      "muted",
+      "pinned_at",
+      "updated_at",
+      "user_id"
     ],
     "direct_message_push_outbox": [
       "attempts",
