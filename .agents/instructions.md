@@ -331,7 +331,10 @@ evidence and the parent can continue independent work. Reuse the routing decisio
 children return evidence, while the parent retains final authority. Use independent,
 bounded lanes up to the verified effective host/repository budget when this
 shortens the critical path; reuse existing idle sessions and reserve synthesis
-capacity. Do not multiply overlapping investigations or heavy test runs. Every
+capacity. Follow the [asynchronous work checkpoint](skills/agent-orchestration-governance/references/delegation-contract.md#asynchronous-work)
+at assignment, every ten minutes while active and on handoff. Launch ready lanes
+together and continue independent parent work. Wait only for a dependency.
+Do not multiply overlapping investigations or heavy test runs. Every
 handoff must settle owned workers, descendants and temporary resources, then close
 the child through supported controls. When thread closure is unavailable, report
 that limitation; completion alone proves neither closure nor reclaimed memory.
