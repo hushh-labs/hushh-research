@@ -324,21 +324,8 @@ append_optional_secret "${_PKM_ANSWER_STRIPE_TEST_SECRET_KEY_SECRET}" "PKM_ANSWE
 append_optional_secret "${_PKM_ANSWER_STRIPE_TEST_WEBHOOK_SECRET_SECRET}" "PKM_ANSWER_STRIPE_TEST_WEBHOOK_SECRET"
 append_optional_secret "${_PKM_ANSWER_STRIPE_LIVE_SECRET_KEY_SECRET}" "PKM_ANSWER_STRIPE_LIVE_SECRET_KEY"
 append_optional_secret "${_PKM_ANSWER_STRIPE_LIVE_WEBHOOK_SECRET_SECRET}" "PKM_ANSWER_STRIPE_LIVE_WEBHOOK_SECRET"
-
 append_optional_secret "${_OPENAI_API_KEY_SECRET}" "OPENAI_API_KEY"
 append_optional_secret "${_GOOGLE_MAPS_API_KEY_SECRET}" "GOOGLE_MAPS_API_KEY"
-
-# Bind the dedicated test provider only on the shared UAT API. Provisioning
-# both secrets enables Identity on the next governed release.
-stripe_identity_uat=false
-if [[ "${_DEPLOY_ENV}:${PROJECT_ID}:${_REGION}:${_BACKEND_SERVICE}" == "uat:hushh-pda-uat:us-central1:consent-protocol" &&
-      -z "${_SECRET_PREFIX}" ]] &&
-    gcloud secrets describe STRIPE_IDENTITY_SECRET_KEY --project="$PROJECT_ID" >/dev/null 2>&1 &&
-    gcloud secrets describe STRIPE_IDENTITY_WEBHOOK_SECRET --project="$PROJECT_ID" >/dev/null 2>&1; then
-  secrets="${secrets},STRIPE_IDENTITY_SECRET_KEY=STRIPE_IDENTITY_SECRET_KEY:latest,STRIPE_IDENTITY_WEBHOOK_SECRET=STRIPE_IDENTITY_WEBHOOK_SECRET:latest"
-  stripe_identity_uat=true
-fi
-
 # Literal secret names, not substitutions -- these two are named identically in
 # Secret Manager and in the runtime, so main wires them without a substitution.
 append_optional_secret ADVISORS_API_KEY ADVISORS_API_KEY
@@ -531,9 +518,6 @@ append_optional_env "PROTECTED_DOCUMENT_DELIVERY_ENABLED" "${_PROTECTED_DOCUMENT
 append_optional_env "DRIVE_WORK_DRAIN_ENABLED" "${_DRIVE_WORK_DRAIN_ENABLED}"
 append_optional_env "DRIVE_REQUEST_OWNER_PAYOUTS_ENABLED" "${_DRIVE_REQUEST_OWNER_PAYOUTS_ENABLED}"
 append_optional_env "STRIPE_MODE" "${_STRIPE_MODE}"
-if [[ "$stripe_identity_uat" == "true" ]]; then
-  env_vars+=("STRIPE_IDENTITY_ENABLED=true")
-fi
 append_optional_env "STRIPE_CONNECT_MODE" "${_STRIPE_CONNECT_MODE}"
 append_optional_env "DRIVE_REQUEST_HASHCOINS_ENABLED" "${_DRIVE_REQUEST_HASHCOINS_ENABLED}"
 append_optional_env "DRIVE_REQUEST_HASHCOINS_LIVE_ENABLED" "${_DRIVE_REQUEST_HASHCOINS_LIVE_ENABLED}"
