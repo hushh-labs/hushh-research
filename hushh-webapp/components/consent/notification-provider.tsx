@@ -1012,10 +1012,7 @@ export function ConsentNotificationProvider({
           msgType === "location_share_revoked" &&
           (String(data.reason || "").trim().toLowerCase() === "replaced" ||
             Boolean(String(data.replaced_by_grant_id || "").trim()));
-        if (replacedGrant) {
-          // A same-lane replacement creates a fresh share notice for the new
-          // grant. Clean up only the superseded grant id silently so reversed
-          // delivery never leaves a false stop alert on top.
+        if (replacedGrant || String(data.sync_only || "").toLowerCase() === "true") {
           publishStateMutation();
           return true;
         }
