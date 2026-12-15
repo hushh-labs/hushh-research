@@ -148,6 +148,22 @@ server answered. Before a signed rehearsal, check the following in order.
    measuring prompt size. Keep signed-in browser work in the background and
    leave the person's selected tab and focus unchanged.
 
+Before a shared Dev deployment, run the workflow's read-only release input
+check from the reviewed Main checkout. Use the freshly fetched Dev candidate
+and Main control commits. A green application check alone can miss a changed
+sandbox reconciler. If the check fails, sync the reviewed tooling downstream
+and qualify the new commit before dispatch.
+
+```bash
+sha=$(git rev-parse origin/dev)
+main=$(git rev-parse origin/main)
+PYTHONPATH=scripts/ci python3 - "$sha" "$main" <<'PY'
+import sys
+from uat_exact_ci import verify_privileged_release_inputs
+verify_privileged_release_inputs(sys.argv[1], sys.argv[2])
+PY
+```
+
 ### Native restart playbook (agent-driven)
 
 1. Prefer the built-in hot-reload first: with `--reload` running, a code change
