@@ -28,7 +28,7 @@ export const PuppyMachineTrigger = forwardRef<HTMLButtonElement, ComponentProps<
   function PuppyMachineTrigger(props, ref) {
     return (
       <ShellActionSurface {...props} ref={ref} type="button" variant="pill"
-        title="Resources and scheduled work" className="h-9 px-2.5 text-xs font-medium sm:px-3">
+        title="Resources and scheduled work" className="h-11 px-2.5 text-xs font-medium sm:px-3">
         <Cpu className="size-3.5 shrink-0" aria-hidden />
         {PUPPY_MACHINE_LABEL}
       </ShellActionSurface>

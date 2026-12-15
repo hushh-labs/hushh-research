@@ -1,3 +1,9 @@
+import {
+  CHAT_COLUMN_CLASSNAME,
+  CHAT_MODEL_PICKER_CLASSNAME,
+  CHAT_TRANSCRIPT_CLASSNAME,
+  CHAT_WELCOME_COPY_CLASSNAME,
+} from "../../components/agent/chat-message-styles";
 import { read, fail, one, flatten, readPuppySurface } from "./agent-surface-extraction";
 export { evaluateShippedExpression } from "./agent-surface-extraction";
 export type { ExpressionScope } from "./agent-surface-extraction";
@@ -197,9 +203,17 @@ const pickerGateMatch = one(
   WORKSPACE_PATH,
 );
 
+const providerIconPath = "components/agent/one-model-connection.tsx";
+const providerIconClass = one(
+  read(providerIconPath),
+  /const markClass = cn\(\s*"([^"]+)"/,
+  "provider mark geometry",
+  providerIconPath,
+)[1];
+
 const triggerMatch = one(
   header,
-  /<SelectTrigger\s+data-testid="([^"]+)"[\s\S]*?aria-label="([^"]+)"[\s\S]*?title=\{`([^`]+)`\}[\s\S]*?className="([^"]+)"/,
+  /<SelectTrigger\s+data-testid="([^"]+)"[\s\S]*?aria-label="([^"]+)"[\s\S]*?title=\{`([^`]+)`\}[\s\S]*?className=\{CHAT_MODEL_PICKER_CLASSNAME\}/,
   "the cloud picker trigger",
   WORKSPACE_PATH,
 );
@@ -301,19 +315,13 @@ const segmentedSlidingSize = one(segmented, /isSliding \? "([^"]+)" : cn\("overf
 const welcome = read("components/agent/agent-welcome-panel.tsx");
 const transcriptViewport = workspace.slice(workspace.indexOf('data-agent-surface-stage="true"'), workspace.indexOf("ref={transcriptRef}"));
 const transcript = workspace.slice(workspace.indexOf("ref={transcriptRef}"), workspace.indexOf("{visibleMessages.map"));
-const transcriptClasses = one(transcript, /className=\{cn\(\s*"([^"]+)",\s*"([^"]+)"/, "transcript scroll classes", WORKSPACE_PATH);
+one(transcript, /className=\{CHAT_TRANSCRIPT_CLASSNAME\}/, "shared transcript scroll classes", WORKSPACE_PATH);
+one(transcript, /className=\{CHAT_COLUMN_CLASSNAME\}/, "shared transcript reading column", WORKSPACE_PATH);
 const welcomeDescriptionLayout = one(
   welcome,
   /<p data-profile-role="header-description" className=\{cn\("([^"]+)",\s*CHAT_WELCOME_COPY_CLASSNAME\)\}/,
   "welcome description using shared chat typography",
   "components/agent/agent-welcome-panel.tsx",
-)[1];
-const chatStylesPath = "components/agent/chat-message-styles.tsx";
-const welcomeDescriptionTypography = one(
-  read(chatStylesPath),
-  /export const CHAT_WELCOME_COPY_CLASSNAME\s*=\s*"([^"]+)";/,
-  "shared welcome typography",
-  chatStylesPath,
 )[1];
 
 export const AGENT_SURFACE_SOURCE = {
@@ -322,9 +330,9 @@ export const AGENT_SURFACE_SOURCE = {
     sectionClass: one(welcome, /<section className="([^"]+)"/, "welcome section", "components/agent/agent-welcome-panel.tsx")[1],
     columnClass: one(welcome, /<div className="([^"]+)"/, "welcome reading column", "components/agent/agent-welcome-panel.tsx")[1],
     headingClass: one(welcome, /<h2 data-profile-role="identity-name" className="([^"]+)"/, "welcome heading", "components/agent/agent-welcome-panel.tsx")[1],
-    descriptionClass: `${welcomeDescriptionLayout} ${welcomeDescriptionTypography}`,
-    scrollClass: `${transcriptClasses[1]} ${transcriptClasses[2]}`,
-    transcriptColumnClass: one(transcript, /<div className="(mx-auto flex min-h-full [^"]+)"/, "transcript reading column", WORKSPACE_PATH)[1],
+    descriptionClass: `${welcomeDescriptionLayout} ${CHAT_WELCOME_COPY_CLASSNAME}`,
+    scrollClass: CHAT_TRANSCRIPT_CLASSNAME,
+    transcriptColumnClass: CHAT_COLUMN_CLASSNAME,
   },
   header: {
     historyClass,
@@ -424,8 +432,8 @@ export const AGENT_SURFACE_SOURCE = {
     ariaLabel: triggerMatch[2],
     /** Model picker title with the authored formatter expression. */
     titleTemplate: triggerMatch[3],
-    triggerClass: triggerMatch[4],
-    iconClass: one(
+    triggerClass: CHAT_MODEL_PICKER_CLASSNAME,
+    iconClass: providerIconClass + " " + one(
       header,
       /<OneModelProviderIcon[\s\S]*?className="([^"]+)"/,
       "phone model icon",
