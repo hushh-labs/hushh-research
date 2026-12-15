@@ -14,6 +14,7 @@ Every owner-scoped tool strictly asserts ``tool_context.user_id == pod_owner_id`
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -26,6 +27,10 @@ from google.adk.tools import BaseTool, FunctionTool, ToolContext
 from google.adk.tools.base_toolset import BaseToolset, ToolPredicate
 
 from hushh_mcp.agents.kai.stock_committee_adk import (
+    enrich_quote_with_shared_company_facts,
+    fetch_shared_news,
+    fetch_shared_peer_quotes,
+    fetch_shared_sec_facts,
     prepare_ticker_dossier,
     resolve_committee_adk_model,
     run_kai_stock_committee,
@@ -52,7 +57,9 @@ from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
 from hushh_mcp.one_adk.statement_artifact_staging import (
+    OWNER_STAGING_SESSION_ID,
     commit_staged_statement_artifact,
+    get_owner_statement_artifact_service,
     load_staged_statement_manifest,
     stage_statement_import_artifact,
 )
@@ -746,15 +753,38 @@ async def run_stock_debate(
     if risk_profile not in {"conservative", "balanced", "aggressive"}:
         risk_profile = "balanced"
 
-    verdict_bundle = await get_cached_stock_verdict(symbol)
-    quote = verdict_bundle.get("quote") if isinstance(verdict_bundle, dict) else None
+    verdict_bundle, shared_sec, shared_news = await asyncio.gather(
+        get_cached_stock_verdict(symbol),
+        fetch_shared_sec_facts(symbol),
+        fetch_shared_news(symbol),
+    )
+    raw_quote = verdict_bundle.get("quote") if isinstance(verdict_bundle, dict) else None
     screening = verdict_bundle.get("screening") if isinstance(verdict_bundle, dict) else None
-    sec_facts = verdict_bundle.get("sec_facts") if isinstance(verdict_bundle, dict) else None
-    news_items = verdict_bundle.get("news") if isinstance(verdict_bundle, dict) else None
+    sec_facts = (
+        shared_sec
+        if isinstance(shared_sec, dict) and shared_sec
+        else (verdict_bundle.get("sec_facts") if isinstance(verdict_bundle, dict) else None)
+    )
+    news_items = (
+        shared_news
+        if isinstance(shared_news, list) and shared_news
+        else (verdict_bundle.get("news") if isinstance(verdict_bundle, dict) else None)
+    )
+    seed_peers = (
+        list(screening.get("sector_peers") or [])
+        if isinstance(screening, dict) and isinstance(screening.get("sector_peers"), list)
+        else []
+    )
+    quote, peer_quotes = await asyncio.gather(
+        enrich_quote_with_shared_company_facts(symbol, raw_quote),
+        fetch_shared_peer_quotes(symbol, seed_peers=seed_peers),
+    )
 
     async def _quote_fetcher(sym: str) -> dict[str, Any] | None:
         if sym == symbol and isinstance(quote, dict):
             return dict(quote)
+        if sym in peer_quotes:
+            return dict(peer_quotes[sym])
         return None
 
     async def _sec_fetcher(sym: str) -> dict[str, Any] | None:
@@ -772,12 +802,19 @@ async def run_stock_debate(
             return dict(screening)
         return None
 
+    async def _peers_fetcher(sym: str) -> dict[str, dict[str, Any]]:
+        if sym == symbol:
+            return dict(peer_quotes)
+        return {}
+
     dossier = await prepare_ticker_dossier(
         symbol,
+        peers=list(peer_quotes.keys()),
         quote_fetcher=_quote_fetcher,
         sec_fetcher=_sec_fetcher,
         news_fetcher=_news_fetcher,
         screening_fetcher=_screening_fetcher,
+        peers_fetcher=_peers_fetcher,
         use_dossier_cache=False,
     )
 
@@ -937,15 +974,30 @@ async def import_portfolio_artifact(
 
     artifact_service = _resolve_artifact_service(tool_context, owner_id=user_id)
     session_id = _resolve_session_id(tool_context, owner_id=user_id)
+    active_artifact_service = artifact_service
+    active_session_id = session_id
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
 
     manifest = await load_staged_statement_manifest(
-        artifact_service,
+        active_artifact_service,
         owner_id=user_id,
-        session_id=session_id,
+        session_id=active_session_id,
         artifact_id=clean_artifact,
     )
+    if manifest is None:
+        owner_staging_service = get_owner_statement_artifact_service(user_id)
+        if owner_staging_service is not active_artifact_service:
+            owner_manifest = await load_staged_statement_manifest(
+                owner_staging_service,
+                owner_id=user_id,
+                session_id=OWNER_STAGING_SESSION_ID,
+                artifact_id=clean_artifact,
+            )
+            if owner_manifest is not None:
+                manifest = owner_manifest
+                active_artifact_service = owner_staging_service
+                active_session_id = OWNER_STAGING_SESSION_ID
 
     if manifest is None:
         staged_map = getter("temp:finance_staged_imports") if callable(getter) else None
@@ -1059,9 +1111,9 @@ async def import_portfolio_artifact(
 
     commit_handler = getter("temp:finance_commit_handler") if callable(getter) else None
     result = await commit_staged_statement_artifact(
-        artifact_service,
+        active_artifact_service,
         owner_id=user_id,
-        session_id=session_id,
+        session_id=active_session_id,
         artifact_id=clean_artifact,
         commit_handler=commit_handler if callable(commit_handler) else None,
     )
@@ -1079,6 +1131,10 @@ async def import_portfolio_artifact(
             cache_ephemeral_portfolio_mirror(user_id, thread_id, snapshot)
     elif result.get("status") == "commit_directive_ready":
         if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):
+            raw_directive = result.get("commit_directive")
+            directive_data: dict[str, Any] = (
+                raw_directive if isinstance(raw_directive, dict) else {}
+            )
             state_mutable[f"{_STATE_PENDING_DIRECTIVE}:finance.commit_portfolio_artifact"] = {
                 "kind": "action",
                 "payload": {
@@ -1086,8 +1142,10 @@ async def import_portfolio_artifact(
                     "slots": {
                         "artifact_id": clean_artifact,
                         "content_sha256": result.get("content_sha256"),
+                        "file_name": directive_data.get("file_name"),
                         "currency": diff_preview.get("currency"),
                         "observation_date": diff_preview.get("observation_date"),
+                        "portfolio": directive_data.get("portfolio"),
                     },
                     "needsConfirmation": False,
                     "trustedActivationRequired": False,

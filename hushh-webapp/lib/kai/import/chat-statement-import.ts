@@ -6,12 +6,19 @@ import { KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS } from "@/lib/services/kai-import-
 import { VaultService } from "@/lib/services/vault-service";
 import { consumeCanonicalKaiStream } from "@/lib/streaming/kai-stream-client";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { commitStatementPortfolio } from "./commit-statement-portfolio";
 import { MAX_STATEMENT_FILE_SIZE_MESSAGE, readStatementImportResult, statementFileError, statementImportForm } from "./statement-upload";
 
 type ImportPhase =
   | { phase: "processing" | "saved" }
   | { phase: "failed"; message: string }
-  | { phase: "review"; portfolio: PortfolioData; fileName: string };
+  | {
+      phase: "review";
+      portfolio: PortfolioData;
+      fileName: string;
+      stagedArtifactId?: string | null;
+      stagedContentSha256?: string | null;
+    };
 
 type ImportState = ImportPhase & { userId: string; offerId: string };
 export type ChatStatementImportMeta = {
@@ -20,6 +27,7 @@ export type ChatStatementImportMeta = {
   fileName?: string;
   stageLabel?: string;
   holdingsCount?: number;
+  stagedArtifactId?: string | null;
 };
 type ImportRequest = {
   userId: string;
@@ -104,6 +112,101 @@ export function discardChatStatementReview(userId: string, offerId: string): voi
   }
 }
 
+export function discardActiveChatStatementReview(
+  userId: string,
+  artifactId?: string | null,
+): boolean {
+  if (!state || state.userId !== userId || state.phase !== "review") {
+    return false;
+  }
+  const expectedArtifact = artifactId?.trim() || "";
+  if (expectedArtifact && state.stagedArtifactId && state.stagedArtifactId !== expectedArtifact) {
+    return false;
+  }
+  publish(null);
+  return true;
+}
+
+export async function commitStagedChatStatementImport(params: {
+  userId: string;
+  vaultKey: string;
+  vaultOwnerToken: string;
+  artifactId?: string | null;
+  portfolio?: Record<string, unknown> | null;
+  fileName?: string | null;
+  offerId?: string | null;
+}): Promise<{ snapshotId?: string; holdingsCount: number; artifactId?: string | null }> {
+  const { userId, vaultKey, vaultOwnerToken } = params;
+  if (!userId || !vaultKey || !vaultOwnerToken) {
+    throw new Error("Unlock your vault before saving this portfolio.");
+  }
+
+  const requestedArtifact = params.artifactId?.trim() || null;
+  const activeReview =
+    state && state.userId === userId && state.phase === "review" ? state : null;
+  const reviewMatchesArtifact =
+    activeReview !== null &&
+    (!requestedArtifact ||
+      !activeReview.stagedArtifactId ||
+      activeReview.stagedArtifactId === requestedArtifact);
+
+  const explicitPortfolio =
+    params.portfolio &&
+    typeof params.portfolio === "object" &&
+    Array.isArray((params.portfolio as { holdings?: unknown[] }).holdings) &&
+    ((params.portfolio as { holdings: unknown[] }).holdings.length > 0)
+      ? params.portfolio
+      : null;
+
+  const candidatePortfolio = reviewMatchesArtifact
+    ? (activeReview.portfolio as unknown as Record<string, unknown>)
+    : explicitPortfolio;
+
+  if (!candidatePortfolio) {
+    if (activeReview && requestedArtifact && !reviewMatchesArtifact) {
+      throw new Error("The staged statement no longer matches the pending review.");
+    }
+    throw new Error("No staged brokerage statement is ready to save to your vault.");
+  }
+
+  const holdingsList = Array.isArray(candidatePortfolio.holdings)
+    ? candidatePortfolio.holdings
+    : [];
+  const resolvedFileName =
+    (reviewMatchesArtifact ? activeReview.fileName : null) ||
+    params.fileName?.trim() ||
+    undefined;
+  const resolvedArtifactId =
+    requestedArtifact || (reviewMatchesArtifact ? activeReview.stagedArtifactId ?? null : null);
+
+  const snapshotId = await commitStatementPortfolio({
+    userId,
+    vaultKey,
+    vaultOwnerToken,
+    portfolio: candidatePortfolio,
+    fileName: resolvedFileName,
+  });
+
+  try {
+    const { PkmDomainResourceService } = await import("@/lib/pkm/pkm-domain-resource");
+    PkmDomainResourceService.invalidateDomain(userId, "financial");
+  } catch {
+    // Non-fatal in minimal test environments without full resource registry.
+  }
+
+  const offerIdToMark =
+    params.offerId?.trim() || (reviewMatchesArtifact ? activeReview.offerId : null);
+  if (offerIdToMark) {
+    markChatStatementSaved(userId, offerIdToMark, holdingsList.length);
+  }
+
+  return {
+    snapshotId,
+    holdingsCount: holdingsList.length,
+    artifactId: resolvedArtifactId,
+  };
+}
+
 export async function startChatStatementImport(request: ImportRequest): Promise<boolean> {
   const { userId, offerId, file } = request;
   if (isChatStatementImportBusy()) return false;
@@ -159,10 +262,19 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
       throw new Error("Statement upload rejected");
     }
     let portfolio: PortfolioData | undefined;
+    let stagedArtifactId: string | null = null;
+    let stagedContentSha256: string | null = null;
     await consumeCanonicalKaiStream(response, ({ event, payload }) => {
       if (!mayPublish()) return;
       if (event === "complete") {
         portfolio = readStatementImportResult(payload);
+        const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+        if (typeof record?.staged_artifact_id === "string" && record.staged_artifact_id.trim()) {
+          stagedArtifactId = record.staged_artifact_id.trim();
+        }
+        if (typeof record?.staged_content_sha256 === "string" && record.staged_content_sha256.trim()) {
+          stagedContentSha256 = record.staged_content_sha256.trim();
+        }
       } else if (event === "aborted" || event === "error") {
         throw new Error("Statement extraction did not complete");
       } else {
@@ -186,8 +298,18 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
     // Always present the same holdings review step in Chat as in the Finance tab
     // so the user can inspect and edit any extracted number before saving to Vault.
     update(
-      { phase: "review", portfolio, fileName: file.name },
-      { fileName: file.name, holdingsCount: portfolio.holdings.length },
+      {
+        phase: "review",
+        portfolio,
+        fileName: file.name,
+        ...(stagedArtifactId ? { stagedArtifactId } : {}),
+        ...(stagedContentSha256 ? { stagedContentSha256 } : {}),
+      },
+      {
+        fileName: file.name,
+        holdingsCount: portfolio.holdings.length,
+        ...(stagedArtifactId ? { stagedArtifactId } : {}),
+      },
     );
     return true;
   } catch {

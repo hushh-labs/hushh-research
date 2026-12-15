@@ -8405,6 +8405,64 @@ export function AgentChatWorkspace({
         }
       }
 
+      if (toolEvent.actionId === "finance.commit_portfolio_artifact") {
+        const artifactId = String(
+          toolEvent.slots?.artifact_id ?? toolEvent.slots?.artifactId ?? "",
+        ).trim();
+        const fileName = String(
+          toolEvent.slots?.file_name ?? toolEvent.slots?.fileName ?? "",
+        ).trim();
+        const rawPortfolio = toolEvent.slots?.portfolio;
+        const explicitPortfolio =
+          rawPortfolio && typeof rawPortfolio === "object" && !Array.isArray(rawPortfolio)
+            ? (rawPortfolio as Record<string, unknown>)
+            : null;
+        if (!userId || !vaultKey || !token) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Unlock your vault before saving this imported portfolio.",
+          };
+        }
+        try {
+          const { commitStagedChatStatementImport } = await import(
+            "@/lib/kai/import/chat-statement-import"
+          );
+          const committed = await commitStagedChatStatementImport({
+            userId,
+            vaultKey,
+            vaultOwnerToken: token,
+            artifactId: artifactId || null,
+            portfolio: explicitPortfolio,
+            fileName: fileName || null,
+          });
+          toast.success(
+            `Saved ${committed.holdingsCount} holding${committed.holdingsCount === 1 ? "" : "s"} to your encrypted vault.`,
+          );
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Saved ${committed.holdingsCount} verified holdings from ${artifactId || "your statement"} to your encrypted vault.`,
+          };
+        } catch (error) {
+          const reason =
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not save this portfolio to your encrypted vault right now.";
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: reason,
+          };
+        }
+      }
+
       // Wallet actions execute entirely on this device: the browser decrypts
       // under the vault key and renders secure widgets. Only metadata (and
       // never PAN/CVV/PIN) flows back to the model through resultSummary.

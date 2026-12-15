@@ -24,9 +24,16 @@ from hushh_mcp.constants import GEMINI_MODEL, ConsentScope
 from .config import ANALYSIS_TIMEOUT, ProcessingMode, RiskProfile
 from .debate_engine import DebateEngine
 from .decision_generator import DecisionCard, DecisionGenerator
-from .fundamental_agent import FundamentalAgent
-from .sentiment_agent import SentimentAgent
-from .valuation_agent import ValuationAgent
+from .fundamental_agent import FundamentalAgent, FundamentalInsight
+from .sentiment_agent import SentimentAgent, SentimentInsight
+from .stock_committee_adk import (
+    enrich_quote_with_shared_company_facts,
+    fetch_shared_news,
+    fetch_shared_peer_quotes,
+    fetch_shared_sec_facts,
+    prepare_ticker_dossier,
+)
+from .valuation_agent import ValuationAgent, ValuationInsight
 
 logger = logging.getLogger(__name__)
 
@@ -112,34 +119,64 @@ class KaiOrchestrator(HushhAgent):
         # Step 1: Validate consent
         await self._validate_consent(consent_token)
 
+        clean_ticker = str(ticker or "").strip().upper()
+        if not clean_ticker:
+            raise ValueError("Ticker is required for Kai analysis")
+
         try:
-            # Step 2: Run parallel agent analysis
-            fundamental, sentiment, valuation = await asyncio.wait_for(
-                self._run_agent_analysis(ticker, consent_token, context), timeout=ANALYSIS_TIMEOUT
+            # Step 2: Load shared cached ticker dossier (quote, SEC filings, news, peers, screen)
+            # and execute the live ADK AlphaAgents stock committee via DebateEngine.
+            dossier = await asyncio.wait_for(
+                self._load_committee_dossier(clean_ticker, consent_token),
+                timeout=ANALYSIS_TIMEOUT,
             )
-
-            # Step 3: Orchestrate debate
             self.debate_engine.consent_token = consent_token
-            debate_result = await self.debate_engine.orchestrate_debate(
-                fundamental_insight=fundamental,
-                sentiment_insight=sentiment,
-                valuation_insight=valuation,
+            self.debate_engine.user_context = dict(context) if isinstance(context, dict) else {}
+            debate_result, committee_payload = await asyncio.wait_for(
+                self.debate_engine.run_adk_committee_debate(
+                    ticker=clean_ticker,
+                    owner_id=self.user_id,
+                    session_id=f"kai-analyze:{self.user_id}",
+                    dossier=dossier,
+                ),
+                timeout=ANALYSIS_TIMEOUT,
             )
 
-            # Step 4: Generate final decision card
+            # Step 3: Map committee outputs into typed specialist insights & DecisionCard.
+            fundamental, sentiment, valuation = self._insights_from_committee_payload(
+                committee_payload=committee_payload,
+                dossier=dossier,
+            )
             decision_card = await self.decision_generator.generate_decision(
-                ticker=ticker,
+                ticker=clean_ticker,
                 fundamental_insight=fundamental,
                 sentiment_insight=sentiment,
                 valuation_insight=valuation,
                 debate_result=debate_result,
                 user_id=self.user_id,
                 consent_token=consent_token,
+                processing_mode=self.processing_mode,
             )
+            decision_card.key_metrics["committee"] = {
+                "artifact_id": committee_payload.get("artifact_id"),
+                "artifact_version": committee_payload.get("artifact_version"),
+                "model_used": committee_payload.get("model_used"),
+                "available_specialists": list(committee_payload.get("available_specialists") or []),
+                "unavailable_specialists": list(
+                    committee_payload.get("unavailable_specialists") or []
+                ),
+                "short_circuited_round2": bool(committee_payload.get("short_circuited_round2")),
+                "rounds_executed": int(committee_payload.get("rounds_executed") or 1),
+            }
 
-            # Step 5: Log completion
+            # Step 4: Log completion
             duration = (datetime.utcnow() - start_time).total_seconds()
-            logger.info(f"[Kai] Analysis complete for {ticker} in {duration:.1f}s")
+            logger.info(
+                "[Kai] ADK committee analysis complete for %s in %.1fs (artifact=%s)",
+                clean_ticker,
+                duration,
+                committee_payload.get("artifact_id"),
+            )
 
             return decision_card
 
@@ -149,6 +186,223 @@ class KaiOrchestrator(HushhAgent):
         except Exception as e:
             logger.error(f"[Kai] Analysis failed for {ticker}: {e}")
             raise
+
+    async def _load_committee_dossier(
+        self,
+        ticker: str,
+        consent_token: str,
+    ) -> Dict[str, Any]:
+        """Assemble real shared cached filings, news, quotes, and peer quotes for the committee."""
+        from hushh_mcp.one_adk.finance_market_tools import get_cached_stock_verdict
+
+        verdict_bundle, shared_sec, shared_news = await asyncio.gather(
+            get_cached_stock_verdict(ticker),
+            fetch_shared_sec_facts(
+                ticker,
+                user_id=self.user_id,
+                consent_token=consent_token,
+            ),
+            fetch_shared_news(
+                ticker,
+                user_id=self.user_id,
+                consent_token=consent_token,
+            ),
+        )
+        raw_quote = verdict_bundle.get("quote") if isinstance(verdict_bundle, dict) else None
+        screening = verdict_bundle.get("screening") if isinstance(verdict_bundle, dict) else None
+        sec_facts = (
+            shared_sec
+            if isinstance(shared_sec, dict) and shared_sec
+            else (verdict_bundle.get("sec_facts") if isinstance(verdict_bundle, dict) else None)
+        )
+        news_items = (
+            shared_news
+            if isinstance(shared_news, list) and shared_news
+            else (verdict_bundle.get("news") if isinstance(verdict_bundle, dict) else None)
+        )
+        seed_peers = (
+            list(screening.get("sector_peers") or [])
+            if isinstance(screening, dict) and isinstance(screening.get("sector_peers"), list)
+            else []
+        )
+        quote, peer_quotes = await asyncio.gather(
+            enrich_quote_with_shared_company_facts(ticker, raw_quote),
+            fetch_shared_peer_quotes(
+                ticker,
+                seed_peers=seed_peers,
+                user_id=self.user_id,
+                consent_token=consent_token,
+            ),
+        )
+
+        async def _quote_fetcher(sym: str) -> dict[str, Any] | None:
+            if sym == ticker and isinstance(quote, dict):
+                return dict(quote)
+            if sym in peer_quotes:
+                return dict(peer_quotes[sym])
+            return None
+
+        async def _sec_fetcher(sym: str) -> dict[str, Any] | None:
+            if sym == ticker and isinstance(sec_facts, dict):
+                return dict(sec_facts)
+            return None
+
+        async def _news_fetcher(sym: str) -> list[dict[str, Any]] | None:
+            if sym == ticker and isinstance(news_items, list):
+                return list(news_items)
+            return None
+
+        async def _screening_fetcher(sym: str) -> dict[str, Any] | None:
+            if sym == ticker and isinstance(screening, dict):
+                return dict(screening)
+            return None
+
+        async def _peers_fetcher(sym: str) -> dict[str, dict[str, Any]]:
+            if sym == ticker:
+                return dict(peer_quotes)
+            return {}
+
+        return await prepare_ticker_dossier(
+            ticker,
+            peers=list(peer_quotes.keys()),
+            quote_fetcher=_quote_fetcher,
+            sec_fetcher=_sec_fetcher,
+            news_fetcher=_news_fetcher,
+            screening_fetcher=_screening_fetcher,
+            peers_fetcher=_peers_fetcher,
+            use_dossier_cache=False,
+        )
+
+    def _insights_from_committee_payload(
+        self,
+        *,
+        committee_payload: Dict[str, Any],
+        dossier: Dict[str, Any],
+    ) -> tuple[FundamentalInsight, SentimentInsight, ValuationInsight]:
+        """Convert ADK committee output into typed DecisionGenerator specialist insights."""
+        pillars_by_desk: dict[str, dict[str, Any]] = {}
+        for row in committee_payload.get("pillars") or []:
+            if isinstance(row, dict):
+                desk = str(row.get("specialist") or "").strip().lower()
+                if desk:
+                    pillars_by_desk[desk] = row
+
+        fund_p = pillars_by_desk.get("fundamental", {})
+        sent_p = pillars_by_desk.get("sentiment", {})
+        val_p = pillars_by_desk.get("valuation", {})
+
+        sec_facts = dossier.get("sec_facts") if isinstance(dossier.get("sec_facts"), dict) else {}
+        quote = dossier.get("quote") if isinstance(dossier.get("quote"), dict) else {}
+        peer_quotes = (
+            dossier.get("peer_quotes") if isinstance(dossier.get("peer_quotes"), dict) else {}
+        )
+        news_items = dossier.get("news") if isinstance(dossier.get("news"), list) else []
+
+        def _rec(pillar: dict[str, Any], default: str = "unavailable") -> str:
+            if str(pillar.get("status") or "").lower() == "unavailable":
+                return "unavailable"
+            raw = str(pillar.get("stance") or "").strip().lower()
+            return raw if raw in {"buy", "hold", "reduce"} else default
+
+        def _conf(pillar: dict[str, Any]) -> float:
+            val = pillar.get("confidence")
+            return (
+                float(val) if isinstance(val, (int, float)) and not isinstance(val, bool) else 0.0
+            )
+
+        fund_degraded = str(fund_p.get("status") or "").lower() == "unavailable"
+        sent_degraded = str(sent_p.get("status") or "").lower() == "unavailable"
+        val_degraded = str(val_p.get("status") or "").lower() == "unavailable"
+
+        key_drivers = list(committee_payload.get("key_drivers") or [])
+        key_risks = list(committee_payload.get("key_risks") or [])
+        fundamental = FundamentalInsight(
+            summary=str(fund_p.get("summary") or ""),
+            key_metrics=dict(sec_facts.get("latest_10k") or {})
+            if isinstance(sec_facts.get("latest_10k"), dict)
+            else {},
+            quant_metrics={},
+            business_moat=str(fund_p.get("summary") or ""),
+            financial_resilience=str(sec_facts.get("source") or "Unavailable"),
+            growth_efficiency=str(sec_facts.get("filing_date") or "Unavailable"),
+            bull_case=key_drivers[0] if key_drivers else "",
+            bear_case=key_risks[0] if key_risks else "",
+            sources=[str(sec_facts.get("source") or "SEC EDGAR")] if sec_facts else [],
+            confidence=_conf(fund_p),
+            recommendation=_rec(fund_p),
+            analysis_degraded=fund_degraded,
+        )
+
+        sent_stance = _rec(sent_p)
+        sent_rec = (
+            "bullish"
+            if sent_stance == "buy"
+            else "bearish"
+            if sent_stance == "reduce"
+            else "neutral"
+            if sent_stance == "hold"
+            else "unavailable"
+        )
+        sentiment = SentimentInsight(
+            summary=str(sent_p.get("summary") or ""),
+            sentiment_score=0.5
+            if sent_stance == "buy"
+            else -0.5
+            if sent_stance == "reduce"
+            else 0.0,
+            key_catalysts=key_drivers[:3],
+            news_highlights=[
+                {
+                    "title": str(item.get("title") or ""),
+                    "source": str(item.get("source") or ""),
+                }
+                for item in news_items[:5]
+                if isinstance(item, dict)
+            ],
+            sources=sorted(
+                {
+                    str(item.get("source") or "").strip()
+                    for item in news_items
+                    if isinstance(item, dict) and str(item.get("source") or "").strip()
+                }
+            ),
+            confidence=_conf(sent_p),
+            recommendation=sent_rec,
+            analysis_degraded=sent_degraded,
+        )
+
+        val_metrics: dict[str, float] = {}
+        for metric_key in ("price", "pe_ratio", "forward_pe", "pb_ratio", "market_cap"):
+            raw_val = quote.get(metric_key)
+            if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+                val_metrics[metric_key] = float(raw_val)
+        val_stance = _rec(val_p)
+        val_rec = str(val_p.get("valuation_verdict") or "").strip().lower() or (
+            "undervalued"
+            if val_stance == "buy"
+            else "overvalued"
+            if val_stance == "reduce"
+            else "fair"
+            if val_stance == "hold"
+            else "unavailable"
+        )
+        valuation = ValuationInsight(
+            summary=str(val_p.get("summary") or ""),
+            valuation_metrics=val_metrics,
+            peer_comparison={sym: dict(data) for sym, data in peer_quotes.items()},
+            price_targets=(
+                {"analyst_target": float(quote["analyst_target_price"])}
+                if isinstance(quote.get("analyst_target_price"), (int, float))
+                and not isinstance(quote.get("analyst_target_price"), bool)
+                else {}
+            ),
+            sources=[str(quote.get("source") or "Market Data")] if quote else [],
+            confidence=_conf(val_p),
+            recommendation=val_rec,
+            market_snapshot=dict(quote) if quote else None,
+            analysis_degraded=val_degraded,
+        )
+        return fundamental, sentiment, valuation
 
     async def _validate_consent(self, consent_token: str):
         """Validate that the consent token allows access to Kai analysis."""

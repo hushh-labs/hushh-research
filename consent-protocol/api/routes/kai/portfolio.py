@@ -3293,10 +3293,73 @@ async def _portfolio_import_stream_generator(
                 if isinstance(parse_diagnostics.get("positions_coverage"), dict)
                 else {}
             )
+            staged_meta: dict[str, Any] = {}
+            try:
+                from hushh_mcp.one_adk.statement_artifact_staging import (
+                    OWNER_STAGING_SESSION_ID,
+                    get_owner_statement_artifact_service,
+                    stage_statement_import_artifact,
+                )
+
+                lower_name = str(filename or "").lower()
+                if lower_name.endswith(".xlsx"):
+                    staged_mime = (
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    )
+                elif is_csv_upload or lower_name.endswith(".csv"):
+                    staged_mime = "text/csv"
+                else:
+                    staged_mime = "application/pdf"
+                statement_currency = (
+                    str(
+                        (account_summary or {}).get("currency")
+                        or (account_info or {}).get("currency")
+                        or "USD"
+                    )
+                    .strip()
+                    .upper()
+                    or "USD"
+                )
+                statement_obs_date = (
+                    str(
+                        (account_info or {}).get("statement_period_end")
+                        or (statement_details or {}).get("statement_period_end")
+                        or ""
+                    ).strip()
+                    or None
+                )
+                if content:
+                    staged_result = await stage_statement_import_artifact(
+                        get_owner_statement_artifact_service(user_id),
+                        owner_id=user_id,
+                        session_id=OWNER_STAGING_SESSION_ID,
+                        file_name=filename,
+                        mime_type=staged_mime,
+                        raw_bytes=content,
+                        incoming_holdings=holdings,
+                        cash_balance=cash_balance,
+                        total_value=total_value,
+                        observation_date=statement_obs_date,
+                        currency=statement_currency,
+                        canonical_portfolio=portfolio_data_v2,
+                    )
+                    staged_meta = {
+                        "staged_artifact_id": staged_result.get("artifact_id"),
+                        "staged_content_sha256": staged_result.get("content_sha256"),
+                        "holding_diff_preview": staged_result.get("holding_diff_preview"),
+                    }
+            except Exception as stage_exc:  # noqa: BLE001 - staging metadata is additive
+                logger.warning(
+                    "SSE: Statement artifact staging skipped for %s: %s",
+                    filename,
+                    stage_exc,
+                )
+
             logger.info(
-                "SSE: Portfolio V2 ready - holdings=%s total_value=%s",
+                "SSE: Portfolio V2 ready - holdings=%s total_value=%s staged_artifact_id=%s",
                 len(holdings),
                 total_value,
+                staged_meta.get("staged_artifact_id"),
             )
 
             await current(force=True)
@@ -3319,6 +3382,7 @@ async def _portfolio_import_stream_generator(
                     "holdings_aggregated_count": len(holdings),
                     "holdings_dropped_reasons": dict(dropped_reasons),
                     "diagnostics": parse_diagnostics,
+                    **staged_meta,
                 },
                 terminal=True,
             )

@@ -1301,8 +1301,11 @@ class DebateEngine:
             synthesis_agent=synthesis_agent,
         )
         if payload.get("status") != "ok":
-            raise RuntimeError(
-                str(payload.get("message") or payload.get("error") or "Committee unavailable")
+            from hushh_mcp.operons.kai.fetchers import RealtimeDataUnavailable
+
+            raise RealtimeDataUnavailable(
+                "stock_committee",
+                str(payload.get("message") or payload.get("error") or "Committee unavailable"),
             )
 
         decision_raw = str(payload.get("decision") or "HOLD").lower()
@@ -1316,10 +1319,15 @@ class DebateEngine:
             if not isinstance(item, dict):
                 continue
             desk = str(item.get("specialist") or "").strip().lower()
-            stance = str(item.get("stance") or "HOLD").strip().lower()
-            if desk in {"fundamental", "sentiment", "valuation"}:
-                agent_votes[desk] = stance if stance in {"buy", "hold", "reduce"} else "hold"  # type: ignore[assignment]
-                statements[desk] = str(item.get("summary") or "")
+            if desk not in {"fundamental", "sentiment", "valuation"}:
+                continue
+            if str(item.get("status") or "").strip().lower() == "unavailable":
+                statements[desk] = str(item.get("summary") or "Unavailable: missing evidence.")
+                continue
+            stance = str(item.get("stance") or "").strip().lower()
+            if stance in {"buy", "hold", "reduce"}:
+                agent_votes[desk] = stance  # type: ignore[assignment]
+            statements[desk] = str(item.get("summary") or "")
 
         now = datetime.now(timezone.utc)
         rounds = [DebateRound(1, statements, now)]

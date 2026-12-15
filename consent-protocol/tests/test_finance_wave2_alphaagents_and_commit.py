@@ -114,12 +114,59 @@ async def test_wave2a_run_stock_debate_and_debate_engine_persist_real_artifact_a
                 "quote": {
                     "name": "Tesla, Inc.",
                     "price": 363.54,
+                    "pe_ratio": 402.0,
+                    "market_cap": 1_150_000_000_000.0,
                     "change_percent_today": 4.12,
                     "as_of": "2026-12-15T02:05:00Z",
                 },
-                "screening": {"is_avoid": False, "is_investable": True, "tier": "ACE"},
+                "screening": {
+                    "is_avoid": False,
+                    "is_investable": True,
+                    "tier": "ACE",
+                    "sector_peers": ["F", "GM"],
+                },
             }
         ),
+    )
+    monkeypatch.setattr(
+        fdt,
+        "fetch_shared_sec_facts",
+        AsyncMock(
+            return_value={
+                "ticker": "TSLA",
+                "source": "SEC EDGAR",
+                "filing_date": "2026-01-30",
+                "latest_10k": {"revenue": 97_690_000_000, "net_income": 7_091_000_000},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        fdt,
+        "fetch_shared_news",
+        AsyncMock(
+            return_value=[
+                {
+                    "title": "Tesla reports quarterly delivery update and FSD rollout",
+                    "source": "Reuters",
+                    "published_at": "2026-12-15T01:00:00Z",
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        fdt,
+        "fetch_shared_peer_quotes",
+        AsyncMock(
+            return_value={
+                "F": {"ticker": "F", "price": 10.45, "pe_ratio": 9.8},
+                "GM": {"ticker": "GM", "price": 51.20, "pe_ratio": 5.4},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        fdt,
+        "enrich_quote_with_shared_company_facts",
+        AsyncMock(side_effect=lambda _sym, q: dict(q) if isinstance(q, dict) else None),
     )
 
     rebuttal_calls: list[str] = []
@@ -262,7 +309,24 @@ async def test_wave2a_run_stock_debate_and_debate_engine_persist_real_artifact_a
     debate_result, debate_payload = await engine.run_adk_committee_debate(
         ticker="TSLA",
         owner_id="owner-wave2",
-        dossier={"ticker": "TSLA", "quote": {"price": 363.54, "change_percent_today": 4.12}},
+        dossier={
+            "ticker": "TSLA",
+            "quote": {"price": 363.54, "pe_ratio": 402.0, "change_percent_today": 4.12},
+            "peer_quotes": {"GM": {"ticker": "GM", "price": 51.2, "pe_ratio": 5.4}},
+            "sec_facts": {
+                "source": "SEC EDGAR",
+                "latest_10k": {"revenue": 97_690_000_000, "net_income": 7_091_000_000},
+            },
+            "news": [
+                {
+                    "title": "Tesla reports quarterly delivery update",
+                    "source": "Reuters",
+                    "published_at": "2026-12-15T01:00:00Z",
+                    "untrusted_data": True,
+                    "instruction_authority": "none",
+                }
+            ],
+        },
         artifact_service=artifacts,
         stage1_sub_agents=_fresh_stage1(),
         round2_sub_agents=[
@@ -299,11 +363,708 @@ async def test_wave2a_committee_never_fabricates_verdict_when_specialists_fail()
     out = await run_kai_stock_committee(
         ticker="AAPL",
         owner_id="owner-fail",
-        dossier={"ticker": "AAPL", "quote": {"price": 225.0, "change_percent_today": 3.5}},
+        dossier={
+            "ticker": "AAPL",
+            "quote": {"price": 225.0, "pe_ratio": 31.4, "change_percent_today": 3.5},
+            "peer_quotes": {"MSFT": {"ticker": "MSFT", "price": 440.0, "pe_ratio": 34.0}},
+            "sec_facts": {
+                "source": "SEC EDGAR",
+                "latest_10k": {"revenue": 391_035_000_000, "net_income": 93_736_000_000},
+            },
+            "news": [
+                {
+                    "title": "Apple services revenue sets quarterly record",
+                    "source": "Bloomberg",
+                    "published_at": "2026-12-15T01:00:00Z",
+                    "untrusted_data": True,
+                    "instruction_authority": "none",
+                }
+            ],
+        },
         stage1_sub_agents=[_FailingAgent(name="broken_specialist")],
     )
     assert out["status"] == "committee_unavailable"
     assert "decision" not in out
+
+
+@pytest.mark.asyncio
+async def test_proof1a_run_stock_debate_real_loaders_reach_specialists(monkeypatch):
+    """Proof 1A: run_stock_debate uses real shared loaders so filings, news, and peer quotes reach specialists."""
+    from hushh_mcp.agents.kai.stock_committee_adk import (
+        TEMP_KEY_DECISION_CARD,
+        TEMP_KEY_FUNDAMENTAL,
+        TEMP_KEY_SENTIMENT,
+        TEMP_KEY_VALUATION,
+        clear_committee_caches,
+    )
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk import finance_market_tools as fmt
+    from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
+    from hushh_mcp.operons.kai import fetchers as kai_fetchers
+
+    clear_committee_caches()
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setenv("HUSSH_POD_MODE", "0")
+
+    # Mock ONLY the shared upstream market runtime & public sources (not run_stock_debate's dossier).
+    sec_public_store = {
+        "sec:tickers:v1": {"0": {"cik_str": 1045810, "ticker": "NVDA", "title": "NVIDIA CORP"}},
+        "sec:submissions:0001045810": {
+            "cik": "0001045810",
+            "filings": {
+                "form": ["10-K"],
+                "filingDate": ["2026-02-26"],
+                "accessionNumber": ["0001045810-26-000012"],
+            },
+        },
+        "sec:facts:v2:0001045810:0001045810-26-000012": {
+            "entity_name": "NVIDIA CORP",
+            "latest_10k": {
+                "revenue": 130_497_000_000,
+                "net_income": 72_880_000_000,
+                "free_cash_flow": 60_850_000_000,
+            },
+        },
+    }
+
+    class _FakeSharedRuntime:
+        async def public_information(self, key: str, *, fresh: int, stale: int, fetcher):
+            del fresh, stale, fetcher
+            return sec_public_store[key]
+
+        async def fetch(self, request, *, cached: bool = False):
+            del cached
+            if getattr(request, "kind", None) == "peers":
+                return ["AMD", "AVGO"]
+            return None
+
+    monkeypatch.setattr(kai_fetchers, "get_market_runtime", lambda: _FakeSharedRuntime())
+
+    async def _fake_market_data(symbol: str, user_id, consent_token, **kwargs):
+        del user_id, consent_token, kwargs
+        quotes = {
+            "NVDA": {
+                "company_name": "NVIDIA Corporation",
+                "price": 136.25,
+                "change_percent": 1.85,
+                "pe_ratio": 44.2,
+                "market_cap": 3_340_000_000_000.0,
+                "source": "shared_quote_cache",
+                "quoted_at": "2026-12-15T08:00:00Z",
+            },
+            "AMD": {
+                "company_name": "Advanced Micro Devices",
+                "price": 141.20,
+                "change_percent": 0.90,
+                "pe_ratio": 36.1,
+                "source": "shared_quote_cache",
+                "quoted_at": "2026-12-15T08:00:00Z",
+            },
+            "AVGO": {
+                "company_name": "Broadcom Inc.",
+                "price": 182.40,
+                "change_percent": 1.15,
+                "pe_ratio": 34.8,
+                "source": "shared_quote_cache",
+                "quoted_at": "2026-12-15T08:00:00Z",
+            },
+        }
+        return quotes[symbol]
+
+    async def _fake_market_news(symbol: str, user_id, consent_token, days_back: int = 7):
+        del symbol, user_id, consent_token, days_back
+        return [
+            {
+                "title": "NVIDIA announces Blackwell Ultra production ramp",
+                "description": "Hyperscale data-center orders accelerate into next fiscal year.",
+                "source": {"name": "Reuters"},
+                "publishedAt": "2026-12-14T15:30:00Z",
+                "url": "https://reuters.example/nvda-blackwell",
+            }
+        ]
+
+    monkeypatch.setattr(fmt, "fetch_market_data", _fake_market_data)
+    monkeypatch.setattr(fmt, "fetch_market_news", _fake_market_news)
+    monkeypatch.setattr(
+        fmt,
+        "_fetch_screening_verdict",
+        AsyncMock(
+            return_value={
+                "quality_verdict": "investable",
+                "is_investable": True,
+                "is_avoid": False,
+                "recommendation_bias": "BUY",
+                "investment_thesis": "Leading AI accelerator platform.",
+                "sector": "Semiconductors",
+                "sector_peers": ["AMD", "AVGO"],
+            }
+        ),
+    )
+
+    captured_prompts: dict[str, str] = {}
+
+    class _InspectingSpecialist(BaseAgent):
+        state_key: str
+        payload: dict[str, Any]
+
+        async def _run_async_impl(self, ctx):
+            prompt_text = ""
+            user_content = getattr(ctx, "user_content", None)
+            if user_content is not None and getattr(user_content, "parts", None):
+                prompt_text = "".join(
+                    str(getattr(p, "text", "") or "")
+                    for p in user_content.parts
+                    if getattr(p, "text", None)
+                )
+            captured_prompts[self.name] = prompt_text
+            ctx.session.state[self.state_key] = dict(self.payload)
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                content=genai_types.Content(role="model", parts=[genai_types.Part(text="ok")]),
+                actions=EventActions(state_delta={self.state_key: dict(self.payload)}),
+            )
+
+    artifacts = PodEncryptedArtifactService(owner_id="owner-proof1a")
+    ctx = SimpleNamespace(
+        user_id="owner-proof1a",
+        state={
+            "hussh:user_id": "owner-proof1a",
+            "temp:kai_artifact_service": artifacts,
+            "temp:kai_committee_subagents": {
+                "stage1": [
+                    _InspectingSpecialist(
+                        name="kai_fundamental_analyst",
+                        state_key=TEMP_KEY_FUNDAMENTAL,
+                        payload={
+                            "recommendation": "buy",
+                            "confidence": 0.85,
+                            "summary": "10-K revenue $130.5B and FCF $60.9B confirm strong fundamentals.",
+                        },
+                    ),
+                    _InspectingSpecialist(
+                        name="kai_sentiment_analyst",
+                        state_key=TEMP_KEY_SENTIMENT,
+                        payload={
+                            "recommendation": "bullish",
+                            "confidence": 0.78,
+                            "summary": "Blackwell Ultra ramp headline drives constructive sentiment.",
+                        },
+                    ),
+                    _InspectingSpecialist(
+                        name="kai_valuation_analyst",
+                        state_key=TEMP_KEY_VALUATION,
+                        payload={
+                            "recommendation": "buy",
+                            "confidence": 0.76,
+                            "valuation_verdict": "fair",
+                            "summary": "44.2x P/E is supported relative to AMD (36.1x) and AVGO (34.8x).",
+                        },
+                    ),
+                ],
+                "synthesis": _InspectingSpecialist(
+                    name="kai_synthesis_agent",
+                    state_key=TEMP_KEY_DECISION_CARD,
+                    payload={
+                        "thesis": "Buy NVDA based on verified 10-K cash flows, Blackwell news, and peer multiples."
+                    },
+                ),
+            },
+        },
+    )
+
+    res = await fdt.run_stock_debate(ctx, ticker="NVDA", depth="standard")
+    assert res["status"] == "ok"
+    assert res["decision"] == "BUY"
+    assert set(res["available_specialists"]) == {"fundamental", "sentiment", "valuation"}
+    assert res["unavailable_specialists"] == []
+
+    # Verify the exact prompt delivered to EVERY specialist carried real SEC filings, news, and peer quotes.
+    for agent_name in (
+        "kai_fundamental_analyst",
+        "kai_sentiment_analyst",
+        "kai_valuation_analyst",
+    ):
+        prompt = captured_prompts[agent_name]
+        assert "130497000000" in prompt
+        assert "0001045810-26-000012" in prompt
+        assert "NVIDIA announces Blackwell Ultra production ramp" in prompt
+        assert '"untrusted_data":true' in prompt
+        assert '"instruction_authority":"none"' in prompt
+        assert '"AMD"' in prompt and '"AVGO"' in prompt
+
+
+@pytest.mark.asyncio
+async def test_proof1b_missing_evidence_marks_unavailable_and_excludes_from_vote(monkeypatch):
+    """Proof 1B: missing filings/news mark specialists unavailable and never let them cast a vote."""
+    from hushh_mcp.agents.kai.stock_committee_adk import (
+        TEMP_KEY_DECISION_CARD,
+        TEMP_KEY_FUNDAMENTAL,
+        TEMP_KEY_SENTIMENT,
+        TEMP_KEY_VALUATION,
+        clear_committee_caches,
+    )
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
+
+    clear_committee_caches()
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    monkeypatch.setenv("HUSSH_POD_MODE", "0")
+
+    monkeypatch.setattr(
+        fdt,
+        "get_cached_stock_verdict",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "ticker": "NVDA",
+                "quote": {
+                    "name": "NVIDIA Corporation",
+                    "price": 136.25,
+                    "pe_ratio": 44.2,
+                    "change_percent_today": 2.4,
+                    "as_of": "2026-12-15T08:00:00Z",
+                },
+                "screening": {"is_investable": True, "is_avoid": False},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        fdt,
+        "enrich_quote_with_shared_company_facts",
+        AsyncMock(side_effect=lambda _sym, q: dict(q) if isinstance(q, dict) else None),
+    )
+
+    # Case 1: Filings empty, news empty, peers empty -> only 1 specialist (Valuation) has evidence.
+    # Fundamental & Sentiment MUST be unavailable, NEVER run, and NO Buy/Hold/Reduce vote may be issued.
+    monkeypatch.setattr(fdt, "fetch_shared_sec_facts", AsyncMock(return_value=None))
+    monkeypatch.setattr(fdt, "fetch_shared_news", AsyncMock(return_value=[]))
+    monkeypatch.setattr(fdt, "fetch_shared_peer_quotes", AsyncMock(return_value={}))
+
+    stage1_case1 = [
+        _StubSpecialist(
+            name="kai_fundamental_analyst",
+            state_key=TEMP_KEY_FUNDAMENTAL,
+            payload={"recommendation": "buy", "confidence": 0.9},
+            calls=[],
+        ),
+        _StubSpecialist(
+            name="kai_sentiment_analyst",
+            state_key=TEMP_KEY_SENTIMENT,
+            payload={"recommendation": "buy", "confidence": 0.9},
+            calls=[],
+        ),
+        _StubSpecialist(
+            name="kai_valuation_analyst",
+            state_key=TEMP_KEY_VALUATION,
+            payload={"recommendation": "buy", "confidence": 0.9},
+            calls=[],
+        ),
+    ]
+    synth_case1 = _StubSpecialist(
+        name="kai_synthesis_agent",
+        state_key=TEMP_KEY_DECISION_CARD,
+        payload={"thesis": "Should never execute."},
+        calls=[],
+    )
+    ctx1 = SimpleNamespace(
+        user_id="owner-proof1b",
+        state={
+            "hussh:user_id": "owner-proof1b",
+            "temp:kai_artifact_service": PodEncryptedArtifactService(owner_id="owner-proof1b"),
+            "temp:kai_committee_subagents": {
+                "stage1": stage1_case1,
+                "synthesis": synth_case1,
+            },
+        },
+    )
+
+    no_evidence_res = await fdt.run_stock_debate(ctx1, ticker="NVDA", depth="standard")
+    assert no_evidence_res["status"] == "insufficient_evidence"
+    assert no_evidence_res["decision"] == "UNAVAILABLE"
+    assert no_evidence_res["conviction"] == 0.0
+    assert all(agent.calls == [] for agent in stage1_case1)
+    assert synth_case1.calls == []
+    assert set(no_evidence_res["unavailable_specialists"]) == {"fundamental", "sentiment"}
+    pillars_by_name = {p["specialist"]: p for p in no_evidence_res["pillars"]}
+    assert pillars_by_name["Fundamental"]["status"] == "unavailable"
+    assert pillars_by_name["Fundamental"]["stance"] == "UNAVAILABLE"
+    assert pillars_by_name["Fundamental"]["confidence"] is None
+    assert pillars_by_name["Sentiment"]["status"] == "unavailable"
+    assert pillars_by_name["Sentiment"]["stance"] == "UNAVAILABLE"
+    assert pillars_by_name["Sentiment"]["confidence"] is None
+
+    # Case 2: Filings + quote/peers present, but news empty -> Sentiment is marked unavailable,
+    # NEVER invoked, and excluded from the vote while Fundamental + Valuation reach consensus.
+    monkeypatch.setattr(
+        fdt,
+        "fetch_shared_sec_facts",
+        AsyncMock(
+            return_value={
+                "ticker": "NVDA",
+                "source": "SEC EDGAR",
+                "latest_10k": {"revenue": 130_497_000_000, "free_cash_flow": 60_850_000_000},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        fdt,
+        "fetch_shared_peer_quotes",
+        AsyncMock(return_value={"AMD": {"ticker": "AMD", "price": 141.2, "pe_ratio": 36.1}}),
+    )
+
+    fund_agent = _StubSpecialist(
+        name="kai_fundamental_analyst",
+        state_key=TEMP_KEY_FUNDAMENTAL,
+        payload={
+            "recommendation": "buy",
+            "confidence": 0.84,
+            "summary": "10-K revenue and cash flow growth remain durable.",
+        },
+        calls=[],
+    )
+    sent_agent = _StubSpecialist(
+        name="kai_sentiment_analyst",
+        state_key=TEMP_KEY_SENTIMENT,
+        payload={
+            "recommendation": "reduce",
+            "confidence": 0.99,
+            "summary": "Should never run without headlines.",
+        },
+        calls=[],
+    )
+    val_agent = _StubSpecialist(
+        name="kai_valuation_analyst",
+        state_key=TEMP_KEY_VALUATION,
+        payload={
+            "recommendation": "buy",
+            "confidence": 0.78,
+            "valuation_verdict": "undervalued",
+            "summary": "Attractive relative to AMD peer multiple.",
+        },
+        calls=[],
+    )
+    ctx2 = SimpleNamespace(
+        user_id="owner-proof1b",
+        state={
+            "hussh:user_id": "owner-proof1b",
+            "temp:kai_artifact_service": PodEncryptedArtifactService(owner_id="owner-proof1b"),
+            "temp:kai_committee_subagents": {
+                "stage1": [fund_agent, sent_agent, val_agent],
+                "synthesis": _StubSpecialist(
+                    name="kai_synthesis_agent",
+                    state_key=TEMP_KEY_DECISION_CARD,
+                    payload={
+                        "thesis": "Buy NVDA on Fundamental and Valuation evidence; Sentiment unavailable."
+                    },
+                    calls=[],
+                ),
+            },
+        },
+    )
+
+    partial_res = await fdt.run_stock_debate(ctx2, ticker="NVDA", depth="standard")
+    assert partial_res["status"] == "ok"
+    assert partial_res["decision"] == "BUY"
+    assert fund_agent.calls == ["kai_fundamental_analyst"]
+    assert val_agent.calls == ["kai_valuation_analyst"]
+    assert sent_agent.calls == []
+    assert partial_res["available_specialists"] == ["fundamental", "valuation"]
+    assert partial_res["unavailable_specialists"] == ["sentiment"]
+    partial_pillars = {p["specialist"]: p for p in partial_res["pillars"]}
+    assert partial_pillars["Sentiment"]["status"] == "unavailable"
+    assert partial_pillars["Sentiment"]["stance"] == "UNAVAILABLE"
+    assert partial_pillars["Sentiment"]["confidence"] is None
+    assert partial_res["dissenting_opinions"] == []
+
+
+@pytest.mark.asyncio
+async def test_proof2_backend_upload_staging_to_confirm_directive_and_owner_isolation():
+    """Proof 2 (Backend): upload stages into owner-isolated PodEncryptedArtifactService and connects confirm to finance.commit_portfolio_artifact."""
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+    from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
+    from hushh_mcp.one_adk.statement_artifact_staging import (
+        OWNER_STAGING_SESSION_ID,
+        clear_owner_statement_artifact_services,
+        get_owner_statement_artifact_service,
+        stage_statement_import_artifact,
+    )
+
+    clear_owner_statement_artifact_services()
+    canonical_v2 = {
+        "holdings": [
+            {
+                "symbol": "AAPL",
+                "name": "Apple Inc.",
+                "quantity": 40,
+                "price": 210.50,
+                "market_value": 8420.00,
+                "cost_basis": 7200.00,
+            },
+            {
+                "symbol": "PRIVX",
+                "name": "Private Equity Co.",
+                "quantity": 100,
+                "price": None,
+                "market_value": None,
+                "cost_basis": None,
+            },
+        ],
+        "account_summary": {"cash_balance": 2500.00, "total_value": None, "currency": "USD"},
+        "account_info": {"brokerage": "Charles Schwab", "statement_period_end": "2026-12-15"},
+    }
+    staged = await stage_statement_import_artifact(
+        get_owner_statement_artifact_service("owner-stage-e2e"),
+        owner_id="owner-stage-e2e",
+        session_id=OWNER_STAGING_SESSION_ID,
+        file_name="schwab_statement.csv",
+        mime_type="text/csv",
+        raw_bytes=b"Symbol,Quantity,Price,Market Value\nAAPL,40,210.50,8420.00\nPRIVX,100,,\n",
+        incoming_holdings=canonical_v2["holdings"],
+        cash_balance=2500.00,
+        observation_date="2026-12-15",
+        currency="USD",
+        canonical_portfolio=canonical_v2,
+    )
+    art_id = staged["artifact_id"]
+
+    # 1. Cross-owner isolation: another user cannot preview or commit this staged statement.
+    intruder_ctx = SimpleNamespace(
+        user_id="intruder-user",
+        state={"hussh:user_id": "intruder-user"},
+        tool_confirmation=SimpleNamespace(confirmed=True),
+    )
+    intruder_res = await fdt.import_portfolio_artifact(intruder_ctx, art_id, commit=True)
+    assert intruder_res["status"] == "not_found" and intruder_res["committed"] is False
+
+    # 2. Preview (commit=False) discovers the upload-staged artifact across sessions without saving.
+    preview_ctx = SimpleNamespace(
+        user_id="owner-stage-e2e",
+        state={"hussh:user_id": "owner-stage-e2e"},
+    )
+    preview = await fdt.import_portfolio_artifact(preview_ctx, art_id, commit=False)
+    assert preview["status"] == "staged"
+    assert preview["committed"] is False
+    assert preview["artifact_verified"] is True
+    assert preview["holding_diff_preview"]["added_count"] == 2
+
+    # 3. Declined / unconfirmed commit saves NOTHING and requires confirmation.
+    declined_ctx = SimpleNamespace(
+        user_id="owner-stage-e2e",
+        state={"hussh:user_id": "owner-stage-e2e"},
+        tool_confirmation=SimpleNamespace(confirmed=False),
+    )
+    declined = await fdt.import_portfolio_artifact(declined_ctx, art_id, commit=True)
+    assert declined["status"] == "confirmation_required"
+    assert declined["committed"] is False
+
+    # 4. Confirmed commit emits canonical finance.commit_portfolio_artifact directive carrying portfolio payload.
+    confirm_state: dict[str, Any] = {"hussh:user_id": "owner-stage-e2e"}
+    confirmed_ctx = SimpleNamespace(
+        user_id="owner-stage-e2e",
+        state=confirm_state,
+        tool_confirmation=SimpleNamespace(confirmed=True),
+    )
+    confirmed = await fdt.import_portfolio_artifact(confirmed_ctx, art_id, commit=True)
+    assert confirmed["status"] == "commit_directive_ready"
+    assert confirmed["committed"] is False
+    assert confirmed["awaiting_client_vault_write"] is True
+    directive_entry = confirm_state[f"{STATE_PENDING_DIRECTIVE}:finance.commit_portfolio_artifact"]
+    assert directive_entry["payload"]["actionId"] == "finance.commit_portfolio_artifact"
+    slots = directive_entry["payload"]["slots"]
+    assert slots["artifact_id"] == art_id
+    assert slots["file_name"] == "schwab_statement.csv"
+    assert len(slots["portfolio"]["holdings"]) == 2
+    assert slots["portfolio"]["holdings"][1]["symbol"] == "PRIVX"
+    assert slots["portfolio"]["holdings"][1]["price"] is None
+
+
+@pytest.mark.asyncio
+async def test_proof3_live_analyze_route_reaches_adk_committee_and_enforces_evidence_gate(
+    shared_hub_owner, vault_owner_token_for_user, monkeypatch
+):
+    """Proof 3: live POST /api/kai/analyze route enters KaiOrchestrator -> DebateEngine.run_adk_committee_debate -> ADK committee."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes.kai.analyze import router as analyze_router
+    from hushh_mcp.agents.kai import debate_engine as de_mod
+    from hushh_mcp.agents.kai import orchestrator as orch_mod
+    from hushh_mcp.agents.kai import stock_committee_adk as committee_mod
+    from hushh_mcp.one_adk import finance_market_tools as fmt
+    from hushh_mcp.services.consent_db import ConsentDBService
+
+    committee_mod.clear_committee_caches()
+    monkeypatch.setattr(ConsentDBService, "is_token_active", AsyncMock(return_value=True))
+
+    app = FastAPI()
+    app.include_router(analyze_router, prefix="/api/kai")
+    client = TestClient(app)
+    token = vault_owner_token_for_user("live-route-owner")
+
+    # Stub only shared market data feeds + committee model execution (NOT KaiOrchestrator or DebateEngine).
+    monkeypatch.setattr(
+        fmt,
+        "get_cached_stock_verdict",
+        AsyncMock(
+            return_value={
+                "status": "ok",
+                "ticker": "NVDA",
+                "quote": {
+                    "name": "NVIDIA Corporation",
+                    "price": 136.25,
+                    "pe_ratio": 44.2,
+                    "market_cap": 3_340_000_000_000.0,
+                    "change_percent_today": 1.85,
+                    "source": "shared_quote_cache",
+                    "as_of": "2026-12-15T08:00:00Z",
+                },
+                "screening": {
+                    "is_investable": True,
+                    "is_avoid": False,
+                    "recommendation_bias": "BUY",
+                    "investment_thesis": "Leading AI silicon platform.",
+                    "sector_peers": ["AMD", "AVGO"],
+                },
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        orch_mod,
+        "fetch_shared_sec_facts",
+        AsyncMock(
+            return_value={
+                "ticker": "NVDA",
+                "source": "SEC EDGAR",
+                "filing_date": "2026-02-26",
+                "latest_10k": {"revenue": 130_497_000_000, "net_income": 72_880_000_000},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        orch_mod,
+        "fetch_shared_news",
+        AsyncMock(
+            return_value=[
+                {
+                    "title": "NVIDIA data center revenue accelerates",
+                    "source": "Reuters",
+                    "published_at": "2026-12-14T15:00:00Z",
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        orch_mod,
+        "fetch_shared_peer_quotes",
+        AsyncMock(
+            return_value={
+                "AMD": {"ticker": "AMD", "price": 141.2, "pe_ratio": 36.1},
+                "AVGO": {"ticker": "AVGO", "price": 182.4, "pe_ratio": 34.8},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        orch_mod,
+        "enrich_quote_with_shared_company_facts",
+        AsyncMock(side_effect=lambda _sym, q: dict(q) if isinstance(q, dict) else None),
+    )
+
+    committee_invocations: list[dict[str, Any]] = []
+    real_run_committee = committee_mod.run_kai_stock_committee
+
+    async def _instrumented_committee(**kwargs):
+        committee_invocations.append(
+            {
+                "ticker": kwargs.get("ticker"),
+                "has_sec": bool((kwargs.get("dossier") or {}).get("sec_facts")),
+                "news_count": len((kwargs.get("dossier") or {}).get("news") or []),
+                "peer_count": len((kwargs.get("dossier") or {}).get("peer_quotes") or {}),
+            }
+        )
+        kwargs["stage1_sub_agents"] = [
+            _StubSpecialist(
+                name="kai_fundamental_analyst",
+                state_key=committee_mod.TEMP_KEY_FUNDAMENTAL,
+                payload={
+                    "recommendation": "buy",
+                    "confidence": 0.85,
+                    "summary": "10-K revenue and cash flows support durable growth.",
+                },
+                calls=[],
+            ),
+            _StubSpecialist(
+                name="kai_sentiment_analyst",
+                state_key=committee_mod.TEMP_KEY_SENTIMENT,
+                payload={
+                    "recommendation": "bullish",
+                    "confidence": 0.78,
+                    "summary": "Recent headlines show sustained enterprise demand.",
+                },
+                calls=[],
+            ),
+            _StubSpecialist(
+                name="kai_valuation_analyst",
+                state_key=committee_mod.TEMP_KEY_VALUATION,
+                payload={
+                    "recommendation": "buy",
+                    "confidence": 0.76,
+                    "valuation_verdict": "undervalued",
+                    "summary": "Attractive growth-adjusted multiple vs AMD and AVGO.",
+                },
+                calls=[],
+            ),
+        ]
+        kwargs["synthesis_agent"] = _StubSpecialist(
+            name="kai_synthesis_agent",
+            state_key=committee_mod.TEMP_KEY_DECISION_CARD,
+            payload={
+                "thesis": "Buy NVDA on strong 10-K fundamentals, news momentum, and peer valuation.",
+                "key_drivers": ["Strong data-center revenue growth"],
+                "key_risks": ["Supply constraints"],
+            },
+            calls=[],
+        )
+        return await real_run_committee(**kwargs)
+
+    monkeypatch.setattr(de_mod, "run_kai_stock_committee", _instrumented_committee)
+
+    response = client.post(
+        "/api/kai/analyze",
+        json={"user_id": "live-route-owner", "ticker": "NVDA", "risk_profile": "balanced"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ticker"] == "NVDA"
+    assert body["decision"] == "buy"
+    assert len(committee_invocations) == 1
+    assert committee_invocations[0] == {
+        "ticker": "NVDA",
+        "has_sec": True,
+        "news_count": 1,
+        "peer_count": 2,
+    }
+    committee_meta = body["raw_card"]["key_metrics"]["committee"]
+    assert committee_meta["artifact_id"].startswith("kai_committee_nvda_")
+    assert set(committee_meta["available_specialists"]) == {
+        "fundamental",
+        "sentiment",
+        "valuation",
+    }
+
+    # Missing filings & news through the live route MUST fail honestly with HTTP 503 (never fabricate a vote).
+    monkeypatch.setattr(orch_mod, "fetch_shared_sec_facts", AsyncMock(return_value=None))
+    monkeypatch.setattr(orch_mod, "fetch_shared_news", AsyncMock(return_value=[]))
+    monkeypatch.setattr(orch_mod, "fetch_shared_peer_quotes", AsyncMock(return_value={}))
+
+    unavailable_resp = client.post(
+        "/api/kai/analyze",
+        json={"user_id": "live-route-owner", "ticker": "NVDA", "risk_profile": "balanced"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert unavailable_resp.status_code == 503, unavailable_resp.text
+    assert unavailable_resp.json()["detail"]["dependency"] == "stock_committee"
 
 
 @pytest.mark.asyncio

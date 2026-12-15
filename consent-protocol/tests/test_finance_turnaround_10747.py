@@ -1191,6 +1191,8 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
                 "quote": {
                     "name": "NVIDIA Corporation",
                     "price": 127.95,
+                    "pe_ratio": 42.5,
+                    "market_cap": 3_150_000_000_000.0,
                     "change_percent_today": 1.9,
                     "as_of": "2026-12-11T20:55:24Z",
                 },
@@ -1200,9 +1202,54 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
                     "tier": "KING",
                     "recommendation_bias": "BUY",
                     "investment_thesis": "Leading AI silicon moat.",
+                    "sector_peers": ["AMD", "AVGO"],
                 },
             }
         ),
+    )
+    monkeypatch.setattr(
+        fdt,
+        "fetch_shared_sec_facts",
+        AsyncMock(
+            return_value={
+                "ticker": "NVDA",
+                "source": "SEC EDGAR",
+                "filing_date": "2026-02-26",
+                "latest_10k": {
+                    "revenue": 130_497_000_000,
+                    "net_income": 72_880_000_000,
+                    "free_cash_flow": 60_850_000_000,
+                },
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        fdt,
+        "fetch_shared_news",
+        AsyncMock(
+            return_value=[
+                {
+                    "title": "NVIDIA expands data-center platform partnerships",
+                    "source": "Reuters",
+                    "published_at": "2026-12-11T16:00:00Z",
+                }
+            ]
+        ),
+    )
+    monkeypatch.setattr(
+        fdt,
+        "fetch_shared_peer_quotes",
+        AsyncMock(
+            return_value={
+                "AMD": {"ticker": "AMD", "price": 141.2, "pe_ratio": 36.1},
+                "AVGO": {"ticker": "AVGO", "price": 182.4, "pe_ratio": 34.8},
+            }
+        ),
+    )
+    monkeypatch.setattr(
+        fdt,
+        "enrich_quote_with_shared_company_facts",
+        AsyncMock(side_effect=lambda _sym, q: dict(q) if isinstance(q, dict) else None),
     )
     from google.adk.agents import BaseAgent
     from google.adk.events import Event, EventActions
