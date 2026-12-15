@@ -74,6 +74,25 @@ export function circleAddResultMessage(
     : `${addedCount} people added to the Circle.`;
 }
 
+/** Show warning when nobody was added and success otherwise. */
+export function notifyCircleAddResult(
+  addedCount: number,
+  requestedCount: number,
+  fullMessage = circleAddResultMessage(addedCount, requestedCount),
+): void {
+  const options = { className: connectTypography.toast };
+  if (addedCount === 0) {
+    toast.warning("No people were added.", options);
+    return;
+  }
+  toast.success(
+    addedCount < requestedCount
+      ? circleAddResultMessage(addedCount, requestedCount)
+      : fullMessage,
+    options,
+  );
+}
+
 /**
  * Self-contained "Add people" bottom sheet. Mirrors the Circle detail sheet but
  * owns its own eligibility/selection state so it can be embedded anywhere.
@@ -245,10 +264,7 @@ export function CircleInvitePeopleSheet({
     setSubmitting(true);
     try {
       const addedIds = await onInviteConnections(circleId, inviteeUserIds);
-      toast.success(
-        circleAddResultMessage(addedIds.length, inviteeUserIds.length),
-        { className: connectTypography.toast },
-      );
+      notifyCircleAddResult(addedIds.length, inviteeUserIds.length);
       setSelectedConnections(new Map());
       onInvited?.();
       await load();

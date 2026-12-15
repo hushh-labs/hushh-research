@@ -4162,6 +4162,12 @@ class OneLocationCircleService:
                     # The longest wait among everyone blocked this way, so the
                     # toast never understates how long the cooldown actually
                     # runs when more than one person is affected at once.
+                    if len(set(blocked_reasons.values())) > 1:
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_MEMBER_LEFT_RECENTLY",
+                            "None of these people can be added right now.",
+                            status_code=429,
+                        )
                     retry_in = _format_cooldown_remaining(
                         max(left_recently_remaining_seconds, default=0)
                     )
@@ -4238,7 +4244,9 @@ class OneLocationCircleService:
                     if not cleaned_invitee_user_ids:
                         raise OneLocationCircleError(
                             "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
-                            "Every selected person must still be a connection.",
+                            "None of these people can be added right now."
+                            if len(set(blocked_reasons.values())) > 1
+                            else "Every selected person must still be a connection.",
                             status_code=409,
                         )
                 connection_ids = [
@@ -4285,7 +4293,9 @@ class OneLocationCircleService:
                     if not cleaned_invitee_user_ids:
                         raise OneLocationCircleError(
                             "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
-                            "Every selected person must still be a connection.",
+                            "None of these people can be added right now."
+                            if len(set(blocked_reasons.values())) > 1
+                            else "Every selected person must still be a connection.",
                             status_code=409,
                         )
                 existing_rows = _all(
@@ -4374,6 +4384,12 @@ class OneLocationCircleService:
                     ]
                     pending_invite_ids = [str(row.get("id") or "") for row in pending_rows]
                     if not new_user_ids:
+                        if len(set(blocked_reasons.values())) > 1:
+                            raise OneLocationCircleError(
+                                "LOCATION_CIRCLE_INVITE_COOLDOWN",
+                                "None of these people can be added right now.",
+                                status_code=429,
+                            )
                         now = datetime.now(timezone.utc)
                         responded_at_values = [
                             value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
@@ -4961,6 +4977,15 @@ class OneLocationCircleService:
                             raise
                         skipped_reasons.update(dict.fromkeys(chunk, "already_member"))
                         continue
+                    if any(
+                        str(reason) != "already_member"
+                        for reason in dict(written.get("skippedReasons") or {}).values()
+                    ):
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
+                            "Your connections changed. Check again before adding anyone.",
+                            status_code=409,
+                        )
                     added_user_ids.extend(str(item) for item in written.get("addedUserIds") or [])
                     skipped_reasons.update(
                         {

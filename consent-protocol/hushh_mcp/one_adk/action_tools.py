@@ -1067,16 +1067,33 @@ async def _execute_backend_direct_mutation(
             circle_id=circle_id,
             invitee_user_ids=[str(c.get("userId") or "") for c in resolution.resolved],
         )
+        added_id_set = {str(item) for item in (added.get("addedUserIds") or [])}
         added_names = [
             str(c.get("displayName") or "")
             for c in resolution.resolved
-            if str(c.get("userId") or "") in set(added.get("addedUserIds") or [])
+            if str(c.get("userId") or "") in added_id_set
+        ]
+        skipped_names = [
+            str(c.get("displayName") or "")
+            for c in resolution.resolved
+            if str(c.get("userId") or "") not in added_id_set
         ]
         if not added_names:
-            added_names = [str(c.get("displayName") or "") for c in resolution.resolved]
+            spoken = join_names_for_speech(skipped_names)
+            return (
+                f"Couldn't add {spoken} to {circle_name} right now.",
+                {"name": spoken},
+            )
+        spoken_added = join_names_for_speech(added_names)
+        if skipped_names:
+            spoken_skipped = join_names_for_speech(skipped_names)
+            return (
+                f"Added {spoken_added} to {circle_name}. Couldn't add {spoken_skipped} right now.",
+                {"name": spoken_added},
+            )
         return (
-            f"Added {join_names_for_speech(added_names)} to {circle_name}.",
-            {"name": join_names_for_speech(added_names)},
+            f"Added {spoken_added} to {circle_name}.",
+            {"name": spoken_added},
         )
 
     if action_id in ("location.stop_share", "location.approve_request", "location.decline_request"):
