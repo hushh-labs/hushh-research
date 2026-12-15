@@ -3,6 +3,9 @@
 # source review or human attestation is performed by this hook.
 set -eu
 REPO_ROOT=$(git rev-parse --show-toplevel)
+if command -v python3 >/dev/null 2>&1; then
+  python3 "$REPO_ROOT/scripts/ci/ai_attribution_check.py" --file "$1"
+fi
 REVIEW_CACHE="$REPO_ROOT/hushh-webapp/tmp/ui-review"
 if command -v node >/dev/null 2>&1; then
   node "$REPO_ROOT/hushh-webapp/scripts/architecture/ui-review-receipts.mjs" \

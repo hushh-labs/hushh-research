@@ -115,17 +115,33 @@ if [ "${#COMMITS[@]}" -eq 0 ]; then
   exit 0
 fi
 
+# An explicit range replays accepted history, which the forward-only attribution
+# rule leaves alone. Pull request and merge queue runs never pass one.
+check_attribution=1
+if [ "$#" -ge 2 ]; then
+  check_attribution=0
+fi
+
 missing=0
+ai_violation=0
 for commit in "${COMMITS[@]}"; do
   body="$(git log -1 --format=%B "$commit")"
   if ! printf '%s\n' "$body" | grep -qi '^Signed-off-by:'; then
     echo "Missing DCO signoff on commit ${commit}: $(git log -1 --format=%s "$commit")" >&2
     missing=1
   fi
+  if [ "$check_attribution" -eq 1 ] && ! printf '%s\n' "$body" |
+    python3 "$(dirname -- "${BASH_SOURCE[0]}")/ai_attribution_check.py" --stdin --commit "$commit"; then
+    ai_violation=1
+  fi
 done
 
 if [ "$missing" -ne 0 ]; then
   echo "Add signoff with: git commit --amend -s  (or git rebase --signoff ...)" >&2
+  exit 1
+fi
+
+if [ "$ai_violation" -ne 0 ]; then
   exit 1
 fi
 
