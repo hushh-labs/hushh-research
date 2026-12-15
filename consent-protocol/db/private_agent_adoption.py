@@ -528,16 +528,64 @@ def private_agent_adoption_sql(entry: MigrationManifestEntryV2) -> str:
     return before_commit + guards + "COMMIT;" + commit
 
 
+def _matrix_reader_adoption_sql(entry: MigrationManifestEntryV2) -> str:
+    """Keep an exact Matrix successor while retaining 483's ownership and ACL checks."""
+    from db.migration_authority import MigrationAuthorityError
+
+    checksum = hashlib.sha256(entry.sql.encode("utf-8")).hexdigest()
+    if (
+        entry.filename != "483_one_matrix_referral_period_reader.sql"
+        or checksum != "647c1c830c6da189af19730715201c02f468a9dda73f6804bb7efb9cfcb641e1"
+        or entry.checksum_sha256 != checksum
+    ):
+        raise MigrationAuthorityError("Matrix reader adoption source checksum changed")
+
+    # Matrix b69d7e2f7794083e4c836bb4cc71cab9351d5953, src/server/referral-rankings.sql.
+    # Match complete definitions in the three signature slots declared by 483. Merely
+    # adding a body hash to the predecessor set would reinstall the older viewer.
+    qualification = """
+  SELECT array_agg(encode(sha256(convert_to(pg_get_functiondef(id), 'UTF8')), 'hex')
+                   ORDER BY position) IS NOT DISTINCT FROM ARRAY[
+    '5655f7ae82d5f035372f6f80bf591460bfcf342bd8a4ced684f341cc6fa850ac',
+    'aa015de47404cc28679dc0bea4e0f1357049936359099358c6897cb6dca5787b',
+    '601fa554533b7843b002166225b978b7e98168218d3be844508d4014b5411c5b'
+  ] INTO preserve_reader
+  FROM unnest(object_ids) WITH ORDINALITY AS signatures(id, position);
+"""
+    preflight, payload = entry.sql.split("END $matrix483_preflight$;", 1)
+    payload, postflight = payload.split("DO $matrix483_postflight$", 1)
+    guard = "  IF EXISTS (SELECT 1 FROM pg_proc WHERE oid=ANY(object_ids) AND ("
+    preflight = (
+        preflight.replace("DECLARE", "DECLARE\n  preserve_reader boolean;", 1)
+        .replace(guard, qualification + guard, 1)
+        .replace("OR md5(prosrc) NOT IN", "OR (NOT preserve_reader AND md5(prosrc) NOT IN", 1)
+        .replace(
+            "     OR EXISTS (SELECT 1 FROM aclexplode",
+            "     ) OR EXISTS (SELECT 1 FROM aclexplode",
+            1,
+        )
+    )
+    return (
+        preflight
+        + "  IF NOT preserve_reader THEN\n"
+        + payload
+        + "\n  END IF;\nEND $matrix483_preflight$;\nDO $matrix483_postflight$"
+        + postflight
+    )
+
+
 def execution_sql(
     entry: MigrationManifestEntryV2,
     *,
     replay: Callable[[MigrationManifestEntryV2], str] | None = None,
 ) -> str:
-    """Adapt pending420 in either executing mode; caller keeps observe/skip gates."""
+    """Adapt pending migrations in either executing mode; caller keeps observe/skip gates."""
     from db import firebase_erasure_adoption as firebase_erasure
     from db import private_agent_adoption_successors as retirement
     from db.legacy_cloud_removal_adoption import installation_sql, preserve_successor
 
+    if entry.migration_id == "483":
+        return _matrix_reader_adoption_sql(entry)
     if entry.migration_id == "988":
         return retirement.installation_sql(entry)
     if entry.migration_id == "987":
