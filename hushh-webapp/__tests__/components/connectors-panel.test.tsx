@@ -138,6 +138,142 @@ describe("supported connector catalog", () => {
   });
   afterEach(() => { cleanup(); publishValidatedAuthSessionPrincipal(null); });
 
+  describe("private Google disconnect", () => {
+    const primary = {
+      accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc",
+      provider: "google", status: "connected", isDefault: true, email: "primary@example.test",
+      capabilities: { read: true, manage: false },
+    };
+    const other = { ...primary, accountId: "b".repeat(32), credentialId: "abcd1234-1234-4abc-8abc-123456789abc",
+      email: "second@example.test", isDefault: false };
+    const deletes = () => state.ownerPodRequest.mock.calls.filter(([, init]) => init?.method === "DELETE");
+
+    async function openReview(connector = "calendar", multiple = false) {
+      state.privatePlacement.mockResolvedValue(true);
+      const pod = {
+        accounts: multiple ? [primary, other] : [primary],
+        remove: vi.fn(async () => Response.json({ accountId: primary.accountId, status: "absent", providerRevoked: true })),
+        recheck: undefined as Promise<Response> | undefined,
+      };
+      state.ownerPodRequest.mockImplementation(async (path: string, init?: RequestInit) => {
+        if (init?.method === "DELETE") return pod.remove();
+        if (path === "connectors/" + connector + "/accounts") return pod.recheck ?? Response.json({ accounts: pod.accounts });
+        return Response.json({ connectorId: path.split("/")[1], status: path === "connectors/" + connector ? "connected" : "absent",
+          capabilities: { read: true, manage: false }, accessLevel: "read" });
+      });
+      let presentation!: ConnectorsPanelPresentation;
+      const panelFor = (id: string) => <ConnectorsPanel open surface="profile" activeConnector={id} {...callbacks}
+        render={model => { presentation = model; return model.webBody; }} />;
+      const view = render(panelFor(connector));
+      const button = await screen.findByRole("button", { name: "Disconnect primary@example.test" });
+      return { pod, button, presentation: () => presentation, change: () => view.rerender(panelFor("drive")) };
+    }
+
+    it("cancels without a delete and scopes confirmation to the selected Calendar account", async () => {
+      const { pod, button } = await openReview("calendar", true);
+      expect(screen.queryByText("Disconnect all")).toBeNull();
+      fireEvent.click(button);
+      const dialog = within(await screen.findByRole("alertdialog"));
+      expect(dialog.getByText(/primary@example.test/)).toBeVisible();
+      expect(dialog.queryByText(/other connections stay active/i)).toBeNull();
+      expect(deletes()).toHaveLength(0);
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+      expect(deletes()).toHaveLength(0);
+      pod.remove.mockImplementation(async () => {
+        pod.accounts = [primary];
+        return Response.json({ accountId: other.accountId, status: "absent", providerRevoked: true });
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Disconnect second@example.test" }));
+      const next = within(await screen.findByRole("alertdialog"));
+      expect(next.getByText(/second@example.test/)).toBeVisible();
+      fireEvent.click(next.getByRole("button", { name: "Disconnect" }));
+      await waitFor(() => expect(deletes()).toHaveLength(1));
+      expect(deletes()[0]?.[0]).toBe(`connectors/calendar/accounts/${other.accountId}?credential_id=${other.credentialId}`);
+      expect(await screen.findByRole("button", { name: "Disconnect primary@example.test" })).toBeEnabled();
+      expect(screen.queryByText("second@example.test")).toBeNull();
+    });
+
+    it("uses native review, cancels on Back and ignores an old confirmation", async () => {
+      const { presentation } = await openReview("drive");
+      const { result, rerender } = renderHook(() => useNativeConnectors(presentation(), "owner-a", true));
+      const press = (label: string) => {
+        const row = result.current.pages.at(-1)!.sections.flatMap(section => section.rows).find(item => item.label === label)!;
+        const action = result.current.rows.get(row.id)!;
+        return () => act(async () => { await action({ rowId: row.id } as NativeDrawerChoice); });
+      };
+      await press("Disconnect")();
+      rerender();
+      expect(result.current.pages.at(-1)?.id).toBe("connector-confirm");
+      expect(deletes()).toHaveLength(0);
+      const retiredId = result.current.pages.at(-1)!.sections.flatMap(section => section.rows)
+        .find(item => item.label === "Disconnect")!.id;
+      const retired = press("Disconnect");
+      act(() => { result.current.back(); });
+      rerender();
+      expect(presentation().confirmation).toBeNull();
+      await retired();
+      expect(deletes()).toHaveLength(0);
+      await press("Disconnect")();
+      rerender();
+      expect(result.current.rows.has(retiredId)).toBe(false);
+      const confirm = press("Disconnect");
+      await confirm();
+      await confirm();
+      expect(deletes().map(([path]) => path)).toEqual([`connectors/drive/accounts/${primary.accountId}?credential_id=${primary.credentialId}`]);
+    });
+
+    it("retires both native choices on reopening the same account between renders", async () => {
+      const { presentation, button } = await openReview("drive");
+      fireEvent.click(button);
+      const { result, rerender } = renderHook(() => useNativeConnectors(presentation(), "owner-a", true));
+      const oldChoices = result.current.pages.at(-1)!.sections.flatMap(section => section.rows)
+        .filter(row => ["Cancel", "Disconnect"].includes(row.label)).map(row => row.id);
+      expect(oldChoices).toHaveLength(2);
+      act(() => { presentation().confirmation!.cancel(); });
+      fireEvent.click(button);
+      rerender();
+      expect(result.current.pages.at(-1)?.id).toBe("connector-confirm");
+      for (const id of oldChoices) expect(result.current.rows.has(id)).toBe(false);
+      expect(deletes()).toHaveLength(0);
+    });
+
+    it.each(["owner", "visit", "vault", "credential", "account", "cancel", "hub"])("rejects a stale %s during verification", async reason => {
+      const { pod, button, presentation, change } = await openReview();
+      fireEvent.click(button);
+      let resolve!: (result: Response) => void;
+      pod.recheck = new Promise<Response>(done => { resolve = done; });
+      const review = presentation().confirmation!;
+      act(() => { review.confirm(); });
+      await waitFor(() => expect(presentation().confirmation?.busy).toBe(true));
+      if (reason === "cancel") act(() => { review.cancel(); });
+      if (reason === "owner") publishValidatedAuthSessionPrincipal(null);
+      if (reason === "visit") change();
+      if (reason === "vault") advanceVaultSessionEpoch();
+      const account = reason === "credential" ? { ...primary, credentialId: other.credentialId }
+        : reason === "hub" ? { ...primary, custody: "hub", credentialId: null }
+        : reason === "account" ? other : primary;
+      pod.recheck = undefined;
+      await act(async () => { resolve(Response.json({ accounts: [account] })); });
+      if (reason === "account" || reason === "credential") expect(await screen.findByText(/account could not be verified/)).toBeVisible();
+      await act(async () => { review.confirm(); });
+      expect(deletes()).toHaveLength(0);
+    });
+
+    it.each(["conflict", "wrong account", "still connected", "revocation failed", "revocation unknown"])("reports an unconfirmed outcome for %s", async reason => {
+      const { pod, presentation } = await openReview("gmail");
+      pod.remove.mockResolvedValueOnce(reason === "conflict" ? Response.json({}, { status: 409 }) : Response.json({
+        accountId: reason === "wrong account" ? other.accountId : primary.accountId,
+        status: reason === "still connected" ? "connected" : "absent", providerRevoked: reason === "revocation unknown" ? null : false,
+      }));
+      fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+      const review = presentation().confirmation!;
+      act(() => { review.confirm(); review.confirm(); });
+      const expected = reason === "still connected" ? /still connected/ : reason.startsWith("revocation") ? /could not confirm revocation/ : /Could not verify the Gmail disconnect/;
+      expect(await screen.findByText(expected)).toBeVisible();
+      expect(deletes().map(([path]) => path)).toEqual([`connectors/gmail/accounts/${primary.accountId}?credential_id=${primary.credentialId}`]);
+    });
+  });
+
   it("withholds web and native Calendar actions until verified and recovers with Refresh", async () => {
     state.privatePlacement.mockResolvedValue(true);
     let failCheck!: (response: Response) => void;

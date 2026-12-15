@@ -1,14 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
-import { copyWhenReady, linkAddress } from "@/lib/calendar/calendar-booking-link-model";
+import { copyWhenReady, isFreshOneUseLink, isOneUse, linkAddress } from "@/lib/calendar/calendar-booking-link-model";
+import { MorphyCombobox, type MorphyComboboxOption } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { ownerRequest, type Account, type Link, type Review, type Schedule, type Settings, type Shift } from "@/lib/services/calendar-booking-links";
 
 const control = "rounded-xl border bg-background px-3 py-2 w-full mt-1";
 const button = "rounded-full border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50";
 const primary = "rounded-full bg-primary px-4 py-2 font-semibold text-primary-foreground disabled:opacity-50";
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+/** Says exactly what the limit is: one use, a count, or no limit. */
+const limitLabel = (max: unknown) => (max === 1 ? "Single use" : typeof max === "number" && max > 1 ? `${max} uses` : max ? "Limited use" : "Reusable");
+const LOCATION_OPTIONS: readonly MorphyComboboxOption[] = (["google_meet", "in_person", "phone", "custom_link"] as const).map((kind) => ({
+  value: kind,
+  label: kind === "google_meet" ? "Google Meet" : kind.replace("_", " "),
+}));
 
 function shifts(value: Shift[] = []) {
   return value.map((shift) => shift.start + "–" + shift.end).join(", ") || "Off";
@@ -42,6 +49,7 @@ export function BookingReview({ getIdToken, reviewId, close }: {
   reviewId: string;
   close?: () => void;
 }) {
+  const baseId = useId();
   const getToken = useRef(getIdToken);
   useEffect(() => { getToken.current = getIdToken; });
   const [review, setReview] = useState<Review>();
@@ -77,6 +85,8 @@ export function BookingReview({ getIdToken, reviewId, close }: {
         id: review.id,
         ...(event ? { destination_account_id: event.destination_account_id, conflict_account_ids: event.conflict_account_ids } : {}),
       });
+      // A link reviewed as one use must come back as one active, unused use before it can be copied.
+      if (isOneUse(review.event) && !isFreshOneUseLink(result)) throw new Error("We could not confirm this link allows one use. Check Booking Links before trying again.");
       setDone(true);
       if (result.public_token) setSaved(result);
     } catch (failure) {
@@ -115,24 +125,29 @@ export function BookingReview({ getIdToken, reviewId, close }: {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label>Title<input className={control} readOnly value={event.title} /></label>
                 <label>Duration in minutes<input className={control} type="number" readOnly value={event.duration_minutes} /></label>
-                <label>Location
-                  <select disabled className={control} value={event.location_config.kind}>
-                    {["google_meet", "in_person", "phone", "custom_link"].map((kind) => (
-                      <option key={kind} value={kind}>{kind === "google_meet" ? "Google Meet" : kind.replace("_", " ")}</option>
-                    ))}
-                  </select>
-                </label>
-                <label>Destination Account
-                  <select
-                    className={control}
+                <div>
+                  <label htmlFor={`${baseId}-location`} className="block">Location</label>
+                  <MorphyCombobox
+                    id={`${baseId}-location`}
+                    disabled
+                    className="mt-1 rounded-xl"
+                    value={event.location_config.kind}
+                    onValueChange={() => undefined}
+                    options={LOCATION_OPTIONS}
+                  />
+                </div>
+                <div>
+                  <label htmlFor={`${baseId}-destination-account`} className="block">Destination Account</label>
+                  <MorphyCombobox
+                    id={`${baseId}-destination-account`}
+                    disabled={busy}
+                    className="mt-1 rounded-xl"
+                    placeholder="Select account..."
                     value={event.destination_account_id}
-                    onChange={(change) => patch({ destination_account_id: change.target.value, conflict_account_ids: Array.from(new Set([...event.conflict_account_ids, change.target.value])) })}
-                  >
-                    {accounts.filter((account) => account.writable).map((account) => (
-                      <option key={account.id} value={account.id}>{account.label}</option>
-                    ))}
-                  </select>
-                </label>
+                    onValueChange={(nextAccountId) => patch({ destination_account_id: nextAccountId, conflict_account_ids: Array.from(new Set([...event.conflict_account_ids, nextAccountId])) })}
+                    options={accounts.filter((account) => account.writable).map((account) => ({ value: account.id, label: account.label }))}
+                  />
+                </div>
                 {event.location_config.kind !== "google_meet" && (
                   <label>Location details<input className={control} readOnly value={event.location_config.value} /></label>
                 )}
@@ -160,7 +175,7 @@ export function BookingReview({ getIdToken, reviewId, close }: {
                 <p>{event.description}</p>
                 <p>
                   {event.is_active ? "Active" : "Paused"} · {event.requires_owner_confirmation ? "Requires approval" : "Instant booking"} ·{" "}
-                  {event.max_uses ? "Single use" : "Reusable"} · {event.expires_at ? new Date(event.expires_at).toLocaleString() : "No expiry"}
+                  {limitLabel(event.max_uses)} · {event.expires_at ? new Date(event.expires_at).toLocaleString() : "No expiry"}
                 </p>
                 <p>
                   {event.minimum_notice_minutes} min notice · {event.booking_window_days} days ahead · {event.before_buffer_minutes} / {event.after_buffer_minutes} min buffers ·{" "}

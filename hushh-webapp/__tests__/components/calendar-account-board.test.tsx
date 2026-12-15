@@ -424,7 +424,9 @@ describe("three-account Calendar board", () => {
     expect(dialog.querySelector("[data-photo-source]")).toHaveAttribute("data-photo-source", "hussh");
     expect(within(dialog).getByPlaceholderText("Project planning meeting")).toBeTruthy();
     const where = within(dialog).getByRole("combobox", { name: "Where" });
-    expect(within(where).getByRole("option", { name: "Existing Meet, Zoom, or Teams link" })).toBeTruthy();
+    fireEvent.click(where);
+    expect(await screen.findByRole("option", { name: "Existing Meet, Zoom, or Teams link" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
     fireEvent.change(where, { target: { value: "external_link" } });
     expect(within(dialog).getByPlaceholderText("https://zoom.us/j/123456789")).toBeTruthy();
     fireEvent.change(where, { target: { value: "google_meet" } });
@@ -446,9 +448,12 @@ describe("three-account Calendar board", () => {
     fireEvent.click(firstSlot(await showFreeTime()));
     const dialog = screen.getByRole("dialog", { name: "Schedule meeting" });
     expect(within(dialog).getByRole("button", { name: "Schedule meeting" })).toBeDisabled();
-    expect(within(dialog).getByRole("option", { name: "third@example.com" })).toBeTruthy();
+    const destination = within(dialog).getByRole("combobox", { name: "Calendar account and destination" });
+    fireEvent.click(destination);
+    expect(await screen.findByRole("option", { name: "third@example.com" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
     expect(dialog).not.toHaveTextContent("Primary calendar");
-    fireEvent.change(within(dialog).getByRole("combobox", { name: "Calendar account and destination" }), { target: { value: "third" } });
+    fireEvent.change(destination, { target: { value: "third" } });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Bug Bash" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Schedule meeting" }));
     await waitFor(() => expect(mocks.reviewBoardBooking).toHaveBeenCalledWith(expect.objectContaining({ accountId: "third", checkedAccountIds: ["default", "second", "third"] })));
@@ -621,7 +626,9 @@ describe("three-account Calendar board", () => {
   it("keeps the Schedule focused on meetings and free time", async () => {
     render(page());
     await screen.findByText("Planning review");
-    expect(screen.getByRole("option", { name: "Free time" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("combobox", { name: "Calendar view" }));
+    expect(await screen.findByRole("option", { name: "Free time" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
     expect(screen.queryByText("Calendars used for free time")).toBeNull();
     expect(screen.queryByRole("button", { name: "15 min" })).toBeNull();
     expect(screen.queryByText(/Asia\/Calcutta/)).toBeNull();

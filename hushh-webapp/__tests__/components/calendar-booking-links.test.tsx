@@ -6,7 +6,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { it, expect, vi, beforeEach, afterEach } from "vitest";
+import { it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { CalendarBooker } from "@/components/calendar/calendar-booker";
 import { BookingWorkspace } from "@/components/calendar/booking-workspace";
 import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
@@ -309,6 +309,71 @@ it("still lists a link whose place is missing instead of blanking the Calendar",
   render(<BookingWorkspace getIdToken={async () => "firebase"} />);
   expect(await screen.findByText("30 min")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Copy link for Quick chat" })).toBeTruthy();
+});
+it.each([
+  ["Single use", 1],
+  ["3 uses", 3],
+  ["Reusable", undefined],
+  ["Reusable", null],
+])("chat review says %s for a limit of %s", async (label, max_uses) => {
+  const accounts = [{ id: "default", label: "Owner", writable: true }];
+  fetchMock.mockResolvedValueOnce(response({ accounts, id: "review", event: { ...event, max_uses } }));
+  render(<BookingWorkspace reviewId="review" getIdToken={async () => "firebase"} />);
+  await screen.findByText("Confirm");
+  expect(screen.getByText(new RegExp(`Instant booking · ${label} ·`))).toBeTruthy();
+});
+async function confirmReviewedOneUse(saved: object) {
+  const accounts = [{ id: "default", label: "Owner", writable: true }];
+  fetchMock
+    .mockResolvedValueOnce(response({ accounts, id: "review", event: oneUse }))
+    .mockResolvedValueOnce(response(saved));
+  render(<BookingWorkspace reviewId="review" getIdToken={async () => "firebase"} />);
+  fireEvent.click(await screen.findByText("Confirm"));
+}
+it("chat review offers the link when the confirmed link keeps exactly one use", async () => {
+  await confirmReviewedOneUse({ id: "abc", public_token: "once", event: oneUse, uses: 0 });
+  await screen.findByText("Copy Link");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+it.each([
+  ["no limit", { ...event }, 0],
+  ["a limit of two", { ...event, max_uses: 2 }, 0],
+  ["a paused link", { ...oneUse, is_active: false }, 0],
+  ["a link already used", oneUse, 1],
+])("chat review does not offer a confirmed link with %s", async (_name, saved, uses) => {
+  await confirmReviewedOneUse({ id: "abc", public_token: "leaked", event: saved, uses });
+  expect((await screen.findByRole("alert")).textContent).toMatch(/Check Booking Links before trying again/);
+  expect(screen.queryByText("Copy Link")).toBeNull();
+  expect(writeText).not.toHaveBeenCalled();
+});
+it("chat review uses labeled Morphy controls, with the place fixed and the account changeable", async () => {
+  const accounts = [
+    { id: "default", label: "Owner", writable: true },
+    { id: "second", label: "Second", writable: true },
+  ];
+  fetchMock
+    .mockResolvedValueOnce(response({ accounts, id: "review", event }))
+    .mockResolvedValueOnce(response({ id: "abc", public_token: "secret", event, uses: 0 }));
+  // resetAllMocks in afterEach clears the shared matchMedia mock, and the combobox reads it.
+  const original = window.matchMedia;
+  window.matchMedia = (() => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as unknown as typeof window.matchMedia;
+  onTestFinished(() => { window.matchMedia = original; });
+  const { container } = render(<BookingWorkspace reviewId="review" getIdToken={async () => "firebase"} />);
+  await screen.findByText("Confirm");
+  expect(container.querySelector("select")).toBeNull();
+  const place = screen.getByRole("combobox", { name: "Location" }) as HTMLButtonElement;
+  expect(place.disabled).toBe(true);
+  const account = screen.getByRole("combobox", { name: "Destination Account" }) as HTMLButtonElement;
+  expect(account.disabled).toBe(false);
+  fireEvent.click(account);
+  fireEvent.click(await screen.findByRole("option", { name: "Second" }));
+  fireEvent.click(screen.getByText("Confirm"));
+  await screen.findByText("Copy Link");
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({
+    action: "confirm",
+    destination_account_id: "second",
+    conflict_account_ids: ["default", "second"],
+  });
 });
 it("chat only confirms the displayed authenticated review", async () => {
   const accounts = [{ id: "default", label: "Owner", writable: true }];

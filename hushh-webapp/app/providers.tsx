@@ -703,14 +703,18 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       !pinnedBottomChrome &&
       !bottomChromeHidden,
   );
-  // Add a root platform class for native-iOS specific CSS hooks.
+  // Add root platform classes for native iOS and Android CSS hooks.
   useEffect(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
-    const isNativeIOS =
-      Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
-    root.classList.toggle("native-ios", isNativeIOS);
-    return () => root.classList.remove("native-ios");
+    const isNative = Capacitor.isNativePlatform();
+    const platform = isNative ? Capacitor.getPlatform() : "web";
+    root.classList.toggle("native-ios", isNative && platform === "ios");
+    root.classList.toggle("native-android", isNative && platform === "android");
+    return () => {
+      root.classList.remove("native-ios");
+      root.classList.remove("native-android");
+    };
   }, []);
 
   // The shared route envelope is the only page-transition owner. In

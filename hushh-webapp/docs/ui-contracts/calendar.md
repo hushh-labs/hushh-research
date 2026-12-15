@@ -609,7 +609,11 @@ the top of the page when that account can be written to; otherwise the server pi
 account. The server checks every healthy connected account for busy time and applies its own defaults:
 every day from 08:00 to 22:00 in the owner's time zone until the owner sets hours, 15 minutes notice, no
 buffers, 30 days ahead and instant booking. Hours stay editable through One in chat; the review One
-prepares there is [BookingReview](../../components/calendar/booking-review.tsx) and is unchanged.
+prepares there is [BookingReview](../../components/calendar/booking-review.tsx). It keeps its fields. Location
+and Destination Account are labeled searchable combobox controls, never native selects: Location is fixed and
+Destination Account is disabled while a confirm is running. Its limit line says Single use for exactly one use,
+a count such as 3 uses, and otherwise Reusable. Confirming a one-use review offers Copy Link only when the
+saved link still has one use, is active and is unused; otherwise it asks the owner to check Booking Links.
 
 Copy single-use link asks for exactly one use. The card checks that the review carries a limit of 1 before it
 confirms, and checks that the saved link has a limit of 1, is active and is unused before its address can reach

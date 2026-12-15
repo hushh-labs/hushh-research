@@ -218,8 +218,8 @@ export const SegmentedPill = React.forwardRef<
         from: currentPos,
         to: activeIndex,
         options: {
-          visualDuration: 0.24,
-          bounce: 0.06,
+          visualDuration: 0.18,
+          bounce: 0.05,
           initialVelocity: initialVel,
           restDelta: 0.002,
           restSpeed: 0.04,
@@ -390,7 +390,7 @@ export const SegmentedPill = React.forwardRef<
           className={cn(
             "pointer-events-none absolute left-1 top-1 bottom-1 origin-center overflow-hidden rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,0.08),0_1px_2px_rgba(0,0,0,0.04)] will-change-transform dark:bg-white/[0.14] dark:shadow-[0_1px_2px_rgba(0,0,0,0.28)]",
             !liquidGlide &&
-              "transition-transform duration-[150ms] ease-[var(--ease-out)] motion-reduce:transition-none",
+              "transition-transform duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           )}
           style={{
             width: `calc((100% - 0.5rem) / ${resolvedSlotCount})`,

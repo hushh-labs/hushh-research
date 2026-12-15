@@ -20,6 +20,7 @@ import {
   AMBIENT_CHROME_TOP_SURFACE_ATTR,
   type AmbientChromeSurfaceTone,
 } from "@/lib/morphy-ux/ambient-chrome";
+import { commitPaletteTransition } from "@/lib/theme/theme-preference";
 
 /**
  * SystemBarsStyle describes the content foreground, not the bar background.
@@ -116,9 +117,14 @@ export function StatusBarManager() {
       const root = document.documentElement;
       const wantsDark = appearance === "dark";
       if (root.classList.contains("dark") !== wantsDark) {
-        root.classList.toggle("dark", wantsDark);
-        root.classList.toggle("light", !wantsDark);
-        root.style.colorScheme = appearance;
+        commitPaletteTransition(
+          () => {
+            root.classList.toggle("dark", wantsDark);
+            root.classList.toggle("light", !wantsDark);
+            root.style.colorScheme = appearance;
+          },
+          { targetScheme: appearance },
+        );
       }
       if (Capacitor.getPlatform() === "ios") {
         void syncNativeCanvasAppearance("system").catch(() => undefined);

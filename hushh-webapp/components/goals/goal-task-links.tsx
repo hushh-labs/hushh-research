@@ -120,7 +120,7 @@ export function GoalTaskLinks({ goal, tasks, linkedIds, owner, review, savedTask
     {savedTasksState === "failed" ? (
       <div className="flex flex-wrap items-center gap-x-3">
         <HelperText role="status">Saved tasks couldn’t load.</HelperText>
-        <Button type="button" size="compact" variant="none" className="min-h-11" onClick={onRetry}>Retry</Button>
+        <Button type="button" size="compact" variant="none" onClick={onRetry}>Retry</Button>
       </div>
     ) : null}
     {savedTasksState === "ready" && !tasks.length && !linkedIds.length ? <HelperText>No saved tasks to link yet.</HelperText> : null}
@@ -137,7 +137,7 @@ export function GoalTaskLinks({ goal, tasks, linkedIds, owner, review, savedTask
           {assessment?.status === "failed" ? (
             <div className="flex flex-wrap items-center gap-x-3">
               <HelperText role="status">Couldn’t find relevant tasks.</HelperText>
-              <Button type="button" size="compact" variant="none" className="min-h-11"
+              <Button type="button" size="compact" variant="none"
                 onClick={() => setRetry(value => value + 1)}>Retry matching</Button>
             </div>
           ) : null}
@@ -145,7 +145,7 @@ export function GoalTaskLinks({ goal, tasks, linkedIds, owner, review, savedTask
         {other.length > 0 ? (
           <Collapsible open={open} onOpenChange={setOpen} disabled={disabled}>
             <CollapsibleTrigger asChild>
-              <Button ref={otherTasksTrigger} type="button" size="compact" variant="none" className="min-h-11">
+              <Button ref={otherTasksTrigger} type="button" size="compact" variant="none">
                 Other tasks <ChevronDown className={open ? "size-4 rotate-180" : "size-4"} aria-hidden="true" />
               </Button>
             </CollapsibleTrigger>
@@ -155,7 +155,7 @@ export function GoalTaskLinks({ goal, tasks, linkedIds, owner, review, savedTask
               {filtered.slice(0, limit).map(task => row(task.id))}
               {!filtered.length ? <HelperText role="status">No tasks match your search.</HelperText> : null}
               {filtered.length > limit ? (
-                <Button type="button" variant="none" size="compact" className="min-h-11"
+                <Button type="button" variant="none" size="compact"
                   onClick={() => setLimit(count => count + PAGE_SIZE)}>Show more</Button>
               ) : null}
             </CollapsibleContent>
