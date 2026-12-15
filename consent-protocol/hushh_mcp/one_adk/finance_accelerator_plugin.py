@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -131,13 +132,20 @@ async def _default_advisors_prefetch(
     return await _load_advisors_state(owner_id)
 
 
+_IN_PREFETCH_TASK: ContextVar[bool] = ContextVar("one_in_finance_prefetch", default=False)
+
+
 async def _run_prefetch(
     factory: PrefetchFactory,
     owner_id: str,
     decision: FinancePreRouteDecision,
 ) -> dict[str, Any] | None:
-    res = await factory(owner_id, decision)
-    return res if isinstance(res, dict) else None
+    token = _IN_PREFETCH_TASK.set(True)
+    try:
+        res = await factory(owner_id, decision)
+        return res if isinstance(res, dict) else None
+    finally:
+        _IN_PREFETCH_TASK.reset(token)
 
 
 _DEFAULT_PREFETCHERS: dict[str, PrefetchFactory] = {
@@ -147,6 +155,31 @@ _DEFAULT_PREFETCHERS: dict[str, PrefetchFactory] = {
     "pod_pkm_plaid_nws": _default_pod_pkm_prefetch,
     "advisors_feed": _default_advisors_prefetch,
 }
+
+_ACTIVE_ACCELERATOR_CTX: ContextVar[tuple["FinanceSemanticAcceleratorPlugin", str] | None] = (
+    ContextVar("one_active_finance_accelerator", default=None)
+)
+
+
+async def consume_active_finance_prefetch(
+    target: str,
+    *,
+    expected_owner_id: str | None = None,
+    timeout_s: float = 0.25,
+) -> Any | None:
+    """Consume a speculative pre-warmed lookup for the active ADK invocation, if available."""
+    if _IN_PREFETCH_TASK.get():
+        return None
+    active = _ACTIVE_ACCELERATOR_CTX.get()
+    if active is None:
+        return None
+    plugin, invocation_id = active
+    return await plugin.consume_prefetched_value(
+        invocation_id,
+        target,
+        expected_owner_id=expected_owner_id,
+        timeout_s=timeout_s,
+    )
 
 
 class FinanceSemanticAcceleratorPlugin(BasePlugin):
@@ -199,7 +232,9 @@ class FinanceSemanticAcceleratorPlugin(BasePlugin):
 
         # Launch strictly zero-LLM read-only prefetch tasks (never for finance.wallet_cards).
         turn_state = _TurnPrefetchState(owner_id=owner_id, decision=decision)
+        _ACTIVE_ACCELERATOR_CTX.set((self, invocation_id))
         if decision.route_id != "finance.wallet_cards":
+            shared_pkm_task: asyncio.Task[Any] | None = None
             for target in decision.prefetch_targets:
                 factory = self._prefetchers.get(target)
                 if factory is None:
@@ -207,6 +242,18 @@ class FinanceSemanticAcceleratorPlugin(BasePlugin):
                 if target in {"pod_pkm_portfolio", "pod_pkm_plaid_nws", "advisors_feed"} and (
                     not owner_id or owner_id.startswith("anonymous:")
                 ):
+                    continue
+                # Deduplicate identical Pod PKM mirror reads when both portfolio and Plaid targets match.
+                if (
+                    target in {"pod_pkm_portfolio", "pod_pkm_plaid_nws"}
+                    and factory is _default_pod_pkm_prefetch
+                ):
+                    if shared_pkm_task is None:
+                        shared_pkm_task = asyncio.create_task(
+                            _run_prefetch(factory, owner_id, decision),
+                            name=f"finance_prefetch:pod_pkm_mirror:{invocation_id[:8]}",
+                        )
+                    turn_state.tasks[target] = shared_pkm_task
                     continue
                 turn_state.tasks[target] = asyncio.create_task(
                     _run_prefetch(factory, owner_id, decision),
@@ -227,6 +274,7 @@ class FinanceSemanticAcceleratorPlugin(BasePlugin):
         turn_state = self._turns.get(invocation_id)
         if turn_state is None or not turn_state.decision.matched:
             return None
+        _ACTIVE_ACCELERATOR_CTX.set((self, invocation_id))
 
         # Principle 9 & prefix-cache coherence:
         # Never mutate llm_request.config.system_instruction (Layer 1 stays byte-identical)
@@ -236,29 +284,39 @@ class FinanceSemanticAcceleratorPlugin(BasePlugin):
             return None
         level = turn_state.decision.thinking_level
         if level in {"MINIMAL", "LOW", "MEDIUM", "HIGH"}:
-            existing = getattr(config, "thinking_config", None)
-            include_thoughts = getattr(existing, "include_thoughts", None)
+            raw_model = getattr(llm_request, "model", None)
+            model_name = (
+                raw_model.strip()
+                if isinstance(raw_model, str) and raw_model.strip()
+                else str(getattr(raw_model, "model", "") or "").strip()
+            )
+            if not model_name and raw_model is None:
+                model_name = "gemini-4-hydrogen"
             try:
-                from hushh_mcp.runtime_providers.gemini_config import thinking_config_for
+                from hushh_mcp.runtime_providers.gemini_config import (
+                    is_supported_gemini_text_model,
+                    thinking_config_for,
+                )
 
-                model_name = str(getattr(llm_request, "model", None) or "gemini-4-hydrogen")
-                coerced = thinking_config_for(model_name, level, genai_types)
-                resolved_level: Any = (
-                    getattr(coerced, "thinking_level", None)
-                    or getattr(genai_types.ThinkingLevel, level, None)
-                    or level
-                )
-                config.thinking_config = genai_types.ThinkingConfig(
-                    thinking_level=resolved_level,
-                    **(
-                        {"include_thoughts": include_thoughts}
-                        if isinstance(include_thoughts, bool)
-                        else {}
-                    ),
-                )
+                # Scope Gemini ThinkingConfig strictly to supported Gemini 3.8/4 text models so
+                # Managed Azure, BYOK OpenAI, Anthropic, and Gemini 2.5 never receive invalid configs.
+                if model_name and is_supported_gemini_text_model(model_name):
+                    existing = getattr(config, "thinking_config", None)
+                    include_thoughts = getattr(existing, "include_thoughts", None)
+                    coerced = thinking_config_for(model_name, level, genai_types)
+                    resolved_level = getattr(coerced, "thinking_level", None)
+                    if resolved_level is not None:
+                        config.thinking_config = genai_types.ThinkingConfig(
+                            thinking_level=resolved_level,
+                            **(
+                                {"include_thoughts": include_thoughts}
+                                if isinstance(include_thoughts, bool)
+                                else {}
+                            ),
+                        )
+                        record_finance_thinking_level(level)
             except Exception:  # noqa: BLE001 - fall back to provider default on unsupported SDK enum
                 pass
-            record_finance_thinking_level(level)
         return None
 
     async def consume_prefetched_value(
@@ -295,6 +353,9 @@ class FinanceSemanticAcceleratorPlugin(BasePlugin):
 
     async def after_run_callback(self, *, invocation_context: Any) -> None:
         invocation_id = str(getattr(invocation_context, "invocation_id", "") or "")
+        active = _ACTIVE_ACCELERATOR_CTX.get()
+        if active is not None and active[1] == invocation_id:
+            _ACTIVE_ACCELERATOR_CTX.set(None)
         turn_state = self._turns.pop(invocation_id, None)
         session = getattr(invocation_context, "session", None)
         state = getattr(session, "state", None)

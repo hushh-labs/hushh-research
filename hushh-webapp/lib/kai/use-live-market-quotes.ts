@@ -54,11 +54,13 @@ export type TickFlashDirection = "up" | "down";
 export function useLiveMarketQuotes({
   symbols,
   enabled,
-  intervalMs = 2500,
+  intervalMs = 15_000,
+  trackClock = false,
 }: {
   symbols: string[];
   enabled: boolean;
   intervalMs?: number;
+  trackClock?: boolean;
 }) {
   const symbolsKey = useMemo(
     () =>
@@ -97,8 +99,21 @@ export function useLiveMarketQuotes({
     if (!enabled || !symbolsKey) return;
     let active = true;
     let inFlight = false;
+    let failureStreak = 0;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
     let currentController: AbortController | null = null;
     const requestedSymbols = symbolsKey.split(",");
+    const baseDelayMs = Math.max(5_000, intervalMs);
+    const maxBackoffMs = 120_000;
+
+    const scheduleNext = () => {
+      if (!active) return;
+      if (pollTimer !== null) clearTimeout(pollTimer);
+      const delay = Math.min(maxBackoffMs, baseDelayMs * Math.pow(2, failureStreak));
+      pollTimer = setTimeout(() => {
+        void poll();
+      }, delay);
+    };
 
     const poll = async () => {
       if (
@@ -107,6 +122,7 @@ export function useLiveMarketQuotes({
         (typeof document !== "undefined" && document.visibilityState !== "visible") ||
         !isNetworkOnline()
       ) {
+        scheduleNext();
         return;
       }
       inFlight = true;
@@ -115,6 +131,7 @@ export function useLiveMarketQuotes({
       try {
         const batch = await loadPublicStockQuotesBatch(requestedSymbols, controller.signal, true);
         if (!active || controller.signal.aborted) return;
+        failureStreak = 0;
         const observedSec = Math.floor(Date.now() / 1000);
         const nextFlashes: Record<string, TickFlashDirection> = {};
 
@@ -166,18 +183,18 @@ export function useLiveMarketQuotes({
         setLastUpdatedAt(now);
         setNowMs(now);
       } catch {
-        // Keep last observed quotes silently on transient network failures.
+        // Exponential backoff on 429 / transient network failures while keeping last observed quotes.
+        failureStreak = Math.min(4, failureStreak + 1);
       } finally {
         inFlight = false;
+        scheduleNext();
       }
     };
 
     void poll();
-    const pollTimer = setInterval(() => {
-      void poll();
-    }, intervalMs);
 
     const onResume = () => {
+      if (failureStreak > 0) failureStreak = 0;
       void poll();
     };
     document.addEventListener("visibilitychange", onResume);
@@ -187,7 +204,7 @@ export function useLiveMarketQuotes({
     return () => {
       active = false;
       currentController?.abort();
-      clearInterval(pollTimer);
+      if (pollTimer !== null) clearTimeout(pollTimer);
       document.removeEventListener("visibilitychange", onResume);
       window.removeEventListener("focus", onResume);
       window.removeEventListener("online", onResume);
@@ -195,14 +212,14 @@ export function useLiveMarketQuotes({
   }, [enabled, intervalMs, symbolsKey]);
 
   useEffect(() => {
-    if (!enabled || lastUpdatedAt === null) return;
+    if (!enabled || !trackClock || lastUpdatedAt === null) return;
     const clockTimer = setInterval(() => {
       if (typeof document === "undefined" || document.visibilityState === "visible") {
         setNowMs(Date.now());
       }
     }, 1000);
     return () => clearInterval(clockTimer);
-  }, [enabled, lastUpdatedAt]);
+  }, [enabled, lastUpdatedAt, trackClock]);
 
   const secondsAgo =
     enabled && lastUpdatedAt !== null ? Math.max(0, Math.floor((nowMs - lastUpdatedAt) / 1000)) : null;

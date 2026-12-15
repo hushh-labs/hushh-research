@@ -2487,7 +2487,9 @@ def _one_roster_tools(
             # Root always supplies quotes. Finance owns the enriched advisor search
             # and brief only while enabled. Re-evaluate on each invocation.
             FinanceDomainToolset(
-                tool_filter=lambda tool, readonly_context=None: tool.name != "get_market_quotes"
+                tool_filter=lambda tool, readonly_context=None: (
+                    tool.name not in {"get_market_quotes", "get_earnings_summary"}
+                )
             ),
             AdvisorToolset(
                 tool_filter=lambda tool, readonly_context=None: (
