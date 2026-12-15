@@ -306,20 +306,14 @@ jobs:
           get() {
             gcloud secrets versions access latest --secret="$1" --project="${PROD_GCP_PROJECT_ID}" 2>/dev/null || true
           }
-          trim_ws() {
-            local value="$1"
-            value="${value#"${value%%[![:space:]]*}"}"
-            value="${value%"${value##*[![:space:]]}"}"
-            printf '%s' "$value"
-          }
           first_secret() {
-            local name val
+            local name val err; err="$(mktemp)"
             for name in "$@"; do
-              val="$(trim_ws "$(get "$name")")"
-              if [ -n "$val" ]; then
-                printf '%s' "$val"
-                return 0
+              if ! val="$(gcloud secrets versions access latest --secret="$name" --project="${PROD_GCP_PROJECT_ID}" 2>"$err")"; then
+                grep -q NOT_FOUND "$err" || { echo "Could not read GCP secret: $name."; cat "$err"; return 1; } >&2
               fi
+              val="${val//[[:space:]]/}"
+              [ -z "$val" ] || { printf '%s' "$val"; return; }
             done
           }
           require() {
@@ -487,20 +481,14 @@ jobs:
           get() {
             gcloud secrets versions access latest --secret="$1" --project="${GCP_PROJECT_ID}" 2>/dev/null || true
           }
-          trim_ws() {
-            local value="$1"
-            value="${value#"${value%%[![:space:]]*}"}"
-            value="${value%"${value##*[![:space:]]}"}"
-            printf '%s' "$value"
-          }
           first_secret() {
-            local name val
+            local name val err; err="$(mktemp)"
             for name in "$@"; do
-              val="$(trim_ws "$(get "$name")")"
-              if [ -n "$val" ]; then
-                printf '%s' "$val"
-                return 0
+              if ! val="$(gcloud secrets versions access latest --secret="$name" --project="${GCP_PROJECT_ID}" 2>"$err")"; then
+                grep -q NOT_FOUND "$err" || { echo "Could not read GCP secret: $name."; cat "$err"; return 1; } >&2
               fi
+              val="${val//[[:space:]]/}"
+              [ -z "$val" ] || { printf '%s' "$val"; return; }
             done
           }
           require() {
