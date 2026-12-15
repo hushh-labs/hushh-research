@@ -59,15 +59,30 @@ function renderedEmailDraft(input: {
   return tree.children[0].props;
 }
 
+// Select the actual declarations once. Adjacent features and comment wording
+// must not change which callbacks run in the isolated history fixture.
+const historyProgram = (() => {
+  const file = ts.createSourceFile("workspace.tsx", source, ts.ScriptTarget.ES2022);
+  const workspace = file.statements.filter(ts.isFunctionDeclaration)
+    .find((fn) => fn.name?.text === "AgentChatWorkspace");
+  const names = new Set([
+    "historyListRequest", "historyActionRequest", "loadConversationList",
+    "handleRenameConversation", "handleDeleteConversation",
+  ]);
+  const statements = workspace?.body?.statements.filter(ts.isVariableStatement)
+    .filter((statement) => statement.declarationList.declarations.some(
+      (decl) => ts.isIdentifier(decl.name) && names.has(decl.name.text),
+    ));
+  if (statements?.length !== names.size) throw new Error("Workspace history declarations changed");
+  const program = statements.map((statement) => statement.getText(file)).join("\n");
+  return ts.transpileModule(program + "\nreturn { loadConversationList, handleRenameConversation, handleDeleteConversation };",
+    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
+})();
+
 // Execute the same workspace callbacks at their service ports. The native
 // workspace cannot be mounted here; no authorization logic is copied to this fixture.
 function historyCallbacks() {
   publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });
-  const from = source.indexOf("  const historyListRequest =");
-  const list = source.slice(from >= 0 ? from : source.indexOf("  const loadConversationList ="), source.indexOf("  const handleSelectConversation ="));
-  const actions = source.slice(source.indexOf("  const handleRenameConversation ="), source.indexOf("  /**\n   * Reveal one card"));
-  const compiled = ts.transpileModule(list + actions + "\nreturn { loadConversationList, handleRenameConversation, handleDeleteConversation };",
-    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   const deps = {
     useCallback: <T,>(callback: T) => callback,
     useRef: <T,>(value: T) => ({ current: value }),
@@ -91,7 +106,7 @@ function historyCallbacks() {
     chatMemory: { withdrawConversation: vi.fn(async () => undefined) },
     handleHistoryDrawerOpenChange: vi.fn(), handleCreateNewChat: vi.fn(),
   };
-  const callbacks = new Function(...Object.keys(deps), compiled)(...Object.values(deps)) as {
+  const callbacks = new Function(...Object.keys(deps), historyProgram)(...Object.values(deps)) as {
     loadConversationList: () => Promise<unknown>;
     handleRenameConversation: (id: string, title: string) => Promise<void>;
     handleDeleteConversation: (id: string) => Promise<void>;

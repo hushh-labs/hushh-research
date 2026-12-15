@@ -263,7 +263,7 @@ def test_attachment_cipher_binds_bytes_to_sender_and_message(monkeypatch):
 
 def test_attachment_read_denies_nonparticipant_before_fetching_bytes(monkeypatch):
     service = _service()
-    monkeypatch.setattr(service, "_message_for_participant", lambda *_args: None)
+    monkeypatch.setattr(service, "_message_for_participant", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         service,
         "_execute_one",
@@ -276,6 +276,22 @@ def test_attachment_read_denies_nonparticipant_before_fetching_bytes(monkeypatch
         service.get_attachment("mallory", _CONVERSATION_ID, _MESSAGE_ID)
 
     assert denied.value.status_code in {403, 404}
+
+
+@pytest.mark.parametrize("column", ["deleted_for_recipient_at", "deleted_for_everyone_at"])
+def test_attachment_read_denies_hidden_message_before_fetching_bytes(monkeypatch, column):
+    service = _service()
+    monkeypatch.setattr(
+        service,
+        "_message_for_participant",
+        lambda *_args, **_kwargs: {"sender_user_id": "alice", column: datetime.now(timezone.utc)},
+    )
+    monkeypatch.setattr(
+        service, "_execute_one", lambda *_args, **_kwargs: pytest.fail("hidden attachment fetched")
+    )
+    with pytest.raises(DirectMessagesError) as denied:
+        service.get_attachment("bob", _CONVERSATION_ID, _MESSAGE_ID)
+    assert denied.value.code == "DIRECT_MESSAGE_NOT_FOUND"
 
 
 def test_send_rejects_self_and_empty_messages_before_a_database_write():

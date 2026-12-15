@@ -28,6 +28,7 @@ export const fetchWithWebTimeout = (input: RequestInfo, init?: RequestInit) =>
 export function useVault() {
   return vault;
 }
+export { isMarketInsightsEmptyError } from "@/lib/services/market-errors";
 export const ApiService = {
   getAuthHeaders: (token: string) => ({ Authorization: `Bearer ${token}` }),
   apiFetch: (path: string, options: RequestInit = {}) =>

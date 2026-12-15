@@ -273,9 +273,9 @@ def test_saved_schedule_control_can_offer_review_only_in_dev_typed_chat(monkeypa
     }
 
 
-@pytest.mark.parametrize("environment", ["dev", "uat", "production", ""])
-def test_schedule_review_is_typed_or_unavailable(monkeypatch, environment):
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+@pytest.mark.parametrize("lane", ["dev", "uat", "production"])
+def test_schedule_review_delivers_terms_without_a_second_card(monkeypatch, lane):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", lane)
     proposal = propose_pod_schedule(
         "Next meeting prep",
         "Prepare for the next meeting on Calendar.",
@@ -300,14 +300,12 @@ def test_schedule_review_is_typed_or_unavailable(monkeypatch, environment):
         ),
     )
     raw = encode_native_chat_output(event)
-    if environment not in {"dev", "uat"}:
-        assert not raw, "An unavailable review cannot be replaced with an unbound activation"
-        return
     decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
     assert decoded["content"]["parts"] == [
         {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
     ]
     assert proposal["ends_at"] == "2026-12-28T15:30:00+00:00"
+    assert "7:30 AM PST" in proposal["display_time"]
 
     # An inclusive final date must include that morning's run. The storage
     # contract rejects every slot at or after the authorization cutoff.
@@ -319,7 +317,7 @@ def test_schedule_review_is_typed_or_unavailable(monkeypatch, environment):
 
 
 @pytest.mark.parametrize("environment", ["dev", "uat", "prod"])
-def test_schedule_controls_keep_their_existing_dev_only_review(monkeypatch, environment):
+def test_schedule_controls_project_only_valid_terms_in_every_environment(monkeypatch, environment):
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
     control = review_pod_schedule_control(
         "resume",
@@ -344,19 +342,15 @@ def test_schedule_controls_keep_their_existing_dev_only_review(monkeypatch, envi
         ),
     )
     raw = encode_native_chat_output(event)
-    if environment == "dev":
-        decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
-        assert decoded["content"]["parts"] == [
-            {"functionResponse": {"name": "review_pod_schedule_control", "response": control}}
-        ]
-    else:
-        assert raw == b""
+    decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
+    assert decoded["content"]["parts"] == [
+        {"functionResponse": {"name": "review_pod_schedule_control", "response": control}}
+    ]
 
 
 def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions(
     monkeypatch,
 ) -> None:
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     cases = [
         (
             "manage_connector",
@@ -389,6 +383,7 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
         ),
     ]
     for tool_name, payload, expected_kind in cases:
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
         event = SimpleNamespace(
             id="evt_1",
             invocation_id="inv_1",

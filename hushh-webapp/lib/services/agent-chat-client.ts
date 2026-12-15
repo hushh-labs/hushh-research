@@ -528,7 +528,6 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "circle_chat.send": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",
-  "goals.save_direct": "Save goal",
 };
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
@@ -2330,6 +2329,11 @@ async function streamAgentChatAttempt(input: {
     // Fixed names only: no prompt, owner, conversation, key or connector detail.
     performance.mark(`hushh:agent-chat:${phase}`);
   };
+  const markFirstText = (text: string, partial?: string) => {
+    if (!recordedTimings.has("first-text") && (/\S/.test(text) || (partial && /\S/.test(partial)))) {
+      markTiming("first-text");
+    }
+  };
   const timezone = chatTurnTimeZone(input.timeZoneOverride);
   // Closed to the server's schema here, so a stale branch never refuses the turn.
   const communicationPreferences = ownerStyleRequestField(input.communicationPreferences);
@@ -2521,15 +2525,18 @@ async function streamAgentChatAttempt(input: {
       const current = () => turnSessionCurrent() && !transportAbort.signal.aborted;
       try {
         const output = await streamNativeCloudChat({
+          markTiming,
           request: { method: "POST", headers, body, signal: transportAbort.signal },
           conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid,
           handlers: {
             ...handlers,
             onStart(start) {
               admitted = true;
+              activityAttempt?.started();
               handlers.onStart?.(start);
             },
             onNativeOutput(output) {
+              markFirstText(output.settledText, output.partialText);
               // A review is recoverable until its approval card reaches the owner.
               terminal = output.status === "complete" || output.status === "error";
               handlers.onNativeOutput?.(output);
@@ -2537,7 +2544,10 @@ async function streamAgentChatAttempt(input: {
           },
           locationChatReview: !nativeResume && input.locationChatReview,
         });
-        if (output.status === "error") throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+        if (output.status === "error") {
+          activityAttempt?.settled("failed");
+          throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+        }
         if (!handlers.onNativeOutput && output.settledText) handlers.onToken?.(output.settledText);
         const interrupted = output.status === "awaiting_review";
         if (interrupted) {
@@ -2546,12 +2556,14 @@ async function streamAgentChatAttempt(input: {
             userId: input.userId, vaultOwnerToken: input.vaultOwnerToken, vaultKey: input.vaultKey,
             loadConnectorConfigurations: input.loadConnectorConfigurations, conversationId: threadId,
             transport: NATIVE_CLOUD_CHAT_TRANSPORT, handlers, isCurrent: current,
+            resumeTurn: (resumeInput) => streamAgentChatAttempt(resumeInput, activityAttempt),
           });
           if (!current() || !reviews.length) throw new Error("Reconnect to restore the connector review.");
           for (const review of reviews) handlers.onMcpReview?.(review);
           handlers.onInterrupt?.({ conversationId: threadId });
           terminal = true;
         } else {
+          activityAttempt?.settled("returned");
           handlers.onComplete?.({ conversationId: threadId });
         }
         return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
@@ -3368,7 +3380,7 @@ async function streamAgentChatAttempt(input: {
     onTextMessageContentEvent: ({ event }) => {
       if (event.delta.length > 0) {
         attemptProducedOutput = true;
-        markTiming("first-text");
+        markFirstText(event.delta);
       }
       text += event.delta;
       handlers.onToken?.(event.delta);
@@ -3566,7 +3578,8 @@ async function streamAgentChatAttempt(input: {
       }
       if (toolName === "propose_goal_plan" || toolName === "review_saved_goal_workspace") {
         const proposal = readGoalChatProposal(toolName, event.content);
-        if (proposal && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
+        // Only the live, session-bound native tool stream can request a direct save.
+        if (proposal && !("directDraftId" in proposal) && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
         emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }

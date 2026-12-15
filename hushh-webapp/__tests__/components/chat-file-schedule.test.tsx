@@ -1,4 +1,4 @@
-import { canReviewPodSchedule, readPodScheduleProposal } from "@/lib/agent/pod-schedule-proposal";
+import { readPodScheduleProposal } from "@/lib/agent/pod-schedule-proposal";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatScheduleControlReview } from "@/components/scheduled-tasks/chat-schedule-control-review";
@@ -36,20 +36,13 @@ describe("private Files schedule review in Chat", () => {
     });
   });
 
-  it("binds UAT creation to the exact review and leaves saved-run control on Dev", () => {
+  it("dismisses the current schedule without submitting a prompt or creating a task", () => {
     const terms = readPodScheduleProposal({
       status: "proposal_ready", type: "pod.scheduled_task", title: "Meeting notes",
       instruction: "Prepare my notes.", repeat: "once", timezone: "UTC",
       run_at: new Date(scheduledAt).toISOString().replace(".000Z", "+00:00"),
     });
     if (!terms) throw new Error("Valid schedule required");
-    const control = { operation: "resume", query: "", referToLast: true } as const;
-    expect(canReviewPodSchedule(terms, "uat")).toBe(true);
-    expect(canReviewPodSchedule(terms, "development")).toBe(true);
-    expect(canReviewPodSchedule(control, "uat")).toBe(false);
-    expect(canReviewPodSchedule(control, "development")).toBe(true);
-    expect(canReviewPodSchedule(terms, null)).toBe(false);
-    expect(canReviewPodSchedule(control, null)).toBe(false);
     const schedule = vi.spyOn(PodScheduledTasksClient.prototype, "scheduleOne");
     const onDismiss = vi.fn();
     const onReply = vi.fn();

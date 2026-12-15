@@ -226,7 +226,7 @@ test("one notice updates in place, closes by hand, and a dismissal holds for the
   await turn("window.slowNotice.controller.begin(); window.slowNotice.controller.signal({ kind: 'backend_strain', strain: 'unavailable' })");
   await expect(toast).toContainText("One is briefly unavailable");
   await turn("window.slowNotice.controller.signal({ kind: 'backend_strain', strain: 'busy' })");
-  await expect(toast).toContainText("One is very busy right now");
+  await expect(toast).toContainText("One is busy right now. Try again shortly.");
   await expect(page.locator("[data-sonner-toast]")).toHaveCount(1);
 
   // Reduced motion: no transition, so nothing slides or bounces.

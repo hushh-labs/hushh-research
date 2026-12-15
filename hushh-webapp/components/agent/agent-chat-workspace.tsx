@@ -426,15 +426,13 @@ import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calenda
 import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { ChatGoalDraft, ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
-import { resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
-import { areGoalsAvailable } from "@/lib/goals/availability";
 import type { GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
 import { ChatAgentScheduleReview } from "@/components/scheduled-tasks/chat-agent-schedule-review";
 import { ChatScheduleControlReview } from "@/components/scheduled-tasks/chat-schedule-control-review";
-import { canReviewPodSchedule, type PodScheduleReview } from "@/lib/agent/pod-schedule-proposal";
+import type { PodScheduleReview } from "@/lib/agent/pod-schedule-proposal";
 import { calendarSlotInstruction, calendarSlotProposalError, calendarSlotStarts, type CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { isCalendarDaySearchRequest } from "@/lib/calendar/calendar-day-search-request";
 import { clearInAppChatSelection, rememberInAppChat, selectedInAppChat } from "@/lib/agent/in-app-chat-selection";
@@ -1974,7 +1972,7 @@ export function AgentChatWorkspace({
     proposal: FileScheduleProposal | PodScheduleReview; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalPlanReview, setGoalPlanReview] = useState<{
-    proposal: GoalChatProposal; assistantId: string; ownerId: string; epoch: number;
+    proposal: GoalChatProposal; receiptGoalId?: string; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalEditorOpen, setGoalEditorOpen] = useState(false);
   const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
@@ -8431,82 +8429,6 @@ export function AgentChatWorkspace({
         }
       }
 
-      if (toolEvent.actionId === "goals.save_direct") {
-        const title = String(toolEvent.slots?.title ?? "").trim();
-        const outcome = String(toolEvent.slots?.outcome ?? "").trim();
-        const categoryRaw = String(toolEvent.slots?.category ?? "").trim();
-        const targetDateRaw = String(toolEvent.slots?.targetDate ?? "").trim();
-        const rawSteps = Array.isArray(toolEvent.slots?.steps)
-          ? toolEvent.slots.steps.map((s) => String(s ?? "").trim()).filter(Boolean)
-          : [];
-        if (!title || !vaultKey || !vaultOwnerToken) {
-          return {
-            status: "failed",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: "Unlock One to save that private goal.",
-          };
-        }
-        try {
-          const { GoalsPkmService } = await import(
-            "@/lib/services/goals-pkm-service"
-          );
-          const created = await GoalsPkmService.create(
-            {
-              title,
-              outcome: outcome || title,
-              category: categoryRaw ? (categoryRaw as never) : undefined,
-              targetDate: targetDateRaw || undefined,
-              steps: rawSteps,
-            },
-            {
-              userId,
-              vaultKey,
-              vaultOwnerToken,
-              confirmedByUser: true,
-            },
-          );
-          toast.success(`Saved goal: ${title}`, {
-            action: {
-              label: "Undo",
-              onClick: () => {
-                void GoalsPkmService.setStatus({
-                  userId,
-                  vaultKey,
-                  vaultOwnerToken,
-                  confirmedByUser: true,
-                  goalId: created.goalId,
-                  expectedRevision: 1,
-                  status: "deleted",
-                }).then(() => {
-                  toast.success(`Undid saving "${title}".`);
-                });
-              },
-            },
-          });
-          return {
-            status: "succeeded",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: `Saved private goal "${title}" with instant Undo available.`,
-          };
-        } catch (error) {
-          const reason =
-            error instanceof Error && error.message
-              ? error.message
-              : "Could not save that goal right now.";
-          return {
-            status: "failed",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: reason,
-          };
-        }
-      }
-
       // Wallet actions execute entirely on this device: the browser decrypts
       // under the vault key and renders secure widgets. Only metadata (and
       // never PAN/CVV/PIN) flows back to the model through resultSummary.
@@ -8821,9 +8743,8 @@ export function AgentChatWorkspace({
       if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
         !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
       if ("instruction" in proposal || "operation" in proposal) {
-        if (!areScheduledTasksAvailable() || !canReviewPodSchedule(proposal, resolveDiagnosticEnvironment())) return;
         hasPodScheduleReview = true;
-      }
+      } else if (!areScheduledTasksAvailable()) return;
       setScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
     };
     const receiveLocationProposal = (proposal: NonNullable<AgentMessage["locationChatProposal"]>) => {
@@ -9495,13 +9416,14 @@ export function AgentChatWorkspace({
           onGoalPlanProposal: (proposal) => {
             if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
               !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
-            const conversational = areGoalsAvailable() && resolveDiagnosticEnvironment() === "development";
-            if ("workspace" in proposal && !conversational) return;
-            if (admittedGoal) return;
-            if (conversational) admittedGoal = proposal;
+            if (admittedGoal || turnStopped || !isTurnSessionActive()) return;
+            admittedGoal = proposal;
+            // A live save request settles exactly once after the stream completes.
+            // Rendering a card, restoring history or replaying a partial never writes.
+            if ("directDraftId" in proposal) return;
             setGoalPlanReview(current => current?.assistantId === assistantMessageId ? current :
               { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
-            if (conversational && !("workspace" in proposal)) {
+            if (!("workspace" in proposal)) {
               updateMessage(assistantMessageId, message => ({
                 ...message,
                 planningActivity: { ownerId: applicationOwnerId, epoch: vaultSessionEpoch, outcomes: [], goalDraft: proposal },
@@ -9869,11 +9791,52 @@ export function AgentChatWorkspace({
       if (streamResult.conversationId) {
         updateTurnConversationId(streamResult.conversationId);
       }
+      let goalReceipt: string | undefined;
+      if (admittedGoal && "directDraftId" in admittedGoal && admittedGoal.directDraftId) {
+        const { directDraftId: draftId, ...plan } = admittedGoal;
+        const current = () => reviewIsCurrent() && isTurnSessionActive() &&
+          !turnStopped && !streamAbortController.signal.aborted;
+        goalReceipt = "I couldn’t confirm this goal was saved. Check your saved goals before retrying.";
+        if (current() && planningCredentials?.userId === userId && options.source === "typed" &&
+            !options.connectorContinuation && !attachments.length && !mediaAttachments.length &&
+            userMessages.length === 1 && !nativeReviews.length && !hasPodScheduleReview) {
+          try {
+            const { GoalsPkmService } = await import("@/lib/services/goals-pkm-service");
+            const saved = await GoalsPkmService.saveChatGoal(plan, {
+              ...planningCredentials, confirmedByUser: true, draftId, isCurrent: current,
+            });
+            if (!current()) return;
+            goalReceipt = `Saved “${saved.title}”${saved.targetDate ? ` for ${saved.targetDate}` : ""}. ` +
+              (plan.steps?.length ? `0 of ${plan.steps.length} steps complete. Next, ${plan.steps[0]}` : "Would you like to add steps?");
+            recordPlanningOutcome({ assistantId: assistantMessageId, ownerId: userId, epoch: vaultSessionEpoch },
+              { kind: "goal", state: "saved", goalId: saved.id, confirmedInText: true });
+            toast.success("Private goal saved", {
+              action: { label: "Undo", onClick: () => {
+                if (!reviewIsCurrent()) return;
+                void GoalsPkmService.undoChatGoal({
+                  ...planningCredentials, confirmedByUser: true, draftId, isCurrent: reviewIsCurrent,
+                }).then(() => {
+                  if (!reviewIsCurrent()) return;
+                  setGoalPlanReview(review => review?.receiptGoalId === saved.id ? null : review);
+                  setMessages(rows => rows.map(row => row.id === assistantMessageId ?
+                    { ...row, text: "Goal save undone.", planningActivity: undefined } : row));
+                  toast.success("Goal save undone.");
+                }).catch(() => {
+                  if (reviewIsCurrent()) toast.error("Couldn’t verify Undo. Check your saved goals.");
+                });
+              } },
+            });
+          } catch {
+            // The save might have reached the vault. Do not create another draft.
+          }
+          if (!isTurnSessionActive() || streamAbortController.signal.aborted || turnStopped) return;
+        }
+      }
       updateMessage(assistantMessageId, (message) => {
         if (message.status === "error") return message;
         return {
           ...message,
-          text: settledChatText(message, admittedGoal, hasPodScheduleReview, nativeHasSurfaces),
+          text: goalReceipt ?? settledChatText(message, admittedGoal, hasPodScheduleReview, nativeHasSurfaces),
           status: "done",
         };
       });
@@ -12211,24 +12174,21 @@ export function AgentChatWorkspace({
     () => (latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : []),
     [latestVisibleMessage],
   );
-  const conversationalGoals = resolveDiagnosticEnvironment() === "development";
-  const goalsInChat = areGoalsAvailable() && isCanonicalChatRoute && !isPuppySurface;
+  const goalsInChat = isCanonicalChatRoute && !isPuppySurface;
   const visibleGoalTurn = (message: AgentMessage) => message.role === "assistant" &&
     !message.receiptRedacted && !message.consentAccessEnded &&
-    (!conversationalGoals || (message.status === "done" && !message.restoredFromHistory && !redactedAnswerIds.has(message.id)));
+    message.status === "done" && !message.restoredFromHistory && !redactedAnswerIds.has(message.id);
   const showGoalReview = goalsInChat && goalPlanReview && planningCredentials &&
-    (conversationalGoals || (!("workspace" in goalPlanReview.proposal) && !goalPlanReview.proposal.clarification)) &&
     goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
-    (conversationalGoals ? visibleMessages : messages).some(message =>
+    visibleMessages.some(message =>
       message.id === goalPlanReview.assistantId && visibleGoalTurn(message));
-  const activeGoalDraft = showGoalReview && (!conversationalGoals || latestVisibleMessage?.id === goalPlanReview.assistantId);
-  const showScheduleReview = areScheduledTasksAvailable() && scheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
+  const activeGoalDraft = showGoalReview && latestVisibleMessage?.id === goalPlanReview.assistantId;
+  const showScheduleReview = scheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     scheduleReview.ownerId === planningCredentials.userId && scheduleReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === scheduleReview.assistantId &&
       !message.receiptRedacted && !message.consentAccessEnded) &&
     (!("instruction" in scheduleReview.proposal || "operation" in scheduleReview.proposal) ||
-      (canReviewPodSchedule(scheduleReview.proposal, resolveDiagnosticEnvironment()) &&
-        latestVisibleMessage?.id === scheduleReview.assistantId &&
+      (latestVisibleMessage?.id === scheduleReview.assistantId &&
         latestVisibleMessage.status === "done" && !latestVisibleMessage.restoredFromHistory &&
         !redactedAnswerIds.has(latestVisibleMessage.id)));
   const activeLocationProposal = locationChatReviewEnabled
@@ -14279,6 +14239,7 @@ export function AgentChatWorkspace({
         <ChatSavedGoalsCard
           key={goalPlanReview.assistantId}
           offer={goalPlanReview.proposal.workspace}
+          receiptGoalId={goalPlanReview.receiptGoalId}
           credentials={planningCredentials}
           active={Boolean(activeGoalDraft && pendingReview === "goal")}
           busy={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
@@ -14288,8 +14249,8 @@ export function AgentChatWorkspace({
         key={goalPlanReview.assistantId}
         proposal={goalPlanReview.proposal}
         hidden={pendingReview !== "goal"}
-        earlierTurn={conversationalGoals && !activeGoalDraft}
-        conversational={conversationalGoals}
+        earlierTurn={!activeGoalDraft}
+        conversational
         actionsDisabled={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
         onAnswer={activeGoalDraft && pendingReview === "goal" ? submitSuggestedPrompt : undefined}
         onSettled={outcome => {
@@ -15718,11 +15679,22 @@ export function AgentChatWorkspace({
                   {planningCredentials && message.planningActivity?.ownerId === planningCredentials.userId &&
                     message.planningActivity.epoch === vaultSessionEpoch && !message.receiptRedacted && !message.consentAccessEnded
                     ? <>
-                        {conversationalGoals && goalsInChat && message.planningActivity.goalDraft &&
+                        {goalsInChat && message.planningActivity.goalDraft &&
                           goalPlanReview?.assistantId !== message.id && visibleGoalTurn(message) && (
                             <ChatGoalDraft plan={message.planningActivity.goalDraft} />
                           )}
-                        {message.planningActivity.outcomes.map(outcome => <ChatPlanningReceipt key={outcome.kind} outcome={outcome} />)}
+                        {message.planningActivity.outcomes.map(outcome =>
+                          outcome.kind === "goal" && goalPlanReview?.assistantId === message.id && goalPlanReview.receiptGoalId
+                            ? null : <ChatPlanningReceipt key={outcome.kind} outcome={outcome}
+                              onOpenGoal={goalsInChat && !pendingReview && !responseActionBusy && visibleGoalTurn(message) &&
+                                latestVisibleMessage?.id === message.id ? receiptGoalId => {
+                                  if (!isVaultSessionEpochCurrent(vaultSessionEpoch) ||
+                                    workspaceOwnerIdRef.current !== planningCredentials.userId) return;
+                                  setGoalPlanReview({
+                                    receiptGoalId, assistantId: message.id, ownerId: planningCredentials.userId,
+                                    epoch: vaultSessionEpoch, proposal: { workspace: { target: "goal", intent: "view", query: "" } },
+                                  });
+                                } : undefined} />)}
                       </>
                     : null}
                   {activeMcpReviewAnchored && activeMcpReview?.activityMessageId === message.id

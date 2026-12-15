@@ -1348,6 +1348,38 @@ def test_atomic_private_share_commits_grant_envelope_and_events_together() -> No
     assert service.notifications[0]["reason"] == "check_in"
 
 
+@pytest.mark.parametrize("replay", [False, True])
+def test_atomic_private_share_returns_stored_replacement_receipt(replay) -> None:
+    replacement = {
+        "id": "11111111-2222-4333-8444-555555555555",
+        "status": "revoked",
+        "revokedAt": "2026-12-14T12:00:00Z",
+        "updatedAt": "2026-12-14T12:00:00Z",
+    }
+
+    class ReceiptProbe(AtomicPrivateShareProbe):
+        def _execute_atomic_private_share(self, **kwargs):
+            row = super()._execute_atomic_private_share(**kwargs)
+            row["grant_row"]["metadata"]["replaced_grants"] = [replacement]
+            return row
+
+    service = ReceiptProbe(replay=replay)
+    now = datetime.now(timezone.utc)
+    result = service.create_grant_with_initial_envelope(
+        owner_user_id="owner",
+        recipient_user_id="recipient",
+        recipient_key_id="recipient-key",
+        duration_hours=1,
+        client_operation_id="123e4567-e89b-12d3-a456-426614174001",
+        confirmed_at=now,
+        envelope={**encrypted_envelope("recipient-key"), "capturedAt": now.isoformat()},
+        share_kind="share",
+        enforce_connection=True,
+    )
+    assert result["replacedGrants"] == [replacement]
+    assert result["idempotentReplay"] is replay
+
+
 def test_atomic_private_share_replay_does_not_notify_again() -> None:
     service = AtomicPrivateShareProbe(replay=True)
     confirmed_at = datetime.now(timezone.utc)
@@ -1369,6 +1401,7 @@ def test_atomic_private_share_replay_does_not_notify_again() -> None:
 
     assert result["idempotentReplay"] is True
     assert service.notifications == []
+    assert "replacedGrants" not in result  # Legacy receipt means unknown, not no replacements.
 
 
 def test_atomic_private_share_stale_committed_replay_still_succeeds() -> None:

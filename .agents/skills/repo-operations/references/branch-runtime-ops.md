@@ -125,20 +125,58 @@ Notes:
    Check the package manifest and lockfile match the dependency owner. Never
    install through the link. Follow the host resource guard for both commands.
 
-To confirm all three are healthy in-session: `./bin/hushh doctor --mode local`,
-`curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/docs` (expect 200),
-web origin `http://localhost:3000`, and `lsof -ti :6543` (proxy) / `:8000`
-(backend) / `:3000` (frontend) each showing a bound listener.
+### Connected Chat on localhost
+
+Run `./bin/hushh doctor --mode local` and check the owner and address of each
+listener with `lsof -nP -iTCP -sTCP:LISTEN`. A page load only proves the web
+server answered. Before a signed rehearsal, check the following in order.
+
+1. Use the exact browser origin, including scheme, hostname and port. Dev allows
+   `http://localhost:3000` and `http://127.0.0.1:3000`. These have separate browser
+   storage. If a teammate owns `[::1]:3000`, use the IPv4 command above only
+   after confirming `127.0.0.1:3000` is free. Keep other sessions untouched.
+2. In a headless browser, verify a request from that page to the local API
+   succeeds. Check the Dev gateway preflight for the intended method and
+   headers. An HTTP 204 without a matching `Access-Control-Allow-Origin`
+   blocks the browser. Use an admitted origin instead of widening CORS.
+3. Record the web and API commits separately from the serving gateway and Pod
+   images. Compare the platform digest when the published image is an index.
+   A prepared image or a ready standby alone cannot identify the owner's
+   running Pod. Keep synthetic loopback storage separate from personal vaults.
+4. Report cold compilation, first visible text, tool completion and restored
+   state separately. Label the runtime profile and active capabilities when
+   measuring prompt size. Keep signed-in browser work in the background and
+   leave the person's selected tab and focus unchanged.
+
+Before running the local pre-PR checks, compare `git diff --stat origin/dev...HEAD`
+with `git diff --stat origin/dev HEAD` using the freshly fetched destination.
+The first shows your changes since the common ancestor. The check selector
+uses the second. If upstream changes pull unrelated code into the check,
+reconcile the destination once and rerun the affected checks on the combined
+tree. Preserve the history of published branches.
+
+Before a shared Dev deployment, run the workflow's read-only release input
+check from the reviewed Main checkout. Use the freshly fetched Dev candidate
+and Main control commits. A green application check alone can miss a changed
+sandbox reconciler. If the check fails, sync the reviewed tooling downstream
+and qualify the new commit before dispatch.
+
+```bash
+sha=$(git rev-parse origin/dev)
+main=$(git rev-parse origin/main)
+PYTHONPATH=scripts/ci python3 - "$sha" "$main" <<'PY'
+import sys
+from uat_exact_ci import verify_privileged_release_inputs
+verify_privileged_release_inputs(sys.argv[1], sys.argv[2])
+PY
+```
 
 ### Native restart playbook (agent-driven)
 
 1. Prefer the built-in hot-reload first: with `--reload` running, a code change
    restarts the backend worker automatically — no manual restart needed.
-2. For a full restart, stop the relevant agent-managed terminal cleanly (kill
-   the managed terminal/process), then verify the ports are free before
-   relaunching: `lsof -ti :6543` (proxy), `:8000` (backend), and `:3000`
-   (frontend) should each be empty; if a stray listener remains, terminate it
-   before relaunch.
+2. For a full restart, stop only the affected task-owned process. Confirm
+   its listener has closed on the intended address before relaunching.
 3. Relaunch the same in-session command(s) from the three-terminal list; keep
    each terminal in the agent so telemetry resumes streaming immediately.
    Restart only the component that changed — e.g. backend code edits restart the

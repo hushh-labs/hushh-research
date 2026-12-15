@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Hussh
 """Exercise production dark routing, including a public gateway coupled to stage."""
 
+import hashlib
 import importlib.util
 import json
 import subprocess
@@ -92,15 +93,20 @@ def test_dark_reconcile_cannot_change_public_resources(tmp_path):
     stubs = r"""
 python3() {
   case "$*" in
-    *dark_sandbox_route.py*--image*) echo "$DARK_URL" ;;
+    *dark_sandbox_route.py*--image*) printf '%s\n' "$*" > "$OUT/proof"; echo "$DARK_URL" ;;
     *dark_sandbox_route.py*) echo "$PUBLIC_EDGE_REVISION" ;;
     *) command python3 "$@" ;;
   esac
 }
 curl() { [[ "$*" == *"$DARK_URL/health" ]]; }
+docker() {
+  [[ "$*" == "buildx imagetools inspect --raw $REPO@$DIGEST" ]] || return 94
+  printf '%s' "$MANIFEST"
+}
 gcloud() {
   echo "$*" >> "$OUT/cloud"
   case "$*" in
+    "auth configure-docker us-central1-docker.pkg.dev --quiet") ;;
     "secrets describe "*|"iam service-accounts describe "*) ;;
     "container clusters describe "*clusterCaCertificate*) echo Y2E= ;;
     "container clusters describe "*) echo 192.0.2.1 ;;
@@ -151,7 +157,28 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
             }
         )
     )
+    child = IMAGE.split("@")[1]
+    manifest = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [
+                {
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "digest": digest,
+                    "platform": {"os": system, "architecture": arch},
+                    "size": 123,
+                }
+                for digest, system, arch in [
+                    ("sha256:" + "c" * 64, "unknown", "unknown"),
+                    (child, "linux", "amd64"),
+                ]
+            ],
+        }
+    )
     env = {
+        "REPO": "us-central1-docker.pkg.dev/hushh-pda/one-pod-release/consent-protocol-pod",
+        "MANIFEST": manifest,
         "OUT": str(tmp_path),
         "GCP_PROJECT_ID": "hushh-pda",
         "HUSSH_SANDBOX_EDGE_SA": "edge@example.invalid",
@@ -161,7 +188,7 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
         "PUBLIC_EDGE_REVISION": LIVE,
         "HUSSH_SANDBOX_WARM_REPLICAS": "0",
         "SANDBOX_HUB_TAG": "stage",
-        "DIGEST": IMAGE.split("@")[1],
+        "DIGEST": "sha256:" + hashlib.sha256(manifest.encode()).hexdigest(),
         "HUB_URL_STUB": HUB,
         "EDGE_URL_STUB": EDGE,
         "CLOUDSDK_AUTH_ACCESS_TOKEN": "fixture",
@@ -180,11 +207,16 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
     assert reconcile(HUSSH_SANDBOX_WARM_REPLICAS="1").returncode
     assert reconcile(DARK_EDGE_TAG="dark-456-1").returncode
     assert reconcile(DIGEST="").returncode
+    assert reconcile(MANIFEST=manifest + " ").returncode
+    assert reconcile(HUSSH_POD_REPO="other.invalid/other").returncode
     assert not (tmp_path / "kube").exists()
     result = reconcile()
     assert result.returncode == 0, result.stderr
     cloud = (tmp_path / "cloud").read_text()
     assert "consent-protocol-pod:latest" not in cloud and "versions access" not in cloud
+    executable = env["REPO"] + "@" + child
+    assert "--image=" + executable in cloud
+    assert "--image " + executable in (tmp_path / "proof").read_text()
     assert "--no-traffic" in cloud and "--min-instances=0" in cloud
     assert "--allow-unauthenticated" not in cloud and "--tag=" + TAG in cloud
     assert "services update" not in cloud and cloud.count("run deploy ") == 1
