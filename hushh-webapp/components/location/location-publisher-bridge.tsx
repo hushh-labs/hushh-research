@@ -77,7 +77,10 @@ import { ROUTES } from "@/lib/navigation/routes";
 import { apiErrorCode } from "@/lib/services/api-client";
 import {
   clearSosIncident,
+  extractStoppedSosGrantIds,
   loadSosIncident,
+  removeSosIncidentGrants,
+  replaceSosIncident,
   saveSosIncident,
 } from "@/lib/one-location/sos-incident";
 import type {
@@ -150,12 +153,6 @@ function stringList(value: unknown): string[] {
         .map((item) => String(item ?? "").trim())
         .filter((item) => item.length > 0)
     : [];
-}
-
-function sameIdSet(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  const set = new Set(a);
-  return b.every((id) => set.has(id));
 }
 
 type PublishStepPayload = {
@@ -882,14 +879,11 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
         const grantIds = stringList(result.grant_ids);
         const ids = grantIds.length ? grantIds : armed;
         if (!ids.length) return;
-        const existing = loadSosIncident(owner);
-        if (!existing || !sameIdSet(existing.grantIds, ids)) {
-          saveSosIncident({
-            grantIds: ids,
-            startedAt: new Date().toISOString(),
-            ownerUserId: owner,
-          });
-        }
+        saveSosIncident({
+          grantIds: ids,
+          startedAt: new Date().toISOString(),
+          ownerUserId: owner,
+        });
         invalidateState();
         return;
       }
@@ -897,18 +891,20 @@ export function LocationPublisherBridge({ pathname }: { pathname?: string | null
         invalidateState();
         return;
       }
-      if (status === "sos_stopped") {
-        clearSosIncident();
-        invalidateState();
-        return;
-      }
-      if (status === "sos_partially_stopped") {
-        const unresolved = stringList(result.unresolved_grant_ids);
-        const existing = loadSosIncident(owner);
-        if (existing) {
-          if (unresolved.length)
-            saveSosIncident({ ...existing, grantIds: unresolved });
-          else clearSosIncident();
+      if (status === "sos_stopped" || status === "sos_partially_stopped") {
+        const stoppedIds = extractStoppedSosGrantIds(result);
+        if (stoppedIds.length) {
+          removeSosIncidentGrants(owner, stoppedIds);
+        } else if (status === "sos_stopped") {
+          clearSosIncident();
+        } else {
+          const unresolved = stringList(result.unresolved_grant_ids);
+          const existing = loadSosIncident(owner);
+          if (existing) {
+            if (unresolved.length)
+              replaceSosIncident({ ...existing, grantIds: unresolved });
+            else clearSosIncident();
+          }
         }
         invalidateState();
       }

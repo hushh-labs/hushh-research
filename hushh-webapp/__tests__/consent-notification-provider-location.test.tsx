@@ -472,6 +472,27 @@ describe("global One Location Feed-first notification policy", () => {
     expect(mocks.startTask).not.toHaveBeenCalled();
   });
 
+  it.each(["location_share_revoked", "location_share_expired"])(
+    "syncs a sync_only %s without a visible notice",
+    async (type) => {
+      await renderReady();
+
+      dispatchLocation({
+        type,
+        grant_id: "grant-sos-stopped",
+        message_id: `${type}:event-sync`,
+        sync_only: "true",
+        notification_title: "SMS location sharing stopped",
+        notification_body: "Alex stopped sharing location.",
+      });
+
+      expect(mocks.onOneLocationStateMutated).toHaveBeenCalledTimes(1);
+      expect(mocks.dispatchFeedStateChanged).not.toHaveBeenCalled();
+      expect(mocks.toast).not.toHaveBeenCalled();
+      expect(mocks.startTask).not.toHaveBeenCalled();
+    },
+  );
+
   // Without this patch, the counterpart's device only learns of a decline,
   // withdrawal, or approval once the next full `list_state` reload lands
   // (~10s+ on UAT) -- see mergeRequestStatus in one-location-state-resource.ts.
