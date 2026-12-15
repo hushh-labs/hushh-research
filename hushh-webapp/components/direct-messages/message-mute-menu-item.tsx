@@ -99,8 +99,5 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, onFav
       <Star className="size-4" aria-hidden="true" /> {value.favorite === undefined
         ? ready ? "Favorites unavailable" : "Favorites" : value.favorite ? "Remove from favorites" : "Add to favorites"}
     </DropdownMenuItem>
-    {value.phase === "error" ? <p role="status" className="m-0 max-w-60 px-2 py-1 text-xs text-muted-foreground">
-      Chat settings could not be confirmed. Try again.
-    </p> : null}
   </>;
 }

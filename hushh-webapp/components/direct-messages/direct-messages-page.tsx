@@ -509,7 +509,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [circleCountState, setCircleCountState] = useState<{ scope: object; value: number | null } | null>(null);
   const setCircleCount = useCallback((value: number | null) => setCircleCountState({ scope: circleCountScope, value }), [circleCountScope]);
   const circleCount = circleCountState?.scope === circleCountScope ? circleCountState.value : null;
-  const filteredInbox = useFilteredMessageInbox({ ownerId: userId, credentialScope: circleCountScope,
+  const { items: filteredItems, pending: filterPending, nextCursor: filterNextCursor, error: filterError,
+    refresh: refreshFilteredInbox, loadMore: loadMoreFilteredInbox, forget: forgetFilteredInbox,
+    markRemoved: markFilteredMessageRemoved } = useFilteredMessageInbox({ ownerId: userId, credentialScope: circleCountScope,
     filter: inboxFilter, enabled: Boolean(user && userId && isFilteredInbox && vault?.isVaultUnlocked !== false),
     getIdToken: () => user ? user.getIdToken() : Promise.reject(new Error("Sign in to view chats.")) });
   const [loadingInbox, setLoadingInbox] = useState(false);
@@ -624,10 +626,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const pendingSelection = resolvingSelection || loadingThread || (selectedRouteKey !== null && !isCurrentRead && !threadError);
   const isCurrentInbox = Boolean(userId && storedInbox?.ownerId === userId);
   const inboxItems = useMemo(() => isCurrentInbox ? storedInbox!.items : [], [isCurrentInbox, storedInbox]);
-  const listItems = isFilteredInbox ? filteredInbox.items : inboxItems;
-  const listLoading = isFilteredInbox ? filteredInbox.pending && listItems.length === 0 : loadingInbox;
-  const listRefreshing = isFilteredInbox ? filteredInbox.pending : refreshingInbox;
-  const listError = isFilteredInbox ? vault?.isVaultUnlocked === false ? "Unlock your vault to view these chats." : filteredInbox.error : inboxError;
+  const listItems = isFilteredInbox ? filteredItems : inboxItems;
+  const listLoading = isFilteredInbox ? filterPending && listItems.length === 0 : loadingInbox;
+  const listRefreshing = isFilteredInbox ? filterPending : refreshingInbox;
+  const listError = isFilteredInbox ? vault?.isVaultUnlocked === false ? "Unlock your vault to view these chats." : filterError : inboxError;
   const inboxRef = useRef(inboxItems); inboxRef.current = inboxItems;
   // React can render the new owner/selection before effect cleanup runs. Keep
   // the old transcript and send authority concealed during that interval.
@@ -818,8 +820,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const removeDeletedChat = useCallback((conversationId: string, peerPersonRef?: string | null) => {
     const ownerId = userId;
     if (!ownerId || readAdmission.current.ownerId !== ownerId) return;
-    filteredInbox.forget(conversationId);
-    if (isFilteredInbox) void filteredInbox.refresh();
+    forgetFilteredInbox(conversationId);
+    if (isFilteredInbox) void refreshFilteredInbox();
     CacheSyncService.onDirectMessagesMutated(ownerId);
     invalidateInboxRead();
     setInbox(current => current?.ownerId === ownerId
@@ -827,7 +829,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     CacheSyncService.onFeedHistoryMutated(ownerId);
     dispatchFeedStateChanged("action");
     const peer = peerPersonRef ?? inboxItems.find(item => item.id === conversationId)?.peerPersonRef
-      ?? filteredInbox.items.find(item => item.id === conversationId)?.peerPersonRef
+      ?? filteredItems.find(item => item.id === conversationId)?.peerPersonRef
       ?? (currentThread.current.conversation?.id === conversationId ? currentThread.current.peerPersonRef : null);
     const selections = [JSON.stringify([ownerId, "conversation", conversationId]),
       ...(peer ? [JSON.stringify([ownerId, "person", peer])] : [])];
@@ -846,7 +848,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       writeLastMessagesSelection(ownerId, { lane: "people", token: null });
       router.replace(ROUTES.ONE_MESSAGES, { scroll: false });
     }
-  }, [inboxItems, invalidateInboxRead, invalidateSelection, router, userId, isFilteredInbox, filteredInbox.items, filteredInbox.forget, filteredInbox.refresh]);
+  }, [inboxItems, invalidateInboxRead, invalidateSelection, router, userId, isFilteredInbox, filteredItems, forgetFilteredInbox, refreshFilteredInbox]);
 
   useLayoutEffect(() => {
     if (cleanedOwnerRef.current !== userId) {
@@ -1362,8 +1364,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         if ((generation !== selectionGeneration.current || ownerRef.current !== userId || selectionRef.current !== routeSelection)) return;
         readThrough.current = last.id;
         if (inboxFilter === "unread" && messagesRef.current.at(-1)?.id === last.id
-            && filteredInbox.items.some(item => item.id === activeConversationId && item.latestMessage?.id === last.id)) {
-          filteredInbox.forget(activeConversationId);
+            && filteredItems.some(item => item.id === activeConversationId && item.latestMessage?.id === last.id)) {
+          forgetFilteredInbox(activeConversationId);
         }
         setInbox((current) => current?.ownerId === userId ? { ...current, items: current.items.map((conversation) => conversation.id === activeConversationId && messagesRef.current.at(-1)?.id === last.id ? { ...conversation, unreadCount: 0 } : conversation) } : current);
         setThread((current) => current.conversation?.id === activeConversationId && messagesRef.current.at(-1)?.id === last.id
@@ -1383,14 +1385,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const onFocus = () => void markRead();
     window.addEventListener("focus", onFocus); document.addEventListener("visibilitychange", onFocus);
     return () => { removeLifecycle(); removeLayers(); window.removeEventListener("focus", onFocus); document.removeEventListener("visibilitychange", onFocus); };
-  }, [isCurrentRead, routeSelection, activeConversationId, loadingThread, messages, readRevision, thread.conversation?.unreadCount, user, userId, blockingLayer, messageSearchQuery, bottomIsUncovered, selectionGeneration, inboxFilter, filteredInbox.items, filteredInbox.forget]);
+  }, [isCurrentRead, routeSelection, activeConversationId, loadingThread, messages, readRevision, thread.conversation?.unreadCount, user, userId, blockingLayer, messageSearchQuery, bottomIsUncovered, selectionGeneration, inboxFilter, filteredItems, forgetFilteredInbox]);
 
   useEffect(() => {
     if (!user || !userId) return;
     // An inbox preview contains the received body too. A push hint alone never
     // reaches this effect and never establishes delivery.
     const received = [...inboxItems.flatMap(item => item.latestMessage ? [item.latestMessage] : []),
-      ...(isFilteredInbox ? filteredInbox.items.flatMap(item => item.latestMessage ? [item.latestMessage] : []) : []),
+      ...(isFilteredInbox ? filteredItems.flatMap(item => item.latestMessage ? [item.latestMessage] : []) : []),
       ...(!loadingThread && activeConversationId ? messages : [])];
     const batches = new Map<string, Set<string>>();
     for (const message of received) {
@@ -1418,7 +1420,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       } catch { /* A later history refresh retries; never invent a delivered state. */ }
     })();
     return () => { cancelled = true; };
-  }, [activeConversationId, loadingThread, messages, inboxItems, isFilteredInbox, filteredInbox.items, user, userId, deliveryRevision, selectionGeneration]);
+  }, [activeConversationId, loadingThread, messages, inboxItems, isFilteredInbox, filteredItems, user, userId, deliveryRevision, selectionGeneration]);
 
   const selectedInboxItem = !threadError ? inboxItems.find((item) => requestedConversationId
     ? item.id === requestedConversationId : requestedPersonRef && item.peerPersonRef === requestedPersonRef) : undefined;
@@ -1484,15 +1486,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const normalizedInboxSearch = inboxSearch.trim().toLocaleLowerCase();
   const connectedSearch = useConnectedPeopleSearch({ user, userId, query: normalizedInboxSearch, enabled: lane === "people" && !newChatOpen && inboxFilter === "all" });
   const nextInboxCursor = storedInbox?.ownerId === userId ? storedInbox.nextCursor : null;
-  const listNextCursor = isFilteredInbox ? filteredInbox.nextCursor : nextInboxCursor;
+  const listNextCursor = isFilteredInbox ? filterNextCursor : nextInboxCursor;
   useEffect(() => {
     if (lane === "people" && inboxFilter === "all" && normalizedInboxSearch && nextInboxCursor && !loadingInbox && !refreshingInbox && !loadingInboxPage && !inboxPageError) {
       void loadInboxPage();
     }
   }, [lane, inboxFilter, normalizedInboxSearch, nextInboxCursor, loadingInbox, refreshingInbox, loadingInboxPage, inboxPageError, loadInboxPage]);
   useEffect(() => {
-    if (isFilteredInbox && normalizedInboxSearch && filteredInbox.nextCursor && !filteredInbox.pending && !filteredInbox.error) void filteredInbox.loadMore();
-  }, [isFilteredInbox, normalizedInboxSearch, filteredInbox.nextCursor, filteredInbox.pending, filteredInbox.error, filteredInbox.loadMore]);
+    if (isFilteredInbox && normalizedInboxSearch && filterNextCursor && !filterPending && !filterError) void loadMoreFilteredInbox();
+  }, [isFilteredInbox, normalizedInboxSearch, filterNextCursor, filterPending, filterError, loadMoreFilteredInbox]);
   const visibleConversations = normalizedInboxSearch
     ? listItems.filter((conversation) =>
         [conversationLabel(conversation), conversationPreview(conversation), conversation.latestMessage && !conversation.latestMessage.deletedForEveryoneAt ? walletMessagePreview(conversation.latestMessage.content) : ""]
@@ -2087,8 +2089,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         // inbox read is slow or fails. This presentation marker grants no read
         // authority and is replaced by the authoritative conversation snapshot.
         const latestMessageRemoval = { messageId: message.id };
-        filteredInbox.markRemoved(message.conversationId, message.id, result.message);
-        if (isFilteredInbox) void filteredInbox.refresh();
+        markFilteredMessageRemoved(message.conversationId, message.id, result.message);
+        if (isFilteredInbox) void refreshFilteredInbox();
         setInbox(current => current?.ownerId === userId ? { ...current,
           items: current.items.map(item => item.id === message.conversationId && item.latestMessage?.id === message.id
             ? { ...item, latestMessage: result.message, latestMessageRemoval } : item),
@@ -2251,7 +2253,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               }}><Plus className="h-5 w-5" aria-hidden="true" /></button>
               <button type="button" className={styles.refreshButton}
                 aria-label="Refresh conversations" aria-busy={listRefreshing}
-                onClick={() => { if (isFilteredInbox) void filteredInbox.refresh(); else void loadInbox({ preserveItems: true }); }} disabled={listLoading || listRefreshing}>
+                onClick={() => { if (isFilteredInbox) void refreshFilteredInbox(); else void loadInbox({ preserveItems: true }); }} disabled={listLoading || listRefreshing}>
                 <RefreshCw className={cn("h-4 w-4", listRefreshing && "animate-spin motion-reduce:animate-none")}
                   aria-hidden="true" />
               </button>
@@ -2293,13 +2295,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   variant="none"
                   effect="fade"
                   className={quietStyles.action}
-                  onClick={() => { if (isFilteredInbox) void filteredInbox.refresh(); else void loadInbox(); }}
+                  onClick={() => { if (isFilteredInbox) void refreshFilteredInbox(); else void loadInbox(); }}
                 >
                   Try again
                 </Button>
               </div>
             ) : null}
-            {listError && listItems.length > 0 ? <p role="status" className="px-3 text-xs text-muted-foreground">{listError}</p> : null}
+            {listError && listItems.length > 0 ? <p role="status" className="px-3 text-xs text-muted-foreground">Showing last loaded chats.</p> : null}
             {!listLoading && !listError && !listNextCursor && visibleConversations.length === 0 && (!normalizedInboxSearch || isFilteredInbox || !connectedSearch.loading && !connectedSearch.error && !connectedSearch.tooLong && !connectedSearch.hasMore && connectedPeople.length === 0) ? (
               <div className={styles.emptyInbox}>
                 <MessageCircle className="h-7 w-7" aria-hidden="true" />
@@ -2332,9 +2334,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       if (!isFilteredInbox) return;
                       if (!favorite && inboxFilter === "favorites") {
                         filterBar.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus();
-                        filteredInbox.forget(conversation.id);
+                        forgetFilteredInbox(conversation.id);
                       }
-                      void filteredInbox.refresh();
+                      void refreshFilteredInbox();
                     }} /> : undefined}
                   onDelete={() => {
                     if (!userId) return;
@@ -2395,11 +2397,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 disabled={connectedSearch.loading} onClick={connectedSearch.loadMore}>{connectedSearch.error ? "Retry connection search" : "Load more connections"}</Button> : null}
             </section> : null}
             {listNextCursor ? <div className={styles.emptyInbox}>
-              {(isFilteredInbox ? filteredInbox.pending : loadingInboxPage) ? <p role="status">{normalizedInboxSearch ? "Searching remaining chats…" : "Loading more chats…"}</p> : null}
+              {(isFilteredInbox ? filterPending : loadingInboxPage) ? <p role="status">{normalizedInboxSearch ? "Searching remaining chats…" : "Loading more chats…"}</p> : null}
               {!isFilteredInbox && inboxPageError ? <p role="status">{inboxPageError}</p> : null}
               <Button type="button" variant="none" effect="fade" className={cn(styles.newChatAction, quietStyles.action)}
-                disabled={isFilteredInbox ? filteredInbox.pending : loadingInboxPage || refreshingInbox} onClick={() => { if (isFilteredInbox) void filteredInbox.loadMore(); else void loadInboxPage(); }}>
-                {(isFilteredInbox ? filteredInbox.error : inboxPageError) ? "Retry loading chats" : "Load more chats"}
+                disabled={isFilteredInbox ? filterPending : loadingInboxPage || refreshingInbox} onClick={() => { if (isFilteredInbox) void loadMoreFilteredInbox(); else void loadInboxPage(); }}>
+                {(isFilteredInbox ? filterError : inboxPageError) ? "Retry loading chats" : "Load more chats"}
               </Button>
             </div> : null}
           </nav>
