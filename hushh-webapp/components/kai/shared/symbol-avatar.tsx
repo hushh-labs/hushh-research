@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useEffect, useSyncExternalStore, type CSSProperties } from "react";
 
 import { cn } from "@/lib/utils";
 import { localCompanyMark } from "@/lib/kai/company-mark";
@@ -168,6 +168,16 @@ export function SymbolAvatar({
   const state = useArtworkState(source);
   const markerGlyph = getMarkerGlyph(symbol, isCash);
   const sizeClasses = SIZE_CLASSES[size];
+  const isFallback = !source || state === "fallback";
+  const isLoaded = Boolean(source && state === "loaded");
+
+  // If a remote logo CDN hangs or stalls, fall back cleanly to the branded monogram
+  // instead of leaving an empty circle indefinitely.
+  useEffect(() => {
+    if (!source || state !== "pending" || !/^https?:\/\//i.test(source)) return;
+    const timer = window.setTimeout(() => settleArtwork(source, false), 3500);
+    return () => window.clearTimeout(timer);
+  }, [source, state]);
 
   return (
     <span
@@ -175,33 +185,41 @@ export function SymbolAvatar({
       data-symbol-artwork={state}
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border",
-        state !== "fallback"
+        isLoaded
           ? !localMark && DARK_BACKING_LOGO_SYMBOLS.has(normalizedSymbol)
             ? "border-slate-700/60 bg-slate-900"
             : "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
-          : "text-white/85 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
+          : isFallback
+            ? "font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]"
+            : "border-border/50 bg-muted/75",
         sizeClasses.shell,
         sizeClasses.text,
-        state === "fallback"
-          ? "font-bold uppercase tracking-wide"
-          : undefined,
         className,
       )}
-      style={state === "fallback" ? getIconStyle(symbol || name || "holding", isCash) : undefined}
+      style={isFallback ? getIconStyle(symbol || name || "holding", isCash) : undefined}
       aria-hidden="true"
     >
-      {state === "fallback" && <span>{markerGlyph}</span>}
+      {isFallback ? <span>{markerGlyph}</span> : null}
       {source && state !== "fallback" ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           key={source}
+          ref={(node) => {
+            if (node && node.complete && state === "pending") {
+              settleArtwork(source, node.naturalWidth > 4);
+            }
+          }}
           src={source}
           alt=""
-          className={cn("absolute object-contain", sizeClasses.image)}
+          className={cn(
+            "object-contain transition-opacity duration-150",
+            sizeClasses.image,
+            isLoaded ? "opacity-100" : "opacity-0",
+          )}
           loading={loading}
           decoding="async"
           referrerPolicy="no-referrer"
-          onLoad={event => settleArtwork(source, event.currentTarget.naturalWidth > 0)}
+          onLoad={event => settleArtwork(source, event.currentTarget.naturalWidth > 4)}
           onError={() => settleArtwork(source, false)}
         />
       ) : null}

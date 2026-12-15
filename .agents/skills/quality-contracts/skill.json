@@ -25,6 +25,7 @@
     "docs/development/quality/pr-impact-checklist.md",
     "docs/architecture/finance/kai-runtime-smoke-checklist.md",
     ".agents/skills/quality-contracts/references/browser-verification-contract.md",
+    ".agents/skills/quality-contracts/references/assertion-first-ui-contracts.md",
     "docs/development/quality/definition-of-done.md"
   ],
   "required_commands": [

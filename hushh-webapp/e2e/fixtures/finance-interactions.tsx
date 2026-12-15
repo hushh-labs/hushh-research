@@ -149,6 +149,7 @@ function GroupedHoldingsFixture() {
 function Fixture() {
   const [swipeTab, setSwipeTab] = useState("market");
   const [holdingOpen, setHoldingOpen] = useState(false);
+  const [missingValue, setMissingValue] = useState(false);
   const [updated, setUpdated] = useState(false);
   const [action, setAction] = useState("");
   const [allocationSelection, setAllocationSelection] = useState<string | null>(null);
@@ -221,8 +222,11 @@ function Fixture() {
           action={<PortfolioReportAction className={financeStyles.portfolioHeroReportAction} model={sampleModel} source="Sample" period="October 2026" onExport={() => setAction("Export report")} />}
         />
       )}
-      <button className="mt-4 min-h-11" onClick={() => setHoldingOpen(true)}>Open sample holding</button>
-      <HoldingDetailsDrawer loadHistory={loadSampleHistory} open={holdingOpen} onOpenChange={setHoldingOpen} holding={toHoldingViewModel({ ...samplePortfolio.holdings![0]!, client_id: "sample" }, 24680.42)} onEdit={() => setAction("Edit sample")} onToggleDelete={() => setAction("Delete sample")} />
+      <button className="mt-4 min-h-11" onClick={() => { setMissingValue(false); setHoldingOpen(true); }}>Open sample holding</button>
+      <button className="min-h-11" onClick={() => { setMissingValue(true); setHoldingOpen(true); }}>Open unpriced holding</button>
+      <HoldingDetailsDrawer loadHistory={loadSampleHistory} open={holdingOpen} onOpenChange={setHoldingOpen} holding={toHoldingViewModel({ ...samplePortfolio.holdings![0]!, client_id: "sample",
+        price_unavailable: missingValue, market_value_unavailable: missingValue,
+      }, 24680.42)} onEdit={() => setAction("Edit sample")} onToggleDelete={() => setAction("Delete sample")} />
     </section>
     <section data-testid="holdings-table-fixture" className="mx-auto mt-8 w-full">
       <DataTable columns={holdingTableColumns(24680.42)} data={samplePortfolio.holdings!.map((row, index) => ({ ...row, client_id: `sample-${index}` }))} tableClassName="w-full [&_th]:px-2 [&_td]:px-2 [&_td]:align-middle" />

@@ -35,7 +35,14 @@ export function ConcentrationCard({
 }) {
   if (!data.length) return null;
   const summary = concentrationSummary(data);
-  const widest = Math.max(...data.map((row) => row.weightPct), 0.01);
+  const largest = summary.largest;
+  const spreadAssessment = largest
+    ? largest.weightPct >= 25
+      ? "heavily concentrated in one holding"
+      : largest.weightPct >= 12
+        ? "moderately concentrated"
+        : "well spread out, not concentrated"
+    : "spread across your holdings";
   return (
     <SurfaceCard className={cn("min-w-0", financeStyles.detail)} aria-label="Concentration">
       <SurfaceCardContent className={cn(financeStyles.insightCard, "h-full")}>
@@ -43,7 +50,13 @@ export function ConcentrationCard({
           Concentration
           {label && label !== "Unknown" ? <span className={styles.chip}>{label}</span> : null}
         </p>
-        <p className={styles.amount}>Top {summary.count} · {summary.topPct.toFixed(1)}%</p>
+        {largest ? (
+          <p className="text-sm leading-snug text-foreground" data-testid="concentration-plain-summary">
+            Your biggest holding is <strong>{data[0]?.name || largest.symbol}</strong> at{" "}
+            <strong>{largest.weightPct.toFixed(1)}%</strong>, which is {spreadAssessment}.
+          </p>
+        ) : null}
+        <p className="text-xs text-muted-foreground">Top {summary.count} holdings · {summary.topPct.toFixed(1)}% of portfolio</p>
         <div className={styles.rows}>
           {data.map((row) => (
             <div key={row.symbol} className={styles.row}>
@@ -55,7 +68,12 @@ export function ConcentrationCard({
                   <p className="font-semibold">{row.name}</p><p className="text-muted-foreground">{row.symbol}</p>
                 </PopoverContent>
               </Popover>
-              <span className={styles.track} aria-hidden="true"><span className={styles.fill} style={{ width: `${(row.weightPct / widest) * 100}%` }} /></span>
+              <span className={styles.track} aria-hidden="true">
+                <span
+                  className={styles.fill}
+                  style={{ width: `${Math.min(100, Math.max(0, row.weightPct)).toFixed(2)}%` }}
+                />
+              </span>
               <span className={styles.end}>
                 <span className={cn("block", styles.rowLabel, styles.number)}>{row.weightPct.toFixed(1)}%</span>
                 <span className={cn("block", styles.label, styles.number)}>{money(row.marketValue, currency)}</span>

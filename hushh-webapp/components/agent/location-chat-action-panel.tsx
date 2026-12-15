@@ -226,7 +226,18 @@ export function LocationChatActionPanel(props: PanelProps) {
     }).catch(() => { if (active) setSetupError("I couldn’t check your Location setup. Please send your request again."); });
     return () => { active = false; };
   }, [firstUse, props.paused, proposal, ownerId, token]);
-  useEffect(() => { if (setupError) onConversationText?.(proposal.id, setupError); }, [onConversationText, proposal.id, setupError]);
+  useEffect(() => {
+    if (setupError) {
+      onConversationText?.(proposal.id, setupError);
+    } else if (
+      firstUse &&
+      token &&
+      setupRequiredProposal === proposal &&
+      dismissedSetupProposal !== proposal
+    ) {
+      onConversationText?.(proposal.id, "Set up Location before running this action.");
+    }
+  }, [dismissedSetupProposal, firstUse, onConversationText, proposal, setupError, setupRequiredProposal, token]);
   if (firstUse && props.token && setupRequiredProposal === proposal) {
     if (dismissedSetupProposal === proposal) return <div ref={node} hidden={props.paused} />;
     return (

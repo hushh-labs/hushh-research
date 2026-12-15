@@ -1192,6 +1192,25 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
     return {"circles": circles}
 
 
+def _normalize_fee_structure(
+    value: Any,
+    *,
+    fallback: Any = None,
+    limit: int = 200,
+    default: str = "Disclosed in advisor plan prior to engagement",
+) -> str:
+    """Normalize advisor feeStructure whether stored as a string or a list of fee tags."""
+    if isinstance(value, (list, tuple)):
+        parts = [str(item).strip() for item in value if isinstance(item, str) and item.strip()]
+        if parts:
+            return ", ".join(parts)[:limit]
+    elif isinstance(value, str) and value.strip():
+        return value.strip()[:limit]
+    if isinstance(fallback, str) and fallback.strip():
+        return fallback.strip()[:limit]
+    return default[:limit]
+
+
 def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
     """Fail-closed allowlist projection for verified financial advisors (RIAs) and review requests.
 
@@ -1233,7 +1252,12 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                     adv.get("specialties"), field="advisor.specialties", max_items=20, item_limit=80
                 ),
                 "feeStructure": _bounded_str(
-                    adv.get("feeStructure"), limit=200, field="advisor.feeStructure"
+                    _normalize_fee_structure(
+                        adv.get("feeStructure"),
+                        fallback=adv.get("feeSummary"),
+                    ),
+                    limit=200,
+                    field="advisor.feeStructure",
                 ),
                 "commissionDisclosure": _bounded_str(
                     adv.get("commissionDisclosure"),
@@ -1976,13 +2000,15 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                     {
                         "personRef": person_ref,
                         "name": str(item.get("name") or "Verified advisor"),
-                        "firm": item.get("firm") or None,
+                        "firm": item.get("firmName") or item.get("firm") or None,
                         "crd": crd,
                         "secNumber": item.get("secNumber") or None,
                         "verified": bool(item.get("verified", True)),
                         "specialties": list(item.get("servicesOffered") or []),
-                        "feeStructure": item.get("feeStructure")
-                        or "Disclosed in advisor plan prior to engagement",
+                        "feeStructure": _normalize_fee_structure(
+                            item.get("feeStructure"),
+                            fallback=item.get("feeSummary"),
+                        ),
                         "commissionDisclosure": item.get("commissionDisclosure")
                         or "Review Form ADV and FINRA BrokerCheck before engaging",
                         "bio": str(item.get("bio") or "")[:300] or None,

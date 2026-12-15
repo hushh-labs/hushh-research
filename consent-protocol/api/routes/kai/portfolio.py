@@ -2713,7 +2713,6 @@ async def _portfolio_import_stream_generator(
                     "message": "Processing uploaded file...",
                 },
             )
-            await asyncio.sleep(0.1)
 
             logger.info(
                 "SSE: Portfolio import model=%s strict_json=true adk_single_turn=true",

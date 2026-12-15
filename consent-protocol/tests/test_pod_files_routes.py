@@ -41,7 +41,7 @@ async def test_scheduled_owner_control_refuses_device_and_read_only_app(
         await world.admit(subject, _binding(subject, scopes=scopes))
         for subject, scopes in [
             (reader, ["pod.status"]),
-            (writer, ["pod.status", "pod.act", "files.manage"]),
+            (writer, ["pod.status", "pod.act", "files.manage", "pkm.read"]),
             (device, ["puppy.inference"]),
         ]
     ]
@@ -83,11 +83,22 @@ async def test_scheduled_owner_control_refuses_device_and_read_only_app(
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
         listing = client.get("/api/one/pod/tasks", headers=headers)
         assert [row["id"] for row in listing.json()["tasks"]] == [created.json()["id"]]
-        assert listing.json()["goal_links_available"] is True
+        # A status-only client cannot link a private goal in any environment.
+        assert listing.json()["goal_links_available"] is False
         monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
         monkeypatch.setenv("HUSSH_DEPLOY_ENV", "dev")
         other = client.get("/api/one/pod/tasks", headers=headers)
-        assert other.status_code == 200 and "goal_links_available" not in other.json()
+        assert other.status_code == 200 and other.json()["goal_links_available"] is False
+        assert client.get("/api/one/pod/tasks?goal_for=private", headers=headers).status_code == 403
+        # The admitted owner can review linked runs only with the One capability.
+        owner_headers = {"Authorization": "Bearer " + tokens[1][0]}
+        runtime.capabilities["agent_one.execute_task.v1"] = capability
+        for lane in ("dev", "uat", "production"):
+            monkeypatch.setenv("HUSHH_DEPLOY_ENV", lane)
+            own = client.get("/api/one/pod/tasks", headers=owner_headers)
+            assert own.json()["goal_links_available"] is True
+            linked = client.get("/api/one/pod/tasks?goal_for=private", headers=owner_headers)
+            assert linked.json() == {"goal_id": "private", "tasks": []}
         invalid = client.post(
             "/api/one/pod/tasks",
             headers={"Authorization": "Bearer " + tokens[1][0]},

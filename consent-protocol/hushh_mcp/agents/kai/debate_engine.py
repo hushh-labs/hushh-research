@@ -1173,15 +1173,24 @@ class DebateEngine:
         if any(bool(getattr(item, "analysis_degraded", False)) for item in insights):
             return False
 
-        votes = {
+        votes = [
             self._recommendation_to_decision(str(getattr(item, "recommendation", "") or ""))
             for item in insights
-        }
-        if len(votes) != 1:
-            return False
-
-        min_confidence = min(float(getattr(item, "confidence", 0.0) or 0.0) for item in insights)
-        return min_confidence >= 0.65
+        ]
+        # Skip Round-2 rebuttal when all 3 agree OR when a clear 2-of-3 majority
+        # agrees without direct opposing buy-vs-reduce conflict (cuts 40-60s wait).
+        unique_votes = set(votes)
+        if len(unique_votes) == 1:
+            min_confidence = min(
+                float(getattr(item, "confidence", 0.0) or 0.0) for item in insights
+            )
+            return min_confidence >= 0.55
+        if len(unique_votes) == 2 and not ({"buy", "reduce"}.issubset(unique_votes)):
+            mean_confidence = sum(
+                float(getattr(item, "confidence", 0.0) or 0.0) for item in insights
+            ) / len(insights)
+            return mean_confidence >= 0.58
+        return False
 
     def _recommendation_to_decision(self, recommendation: str) -> DecisionType:
         """Convert agent recommendation to decision type."""
@@ -1242,12 +1251,40 @@ class DebateEngine:
         )
         weighted_confidence = max(0.0, min(1.0, weighted_confidence))
 
-        # Convert score to decisive BUY / HOLD / REDUCE call
+        # Convert score to decisive BUY / HOLD / REDUCE call while respecting
+        # strict specialist majority so a 2-of-3 HOLD never displays a BUY badge.
+        non_degraded_votes = [
+            self._recommendation_to_decision(str(getattr(insight, "recommendation", "") or ""))
+            for insight in insights_map.values()
+            if not getattr(insight, "analysis_degraded", False)
+        ]
+        vote_counts = {
+            "buy": non_degraded_votes.count("buy"),
+            "hold": non_degraded_votes.count("hold"),
+            "reduce": non_degraded_votes.count("reduce"),
+        }
+        strict_majority_needed = (len(non_degraded_votes) // 2) + 1 if non_degraded_votes else 0
+
         if weighted_score >= 0.28:
-            decision = "buy"
+            decision: DecisionType = "buy"
         elif weighted_score <= -0.28:
             decision = "reduce"
         else:
+            decision = "hold"
+
+        if strict_majority_needed > 0 and vote_counts["hold"] >= strict_majority_needed:
+            decision = "hold"
+        elif (
+            strict_majority_needed > 0
+            and vote_counts["buy"] >= strict_majority_needed
+            and decision == "reduce"
+        ):
+            decision = "hold"
+        elif (
+            strict_majority_needed > 0
+            and vote_counts["reduce"] >= strict_majority_needed
+            and decision == "buy"
+        ):
             decision = "hold"
 
         return decision, weighted_confidence

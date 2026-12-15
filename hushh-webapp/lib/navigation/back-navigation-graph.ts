@@ -992,7 +992,9 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        // The page is an `agent` shell (880px). The top bar frame and its tab strip take their
+        // measure from this width, so "profile" left them 16px narrower than the Schedule cards.
+        width: "agent",
         align: "center",
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Calendar" }],
       };

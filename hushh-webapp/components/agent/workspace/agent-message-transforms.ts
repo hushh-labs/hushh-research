@@ -438,7 +438,7 @@ export type AgentWalletWidget =
   | { id: string; anchorMessageId?: string; kind: "add" }
   /** Secrets the device guard kept from an outgoing turn: ids and labels only. */
   | { id: string; anchorMessageId?: string; kind: "secrets"; items: KeptSecretRef[] }
-  | { id: string; anchorMessageId?: string; kind: "list"; summaries: WalletCardSummary[] }
+  | { id: string; anchorMessageId?: string; kind: "list"; summaries: WalletCardSummary[]; choose?: boolean }
   | {
       id: string;
       anchorMessageId?: string;

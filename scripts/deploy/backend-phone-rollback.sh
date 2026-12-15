@@ -47,5 +47,18 @@ deploy_phone_phase() {
   _PHONE_DEPLOY_PHASE="${phase}" stage_phone_rollback "${fallback_sha}" "${fallback_image}" "${deploy_env}" "${project}" "${no_traffic}" "$@"
   # A qualified cold reader is a checkpoint, never permission to create primary.
   if [[ "${phase}" == cold ]]; then return 0; fi
+  if [[ -n "${_DARK_EDGE_ROUTE:-}" ]]; then
+    local arg replaced=0
+    local -a primary=()
+    for arg in "$@"; do
+      if [[ "$arg" == --set-env-vars=* ]]; then
+        arg="--set-env-vars=^|^${dark_candidate_env:?missing dark bindings}"
+        replaced=$((replaced + 1))
+      fi
+      primary+=("$arg")
+    done
+    [[ $replaced == 1 ]] || return 1
+    set -- "${primary[@]}"
+  fi
   "$@"
 }

@@ -65,7 +65,12 @@ from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 # ---------------------------------------------------------------------------
 
 
-def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean() -> None:
+@pytest.mark.parametrize("finance", ["false", "true"])
+def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
+    monkeypatch: pytest.MonkeyPatch, finance: str
+) -> None:
+    # The Dev and UAT default used to append a second finance playbook to every turn.
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", finance)
     ctx_a = SimpleNamespace(
         state={
             STATE_EXECUTION_SURFACE: "typed_chat",
@@ -114,6 +119,7 @@ def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean() -> No
     assert "Finance -> Portfolio -> Find an advisor" not in blocks_a.instruction
     assert "Finance -> Portfolio -> Find an advisor" not in blocks_b.instruction
     assert len(blocks_b.context) < 4_500
+    assert "run_portfolio_optimizer" not in blocks_b.context
 
     # Layer 3 carries volatile per-turn context strictly after Layer 1.
     assert "Prefers concise briefs." not in blocks_b.stable
@@ -143,6 +149,7 @@ def test_strengthened_single_source_domain_skills_cover_required_playbooks() -> 
     assert "Apple Pay and Google Pay" in fin
     assert "cannot sync automatically" in fin
     assert "wallet.add" in fin
+    assert "run_portfolio_optimizer" in fin
     assert "older than 30 days" in fin
     assert "FinanceShareProposal" in fin
     assert "Never ask the owner to type a full card number, CVV, or PIN in chat" in fin
@@ -264,8 +271,9 @@ def test_zero_dead_letter_client_directives_across_backend_and_frontend() -> Non
         "circle_chat.send",
         "advisor_reviews.create",
         "earnings.update_request_pricing",
-        "goals.save_direct",
     )
+    # A generic directive cannot authorize a private goal write.
+    assert not _is_allowed_client_directive_action("goals.save_direct")
     for action_id in required_directives:
         assert _is_allowed_client_directive_action(action_id), f"Backend blocked {action_id}"
         assert f'"{action_id}"' in client_src, f"Client label missing for {action_id}"

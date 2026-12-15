@@ -648,8 +648,8 @@ export async function dispatchA2uiSurfaceIntent(
   if (head.startsWith("goals.")) {
     const action = head.slice("goals.".length);
     if (action === "confirm_plan") {
-      emitFollowUp(ctx, "Save and activate this goal plan.");
-      return { handled: true, domain: "goals", action };
+      ctx.notifyError?.("This preview cannot save a goal. Ask One to review the goal again.");
+      return { handled: true, domain: "goals", action: "review_unavailable" };
     }
     if (action === "edit_plan") {
       if (ctx.onOpenProgressiveEditor) {
@@ -670,13 +670,9 @@ export async function dispatchA2uiSurfaceIntent(
 
   if (head.startsWith("schedules.")) {
     const action = head.slice("schedules.".length);
-    if (action === "confirm_proposal") {
-      emitFollowUp(ctx, "Confirm and activate this recurring schedule.");
-      return { handled: true, domain: "schedules", action };
-    }
-    if (action === "dismiss_proposal") {
-      emitFollowUp(ctx, "Cancel this recurring schedule proposal.");
-      return { handled: true, domain: "schedules", action };
+    if (action === "confirm_proposal" || action === "dismiss_proposal") {
+      ctx.notifyError?.("This preview cannot change a schedule. Ask One to review the timing again.");
+      return { handled: true, domain: "schedules", action: "review_unavailable" };
     }
   }
 

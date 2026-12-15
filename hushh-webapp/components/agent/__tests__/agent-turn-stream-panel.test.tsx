@@ -95,6 +95,26 @@ import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
 import { HoldingsSurfaceSpecimen } from "@/components/design-system/holdings-surface-specimen";
 import { driveOwnerCompileKey } from "@/lib/agent/connector-read-receipt";
 
+it("shows a browser observation without stale controls or an executable bridge", () => {
+  const nativeSurfaces = applyA2uiMessage(new Map(), {
+    version: "1.0", createSurface: {
+      catalogId: ONE_A2UI_CATALOG, surfaceId: "browser",
+      components: [
+        { id: "root", component: "SurfaceCard", title: "Private Browser", children: ["preview"] },
+        { id: "preview", component: "LivePreviewFrame", title: "Private Browser",
+          taskId: "browser_" + "a".repeat(32), phase: "running", openIntent: "open_browser_split_pane",
+          haltIntent: "halt_browser_agent" },
+      ],
+    },
+  });
+  const bridge = vi.fn();
+  render(<AgentTurnStreamPanel streamEvents={[]} responseText="" isStreaming={false}
+    nativeSurfaces={nativeSurfaces} onA2uiBridgeReady={bridge} />);
+  expect(screen.getByText(/Private Browser · Last update · Running/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Open browser|Stop/ })).toBeNull();
+  expect(bridge).not.toHaveBeenCalled();
+});
+
 it("opens a native statement picker only for a live owner action message", async () => {
   const nativeSurfaces = applyA2uiMessage(new Map(), {
     version: "1.0", createSurface: {

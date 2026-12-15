@@ -1,5 +1,6 @@
 import { invalidateInvitationSnapshots } from "./calendar-invitations-resource";
 import { invalidateInsightsSnapshots } from "./calendar-insights-resource";
+import { invalidateScheduleSnapshots } from "./calendar-schedule-resource";
 import { CacheService } from "@/lib/services/cache-service";
 
 export const calendarRefreshKey = (ownerId: string) => `calendar-schedule-refresh:${ownerId}`;
@@ -8,5 +9,6 @@ export const calendarRefreshKey = (ownerId: string) => `calendar-schedule-refres
 export function notifyCalendarChanged(ownerId: string) {
   invalidateInvitationSnapshots(ownerId);
   invalidateInsightsSnapshots(ownerId);
+  invalidateScheduleSnapshots(ownerId);
   CacheService.getInstance().set(calendarRefreshKey(ownerId), Date.now(), 60_000);
 }

@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { ArrowRight, Pause, Play } from "@/components/icons";
-import { PortfolioDeclineChart } from "@/components/kai/charts/portfolio-decline-chart";
 import styles from "@/components/kai/shared/finance-workspace.module.css";
 import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
 import {
@@ -54,19 +53,16 @@ export function PortfolioReviewCarousel({ takeaway, model, netDeposits, missing,
   if (scenario.stock || scenario.canShowInvestedScenario) {
     slides.push({
       id: "downside",
-      label: "Downside",
+      label: "Stress check",
       content: (
-        <div className={styles.portfolioScenarioSlide}>
-          <div className={styles.portfolioScenarioCopy}>
-            <h3 className={styles.portfolioSlideTitle}>
-              {scenario.stock ? "Largest stock down 20%" : "Investments down 20%"}
-            </h3>
-            <p className={styles.portfolioScenarioResult}>
-              <strong>−{(scenario.weight * DROP).toFixed(1)}%</strong>
-              <span>estimate if other holdings stay flat</span>
-            </p>
-          </div>
-          <PortfolioDeclineChart drop={DROP} compact />
+        <div className={styles.portfolioScenarioCopy}>
+          <h3 className={styles.portfolioSlideTitle}>
+            Hypothetical check (not an actual loss)
+          </h3>
+          <p className={styles.portfolioReviewTakeaway}>
+            If {scenario.stock ? scenario.stock.name : "your investments"} dropped {DROP}%, your total portfolio would dip by about{" "}
+            <strong>{(scenario.weight * DROP).toFixed(1)}%</strong> while cash stayed steady.
+          </p>
         </div>
       ),
     });

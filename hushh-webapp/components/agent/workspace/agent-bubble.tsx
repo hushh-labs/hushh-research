@@ -437,6 +437,7 @@ export const AgentBubble = memo(function AgentBubble({
   const isUser = message.role === "user";
   const isStreaming = message.status === "streaming";
   const isError = message.status === "error";
+  const retryLabel = isError ? "Try again" : "Regenerate response";
   const thinkingSummary =
     !isUser &&
     !isError &&
@@ -606,12 +607,11 @@ export const AgentBubble = memo(function AgentBubble({
           onClick={onRetry}
           disabled={retryDisabled}
           className="relative ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-2 text-xs font-medium text-[rgba(0,0,0,0.46)] transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-45 dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200"
-          aria-label="Try again"
-          title="Try again"
+          aria-label={retryLabel}
+          title={retryLabel}
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          {/* One line everywhere: it wrapped to two lines beside the bubble. */}
-          <span>Try again</span>
+          {isError ? <span>{retryLabel}</span> : null}
           <MaterialRipple variant="none" effect="glass" disabled={retryDisabled} />
         </button>
       ) : null}
@@ -890,7 +890,9 @@ export const AgentBubble = memo(function AgentBubble({
       data-message-sent-at={safeIsoTimestamp(message.sentAtMs)}
       className={cn(
         "flex w-full items-start gap-2",
-        animateEntrance && !message.restoredFromHistory && "motion-step-enter",
+        // The status dots and streamed text animate inside one stable row.
+        // Translating their parent moves the first line during a fast reply.
+        isUser && animateEntrance && !message.restoredFromHistory && "motion-step-enter",
         isUser ? "justify-end" : "justify-start",
       )}
     >

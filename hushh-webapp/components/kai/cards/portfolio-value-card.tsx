@@ -14,14 +14,17 @@ export function PortfolioPlaidSyncDate({ syncedAt }: { syncedAt: string | null }
   return formatPlaidBalanceDate(syncedAt, now);
 }
 
-export function PortfolioValueCard({ source, importLabel, value, invested, cash, change, changePct, period, action, currency = "USD", onOpenPerformance }: {
+export function PortfolioValueCard({ source, importLabel, value, invested, investedLabel = "Invested", cash, unitemizedBalance, change, changePct, changeLabel = "since you bought", period, action, currency = "USD", onOpenPerformance }: {
   source: string;
   importLabel?: PortfolioImportLabel;
   value: number;
   invested: number | null;
+  investedLabel?: string;
   cash: number | null;
+  unitemizedBalance?: number | null;
   change: number | null;
   changePct: number | null;
+  changeLabel?: string;
   period: ReactNode;
   action?: ReactNode;
   currency?: string | null;
@@ -50,19 +53,25 @@ export function PortfolioValueCard({ source, importLabel, value, invested, cash,
             <span className={styles.portfolioHeroChange}>
               {change > 0 ? "+" : change < 0 ? "−" : ""}{money(Math.abs(change))}
               {changePct != null ? ` · ${changePct > 0 ? "+" : ""}${changePct.toFixed(2)}%` : ""}
-            </span>{" balance change"}
+            </span>{" "}{changeLabel}
           </p>
         ) : null}
         <p className={styles.portfolioHeroMeta}>{period}</p>
         <dl className={styles.portfolioTotals} aria-label="Portfolio balance summary" role="group">
           <div>
-            <dt>Invested</dt>
+            <dt>{investedLabel}</dt>
             <dd>{invested === null ? "Unavailable" : money(invested)}</dd>
           </div>
           <div>
             <dt>Cash</dt>
             <dd>{cash === null ? "Unavailable" : money(cash)}</dd>
           </div>
+          {typeof unitemizedBalance === "number" && Number.isFinite(unitemizedBalance) && Math.abs(unitemizedBalance) >= 1 ? (
+            <div>
+              <dt>Other / pending</dt>
+              <dd>{money(unitemizedBalance)}</dd>
+            </div>
+          ) : null}
         </dl>
       </SurfaceCardContent>
     </SurfaceCard>

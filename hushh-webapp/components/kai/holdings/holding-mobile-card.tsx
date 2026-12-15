@@ -25,7 +25,7 @@ export interface HoldingMobileCardViewModel {
   symbol: string;
   name: string;
   currency?: string;
-  marketValue: number;
+  marketValue: number | null;
   shares: number;
   gainLossValue: number | null;
   gainLossPct: number | null;
@@ -39,7 +39,7 @@ export interface HoldingMobileCardViewModel {
   valuationKind?: "statement" | "linked";
   identifierType?: "ticker" | "cusip" | "derived";
   showCompanyLogo?: boolean;
-  portfolioWeightPct: number;
+  portfolioWeightPct: number | null;
   sector: string | null;
   isCash: boolean;
   pendingDelete: boolean;

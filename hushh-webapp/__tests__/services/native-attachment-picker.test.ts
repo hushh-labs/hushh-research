@@ -54,4 +54,3 @@ describe("Native attachment selection results", () => {
     expect(result![0]).toMatchObject({ name: "report.pdf", type: "application/pdf", size: blob.size });
   });
 });
-

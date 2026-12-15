@@ -248,6 +248,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
     profileState.personRef === resolvedPersonRef ? profileState.profile
       : initialProfile?.personRef === resolvedPersonRef ? initialProfile : null;
   const profileMissing = profileState.personRef === resolvedPersonRef && profileState.missing === true;
+  const [connectConfirmOpen, setConnectConfirmOpen] = useState(false);
   const [publicReadFailed, setPublicReadFailed] = useState(false);
   const publicProfileUnavailable = profileMissing || publicReadFailed;
   const nativeTestDataState = profile
@@ -960,7 +961,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
   const packets = usePersonProfilePackets({ signedIn: Boolean(user), personRef: resolvedPersonRef,
     ownerName: profile?.displayName || "this person", relationship: relationship?.status,
     privateCatalog: viewerProfile?.relationship.status === "connected" && isVaultUnlocked && packetCatalogAvailable,
-    connecting: relationshipBusy, onConnect: () => updateRelationship("connect"), onUnlock: () => setShowUnlockDialog(true) });
+    connecting: relationshipBusy, onConnect: async () => { setConnectConfirmOpen(true); }, onUnlock: () => setShowUnlockDialog(true) });
 
   const surfaceActions = useMemo(() => {
     if (!viewerProfile) return [];
@@ -1196,7 +1197,7 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
                     variant="blue-gradient"
                     effect="fill"
                     disabled={relationshipBusy}
-                    onClick={() => void updateRelationship("connect")}
+                    onClick={() => setConnectConfirmOpen(true)}
                     data-voice-control-id="person-profile-connect"
                     className={styles.relationship}
                   >
@@ -1223,6 +1224,50 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
         />
 
         {packets.content}
+
+        <Dialog open={connectConfirmOpen} onOpenChange={setConnectConfirmOpen}>
+          <DialogContent className="sm:max-w-md" data-testid="person-profile-connect-confirm-dialog">
+            <DialogHeader>
+              <DialogTitle>Review connection request</DialogTitle>
+              <DialogDescription>
+                Confirm before sending a connection request to{" "}
+                <strong>{profile.displayName || "this person"}</strong>.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2 text-sm text-muted-foreground">
+              <p>
+                Sending this request shares only your profile name so you can connect. Your
+                portfolio and private vault records are never shared unless you separately review
+                and approve sharing them.
+              </p>
+            </div>
+            <DialogFooter className="gap-2 sm:gap-2">
+              <Button
+                type="button"
+                variant="none"
+                effect="fade"
+                size="compact"
+                onClick={() => setConnectConfirmOpen(false)}
+              >
+                Don&apos;t send
+              </Button>
+              <Button
+                type="button"
+                variant="blue-gradient"
+                effect="fill"
+                size="compact"
+                disabled={relationshipBusy}
+                data-testid="person-profile-connect-confirm-send"
+                onClick={() => {
+                  setConnectConfirmOpen(false);
+                  void updateRelationship("connect");
+                }}
+              >
+                Send request
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
         {!user && !authLoading ? (
           <SectionCard className={styles.signIn}>

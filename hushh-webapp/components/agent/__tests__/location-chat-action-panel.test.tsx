@@ -978,3 +978,47 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   expect(await screen.findByRole("button", { name: "Send check-in" })).toBeVisible();
 });
 
+test("conversational list_shares emits empty share status text via onConversationText", async () => {
+  vi.clearAllMocks();
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([{ label: "Location", targets: [] }]);
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "list-empty-1", action: "list_shares", direction: "outgoing", conversation: true }}
+      ownerId="owner"
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onConversationText={text}
+    />,
+  );
+  await waitFor(() =>
+    expect(text).toHaveBeenCalledWith("list-empty-1", "There are no active location shares."),
+  );
+});
+
+test("setup-required first-use proposal clears placeholder conversation text while showing setup card", async () => {
+  vi.clearAllMocks();
+  vi.mocked(getLocationAccountSettings).mockResolvedValueOnce({
+    sharing_state: "unset",
+    sharing_consent_accepted_at: null,
+  } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "setup-text-1", action: "share_private", people: ["Neelesh"], durationHours: 0.25, conversation: true }}
+      ownerId="owner"
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onFirstUse={vi.fn(async () => true)}
+      onConversationText={text}
+    />,
+  );
+  expect(await screen.findByText("Set up Location first")).toBeVisible();
+  await waitFor(() =>
+    expect(text).toHaveBeenCalledWith("setup-text-1", "Set up Location before running this action."),
+  );
+});
+

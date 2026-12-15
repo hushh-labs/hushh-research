@@ -14,7 +14,13 @@
  * duplicate backend grants/requests or duplicate opaque thread messages.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { FlowActionGroup } from "@/components/app-ui/flow-actions";
+import {
+  IllustratedRequestContent,
+  IllustratedRequestBody,
+  IllustratedRequestActions,
+} from "@/components/app-ui/illustrated-request-dialog";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import {
@@ -108,9 +114,9 @@ function tagEnvelopePrecision(
 }
 
 const FORMAT_OPTIONS: Array<{ value: AnswerFormatPreference; label: string }> = [
-  { value: "either", label: "Answer or doc" },
-  { value: "pdf", label: "Document / PDF" },
-  { value: "structured", label: "Scoped answer" },
+  { value: "either", label: "Either" },
+  { value: "pdf", label: "Document" },
+  { value: "structured", label: "Answer" },
 ];
 
 type LocationDurationChoice = "1" | "4" | "24" | "until_stopped";
@@ -152,6 +158,8 @@ export function DirectMessageAnswerRequestDialog({
   onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
 }) {
   const { user } = useAuth();
+  const questionId = useId();
+  const questionHintId = useId();
   const [question, setQuestion] = useState("");
   const [formatPreference, setFormatPreference] =
     useState<AnswerFormatPreference>("either");
@@ -222,18 +230,21 @@ export function DirectMessageAnswerRequestDialog({
 
   return (
     <Dialog modal open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
-      <TaskDialogContent className="consent-presentation-surface">
-        <TaskSurfaceHeader>
-          <DialogTitle>Request answer or document from {peerDisplayName}</DialogTitle>
-          <DialogDescription>
-            {peerDisplayName} reviews your request first and taps Prepare with One when ready. No background wake-ups or silent access.
-          </DialogDescription>
-        </TaskSurfaceHeader>
-        <TaskSurfaceBody>
-          <div className="space-y-3">
-            <label className="block space-y-1.5 text-sm font-medium">
-              What do you need?
+      <IllustratedRequestContent
+        className="consent-presentation-surface"
+        intent={formatPreference === "pdf" ? "files" : "question"}
+        title={formatPreference === "pdf" ? "Request a document" : "Ask a question"}
+        description={`To ${peerDisplayName}`}
+        showCloseButton={!submitting}
+      >
+        <IllustratedRequestBody>
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <label htmlFor={questionId} className="block font-medium">
+                {formatPreference === "pdf" ? "Which document do you need?" : "Your question"}
+              </label>
               <Textarea
+                id={questionId}
                 value={question}
                 onChange={(event) => {
                   setQuestion(event.target.value);
@@ -243,16 +254,17 @@ export function DirectMessageAnswerRequestDialog({
                 rows={3}
                 minLength={6}
                 maxLength={500}
-                placeholder="e.g. Please share your latest W-9 PDF or confirm your current billing address."
+                placeholder={formatPreference === "pdf" ? "For example, your latest statement." : "What would you like to know?"}
+                aria-describedby={trimmed.length > 0 && trimmed.length < 6 ? questionHintId : undefined}
                 data-testid="dm-answer-request-input"
               />
-              <span className="text-xs font-normal text-muted-foreground">
-                At least 6 characters. Shared as a live encrypted card in this thread.
-              </span>
-            </label>
+              {trimmed.length > 0 && trimmed.length < 6 ? (
+                <p id={questionHintId} className="text-xs text-muted-foreground">Use at least 6 characters.</p>
+              ) : null}
+            </div>
 
             <fieldset disabled={submitting} className="space-y-1.5">
-              <legend className="text-sm font-medium">Preferred format</legend>
+              <legend className="font-medium">Response</legend>
               <SegmentedControl
                 ariaLabel="Preferred format"
                 value={formatPreference}
@@ -260,9 +272,11 @@ export function DirectMessageAnswerRequestDialog({
                 onValueChange={(value) =>
                   setFormatPreference(value as AnswerFormatPreference)
                 }
-                size="sm"
+                className="h-auto w-full [&>button]:min-h-11"
               />
             </fieldset>
+
+            <p className="text-sm text-muted-foreground">They choose what to share.</p>
 
             {error ? (
               <p role="alert" className="text-sm text-destructive">
@@ -270,29 +284,37 @@ export function DirectMessageAnswerRequestDialog({
               </p>
             ) : null}
           </div>
-        </TaskSurfaceBody>
-        <TaskSurfaceFooter>
-          <Button
-            type="button"
-            variant="none"
-            effect="fade"
-            disabled={submitting}
-            onClick={() => onOpenChange(false)}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="button"
-            variant="blue-gradient"
-            effect="fill"
-            disabled={!canSubmit}
-            onClick={() => void handleSubmit()}
-            data-testid="dm-answer-request-submit"
-          >
-            {submitting ? "Sending…" : "Send request"}
-          </Button>
-        </TaskSurfaceFooter>
-      </TaskDialogContent>
+        </IllustratedRequestBody>
+        <IllustratedRequestActions>
+          <FlowActionGroup
+            secondary={
+              <Button
+                type="button"
+                data-consent-role="primary-action"
+                variant="none"
+                effect="fade"
+                disabled={submitting}
+                onClick={() => onOpenChange(false)}
+              >
+                Cancel
+              </Button>
+            }
+            primary={
+              <Button
+                type="button"
+                data-consent-role="primary-action"
+                variant={canSubmit ? "blue-gradient" : "muted"}
+                effect="fill"
+                disabled={!canSubmit}
+                onClick={() => void handleSubmit()}
+                data-testid="dm-answer-request-submit"
+              >
+                {submitting ? "Sending…" : "Send request"}
+              </Button>
+            }
+          />
+        </IllustratedRequestActions>
+      </IllustratedRequestContent>
     </Dialog>
   );
 }
