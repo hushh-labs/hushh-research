@@ -120,7 +120,7 @@ production reset; production promotion remains pending.
 - **Check the installed reader before replay.** Migration 483 pins Matrix #448.
   A subsequent Matrix rollout can replace those functions independently of One.
   Have the established SQL owner run Matrix's read-only
-  `scripts/verify-referral-projection.sql` and compare the three signatures,
+  [projection verifier](https://github.com/hushh-labs/hussh-matrix-dashboard/blob/b69d7e2f7794083e4c836bb4cc71cab9351d5953/scripts/verify-referral-projection.sql) and compare the three signatures,
   definitions, owners and grants with the release being preserved. The original
   failure message can also indicate an unexpected definition or security setting.
 - **Preserve the reviewed successor.** For Matrix
