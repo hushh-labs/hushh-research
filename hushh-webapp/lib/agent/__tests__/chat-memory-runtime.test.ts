@@ -243,6 +243,7 @@ describe("incremental owner chat memory", () => {
       expect(pod.mock.calls[0]?.[0]).toBe("files/wiki/overview");
       const writes = pod.mock.calls.filter(([, init]) => init?.method !== "GET");
       expect(writes.map(([path]) => path)).toEqual(save ? ["files/wiki/migrate"] : []);
+      if (save) expect(JSON.parse(String(writes[0]?.[1]?.body))).not.toHaveProperty("chat_key_verified");
     } finally {
       pod.mockRestore();
       privateMode.mockRestore();
