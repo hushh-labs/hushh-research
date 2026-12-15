@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Search, X, CalendarDays } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
@@ -24,6 +25,10 @@ import { FeedRow } from "./feed-row";
 import { FeedActionableRow } from "./feed-actionable-row";
 import { FeedFinanceSearch } from "./feed-finance-search";
 import { FeedDriveSearch } from "./feed-drive-search";
+const FEED_SCOPE_OPTIONS = [
+    { value: "", label: "All agents" },
+    ...availableFeedScopes.map(([id, item]) => ({ value: id, label: item.label })),
+];
 type SearchResult = Awaited<ReturnType<typeof FeedService.searchActivity>>;
 function dateBoundary(value: string, next = false): string | null {
     if (!value)
@@ -311,18 +316,15 @@ export function FeedActivitySearch({ ownerId, getToken, isCurrent, onOpen, onMod
           </div>
           {open ? (
             <>
-              <select
+              <MorphyCombobox
                 aria-label="Agent scope"
+                size="sm"
                 value={scope}
-                onChange={event => selectScope(event.target.value)}
-                className="h-10 min-w-0 max-w-[136px] rounded-full border border-[color:var(--app-card-border-standard)] bg-background px-2.5 text-sm sm:h-9"
+                onValueChange={selectScope}
+                options={FEED_SCOPE_OPTIONS}
+                className="h-10 min-w-0 w-auto max-w-[144px] rounded-full border-[color:var(--app-card-border-standard)] bg-background px-2.5 text-sm shadow-none sm:h-9"
                 data-voice-control-id="feed.search.scope"
-              >
-                <option value="">All agents</option>
-                {availableFeedScopes.map(([id, item]) => (
-                  <option key={id} value={id}>{item.label}</option>
-                ))}
-              </select>
+              />
               <Button
                 type="button"
                 variant="ghost"

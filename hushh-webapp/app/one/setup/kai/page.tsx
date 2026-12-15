@@ -292,7 +292,7 @@ function KaiOnboardingPageContent({
       } catch (error) {
         console.warn("[OneOnboardingPage] Failed to load onboarding:", error);
         if (!cancelled) {
-          setLoadError("Couldn't load onboarding state. Please retry.");
+          setLoadError("Check your connection and try again.");
           setStage("loading");
         }
       }

@@ -97,8 +97,8 @@
 .view > svg.dateGlyph { left: 10px; width: 20px; height: 20px; }
 .view > svg:last-child { left: auto; right: 10px; width: 11px; height: 11px; transform: rotate(90deg); }
 .stepper { display: inline-flex; }
-.step, .today { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #fff; }
-.today { padding-inline: .7rem; font-size: .9375rem; }
+.step, .today { display: grid; place-items: center; min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #fff; }
+.today { padding-inline: .65rem; font-size: .875rem; }
 .step:hover, .today:hover { background: rgb(255 255 255 / .14); }
 .step:disabled, .today:disabled { opacity: .45; }
 .hero :is(button, select):focus-visible { outline: 2px solid #fff; outline-offset: -3px; }

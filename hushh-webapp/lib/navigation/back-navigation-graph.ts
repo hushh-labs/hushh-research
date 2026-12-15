@@ -20,6 +20,7 @@
 
 import {
   buildOneSetupCapabilityRoute,
+  buildOneVaultRoute,
   KAI_MARKET_PATH,
   normalizeInternalRouteHref,
   resolveOnboardingCapabilityForRoute,
@@ -193,6 +194,7 @@ export function profileOriginCrumbLabel(backHref: string): string {
     [ROUTES.PKM]: "Memory",
     [ROUTES.PKM_RECENT]: "Recently learned",
     [ROUTES.PKM_LOGINS]: "Website logins",
+    [ROUTES.ONE_VAULT]: "Vault & Secrets",
     [ROUTES.PKM_LOCATION]: "Location",
     [ROUTES.PKM_LOCATION_DETAIL]: "Detail",
     [ROUTES.ONE_MARKETPLACE]: "Marketplace",
@@ -1075,11 +1077,28 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     },
   },
   {
+    id: "one-vault",
+    resolve: (pathname, searchParams) => {
+      if (pathname !== ROUTES.ONE_VAULT) return undefined;
+      const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
+      return {
+        backHref: originHref || ROUTES.PKM,
+        width: "profile",
+        align: "center",
+        suppressFallbackTitle: true,
+        items: [
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
+          { label: "Vault & Secrets" },
+        ],
+      };
+    },
+  },
+  {
     id: "pkm-logins",
     resolve: (pathname) => {
       if (pathname !== ROUTES.PKM_LOGINS) return undefined;
-      return { backHref: ROUTES.PKM, width: "profile", align: "center", items: [
-        { label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Memory", href: ROUTES.PKM }, { label: "Website logins" },
+      return { backHref: buildOneVaultRoute("logins"), width: "profile", align: "center", items: [
+        { label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Vault & Secrets", href: ROUTES.ONE_VAULT }, { label: "Website logins" },
       ] };
     },
   },

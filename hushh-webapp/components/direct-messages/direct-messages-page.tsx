@@ -17,6 +17,7 @@ import { writeLastMessagesSelection, type LastMessagesSelection } from "@/lib/di
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { commitThemeTransition } from "@/lib/theme/theme-preference";
 import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
 import { captureNativePhotos, pickNativeIosFiles, NativeAttachmentReadError } from "@/lib/services/native-attachment-picker";
@@ -2181,7 +2182,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       type="button"
       className={styles.refreshButton}
       aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
-      onClick={() => setTheme(nextThemeMode)}
+      onClick={() => commitThemeTransition(nextThemeMode, () => setTheme(nextThemeMode))}
     >
       {normalizedThemeMode === "light" ? (
         <SunIcon className="h-5 w-5" aria-hidden="true" />
