@@ -15379,7 +15379,7 @@ export function OneLocationAgentPageContent({
                             value={selectedRecipientId}
                             onValueChange={addShareRecipient}
                           >
-                            <SelectTrigger className="h-11 w-full rounded-[14px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
+                            <SelectTrigger className="h-10 min-h-10 w-full rounded-[12px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
                               <SelectValue placeholder="Select verified person" />
                             </SelectTrigger>
                             <SelectContent>
@@ -15397,7 +15397,7 @@ export function OneLocationAgentPageContent({
                             value={durationHours}
                             onValueChange={setDurationHours}
                           >
-                            <SelectTrigger className="h-11 w-full rounded-[14px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
+                            <SelectTrigger className="h-10 min-h-10 w-full rounded-[12px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -15519,7 +15519,7 @@ export function OneLocationAgentPageContent({
                           value={selectedRequestOwnerId}
                           onValueChange={addRequestOwner}
                         >
-                          <SelectTrigger className="h-11 w-full rounded-[14px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
+                          <SelectTrigger className="h-10 min-h-10 w-full rounded-[12px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
                             <SelectValue placeholder="Select owner" />
                           </SelectTrigger>
                           <SelectContent>

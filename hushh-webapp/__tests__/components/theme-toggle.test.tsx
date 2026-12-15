@@ -17,6 +17,7 @@ import { nextThemePreference } from "@/lib/theme/theme-preference";
 describe("ThemeToggleLean", () => {
   beforeEach(() => {
     window.localStorage.clear();
+    delete document.documentElement.dataset.themeTransitioning;
     themeState.theme = "light";
     themeState.resolvedTheme = "dark";
     themeState.setTheme.mockReset();
@@ -95,5 +96,96 @@ describe("ThemeToggleLean", () => {
     unmount();
     render(<ThemeToggleLean />);
     expect(screen.getByRole("radio", { name: "System", checked: true })).toBeInTheDocument();
+  });
+
+  it("commits Dark-to-Light atomically at 0ms without View Transition snapshots, deduplicates pointerdown/click echoes, and cleans up markers after 2 frames", async () => {
+    document.documentElement.classList.add("dark");
+    document.documentElement.classList.remove("light");
+    themeState.theme = "dark";
+    themeState.resolvedTheme = "dark";
+
+    const docWithVt = document as Document & {
+      startViewTransition?: () => unknown;
+    };
+    const startVtSpy = vi.fn();
+    docWithVt.startViewTransition = startVtSpy;
+
+    try {
+      render(<ThemeToggleLean />);
+      await screen.findByRole("radio", { name: "Dark", checked: true });
+      const lightRadio = screen.getByRole("radio", { name: "Light" });
+
+      fireEvent.pointerDown(lightRadio, { button: 0 });
+      // Immediate synchronous 0ms commit:
+      expect(document.documentElement.classList.contains("light")).toBe(true);
+      expect(document.documentElement.classList.contains("dark")).toBe(false);
+      expect(document.documentElement.dataset.themeTransitioning).toBe("true");
+      expect(document.documentElement.dataset.themeVt).toBeUndefined();
+
+      // Trailing click echo does not start a View Transition or break active freeze:
+      fireEvent.click(lightRadio);
+      expect(startVtSpy).not.toHaveBeenCalled();
+      expect(themeState.setTheme).toHaveBeenCalledWith("light");
+
+      await waitFor(() => {
+        expect(document.documentElement.dataset.themeTransitioning).toBeUndefined();
+      });
+    } finally {
+      delete docWithVt.startViewTransition;
+    }
+  });
+
+  it("skips theme freeze when effective color scheme is unchanged (Dark -> System on dark OS)", async () => {
+    document.documentElement.classList.add("dark");
+    document.documentElement.classList.remove("light");
+    themeState.theme = "dark";
+
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query.includes("prefers-color-scheme: dark"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+
+    try {
+      render(<ThemeToggleLean />);
+      await screen.findByRole("radio", { name: "Dark", checked: true });
+      fireEvent.click(screen.getByRole("radio", { name: "System" }));
+
+      expect(document.documentElement.dataset.themeTransitioning).toBeUndefined();
+      expect(themeState.setTheme).toHaveBeenCalledWith("system");
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
+  });
+
+  it("allows immediate reverse interruption (Dark -> Light -> Dark) at 0ms without dropping clicks or premature marker teardown", async () => {
+    document.documentElement.classList.add("dark");
+    document.documentElement.classList.remove("light");
+    themeState.theme = "dark";
+    themeState.resolvedTheme = "dark";
+
+    render(<ThemeToggleLean />);
+    await screen.findByRole("radio", { name: "Dark", checked: true });
+    const lightRadio = screen.getByRole("radio", { name: "Light" });
+    const darkRadio = screen.getByRole("radio", { name: "Dark" });
+
+    fireEvent.click(lightRadio);
+    expect(document.documentElement.classList.contains("light")).toBe(true);
+    expect(document.documentElement.dataset.themeTransitioning).toBe("true");
+
+    // Immediately reverse back to Dark while freeze is active:
+    fireEvent.click(darkRadio);
+    expect(document.documentElement.classList.contains("dark")).toBe(true);
+    expect(document.documentElement.dataset.themeTransitioning).toBe("true");
+
+    await waitFor(() => {
+      expect(document.documentElement.dataset.themeTransitioning).toBeUndefined();
+    });
   });
 });

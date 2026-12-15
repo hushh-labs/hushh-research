@@ -270,4 +270,14 @@ describe("Navbar bottom utilities", () => {
     expect(screen.getByRole("radio", { name: "Feed" })).toBeInTheDocument();
     expect(screen.queryByText("New activity")).toBeNull();
   });
+
+  it("uses the ChatCircle glyph (never Sparkle) for the One orchestrator bottom tab", () => {
+    expect(definitions.chat).toEqual({
+      glyph: "ChatCircle",
+      weight: "fill",
+      selectedWeight: "fill",
+    });
+    expect(renderNavigationArtwork(definitions.chat, false)).toContain("<svg");
+    expect(renderNavigationArtwork(definitions.chat, true)).toContain("<svg");
+  });
 });

@@ -769,7 +769,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       }
     } finally { if (sendAttempt.current === attempt) sendAttempt.current = null; sendLock.current = false; if (active.current) setSending(false); }
   };
-  const latestControl = anchored.current || !atBottom && messages.length ? <Button variant={chatLane ? "text" : "ghost"} size="sm" disabled={jumping} className={chatLane ? quietStyles.action : "min-h-11 rounded-full border border-border bg-card shadow-sm"} onClick={() => {
+  const latestControl = anchored.current || !atBottom && messages.length ? <Button variant={chatLane ? "text" : "ghost"} size="sm" disabled={jumping} className={chatLane ? quietStyles.action : "rounded-full border border-border bg-card shadow-sm"} onClick={() => {
       if (anchored.current) { void showWindow(); return; }
       atBottomRef.current = true;
       if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
@@ -804,7 +804,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       className={chatLane
         ? `${laneStyles.transcript} overflow-y-auto overscroll-contain bg-transparent py-4 sm:py-5`
         : `${inlineStyles.transcript} h-[min(36rem,max(10rem,calc(50dvh-var(--kb-height,0px)-var(--chat-preview-height))))] overflow-y-auto overscroll-contain bg-muted/30 px-3 py-4 sm:h-[min(36rem,max(10rem,calc(48dvh-var(--kb-height,0px)-var(--chat-preview-height))))] sm:px-5 sm:py-5`}>
-      {hasOlder ? <Button variant="text" size="sm" className={`min-h-11 ${chatLane ? quietStyles.action : ""}`} disabled={loadingOlder || refreshing || jumping} onClick={async () => {
+      {hasOlder ? <Button variant="text" size="sm" className={chatLane ? quietStyles.action : undefined} disabled={loadingOlder || refreshing || jumping} onClick={async () => {
         if (!messages.length || loadingOlder || running.current) return;
         rememberReadingPosition(true);
         atBottomRef.current = false; setAtBottom(false);

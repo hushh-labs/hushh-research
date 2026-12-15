@@ -734,14 +734,15 @@ export function RiaClientWorkspace({
 
                     {availableScopeOptions.length > 0 ? (
                       <div className="space-y-2.5">
-                        {availableScopeOptions.map((scope) => {
+                        {availableScopeOptions.map((scope, index) => {
                           const checked = selectedScopes.includes(scope.scope);
+                          const scopeInputId = `ria-client-scope-${index}`;
                           return (
-                            <label htmlFor="ria-client-input-1"
+                            <label htmlFor={scopeInputId}
                               key={scope.scope}
-                              className="flex items-start gap-3 rounded-[20px] border border-border/60 bg-background/70 px-4 py-3"
+                              className="flex cursor-pointer items-start gap-3 rounded-[16px] border border-border/60 bg-background/70 px-4 py-3 transition-colors hover:bg-foreground/[0.02]"
                             >
-                              <Checkbox id="ria-client-input-1"
+                              <Checkbox id={scopeInputId}
                                 checked={checked}
                                 onCheckedChange={(next) => {
                                   const shouldCheck = Boolean(next);
@@ -770,14 +771,15 @@ export function RiaClientWorkspace({
                             No linked accounts are available for account-level approval yet.
                           </div>
                         ) : (
-                          activeAccountBranches.map((branch) => {
+                          activeAccountBranches.map((branch, index) => {
                             const checked = selectedAccountIds.includes(branch.branch_id);
+                            const accountInputId = `ria-client-account-${index}`;
                             return (
-                              <label htmlFor="ria-client-input-2"
+                              <label htmlFor={accountInputId}
                                 key={branch.branch_id}
-                                className="flex items-start gap-3 px-4 py-3"
+                                className="flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-foreground/[0.02]"
                               >
-                                <Checkbox id="ria-client-input-2"
+                                <Checkbox id={accountInputId}
                                   checked={checked}
                                   onCheckedChange={(next) => {
                                     const shouldCheck = Boolean(next);

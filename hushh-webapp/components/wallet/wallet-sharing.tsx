@@ -13,6 +13,7 @@ import { consentEntryToPendingConsent, isInlineDecidableConsentEntry } from "@/l
 import { useVault } from "@/lib/vault/vault-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
 import styles from "./wallet-sharing.module.css";
 import presentationStyles from "./wallet-connect-presentation.module.css";
@@ -23,6 +24,12 @@ import { loadWalletSharing, walletSharingKind } from "@/lib/services/wallet-shar
 import type { ConsentCenterEntry } from "@/lib/services/consent-center-service";
 import type { CardShareContext } from "@/lib/services/wallet-card-share-service";
 import { WalletSharingHistory } from "./wallet-sharing-history";
+
+const WALLET_ACCESS_DURATION_OPTIONS = [
+  { value: "1", label: "1 hour" },
+  { value: "24", label: "24 hours" },
+  { value: "168", label: "7 days" },
+] as const;
 
 export function expiryLabel(value: ConsentCenterEntry["expires_at"]): string {
   if (value == null) return "Check access duration in Manage";
@@ -176,7 +183,21 @@ export function WalletSharing({ cardDetails = false, active = true, getHistoryCo
             {selection.entry.reason ? <div><dt>Reason</dt><dd>{selection.entry.reason}</dd></div> : null}
             {selection.active ? <><div><dt>Status</dt><dd>{selection.entry.status}</dd></div><div><dt>Access expires</dt><dd>{expiryLabel(selection.entry.expires_at)}</dd></div></> : null}
           </dl>
-          {!selection.active ? <label className="block space-y-2 text-[15px] leading-[22px] font-[550]">Access duration<select className={styles.duration} value={duration} disabled={busy} onChange={event => setDuration(Number(event.target.value))}><option value={1}>1 hour</option><option value={24}>24 hours</option><option value={168}>7 days</option></select></label> : null}
+          {!selection.active ? (
+            <div className="space-y-2 text-[15px] leading-[22px] font-[550]">
+              <label htmlFor="wallet-sharing-access-duration" className="block">
+                Access duration
+              </label>
+              <MorphyCombobox
+                id="wallet-sharing-access-duration"
+                value={String(duration)}
+                disabled={busy}
+                onValueChange={(next) => setDuration(Number(next))}
+                options={WALLET_ACCESS_DURATION_OPTIONS}
+                className="rounded-xl border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] font-normal text-[color:var(--app-primary-label)]"
+              />
+            </div>
+          ) : null}
           {walletSharingKind(selection.entry) === "details" ? <p className={styles.warning}><Lock aria-hidden="true" className="size-4 shrink-0" />Full card details are sensitive. Approve only if you trust this requester.</p> : null}
           {!vaultKey ? <p role="status" className="text-[13px] leading-[18px]">Unlock your Wallet before changing access.</p> : null}
           {actionError ? <p role="alert" className="text-[13px] leading-[18px] text-destructive">{actionError}</p> : null}

@@ -119,6 +119,7 @@ function TopShellTabsBody({
   const usesModuleSegmentedTabs =
     tabSet.id === "public" ||
     tabSet.id === "wallet" ||
+    tabSet.id === "vault" ||
     tabSet.id === "calendar" ||
     tabSet.id === "location" ||
     tabSet.id === "connect" ||
@@ -404,7 +405,7 @@ function TopShellTabsBody({
               // second animation chasing the first, retargeted every frame.
               tabSwipeState.pagerOwned
                 ? "transition-none"
-                : "transition-transform duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))]",
+                : "transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
             )}
             style={{
               transform: indicatorTransform,
