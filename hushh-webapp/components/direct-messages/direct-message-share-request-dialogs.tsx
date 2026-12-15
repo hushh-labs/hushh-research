@@ -14,8 +14,9 @@
  * duplicate backend grants/requests or duplicate opaque thread messages.
  */
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
+import { MessageWalletCardSetup } from "./message-wallet-card-setup";
 import {
   IllustratedRequestContent,
   IllustratedRequestBody,
@@ -897,13 +898,38 @@ export function DirectMessageWalletShareDialog({
   const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
 
   const [shareableCards, setShareableCards] = useState<WalletCardSummary[]>([]);
+  const walletVisit = useMemo(() => ({ open, userId, vaultKey, vaultOwnerToken, isVaultUnlocked, peerPersonRef }),
+    [open, userId, vaultKey, vaultOwnerToken, isVaultUnlocked, peerPersonRef]);
+  const currentWalletVisit = useRef(walletVisit); currentWalletVisit.current = walletVisit;
+  const [setup, setSetup] = useState<{ visit: object; mode: "add" | "configure" } | null>(null);
+  const setupMode = setup?.visit === walletVisit ? setup.mode : null;
+  const setupWrite = useRef<{ visit: object; pending: boolean } | null>(null);
+  const setupTrigger = useRef<HTMLButtonElement | null>(null);
+  const walletPicker = useRef<HTMLDivElement | null>(null);
+  const pendingSetupFocus = useRef<object | null>(null);
+  const previousSetup = useRef<{ visit: object; mode: "add" | "configure" | null } | null>(null);
+  const [cardRevision, setCardRevision] = useState(0);
   const [totalCardCount, setTotalCardCount] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [durationValue, setDurationValue] = useState<string>("15");
-  const [loadingCards, setLoadingCards] = useState(false);
+  const [loadingCardRead, setLoadingCards] = useState(false);
+  const [cardSnapshot, setCardSnapshot] = useState<{ visit: object; revision: number } | null>(null);
+  const loadingCards = loadingCardRead || cardSnapshot?.visit !== walletVisit || cardSnapshot.revision !== cardRevision;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attemptRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
+
+  useLayoutEffect(() => {
+    const previous = previousSetup.current;
+    previousSetup.current = { visit: walletVisit, mode: setupMode };
+    if (previous?.visit !== walletVisit) pendingSetupFocus.current = null;
+    else if (previous.mode && !setupMode) pendingSetupFocus.current = walletVisit;
+    if (pendingSetupFocus.current === walletVisit && !setupMode && !loadingCards) {
+      pendingSetupFocus.current = null;
+      const target = setupTrigger.current ?? walletPicker.current?.querySelector<HTMLElement>('button[aria-pressed="true"],button:not([disabled])');
+      target?.focus();
+    }
+  }, [walletVisit, setupMode, loadingCards]);
 
   useEffect(() => {
     if (!open) {
@@ -934,6 +960,7 @@ export function DirectMessageWalletShareDialog({
         );
         setTotalCardCount(summaries.length);
         setShareableCards(eligible);
+        setCardSnapshot({ visit: walletVisit, revision: cardRevision });
         setSelectedCardId((prev) =>
           prev && eligible.some((card) => card.cardId === prev)
             ? prev
@@ -942,7 +969,9 @@ export function DirectMessageWalletShareDialog({
       } catch {
         if (active) {
           setShareableCards([]);
+          setTotalCardCount(0);
           setSelectedCardId(null);
+          setCardSnapshot({ visit: walletVisit, revision: cardRevision });
           setError("Could not load your shareable Wallet cards right now.");
         }
       } finally {
@@ -952,7 +981,7 @@ export function DirectMessageWalletShareDialog({
     return () => {
       active = false;
     };
-  }, [isVaultUnlocked, open, userId, vaultKey, vaultOwnerToken]);
+  }, [isVaultUnlocked, open, userId, vaultKey, vaultOwnerToken, cardRevision, walletVisit]);
 
   const selectedCard = useMemo(
     () => shareableCards.find((card) => card.cardId === selectedCardId) ?? null,
@@ -1054,17 +1083,33 @@ export function DirectMessageWalletShareDialog({
     <Dialog
       modal
       open={open}
-      onOpenChange={(next) => !submitting && onOpenChange(next)}
+      onOpenChange={(next) => {
+        if (!next && setupMode) {
+          if (setupWrite.current?.visit !== walletVisit || !setupWrite.current.pending) setSetup(null);
+          return;
+        }
+        if (!submitting) onOpenChange(next);
+      }}
     >
       <TaskDialogContent className="consent-presentation-surface">
         <TaskSurfaceHeader>
-          <DialogTitle>Share a Wallet card with {peerDisplayName}</DialogTitle>
+          <DialogTitle>{setupMode ? "Set up card sharing" : `Share a Wallet card with ${peerDisplayName}`}</DialogTitle>
           <DialogDescription>
-            Choose a card you allow for sharing. Access is encrypted and expires after the time you choose. You can stop sharing anytime.
+            {setupMode ? "Nothing is sent until you choose Share card." : "Choose a card you allow for sharing. Access is encrypted and expires after the time you choose. You can stop sharing anytime."}
           </DialogDescription>
         </TaskSurfaceHeader>
         <TaskSurfaceBody>
-          <div className="space-y-3">
+          {setupMode ? <MessageWalletCardSetup initialMode={setupMode} peerPersonRef={peerPersonRef}
+            onCancel={() => setSetup(null)} onRetire={() => onOpenChange(false)}
+            onBusyChange={pending => {
+              if (currentWalletVisit.current === walletVisit) setupWrite.current = { visit: walletVisit, pending };
+            }}
+            onConfigured={cardId => {
+              if (currentWalletVisit.current !== walletVisit) return;
+              setSelectedCardId(cardId);
+              setSetup(null);
+              setCardRevision(value => value + 1);
+            }} /> : <div ref={walletPicker} className="space-y-3">
             {!isVaultUnlocked ? (
               <p role="status" className="text-sm text-muted-foreground">
                 Unlock your vault before sharing a Wallet card.
@@ -1074,7 +1119,7 @@ export function DirectMessageWalletShareDialog({
                 Loading shareable cards…
               </p>
             ) : shareableCards.length === 0 ? (
-              <p
+              <><p
                 role="status"
                 data-testid="dm-wallet-share-empty"
                 className="text-sm text-muted-foreground"
@@ -1083,6 +1128,14 @@ export function DirectMessageWalletShareDialog({
                   ? "Your cards are private by default. Allow sharing for a card in your vault to send it here."
                   : "Add a card to your wallet before sharing it here."}
               </p>
+              {error ? <Button ref={setupTrigger} type="button" variant="none" onClick={() => setCardRevision(value => value + 1)}>Retry loading cards</Button>
+                : <Button ref={setupTrigger} type="button" variant="none" disabled={!userId || !vaultKey || !vaultOwnerToken}
+                  onClick={() => {
+                    setSetup({ visit: walletVisit, mode: totalCardCount ? "configure" : "add" });
+                  }}>
+                  {totalCardCount ? "Choose a card" : "Add a card"}
+                </Button>}
+              </>
             ) : (
               <>
                 <div className="space-y-1.5">
@@ -1150,9 +1203,9 @@ export function DirectMessageWalletShareDialog({
                 {error}
               </p>
             ) : null}
-          </div>
+          </div>}
         </TaskSurfaceBody>
-        <TaskSurfaceFooter>
+        {!setupMode ? <TaskSurfaceFooter>
           <Button
             type="button"
             variant="none"
@@ -1172,7 +1225,7 @@ export function DirectMessageWalletShareDialog({
           >
             {submitting ? "Sharing…" : "Share card"}
           </Button>
-        </TaskSurfaceFooter>
+        </TaskSurfaceFooter> : null}
       </TaskDialogContent>
     </Dialog>
   );
