@@ -140,54 +140,11 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
         has_mp = caps["has_mp"]
         has_firms = caps["has_firms"]
 
-        contacts_select = (
-            ", bc.city_area AS contact_city_area, bc.country_code AS contact_country_code"
-            if has_contacts
-            else ", NULL::text AS contact_city_area, NULL::text AS contact_country_code"
-        )
-        contacts_join = (
-            """LEFT JOIN LATERAL (
-                SELECT NULLIF(CONCAT_WS(', ', NULLIF(city, ''), NULLIF(area_locality, '')), '') AS city_area,
-                       NULLIF(country_code, '') AS country_code
-                FROM ria_business_contacts WHERE user_id = r.user_id LIMIT 1
-            ) bc ON true"""
-            if has_contacts
-            else ""
-        )
-        mp_select = (
-            ", mp.location_hint AS mp_location_hint"
-            if has_mp
-            else ", NULL::text AS mp_location_hint"
-        )
-        mp_join = (
-            """LEFT JOIN LATERAL (
-                SELECT NULLIF(location_hint, '') AS location_hint
-                FROM marketplace_public_profiles WHERE user_id = r.user_id LIMIT 1
-            ) mp ON true"""
-            if has_mp
-            else ""
-        )
-        firm_select = (
-            ", fm_firm.legal_name AS firm_legal_name"
-            if has_firms
-            else ", NULL::text AS firm_legal_name"
-        )
-        firm_join = (
-            """LEFT JOIN LATERAL (
-                SELECT NULLIF(rf.legal_name, '') AS legal_name
-                FROM ria_firm_memberships fm
-                JOIN ria_firms rf ON rf.id = fm.firm_id
-                WHERE fm.ria_profile_id = r.id
-                ORDER BY fm.created_at DESC LIMIT 1
-            ) fm_firm ON true"""
-            if has_firms
-            else ""
-        )
-
         batch_rows = (
             conn.execute(
                 text(
-                    f"""SELECT r.user_id,
+                    """SELECT r.id AS ria_profile_id,
+                    r.user_id,
                     p.public_person_ref,
                     r.display_name,
                     COALESCE(to_jsonb(r)->>'advisory_status', r.verification_status, 'draft') AS advisory_status,
@@ -205,9 +162,6 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                     COALESCE(NULLIF(to_jsonb(r)->>'min_engagement_currency', ''), 'USD') AS min_engagement_currency,
                     k.key_id,
                     k.public_key_jwk
-                    {contacts_select}
-                    {mp_select}
-                    {firm_select}
                     FROM ria_profiles r
                     JOIN actor_profiles p ON p.user_id = r.user_id
                     LEFT JOIN LATERAL (
@@ -216,9 +170,6 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
                         WHERE user_id = r.user_id AND status = 'active'
                         ORDER BY created_at DESC LIMIT 1
                     ) k ON true
-                    {contacts_join}
-                    {mp_join}
-                    {firm_join}
                     WHERE r.user_id = ANY(:uids)
                       AND NOT EXISTS (
                         SELECT 1 FROM direct_message_blocks
@@ -232,6 +183,71 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
             .all()
         )
         rows_by_uid: dict[str, Any] = {str(r["user_id"]): r for r in batch_rows}
+
+        contacts_by_uid: dict[str, tuple[str | None, str | None]] = {}
+        if has_contacts and rows_by_uid:
+            contact_rows = (
+                conn.execute(
+                    text(
+                        """SELECT DISTINCT ON (user_id)
+                        user_id,
+                        NULLIF(CONCAT_WS(', ', NULLIF(city, ''), NULLIF(area_locality, '')), '') AS city_area,
+                        NULLIF(country_code, '') AS country_code
+                        FROM ria_business_contacts
+                        WHERE user_id = ANY(:uids)
+                        ORDER BY user_id"""
+                    ),
+                    {"uids": list(rows_by_uid.keys())},
+                )
+                .mappings()
+                .all()
+            )
+            contacts_by_uid = {
+                str(cr["user_id"]): (cr["city_area"], cr["country_code"]) for cr in contact_rows
+            }
+
+        mp_hint_by_uid: dict[str, str | None] = {}
+        if has_mp and rows_by_uid:
+            mp_rows = (
+                conn.execute(
+                    text(
+                        """SELECT DISTINCT ON (user_id)
+                        user_id,
+                        NULLIF(location_hint, '') AS location_hint
+                        FROM marketplace_public_profiles
+                        WHERE user_id = ANY(:uids)
+                        ORDER BY user_id"""
+                    ),
+                    {"uids": list(rows_by_uid.keys())},
+                )
+                .mappings()
+                .all()
+            )
+            mp_hint_by_uid = {str(mr["user_id"]): mr["location_hint"] for mr in mp_rows}
+
+        firm_by_rid: dict[Any, str | None] = {}
+        if has_firms and rows_by_uid:
+            rids = [
+                r["ria_profile_id"] for r in rows_by_uid.values() if r["ria_profile_id"] is not None
+            ]
+            if rids:
+                firm_rows = (
+                    conn.execute(
+                        text(
+                            """SELECT DISTINCT ON (fm.ria_profile_id)
+                            fm.ria_profile_id,
+                            NULLIF(rf.legal_name, '') AS legal_name
+                            FROM ria_firm_memberships fm
+                            JOIN ria_firms rf ON rf.id = fm.firm_id
+                            WHERE fm.ria_profile_id = ANY(:rids)
+                            ORDER BY fm.ria_profile_id, fm.created_at DESC"""
+                        ),
+                        {"rids": rids},
+                    )
+                    .mappings()
+                    .all()
+                )
+                firm_by_rid = {fr["ria_profile_id"]: fr["legal_name"] for fr in firm_rows}
 
         for uid in ordered_candidate_ids:
             row = rows_by_uid.get(uid)
@@ -251,13 +267,9 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
             person_ref = str(row["public_person_ref"])
             if person_ref in seen_person_refs:
                 continue
-            locality = (
-                row["contact_city_area"]
-                or row["contact_country_code"]
-                or row["mp_location_hint"]
-                or None
-            )
-            firm_name = row["firm_legal_name"] or None
+            city_area, country_code = contacts_by_uid.get(uid, (None, None))
+            locality = city_area or country_code or mp_hint_by_uid.get(uid) or None
+            firm_name = firm_by_rid.get(row["ria_profile_id"]) or None
             fee_list = [
                 str(item).strip() for item in (row["fee_structure"] or []) if str(item).strip()
             ]
