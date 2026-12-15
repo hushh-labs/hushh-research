@@ -104,15 +104,15 @@ export function AgentSectionDropdown({
       >
         <Command className="bg-transparent">
           <CommandInput
-            placeholder="search agents..."
+            placeholder="Search agents…"
             data-testid="agent-section-search"
           />
           <CommandList
             id="agent-section-command-list"
-            className="max-h-[calc(100svh-9rem)] px-1 pb-2"
+            className="max-h-[calc(100svh-9rem)] p-1.5"
           >
             <CommandEmpty>No agent found.</CommandEmpty>
-            <CommandGroup heading="agents">
+            <CommandGroup heading="Agents" className="p-0">
               {sections.map((section) => {
                 const active = section.id === currentSection.id;
                 return (
@@ -122,7 +122,7 @@ export function AgentSectionDropdown({
                     onSelect={() => handleNavigate(section)}
                     data-voice-control-id={section.controlId}
                     data-testid={section.controlId}
-                    className="group gap-2 rounded-lg"
+                    className="group gap-2.5 rounded-[16px] px-3"
                   >
                     <AgentSectionIcon
                       id={section.id}

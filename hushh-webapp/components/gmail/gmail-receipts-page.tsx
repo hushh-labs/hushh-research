@@ -2199,6 +2199,7 @@ function MailPageContent({
           onViewChange={setReceiptsView}
           trailingLabel={receiptsView === "all" ? "Activity" : "History"}
           onTrailing={() => setActivityOpen(true)}
+          dockTabsInTopBar={journeyVariant !== "workspace" || standaloneKyc}
         />
       ) : null}
       {isConnected && hasSealedReceiptAccess && receiptsView === "all" ? (

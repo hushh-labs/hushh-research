@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
 import { Bell, BellOff, Loader2, X } from "@/components/icons";
+import { PROFILE_ICONS } from "@/components/icons/profile-icons";
+import { SettingsRow } from "@/components/profile/settings-ui";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -341,6 +343,46 @@ export function FeedPushPromptView({
     voiceControlId ?? (context === "location" ? "one-location-notification-recovery" : undefined);
 
   const isBusy = isRetryingPushRegistration || isRequestingPermission;
+
+  if (context === "settings" && variant === "inline" && !onDismiss) {
+    return (
+      <SettingsRow
+        icon={muted ? PROFILE_ICONS.bellOff : PROFILE_ICONS.bell}
+        iconTone="capability"
+        title="Device alerts"
+        description={
+          <>
+            <span>Messages, shares, and requests</span>
+            {" · "}
+            <span role="status" data-profile-role="description">
+              {isBusy ? "Reconnecting notifications…" : message}
+            </span>
+          </>
+        }
+        trailing={
+          canAct ? (
+            <span className="inline-flex min-h-9 items-center">
+              <Button
+                data-profile-role="action"
+                type="button"
+                data-voice-control-id={resolvedVoiceControlId}
+                variant="none"
+                effect="fade"
+                size="sm"
+                className="h-[30px] min-h-[30px] min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-medium leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
+                disabled={isBusy}
+                onClick={() => void enable()}
+              >
+                {isBusy ? "Retrying…" : actionLabel}
+              </Button>
+            </span>
+          ) : undefined
+        }
+        className={className}
+        testId="feed-push-prompt"
+      />
+    );
+  }
 
   return (
     <div

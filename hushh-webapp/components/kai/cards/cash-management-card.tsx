@@ -239,27 +239,27 @@ export function CashManagementCard({
 
       <CardContent>
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList className="grid w-full grid-cols-3 mb-4">
-            <TabsTrigger value="transfers" className="text-xs">
+          <TabsList className="mb-4 grid w-full grid-cols-3">
+            <TabsTrigger value="transfers">
               Transfers
               {transferCount > 0 && (
-                <span className="ml-1 text-muted-foreground">
+                <span className="ml-0.5 tabular-nums opacity-75">
                   ({transferCount})
                 </span>
               )}
             </TabsTrigger>
-            <TabsTrigger value="checks" className="text-xs">
+            <TabsTrigger value="checks">
               Checks
               {checkCount > 0 && (
-                <span className="ml-1 text-muted-foreground">
+                <span className="ml-0.5 tabular-nums opacity-75">
                   ({checkCount})
                 </span>
               )}
             </TabsTrigger>
-            <TabsTrigger value="debit" className="text-xs">
+            <TabsTrigger value="debit">
               Debit
               {debitCount > 0 && (
-                <span className="ml-1 text-muted-foreground">
+                <span className="ml-0.5 tabular-nums opacity-75">
                   ({debitCount})
                 </span>
               )}

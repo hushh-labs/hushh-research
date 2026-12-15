@@ -74,6 +74,42 @@ def test_inbox_continuation_reaches_101st_unread_and_survives_removed_anchor(
     assert seen == sorted(seen, reverse=True)
     assert service.list_conversations("alice", limit=1)["nextCursor"]
 
+    # These collections must query the whole inbox, not filter the first100 rows.
+    from hushh_mcp.services.direct_message_preferences import DirectMessagePreferencesService
+
+    preferences = DirectMessagePreferencesService(projection_db)
+    unread = service.list_conversations("alice", inbox_filter="unread")
+    assert unread["filter"] == "unread"
+    assert [item["id"] for item in unread["items"]] == [oldest["conversation"]["id"]]
+    assert unread["nextCursor"] is None and unread["unreadCount"] == 1
+    other = next(item for item in first["items"] if item["id"] != anchor)
+    preferences.update("alice", oldest["conversation"]["id"], {"favorite": True})
+    preferences.update("alice", other["id"], {"favorite": True})
+    # A peer's private favorite must not change the viewer's collection.
+    foreign = next(item for item in first["items"] if item["id"] not in {anchor, other["id"]})
+    with projection_db.engine.connect() as connection:
+        peer = connection.execute(
+            text("SELECT participant_b_user_id FROM conversations WHERE id=CAST(:id AS uuid)"),
+            {"id": foreign["id"]},
+        ).scalar_one()
+    preferences.update(peer, foreign["id"], {"favorite": True})
+    favorite_head = service.list_conversations("alice", inbox_filter="favorites", limit=1)
+    assert favorite_head["filter"] == "favorites"
+    favorite_tail = service.list_conversations(
+        "alice", inbox_filter="favorites", limit=1, cursor=favorite_head["nextCursor"]
+    )
+    assert {item["id"] for item in favorite_head["items"] + favorite_tail["items"]} == {
+        oldest["conversation"]["id"],
+        other["id"],
+    }
+    assert all(item["favorite"] for item in favorite_head["items"] + favorite_tail["items"])
+    assert favorite_tail["nextCursor"] is None
+    preferences.update("alice", other["id"], {"favorite": False})
+    assert [
+        item["id"]
+        for item in service.list_conversations("alice", inbox_filter="favorites")["items"]
+    ] == [oldest["conversation"]["id"]]
+
 
 @pytest.mark.parametrize("viewer,peer", [("alice", "bob"), ("bob", "alice")])
 def test_private_message_delete_refreshes_only_the_owners_sessions(
@@ -729,6 +765,7 @@ def projection_db():
                     "441_sms_alarm_capability.sql",
                     "295_direct_message_attachments.sql",
                     "327_direct_message_delivery_receipts.sql",
+                    "494_direct_message_conversation_preferences.sql",
                 ]
             )
 
@@ -1137,6 +1174,56 @@ def test_read_boundary_keeps_later_tied_messages_unread_and_handles_older_transa
         )
         assert result["readCount"] == 2
         assert result["readAt"] > started.isoformat()
+
+
+@pytest.mark.parametrize("target_sender", ["alice", "bob"])
+def test_reply_retry_retains_its_identity_after_the_original_is_hidden(
+    projection_db, monkeypatch, target_sender
+):
+    from hushh_mcp.services.direct_messages_service import DirectMessagesError
+
+    _seed_people(projection_db)
+    events, pushes = [], []
+    service = _message_service(projection_db, monkeypatch, events=events, pushes=pushes)
+    target = service.send_message(
+        target_sender,
+        recipient_user_id="bob" if target_sender == "alice" else "alice",
+        content="Original",
+    )
+    args = dict(
+        recipient_user_id="bob",
+        content="Reply",
+        client_message_id=str(uuid.uuid4()),
+        reply_to_message_id=target["message"]["id"],
+    )
+    sent = service.send_message("alice", **args)
+    conversation_id = sent["conversation"]["id"]
+    service.delete_message("alice", conversation_id, target["message"]["id"], scope="me")
+    notification_counts = (len(events), len(pushes))
+    retry = service.send_message("alice", **args)
+    assert retry["message"]["id"] == sent["message"]["id"]
+    assert retry["message"]["content"] == "Reply"
+    assert retry["message"]["replyTo"] == {
+        "id": target["message"]["id"],
+        "content": "This message was deleted.",
+        "senderIsViewer": target_sender == "alice",
+        "deletedForEveryoneAt": None,
+    }
+    assert (len(events), len(pushes)) == notification_counts
+    with projection_db.engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM messages WHERE id=CAST(:id AS uuid)"),
+                {"id": sent["message"]["id"]},
+            ).scalar_one()
+            == 1
+        )
+    with pytest.raises(DirectMessagesError) as caught:
+        service.send_message("alice", **{**args, "client_message_id": str(uuid.uuid4())})
+    assert caught.value.code == "DIRECT_MESSAGE_REPLY_NOT_FOUND"
+    with pytest.raises(DirectMessagesError) as caught:
+        service.send_message("alice", **{**args, "content": "Different reply"})
+    assert caught.value.code == "DIRECT_MESSAGE_RETRY_CONFLICT"
 
 
 def test_reply_retry_preserves_original_target_and_rejects_changed_target(

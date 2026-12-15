@@ -55,6 +55,29 @@ def test_legacy_tombstone_projection_hides_retained_reactions():
     assert _service()._message_projection(row, "alice")["reactions"] == []
 
 
+def test_filtered_inbox_cursor_cannot_be_replayed_for_another_filter_or_owner(monkeypatch):
+    row = {"id": _CONVERSATION_ID, "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}
+    service = _service()
+    monkeypatch.setattr(
+        service, "_execute_many", lambda *_a: pytest.fail("Invalid filter cursor read DB")
+    )
+    for selected in ("all", "unread", "favorites"):
+        cursor = _encode_inbox_cursor("alice", row, inbox_filter=selected)
+        assert _decode_inbox_cursor("alice", cursor, inbox_filter=selected) == (
+            row["created_at"],
+            _CONVERSATION_ID,
+        )
+        for changed in {"all", "unread", "favorites"} - {selected}:
+            with pytest.raises(DirectMessagesError) as caught:
+                service.list_conversations("alice", cursor=cursor, inbox_filter=changed)
+            assert caught.value.code == "DIRECT_MESSAGE_CURSOR_INVALID"
+        with pytest.raises(DirectMessagesError):
+            service.list_conversations("bob", cursor=cursor, inbox_filter=selected)
+    with pytest.raises(DirectMessagesError) as caught:
+        service.list_conversations("alice", inbox_filter="forged")
+    assert caught.value.code == "DIRECT_MESSAGE_FILTER_INVALID"
+
+
 def _voice_wav(duration_ms=1000):
     output = io.BytesIO()
     with wave.open(output, "wb") as audio:
@@ -506,6 +529,68 @@ def test_send_reply_returns_a_projection_when_insert_row_lacks_joined_reply_enve
         "senderIsViewer": False,
         "deletedForEveryoneAt": None,
     }
+
+
+@pytest.mark.parametrize("target_sender", ["alice", "bob"])
+def test_committed_reply_retry_redacts_a_hidden_target_without_authorizing_a_new_reply(
+    monkeypatch, target_sender
+):
+    service = _service()
+    reply_id = "33333333-3333-4333-8333-333333333333"
+    replayed = {
+        **_action_message(),
+        "reply_to_message_id": reply_id,
+        "reply_sender_user_id": target_sender,
+        "reply_hidden_for_viewer": True,
+    }
+    lookups = []
+    notifications = []
+    monkeypatch.setattr(service, "_require_active_connection", lambda *_args: "connection-id")
+    monkeypatch.setattr(service, "_conversation_by_pair", lambda *_args: _conversation())
+    monkeypatch.setattr(
+        service, "_event_notifier", lambda *args, **kwargs: notifications.append(args)
+    )
+
+    def participant_message(viewer, conversation_id, message_id):
+        assert (viewer, conversation_id) == ("alice", _CONVERSATION_ID)
+        lookups.append(message_id)
+        return replayed if message_id == _MESSAGE_ID else None
+
+    def execute_one(sql, params=None):
+        if "INSERT INTO conversations" in sql:
+            return None
+        if "SELECT id\n                    FROM conversations" in sql:
+            return {"id": _CONVERSATION_ID}
+        if "FROM messages WHERE id" in sql:
+            return replayed if params["message_id"] == _MESSAGE_ID else None
+        pytest.fail("A committed reply retry must not insert or rewrite a message")
+
+    monkeypatch.setattr(service, "_message_for_participant", participant_message)
+    monkeypatch.setattr(service, "_execute_one", execute_one)
+    args = dict(
+        recipient_user_id="bob",
+        content="decrypted text",
+        client_message_id=_MESSAGE_ID,
+        reply_to_message_id=reply_id,
+    )
+    result = service.send_message("alice", **args)
+    assert result["message"]["id"] == _MESSAGE_ID
+    assert result["message"]["replyTo"] == {
+        "id": reply_id,
+        "content": "This message was deleted.",
+        "senderIsViewer": target_sender == "alice",
+        "deletedForEveryoneAt": None,
+    }
+    assert lookups == [_MESSAGE_ID]
+    assert notifications == []
+    with pytest.raises(DirectMessagesError) as caught:
+        service.send_message(
+            "alice", **{**args, "client_message_id": "44444444-4444-4444-8444-444444444444"}
+        )
+    assert caught.value.code == "DIRECT_MESSAGE_REPLY_NOT_FOUND"
+    with pytest.raises(DirectMessagesError) as caught:
+        service.send_message("alice", **{**args, "content": "Different reply"})
+    assert caught.value.code == "DIRECT_MESSAGE_RETRY_CONFLICT"
 
 
 def test_history_is_readable_but_reported_read_only_after_disconnect(monkeypatch):

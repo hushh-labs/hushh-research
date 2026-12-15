@@ -67,7 +67,7 @@ export function ComputerUsePreview({
     point: { x: number; y: number };
     timer: number | null;
   }>({ text: "", point: { x: 0, y: 0 }, timer: null });
-  const owner = state.verified && !state.controlling && manualBrowserInputAllowed(state.snapshot);
+  const owner = state.verified === true && !state.controlling && manualBrowserInputAllowed(state.snapshot);
   const viewport = state.snapshot?.viewport;
   const manual = owner && visible && !unavailable && painted !== null && painted.epoch === state.snapshot?.controlEpoch
     && (!viewport || (painted.width === viewport.width && painted.height === viewport.height));

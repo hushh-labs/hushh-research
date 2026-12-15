@@ -2,7 +2,7 @@
 
 import { useId } from "react";
 import { SettingsRow } from "@/components/app-ui/settings-ui";
-import { Bell } from "@/components/icons";
+import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useAttemptEmail } from "./use-attempt-email";
@@ -20,7 +20,7 @@ export function AttemptEmailPanel({ owner }: { owner: string | null }) {
       if (hasChanges) void model.save(model.enabledDraft);
     }}>
       <SettingsRow
-        icon={Bell}
+        icon={PROFILE_ICONS.bell}
         iconTone="capability"
         title="Activity emails"
         description={<>

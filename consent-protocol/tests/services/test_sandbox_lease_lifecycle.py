@@ -6,6 +6,7 @@ import asyncio
 import threading
 from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 from hushh_mcp.services.agent_sandbox import edge_gateway_app as edge
@@ -37,6 +38,81 @@ def _manager(**kwargs):
         idle_timeout_s=600,
         **kwargs,
     )
+
+
+@pytest.mark.parametrize(
+    "phase,field",
+    [
+        ("missing", "status"),
+        ("missing", "hushh_id"),
+        ("missing", "lease_id"),
+        ("missing", "podKeyId"),
+        ("missing", "publicKey"),
+        ("wrong", "status"),
+        ("wrong", "hushh_id"),
+        ("wrong", "lease_id"),
+        ("wrong", "podKeyId"),
+        ("wrong", "publicKey"),
+        ("wrong", "owner_id"),
+        ("health", "hushh_id"),
+        ("health", "hushhId"),
+        ("health", "lease_id"),
+        ("health", "podPublicKey"),
+        ("health", "podKeyId"),
+        ("health", "status"),
+        ("valid", "healthy"),
+        ("valid", "ok"),
+    ],
+)
+async def test_activation_receipt_binds_only_the_claimed_owner(monkeypatch, phase, field):
+    sentinel = Mock(spec=["delete_lease"])
+    manager = _manager(sentinel_control=sentinel)
+    other = _lease("bob")
+    manager._leases["bob"] = other
+    _, public, key_id = edge.derive_owner_pod_identity(bytes(32), "alice")
+    assigned_lease = None
+    receipt = {}
+    health = {"status": field if phase == "valid" else "healthy"}
+
+    if phase == "health":
+        health[field] = "other"
+
+    async def activate(self, url, *, json, headers):
+        nonlocal assigned_lease
+        assigned_lease = json["lease_id"]
+        receipt.update(
+            status="activating",
+            hushh_id=json["hushh_id"],
+            lease_id=json["lease_id"],
+            podKeyId=key_id,
+            publicKey=public,
+        )
+        if phase == "missing":
+            del receipt[field]
+        elif phase == "wrong":
+            receipt[field] = "other"
+        return httpx.Response(200, json=receipt)
+
+    get = AsyncMock(return_value=httpx.Response(200, json=health))
+    monkeypatch.setattr(httpx.AsyncClient, "post", activate)
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    if phase == "valid":
+        lease = await manager.ensure_owner_lease("alice")
+        assert lease.lease_id == receipt["lease_id"]
+        assert lease.pod_key_id == key_id
+        assert await manager.ensure_owner_lease("alice") is lease
+        get.assert_awaited_once()
+        sentinel.delete_lease.assert_not_called()
+        assert not manager.claim_client.deleted_claims
+    else:
+        with pytest.raises(edge.SandboxActivationError):
+            await manager.ensure_owner_lease("alice")
+        assert manager.get_lease("alice") is None
+        assert len(manager.claim_client.deleted_claims) == 1
+        assert not manager.claim_client.active_claims
+        sentinel.delete_lease.assert_called_once_with(assigned_lease)
+        assert get.await_count == int(phase == "health")
+    assert manager.get_lease("bob") is other
 
 
 async def test_idle_sweep_rechecks_exact_candidate_after_owner_lock():

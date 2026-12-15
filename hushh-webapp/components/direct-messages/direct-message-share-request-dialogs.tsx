@@ -14,21 +14,25 @@
  * duplicate backend grants/requests or duplicate opaque thread messages.
  */
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
+import { MessageWalletCardSetup } from "./message-wallet-card-setup";
 import {
   IllustratedRequestContent,
   IllustratedRequestBody,
   IllustratedRequestActions,
 } from "@/components/app-ui/illustrated-request-dialog";
 import { useAuth } from "@/hooks/use-auth";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   snapshotVaultSessionEpoch,
   isVaultSessionEpochCurrent,
+  subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import {
   AnswerRequestService,
+  AnswerRequestAlreadyPendingError,
   type AnswerFormatPreference,
 } from "@/lib/services/answer-request-service";
 import {
@@ -41,13 +45,11 @@ import { PersonInformationRequestDialog } from "@/components/connections/person-
 import { useLocationAccountSettings } from "@/lib/location/account-settings";
 import { coarsenPoint } from "@/lib/location/coarsen";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
-import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
 import type {
   OneLocationEncryptedEnvelope,
   OneLocationRecipient,
 } from "@/lib/one-location/types";
-import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { apiErrorCode } from "@/lib/services/api-client";
 import { normalizeVaultGovernance } from "@/lib/pkm/vault-governance";
 import {
@@ -75,10 +77,10 @@ import {
 } from "@/lib/morphy-ux/ui/task-surfaces";
 import {
   formatAnswerRequestReference,
+  peopleShareMessageId,
   formatInfoRequestReference,
   formatLocationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
-import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 
 function defaultDateWindow(): { start: string; end: string } {
   const end = new Date();
@@ -157,47 +159,49 @@ export function DirectMessageAnswerRequestDialog({
   peerDisplayName: string;
   onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
 }) {
-  const { user } = useAuth();
+  const { user, userId } = useAuth();
   const questionId = useId();
   const questionHintId = useId();
   const [question, setQuestion] = useState("");
   const [formatPreference, setFormatPreference] =
     useState<AnswerFormatPreference>("either");
   const [submitting, setSubmitting] = useState(false);
+  const [alreadyRequested, setAlreadyRequested] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Keep one idempotent request+message pair per unchanged draft so retry never duplicates.
   const idempotencyRef = useRef<{
     fingerprint: string;
     clientRequestId: string;
-    clientMessageId: string;
+    period: { start: string; end: string };
   } | null>(null);
 
   useEffect(() => {
     if (!open) {
       setError(null);
+      setAlreadyRequested(false);
       return;
     }
   }, [open]);
+  useEffect(() => { setAlreadyRequested(false); }, [peerPersonRef, userId]);
 
   const trimmed = question.trim();
-  const canSubmit = trimmed.length >= 6 && trimmed.length <= 500 && !submitting;
+  const canSubmit = trimmed.length >= 8 && trimmed.length <= 500 && !submitting && !alreadyRequested;
 
   const handleSubmit = async () => {
-    if (!user || !canSubmit) return;
-    const fingerprint = `${peerPersonRef}:${formatPreference}:${trimmed}`;
+    if (!user || !userId || !canSubmit) return;
+    const fingerprint = JSON.stringify([userId, peerPersonRef, formatPreference, trimmed]);
     if (idempotencyRef.current?.fingerprint !== fingerprint) {
       idempotencyRef.current = {
         fingerprint,
         clientRequestId: stableUuid(),
-        clientMessageId: stableUuid(),
+        period: defaultDateWindow(),
       };
     }
-    const { clientRequestId, clientMessageId } = idempotencyRef.current;
+    const { clientRequestId, period: { start, end } } = idempotencyRef.current;
     setSubmitting(true);
     setError(null);
     try {
       const idToken = await user.getIdToken();
-      const { start, end } = defaultDateWindow();
       const { requestId } = await AnswerRequestService.create(
         idToken,
         peerPersonRef,
@@ -208,16 +212,20 @@ export function DirectMessageAnswerRequestDialog({
           engagementMode: "owner_deferred",
           formatPreference,
         },
-        { clientRequestId },
+        { clientRequestId, preventPendingDuplicate: true },
       );
       await onSendOpaqueMessage(
         formatAnswerRequestReference(requestId),
-        clientMessageId,
+        peopleShareMessageId(userId, peerPersonRef, formatAnswerRequestReference(requestId)),
       );
       idempotencyRef.current = null;
       setQuestion("");
       onOpenChange(false);
     } catch (caught) {
+      if (caught instanceof AnswerRequestAlreadyPendingError) {
+        idempotencyRef.current = null;
+        setAlreadyRequested(true);
+      }
       setError(
         caught instanceof Error && caught.message
           ? caught.message
@@ -249,17 +257,18 @@ export function DirectMessageAnswerRequestDialog({
                 onChange={(event) => {
                   setQuestion(event.target.value);
                   setError(null);
+                  setAlreadyRequested(false);
                 }}
                 disabled={submitting}
                 rows={3}
-                minLength={6}
+                minLength={8}
                 maxLength={500}
                 placeholder={formatPreference === "pdf" ? "For example, your latest statement." : "What would you like to know?"}
-                aria-describedby={trimmed.length > 0 && trimmed.length < 6 ? questionHintId : undefined}
+                aria-describedby={trimmed.length > 0 && trimmed.length < 8 ? questionHintId : undefined}
                 data-testid="dm-answer-request-input"
               />
-              {trimmed.length > 0 && trimmed.length < 6 ? (
-                <p id={questionHintId} className="text-xs text-muted-foreground">Use at least 6 characters.</p>
+              {trimmed.length > 0 && trimmed.length < 8 ? (
+                <p id={questionHintId} className="text-xs text-muted-foreground">Use at least 8 characters.</p>
               ) : null}
             </div>
 
@@ -269,9 +278,11 @@ export function DirectMessageAnswerRequestDialog({
                 ariaLabel="Preferred format"
                 value={formatPreference}
                 options={FORMAT_OPTIONS}
-                onValueChange={(value) =>
-                  setFormatPreference(value as AnswerFormatPreference)
-                }
+                onValueChange={(value) => {
+                  setFormatPreference(value as AnswerFormatPreference);
+                  setAlreadyRequested(false);
+                  setError(null);
+                }}
                 className="h-auto w-full [&>button]:min-h-11"
               />
             </fieldset>
@@ -332,9 +343,10 @@ export function DirectMessageInfoRequestLauncher({
   peerDisplayName: string;
   onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
 }) {
-  const { user } = useAuth();
+  const { user, userId } = useAuth();
   const { isVaultUnlocked } = useVault();
-  const infoRequest = usePersonInformationRequest(peerPersonRef);
+  const infoRequest = usePersonInformationRequest(peerPersonRef, { preventPendingDuplicate: true });
+  const resetDuplicate = infoRequest.resetDuplicate;
   const [availableScopes, setAvailableScopes] = useState<RequestablePersonScope[]>([]);
   const [selectedScopeRefs, setSelectedScopeRefs] = useState<string[]>([]);
   const [loadingScopes, setLoadingScopes] = useState(false);
@@ -355,6 +367,7 @@ export function DirectMessageInfoRequestLauncher({
   useEffect(() => {
     if (!open) {
       pendingSubmissionRef.current = null;
+      resetDuplicate?.();
       setSendError(null);
       setSendingMessage(false);
       return;
@@ -382,7 +395,7 @@ export function DirectMessageInfoRequestLauncher({
     return () => {
       active = false;
     };
-  }, [open, peerPersonRef, user]);
+  }, [open, peerPersonRef, user, resetDuplicate]);
 
   const selectedScopes = useMemo(
     () => availableScopes.filter((s) => selectedScopeRefs.includes(s.scopeRef)),
@@ -390,6 +403,7 @@ export function DirectMessageInfoRequestLauncher({
   );
 
   const toggleScope = (scopeRef: string) => {
+    resetDuplicate?.();
     setSendError(null);
     setSelectedScopeRefs((prev) =>
       prev.includes(scopeRef)
@@ -407,19 +421,20 @@ export function DirectMessageInfoRequestLauncher({
       selectedScopes.length <= 50 &&
       purpose.trim().length >= 8 &&
       purpose.trim().length <= 500 &&
+      !infoRequest.isAlreadyRequested?.({ scopeRefs: selectedScopes.map(scope => scope.scopeRef), purpose, durationHours }) &&
       !busy,
   );
 
   const handleSubmit = async () => {
-    if (busy) return;
+    if (!canSubmit || !userId) return;
     setSendError(null);
     const scopeRefs = selectedScopes.map((s) => s.scopeRef);
     const fingerprint = JSON.stringify([
+      userId,
       peerPersonRef,
       [...scopeRefs].sort(),
       purpose.trim(),
       durationHours,
-      price?.binding ?? null,
     ]);
 
     let pending =
@@ -438,7 +453,7 @@ export function DirectMessageInfoRequestLauncher({
       pending = {
         fingerprint,
         bundleId: submitted.bundle.bundleId,
-        clientMessageId: stableUuid(),
+        clientMessageId: peopleShareMessageId(userId, peerPersonRef, formatInfoRequestReference(submitted.bundle.bundleId)),
       };
       pendingSubmissionRef.current = pending;
     }
@@ -477,10 +492,12 @@ export function DirectMessageInfoRequestLauncher({
       purpose={purpose}
       durationHours={durationHours}
       onPurposeChange={(next) => {
+        resetDuplicate?.();
         setPurpose(next);
         setSendError(null);
       }}
       onDurationChange={(next) => {
+        resetDuplicate?.();
         setDurationHours(next);
         setSendError(null);
       }}
@@ -573,7 +590,9 @@ export function DirectMessageLocationShareDialog({
   const { userId } = useAuth();
   const { vaultOwnerToken, isVaultUnlocked } = useVault();
   const account = useLocationAccountSettings();
-  const sharedLedger = useDirectMessageSharedLedger();
+  const currentScope = useRef({ userId, vaultOwnerToken, isVaultUnlocked, peerPersonRef, open });
+  currentScope.current = { userId, vaultOwnerToken, isVaultUnlocked, peerPersonRef, open };
+  const lifetime = useRef(0);
 
   const [recipient, setRecipient] = useState<OneLocationRecipient | null>(null);
   const [loadingRecipient, setLoadingRecipient] = useState(false);
@@ -586,6 +605,23 @@ export function DirectMessageLocationShareDialog({
     clientMessageId: string;
     grantId: string | null;
   } | null>(null);
+
+  useEffect(() => {
+    const retire = () => {
+      lifetime.current += 1;
+      pendingShareRef.current = null;
+      setSubmitting(false);
+      setError(null);
+    };
+    retire();
+    const stopAuth = subscribeAuthSessionGeneration(retire);
+    const stopVault = subscribeVaultSessionEpoch(retire);
+    return () => {
+      lifetime.current += 1;
+      stopAuth();
+      stopVault();
+    };
+  }, [isVaultUnlocked, open, peerPersonRef, userId, vaultOwnerToken]);
 
   const precision: "precise" | "approximate" =
     account.settings?.precision === "approximate" ? "approximate" : "precise";
@@ -658,6 +694,13 @@ export function DirectMessageLocationShareDialog({
 
   const handleSubmit = async () => {
     if (!canSubmit || !vaultOwnerToken || !userId || !recipient) return;
+    const generation = lifetime.current;
+    const authGeneration = getAuthSessionGeneration();
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const isCurrent = () => lifetime.current === generation && currentScope.current.open &&
+      getAuthSessionGeneration() === authGeneration && isVaultSessionEpochCurrent(vaultEpoch) &&
+      currentScope.current.userId === userId && currentScope.current.vaultOwnerToken === vaultOwnerToken &&
+      currentScope.current.isVaultUnlocked && currentScope.current.peerPersonRef === peerPersonRef;
     const fingerprint = `${peerPersonRef}:${recipient.userId}:${recipient.keyId}:${duration}:${precision}`;
     if (pendingShareRef.current?.fingerprint !== fingerprint) {
       pendingShareRef.current = {
@@ -676,6 +719,7 @@ export function DirectMessageLocationShareDialog({
         const point = await OneLocationService.captureCurrentPosition({
           fresh: true,
         });
+        if (!isCurrent()) return;
         const coarsened = coarsenPoint(point, precision);
         const envelope = tagEnvelopePrecision(
           await encryptLocationForRecipient({
@@ -685,6 +729,7 @@ export function DirectMessageLocationShareDialog({
           }),
           precision,
         );
+        if (!isCurrent()) return;
         const durationFields =
           duration === "until_stopped"
             ? { durationMode: "until_stopped" as const }
@@ -701,24 +746,25 @@ export function DirectMessageLocationShareDialog({
           confirmedAt: new Date().toISOString(),
           envelope,
           shareKind: "share",
+          isEffectCurrent: isCurrent,
         });
+        if (!isCurrent()) return;
         grantId = created.grant.id;
         pending.grantId = grantId;
-        if (sharedLedger) {
-          sharedLedger.location.applyOwnerGrant(created.grant);
-        } else {
-          OneLocationStateResource.invalidate(userId);
-        }
-        dispatchFeedStateChanged("action");
+        // The service publishes the receipt under its captured actor/epoch.
+        // Mounted cards observe that resource; this callback must not replay
+        // an older active result over a newer replacement or Stop response.
       }
 
       await onSendOpaqueMessage(
         formatLocationShareReference(grantId),
         pending.clientMessageId,
       );
+      if (!isCurrent()) return;
       pendingShareRef.current = null;
       onOpenChange(false);
     } catch (caught) {
+      if (!isCurrent()) return;
       const code = apiErrorCode(caught);
       if (code === "LOCATION_SHARING_OFF") {
         setError(
@@ -732,7 +778,7 @@ export function DirectMessageLocationShareDialog({
         );
       }
     } finally {
-      setSubmitting(false);
+      if (isCurrent()) setSubmitting(false);
     }
   };
 
@@ -783,6 +829,9 @@ export function DirectMessageLocationShareDialog({
                 />
                 <p className="text-xs text-muted-foreground">
                   Precision: {precision === "approximate" ? "Approximate area" : "Precise location"}. You can stop sharing anytime from the chat card.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Sharing again replaces your existing live share with {peerDisplayName}.
                 </p>
               </fieldset>
             )}
@@ -849,13 +898,38 @@ export function DirectMessageWalletShareDialog({
   const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
 
   const [shareableCards, setShareableCards] = useState<WalletCardSummary[]>([]);
+  const walletVisit = useMemo(() => ({ open, userId, vaultKey, vaultOwnerToken, isVaultUnlocked, peerPersonRef }),
+    [open, userId, vaultKey, vaultOwnerToken, isVaultUnlocked, peerPersonRef]);
+  const currentWalletVisit = useRef(walletVisit); currentWalletVisit.current = walletVisit;
+  const [setup, setSetup] = useState<{ visit: object; mode: "add" | "configure" } | null>(null);
+  const setupMode = setup?.visit === walletVisit ? setup.mode : null;
+  const setupWrite = useRef<{ visit: object; pending: boolean } | null>(null);
+  const setupTrigger = useRef<HTMLButtonElement | null>(null);
+  const walletPicker = useRef<HTMLDivElement | null>(null);
+  const pendingSetupFocus = useRef<object | null>(null);
+  const previousSetup = useRef<{ visit: object; mode: "add" | "configure" | null } | null>(null);
+  const [cardRevision, setCardRevision] = useState(0);
   const [totalCardCount, setTotalCardCount] = useState(0);
   const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [durationValue, setDurationValue] = useState<string>("15");
-  const [loadingCards, setLoadingCards] = useState(false);
+  const [loadingCardRead, setLoadingCards] = useState(false);
+  const [cardSnapshot, setCardSnapshot] = useState<{ visit: object; revision: number } | null>(null);
+  const loadingCards = loadingCardRead || cardSnapshot?.visit !== walletVisit || cardSnapshot.revision !== cardRevision;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const attemptRef = useRef<{ fingerprint: string; requestId: string } | null>(null);
+
+  useLayoutEffect(() => {
+    const previous = previousSetup.current;
+    previousSetup.current = { visit: walletVisit, mode: setupMode };
+    if (previous?.visit !== walletVisit) pendingSetupFocus.current = null;
+    else if (previous.mode && !setupMode) pendingSetupFocus.current = walletVisit;
+    if (pendingSetupFocus.current === walletVisit && !setupMode && !loadingCards) {
+      pendingSetupFocus.current = null;
+      const target = setupTrigger.current ?? walletPicker.current?.querySelector<HTMLElement>('button[aria-pressed="true"],button:not([disabled])');
+      target?.focus();
+    }
+  }, [walletVisit, setupMode, loadingCards]);
 
   useEffect(() => {
     if (!open) {
@@ -886,6 +960,7 @@ export function DirectMessageWalletShareDialog({
         );
         setTotalCardCount(summaries.length);
         setShareableCards(eligible);
+        setCardSnapshot({ visit: walletVisit, revision: cardRevision });
         setSelectedCardId((prev) =>
           prev && eligible.some((card) => card.cardId === prev)
             ? prev
@@ -894,7 +969,9 @@ export function DirectMessageWalletShareDialog({
       } catch {
         if (active) {
           setShareableCards([]);
+          setTotalCardCount(0);
           setSelectedCardId(null);
+          setCardSnapshot({ visit: walletVisit, revision: cardRevision });
           setError("Could not load your shareable Wallet cards right now.");
         }
       } finally {
@@ -904,7 +981,7 @@ export function DirectMessageWalletShareDialog({
     return () => {
       active = false;
     };
-  }, [isVaultUnlocked, open, userId, vaultKey, vaultOwnerToken]);
+  }, [isVaultUnlocked, open, userId, vaultKey, vaultOwnerToken, cardRevision, walletVisit]);
 
   const selectedCard = useMemo(
     () => shareableCards.find((card) => card.cardId === selectedCardId) ?? null,
@@ -1006,17 +1083,33 @@ export function DirectMessageWalletShareDialog({
     <Dialog
       modal
       open={open}
-      onOpenChange={(next) => !submitting && onOpenChange(next)}
+      onOpenChange={(next) => {
+        if (!next && setupMode) {
+          if (setupWrite.current?.visit !== walletVisit || !setupWrite.current.pending) setSetup(null);
+          return;
+        }
+        if (!submitting) onOpenChange(next);
+      }}
     >
       <TaskDialogContent className="consent-presentation-surface">
         <TaskSurfaceHeader>
-          <DialogTitle>Share a Wallet card with {peerDisplayName}</DialogTitle>
+          <DialogTitle>{setupMode ? "Set up card sharing" : `Share a Wallet card with ${peerDisplayName}`}</DialogTitle>
           <DialogDescription>
-            Choose a card you allow for sharing. Access is encrypted and expires after the time you choose. You can stop sharing anytime.
+            {setupMode ? "Nothing is sent until you choose Share card." : "Choose a card you allow for sharing. Access is encrypted and expires after the time you choose. You can stop sharing anytime."}
           </DialogDescription>
         </TaskSurfaceHeader>
         <TaskSurfaceBody>
-          <div className="space-y-3">
+          {setupMode ? <MessageWalletCardSetup initialMode={setupMode} peerPersonRef={peerPersonRef}
+            onCancel={() => setSetup(null)} onRetire={() => onOpenChange(false)}
+            onBusyChange={pending => {
+              if (currentWalletVisit.current === walletVisit) setupWrite.current = { visit: walletVisit, pending };
+            }}
+            onConfigured={cardId => {
+              if (currentWalletVisit.current !== walletVisit) return;
+              setSelectedCardId(cardId);
+              setSetup(null);
+              setCardRevision(value => value + 1);
+            }} /> : <div ref={walletPicker} className="space-y-3">
             {!isVaultUnlocked ? (
               <p role="status" className="text-sm text-muted-foreground">
                 Unlock your vault before sharing a Wallet card.
@@ -1026,7 +1119,7 @@ export function DirectMessageWalletShareDialog({
                 Loading shareable cards…
               </p>
             ) : shareableCards.length === 0 ? (
-              <p
+              <><p
                 role="status"
                 data-testid="dm-wallet-share-empty"
                 className="text-sm text-muted-foreground"
@@ -1035,6 +1128,14 @@ export function DirectMessageWalletShareDialog({
                   ? "Your cards are private by default. Allow sharing for a card in your vault to send it here."
                   : "Add a card to your wallet before sharing it here."}
               </p>
+              {error ? <Button ref={setupTrigger} type="button" variant="none" onClick={() => setCardRevision(value => value + 1)}>Retry loading cards</Button>
+                : <Button ref={setupTrigger} type="button" variant="none" disabled={!userId || !vaultKey || !vaultOwnerToken}
+                  onClick={() => {
+                    setSetup({ visit: walletVisit, mode: totalCardCount ? "configure" : "add" });
+                  }}>
+                  {totalCardCount ? "Choose a card" : "Add a card"}
+                </Button>}
+              </>
             ) : (
               <>
                 <div className="space-y-1.5">
@@ -1102,9 +1203,9 @@ export function DirectMessageWalletShareDialog({
                 {error}
               </p>
             ) : null}
-          </div>
+          </div>}
         </TaskSurfaceBody>
-        <TaskSurfaceFooter>
+        {!setupMode ? <TaskSurfaceFooter>
           <Button
             type="button"
             variant="none"
@@ -1124,7 +1225,7 @@ export function DirectMessageWalletShareDialog({
           >
             {submitting ? "Sharing…" : "Share card"}
           </Button>
-        </TaskSurfaceFooter>
+        </TaskSurfaceFooter> : null}
       </TaskDialogContent>
     </Dialog>
   );

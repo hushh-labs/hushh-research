@@ -62,9 +62,11 @@ def _inbox_cursor_mac(viewer: str, encoded: str) -> str:
     return base64.urlsafe_b64encode(digest).decode().rstrip("=")
 
 
-def _encode_inbox_cursor(viewer: str, row: dict[str, Any]) -> str:
+def _encode_inbox_cursor(viewer: str, row: dict[str, Any], *, inbox_filter: str = "all") -> str:
     stamp = row.get("last_message_at") or row["created_at"]
     payload = {"v": 1, "t": stamp.astimezone(UTC).isoformat(), "i": str(row["id"])}
+    if inbox_filter != "all":
+        payload.update(v=2, f=inbox_filter)
     encoded = (
         base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode())
         .decode()
@@ -73,7 +75,9 @@ def _encode_inbox_cursor(viewer: str, row: dict[str, Any]) -> str:
     return encoded + "." + _inbox_cursor_mac(viewer, encoded)
 
 
-def _decode_inbox_cursor(viewer: str, cursor: str) -> tuple[datetime, str]:
+def _decode_inbox_cursor(
+    viewer: str, cursor: str, *, inbox_filter: str = "all"
+) -> tuple[datetime, str]:
     try:
         if not isinstance(cursor, str) or not 1 <= len(cursor) <= MAX_INBOX_CURSOR_LENGTH:
             raise ValueError("cursor length")
@@ -93,10 +97,15 @@ def _decode_inbox_cursor(viewer: str, cursor: str) -> tuple[datetime, str]:
                 validate=True,
             )
         )
-        if not isinstance(payload, dict) or set(payload) != {"v", "t", "i"}:
+        filtered = inbox_filter != "all"
+        if not isinstance(payload, dict) or set(payload) != (
+            {"v", "t", "i", "f"} if filtered else {"v", "t", "i"}
+        ):
             raise ValueError("cursor shape")
-        if type(payload["v"]) is not int or payload["v"] != 1:
+        if type(payload["v"]) is not int or payload["v"] != (2 if filtered else 1):
             raise ValueError("cursor version")
+        if filtered and payload["f"] != inbox_filter:
+            raise ValueError("cursor filter")
         if not isinstance(payload["t"], str) or len(payload["t"]) > 40:
             raise ValueError("cursor time")
         stamp = datetime.fromisoformat(payload["t"])
@@ -1465,19 +1474,6 @@ class DirectMessagesService:
                 if not pair_row or not str(pair_row.get("id") or ""):
                     raise RuntimeError("direct-message conversation was not materialized")
                 conversation_id = str(pair_row["id"])
-                if normalized_reply_to_message_id:
-                    reply_row = self._message_for_participant(
-                        sender,
-                        conversation_id,
-                        normalized_reply_to_message_id,
-                    )
-                    if not reply_row:
-                        raise DirectMessagesError(
-                            "DIRECT_MESSAGE_REPLY_NOT_FOUND",
-                            "The message you are replying to is no longer available.",
-                            status_code=404,
-                        )
-                    reply_to = self._message_projection(reply_row, sender)
 
                 def replay() -> dict[str, Any] | None:
                     row = self._execute_one(
@@ -1542,6 +1538,17 @@ class DirectMessagesService:
 
                 message_row = replay() if client_message_id is not None else None
                 if message_row is None:
+                    if normalized_reply_to_message_id:
+                        reply_row = self._message_for_participant(
+                            sender, conversation_id, normalized_reply_to_message_id
+                        )
+                        if not reply_row:
+                            raise DirectMessagesError(
+                                "DIRECT_MESSAGE_REPLY_NOT_FOUND",
+                                "The message you are replying to is no longer available.",
+                                status_code=404,
+                            )
+                        reply_to = self._message_projection(reply_row, sender)
                     envelope = self._cipher.seal(
                         stored_content,
                         conversation_id=conversation_id,
@@ -1599,6 +1606,16 @@ class DirectMessagesService:
                                 "This message could not be retried. Send it as a new message.",
                                 status_code=409,
                             )
+                if not inserted:
+                    # Hydrate the owned message, whose joined reply projection
+                    # redacts targets hidden after the original send committed.
+                    message_row = self._message_for_participant(sender, conversation_id, message_id)
+                    if message_row is None:
+                        raise DirectMessagesError(
+                            "DIRECT_MESSAGE_RETRY_CONFLICT",
+                            "This message could not be retried. Send it as a new message.",
+                            status_code=409,
+                        )
                 conversation_row = self._conversation_by_pair(sender, recipient)
                 if not conversation_row:
                     raise RuntimeError("direct-message conversation disappeared")
@@ -1630,8 +1647,10 @@ class DirectMessagesService:
         # build the new message without an unavailable joined envelope and
         # attach that safe preview below. Otherwise a reply can commit and then
         # return a false 503 while its client retries the durable message.
-        message = self._message_projection({**message_row, "reply_to_message_id": None}, sender)
-        if reply_to:
+        message = self._message_projection(
+            {**message_row, "reply_to_message_id": None} if inserted else message_row, sender
+        )
+        if inserted and reply_to:
             message["replyTo"] = {
                 "id": reply_to["id"],
                 "content": reply_to["content"]
@@ -2218,11 +2237,24 @@ class DirectMessagesService:
         return {"conversationId": conversation_key, "deleted": True, "scope": "me"}
 
     def list_conversations(
-        self, viewer_user_id: str, *, limit: int = 100, cursor: str | None = None
+        self,
+        viewer_user_id: str,
+        *,
+        limit: int = 100,
+        cursor: str | None = None,
+        inbox_filter: str = "all",
     ) -> dict[str, Any]:
         viewer = self._normalize_user_id(viewer_user_id, field="viewerUserId")
+        if inbox_filter not in {"all", "unread", "favorites"}:
+            raise DirectMessagesError(
+                "DIRECT_MESSAGE_FILTER_INVALID", "Choose All, Unread or Favorites.", status_code=422
+            )
         bounded_limit = max(1, min(int(limit or 100), 100))
-        position = _decode_inbox_cursor(viewer, cursor) if cursor is not None else None
+        position = (
+            _decode_inbox_cursor(viewer, cursor, inbox_filter=inbox_filter)
+            if cursor is not None
+            else None
+        )
         rows = self._execute_many(
             """
             SELECT
@@ -2231,6 +2263,7 @@ class DirectMessagesService:
               conversation.participant_b_user_id,
               conversation.created_at,
               conversation.last_message_at,
+              COALESCE(preferences.favorite, FALSE) AS favorite,
               peer_profile.public_person_ref AS peer_person_ref,
               peer_identity.display_name AS peer_display_name,
               COALESCE(peer_identity.custom_photo_url, peer_identity.photo_url) AS peer_photo_url,
@@ -2264,6 +2297,8 @@ class DirectMessagesService:
                   )
               ) AS can_send
             FROM conversations conversation
+            LEFT JOIN direct_message_conversation_preferences preferences
+              ON preferences.conversation_id = conversation.id AND preferences.user_id = :viewer_user_id
             LEFT JOIN actor_profiles peer_profile
               ON peer_profile.user_id = CASE
                 WHEN conversation.participant_a_user_id = :viewer_user_id
@@ -2299,6 +2334,8 @@ class DirectMessagesService:
               conversation.participant_b_user_id
             )
               AND latest.id IS NOT NULL
+              AND (:inbox_filter <> 'unread' OR COALESCE(unread.unread_count, 0) > 0)
+              AND (:inbox_filter <> 'favorites' OR COALESCE(preferences.favorite, FALSE))
               AND (
                 CAST(:cursor_time AS TIMESTAMPTZ) IS NULL
                 OR (COALESCE(conversation.last_message_at, conversation.created_at), conversation.id)
@@ -2310,6 +2347,7 @@ class DirectMessagesService:
             """,
             {
                 "viewer_user_id": viewer,
+                "inbox_filter": inbox_filter,
                 "limit": bounded_limit + 1,
                 "cursor_time": position[0] if position else None,
                 "cursor_id": position[1] if position else None,
@@ -2343,6 +2381,7 @@ class DirectMessagesService:
                     **conversation,
                     "latestMessage": latest,
                     "unreadCount": int(row.get("unread_count") or 0),
+                    "favorite": row.get("favorite") is True,
                 }
             )
         unread = self._execute_one(
@@ -2364,7 +2403,10 @@ class DirectMessagesService:
         return {
             "items": items,
             "unreadCount": int((unread or {}).get("unread_count") or 0),
-            "nextCursor": _encode_inbox_cursor(viewer, rows[-1]) if has_more else None,
+            "nextCursor": _encode_inbox_cursor(viewer, rows[-1], inbox_filter=inbox_filter)
+            if has_more
+            else None,
+            **({"filter": inbox_filter} if inbox_filter != "all" else {}),
         }
 
     def list_messages(

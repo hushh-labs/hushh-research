@@ -12,14 +12,16 @@
 import Link from "next/link";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
+import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
+import { CacheService } from "@/lib/services/cache-service";
 import type { OneLocationGrant } from "@/lib/one-location/types";
 import { parseTimestamp } from "@/lib/one-location/share-countdown";
 import { useShareClock } from "@/lib/one-location/use-share-clock";
 import {
-  dispatchFeedStateChanged,
   FEED_STATE_CHANGED_EVENT,
   feedStateChangeReason,
 } from "@/lib/feed/feed-events";
@@ -57,6 +59,10 @@ export function DirectMessageLocationShareCard({
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
   const isVaultUnlocked = Boolean(vault?.isVaultUnlocked);
   const sharedLedger = useDirectMessageSharedLedger();
+  const scopeKey = JSON.stringify([userId, vaultOwnerToken, isVaultUnlocked, grantId, senderIsViewer]);
+  const currentScope = useRef(scopeKey);
+  currentScope.current = scopeKey;
+  const standaloneScope = useRef(scopeKey);
 
   const [standaloneGrant, setStandaloneGrant] = useState<
     OneLocationGrant | null | undefined
@@ -64,6 +70,13 @@ export function DirectMessageLocationShareCard({
   const [busy, setBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const sequenceRef = useRef(0);
+
+  useEffect(() => {
+    currentScope.current = scopeKey;
+    setBusy(false);
+    setLocalError(null);
+    return () => { currentScope.current = ""; sequenceRef.current += 1; };
+  }, [scopeKey]);
 
   const loadStandalone = useCallback(async () => {
     if (sharedLedger) return;
@@ -81,15 +94,16 @@ export function DirectMessageLocationShareCard({
           : await OneLocationStateResource.load(userId, () =>
               OneLocationService.getState(vaultOwnerToken),
             );
-      if (seq !== sequenceRef.current) return;
+      if (seq !== sequenceRef.current || currentScope.current !== scopeKey) return;
       const pool = senderIsViewer ? state.ownerGrants : state.receivedGrants;
+      standaloneScope.current = scopeKey;
       setStandaloneGrant(pool.find((item) => item.id === grantId) ?? null);
     } catch {
       if (seq === sequenceRef.current) {
         setLocalError("Location status is temporarily unavailable.");
       }
     }
-  }, [grantId, isVaultUnlocked, senderIsViewer, sharedLedger, userId, vaultOwnerToken]);
+  }, [grantId, isVaultUnlocked, scopeKey, senderIsViewer, sharedLedger, userId, vaultOwnerToken]);
 
   useEffect(() => {
     if (sharedLedger) {
@@ -109,46 +123,62 @@ export function DirectMessageLocationShareCard({
       if (userId) OneLocationStateResource.invalidate(userId);
       void loadStandalone();
     };
+    const unsubscribe = CacheService.getInstance().subscribe(event => {
+      if (!userId || !isVaultUnlocked || currentScope.current !== scopeKey) return;
+      if (event.type === "set" && event.key === OneLocationStateResource.key(userId)) {
+        const state = OneLocationStateResource.readPresentation(userId);
+        if (!state) return;
+        sequenceRef.current += 1;
+        standaloneScope.current = scopeKey;
+        const pool = senderIsViewer ? state.ownerGrants : state.receivedGrants;
+        setStandaloneGrant(pool.find(item => item.id === grantId) ?? null);
+      } else if (event.type === "clear" || (event.type === "invalidate_user" && event.userId === userId)) {
+        sequenceRef.current += 1;
+        setStandaloneGrant(undefined);
+      }
+    });
     window.addEventListener(FEED_STATE_CHANGED_EVENT, onChanged);
     return () => {
       sequenceRef.current += 1;
+      unsubscribe();
       window.removeEventListener(FEED_STATE_CHANGED_EVENT, onChanged);
     };
-  }, [isVaultUnlocked, loadStandalone, sharedLedger, userId, vaultOwnerToken]);
+  }, [grantId, isVaultUnlocked, loadStandalone, scopeKey, senderIsViewer, sharedLedger, userId, vaultOwnerToken]);
 
   const grant = useMemo<OneLocationGrant | null | undefined>(() => {
     if (!isVaultUnlocked) return undefined;
-    if (!sharedLedger) return standaloneGrant;
+    if (!sharedLedger) return standaloneScope.current === scopeKey ? standaloneGrant : undefined;
     const state = sharedLedger.location.state;
     if (!state) {
       return sharedLedger.location.loaded ? null : undefined;
     }
     const pool = senderIsViewer ? state.ownerGrants : state.receivedGrants;
-    return pool.find((item) => item.id === grantId) ?? null;
-  }, [grantId, isVaultUnlocked, senderIsViewer, sharedLedger, standaloneGrant]);
+    return pool.find((item) => item.id === grantId) ??
+      (sharedLedger.location.loading || sharedLedger.location.error ? undefined : null);
+  }, [grantId, isVaultUnlocked, scopeKey, senderIsViewer, sharedLedger, standaloneGrant]);
 
   const error = localError ?? sharedLedger?.location.error ?? null;
 
   const handleStop = async () => {
     if (!vaultOwnerToken || busy) return;
+    const authGeneration = getAuthSessionGeneration();
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const isCurrent = () => currentScope.current === scopeKey &&
+      getAuthSessionGeneration() === authGeneration && isVaultSessionEpochCurrent(vaultEpoch);
     setBusy(true);
     setLocalError(null);
     try {
-      const updated = await OneLocationService.revokeGrant({
+      await OneLocationService.revokeGrant({
         vaultOwnerToken,
         grantId,
       });
-      if (sharedLedger) {
-        sharedLedger.location.applyOwnerGrant(updated);
-      } else {
-        if (userId) OneLocationStateResource.mergeOwnerGrant(userId, updated);
-        setStandaloneGrant(updated);
-      }
-      dispatchFeedStateChanged("action");
+      if (!isCurrent()) return;
+      // The service publishes only in the captured auth/vault generation.
+      // Reapplying its raw response here could cross a lock/unlock boundary.
     } catch {
-      setLocalError("Could not stop sharing right now.");
+      if (isCurrent()) setLocalError("Could not stop sharing right now.");
     } finally {
-      setBusy(false);
+      if (isCurrent()) setBusy(false);
     }
   };
 
