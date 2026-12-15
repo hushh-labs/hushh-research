@@ -438,22 +438,25 @@ target_path.write_text("\n".join(target_lines) + "\n", encoding="utf-8")
 PY
 }
 
+trim_whitespace() {
+  local value="$1"
+  value="${value#"${value%%[![:space:]]*}"}"
+  value="${value%"${value##*[![:space:]]}"}"
+  printf '%s' "$value"
+}
+
 get_secret_value() {
   local project="$1"
   local secret="$2"
   local value=""
   if [ "$GCLOUD_AVAILABLE" = "true" ] && \
     value="$(run_with_timeout "$GCLOUD_TIMEOUT_SECONDS" gcloud secrets versions access latest --secret="$secret" --project="$project" 2>/dev/null)"; then
-    value="${value%$'\n'}"
-    value="${value%$'\r'}"
-    printf '%s' "$value"
+    trim_whitespace "$value"
     return 0
   fi
   if [ "$ADC_AVAILABLE" = "true" ] && \
     value="$(adc_rest_get "https://secretmanager.googleapis.com/v1/projects/${project}/secrets/${secret}/versions/latest:access" | decode_secret_manager_payload)"; then
-    value="${value%$'\n'}"
-    value="${value%$'\r'}"
-    printf '%s' "$value"
+    trim_whitespace "$value"
     return 0
   fi
   return 1
