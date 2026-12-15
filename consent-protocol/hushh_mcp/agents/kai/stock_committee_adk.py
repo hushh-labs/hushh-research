@@ -97,6 +97,7 @@ _KNOWN_ETF_SYMBOLS: frozenset[str] = frozenset(
         "VOO",
         "VTI",
         "QQQ",
+        "QQQM",
         "IVV",
         "DIA",
         "IWM",
@@ -119,6 +120,53 @@ _KNOWN_ETF_SYMBOLS: frozenset[str] = frozenset(
         "JUNIORBEES",
     }
 )
+_ETF_BENCHMARK_PEERS: dict[str, tuple[str, ...]] = {
+    "SPY": ("VOO", "IVV", "VTI", "QQQ"),
+    "VOO": ("SPY", "IVV", "VTI", "QQQ"),
+    "IVV": ("SPY", "VOO", "VTI", "QQQ"),
+    "VTI": ("SPY", "VOO", "IVV", "QQQ"),
+    "QQQ": ("SPY", "VOO", "QQQM", "IWM"),
+    "QQQM": ("QQQ", "SPY", "VOO", "IWM"),
+    "DIA": ("SPY", "VOO", "QQQ", "IWM"),
+    "IWM": ("SPY", "VTI", "QQQ", "DIA"),
+    "SCHD": ("VYM", "VIG", "SPY", "VOO"),
+    "BND": ("AGG", "TLT", "VCIT"),
+    "AGG": ("BND", "TLT", "VCIT"),
+    "TLT": ("BND", "AGG", "IEF"),
+    "GLD": ("IAU", "SLV", "SPY"),
+    "SLV": ("GLD", "IAU", "SPY"),
+    "VNQ": ("SPY", "VTI", "SCHD"),
+    "VEA": ("VWO", "VXUS", "VTI"),
+    "VWO": ("VEA", "VXUS", "VTI"),
+}
+_ETF_FUND_INFO_KEYS: tuple[str, ...] = (
+    "name",
+    "company_name",
+    "exchange",
+    "sector",
+    "industry",
+    "category",
+    "quote_type",
+    "asset_type",
+    "market_cap",
+    "dividend_yield",
+    "expense_ratio",
+    "week_52_high",
+    "week_52_low",
+    "52w_high",
+    "52w_low",
+)
+
+
+def _default_etf_peers(ticker: str) -> tuple[str, ...]:
+    sym = str(ticker or "").strip().upper()
+    if sym in _ETF_BENCHMARK_PEERS:
+        return _ETF_BENCHMARK_PEERS[sym]
+    if sym in _KNOWN_ETF_SYMBOLS:
+        return tuple(p for p in ("SPY", "VOO", "IVV", "QQQ") if p != sym)
+    return ()
+
+
 _INTERNAL_JARGON_RE = re.compile(
     r"\b(?:Renaissance(?:\s+Quantitative\s+Screening|\s+screening)?|"
     r"(?:ACE|KING|QUEEN|JACK|CORE)-tier|STRONG_BUY)\b",
@@ -307,8 +355,8 @@ def assess_committee_evidence(dossier: Mapping[str, Any]) -> dict[str, dict[str,
     ]
 
     # Fundamental desk requires observed SEC filing facts for corporate equities;
-    # ETFs/index funds do not file corporate 10-K reports so verified quote + screening
-    # or fund facts satisfy their fundamental structure check.
+    # ETFs/index funds do not file corporate 10-K reports, so verified ETF quote
+    # metadata, peer ETF quotes, or screening facts satisfy their fundamental check.
     raw_screening = dossier.get("screening")
     has_screening = isinstance(raw_screening, Mapping) and bool(
         raw_screening.get("summary")
@@ -316,7 +364,14 @@ def assess_committee_evidence(dossier: Mapping[str, Any]) -> dict[str, dict[str,
         or raw_screening.get("is_investable")
         or raw_screening.get("is_avoid")
     )
-    fundamental_ok = has_sec or (is_etf and price is not None and has_screening)
+    has_etf_fund_metadata = any(
+        quote.get(key) not in (None, "", 0, "Unknown") for key in _ETF_FUND_INFO_KEYS
+    )
+    fundamental_ok = has_sec or (
+        is_etf
+        and price is not None
+        and (has_screening or has_etf_fund_metadata or bool(valid_peers))
+    )
     sentiment_ok = len(news_items) > 0
     valuation_ok = price is not None and (
         bool(observed_val_metrics) or bool(valid_peers) or has_sec
@@ -329,7 +384,11 @@ def assess_committee_evidence(dossier: Mapping[str, Any]) -> dict[str, dict[str,
             "reason": (
                 None
                 if fundamental_ok
-                else "Unavailable: no verified SEC filing data was loaded for fundamental analysis."
+                else (
+                    "Unavailable: no verified ETF quote or fund structure data was loaded for fundamental analysis."
+                    if is_etf
+                    else "Unavailable: no verified SEC filing data was loaded for fundamental analysis."
+                )
             ),
         },
         "sentiment": {
@@ -594,6 +653,10 @@ async def fetch_shared_peer_quotes(
     for peer in seed_peers or ():
         _add_peer(peer)
 
+    if len(discovered) < max_peers and _is_etf_or_fund_ticker(symbol):
+        for peer in _default_etf_peers(symbol):
+            _add_peer(peer)
+
     if len(discovered) < max_peers:
         try:
             from hushh_mcp.market_data.ports import MarketDataRequest
@@ -732,11 +795,11 @@ def compute_alphaagents_consensus(
         for desk in ALL_SPECIALIST_DESKS
     }
 
-    resolved_stances = [
-        normalized_stances[d] for d in eligible_desks if normalized_stances[d] is not None
+    resolved_stances: list[str] = [
+        stance for d in eligible_desks if (stance := normalized_stances[d]) is not None
     ]
-    resolved_confs = [
-        normalized_confs[d] for d in eligible_desks if normalized_confs[d] is not None
+    resolved_confs: list[float] = [
+        conf for d in eligible_desks if (conf := normalized_confs[d]) is not None
     ]
     expected_count = len(eligible_desks)
     mean_confidence = (
