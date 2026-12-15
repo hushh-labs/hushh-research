@@ -2,7 +2,7 @@
 
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import { toast } from "sonner";
-import { circleAddResultMessage } from "@/components/one-location/redesign/circles/circle-grow-actions";
+import { notifyCircleAddResult } from "@/components/one-location/redesign/circles/circle-grow-actions";
 
 import {
   buildCircleJoinUrl,
@@ -175,11 +175,10 @@ export function createConnectCircleActions({
           inviteeUserIds,
         });
         if (notify) {
-          toast.success(
-            added.length < inviteeUserIds.length
-              ? circleAddResultMessage(added.length, inviteeUserIds.length)
-              : "Circle members updated.",
-            { className: connectTypography.toast },
+          notifyCircleAddResult(
+            added.length,
+            inviteeUserIds.length,
+            "Circle members updated.",
           );
         }
         return added;

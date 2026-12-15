@@ -45,6 +45,7 @@ function Workspace() {
       onAddPeople={async (_id, userIds) => {
         circle.current = { ...circle.current, memberCount: circle.current.memberCount + userIds.length,
           members: [...circle.current.members, ...initial.members.filter((member) => userIds.includes(member.userId))] };
+        return userIds;
       }} onComplete={() => {
         setMemberSetup(false);
         setCreating(false);

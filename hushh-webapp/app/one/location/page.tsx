@@ -9578,12 +9578,14 @@ export function OneLocationAgentPageContent({
           circleId,
           inviteeUserIds,
         });
-        trackOneLocationJourneyAction({
-          action: "circle_member_invited",
-          routeId: "one_location",
-          targetType: "circle",
-          countBucket: oneLocationCountBucket(addedIds.length),
-        });
+        if (addedIds.length > 0) {
+          trackOneLocationJourneyAction({
+            action: "circle_member_invited",
+            routeId: "one_location",
+            targetType: "circle",
+            countBucket: oneLocationCountBucket(addedIds.length),
+          });
+        }
         scheduleNamedCircleStateRefresh();
         await refreshSmsRoster();
         return addedIds;

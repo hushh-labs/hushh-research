@@ -22,7 +22,7 @@ import {
   UsersRound,
 } from "@/components/icons";
 import { AddPeopleAction } from "@/components/app-ui/add-people-action";
-import { circleAddResultMessage } from "./circle-grow-actions";
+import { notifyCircleAddResult } from "./circle-grow-actions";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { INPUT_CLASSNAME } from "@/components/ui/input";
@@ -2323,10 +2323,7 @@ export function CircleDetailFlow({
     try {
       const addedIds = await onInviteConnections(circle.id, inviteeUserIds);
       if (scope !== peopleMutationScopeRef.current) return;
-      toast.success(
-        circleAddResultMessage(addedIds.length, inviteeUserIds.length),
-        { className: connectTypography.toast },
-      );
+      notifyCircleAddResult(addedIds.length, inviteeUserIds.length);
       // Adding is the sheet's terminal action for any selection size, so close
       // it and let the toast confirm. Bump the request ref first so a slower
       // in-flight eligibility load cannot repopulate a dismissed sheet, and
@@ -2400,11 +2397,10 @@ export function CircleDetailFlow({
       // to come exclusively from the existing atomic batch mutation and reads.
       const addedIds = await onInviteConnections(circle.id, userIds);
       if (scope !== peopleMutationScopeRef.current) return;
-      toast.success(
-        addedIds.length < userIds.length
-          ? circleAddResultMessage(addedIds.length, userIds.length)
-          : "Circle members updated.",
-        { className: connectTypography.toast },
+      notifyCircleAddResult(
+        addedIds.length,
+        userIds.length,
+        "Circle members updated.",
       );
       setPeopleSheetOpen(false);
       peopleRequestRef.current += 1;

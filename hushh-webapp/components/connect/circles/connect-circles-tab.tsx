@@ -687,7 +687,9 @@ export function ConnectCirclesTab({
     onAddPeople: async (circleId, userIds) => {
       if (!actions) throw new Error("Unlock One to add people.");
       const addedIds = await withBusy(() => actions.inviteConnections(circleId, userIds, false));
-      announceCircleMutation("location_circle_member_added", circleId);
+      if (addedIds.length > 0) {
+        announceCircleMutation("location_circle_member_added", circleId);
+      }
       return addedIds;
     },
     onSubmit: async (name, kind, existingCircleId, customTypeLabel) => {
@@ -1085,16 +1087,18 @@ export function ConnectCirclesTab({
           const addedIds = await withBusy(() =>
             actions.inviteConnections(circleId, userIds, false),
           );
-          trackOneLocationJourneyAction({
-            action: "circle_member_invited",
-            routeId: "connect",
-            entrySurface: "connect_circles",
-            targetType: "circle",
-            countBucket: oneLocationCountBucket(addedIds.length),
-          });
-          // The roster on screen is stale the moment somebody is added. It
-          // used to stay stale until the person navigated away and back.
-          announceCircleMutation("location_circle_member_added", circleId);
+          if (addedIds.length > 0) {
+            trackOneLocationJourneyAction({
+              action: "circle_member_invited",
+              routeId: "connect",
+              entrySurface: "connect_circles",
+              targetType: "circle",
+              countBucket: oneLocationCountBucket(addedIds.length),
+            });
+            // The roster on screen is stale the moment somebody is added. It
+            // used to stay stale until the person navigated away and back.
+            announceCircleMutation("location_circle_member_added", circleId);
+          }
           return addedIds;
         }}
         onCancelMemberInvite={async (inviteId) => {
