@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { ArrowLeft } from "@/components/icons";
 import { Capacitor } from "@capacitor/core";
 import { useBackLayerAvailable } from "@/lib/navigation/back-layers";
@@ -36,20 +36,21 @@ function isNativeIOS(): boolean {
 }
 
 function setIndicator(
-  root: HTMLElement,
+  indicator: HTMLElement | null,
   params: {
     active: boolean;
     offset?: number;
     y?: number;
   },
 ) {
-  root.dataset.appEdgeBackActive = params.active ? "true" : "false";
-  root.style.setProperty(
+  if (!indicator) return;
+  indicator.dataset.appEdgeBackActive = params.active ? "true" : "false";
+  indicator.style.setProperty(
     "--app-edge-back-offset",
     `${Math.max(0, params.offset ?? 0)}px`,
   );
-  root.style.setProperty("--app-edge-back-y", `${params.y ?? -64}px`);
-  root.style.setProperty("--app-edge-back-opacity", params.active ? "1" : "0");
+  indicator.style.setProperty("--app-edge-back-y", `${params.y ?? -64}px`);
+  indicator.style.setProperty("--app-edge-back-opacity", params.active ? "1" : "0");
 }
 
 function consume(event: Event) {
@@ -72,6 +73,7 @@ function hasBlockingOverlay(): boolean {
  * system-back behavior unchanged.
  */
 export function AppEdgeBackGesture() {
+  const indicatorRef = useRef<HTMLDivElement | null>(null);
   const pathname = usePathname() || "/";
   const searchParams = useSearchParams();
   const layerAvailable = useBackLayerAvailable(pathname, searchParams);
@@ -89,17 +91,17 @@ export function AppEdgeBackGesture() {
 
   useEffect(() => {
     if (!enabled || typeof window === "undefined") return;
-    const root = document.documentElement;
+    const indicator = indicatorRef.current;
     let gesture: EdgeBackGesture | null = null;
 
     const reset = () => {
       gesture = null;
-      setIndicator(root, { active: false });
+      setIndicator(indicator, { active: false });
     };
 
     const begin = (params: Omit<EdgeBackGesture, "axis">) => {
       gesture = { ...params, axis: "undecided" };
-      setIndicator(root, {
+      setIndicator(indicator, {
         active: true,
         y: Math.max(16, Math.min(window.innerHeight - 64, params.startY - 24)),
       });
@@ -136,7 +138,7 @@ export function AppEdgeBackGesture() {
       // cancelled. If that reads wrong on a phone, the fix is a native
       // UIScreenEdgePanGestureRecognizer bridge, never a non-passive listener.
       const progress = Math.min(1, deltaX / INDICATOR_REVEAL_DISTANCE_PX);
-      setIndicator(root, {
+      setIndicator(indicator, {
         active: true,
         offset: progress * INDICATOR_MAX_OFFSET_PX,
         y: Math.max(16, Math.min(window.innerHeight - 64, y - 24)),
@@ -300,15 +302,16 @@ export function AppEdgeBackGesture() {
       window.removeEventListener("touchmove", touchMove, true);
       window.removeEventListener("touchend", touchEnd, true);
       window.removeEventListener("touchcancel", reset, true);
-      root.removeAttribute("data-app-edge-back-active");
-      root.style.removeProperty("--app-edge-back-offset");
-      root.style.removeProperty("--app-edge-back-y");
-      root.style.removeProperty("--app-edge-back-opacity");
+      indicator?.removeAttribute("data-app-edge-back-active");
+      indicator?.style.removeProperty("--app-edge-back-offset");
+      indicator?.style.removeProperty("--app-edge-back-y");
+      indicator?.style.removeProperty("--app-edge-back-opacity");
     };
   }, [enabled, pathname, searchParams]);
 
   return (
     <div
+      ref={indicatorRef}
       aria-hidden
       data-testid="app-edge-back-indicator"
       className="pointer-events-none fixed left-0 top-0 z-[130] flex h-12 w-12 items-center justify-center rounded-r-2xl border border-border/60 bg-background/86 text-foreground shadow-lg backdrop-blur-xl transition-[opacity,transform] duration-150 ease-out"
