@@ -765,6 +765,176 @@ describe("chat attempt observation boundary", () => {
     if (mode === "server_error") expect(capture.settled).toHaveBeenCalledExactlyOnceWith("failed");
     else expect(capture.settled).not.toHaveBeenCalled();
   });
+
+  describe("native ADK cloud chat transport", () => {
+    const nativeInput = {
+      ...input,
+      conversationId: "native-thread",
+      handlers: { onNativeOutput: vi.fn() },
+    };
+
+    beforeEach(() => {
+      vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+      vi.mocked(ApiService.ownerPodRequest).mockReset();
+      vi.mocked(ApiService.getAgentChatHistory).mockReset();
+      attemptObservations.capture.mockClear();
+    });
+
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    it.each([
+      [undefined, "chat:agent_one"],
+      ["location", "chat:agent_location"],
+      ["email", "chat:agent_email"],
+      ["information", "chat:agent_personal_information"],
+      ["finance", "chat:agent_kai"],
+    ] as const)(
+      "records paired started and returned observations for native %s chat without leaking prompt text",
+      async (specialistFocus, expectedActionId) => {
+        vi.mocked(ApiService.ownerPodRequest)
+          .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }))
+          .mockResolvedValueOnce(new Response(
+            'event: start\ndata: {"sessionId":"native-thread"}\n\n' +
+            'data: {"author":"one","content":{"parts":[{"text":"Done"}]}}\n\n' +
+            'event: done\ndata: {}\n\n',
+            { headers: { "Content-Type": "text/event-stream" } },
+          ));
+        const result = await streamAgentChat({ ...nativeInput, ...(specialistFocus ? { specialistFocus } : {}) });
+        expect(result.text).toBe("Done");
+        expect(attemptObservations.capture).toHaveBeenCalledExactlyOnceWith(
+          expectedActionId, "user-1", nativeInput.messageId,
+        );
+        const capture = attemptObservations.capture.mock.results[0].value;
+        expect(capture.started).toHaveBeenCalledOnce();
+        expect(capture.settled).toHaveBeenCalledExactlyOnceWith("returned");
+        expect(JSON.stringify(attemptObservations.capture.mock.calls)).not.toContain(nativeInput.message);
+        expect(mockTransport.runAgent).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(["server_error", "eof", "transport", "detach"] as const)(
+      "classifies native %s without inventing a terminal",
+      async (mode) => {
+        const abort = new AbortController();
+        const ownerPod = vi.mocked(ApiService.ownerPodRequest);
+        ownerPod.mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }));
+        if (mode === "server_error") {
+          ownerPod.mockResolvedValueOnce(new Response(
+            'event: start\ndata: {"sessionId":"native-thread"}\n\n' +
+            'event: error\ndata: {"code":"AGENT_ERROR"}\n\n',
+            { headers: { "Content-Type": "text/event-stream" } },
+          ));
+        } else if (mode === "eof") {
+          ownerPod.mockResolvedValueOnce(new Response(
+            'event: start\ndata: {"sessionId":"native-thread"}\n\n',
+            { headers: { "Content-Type": "text/event-stream" } },
+          ));
+        } else if (mode === "transport") {
+          ownerPod.mockRejectedValueOnce(new TypeError("Network unavailable"));
+        } else if (mode === "detach") {
+          ownerPod.mockResolvedValueOnce(new Response(
+            'event: start\ndata: {"sessionId":"native-thread"}\n\n' +
+            'data: {"author":"one","content":{"parts":[{"text":"Still running"}]}}\n\n' +
+            'event: done\ndata: {}\n\n',
+            { headers: { "Content-Type": "text/event-stream" } },
+          ));
+        }
+        await streamAgentChat({
+          ...nativeInput,
+          signal: mode === "detach" ? abort.signal : undefined,
+          handlers: {
+            onNativeOutput: vi.fn(),
+            ...(mode === "detach" ? { onStart: () => abort.abort(AGENT_TURN_DETACH_REASON) } : {}),
+          },
+        }).catch(() => undefined);
+        const capture = attemptObservations.capture.mock.results[0].value;
+        if (mode === "server_error") {
+          expect(capture.started).toHaveBeenCalledOnce();
+          expect(capture.settled).toHaveBeenCalledExactlyOnceWith("failed");
+        } else {
+          expect(capture.settled).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it("carries the original attempt across an in-page native MCP review interrupt and settles once on resume", async () => {
+      const reference = {
+        kind: "mcp_call_review", version: 1,
+        connectorId: "custom_test", toolName: `mcp_${"a".repeat(40)}`,
+        directiveId: `dir_${"b".repeat(32)}`, pendingHandle: `one_secret_ref:${"c".repeat(32)}`,
+        expiresAt: "2099-01-01T00:00:00Z",
+      };
+      vi.mocked(ApiService.ownerPodRequest)
+        .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }))
+        .mockResolvedValueOnce(new Response(
+          'event: start\ndata: {"sessionId":"native-thread"}\n\n' +
+          'event: review\ndata: {}\n\n',
+          { headers: { "Content-Type": "text/event-stream" } },
+        ))
+        .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }))
+        .mockResolvedValueOnce(new Response(
+          'event: start\ndata: {"sessionId":"native-thread"}\n\n' +
+          'data: {"author":"one","content":{"parts":[{"text":"Resumed cleanly"}]}}\n\n' +
+          'event: done\ndata: {}\n\n',
+          { headers: { "Content-Type": "text/event-stream" } },
+        ));
+      vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
+        messages: [],
+        mcpReviews: [{ interruptId: "interrupt-native-1", reference, transport: "native-adk-v1" }],
+      })));
+      const onMcpReview = vi.fn<NonNullable<AgentChatStreamHandlers["onMcpReview"]>>();
+      const initial = await streamAgentChat({
+        ...nativeInput,
+        handlers: { onNativeOutput: vi.fn(), onMcpReview },
+      });
+      expect(initial.interrupted).toBe(true);
+      expect(onMcpReview).toHaveBeenCalledTimes(1);
+      expect(attemptObservations.capture).toHaveBeenCalledTimes(1);
+      const capture = attemptObservations.capture.mock.results[0].value;
+      expect(capture.started).toHaveBeenCalledOnce();
+      expect(capture.settled).not.toHaveBeenCalled();
+
+      const approval = {
+        connectorId: reference.connectorId, toolName: reference.toolName,
+        directiveId: reference.directiveId, pendingHandle: reference.pendingHandle,
+        receipt: "r".repeat(48),
+      };
+      await onMcpReview.mock.calls[0][0].resume(approval, undefined, { onNativeOutput: vi.fn() });
+      expect(attemptObservations.capture).toHaveBeenCalledTimes(1);
+      expect(capture.settled).toHaveBeenCalledExactlyOnceWith("returned");
+    });
+
+    it("never acquires a new attempt when a standalone recovered native MCP review resumes after reload", async () => {
+      const { recoverMcpReviews } = await import("@/lib/agent/mcp-review-recovery");
+      const reference = {
+        kind: "mcp_call_review", version: 1,
+        connectorId: "custom_test", toolName: `mcp_${"a".repeat(40)}`,
+        directiveId: `dir_${"b".repeat(32)}`, pendingHandle: `one_secret_ref:${"c".repeat(32)}`,
+        expiresAt: "2099-01-01T00:00:00Z",
+      };
+      vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
+        messages: [],
+        mcpReviews: [{ interruptId: "interrupt-native-reload", reference, transport: "native-adk-v1" }],
+      })));
+      vi.mocked(ApiService.ownerPodRequest)
+        .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }))
+        .mockResolvedValueOnce(new Response(
+          'event: start\ndata: {"sessionId":"native-thread"}\n\n' +
+          'data: {"author":"one","content":{"parts":[{"text":"Resumed after reload"}]}}\n\n' +
+          'event: done\ndata: {}\n\n',
+          { headers: { "Content-Type": "text/event-stream" } },
+        ));
+      const [review] = await recoverMcpReviews({
+        vaultKey: TEST_VAULT_KEY, userId: "user-1", conversationId: "native-thread",
+        vaultOwnerToken: "owner-token", transport: "native-adk-v1", isCurrent: () => true,
+        handlers: { onNativeOutput: vi.fn() },
+      });
+      await review.resume(null, undefined, { onNativeOutput: vi.fn() });
+      expect(attemptObservations.capture).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("One chat key transport", () => {
