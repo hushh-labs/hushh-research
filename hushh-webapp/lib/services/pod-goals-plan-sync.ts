@@ -9,6 +9,9 @@
  * remains strictly fenced by `session_only_lockdown` and `background_prep_enabled`.
  */
 
+import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
+import { snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { readGoals, type Goal } from "@/lib/goals/goal-model";
 import { ApiService } from "@/lib/services/api-service";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
@@ -46,7 +49,30 @@ export interface PodGoalsPlanWirePayload {
   source_updated_at: string;
 }
 
-const lastSyncedFingerprintByUser = new Map<string, string>();
+type Save = {
+  payload: PodGoalsPlanWirePayload;
+  finish: (saved: boolean) => void;
+};
+
+type SaveQueue = {
+  current: () => boolean;
+  active: boolean;
+  pending?: Save;
+  acknowledged?: string;
+  itemRevisions?: Map<string, number>;
+  revision?: string;
+};
+
+// Only one signed-in owner can dispatch in this browser context.
+let queue: SaveQueue | undefined;
+
+function ownerSession(userId: string) {
+  const principal = snapshotValidatedAuthSessionPrincipal();
+  if (!principal || principal.ownerId !== userId) return null;
+  const epoch = snapshotVaultSessionEpoch();
+  const current = () => isFirebaseSessionOwnerCurrent(principal) && isVaultSessionEpochCurrent(epoch);
+  return current() ? current : null;
+}
 
 function mapGoalStatus(status: Goal["status"]): ProjectedGoalWire["status"] | null {
   if (status === "active") return "active";
@@ -95,12 +121,16 @@ function mapTask(task: TodoItem): ProjectedTaskWire | null {
 export function buildPodGoalsPlanPayload(
   domainData: Record<string, unknown> | null | undefined,
 ): PodGoalsPlanWirePayload | null {
+  return projectPlan(domainData)?.payload ?? null;
+}
+
+function projectPlan(domainData: Record<string, unknown> | null | undefined) {
   if (!domainData || typeof domainData !== "object") return null;
   let goals: Goal[] = [];
   try {
     goals = readGoals(domainData);
   } catch {
-    goals = [];
+    return null;
   }
   const todoState = readTodoListState(domainData);
   const projectedGoals = goals
@@ -125,45 +155,118 @@ export function buildPodGoalsPlanPayload(
     .sort()
     .at(-1) ?? "";
 
+  // Keep the latest local revision even for deletions and items outside the wire limits.
+  // A delayed domain load or connector retry can arrive after a newer owner edit.
+  const itemRevisions = new Map<string, number>();
+  for (const goal of goals) itemRevisions.set("goal:" + goal.id, goal.revision);
+  for (const task of todoState.tasks) itemRevisions.set("task:" + task.id, task.revision ?? 0);
   return {
-    goals: projectedGoals,
-    tasks: projectedTasks,
-    source_updated_at: latestTimestamp,
+    itemRevisions,
+    payload: {
+      goals: projectedGoals,
+      tasks: projectedTasks,
+      source_updated_at: latestTimestamp,
+    },
   };
+}
+
+async function readVersion(state: SaveQueue) {
+  if (!state.current()) return null;
+  const response = await ApiService.ownerPodRequest("goals-plan", {
+    method: "GET", cache: "no-store", signal: AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
+  }, false, undefined, undefined, state.current);
+  if (!response.ok) return null;
+  const body = await response.json();
+  if (!state.current() || !Array.isArray(body?.goals) || !Array.isArray(body.tasks)) return null;
+  return body;
+}
+
+async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): Promise<boolean> {
+  if (!state.current()) return false;
+  const fingerprint = JSON.stringify({ goals: payload.goals, tasks: payload.tasks });
+  if (state.acknowledged === fingerprint) return true;
+  if (!(await ownerContentIsPrivate()) || !state.current()) return false;
+
+  // Read the base once per session. Older pods omit planRevision and accept only v1 fields.
+  if (state.revision === undefined) {
+    const base = await readVersion(state);
+    if (!base || !state.current()) return false;
+    if (typeof base.planRevision === "string") state.revision = base.planRevision;
+  }
+  state.acknowledged = undefined;
+  try {
+    const response = await ApiService.ownerPodRequest("goals-plan", {
+      method: "PUT",
+      signal: AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, expected_plan_revision: state.revision }),
+    }, false, undefined, undefined, state.current);
+    if (!state.current()) return false;
+    if (response.ok) {
+      const receipt = await response.json();
+      if (!state.current() || typeof receipt?.updated !== "boolean") return false;
+      if (typeof receipt.planRevision === "string") state.revision = receipt.planRevision;
+      state.acknowledged = fingerprint;
+      return true;
+    }
+    if (response.status !== 409 && response.status < 500) return false;
+  } catch {
+    // A timeout can follow a successful commit. Verify before acknowledging it.
+  }
+  const observed = await readVersion(state);
+  if (!observed || !state.current()) return false;
+  if (JSON.stringify({ goals: observed.goals, tasks: observed.tasks }) !== fingerprint) {
+    // Never automatically rebase queued work over a different edit or clear.
+    if (observed.planRevision !== state.revision) {
+      state.pending?.finish(false);
+      state.pending = undefined;
+      state.revision = undefined;
+    }
+    return false;
+  }
+  state.revision = observed.planRevision;
+  state.acknowledged = fingerprint;
+  return true;
+}
+
+async function drain(state: SaveQueue, first: Save) {
+  state.active = true;
+  let job: Save | undefined = first;
+  while (job) {
+    const saved = await saveLatest(state, job.payload).catch(() => false);
+    job.finish(saved && state.current());
+    job = state.pending;
+    state.pending = undefined;
+  }
+  state.active = false;
 }
 
 export async function syncGoalsPlanToPodCustody(input: {
   userId: string;
   domainData: Record<string, unknown> | null | undefined;
 }): Promise<boolean> {
-  const cleanUser = (input.userId || "").trim();
-  if (!cleanUser || typeof ApiService.ownerPodRequest !== "function") {
-    return false;
+  const current = ownerSession((input.userId || "").trim());
+  if (!current || typeof ApiService.ownerPodRequest !== "function") return false;
+  const projected = projectPlan(input.domainData);
+  if (!projected) return false;
+  const { payload, itemRevisions } = projected;
+  if (!queue?.current()) {
+    const next: SaveQueue = { active: false, current: () => queue === next && current() };
+    queue = next;
   }
-  const payload = buildPodGoalsPlanPayload(input.domainData);
-  if (!payload) return false;
-
-  const fingerprint = JSON.stringify({ goals: payload.goals, tasks: payload.tasks });
-  if (lastSyncedFingerprintByUser.get(cleanUser) === fingerprint) {
-    return true;
+  const state = queue;
+  for (const [id, revision] of itemRevisions) {
+    if ((state.itemRevisions?.get(id) ?? 0) > revision) return false;
   }
-
-  const isPrivatePod = await ownerContentIsPrivate().catch(() => false);
-  if (!isPrivatePod) return false;
-
-  const response = await ApiService.ownerPodRequest(
-    "goals-plan",
-    {
-      method: "PUT",
-      signal: AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    },
-    false,
-  );
-  if (!response.ok) return false;
-  lastSyncedFingerprintByUser.set(cleanUser, fingerprint);
-  return true;
+  state.itemRevisions = itemRevisions;
+  return new Promise<boolean>((finish) => {
+    if (!state.active) {
+      void drain(state, { payload, finish });
+      return;
+    }
+    state.pending?.finish(false);
+    state.pending = { payload, finish };
+  });
 }
 
 export function syncGoalsPlanToPodCustodyBestEffort(input: {
@@ -332,5 +435,5 @@ export async function readGoalsPlanFromPodCustody(input: {
 }
 
 export function resetPodGoalsPlanSyncCacheForTests(): void {
-  lastSyncedFingerprintByUser.clear();
+  queue = undefined;
 }

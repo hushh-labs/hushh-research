@@ -1,0 +1,140 @@
+"""Goals saves must share verified history across request-local logs."""
+
+from unittest.mock import AsyncMock
+
+import pytest
+
+from api.routes.one import pod_goals_plan as route
+from hushh_mcp.services import pod_goals_projection as goals
+from hushh_mcp.services.pod_commit_log import (
+    LocalObjectStore,
+    PodCommitLog,
+    PodLogConflict,
+    PodLogFenced,
+    PodLogTampered,
+)
+from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND
+
+OWNER = {"hushh_id": "pod_a", "owner_user_id": "owner_a"}
+
+
+def plan(revision):
+    return {"goals": [{"id": "a", "title": "Train", "revision": revision}]}
+
+
+@pytest.fixture
+def fresh(tmp_path):
+    store = LocalObjectStore(str(tmp_path))
+    return lambda: PodCommitLog(store, b"G" * 32, owner_id="pod_a", open_lease_seconds=60)
+
+
+async def test_route_folds_once_then_only_verifies_new_records(fresh, monkeypatch):
+    monkeypatch.setattr(route, "_admit_owner", AsyncMock(return_value="owner_a"))
+    monkeypatch.setattr(route, "_hushh_id", lambda: "pod_a")
+    monkeypatch.setattr(route, "_log", fresh)
+    log = fresh()
+    await log.append(
+        POD_CONFIG_RECORD_KIND, {"hushh_id": "pod_a", "config": {"session_only_lockdown": True}}
+    )
+    for _ in range(12):
+        await log.append("other", {})
+    store = log.object_store
+    get = AsyncMock(wraps=store.get)
+    monkeypatch.setattr(store, "get", get)
+    first = await route.put_pod_goals_plan(plan(1))
+    assert first["sessionOnlyLockdown"]
+    assert get.await_count <= 15  # 13 historical records, predecessor, new tail
+    get.reset_mock()
+    second = await route.put_pod_goals_plan(plan(2))
+    assert second["sessionOnlyLockdown"]
+    read = await route.get_pod_goals_plan()
+    assert read["goals"][0]["revision"] == 2
+    assert get.await_count <= 3
+    assert await goals.read_pod_goals_projection(fresh(), **OWNER, background=True) == (None, 0)
+    assert get.await_count <= 3
+
+
+async def test_fresh_log_refuses_stale_writes_and_preserves_clear(fresh):
+    await goals.write_pod_goals_projection(fresh(), **OWNER, payload=plan(2))
+    with pytest.raises(PodLogConflict):
+        await goals.write_pod_goals_projection(fresh(), **OWNER, payload=plan(1))
+    await goals.clear_pod_goals_projection(fresh(), **OWNER, now_ms=123)
+    await fresh().append("other", {})
+    assert await goals.read_pod_goals_projection(fresh(), **OWNER) == (
+        goals.PodGoalsPlanPayload(),
+        123,
+    )
+
+
+async def test_warm_read_rejects_rollback_and_fence(fresh):
+    await goals.write_pod_goals_projection(fresh(), **OWNER, payload=plan(1))
+    log = fresh()
+    store = log.object_store
+    before = await store.get(log.HEAD)
+    await log.append("other", {})
+    await goals.read_pod_goals_projection(fresh(), **OWNER)
+    after = await store.get(log.HEAD)
+    assert await store.put_if_generation(
+        log.HEAD, before, (await store.get_with_generation(log.HEAD))[1]
+    )
+    with pytest.raises(PodLogTampered):
+        await goals.read_pod_goals_projection(fresh(), **OWNER)
+    assert await store.put_if_generation(
+        log.HEAD, after, (await store.get_with_generation(log.HEAD))[1]
+    )
+    await log.fence_for_erasure(owner_id="pod_a", attempt_id="erase_a")
+    with pytest.raises(PodLogFenced):
+        await goals.write_pod_goals_projection(fresh(), **OWNER, payload=plan(1))
+
+
+async def test_conflicting_clear_cannot_be_undone_by_a_late_put(fresh, monkeypatch):
+    from fastapi import HTTPException
+
+    log = fresh()
+    monkeypatch.setattr(route, "_admit_owner", AsyncMock(return_value="owner_a"))
+    monkeypatch.setattr(route, "_hushh_id", lambda: "pod_a")
+    monkeypatch.setattr(route, "_log", lambda: log)
+    initial = await route.put_pod_goals_plan(plan(1))
+    append = log.append
+
+    async def racing_append(*args, **kwargs):
+        await goals.clear_pod_goals_projection(fresh(), **OWNER, now_ms=456)
+        return await append(*args, **kwargs)
+
+    monkeypatch.setattr(log, "append", racing_append)
+    stale = {**plan(2), "expected_plan_revision": initial["planRevision"]}
+    for _ in range(2):
+        with pytest.raises(HTTPException) as refused:
+            await route.put_pod_goals_plan(stale)
+        assert refused.value.status_code == 409
+    read = await route.get_pod_goals_plan()
+    assert read["goals"] == [] and read["recordedAtMs"] == 456
+    assert read["planRevision"] != initial["planRevision"]
+
+
+async def test_retry_unrelated_conflict_rechecks_policy_and_key(fresh, monkeypatch):
+    log = fresh()
+    append = log.append
+    attempts = 0
+
+    async def racing_append(*args, **kwargs):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            await fresh().append(
+                POD_CONFIG_RECORD_KIND,
+                {
+                    "hushh_id": "pod_a",
+                    "config": {"background_prep_enabled": False},
+                },
+            )
+        return await append(*args, **kwargs)
+
+    monkeypatch.setattr(log, "append", racing_append)
+    saved, appended = await goals.save_goals_snapshot(log, **OWNER, payload=plan(1))
+    assert appended and not saved.config.background_prep_enabled
+    assert await goals.read_pod_goals_projection(fresh(), **OWNER, background=True) == (None, 0)
+    wrong_key = PodCommitLog(log.object_store, b"B" * 32, owner_id="pod_a")
+    with pytest.raises(PodLogTampered):
+        await goals.read_pod_goals_projection(wrong_key, **OWNER)
+    assert (await goals.read_pod_goals_projection(fresh(), **OWNER))[0] == saved.plan
