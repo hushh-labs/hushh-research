@@ -14,7 +14,7 @@
  * - Reduced motion: opacity-only flat press layer with zero scale/growth
  */
 
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cn } from "@/lib/utils";
 import { type ColorVariant, type ComponentEffect } from "./types";
 
@@ -375,18 +375,15 @@ function reducedMotionQuery(): MediaQueryList | null {
 }
 
 function usePrefersReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(() => Boolean(reducedMotionQuery()?.matches));
+  const query = useMemo(() => reducedMotionQuery(), []);
+  const subscribe = useCallback((notify: () => void) => {
+    query?.addEventListener?.("change", notify);
+    return () => query?.removeEventListener?.("change", notify);
+  }, [query]);
 
-  useEffect(() => {
-    const query = reducedMotionQuery();
-    if (!query) return;
-    const onChange = () => setReduced(Boolean(query.matches));
-    onChange();
-    query.addEventListener?.("change", onChange);
-    return () => query.removeEventListener?.("change", onChange);
-  }, []);
-
-  return reduced;
+  // Keep the server button intact during hydration. Client-only mounts
+  // and later preference changes read the current media query directly.
+  return useSyncExternalStore(subscribe, () => Boolean(query?.matches), () => false);
 }
 
 function resolveRippleControl(container: HTMLDivElement): HTMLElement {
