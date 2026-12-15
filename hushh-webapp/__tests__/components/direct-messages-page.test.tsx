@@ -1216,7 +1216,7 @@ describe("DirectMessagesPage", () => {
     expect(mocks.listConnectionsPage).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Load more connections" }));
     fireEvent.click(await screen.findByRole("button", { name: "Retry connection search" }));
-    await waitFor(() => expect(within(people).getAllByRole("button", { name: "Message Divya", exact: true })).toHaveLength(2));
+    await waitFor(() => expect(within(people).getAllByRole("button", { name: "Message Divya, Account details unavailable", exact: true })).toHaveLength(2));
     expect(mocks.listConnectionsPage).toHaveBeenLastCalledWith({ idToken: "test-token", query: "divya", page: 2, limit: 50 });
     expect(screen.queryByRole("button", { name: "Load more connections" })).toBeNull();
     expect(people).not.toHaveTextContent("connected-user");
@@ -1230,7 +1230,7 @@ describe("DirectMessagesPage", () => {
     renderConnectionThread();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search conversations" }), { target: { value: "Divya" } });
     const people = screen.getByRole("region", { name: "Connected people" });
-    await waitFor(() => expect(within(people).getAllByRole("button", { name: "Message Divya", exact: true })).toHaveLength(2));
+    await waitFor(() => expect(within(people).getAllByRole("button", { name: "Message Divya, Account details unavailable", exact: true })).toHaveLength(2));
     expect(people).not.toHaveTextContent("shared@example.test");
   });
 
@@ -1395,6 +1395,53 @@ describe("DirectMessagesPage", () => {
     await screen.findByRole("button", { name: "Retry connection search" });
     expect(screen.queryByRole("button", { name: "Message Divya" })).toBeNull();
     expect(screen.queryByText("No matching chats")).toBeNull();
+  });
+
+  it.each([
+    { outgoing: true, deliveredAt: null, readAt: null, deleted: false, status: "Sent" },
+    { outgoing: true, deliveredAt: "2026-10-06T10:02:00Z", readAt: null, deleted: false, status: "Delivered" },
+    { outgoing: true, deliveredAt: null, readAt: "2026-10-06T10:03:00Z", deleted: false, status: "Read" },
+    { outgoing: false, deliveredAt: "2026-10-06T10:02:00Z", readAt: "2026-10-06T10:03:00Z", deleted: false, status: null },
+    { outgoing: true, deliveredAt: "2026-10-06T10:02:00Z", readAt: "2026-10-06T10:03:00Z", deleted: true, status: null },
+  ])("projects inbox receipts only for outgoing available messages ($status, outgoing=$outgoing, deleted=$deleted)", async ({ outgoing, deliveredAt, readAt, deleted, status }) => {
+    mocks.search = "";
+    mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation, latestMessage: {
+      ...visibleMessage, senderIsViewer: outgoing, deliveredAt, readAt,
+      deletedForEveryoneAt: deleted ? "2026-10-06T10:04:00Z" : null,
+    } }], unreadCount: 0 });
+    renderConnectionThread();
+    const row = within(await screen.findByRole("group", { name: "Ankit Kumar Singh chat", exact: true }));
+    if (status) expect(row.getByRole("img", { name: status })).toHaveAttribute("title", status);
+    else expect(row.queryByRole("img", { name: /^(Sent|Delivered|Read)$/ })).not.toBeInTheDocument();
+    expect(mocks.markConversationRead).not.toHaveBeenCalled();
+    expect(mocks.getConversationMessages).not.toHaveBeenCalled();
+    if (deleted) expect(row.getByText("Message deleted")).toBeVisible();
+  });
+
+  it("distinguishes same-name New chat choices using returned unique emails without changing the selected person", async () => {
+    mocks.search = "";
+    const second = { ...connectedPerson, userId: "second-user", publicPersonRef: "second-person", email: "divya.second@example.test" };
+    mocks.listConnectionsPage.mockResolvedValue(acceptedPage([{ ...connectedPerson, email: "divya.first@example.test" }, second]));
+    renderConnectionThread();
+    fireEvent.click(await screen.findByRole("button", { name: "New chat", exact: true }));
+    const picker = within(await screen.findByRole("dialog", { name: "New chat" }));
+    expect(await picker.findByRole("button", { name: "Message Divya, divya.first@example.test" })).toBeVisible();
+    fireEvent.click(picker.getByRole("button", { name: "Message Divya, divya.second@example.test" }));
+    expect(mocks.navigateSelection).toHaveBeenCalledWith({ personRef: second.publicPersonRef });
+    expect(mocks.getViewerProfile).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "shared@example.test"])("does not invent distinctions for New chat choices with unavailable or shared emails (%s)", async (email) => {
+    mocks.search = "";
+    mocks.listConnectionsPage.mockResolvedValue(acceptedPage([{ ...connectedPerson, email },
+      { ...connectedPerson, userId: "second-user", publicPersonRef: "second-person", email }]));
+    renderConnectionThread();
+    fireEvent.click(await screen.findByRole("button", { name: "New chat", exact: true }));
+    const picker = within(await screen.findByRole("dialog", { name: "New chat" }));
+    await waitFor(() => expect(picker.getAllByRole("button", { name: "Message Divya, Account details unavailable" })).toHaveLength(2));
+    if (email) expect(picker.queryByText(email)).not.toBeInTheDocument();
+    expect(mocks.getViewerProfile).not.toHaveBeenCalled();
   });
 
   it("starts a chat with an accepted connection that has no conversation yet", async () => {
