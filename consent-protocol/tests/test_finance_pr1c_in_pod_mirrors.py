@@ -200,8 +200,12 @@ async def test_in_pod_financial_mirror_serves_portfolio_and_plaid_zero_bounce_wi
             STATE_IN_POD_PORTFOLIO_MIRROR: True,
         }
         cue = _build_finance_cue(cue_state.get, typed_finance_chat=True)
-        assert "call read_portfolio_context alone" not in cue
+        assert "read_portfolio_context alone" not in cue.lower()
         assert "batch it in parallel" in cue
+        cue_state[STATE_IN_POD_PORTFOLIO_MIRROR] = False
+        cold = _build_finance_cue(cue_state.get, typed_finance_chat=True)
+        assert "read_portfolio_context alone" in cold
+        assert "batch it in parallel" not in cold
     finally:
         agui_turn_timing._CURRENT_TURN.reset(token)
 

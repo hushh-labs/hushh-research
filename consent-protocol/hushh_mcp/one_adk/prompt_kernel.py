@@ -215,13 +215,14 @@ def _plaid_tools_ready(state_getter: Any) -> bool:
 def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
     if not typed_finance_chat or not callable(state_getter):
         return ""
+    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+    direct_finance = one_finance_chat_semantic_brain_enabled()
     parts: list[str] = [
         f"\n\nFINANCE AND MARKETS: Call {MARKET_QUOTES_TOOL_NAME} (tickers only), "
-        f"{TICKER_NEWS_TOOL_NAME}, and {STOCK_VERDICT_TOOL_NAME} directly for live prices, "
-        "news, and checks; cite quote source and time. Preserve exact categories, amounts, "
-        "percentages, currency, and totals from read_portfolio_context without estimating "
-        "missing values. Load skill 'finance-and-wallet' for portfolio, Apple/Google Pay "
-        "Wallet, stale-statement, and inline verified-advisor workflows."
+        f"{TICKER_NEWS_TOOL_NAME}, and {STOCK_VERDICT_TOOL_NAME} directly. Cite quote source "
+        "and time. Keep exact portfolio figures and units. Never estimate missing values. "
+        "Load skill 'finance-and-wallet' for portfolios, imports, Wallet, and advisors."
     ]
     if state_getter(STATE_NATIVE_VISUAL_CHAT) is True:
         parts.append(
@@ -234,21 +235,16 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
             parts.append(" Pass the component name and only its required selection.")
         if state_getter(STATE_NATIVE_PORTFOLIO_READ) is True:
             from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
-            from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
-            if one_finance_chat_semantic_brain_enabled() and bool(
-                state_getter(STATE_IN_POD_PORTFOLIO_MIRROR)
-            ):
+            mirrored = direct_finance and state_getter(STATE_IN_POD_PORTFOLIO_MIRROR)
+            parts.append(
+                " For portfolio facts call read_portfolio_context"
+                + ("" if mirrored else " alone")
+                + " with detail expanded, source active (last_card only for an earlier card)."
+            )
+            if mirrored:
                 parts.append(
-                    " For factual portfolio questions, call read_portfolio_context with "
-                    "detail expanded (source active by default, last_card only for an earlier card); "
-                    "you may batch it in parallel with get_market_quotes, get_ticker_news, or "
-                    "advisor tools in the same turn."
-                )
-            else:
-                parts.append(
-                    " For factual portfolio questions, call read_portfolio_context alone with "
-                    "detail expanded (source active by default, last_card only for an earlier card)."
+                    " You may batch it in parallel with independent market and advisor reads."
                 )
     else:
         parts.append(
@@ -278,21 +274,10 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
             parts.append(
                 ' To switch the active portfolio, call show_portfolio_card with section "switch".'
             )
-    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
-
-    if one_finance_chat_semantic_brain_enabled():
+    if direct_finance:
         parts.append(
-            " ONE-HOP FINANCE TOOLSET: Use FinanceDomainToolset directly in 1 hop instead of "
-            "delegating to a finance sub-agent: get_market_quotes/get_ticker_news/get_stock_verdict "
-            "for quotes, news, and verdicts; for saved portfolio holdings, performance, or "
-            "optimization call run_portfolio_optimizer if available, or call read_portfolio_context "
-            "ALONE as the sole tool call in its step (section='holdings', source='active', "
-            "detail='expanded') and NEVER offer FinancePortfolioUpload unless read_portfolio_context "
-            "returns unavailable; run_stock_debate for Buy/Hold/Reduce decisions; "
-            "search_verified_advisors and read_advisor_brochure_fees for verified advisors and Form "
-            "ADV fees (always name matched advisors explicitly); import_portfolio_artifact for "
-            "statement imports; and propose_wallet_card_action for wallet cards (never emit raw PAN "
-            "or CVV). Inline cards always render below your text (never say 'card above')."
+            " Use available finance tools directly. Never expose PAN or CVV. "
+            "Cards appear below your text."
         )
     if connector_feature_enabled(
         "one_finance_cross_agent_flywheel", str(state_getter(STATE_USER_ID) or "")
