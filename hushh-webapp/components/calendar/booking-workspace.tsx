@@ -17,6 +17,11 @@ import {
   type Shift,
   type Account,
 } from "@/lib/services/calendar-booking-links";
+function limitLabel(limit: unknown) {
+  if (limit === 1) return "Single use";
+  if (limit == null) return "Reusable";
+  return typeof limit === "number" && limit > 1 ? `${limit} uses` : "Limited use";
+}
 const control = "rounded-xl border bg-background px-3 py-2 w-full mt-1";
 const LOCATION_OPTIONS: readonly MorphyComboboxOption[] = (
   ["google_meet", "in_person", "phone", "custom_link"] as const
@@ -279,21 +284,46 @@ export function BookingWorkspace({
     setCopied(link.id);
     setTimeout(() => setCopied(""), 2500);
   }
-  async function save(body: object, autoCopy = false) {
+  async function save(
+    body: { id?: string; event?: Partial<Settings>; schedule?: Schedule },
+    autoCopy = false,
+  ) {
     const token = await getToken.current();
     const draft =
       review ||
       (await ownerRequest<Review>(token, { action: "review", ...body }));
-    const result = await ownerRequest<Link>(token, {
-      action: "confirm",
-      id: draft.id,
-      ...(reviewId && event
-        ? {
-            destination_account_id: event.destination_account_id,
-            conflict_account_ids: event.conflict_account_ids,
-          }
-        : {}),
-    });
+    const singleUse = body.event?.max_uses === 1;
+    if (singleUse && draft.event?.max_uses !== 1) {
+      throw new Error("One use was not set. Review the link and try again.");
+    }
+    let result: Link;
+    try {
+      result = await ownerRequest<Link>(token, {
+        action: "confirm",
+        id: draft.id,
+        ...(reviewId && event
+          ? {
+              destination_account_id: event.destination_account_id,
+              conflict_account_ids: event.conflict_account_ids,
+            }
+          : {}),
+      });
+      if (singleUse) {
+        // Edits may preserve a paused or spent link, but sharing requires a fresh one.
+        const fresh = result.event?.is_active === true &&
+          result.uses === 0 && result.public_token;
+        if (result.event?.max_uses !== 1 || ((autoCopy || reviewId) && !fresh)) {
+          throw new Error("Single-use link was not verified.");
+        }
+      }
+    } catch (error) {
+      if (!singleUse) throw error;
+      if (!reviewId) setRevision((v) => v + 1);
+      throw new Error(
+        "We could not confirm this link allows one use. Check Booking Links before trying again.",
+        { cause: error },
+      );
+    }
     if (reviewId) {
       setDone(true);
       if (result.public_token) setSaved(result);
@@ -484,7 +514,7 @@ export function BookingWorkspace({
                     {event.requires_owner_confirmation
                       ? "Requires approval"
                       : "Instant booking"}{" "}
-                    · {event.max_uses ? "Single use" : "Reusable"} ·{" "}
+                    · {limitLabel(event.max_uses)} ·{" "}
                     {event.expires_at
                       ? new Date(event.expires_at).toLocaleString()
                       : "No expiry"}
@@ -596,7 +626,7 @@ export function BookingWorkspace({
                     <label>
                       <input
                         type="checkbox"
-                        checked={!!event.max_uses}
+                        checked={event.max_uses === 1}
                         onChange={(e) =>
                           patch({ max_uses: e.target.checked ? 1 : null })
                         }
@@ -712,7 +742,7 @@ export function BookingWorkspace({
             >
               <strong className="mr-auto">
                 {l.event.title}{" "}
-                {l.event.max_uses ? (l.uses ? "· Used" : "· Single use") : ""}{" "}
+                {l.event.max_uses ? (l.uses ? "· Used" : `· ${limitLabel(l.event.max_uses)}`) : ""}{" "}
                 {l.event.is_active ? "" : "· Paused"}
               </strong>
               {l.event.is_active &&
