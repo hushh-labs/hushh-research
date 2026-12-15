@@ -1071,8 +1071,8 @@ async def _execute_backend_direct_mutation(
         added_names: list[str] = []
         skipped_names: list[str] = []
         for person in resolution.resolved:
-            names = added_names if str(person.get("userId") or "") in added_ids else skipped_names
-            names.append(str(person.get("displayName") or ""))
+            bucket = added_names if str(person.get("userId") or "") in added_ids else skipped_names
+            bucket.append(str(person.get("displayName") or ""))
         if not added_names:
             spoken = join_names_for_speech(skipped_names)
             return f"Couldn't add {spoken} to {circle_name} right now.", {"name": spoken}
