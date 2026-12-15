@@ -34,6 +34,16 @@ export function linkSummary(link: Link) {
   return kind ? `${link.event.duration_minutes} min · ${placeLabel(kind)}` : `${link.event.duration_minutes} min`;
 }
 
+/** The server echoes exactly one use. A missing, null, zero or text limit is not one use. */
+export function isOneUse(event: { max_uses?: unknown } | null | undefined) {
+  return event?.max_uses === 1;
+}
+
+/** What a single-use link must be once saved: one use, still active, and not yet used. */
+export function isFreshOneUseLink(link: Link) {
+  return isOneUse(link.event) && link.event.is_active === true && link.uses === 0;
+}
+
 /** A link guests can still use: active, and not a spent single-use link. */
 export function linkIsShareable(link: Link) {
   return Boolean(link.event.is_active) && (!link.event.max_uses || !link.uses);

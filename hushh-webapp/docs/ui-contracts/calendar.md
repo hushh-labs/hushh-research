@@ -611,6 +611,11 @@ every day from 08:00 to 22:00 in the owner's time zone until the owner sets hour
 buffers, 30 days ahead and instant booking. Hours stay editable through One in chat; the review One
 prepares there is [BookingReview](../../components/calendar/booking-review.tsx) and is unchanged.
 
+Copy single-use link asks for exactly one use. The card checks that the review carries a limit of 1 before it
+confirms, and checks that the saved link has a limit of 1, is active and is unused before its address can reach
+the clipboard. If the review loses the limit, nothing is confirmed. If the save cannot be trusted, nothing is
+copied, the list is read again, and the owner is told to check Booking Links before trying again.
+
 | Element or condition | Exact content and read/action boundary |
 | --- | --- |
 | Tab panel | `top-shell-calendar-panel-invitations`; section accessible name **Invitations** with a visually hidden **Invitations** h1. The account is chosen only in the top bar beside the profile (the Calendar account chip); the tab has no account heading or dropdown of its own, and the board remounts when the account changes. |
