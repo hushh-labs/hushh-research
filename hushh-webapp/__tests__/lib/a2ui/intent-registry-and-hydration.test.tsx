@@ -13,6 +13,20 @@ import {
 import { parseAgentActivityExperience } from "@/lib/agent/agui-structured-experiences";
 
 describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & TabsView", () => {
+  it.each(["goals.confirm_plan", "schedules.confirm_proposal", "schedules.dismiss_proposal"])(
+    "never turns an unbound %s preview into a new user message",
+    async intent => {
+      const onFollowUpPrompt = vi.fn();
+      const notifyError = vi.fn();
+      const outcome = await dispatchA2uiSurfaceIntent({
+        surfaceId: "stale-preview", intent, onFollowUpPrompt, notifyError,
+      });
+      expect(onFollowUpPrompt).not.toHaveBeenCalled();
+      expect(notifyError).toHaveBeenCalledOnce();
+      expect(outcome).toMatchObject({ handled: true, action: "review_unavailable" });
+    },
+  );
+
   it("routes all 8 connector intents cleanly through Workspace connections or Profile pane", async () => {
     const onOpenConnections = vi.fn();
     const onFollowUpPrompt = vi.fn();
@@ -136,10 +150,7 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       "calendar.open_workspace",
       "drive.confirm_share",
       "drive.cancel_share",
-      "goals.confirm_plan",
       "goals.edit_plan",
-      "schedules.confirm_proposal",
-      "schedules.dismiss_proposal",
       "location.confirm_proposal",
       "location.open_map_review",
     ]) {
@@ -150,7 +161,7 @@ describe("Modular Morphy-One A2UI v1.0 Intent Registry, History Restoration & Ta
       });
       expect(outcome.handled).toBe(true);
     }
-    expect(prompts.length).toBe(20);
+    expect(prompts.length).toBe(17);
 
     const unknown = await dispatchA2uiSurfaceIntent({
       surfaceId: "surface_test",

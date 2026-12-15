@@ -273,8 +273,9 @@ def test_saved_schedule_control_can_offer_review_only_in_dev_typed_chat(monkeypa
     }
 
 
-def test_dev_schedule_preview_delivers_reviewable_terms_without_a_standalone_card(monkeypatch):
-    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+@pytest.mark.parametrize("environment", ["dev", "uat", "production", ""])
+def test_schedule_review_is_typed_or_unavailable(monkeypatch, environment):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
     proposal = propose_pod_schedule(
         "Next meeting prep",
         "Prepare for the next meeting on Calendar.",
@@ -299,6 +300,9 @@ def test_dev_schedule_preview_delivers_reviewable_terms_without_a_standalone_car
         ),
     )
     raw = encode_native_chat_output(event)
+    if environment not in {"dev", "uat"}:
+        assert not raw, "An unavailable review cannot be replaced with an unbound activation"
+        return
     decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
     assert decoded["content"]["parts"] == [
         {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
@@ -312,6 +316,41 @@ def test_dev_schedule_preview_delivers_reviewable_terms_without_a_standalone_car
     assert inclusive["ends_at"] == "2026-12-22T18:30:00+00:00"
     assert "ends_at" not in propose_pod_schedule(*recurring, "Asia/Kolkata", "2026-02-30")
     assert "ends_at" not in propose_pod_schedule(*recurring, "Invalid/Zone", "2026-12-22")
+
+
+@pytest.mark.parametrize("environment", ["dev", "uat", "prod"])
+def test_schedule_controls_keep_their_existing_dev_only_review(monkeypatch, environment):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+    control = review_pod_schedule_control(
+        "resume",
+        refer_to_last=True,
+        tool_context=SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"}),
+    )
+    event = SimpleNamespace(
+        id="evt_1",
+        invocation_id="inv_1",
+        author="one",
+        partial=False,
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="review_pod_schedule_control", response=control
+                ),
+                types.Part.from_function_response(
+                    name="propose_pod_schedule", response={"status": "proposal_ready"}
+                ),
+            ],
+        ),
+    )
+    raw = encode_native_chat_output(event)
+    if environment == "dev":
+        decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
+        assert decoded["content"]["parts"] == [
+            {"functionResponse": {"name": "review_pod_schedule_control", "response": control}}
+        ]
+    else:
+        assert raw == b""
 
 
 def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions(
@@ -338,17 +377,6 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
                 "time_window": "2:00 PM - 2:30 PM",
             },
             "calendar_proposal",
-        ),
-        (
-            "propose_pod_schedule",
-            propose_pod_schedule(
-                title="Weekly Portfolio Digest",
-                instruction="Compile weekly portfolio movers.",
-                repeat="weekly",
-                run_at="2026-12-14T07:30:00-08:00",
-                timezone_name="America/Los_Angeles",
-            ),
-            "schedule_proposal",
         ),
         (
             "propose_drive_file_share",

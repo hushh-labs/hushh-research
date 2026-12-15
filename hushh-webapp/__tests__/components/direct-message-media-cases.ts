@@ -66,7 +66,7 @@ export function registerDirectMessageVideoCases({ mocks, visibleMessage, renderC
     fireEvent.click(await screen.findByRole("button", { name: "Open video", exact: true }));
     await waitFor(() => expect(mocks.getAttachment).toHaveBeenCalledOnce());
     const input = mocks.getAttachment.mock.calls[0]![0];
-    if (change === "lane") fireEvent.click(screen.getByRole("tab", { name: "Circles 0", exact: true }));
+    if (change === "lane") fireEvent.click(screen.getByRole("tab", { name: /^Circles/ }));
     else {
       if (change === "owner") mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("second-token") };
       else mocks.search = "conversation=conversation-2";

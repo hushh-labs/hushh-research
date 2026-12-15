@@ -448,47 +448,83 @@ export function DebateStreamView({
 
   // ---- Overall progress computation ----
   const overallProgress = useMemo(() => {
-    let progress = 0;
-    // Round 1: each agent complete = +14%, active/streaming = +7%
-    for (const agent of AGENTS) {
-      const s = round1States[agent]?.stage;
-      if (s === "complete") progress += 14;
-      else if (s === "active") progress += 7;
+    if (decision) return 100;
+    const r1Done = AGENTS.filter((a) => round1States[a]?.stage === "complete").length;
+    const r1Active = AGENTS.filter((a) => round1States[a]?.stage === "active").length;
+    const r2Done = AGENTS.filter((a) => round2States[a]?.stage === "complete").length;
+    const r2Active = AGENTS.filter((a) => round2States[a]?.stage === "active").length;
+
+    let progress = 12;
+    progress += r1Done * 20 + r1Active * 8;
+    if (r1Done === AGENTS.length) {
+      progress = Math.max(progress, 74);
     }
-    // Round 2: same weighting
-    for (const agent of AGENTS) {
-      const s = round2States[agent]?.stage;
-      if (s === "complete") progress += 14;
-      else if (s === "active") progress += 7;
+    if (r2Active > 0 || r2Done > 0) {
+      progress = Math.max(progress, 74 + r2Done * 6 + r2Active * 3);
     }
-    // Decision phase bump
-    if (decision) progress = 100;
-    else if (activeRound > 1 && round2States.valuation?.stage === "complete") {
-      progress = Math.max(progress, 90); // awaiting decision
+    if (activeRound > 1 && r2Done === AGENTS.length) {
+      progress = Math.max(progress, 92);
+    } else if (kaiThinking && /synthesiz|final|consensus|fast-track/i.test(kaiThinking)) {
+      progress = Math.max(progress, 86);
     }
-    return Math.min(progress, 100);
-  }, [round1States, round2States, decision, activeRound]);
+    return Math.min(progress, 96);
+  }, [round1States, round2States, decision, activeRound, kaiThinking]);
+
+  const preliminaryVerdict = useMemo(() => {
+    if (decision) return null;
+    const r1Done = AGENTS.every((a) => round1States[a]?.stage === "complete");
+    if (!r1Done) return null;
+    const normalizeVote = (raw?: string): "BUY" | "HOLD" | "REDUCE" | null => {
+      const v = String(raw || "").trim().toLowerCase();
+      if (["buy", "bullish", "undervalued", "outperform", "strong_buy"].includes(v)) return "BUY";
+      if (["sell", "reduce", "bearish", "overvalued", "underperform"].includes(v)) return "REDUCE";
+      if (["hold", "neutral", "fair", "fairly_valued"].includes(v)) return "HOLD";
+      return null;
+    };
+    const votes = AGENTS.map((a) => normalizeVote(round1States[a]?.recommendation)).filter(
+      (v): v is "BUY" | "HOLD" | "REDUCE" => v !== null,
+    );
+    if (!votes.length) return null;
+    const counts = { BUY: 0, HOLD: 0, REDUCE: 0 };
+    for (const v of votes) counts[v] += 1;
+    let label: "BUY" | "HOLD" | "REDUCE" = "HOLD";
+    if (counts.HOLD > votes.length / 2) label = "HOLD";
+    else if (counts.BUY > counts.REDUCE && counts.BUY >= counts.HOLD) label = "BUY";
+    else if (counts.REDUCE > counts.BUY && counts.REDUCE >= counts.HOLD) label = "REDUCE";
+    const firstSummary = [
+      round1States.fundamental?.text,
+      round1States.valuation?.text,
+      round1States.sentiment?.text,
+    ]
+      .map((t) => String(t || "").replace(/\s+/g, " ").trim())
+      .find((t) => t.length > 20);
+    const snippet = firstSummary
+      ? firstSummary.split(/(?<=[.!?])\s+/)[0]?.slice(0, 180) || firstSummary.slice(0, 180)
+      : "Combining business health, market trend, and fair value checks.";
+    return { label, snippet };
+  }, [decision, round1States]);
 
   const progressLabel = useMemo(() => {
     if (decision) return "Analysis complete";
-    const agentLabels: Record<string, string> = {
-      fundamental: "Fundamental",
-      sentiment: "Sentiment",
-      valuation: "Valuation",
-    };
-    // Find the currently active agent
-    const states = activeRound === 1 ? round1States : round2States;
-    for (const agent of AGENTS) {
-      if (states[agent]?.stage === "active") {
-        return `Round ${activeRound} — ${agentLabels[agent]} Agent`;
-      }
+    if (kaiThinking && /synthesiz|final|consensus|fast-track/i.test(kaiThinking)) {
+      return "Writing your plain-English recommendation…";
     }
-    // If no agent is active, check if all are complete
-    const allComplete = AGENTS.every((a) => states[a]?.stage === "complete");
-    if (allComplete && activeRound === 1) return "Round 1 complete — transitioning…";
-    if (allComplete && activeRound === 2) return "Forming consensus…";
-    return `Round ${activeRound} — Analyzing…`;
-  }, [round1States, round2States, activeRound, decision]);
+    const r1Done = AGENTS.every((a) => round1States[a]?.stage === "complete");
+    if (r1Done && activeRound === 1) {
+      return "Specialists finished, preparing your plain-English verdict...";
+    }
+    const r2Done = AGENTS.every((a) => round2States[a]?.stage === "complete");
+    if (r2Done && activeRound >= 2) {
+      return "Finalizing your recommendation…";
+    }
+    const r1ActiveCount = AGENTS.filter((a) => round1States[a]?.stage === "active").length;
+    if (activeRound === 1 && r1ActiveCount > 0) {
+      return "Round 1 · Checking company health, market trend, and fair value in parallel...";
+    }
+    return activeRound === 1
+      ? "Round 1 · Starting parallel specialist checks..."
+      : "Round 2 · Refining specialist findings...";
+  }, [round1States, round2States, activeRound, decision, kaiThinking]);
 
   const [currentRunId, setCurrentRunId] = useState<string | null>(runId ?? null);
   const [managerTask, setManagerTask] = useState<DebateRunTask | null>(null);
@@ -1340,6 +1376,36 @@ export function DebateStreamView({
       ) : null}
 
       <div className="min-w-0 space-y-3">
+        {preliminaryVerdict && !decision ? (
+          <div
+            data-testid="preliminary-verdict-card"
+            className="rounded-2xl border border-border/70 bg-card/90 p-3.5 shadow-sm"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Early plain-English verdict
+              </span>
+              <span
+                className={cn(
+                  "inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-bold tracking-wide",
+                  preliminaryVerdict.label === "BUY"
+                    ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                    : preliminaryVerdict.label === "REDUCE"
+                      ? "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300"
+                      : "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
+                )}
+              >
+                {preliminaryVerdict.label}
+              </span>
+            </div>
+            <p className="mt-1.5 text-sm leading-relaxed text-foreground">
+              {preliminaryVerdict.snippet}
+            </p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Finalizing full action plan and analyst price targets…
+            </p>
+          </div>
+        ) : null}
         <div role="status" className="space-y-2 px-1 text-xs text-muted-foreground">
           <p>{decision ? decision.analysis_degraded ? "Limited analysis. Some research is unavailable." : "Analysis complete." : analysisInProgress ? progressLabel : "Analysis stopped."}</p>
           {!decision && analysisInProgress ? <Progress value={overallProgress} className="h-1" aria-label="Stock analysis progress" /> : null}
