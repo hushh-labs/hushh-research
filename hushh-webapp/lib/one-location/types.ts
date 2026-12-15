@@ -392,6 +392,8 @@ export type OneLocationCircleSummary = {
   id: string;
   name: string;
   photoUrl?: string | null;
+  /** Owner-authored Circle metadata, visible to active members. */
+  description?: string | null;
   kind: OneLocationCircleKind;
   role: OneLocationCircleRole;
   /** Owner-authored descriptive type; never changes membership or permissions. */

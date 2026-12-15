@@ -383,6 +383,7 @@ class UpdateNamedCircleRequest(_CamelModel):
     name: str | None = Field(default=None, min_length=1, max_length=80)
     kind: str | None = Field(default=None, pattern="^(family|friends|other)$")
     custom_type_label: str | None = Field(default=None, alias="customTypeLabel", max_length=80)
+    description: str | None = Field(default=None, max_length=500)
 
 
 class DeleteCircleTypeRequest(_CamelModel):
@@ -1342,6 +1343,11 @@ def update_named_location_circle(
                 else {}
             ),
             **command,
+            **(
+                {"description": payload.description}
+                if "description" in payload.model_fields_set
+                else {}
+            ),
         )
         return result if command else {"circle": result}
     except Exception as exc:

@@ -20,6 +20,23 @@
   },
   "actions": [
     {
+      "action_id": "messages.edit_circle_description",
+      "label": "Edit circle description",
+      "meaning": "Opens the current Circle description editor in Messages. Only the Circle owner can save changes, and members can read the description.",
+      "aliases": [],
+      "search_keywords": ["messages", "circle", "group", "description"],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The current Messages Circle details own the explicit edit and Save gestures.",
+        "intended_handler": "MessagesCircleDescription"
+      },
+      "control_ids": ["messages-circle-description-edit"],
+      "state_exposure": [],
+      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+    },
+    {
       "action_id": "messages.ask_question",
       "label": "Ask a question",
       "meaning": "Opens the selected person's question review. The owner must engage and approve before an answer or payment.",

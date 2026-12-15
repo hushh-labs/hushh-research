@@ -923,6 +923,7 @@ export class OneLocationService {
     name?: string;
     kind?: OneLocationCircleKind;
     customTypeLabel?: string;
+    description?: string | null;
   }): Promise<OneLocationCircleDetail> {
     const response = await apiJson<{ circle: OneLocationCircleDetailApiResponse }>(
       `/api/one/location/circles/${encodeURIComponent(params.circleId)}`,
@@ -933,6 +934,7 @@ export class OneLocationService {
           ...(params.name ? { name: params.name } : {}),
           ...(params.kind ? { kind: params.kind } : {}),
           ...(params.customTypeLabel ? { customTypeLabel: params.customTypeLabel } : {}),
+          ...(params.description !== undefined ? { description: params.description } : {}),
         }),
       },
     );

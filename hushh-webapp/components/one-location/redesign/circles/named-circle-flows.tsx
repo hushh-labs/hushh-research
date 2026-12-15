@@ -1647,6 +1647,7 @@ export function CircleDetailFlow({
   onProceedToSms,
   livingCircleExperience = false,
   renderChat,
+  renderDescription,
   chatIntent = false,
   memberSetup = false,
   onMemberSetupComplete,
@@ -1660,6 +1661,9 @@ export function CircleDetailFlow({
   /** In-memory unlock identity; never serialized or used as an access grant. */
   sessionScope?: unknown;
   renderChat?: (circle: OneLocationCircleOverview, options: { active: boolean; readingBlocked: boolean }) => ReactNode;
+  /** Messages may supply its own editor; other Circle hosts keep their current UI. */
+  renderDescription?: (circle: OneLocationCircleOverview,
+    onSaved: (updated: Pick<OneLocationCircleSummary, "id" | "description" | "updatedAt">) => void) => ReactNode;
   chatIntent?: boolean;
   /** Creation enters the existing inline member flow; a reload retains it. */
   memberSetup?: boolean;
@@ -1762,6 +1766,8 @@ export function CircleDetailFlow({
   const [membersLoading, setMembersLoading] = useState(true);
   const [membersLoaded, setMembersLoaded] = useState(false);
   const loadedScopeRef = useRef({ currentUserId, sessionScope });
+  const metadataScopeRef = useRef({ circleId, currentUserId, sessionScope });
+  metadataScopeRef.current = { circleId, currentUserId, sessionScope };
   const [orbitMembers, setOrbitMembers] = useState<OneLocationCircleMember[]>([]);
   const [memberPage, setMemberPage] = useState(1);
   const [memberHasMore, setMemberHasMore] = useState(false);
@@ -1813,7 +1819,7 @@ export function CircleDetailFlow({
   const renameDraftRef = useRef({ open: false, dirty: false });
   const renameInFlightRef = useRef(false);
   const renameRequestRef = useRef(0);
-  const overviewNameRevisionRef = useRef(0);
+  const overviewMetadataRevisionRef = useRef(0);
 
   const setRenameSheetOpen = (open: boolean) => {
     renameDraftRef.current = { open, dirty: false };
@@ -1823,7 +1829,7 @@ export function CircleDetailFlow({
   const usesPagedMembers = Boolean(onLoadOverview && onLoadMembersPage);
 
   const applyOverview = (overview: OneLocationCircleOverview, nameRevision: number) => {
-    if (nameRevision !== overviewNameRevisionRef.current) return;
+    if (nameRevision !== overviewMetadataRevisionRef.current) return;
     loadedScopeRef.current = { currentUserId, sessionScope };
     setCircle(overview);
     // Polling and push refreshes must not replace an active rename draft.
@@ -1844,7 +1850,7 @@ export function CircleDetailFlow({
   > => {
     const requestId = ++loadRequestRef.current;
     const memberRequestId = ++memberRequestRef.current;
-    const nameRevision = overviewNameRevisionRef.current;
+    const nameRevision = overviewMetadataRevisionRef.current;
     setLoadError(null);
     setMembersLoading(true);
     setMemberLoadingMore(false);
@@ -1894,7 +1900,7 @@ export function CircleDetailFlow({
     } catch (error) {
       if (requestId !== loadRequestRef.current || memberRequestId !== memberRequestRef.current) return null;
       setMembersLoading(false);
-      if (nameRevision !== overviewNameRevisionRef.current) return null;
+      if (nameRevision !== overviewMetadataRevisionRef.current) return null;
       setLoadError(
         error instanceof Error ? error.message : "Could not load this Circle.",
       );
@@ -2481,7 +2487,7 @@ export function CircleDetailFlow({
     try {
       const updated = await onRename(circle.id, nextName);
       if (requestId !== renameRequestRef.current) return false;
-      overviewNameRevisionRef.current += 1;
+      overviewMetadataRevisionRef.current += 1;
       setCircle(updated);
       setCircleName(updated.name);
       setRenameSheetOpen(false);
@@ -2722,6 +2728,19 @@ export function CircleDetailFlow({
             </TabsContent>
           </> : null}
           <TabsContent value="members" forceMount hidden={hasChat && detailView !== "members"} className="space-y-5">
+          {renderDescription?.(circle, updated => {
+            if (updated.id !== circle.id || metadataScopeRef.current.circleId !== circle.id ||
+              metadataScopeRef.current.currentUserId !== currentUserId ||
+              metadataScopeRef.current.sessionScope !== sessionScope ||
+              loadedScopeRef.current.currentUserId !== currentUserId ||
+              loadedScopeRef.current.sessionScope !== sessionScope) return;
+            overviewMetadataRevisionRef.current += 1;
+            setCircle(previous => {
+              if (previous?.id !== updated.id) return previous;
+              return { ...previous, description: updated.description ?? null,
+                updatedAt: updated.updatedAt ?? previous.updatedAt };
+            });
+          })}
           {livingCircleExperience && canInviteMembers && !circle.isSystem && circle.systemKind == null && memberSetup && !needsFirstMember ? (
             <div data-testid="circle-member-setup" className="space-y-2" aria-live="polite">
               <h2 className="ui-text-card-title">Your Circle is ready</h2>

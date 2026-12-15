@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createElement, startTransition } from "react";
+import { createElement, startTransition, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { readFileSync } from "node:fs";
@@ -3865,5 +3865,63 @@ describe("native Circle capability and scope", () => {
     await waitFor(() => expect(nativeLocation.layer?.confirmation).toBeUndefined());
     expect(props.onDelete).not.toHaveBeenCalled();
     expect(props.onLeave).not.toHaveBeenCalled();
+  });
+});
+
+describe("optional Circle description metadata", () => {
+  it("keeps the default Circle hosts unchanged when description rendering is not supplied", async () => {
+    nativeLocation.enabled = false;
+    render(<CircleDetailFlow circleId="circle-1" {...detailProps(async () => ({
+      ...circle("circle-1", "Family"), description: "Members-only description",
+    }))} />);
+    await screen.findByRole("heading", { name: "Family" });
+    expect(screen.queryByText("Members-only description")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Edit description" })).toBeNull();
+  });
+
+  it("keeps an acknowledged description when an earlier overview arrives later", async () => {
+    nativeLocation.enabled = false;
+    const initial = { ...circle("circle-1", "Family"), description: "Before", updatedAt: "2026-12-15T12:01:00Z" };
+    let finish!: (value: OneLocationCircleDetail) => void;
+    const load = vi.fn().mockResolvedValueOnce(initial).mockImplementationOnce(() =>
+      new Promise<OneLocationCircleDetail>(resolve => { finish = resolve; }));
+    const props = detailProps(load);
+    const renderDescription: NonNullable<ComponentProps<typeof CircleDetailFlow>["renderDescription"]> = (loaded, onSaved) =>
+      <div><p>{loaded.description}</p><button onClick={() => onSaved({
+        id: loaded.id, description: "After", updatedAt: "2026-12-15T12:00:00Z",
+      })}>Acknowledge description</button></div>;
+    const view = render(<CircleDetailFlow circleId="circle-1" {...props} renderDescription={renderDescription} reloadSignal={0} />);
+    await screen.findByText("Before", { exact: true });
+    view.rerender(<CircleDetailFlow circleId="circle-1" {...props} renderDescription={renderDescription} reloadSignal={1} />);
+    fireEvent.click(screen.getByRole("button", { name: "Acknowledge description" }));
+    await screen.findByText("After", { exact: true });
+    await act(async () => finish(initial));
+    expect(screen.getByText("After", { exact: true })).toBeTruthy();
+  });
+
+  it.each(["circle", "owner", "unlock"])("rejects description acknowledgments from the previous %s scope", async change => {
+    nativeLocation.enabled = false;
+    const initial = { ...circle("circle-1", "Family"), description: "First scope" };
+    let finish!: (value: OneLocationCircleDetail) => void;
+    let acknowledge: ((value: { id: string; description: string }) => void) | undefined;
+    const load = vi.fn().mockResolvedValueOnce(initial).mockImplementationOnce(() =>
+      new Promise<OneLocationCircleDetail>(resolve => { finish = resolve; }));
+    const props = detailProps(load);
+    const renderDescription: NonNullable<ComponentProps<typeof CircleDetailFlow>["renderDescription"]> = (loaded, onSaved) => {
+      acknowledge = onSaved;
+      return <p>{loaded.description}</p>;
+    };
+    const first = { circleId: "circle-1", currentUserId: "owner-user", sessionScope: "unlock-1" };
+    const view = render(<CircleDetailFlow {...props} {...first} renderDescription={renderDescription} />);
+    await screen.findByText("First scope");
+    const oldAcknowledgment = acknowledge!;
+    const next = { ...first, ...(change === "circle" ? { circleId: "circle-2" }
+      : change === "owner" ? { currentUserId: "another-owner" } : { sessionScope: "unlock-2" }) };
+    view.rerender(<CircleDetailFlow {...props} {...next} renderDescription={renderDescription} />);
+    await waitFor(() => expect(finish).toBeDefined());
+    act(() => oldAcknowledgment({ id: "circle-1", description: "Retired metadata" }));
+    await act(async () => finish({ ...circle(next.circleId, "Next"), description: "Current scope" }));
+    expect(await screen.findByText("Current scope")).toBeTruthy();
+    expect(screen.queryByText("Retired metadata")).toBeNull();
   });
 });

@@ -3183,6 +3183,37 @@ class _RecordingDb:
         return SimpleNamespace(data=rows)
 
 
+@pytest.mark.parametrize("description", [None, "Meeting notes"])
+def test_reviewed_rename_rejects_description_presence_before_any_write(description):
+    db = _RecordingDb()
+    service = OneLocationCircleService(db=db, hmac_key="synthetic-circle-key")
+    with pytest.raises(OneLocationCircleError) as error:
+        service.update_circle(
+            owner_user_id="owner",
+            circle_id="550e8400-e29b-41d4-a716-446655440000",
+            name="New name",
+            description=description,
+            command_operation_id="a" * 64,
+            command_binding={},
+        )
+    assert error.value.code == "LOCATION_CIRCLE_COMMAND_REVIEW_REQUIRED"
+    assert db.sql == []
+
+
+@pytest.mark.parametrize("description", ["x" * 501, "bad\x00text", False])
+def test_circle_description_validation_precedes_database_mutation(description):
+    db = _RecordingDb()
+    service = OneLocationCircleService(db=db, hmac_key="synthetic-circle-key")
+    with pytest.raises(OneLocationCircleError) as error:
+        service.update_circle(
+            owner_user_id="owner",
+            circle_id="550e8400-e29b-41d4-a716-446655440000",
+            description=description,
+        )
+    assert error.value.status_code == 422
+    assert db.sql == []
+
+
 @pytest.mark.parametrize(
     "retired_role", ["circle_owner_user_id", "inviter_user_id", "invitee_user_id"]
 )

@@ -7712,7 +7712,7 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "66c2a30a7c70f76ee7c0d10f25369088ab7e4c30822c07e0bb4d5be80fcffd1b",
+    "action_gateway": "c2c35ae4a1556a21c6bdbccc2e08aa47751b1a07e9c93c1fefdae2c5dcc481de",
     "agent_registry": "7c6ebe1c443bd2f92db55e41b25df448b7624381f605fc3da9c3dab39fd160c8",
     "cache_manifest": "2e8085f0a31f8d18f58876870730f0653495be82aee656ab4ffb64b6451387bf",
     "data_plane": "03c5e1633be1522f877798c6679d82426e6c1c811ece26b4680e9153f7d42443",
@@ -7726,7 +7726,7 @@
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 368,
+    "actions": 369,
     "agents": 24,
     "aliases": 4,
     "decision_required": 2,
