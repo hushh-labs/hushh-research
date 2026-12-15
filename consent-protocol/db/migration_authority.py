@@ -647,6 +647,45 @@ def _replay_drive_cent_prices_sql(entry: MigrationManifestEntryV2) -> str:
         raise MigrationAuthorityError(str(exc)) from None
 
 
+def _replay_location_duration_sql(entry: MigrationManifestEntryV2) -> str:
+    """Replay 150 without narrowing an already validated Circle trip constraint."""
+    checksum = hashlib.sha256(entry.sql.encode("utf-8")).hexdigest()
+    if (
+        checksum != "333d6908a1b2acee3ad0cb6fc937f5a3a27e23ce01de28720b9261aa70072d5a"
+        or entry.checksum_sha256 != checksum
+    ):
+        raise MigrationAuthorityError("Location grant duration replay source checksum changed")
+    # 150 already holds the table lock. Only the exact validated 489 predicate
+    # may survive. Fresh and unrelated schemas still install the 24-hour bound.
+    successor = (
+        "CHECK ((((duration_mode = 'timed'::text) AND (duration_hours IS NOT NULL) AND "
+        "(duration_hours > (0)::numeric) AND ((duration_hours <= (24)::numeric) OR "
+        "((source_circle_id IS NOT NULL) AND (duration_hours <= (720)::numeric))) AND "
+        "(expires_at IS NOT NULL)) OR ((duration_mode = 'until_stopped'::text) AND "
+        "(duration_hours IS NULL) AND (expires_at IS NULL))))"
+    ).replace("'", "''")
+    drop = entry.sql.index(
+        "ALTER TABLE one_location_share_grants\n  DROP CONSTRAINT IF EXISTS one_location_share_grants_duration_contract;"
+    )
+    mode = entry.sql.index("ALTER TABLE", drop + 1)
+    add = entry.sql.index("ALTER TABLE", mode + 1)
+    end = entry.sql.index("CREATE INDEX", add)
+    guard = f"""DO $duration$
+BEGIN
+ IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint c
+     WHERE c.conrelid = 'one_location_share_grants'::regclass
+       AND c.conname = 'one_location_share_grants_duration_contract'
+       AND c.contype = 'c' AND c.convalidated AND NOT c.connoinherit
+       AND pg_get_constraintdef(c.oid) = '{successor}'
+ ) THEN
+{entry.sql[drop:mode]}{entry.sql[add:end]}
+ END IF;
+END $duration$;
+"""
+    return entry.sql[:drop] + entry.sql[mode:add] + guard + entry.sql[end:]
+
+
 def _replay_pwm_lifecycle_sql(entry: MigrationManifestEntryV2) -> str:
     """Keep the exact validated Calendar Feed successor during historical replay."""
     checksum = hashlib.sha256(entry.sql.encode("utf-8")).hexdigest()
@@ -699,6 +738,12 @@ def _replay_sql(entry: MigrationManifestEntryV2) -> str:
     from db.firebase_mutation_replay import SOURCE as PHONE_MUTATION_SOURCE
     from db.firebase_mutation_replay import phone_mutation_replay_sql
     from db.private_action_replay import SOURCES, private_action_replay_sql
+
+    if (
+        entry.migration_id == "150"
+        and entry.filename == "150_one_location_until_stopped_grants.sql"
+    ):
+        return _replay_location_duration_sql(entry)
 
     if entry.migration_id in {"418", "419", "437"}:
         from db.firebase_erasure_adoption import replay_sql

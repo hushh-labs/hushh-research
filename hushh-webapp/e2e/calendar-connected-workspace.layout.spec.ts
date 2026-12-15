@@ -854,3 +854,27 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   expect(errors).toEqual([]);
   expect(unexpectedRequests).toEqual([]);
 });
+
+test("Schedule shows today's date on the view picker and returns to a remembered day without a loading state", async ({ page }) => {
+  test.setTimeout(60_000);
+  const { errors } = await openFixture(page, 1280, false, "standard", false, true);
+  // The mark carries the day of the month, not a fixed "12".
+  const glyph = page.locator("[data-today-glyph]");
+  await expect(glyph).toHaveText("14");
+  expect(await glyph.evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(18);
+
+  // Leave Calendar and come back: the day is on screen at once while the re-check is still pending.
+  await page.getByTestId("calendar-fixture-toggle-mounted").evaluate(button => (button as HTMLButtonElement).click());
+  await expect(page.locator("[data-calendar-schedule]")).toHaveCount(0);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let requested = 0;
+  await page.route("**/api/one/calendar/board/day", async route => { requested += 1; await gate; await route.fallback(); });
+  await page.getByTestId("calendar-fixture-toggle-mounted").evaluate(button => (button as HTMLButtonElement).click());
+  await expect(page.getByRole("button", { name: /^QA Design Review/ }).first()).toBeVisible({ timeout: 2000 });
+  await expect(page.getByRole("status", { name: "Checking all connected calendars" })).toHaveCount(0);
+  await expect(page.getByText("Checking calendars…")).toHaveCount(0);
+  await expect.poll(() => requested).toBeGreaterThan(0);
+  release();
+  expect(errors).toEqual([]);
+});
