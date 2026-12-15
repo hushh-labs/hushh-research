@@ -34,10 +34,51 @@ SUPPORTED_STATEMENT_MIME_TYPES = frozenset(
     }
 )
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 MANIFEST_SUFFIX = ".manifest.json"
 COMMIT_RECEIPT_PREFIX = "commit_"
+MAX_STAGED_STATEMENT_BYTES = 20 * 1024 * 1024
+STAGED_STATEMENT_TTL_SECONDS = 30 * 60
 
 PortfolioVaultCommitHandler = Callable[[dict[str, Any]], Awaitable[dict[str, Any]]]
+
+
+def _is_valid_artifact_id(artifact_id: str) -> bool:
+    clean = str(artifact_id or "").strip()
+    if not clean or len(clean) > 128:
+        return False
+    if ".." in clean or "/" in clean or "\\" in clean or "\x00" in clean:
+        return False
+    if clean.lower().startswith("user:"):
+        return False
+    return True
+
+
+async def cleanup_staged_statement_artifact(
+    artifact_service: PodEncryptedArtifactService,
+    *,
+    owner_id: str,
+    session_id: str,
+    artifact_id: str,
+    app_name: str = "one",
+) -> None:
+    """Best-effort delete raw statement bytes and staging manifest from artifact storage."""
+    clean_id = str(artifact_id or "").strip()
+    if not _is_valid_artifact_id(clean_id):
+        return
+    delete_fn = getattr(artifact_service, "delete_artifact", None)
+    if not callable(delete_fn):
+        return
+    for stale_name in (clean_id, _manifest_filename(clean_id)):
+        try:
+            await delete_fn(
+                app_name=app_name,
+                user_id=owner_id,
+                session_id=session_id,
+                filename=stale_name,
+            )
+        except Exception:  # noqa: BLE001 - best-effort raw byte cleanup
+            pass
 
 
 def _finite_float(value: Any) -> float | None:
@@ -176,17 +217,23 @@ async def stage_statement_import_artifact(
         raise ValueError(f"Unsupported brokerage statement mime_type: {mime_type!r}")
     if not raw_bytes:
         raise ValueError("Statement payload is empty")
+    if len(raw_bytes) > MAX_STAGED_STATEMENT_BYTES:
+        raise ValueError(
+            f"Statement payload exceeds maximum allowed size of {MAX_STAGED_STATEMENT_BYTES} bytes."
+        )
 
     clean_currency = str(currency or "USD").strip().upper()[:8] or "USD"
     clean_obs = str(observation_date or "").strip()[:32] or None
     safe_name = (
         _SAFE_FILENAME_RE.sub("_", str(file_name or "statement").strip())[:80] or "statement"
     )
-    resolved_artifact_id = (
-        str(artifact_id).strip()[:128]
-        if artifact_id and ".." not in str(artifact_id) and "/" not in str(artifact_id)
-        else f"stmt_{uuid4().hex[:10]}_{safe_name}"
-    )
+    if artifact_id is not None and str(artifact_id).strip():
+        candidate_id = str(artifact_id).strip()
+        if not _is_valid_artifact_id(candidate_id):
+            raise ValueError(f"Invalid staged statement artifact_id: {artifact_id!r}")
+        resolved_artifact_id = candidate_id
+    else:
+        resolved_artifact_id = f"stmt_{uuid4().hex[:10]}_{safe_name}"
     content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
 
     part = genai_types.Part(inline_data=genai_types.Blob(mime_type=clean_mime, data=raw_bytes))
@@ -275,40 +322,122 @@ async def load_staged_statement_manifest(
     session_id: str,
     artifact_id: str,
     app_name: str = "one",
+    max_age_seconds: int = STAGED_STATEMENT_TTL_SECONDS,
 ) -> dict[str, Any] | None:
-    """Load and SHA-256-verify a staged statement manifest from PodEncryptedArtifactService."""
+    """Load, TTL-check, and SHA-256-verify a staged statement manifest from PodEncryptedArtifactService."""
+    clean_id = str(artifact_id or "").strip()
+    if not _is_valid_artifact_id(clean_id):
+        return None
     manifest_part = await artifact_service.load_artifact(
         app_name=app_name,
         user_id=owner_id,
         session_id=session_id,
-        filename=_manifest_filename(artifact_id),
+        filename=_manifest_filename(clean_id),
     )
     if manifest_part is None:
         return None
     inline = getattr(manifest_part, "inline_data", None)
     raw = getattr(inline, "data", None) if inline is not None else None
     if not raw:
+        await cleanup_staged_statement_artifact(
+            artifact_service,
+            owner_id=owner_id,
+            session_id=session_id,
+            artifact_id=clean_id,
+            app_name=app_name,
+        )
         return None
     try:
         manifest = json.loads(raw.decode("utf-8"))
     except Exception:
+        await cleanup_staged_statement_artifact(
+            artifact_service,
+            owner_id=owner_id,
+            session_id=session_id,
+            artifact_id=clean_id,
+            app_name=app_name,
+        )
         return None
     if not isinstance(manifest, dict) or manifest.get("owner_id") != owner_id:
         return None
 
-    # Verify the underlying raw statement artifact still exists and matches its recorded SHA-256.
+    # Enforce strict manifest TTL and fail closed if staged_at is missing, malformed, or expired.
+    raw_staged_at = str(manifest.get("staged_at") or "").strip()
+    if not raw_staged_at:
+        await cleanup_staged_statement_artifact(
+            artifact_service,
+            owner_id=owner_id,
+            session_id=session_id,
+            artifact_id=clean_id,
+            app_name=app_name,
+        )
+        return None
+    try:
+        staged_dt = datetime.fromisoformat(raw_staged_at.replace("Z", "+00:00"))
+        if staged_dt.tzinfo is None:
+            staged_dt = staged_dt.replace(tzinfo=timezone.utc)
+        age_seconds = (datetime.now(timezone.utc) - staged_dt).total_seconds()
+    except Exception:
+        await cleanup_staged_statement_artifact(
+            artifact_service,
+            owner_id=owner_id,
+            session_id=session_id,
+            artifact_id=clean_id,
+            app_name=app_name,
+        )
+        return None
+    if max_age_seconds <= 0 or age_seconds > float(max_age_seconds):
+        await cleanup_staged_statement_artifact(
+            artifact_service,
+            owner_id=owner_id,
+            session_id=session_id,
+            artifact_id=clean_id,
+            app_name=app_name,
+        )
+        return None
+
+    # Fail closed if content_sha256 is absent or malformed.
+    expected_sha = str(manifest.get("content_sha256") or "").strip().lower()
+    if not _SHA256_HEX_RE.fullmatch(expected_sha):
+        await cleanup_staged_statement_artifact(
+            artifact_service,
+            owner_id=owner_id,
+            session_id=session_id,
+            artifact_id=clean_id,
+            app_name=app_name,
+        )
+        return None
+
+    # Verify the underlying raw statement artifact still exists, stays within size cap, and matches SHA-256.
     stmt_part = await artifact_service.load_artifact(
         app_name=app_name,
         user_id=owner_id,
         session_id=session_id,
-        filename=artifact_id,
+        filename=clean_id,
     )
     if stmt_part is None:
+        await cleanup_staged_statement_artifact(
+            artifact_service,
+            owner_id=owner_id,
+            session_id=session_id,
+            artifact_id=clean_id,
+            app_name=app_name,
+        )
         return None
     stmt_inline = getattr(stmt_part, "inline_data", None)
     stmt_bytes = getattr(stmt_inline, "data", None) if stmt_inline is not None else None
-    expected_sha = str(manifest.get("content_sha256") or "").strip()
-    if not stmt_bytes or (expected_sha and hashlib.sha256(stmt_bytes).hexdigest() != expected_sha):
+    if (
+        not stmt_bytes
+        or len(stmt_bytes) > MAX_STAGED_STATEMENT_BYTES
+        or hashlib.sha256(stmt_bytes).hexdigest() != expected_sha
+    ):
+        await cleanup_staged_statement_artifact(
+            artifact_service,
+            owner_id=owner_id,
+            session_id=session_id,
+            artifact_id=clean_id,
+            app_name=app_name,
+        )
         return None
     return manifest
 
@@ -394,23 +523,6 @@ async def commit_staged_statement_artifact(
     }
 
     if commit_handler is None:
-        canonical_portfolio = manifest.get("canonical_portfolio")
-        if not isinstance(canonical_portfolio, Mapping):
-            canonical_portfolio = {
-                "holdings": snapshot["holdings"],
-                "account_summary": {
-                    "cash_balance": snapshot["cash_balance"],
-                    "total_value": snapshot["total_value"],
-                    "currency": snapshot["currency"],
-                },
-                "account_info": {
-                    "statement_period_end": snapshot["observation_date"],
-                    "currency": snapshot["currency"],
-                },
-                "total_value": snapshot["total_value"],
-                "cash_balance": snapshot["cash_balance"],
-                "currency": snapshot["currency"],
-            }
         return {
             "status": "commit_directive_ready",
             "committed": False,
@@ -427,7 +539,6 @@ async def commit_staged_statement_artifact(
                 "holding_count": snapshot["holding_count"],
                 "currency": snapshot["currency"],
                 "observation_date": snapshot["observation_date"],
-                "portfolio": dict(canonical_portfolio),
                 "client_encrypted_vault_write_required": True,
             },
             "message": (
@@ -436,16 +547,40 @@ async def commit_staged_statement_artifact(
             ),
         }
 
-    receipt = await commit_handler(
-        {
-            "owner_id": owner_id,
+    try:
+        receipt = await commit_handler(
+            {
+                "owner_id": owner_id,
+                "artifact_id": artifact_id,
+                "content_sha256": snapshot["content_sha256"],
+                "snapshot": snapshot,
+                "holding_diff_preview": diff_preview,
+            }
+        )
+    except Exception as exc:  # noqa: BLE001 - clean up raw statement bytes on commit failure
+        await cleanup_staged_statement_artifact(
+            artifact_service,
+            owner_id=owner_id,
+            session_id=session_id,
+            artifact_id=artifact_id,
+            app_name=app_name,
+        )
+        return {
+            "status": "commit_failed",
+            "committed": False,
             "artifact_id": artifact_id,
-            "content_sha256": snapshot["content_sha256"],
-            "snapshot": snapshot,
             "holding_diff_preview": diff_preview,
+            "error": str(exc) or "encrypted_commit_exception",
+            "message": f"Encrypted vault commit for statement '{artifact_id}' failed.",
         }
-    )
     if not isinstance(receipt, Mapping) or not bool(receipt.get("persisted")):
+        await cleanup_staged_statement_artifact(
+            artifact_service,
+            owner_id=owner_id,
+            session_id=session_id,
+            artifact_id=artifact_id,
+            app_name=app_name,
+        )
         return {
             "status": "commit_failed",
             "committed": False,
@@ -490,18 +625,13 @@ async def commit_staged_statement_artifact(
     )
 
     # Clear raw uploaded statement bytes and staging manifest after confirmed commit.
-    delete_fn = getattr(artifact_service, "delete_artifact", None)
-    if callable(delete_fn):
-        for stale_name in (artifact_id, _manifest_filename(artifact_id)):
-            try:
-                await delete_fn(
-                    app_name=app_name,
-                    user_id=owner_id,
-                    session_id=session_id,
-                    filename=stale_name,
-                )
-            except Exception:  # noqa: BLE001 - best-effort raw byte cleanup
-                pass
+    await cleanup_staged_statement_artifact(
+        artifact_service,
+        owner_id=owner_id,
+        session_id=session_id,
+        artifact_id=artifact_id,
+        app_name=app_name,
+    )
 
     return {
         "status": "ok",
@@ -523,8 +653,11 @@ async def commit_staged_statement_artifact(
 __all__ = [
     "COMMIT_RECEIPT_PREFIX",
     "MANIFEST_SUFFIX",
+    "MAX_STAGED_STATEMENT_BYTES",
+    "STAGED_STATEMENT_TTL_SECONDS",
     "PortfolioVaultCommitHandler",
     "SUPPORTED_STATEMENT_MIME_TYPES",
+    "cleanup_staged_statement_artifact",
     "commit_staged_statement_artifact",
     "compute_holding_diff_preview",
     "load_staged_statement_manifest",

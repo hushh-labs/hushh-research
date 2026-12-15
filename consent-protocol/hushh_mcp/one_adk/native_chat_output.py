@@ -104,6 +104,12 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "finance.commit_portfolio_artifact",
     }
 )
+_STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
+    {
+        "finance.review_portfolio_import",
+        "finance.commit_portfolio_artifact",
+    }
+)
 _CLIENT_DIRECTIVE_ACTION_ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,127}$")
 _CLIENT_DIRECTIVE_SECRET_KEY_RE = re.compile(
     r"(secret|token|passphrase|password|vault_?key|private_?key|api_?key|access_?key|credential|authorization|cookie)",
@@ -207,6 +213,7 @@ def _validate_client_directive(
     # Mail metadata belongs only to the private review staged by the tool. Never
     # accept this capability from an inline model result or a generic action.
     mail_review = payload.get("type") == "gmail.create_todos"
+    action_key: str | None = None
     if mail_review:
         if (
             state_key != STATE_GMAIL_TODO_REVIEW
@@ -215,8 +222,17 @@ def _validate_client_directive(
             or "actionId" in payload
         ):
             return None
-    elif _extract_directive_action_key(payload) is None:
-        return None
+    else:
+        action_key = _extract_directive_action_key(payload)
+        if action_key is None:
+            return None
+        # Finance statement review and commit directives must originate strictly
+        # from server-authored session state_delta keys, never from inline MCP
+        # or tool function_response payloads.
+        if action_key in _STATE_PROVENANCE_DIRECTIVE_ACTIONS:
+            expected_state_key = f"{STATE_PENDING_DIRECTIVE}:{action_key}"
+            if state_key != expected_state_key or kind != "action":
+                return None
     try:
         sanitized = _sanitize_directive_value(payload)
     except ValueError:

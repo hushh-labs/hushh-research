@@ -435,11 +435,10 @@ export async function dispatchA2uiSurfaceIntent(
     }
     if (action === "commit_portfolio_artifact") {
       const artifactId = target || stringDataField(ctx.surface, "artifact_id") || stringDataField(ctx.surface, "artifactId");
-      const rawPortfolio = ctx.surface?.dataModel?.portfolio;
-      const explicitPortfolio =
-        rawPortfolio && typeof rawPortfolio === "object" && !Array.isArray(rawPortfolio)
-          ? (rawPortfolio as Record<string, unknown>)
-          : null;
+      const contentSha256 =
+        stringDataField(ctx.surface, "content_sha256") ||
+        stringDataField(ctx.surface, "contentSha256") ||
+        undefined;
       const fileName =
         stringDataField(ctx.surface, "file_name") ||
         stringDataField(ctx.surface, "fileName") ||
@@ -459,7 +458,7 @@ export async function dispatchA2uiSurfaceIntent(
           vaultKey: ctx.vaultAccess.vaultKey,
           vaultOwnerToken: ctx.vaultAccess.vaultOwnerToken,
           artifactId: artifactId || null,
-          portfolio: explicitPortfolio,
+          contentSha256: contentSha256 || null,
           fileName,
         });
         const msg = `Saved ${committed.holdingsCount} holding${committed.holdingsCount === 1 ? "" : "s"} to your encrypted vault.`;

@@ -1284,9 +1284,22 @@ class DebateEngine:
         stage1_sub_agents: Any = None,
         round2_sub_agents: Any = None,
         synthesis_agent: Any = None,
+        user_context: Optional[Dict[str, Any]] = None,
+        advisor_thesis: Optional[Dict[str, Any]] = None,
     ) -> tuple[DebateResult, Dict[str, Any]]:
         """Execute the live ADK 2.15 AlphaAgents committee on `gemini-4-hydrogen`."""
         resolved_owner = str(owner_id or self.user_id or "debate-owner").strip()
+        effective_user_ctx = user_context if user_context is not None else self.user_context
+        raw_advisor_thesis = (
+            advisor_thesis
+            if advisor_thesis is not None
+            else (
+                self.renaissance_context.get("advisor_thesis")
+                if isinstance(self.renaissance_context, dict)
+                and isinstance(self.renaissance_context.get("advisor_thesis"), dict)
+                else None
+            )
+        )
         payload = await run_kai_stock_committee(
             ticker=ticker,
             owner_id=resolved_owner,
@@ -1299,6 +1312,8 @@ class DebateEngine:
             stage1_sub_agents=stage1_sub_agents,
             round2_sub_agents=round2_sub_agents,
             synthesis_agent=synthesis_agent,
+            user_context=effective_user_ctx,
+            advisor_thesis=raw_advisor_thesis,
         )
         if payload.get("status") != "ok":
             from hushh_mcp.operons.kai.fetchers import RealtimeDataUnavailable
@@ -1331,11 +1346,32 @@ class DebateEngine:
 
         now = datetime.now(timezone.utc)
         rounds = [DebateRound(1, statements, now)]
+        raw_rebuttals = payload.get("round2_rebuttals")
+        if (
+            int(payload.get("rounds_executed") or 1) >= 2
+            and isinstance(raw_rebuttals, dict)
+            and raw_rebuttals
+        ):
+            r2_statements: Dict[str, str] = {}
+            for desk in ("fundamental", "sentiment", "valuation"):
+                reb = raw_rebuttals.get(desk)
+                if isinstance(reb, dict):
+                    stmt = str(reb.get("statement") or reb.get("summary") or "").strip()
+                    if stmt:
+                        r2_statements[desk] = stmt
+            if r2_statements:
+                rounds.append(DebateRound(2, r2_statements, now))
         self.rounds = rounds
         dissent = list(payload.get("dissenting_opinions") or [])
+        raw_conviction = payload.get("conviction")
+        resolved_conviction = (
+            float(raw_conviction)
+            if isinstance(raw_conviction, (int, float)) and not isinstance(raw_conviction, bool)
+            else 0.0
+        )
         result = DebateResult(
             decision=decision,
-            confidence=float(payload.get("conviction") or 0.6),
+            confidence=resolved_conviction,
             consensus_reached=len(dissent) == 0,
             rounds=rounds,
             agent_votes=agent_votes,

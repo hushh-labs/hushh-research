@@ -14,6 +14,7 @@ This is the "conductor" that brings everything together:
 
 import asyncio
 import logging
+import math
 from datetime import datetime
 from typing import Any, Dict, Optional
 
@@ -160,6 +161,7 @@ class KaiOrchestrator(HushhAgent):
             decision_card.key_metrics["committee"] = {
                 "artifact_id": committee_payload.get("artifact_id"),
                 "artifact_version": committee_payload.get("artifact_version"),
+                "artifact_persisted": bool(committee_payload.get("artifact_persisted", False)),
                 "model_used": committee_payload.get("model_used"),
                 "available_specialists": list(committee_payload.get("available_specialists") or []),
                 "unavailable_specialists": list(
@@ -314,19 +316,28 @@ class KaiOrchestrator(HushhAgent):
         sent_degraded = str(sent_p.get("status") or "").lower() == "unavailable"
         val_degraded = str(val_p.get("status") or "").lower() == "unavailable"
 
+        raw_round1 = committee_payload.get("round1")
+        round1_map: dict[str, Any] = raw_round1 if isinstance(raw_round1, dict) else {}
+        raw_r1_fund = round1_map.get("fundamental")
+        r1_fund: dict[str, Any] = raw_r1_fund if isinstance(raw_r1_fund, dict) else {}
+        raw_r1_sent = round1_map.get("sentiment")
+        r1_sent: dict[str, Any] = raw_r1_sent if isinstance(raw_r1_sent, dict) else {}
+        raw_r1_val = round1_map.get("valuation")
+        r1_val: dict[str, Any] = raw_r1_val if isinstance(raw_r1_val, dict) else {}
+
         key_drivers = list(committee_payload.get("key_drivers") or [])
         key_risks = list(committee_payload.get("key_risks") or [])
         fundamental = FundamentalInsight(
-            summary=str(fund_p.get("summary") or ""),
+            summary=str(r1_fund.get("summary") or fund_p.get("summary") or ""),
             key_metrics=dict(sec_facts.get("latest_10k") or {})
             if isinstance(sec_facts.get("latest_10k"), dict)
             else {},
             quant_metrics={},
-            business_moat=str(fund_p.get("summary") or ""),
-            financial_resilience=str(sec_facts.get("source") or "Unavailable"),
-            growth_efficiency=str(sec_facts.get("filing_date") or "Unavailable"),
-            bull_case=key_drivers[0] if key_drivers else "",
-            bear_case=key_risks[0] if key_risks else "",
+            business_moat=str(r1_fund.get("business_moat") or ""),
+            financial_resilience=str(r1_fund.get("financial_resilience") or ""),
+            growth_efficiency=str(r1_fund.get("growth_efficiency") or ""),
+            bull_case=str(r1_fund.get("bull_case") or (key_drivers[0] if key_drivers else "")),
+            bear_case=str(r1_fund.get("bear_case") or (key_risks[0] if key_risks else "")),
             sources=[str(sec_facts.get("source") or "SEC EDGAR")] if sec_facts else [],
             confidence=_conf(fund_p),
             recommendation=_rec(fund_p),
@@ -343,15 +354,40 @@ class KaiOrchestrator(HushhAgent):
             if sent_stance == "hold"
             else "unavailable"
         )
+        raw_sent_score = r1_sent.get("sentiment_score")
+        model_sent_score = (
+            float(raw_sent_score)
+            if isinstance(raw_sent_score, (int, float))
+            and not isinstance(raw_sent_score, bool)
+            and math.isfinite(float(raw_sent_score))
+            else 0.0
+        )
+        raw_catalysts = r1_sent.get("key_catalysts")
+        model_catalysts = (
+            [str(c) for c in raw_catalysts if str(c or "").strip()]
+            if isinstance(raw_catalysts, list)
+            else []
+        )
+        raw_model_highlights = r1_sent.get("news_highlights")
+        model_highlights = (
+            [
+                {
+                    "title": str(item.get("title") or ""),
+                    "source": str(item.get("source") or ""),
+                    **({"impact": str(item.get("impact"))} if item.get("impact") else {}),
+                }
+                for item in raw_model_highlights[:5]
+                if isinstance(item, dict) and str(item.get("title") or "").strip()
+            ]
+            if isinstance(raw_model_highlights, list)
+            else []
+        )
         sentiment = SentimentInsight(
-            summary=str(sent_p.get("summary") or ""),
-            sentiment_score=0.5
-            if sent_stance == "buy"
-            else -0.5
-            if sent_stance == "reduce"
-            else 0.0,
-            key_catalysts=key_drivers[:3],
-            news_highlights=[
+            summary=str(r1_sent.get("summary") or sent_p.get("summary") or ""),
+            sentiment_score=model_sent_score,
+            key_catalysts=model_catalysts or key_drivers[:3],
+            news_highlights=model_highlights
+            or [
                 {
                     "title": str(item.get("title") or ""),
                     "source": str(item.get("source") or ""),
@@ -377,7 +413,9 @@ class KaiOrchestrator(HushhAgent):
             if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
                 val_metrics[metric_key] = float(raw_val)
         val_stance = _rec(val_p)
-        val_rec = str(val_p.get("valuation_verdict") or "").strip().lower() or (
+        val_rec = str(
+            r1_val.get("valuation_verdict") or val_p.get("valuation_verdict") or ""
+        ).strip().lower() or (
             "undervalued"
             if val_stance == "buy"
             else "overvalued"
@@ -387,7 +425,7 @@ class KaiOrchestrator(HushhAgent):
             else "unavailable"
         )
         valuation = ValuationInsight(
-            summary=str(val_p.get("summary") or ""),
+            summary=str(r1_val.get("summary") or val_p.get("summary") or ""),
             valuation_metrics=val_metrics,
             peer_comparison={sym: dict(data) for sym, data in peer_quotes.items()},
             price_targets=(

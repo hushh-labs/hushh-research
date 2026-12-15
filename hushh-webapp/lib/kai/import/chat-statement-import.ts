@@ -14,6 +14,7 @@ type ImportPhase =
   | { phase: "failed"; message: string }
   | {
       phase: "review";
+      reviewId: number;
       portfolio: PortfolioData;
       fileName: string;
       stagedArtifactId?: string | null;
@@ -24,10 +25,12 @@ type ImportState = ImportPhase & { userId: string; offerId: string };
 export type ChatStatementImportMeta = {
   userId: string;
   offerId: string;
+  reviewId?: number;
   fileName?: string;
   stageLabel?: string;
   holdingsCount?: number;
   stagedArtifactId?: string | null;
+  stagedContentSha256?: string | null;
   reviewRequestedAt?: number;
 };
 type ImportRequest = {
@@ -36,6 +39,7 @@ type ImportRequest = {
   file: File;
   vaultKey: string;
   vaultOwnerToken: string;
+  replaceReview?: boolean;
   onStarted?: () => void;
 };
 
@@ -44,6 +48,9 @@ let state: ImportState | null = null;
 let stateMeta: ChatStatementImportMeta | null = null;
 let releaseEpoch: (() => void) | undefined;
 let activeAbortController: AbortController | null = null;
+let nextReviewId = 0;
+let activeImportRunId = 0;
+let commitInFlight: Promise<{ snapshotId?: string; holdingsCount: number; artifactId?: string | null }> | null = null;
 
 function publish(value: ImportState | null, meta: ChatStatementImportMeta | null = null) {
   state = value;
@@ -93,8 +100,18 @@ export function cancelChatStatementImport(userId: string, offerId: string): void
   }
 }
 
-export function markChatStatementSaved(userId: string, offerId: string, holdingsCount?: number): void {
-  if (state?.userId === userId && state.offerId === offerId && state.phase === "review") {
+export function markChatStatementSaved(
+  userId: string,
+  offerId: string,
+  holdingsCount?: number,
+  expectedReviewId?: number,
+): void {
+  if (
+    state?.userId === userId &&
+    state.offerId === offerId &&
+    state.phase === "review" &&
+    (expectedReviewId === undefined || state.reviewId === expectedReviewId)
+  ) {
     publish(
       { userId, offerId, phase: "saved" },
       {
@@ -109,6 +126,7 @@ export function markChatStatementSaved(userId: string, offerId: string, holdings
 
 export function discardChatStatementReview(userId: string, offerId: string): void {
   if (state?.userId === userId && state.offerId === offerId && state.phase === "review") {
+    activeImportRunId += 1;
     publish(null);
   }
 }
@@ -124,6 +142,7 @@ export function discardActiveChatStatementReview(
   if (expectedArtifact && state.stagedArtifactId && state.stagedArtifactId !== expectedArtifact) {
     return false;
   }
+  activeImportRunId += 1;
   publish(null);
   return true;
 }
@@ -136,13 +155,16 @@ export function requestOpenChatStatementReview(userId: string): boolean {
   if (!state || state.userId !== userId || state.phase !== "review") {
     return false;
   }
+  const nextRequestedAt = Math.max(Date.now(), (stateMeta?.reviewRequestedAt ?? 0) + 1);
   publish(state, {
     userId: state.userId,
     offerId: state.offerId,
+    reviewId: state.reviewId,
     fileName: state.fileName,
     holdingsCount: state.portfolio.holdings?.length,
     ...(state.stagedArtifactId ? { stagedArtifactId: state.stagedArtifactId } : {}),
-    reviewRequestedAt: Date.now(),
+    ...(state.stagedContentSha256 ? { stagedContentSha256: state.stagedContentSha256 } : {}),
+    reviewRequestedAt: nextRequestedAt,
   });
   return true;
 }
@@ -152,89 +174,133 @@ export async function commitStagedChatStatementImport(params: {
   vaultKey: string;
   vaultOwnerToken: string;
   artifactId?: string | null;
+  contentSha256?: string | null;
   portfolio?: Record<string, unknown> | null;
   fileName?: string | null;
   offerId?: string | null;
+  expectedReviewId?: number | null;
+  reviewIsCurrent?: () => boolean;
 }): Promise<{ snapshotId?: string; holdingsCount: number; artifactId?: string | null }> {
   const { userId, vaultKey, vaultOwnerToken } = params;
   if (!userId || !vaultKey || !vaultOwnerToken) {
     throw new Error("Unlock your vault before saving this portfolio.");
   }
+  if (commitInFlight) {
+    throw new Error("A portfolio save is already in progress.");
+  }
+  if (params.reviewIsCurrent && !params.reviewIsCurrent()) {
+    throw new Error("This statement review has expired. Nothing was saved.");
+  }
 
-  const requestedArtifact = params.artifactId?.trim() || null;
+  // Strictly require the reviewed statement to remain selected in browser memory.
+  // Never fall back to an external or explicit portfolio payload on mismatch or decline.
   const activeReview =
     state && state.userId === userId && state.phase === "review" ? state : null;
-  const reviewMatchesArtifact =
-    activeReview !== null &&
-    (!requestedArtifact ||
-      !activeReview.stagedArtifactId ||
-      activeReview.stagedArtifactId === requestedArtifact);
-
-  const explicitPortfolio =
-    params.portfolio &&
-    typeof params.portfolio === "object" &&
-    Array.isArray((params.portfolio as { holdings?: unknown[] }).holdings) &&
-    ((params.portfolio as { holdings: unknown[] }).holdings.length > 0)
-      ? params.portfolio
-      : null;
-
-  const candidatePortfolio = reviewMatchesArtifact
-    ? (activeReview.portfolio as unknown as Record<string, unknown>)
-    : explicitPortfolio;
-
-  if (!candidatePortfolio) {
-    if (activeReview && requestedArtifact && !reviewMatchesArtifact) {
-      throw new Error("The staged statement no longer matches the pending review.");
-    }
+  if (!activeReview) {
     throw new Error("No staged brokerage statement is ready to save to your vault.");
   }
 
+  const requestedOfferId = params.offerId?.trim() || null;
+  if (requestedOfferId && activeReview.offerId !== requestedOfferId) {
+    throw new Error("The selected statement review no longer matches this confirmation.");
+  }
+  if (params.expectedReviewId != null && activeReview.reviewId !== params.expectedReviewId) {
+    throw new Error("The selected statement review has been replaced. Nothing was saved.");
+  }
+
+  const requestedArtifact = params.artifactId?.trim() || null;
+  const activeArtifact = activeReview.stagedArtifactId?.trim() || null;
+  if (requestedArtifact && activeArtifact !== requestedArtifact) {
+    throw new Error("The staged statement artifact does not match the currently selected review.");
+  }
+
+  const requestedSha = params.contentSha256?.trim().toLowerCase() || null;
+  const activeSha = activeReview.stagedContentSha256?.trim().toLowerCase() || null;
+  if (requestedSha && activeSha !== requestedSha) {
+    throw new Error("The staged statement digest does not match the currently selected review.");
+  }
+
+  const candidatePortfolio = activeReview.portfolio as unknown as Record<string, unknown>;
   const holdingsList = Array.isArray(candidatePortfolio.holdings)
     ? candidatePortfolio.holdings
     : [];
-  const resolvedFileName =
-    (reviewMatchesArtifact ? activeReview.fileName : null) ||
-    params.fileName?.trim() ||
-    undefined;
-  const resolvedArtifactId =
-    requestedArtifact || (reviewMatchesArtifact ? activeReview.stagedArtifactId ?? null : null);
+  if (holdingsList.length === 0) {
+    throw new Error("No reviewed holdings are available to save to your vault.");
+  }
 
-  const snapshotId = await commitStatementPortfolio({
-    userId,
-    vaultKey,
-    vaultOwnerToken,
-    portfolio: candidatePortfolio,
-    fileName: resolvedFileName,
-  });
+  const capturedEpoch = snapshotVaultSessionEpoch();
+  const capturedReviewId = activeReview.reviewId;
+  const capturedOfferId = activeReview.offerId;
+  const resolvedFileName = activeReview.fileName || params.fileName?.trim() || undefined;
+  const resolvedArtifactId = activeArtifact;
 
+  const isCommitCurrent = (): boolean =>
+    isVaultSessionEpochCurrent(capturedEpoch) &&
+    state !== null &&
+    state.phase === "review" &&
+    state.userId === userId &&
+    state.offerId === capturedOfferId &&
+    state.reviewId === capturedReviewId &&
+    (state.stagedArtifactId?.trim() || null) === activeArtifact &&
+    (state.stagedContentSha256?.trim().toLowerCase() || null) === activeSha &&
+    (params.reviewIsCurrent ? params.reviewIsCurrent() : true);
+
+  const task = (async () => {
+    const snapshotId = await commitStatementPortfolio({
+      userId,
+      vaultKey,
+      vaultOwnerToken,
+      portfolio: candidatePortfolio,
+      fileName: resolvedFileName,
+      beforeEffect: async () => {
+        if (!isCommitCurrent()) {
+          throw new Error("The selected statement review is no longer active. Nothing was saved.");
+        }
+      },
+      mayPublish: isCommitCurrent,
+    });
+
+    if (!isCommitCurrent()) {
+      throw new Error("The selected statement review changed before saving completed.");
+    }
+
+    try {
+      const { PkmDomainResourceService } = await import("@/lib/pkm/pkm-domain-resource");
+      PkmDomainResourceService.invalidateDomain(userId, "financial");
+    } catch {
+      // Non-fatal in minimal test environments without full resource registry.
+    }
+
+    markChatStatementSaved(userId, capturedOfferId, holdingsList.length, capturedReviewId);
+
+    return {
+      snapshotId,
+      holdingsCount: holdingsList.length,
+      artifactId: resolvedArtifactId,
+    };
+  })();
+
+  commitInFlight = task;
   try {
-    const { PkmDomainResourceService } = await import("@/lib/pkm/pkm-domain-resource");
-    PkmDomainResourceService.invalidateDomain(userId, "financial");
-  } catch {
-    // Non-fatal in minimal test environments without full resource registry.
+    return await task;
+  } finally {
+    if (commitInFlight === task) {
+      commitInFlight = null;
+    }
   }
-
-  const offerIdToMark =
-    params.offerId?.trim() || (reviewMatchesArtifact ? activeReview.offerId : null);
-  if (offerIdToMark) {
-    markChatStatementSaved(userId, offerIdToMark, holdingsList.length);
-  }
-
-  return {
-    snapshotId,
-    holdingsCount: holdingsList.length,
-    artifactId: resolvedArtifactId,
-  };
 }
 
 export async function startChatStatementImport(request: ImportRequest): Promise<boolean> {
   const { userId, offerId, file } = request;
-  if (isChatStatementImportBusy()) return false;
+  if (state?.phase === "processing") return false;
+  if (state?.phase === "review" && !request.replaceReview) return false;
   releaseEpoch?.();
   const epoch = snapshotVaultSessionEpoch();
+  const runId = ++activeImportRunId;
   const controller = new AbortController();
   activeAbortController = controller;
-  const mayPublish = () => isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted;
+  const mayPublish = () =>
+    activeImportRunId === runId && isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted;
   const requireCurrent = async () => {
     if (!mayPublish()) throw new DOMException("Import session ended", "AbortError");
   };
@@ -247,6 +313,7 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
     }
   };
   releaseEpoch = subscribeVaultSessionEpoch(() => {
+    activeImportRunId += 1;
     controller.abort();
     releaseEpoch?.();
     releaseEpoch = undefined;
@@ -317,23 +384,27 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
 
     // Always present the same holdings review step in Chat as in the Finance tab
     // so the user can inspect and edit any extracted number before saving to Vault.
+    const reviewId = ++nextReviewId;
     update(
       {
         phase: "review",
+        reviewId,
         portfolio,
         fileName: file.name,
         ...(stagedArtifactId ? { stagedArtifactId } : {}),
         ...(stagedContentSha256 ? { stagedContentSha256 } : {}),
       },
       {
+        reviewId,
         fileName: file.name,
         holdingsCount: portfolio.holdings.length,
         ...(stagedArtifactId ? { stagedArtifactId } : {}),
+        ...(stagedContentSha256 ? { stagedContentSha256 } : {}),
       },
     );
     return true;
   } catch {
-    if (isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted) {
+    if (mayPublish()) {
       publish({ phase: "failed", userId, offerId, message: failureMessage });
     }
     return true;
