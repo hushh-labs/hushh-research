@@ -50,7 +50,7 @@ class KaiPlugin : Plugin() {
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(150, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
         // Stream calls can legitimately run longer than a fixed wall clock budget.
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .build()
@@ -533,14 +533,24 @@ class KaiPlugin : Plugin() {
         })
     }
 
-    /** Emit one canonical SSE envelope to JS. */
+    /** Emit one canonical SSE envelope to JS on the main thread. */
     private fun emitPortfolioStreamEvent(envelope: JSObject) {
-        notifyListeners(PORTFOLIO_STREAM_EVENT, envelope)
+        val act = activity
+        if (act != null) {
+            act.runOnUiThread { notifyListeners(PORTFOLIO_STREAM_EVENT, envelope) }
+        } else {
+            notifyListeners(PORTFOLIO_STREAM_EVENT, envelope)
+        }
     }
 
-    /** Emit one canonical SSE envelope to JS. */
+    /** Emit one canonical SSE envelope to JS on the main thread. */
     private fun emitKaiStreamEvent(envelope: JSObject) {
-        notifyListeners(KAI_STREAM_EVENT, envelope)
+        val act = activity
+        if (act != null) {
+            act.runOnUiThread { notifyListeners(KAI_STREAM_EVENT, envelope) }
+        } else {
+            notifyListeners(KAI_STREAM_EVENT, envelope)
+        }
     }
 
     private fun parseSsePayloadObject(dataText: String): JSObject? {

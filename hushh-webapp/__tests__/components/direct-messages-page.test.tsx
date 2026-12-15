@@ -16,6 +16,8 @@ import { CacheService } from "@/lib/services/cache-service";
 import { DirectMessagesServiceRequestError } from "@/lib/services/direct-messages-service";
 import { MessagesDraftService } from "@/lib/services/messages-draft-service";
 import { DIRECT_MESSAGE_MAX_LENGTH } from "@/lib/direct-messages/limits";
+import { Capacitor } from "@capacitor/core";
+import { NativeAttachmentReadError } from "@/lib/services/native-attachment-picker";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import type { ConnectionSummaryEntry } from "@/lib/services/connections-service";
@@ -72,6 +74,13 @@ const mocks = vi.hoisted(() => {
     requestAgentConversationAfterRoute: vi.fn(),
   };
 });
+const attachmentPickerMocks = vi.hoisted(() => ({ photos: vi.fn(), files: vi.fn() }));
+vi.mock("@/lib/services/native-attachment-picker", () => ({
+  NativeAttachmentReadError: class extends Error {},
+  captureNativeCameraPhoto: vi.fn(),
+  captureNativePhotos: attachmentPickerMocks.photos,
+  pickNativeIosFiles: attachmentPickerMocks.files,
+}));
 vi.mock("@/lib/voice/command-capture", () => ({ CommandCapture: class {
   constructor() { mocks.captureInstances.push(this); }
   start(...args: unknown[]) { return mocks.captureStart(...args); }
@@ -1126,6 +1135,150 @@ describe("DirectMessagesPage", () => {
     expect(photo.create).not.toHaveBeenCalled();
   });
 
+  describe("native attachment selection", () => {
+    beforeEach(() => {
+      publishValidatedAuthSessionOwner("viewer-1");
+      vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(true);
+      vi.spyOn(Capacitor, "getPlatform").mockReturnValue("ios");
+      attachmentPickerMocks.photos.mockReset().mockResolvedValue([]);
+      attachmentPickerMocks.files.mockReset().mockResolvedValue([]);
+      vi.stubGlobal("URL", class extends URL {
+        static createObjectURL = vi.fn(() => "blob:selected-photo");
+        static revokeObjectURL = vi.fn();
+      });
+    });
+    afterEach(() => act(() => publishValidatedAuthSessionOwner(null)));
+
+    it("opens Photos once, shows its pending state, and treats cancellation as unchanged", async () => {
+      let finish!: (files: File[]) => void;
+      attachmentPickerMocks.photos.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      renderConnectionThread();
+      const photo = await screen.findByRole("button", { name: "Share photo" });
+      const draft = screen.getByRole("textbox", { name: "Message Ankit Kumar Singh" });
+      fireEvent.change(draft, { target: { value: "Keep my draft" } });
+      fireEvent.click(photo);
+      fireEvent.click(photo);
+      expect(attachmentPickerMocks.photos).toHaveBeenCalledExactlyOnceWith(1, { reportUnreadableSelection: true });
+      expect(screen.getByRole("button", { name: "Add attachment" })).toHaveAttribute("aria-busy", "true");
+      await act(async () => finish([new File(["photo"], "selected.png", { type: "image/png" })]));
+      expect(await screen.findByRole("img", { name: "Photo ready to send" })).toHaveAttribute("src", "blob:selected-photo");
+      expect(draft).toHaveValue("Keep my draft");
+      expect(mocks.sendMessage).not.toHaveBeenCalled();
+      fireEvent.click(photo);
+      await waitFor(() => expect(photo).toBeEnabled());
+      expect(screen.getByRole("img", { name: "Photo ready to send" })).toBeVisible();
+      expect(mocks.morphyToast.error).not.toHaveBeenCalled();
+    });
+
+    it("reports a native Photos failure and permits a successful retry", async () => {
+      attachmentPickerMocks.photos.mockRejectedValueOnce(new Error("synthetic permission failure"))
+        .mockResolvedValueOnce([new File(["photo"], "selected.png", { type: "image/png" })]);
+      renderConnectionThread();
+      const photo = await screen.findByRole("button", { name: "Share photo" });
+      fireEvent.click(photo);
+      await waitFor(() => expect(mocks.morphyToast.error).toHaveBeenCalledWith(
+        "Could not open Photos. Check photo access in Settings and try again."));
+      expect(photo).toBeEnabled();
+      fireEvent.click(photo);
+      expect(await screen.findByRole("img", { name: "Photo ready to send" })).toBeVisible();
+    });
+
+    it("reports an unreadable iOS file, preserves the draft, and retries through Files", async () => {
+      attachmentPickerMocks.files.mockResolvedValueOnce(null)
+        .mockResolvedValueOnce([new File(["pdf"], "selected.pdf", { type: "application/pdf" })]);
+      renderConnectionThread();
+      const files = await screen.findByRole("button", { name: "Share document" });
+      fireEvent.click(files);
+      await waitFor(() => expect(mocks.morphyToast.error).toHaveBeenCalledWith(
+        "Could not read the selected file. Try choosing it again from Files."));
+      fireEvent.click(files);
+      expect(await screen.findByText(/selected.pdf/)).toBeVisible();
+      expect(attachmentPickerMocks.files).toHaveBeenCalledTimes(2);
+      expect(mocks.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it.each(["owner", "conversation", "lane", "unmount"] as const)(
+      "ignores a native photo after its %s changes", async change => {
+        let finish!: (files: File[]) => void;
+        attachmentPickerMocks.photos.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+        const view = renderConnectionThread();
+        fireEvent.click(await screen.findByRole("button", { name: "Share photo" }));
+        if (change === "owner") {
+          mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("new-owner") };
+          act(() => publishValidatedAuthSessionOwner("viewer-2"));
+          view.rerender(connectionThread());
+        } else if (change === "conversation") {
+          mocks.search = "person=person-2";
+          view.rerender(connectionThread());
+        } else if (change === "lane") {
+          fireEvent.click(screen.getByRole("tab", { name: /^Circles/ }));
+        } else view.unmount();
+        await act(async () => finish([new File(["private photo"], "retired.png", { type: "image/png" })]));
+        expect(URL.createObjectURL).not.toHaveBeenCalled();
+        expect(screen.queryByRole("img", { name: "Photo ready to send" })).not.toBeInTheDocument();
+        expect(mocks.morphyToast.error).not.toHaveBeenCalled();
+      });
+
+    it("allows a new auth episode to pick before the retired native operation settles", async () => {
+      let finishOld!: (files: File[]) => void;
+      let finishNew!: (files: File[]) => void;
+      attachmentPickerMocks.photos
+        .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+        .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+      renderConnectionThread();
+      const photo = await screen.findByRole("button", { name: "Share photo" });
+      fireEvent.click(photo);
+      act(() => { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("viewer-1"); });
+      expect(photo).toBeEnabled();
+      fireEvent.click(photo);
+      expect(attachmentPickerMocks.photos).toHaveBeenCalledTimes(2);
+      await act(async () => finishOld([new File(["old"], "old.png", { type: "image/png" })]));
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "Add attachment" })).toHaveAttribute("aria-busy", "true");
+      await act(async () => finishNew([new File(["new"], "new.png", { type: "image/png" })]));
+      expect(await screen.findByRole("img", { name: "Photo ready to send" })).toBeVisible();
+      expect(photo).toBeEnabled();
+    });
+
+    it("distinguishes an unreadable selected photo from a user cancellation", async () => {
+      attachmentPickerMocks.photos.mockRejectedValueOnce(new NativeAttachmentReadError());
+      renderConnectionThread();
+      fireEvent.click(await screen.findByRole("button", { name: "Share photo" }));
+      await waitFor(() => expect(mocks.morphyToast.error).toHaveBeenCalledWith(
+        "Could not read the selected photo. Try choosing it again."));
+      expect(screen.queryByRole("button", { name: "Remove attachment" })).not.toBeInTheDocument();
+    });
+
+    it("keeps browser file selection in the original click and reports an opening failure", async () => {
+      vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+      const click = vi.spyOn(HTMLInputElement.prototype, "click")
+        .mockImplementationOnce(() => { throw new DOMException("synthetic blocked picker", "NotAllowedError"); })
+        .mockImplementation(() => undefined);
+      renderConnectionThread();
+      const photo = await screen.findByRole("button", { name: "Share photo" });
+      fireEvent.click(photo);
+      expect(click).toHaveBeenCalledOnce();
+      expect(mocks.morphyToast.error).toHaveBeenCalledOnce();
+      fireEvent.click(photo);
+      expect(click).toHaveBeenCalledTimes(2);
+      expect(attachmentPickerMocks.photos).not.toHaveBeenCalled();
+      expect(photo).toBeEnabled();
+    });
+
+    it("does not accept a file event from a browser input belonging to the previous chat", async () => {
+      vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false);
+      const view = renderConnectionThread();
+      await screen.findByRole("button", { name: "Share photo" });
+      const previous = document.querySelector<HTMLInputElement>('input[accept="image/jpeg,image/png,image/webp"]')!;
+      mocks.search = "person=person-2";
+      view.rerender(connectionThread());
+      expect(previous.isConnected).toBe(false);
+      fireEvent.change(previous, { target: { files: [new File(["old photo"], "old.png", { type: "image/png" })] } });
+      expect(URL.createObjectURL).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Remove attachment" })).not.toBeInTheDocument();
+    });
+  });
+
   registerDirectMessagePhotoPreviewCase({ renderConnectionThread });
 
   it("sends a finished voice note immediately and freezes an uncertain empty-content retry", async () => {
@@ -1297,7 +1450,7 @@ describe("DirectMessagesPage", () => {
     expect(mocks.listConnectionsPage).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Load more connections" }));
     fireEvent.click(await screen.findByRole("button", { name: "Retry connection search" }));
-    await waitFor(() => expect(within(people).getAllByRole("button", { name: "Message Divya", exact: true })).toHaveLength(2));
+    await waitFor(() => expect(within(people).getAllByRole("button", { name: "Message Divya, Account details unavailable", exact: true })).toHaveLength(2));
     expect(mocks.listConnectionsPage).toHaveBeenLastCalledWith({ idToken: "test-token", query: "divya", page: 2, limit: 50 });
     expect(screen.queryByRole("button", { name: "Load more connections" })).toBeNull();
     expect(people).not.toHaveTextContent("connected-user");
@@ -1311,7 +1464,7 @@ describe("DirectMessagesPage", () => {
     renderConnectionThread();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search conversations" }), { target: { value: "Divya" } });
     const people = screen.getByRole("region", { name: "Connected people" });
-    await waitFor(() => expect(within(people).getAllByRole("button", { name: "Message Divya", exact: true })).toHaveLength(2));
+    await waitFor(() => expect(within(people).getAllByRole("button", { name: "Message Divya, Account details unavailable", exact: true })).toHaveLength(2));
     expect(people).not.toHaveTextContent("shared@example.test");
   });
 
@@ -1476,6 +1629,53 @@ describe("DirectMessagesPage", () => {
     await screen.findByRole("button", { name: "Retry connection search" });
     expect(screen.queryByRole("button", { name: "Message Divya" })).toBeNull();
     expect(screen.queryByText("No matching chats")).toBeNull();
+  });
+
+  it.each([
+    { outgoing: true, deliveredAt: null, readAt: null, deleted: false, status: "Sent" },
+    { outgoing: true, deliveredAt: "2026-10-06T10:02:00Z", readAt: null, deleted: false, status: "Delivered" },
+    { outgoing: true, deliveredAt: null, readAt: "2026-10-06T10:03:00Z", deleted: false, status: "Read" },
+    { outgoing: false, deliveredAt: "2026-10-06T10:02:00Z", readAt: "2026-10-06T10:03:00Z", deleted: false, status: null },
+    { outgoing: true, deliveredAt: "2026-10-06T10:02:00Z", readAt: "2026-10-06T10:03:00Z", deleted: true, status: null },
+  ])("projects inbox receipts only for outgoing available messages ($status, outgoing=$outgoing, deleted=$deleted)", async ({ outgoing, deliveredAt, readAt, deleted, status }) => {
+    mocks.search = "";
+    mocks.listConversations.mockResolvedValue({ items: [{ ...mocks.conversation, latestMessage: {
+      ...visibleMessage, senderIsViewer: outgoing, deliveredAt, readAt,
+      deletedForEveryoneAt: deleted ? "2026-10-06T10:04:00Z" : null,
+    } }], unreadCount: 0 });
+    renderConnectionThread();
+    const row = within(await screen.findByRole("group", { name: "Ankit Kumar Singh chat", exact: true }));
+    if (status) expect(row.getByRole("img", { name: status })).toHaveAttribute("title", status);
+    else expect(row.queryByRole("img", { name: /^(Sent|Delivered|Read)$/ })).not.toBeInTheDocument();
+    expect(mocks.markConversationRead).not.toHaveBeenCalled();
+    expect(mocks.getConversationMessages).not.toHaveBeenCalled();
+    if (deleted) expect(row.getByText("Message deleted")).toBeVisible();
+  });
+
+  it("distinguishes same-name New chat choices using returned unique emails without changing the selected person", async () => {
+    mocks.search = "";
+    const second = { ...connectedPerson, userId: "second-user", publicPersonRef: "second-person", email: "divya.second@example.test" };
+    mocks.listConnectionsPage.mockResolvedValue(acceptedPage([{ ...connectedPerson, email: "divya.first@example.test" }, second]));
+    renderConnectionThread();
+    fireEvent.click(await screen.findByRole("button", { name: "New chat", exact: true }));
+    const picker = within(await screen.findByRole("dialog", { name: "New chat" }));
+    expect(await picker.findByRole("button", { name: "Message Divya, divya.first@example.test" })).toBeVisible();
+    fireEvent.click(picker.getByRole("button", { name: "Message Divya, divya.second@example.test" }));
+    expect(mocks.navigateSelection).toHaveBeenCalledWith({ personRef: second.publicPersonRef });
+    expect(mocks.getViewerProfile).not.toHaveBeenCalled();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each([null, "shared@example.test"])("does not invent distinctions for New chat choices with unavailable or shared emails (%s)", async (email) => {
+    mocks.search = "";
+    mocks.listConnectionsPage.mockResolvedValue(acceptedPage([{ ...connectedPerson, email },
+      { ...connectedPerson, userId: "second-user", publicPersonRef: "second-person", email }]));
+    renderConnectionThread();
+    fireEvent.click(await screen.findByRole("button", { name: "New chat", exact: true }));
+    const picker = within(await screen.findByRole("dialog", { name: "New chat" }));
+    await waitFor(() => expect(picker.getAllByRole("button", { name: "Message Divya, Account details unavailable" })).toHaveLength(2));
+    if (email) expect(picker.queryByText(email)).not.toBeInTheDocument();
+    expect(mocks.getViewerProfile).not.toHaveBeenCalled();
   });
 
   it("starts a chat with an accepted connection that has no conversation yet", async () => {

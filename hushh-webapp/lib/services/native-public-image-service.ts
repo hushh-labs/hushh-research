@@ -12,13 +12,40 @@ export function prepareProfilePortrait(source: string, signal: AbortSignal, fami
   return preparePublicImage(source, signal, family);
 }
 
+function isFirstPartyHubHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return (
+    host === "api.hussh.si" ||
+    host === "api.uat.hussh.si" ||
+    host === "api.dev.hussh.si" ||
+    host === "stage.api.hussh.ai" ||
+    host === "one.hussh.si" ||
+    host === "uat.hussh.si" ||
+    host === "dev.hussh.si" ||
+    /^consent-protocol-[a-z0-9-]+\.a\.run\.app$/.test(host)
+  );
+}
+
 export function prepareNativeSymbolArtwork(source: string, signal: AbortSignal): Promise<string> {
+  if (source.startsWith("/api/market/logo/")) {
+    const relMatch = source.match(/^\/api\/market\/logo\/([^/?#]+)\.png$/i);
+    let relSym = "";
+    try { relSym = relMatch?.[1] ? decodeURIComponent(relMatch[1]) : ""; } catch { return Promise.reject(new Error("ARTWORK_UNAVAILABLE")); }
+    if (!relSym || relSym.length > 64 || /[\/\\\x00-\x1f]/.test(relSym)) {
+      return Promise.reject(new Error("ARTWORK_UNAVAILABLE"));
+    }
+    return preparePublicImage(source, signal, "symbol");
+  }
   let url: URL;
   try { url = new URL(source); } catch { return Promise.reject(new Error("ARTWORK_UNAVAILABLE")); }
-  const segment = url.pathname.match(/^\/image-stock\/([^/]+)\.png$/)?.[1];
+  const fmpSegment = url.pathname.match(/^\/image-stock\/([^/]+)\.png$/)?.[1];
+  const hubSegment = url.pathname.match(/^\/api\/market\/logo\/([^/]+)\.png$/i)?.[1];
+  const isFmp = url.hostname === "financialmodelingprep.com" && Boolean(fmpSegment);
+  const isHub = isFirstPartyHubHost(url.hostname) && Boolean(hubSegment);
+  const segment = isHub ? hubSegment : fmpSegment;
   let symbol = "";
   try { symbol = segment ? decodeURIComponent(segment) : ""; } catch { return Promise.reject(new Error("ARTWORK_UNAVAILABLE")); }
-  if (source.length > 512 || url.protocol !== "https:" || url.hostname !== "financialmodelingprep.com" || url.port || url.username || url.password || url.search || url.hash ||
+  if (source.length > 512 || url.protocol !== "https:" || (!isFmp && !isHub) || url.port || url.username || url.password || url.search || url.hash ||
       !symbol || symbol.length > 64 || /[\/\\\x00-\x1f]/.test(symbol)) return Promise.reject(new Error("ARTWORK_UNAVAILABLE"));
   return preparePublicImage(source, signal, "symbol");
 }

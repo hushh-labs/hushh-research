@@ -253,6 +253,27 @@
   color: var(--muted-foreground);
 }
 
+.conversationPreview {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.conversationPreview > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inboxDeliveryState {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.inboxDeliveryState[aria-label="Read"] {
+  color: var(--chat-accent);
+}
+
 .conversationMeta {
   display: grid;
   align-self: stretch;

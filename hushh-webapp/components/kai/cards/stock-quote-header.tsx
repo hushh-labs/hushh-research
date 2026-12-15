@@ -107,7 +107,18 @@ export function StockQuoteHeader({
     if (!loadQuote || row.quote_status === "unsupported") return;
     let active = true;
     let inFlight = false;
+    let failureStreak = 0;
+    let pollTimer: ReturnType<typeof setTimeout> | null = null;
     let pollController: AbortController | null = null;
+
+    const scheduleNext = () => {
+      if (!active) return;
+      if (pollTimer !== null) clearTimeout(pollTimer);
+      const delay = Math.min(120_000, 15_000 * Math.pow(2, failureStreak));
+      pollTimer = setTimeout(() => {
+        void pollLive();
+      }, delay);
+    };
 
     const pollLive = async () => {
       if (
@@ -117,6 +128,7 @@ export function StockQuoteHeader({
         (typeof document !== "undefined" && document.visibilityState !== "visible") ||
         !isNetworkOnline()
       ) {
+        scheduleNext();
         return;
       }
       inFlight = true;
@@ -126,6 +138,7 @@ export function StockQuoteHeader({
         const requestLiveQuote = loadQuote.live ?? loadQuote;
         const result = await requestLiveQuote(symbol, controller.signal);
         if (!active || controller.signal.aborted) return;
+        failureStreak = 0;
         if (result?.symbol === symbol && usable(result.price)) {
           const previous = prevPriceRef.current;
           if (typeof previous === "number" && Math.abs(result.price - previous) >= 0.0001) {
@@ -142,16 +155,16 @@ export function StockQuoteHeader({
           onLiveQuoteRef.current?.(result);
         }
       } catch {
-        // Keep last observed live quote through transient refresh blips.
+        failureStreak = Math.min(3, failureStreak + 1);
       } finally {
         inFlight = false;
+        scheduleNext();
       }
     };
 
-    const interval = setInterval(() => {
-      void pollLive();
-    }, 2000);
+    scheduleNext();
     const onResume = () => {
+      failureStreak = 0;
       void pollLive();
     };
     document.addEventListener("visibilitychange", onResume);
@@ -161,7 +174,7 @@ export function StockQuoteHeader({
     return () => {
       active = false;
       pollController?.abort();
-      clearInterval(interval);
+      if (pollTimer !== null) clearTimeout(pollTimer);
       document.removeEventListener("visibilitychange", onResume);
       window.removeEventListener("focus", onResume);
       window.removeEventListener("online", onResume);
