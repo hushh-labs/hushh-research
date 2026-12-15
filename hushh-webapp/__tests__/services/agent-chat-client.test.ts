@@ -129,6 +129,31 @@ describe("native Cloud chat", () => {
   const busy = 'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n';
   const start = 'event: start\ndata: {"sessionId":"native-thread"}\n\n';
 
+  it("measures native response text once, excluding startup, activity and whitespace", async () => {
+    const marks = vi.spyOn(performance, "mark");
+    const phases = () => marks.mock.calls.map(([name]) => name)
+      .filter(name => name.startsWith("hushh:agent-chat:"));
+    const prefix = ["hushh:agent-chat:wire-start", "hushh:agent-chat:response-headers"];
+    try {
+      vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async () => {
+        expect(phases()).toEqual(prefix.slice(0, 1));
+        return stream(start +
+          'event: activity\ndata: {"label":"reasoning","phase":"thought","summary":"Checking"}\n\n' +
+          'data: {"author":"one","partial":true,"content":{"parts":[{"text":"  "}]}}\n\n' +
+          'data: {"author":"one","partial":true,"content":{"parts":[{"text":"Ready"}]}}\n\n' +
+          'event: done\ndata: {}\n\n');
+      });
+      const onNativeOutput = vi.fn(output => {
+        if (!output.partialText.trim() && !output.settledText.trim()) expect(phases()).toEqual(prefix);
+      });
+      await streamAgentChat({ ...input, handlers: { onNativeOutput } });
+      expect(onNativeOutput).toHaveBeenCalled();
+      expect(phases()).toEqual([...prefix, "hushh:agent-chat:first-text"]);
+    } finally {
+      marks.mockRestore();
+    }
+  });
+
   it("keeps one native turn while a stopped predecessor releases the pod", async () => {
     vi.useFakeTimers();
     try {
@@ -304,6 +329,29 @@ describe("native Cloud chat", () => {
       }
     },
   );
+
+  it("offers one review for private Mail follow-ups without dispatching an action", async () => {
+    const proposalId = "gmail_todo_" + "a".repeat(32);
+    const payload = {
+      type: "gmail.create_todos", proposalId, summary: "Add follow-ups for this email to your To-do list?",
+      messages: [{ subject: "Workshop", sender: "Taylor" }], confirmLabel: "Add to To-do list",
+      todos: [{ id: proposalId + ":1", title: "Follow up: Workshop" }],
+    };
+    const frame = (id: string, proposal: typeof payload) =>
+      "event: client_directive\ndata: " + JSON.stringify({ id, kind: "action", payload: proposal }) + "\n\n";
+    const review = frame("review", payload);
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(stream(
+      start + frame("wrong", { ...payload, todos: [{ id: "other:1", title: "Other" }] }) +
+      review + review + 'event: done\ndata: {}\n\n',
+    ));
+    const onSpecialistDirective = vi.fn();
+    const onToolWaiting = vi.fn();
+    await streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn(), onSpecialistDirective, onToolWaiting } });
+    expect(onSpecialistDirective).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      delegateAgentId: "agent_email", directive: { kind: "action", payload }, stateChanged: false,
+    }));
+    expect(onToolWaiting).not.toHaveBeenCalled();
+  });
 
   it("refuses a native directive before the matching session starts", async () => {
     const directive = 'event: client_directive\ndata: {"id":"dir-1","kind":"action","payload":{"actionId":"preferences.set_theme","theme":"dark"}}\n\n';

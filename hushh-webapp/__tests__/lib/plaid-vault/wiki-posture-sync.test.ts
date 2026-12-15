@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   ownerContentIsPrivate: vi.fn(async () => false),
-  ownerPodRequest: vi.fn(async () => new Response(JSON.stringify({ ok: true }), { status: 200 })),
+  ownerPodRequest: vi.fn(async (_path: string, _init: RequestInit, _stream?: boolean) => new Response(JSON.stringify({ ok: true }), { status: 200 })),
   refreshHotDigest: vi.fn(async () => undefined),
   createPage: vi.fn(async () => ({ revision: 1 })),
   editPage: vi.fn(async () => ({ revision: 2 })),
@@ -98,6 +98,8 @@ describe("syncPlaidPostureToPersonalWiki", () => {
       expect.objectContaining({ method: "POST" }),
       false,
     );
+    const request = mocks.ownerPodRequest.mock.calls.find(([path]) => path === "files/wiki/migrate");
+    expect(JSON.parse(String(request?.[1]?.body))).not.toHaveProperty("chat_key_verified");
     expect(mocks.createPage).not.toHaveBeenCalled();
   });
 

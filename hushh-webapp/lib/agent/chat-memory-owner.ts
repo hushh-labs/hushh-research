@@ -554,7 +554,7 @@ export function ownerChatMemory(input: {
         body: JSON.stringify({
           action: "compile_and_verify",
           v1_markdown: input.markdown,
-          chat_key_verified: true,
+          // Compiling memory does not prove cold chat recovery.
           request_id: crypto.randomUUID(),
         }),
       });
