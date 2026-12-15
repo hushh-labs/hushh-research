@@ -182,14 +182,14 @@ async def test_day_openings_name_an_account_that_needs_signing_in_again(monkeypa
     _schedules(monkeypatch)
     _clock(monkeypatch, 8)
     connections = _CoverageConnections()
-    lapsed_id = connections.accounts[3]["account_id"]
+    lapsed_id = connections.accounts[2]["account_id"]
     day = await _day(connections)
     lapsed = next(item for item in day["accounts"] if item["account_id"] == lapsed_id)
     assert day["complete"] is False and day["openings"] == []
     assert lapsed["status"] == "unavailable"
     assert lapsed["reason_code"] == "calendar_reauthorization_required"
     # The other accounts were still read, so only the lapsed one is named.
-    assert [item["status"] for item in day["accounts"]].count("checked") == 3
+    assert [item["status"] for item in day["accounts"]].count("checked") == 2
 
 
 async def test_day_openings_name_the_calendar_google_would_not_show(monkeypatch):

@@ -26,7 +26,7 @@
 - [docs/architecture/engineering-principles.md](docs/architecture/engineering-principles.md): Module boundaries and ownership rules
 - [docs/architecture/modules/README.md](docs/architecture/modules/README.md): Twelve-module directory
 - [docs/architecture/modules/clients.md](docs/architecture/modules/clients.md): Web, iOS, and Android client experience
-- [docs/architecture/modules/one.md](docs/architecture/modules/one.md): One execution and recovery map, Private Pod boundaries, ADK, memory, browser, schedules, approval, receipts and scale checks
+- [docs/architecture/modules/one.md](docs/architecture/modules/one.md): One execution and recovery map, engineering KPIs, Private Pod boundaries, ADK, memory, browser, schedules, approval, receipts and scale checks
 - [docs/architecture/one/one-agent-hierarchy.md](docs/architecture/one/one-agent-hierarchy.md): Root One specialist tree, delegation authority, and progressive ADK harness contract
 - [docs/architecture/modules/identity.md](docs/architecture/modules/identity.md): Identity, vault custody, and consent scopes
 - [docs/architecture/modules/memory.md](docs/architecture/modules/memory.md): Agent memory, Personal Wiki, and encrypted PKM boundaries
@@ -35,7 +35,7 @@
 - [docs/architecture/modules/sharing.md](docs/architecture/modules/sharing.md): Unified Zero-Knowledge Information Exchange, Secrets sharing, and MCP surface
 - [docs/architecture/modules/hosting.md](docs/architecture/modules/hosting.md): Confidential Sandbox (GKE), BYOC, and Local Puppy placement lifecycle
 - [docs/architecture/modules/browser.md](docs/architecture/modules/browser.md): Owner-supervised Chromium browser runtime and saved logins
-- [docs/architecture/modules/puppy.md](docs/architecture/modules/puppy.md): Trusted Mac setup, Dev Confidential Sandbox relay, owner-cloud inference and qualification
+- [docs/architecture/modules/puppy.md](docs/architecture/modules/puppy.md): Trusted Mac setup, private Puppy threads, model readiness, Dev Confidential Sandbox relay, owner-cloud inference and qualification
 - [docs/architecture/modules/finance.md](docs/architecture/modules/finance.md): Kai finance specialist and accuracy contracts
 - [docs/architecture/modules/delivery.md](docs/architecture/modules/delivery.md): Exact-SHA validation, Merge Queue admission, and explicit release pipeline
 

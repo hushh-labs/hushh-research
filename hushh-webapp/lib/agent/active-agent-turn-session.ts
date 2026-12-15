@@ -17,7 +17,7 @@ export type ActiveAgentTurnSession<TMessage = unknown> = {
   stoppableTurn: boolean;
   startedAtMs: number;
   abort: ((reason?: string) => void) | null;
-  stop: (() => Promise<void>) | null;
+  stop: ((intent?: "replace") => Promise<void>) | null;
 };
 
 const sessionsByOwner = new Map<string, ActiveAgentTurnSession<unknown>>();

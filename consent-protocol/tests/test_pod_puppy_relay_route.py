@@ -807,3 +807,59 @@ async def test_sandbox_edge_sealed_probe_and_idle_release(pod, monkeypatch, delt
             assert (ws.close_code, ws.close_reason) == (1000, "Puppy relay idle")
         assert all(call.args == (OWNER,) for call in claim.await_args_list)
         assert not (await pb.BROKER.status((OWNER, device.subject_id)))["connected"]
+
+
+async def test_saved_puppy_stream_requires_owner_key_and_reopens_without_a_device(pod, monkeypatch):
+    from uuid import uuid4
+
+    from api.middlewares.chat_key import ChatKeyMiddleware
+    from api.routes.one import pod_turn
+    from hushh_mcp.one_adk import pod_agui_context
+    from tests.helpers.chat_keys import TEST_CHAT_KEY
+
+    monkeypatch.setattr(pod_agui_context, "_projection", None)
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_POD_TURN_ENABLED", "1")
+    owner, _ = await pod["admit"](Device("web-owner", "web"))
+    mac, _ = await pod["admit"](Device())
+    app = FastAPI()
+    app.include_router(pod_turn.router)
+    app.add_middleware(ChatKeyMiddleware)
+    app.add_middleware(PodIngressPolicy)
+    thread = str(uuid4())
+    base = "/api/one/pod/puppy/conversations"
+    headers = {"Authorization": "Bearer " + owner, "X-Request-ID": "turn_one"}
+    payload = {
+        "runtimeProvider": "puppy",
+        "puppyThreadRevision": 0,
+        "conversationId": thread,
+        "message": "synthetic question",
+        "puppyDeviceId": "tdv_mac_1",
+    }
+
+    async def dispatch(request, authorization, authority, claims, *, on_token, saved):
+        assert request.history == []
+        await on_token("synthetic answer")
+        summary = await saved.commit(request.message, "synthetic answer", "qwen", "a" * 64)
+        return {"conversation": summary, "model": "qwen", "modelReported": True}
+
+    monkeypatch.setattr(pod_turn, "_run_direct_turn", dispatch)
+    with TestClient(app) as client:
+        assert client.get(base, headers=headers).status_code == 403
+        headers["X-Hussh-Chat-Key"] = "hck1." + TEST_CHAT_KEY.hex()
+        assert (
+            client.get(base, headers={**headers, "Authorization": "Bearer " + mac}).status_code
+            == 403
+        )
+        stream = "/api/one/pod/turn/stream"
+        assert (
+            client.post(stream, headers=headers, json={**payload, "history": []}).status_code == 422
+        )
+        response = client.post(stream, headers=headers, json=payload)
+        assert "event: done" in response.text and '"conversation"' in response.text
+        assert client.post(stream, headers=headers, json=payload).status_code == 409
+        assert client.get(base, headers=headers).json()["conversations"][0]["revision"] == 1
+        assert (
+            client.get(base + "/" + thread, headers=headers).json()["turns"][1]["text"]
+            == "synthetic answer"
+        )

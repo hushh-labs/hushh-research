@@ -299,7 +299,7 @@ async def pod_puppy_relay(websocket: WebSocket) -> None:
             pass
         return
     except Exception:  # noqa: BLE001 - no frame content in logs
-        logger.warning("pod_puppy_relay.connection_failed", exc_info=True)
+        logger.warning("pod_puppy_relay.connection_failed")
         try:
             await websocket.close(code=1011, reason="Puppy relay unavailable")
         except Exception:  # noqa: BLE001

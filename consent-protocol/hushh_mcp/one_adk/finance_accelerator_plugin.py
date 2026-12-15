@@ -6,8 +6,7 @@ Registration order in ``chat_adk_app.py`` (load-bearing):
   01 SafeSchemaRetryToolPlugin
   02 PodMultimodalAttachmentPlugin
   03 FinanceSemanticAcceleratorPlugin (this module)
-  04 _NativeVisualComplementarityPlugin
-  05 FinanceLatencyBudgetPlugin (this module)
+  04 FinanceLatencyBudgetPlugin (this module)
 
 Principle 9 hard boundaries:
 - ``FinanceSemanticAcceleratorPlugin`` is strictly advisory. It NEVER skips Root One,
@@ -313,7 +312,7 @@ class FinanceSemanticAcceleratorPlugin(BasePlugin):
 
 
 class FinanceLatencyBudgetPlugin(BasePlugin):
-    """Plugin #05: captures Finance stage timings and cost counters into TurnTiming."""
+    """Captures Finance stage timings and cost counters into TurnTiming."""
 
     def __init__(self) -> None:
         super().__init__(name="hussh_finance_latency_budget")

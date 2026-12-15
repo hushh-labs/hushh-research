@@ -3177,6 +3177,14 @@
             "mode": "replace",
             "transitionMode": "contextual"
           }
+        },
+        {
+          "href": "/one/feed?attention_case=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "expected": {
+            "href": "/one/feed",
+            "mode": "replace",
+            "transitionMode": "contextual"
+          }
         }
       ],
       "kind": "parent"
@@ -8390,6 +8398,44 @@
       "kind": "surface-owned",
       "reason": "Public invitation owns its navigation; verified claiming continues through the protected recipient flow."
     }
+  },
+  {
+    "route": "/calendar/book",
+    "mode": "hidden",
+    "exemptionReason": "Standalone guest booking with a scoped capability.",
+    "voicePlaybook": {
+      "playbookId": "route.calendar.book",
+      "purpose": "Reserve an available time without signing in.",
+      "screen": "app",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain that the offered availability could not be checked.",
+        "cancelled": "Keep the meeting unchanged.",
+        "failed": "Ask the sender for another link without claiming any free time.",
+        "timeout": "Offer to check the same reviewed alternatives again.",
+        "callbackError": "No sign-in callback is required; ask the sender for a valid link.",
+        "routeMismatch": "Use only this capability reader; never open the logged-in Calendar homepage."
+      },
+      "completionBoundary": "Only a successful provider receipt confirms a meeting.",
+      "nextRoute": null,
+      "returnPolicy": "stay",
+      "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
+    },
+    "backVerification": {
+      "cases": [
+        {
+          "href": "/calendar/book",
+          "expected": null
+        }
+      ],
+      "kind": "surface-owned",
+      "reason": "External recipient browser entry owns its own return path."
+    },
+    "persistentChrome": "none"
   },
   {
     "route": "/calendar/reschedule",

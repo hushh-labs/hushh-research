@@ -275,11 +275,11 @@ it("shows the transcript while its quoted message is still opening", async () =>
 });
 
 it("keeps the freshest original when jumping and can leave an empty deleted history window", async () => {
-  const target = { ...message, id: "original", sequence: 1, revision: 0 };
-  const child = { ...message, id: "child", sequence: 100, replyToMessageId: target.id };
+  const target = { ...message, id: "original", sequence: 1, revision: 0, senderUserId: "alice" };
+  const child = { ...message, id: "child", sequence: 100, replyToMessageId: target.id, senderUserId: "alice" };
   api.messages.mockImplementation(async (_session, cursor) => cursor.before
-    ? { items: [target], hasMore: false }
-    : { items: cursor.after ? [] : [child], replyTargets: [target], hasMore: false });
+    ? { items: [target], receipts: [{ id: target.id, recipientCount: 2, readCount: 2 }], hasMore: false }
+    : { items: cursor.after ? [] : [child], receipts: [{ id: child.id, recipientCount: 2, readCount: 1 }], replyTargets: [target], hasMore: false });
   api.open.mockImplementation(async (_session, row) => ({ text: row.id === child.id ? "Reply body" : row.revision === 1 ? "Corrected original" : "Original body" }));
   api.resolve.mockResolvedValue({ items: [{ ...target, revision: 1 }] });
   render(<CircleChat session={session} circleName="Family" initialOpen />);
@@ -288,6 +288,7 @@ it("keeps the freshest original when jumping and can leave an empty deleted hist
   fireEvent.click(quote);
   await screen.findByText("Corrected original");
   expect(screen.queryByText("Original body")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Seen by everyone")).toBeVisible();
   api.updates.mockResolvedValue({ states: [{ id: target.id, revision: 1, hidden: true, deletedForEveryoneAt: null }], unavailableIds: [] });
   act(() => window.dispatchEvent(new Event("online")));
   await waitFor(() => expect(screen.queryByText("Corrected original")).not.toBeInTheDocument());
@@ -295,6 +296,7 @@ it("keeps the freshest original when jumping and can leave an empty deleted hist
   fireEvent.click(latest);
   await screen.findByText("Reply body");
   expect(screen.getByText("Original message unavailable")).toBeInTheDocument();
+  expect(screen.getByLabelText("Sent · Read by 1 of 2")).toBeVisible();
 });
 
 it("ignores an obsolete decryption failure after private deletion so later reads can advance", async () => {
@@ -365,6 +367,58 @@ it("offers photo, video, and document choices from the circle attachment action"
   const openDocument = vi.spyOn(screen.getByTestId("circle-attachment-document"), "click").mockImplementation(() => {});
   fireEvent.click(screen.getByRole("menuitem", { name: "Document" }));
   expect(openDocument).toHaveBeenCalledOnce();
+});
+
+it("keeps a valid document sendable when its replacement is rejected", async () => {
+  api.prepare.mockResolvedValue({ clientMessageId: "document" });
+  api.send.mockResolvedValue({ ...message, id: "sent-document", sequence: 2, senderUserId: "alice" });
+  render(<CircleChat session={session} circleName="Family" initialOpen />);
+  await screen.findByText("Incoming private message");
+  const bytes = new TextEncoder().encode("Keep this document");
+  const original = new File([bytes], "original.txt", { type: "text/plain" });
+  Object.defineProperty(original, "arrayBuffer", { value: async () => bytes.buffer });
+  const input = screen.getByTestId("circle-attachment-document");
+  fireEvent.change(input, { target: { files: [original] } });
+  await screen.findByText("original.txt");
+  const invalid = new File([bytes], "invalid.pdf", { type: "application/pdf" });
+  Object.defineProperty(invalid, "arrayBuffer", { value: async () => bytes.buffer });
+  fireEvent.change(input, { target: { files: [invalid] } });
+  await screen.findByRole("alert");
+  expect(screen.getByText("original.txt")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(api.prepare).toHaveBeenCalled());
+  expect(api.prepare.mock.calls[0]![2]).toBe(original);
+  await waitFor(() => expect(screen.queryByText("original.txt")).not.toBeInTheDocument());
+});
+
+it.each(["success", "failure"] as const)("discards a replacement that finishes with %s after sending the original document", async outcome => {
+  let finishPrepare!: (value: unknown) => void;
+  api.prepare.mockImplementationOnce(() => new Promise(resolve => { finishPrepare = resolve; }));
+  api.send.mockResolvedValue({ ...message, id: "sent-document", sequence: 2, senderUserId: "alice" });
+  render(<CircleChat session={session} circleName="Family" initialOpen />);
+  await screen.findByText("Incoming private message");
+  const bytes = new TextEncoder().encode("Keep this document");
+  const original = new File([bytes], "original.txt", { type: "text/plain" });
+  Object.defineProperty(original, "arrayBuffer", { value: async () => bytes.buffer });
+  const input = screen.getByTestId("circle-attachment-document");
+  fireEvent.change(input, { target: { files: [original] } });
+  await screen.findByText("original.txt");
+  let finishReplacement!: () => void;
+  const replacement = new File([bytes], "replacement.txt", { type: "text/plain" });
+  Object.defineProperty(replacement, "arrayBuffer", { value: () => new Promise<ArrayBuffer>((resolve, reject) => {
+    finishReplacement = () => outcome === "success" ? resolve(bytes.buffer) : reject(new Error("Read failed"));
+  }) });
+  fireEvent.change(input, { target: { files: [replacement] } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(api.prepare).toHaveBeenCalled());
+  await act(async () => finishReplacement());
+  expect(api.prepare.mock.calls[0]![2]).toBe(original);
+  expect(screen.getByText("original.txt")).toBeVisible();
+  expect(screen.queryByText("replacement.txt")).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await act(async () => finishPrepare({ clientMessageId: "document" }));
+  await waitFor(() => expect(screen.queryByText("original.txt")).not.toBeInTheDocument());
 });
 
 it.each(["success", "failure"] as const)("keeps the newer attachment when an older picker read ends in %s", async (outcome) => {

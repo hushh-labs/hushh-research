@@ -103,6 +103,7 @@ export async function streamAgentChat() {
 // The native cloud-chat relay imports these readers; no private trace exists here.
 export const parseSafeAdkTrace = () => null;
 export const buildNativeAdkToolEvent = () => null;
+export const parseNativeClientDirectiveToToolEvent = () => null;
 export const app = null;
 export const auth = null;
 export const prepareRecaptchaVerifier = () => {

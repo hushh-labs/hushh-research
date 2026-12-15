@@ -409,3 +409,40 @@ def test_the_redaction_filter_knows_the_new_secrets():
     assert out["deviceId"] == "tdv_mac_1"
     assert redact_log_value("bearer pst1.eyJzaWQiOiJ4In0.c2ln") == "bearer [REDACTED]"
     assert redact_log_value("pst1.eyJzaWQiOiJ4In0.c2ln") == REDACTED
+
+
+@pytest.mark.parametrize("timeout", [False, True])
+@pytest.mark.parametrize("broken_close", [False, True])
+async def test_failed_stop_retires_only_the_failed_link(monkeypatch, timeout, broken_close):
+    broker = pb.PuppyBroker()
+    original, replacement = _Socket(), _Socket()
+    link = await _link(broker, original)
+
+    async def send(frame):
+        if frame["type"] == "inference.cancel":
+            raise ConnectionError("stop lost")
+        await original.send(frame)
+        if not timeout:
+            await broker.deliver(KEY, {"type": "inference.delta", "requestId": "r1", "text": "x"})
+
+    async def close(code, reason):
+        await original.close(code, reason)
+        assert await broker.get(KEY) is None
+        await _link(broker, replacement)
+        if broken_close:
+            raise ConnectionError("socket already closed")
+
+    monkeypatch.setattr(link, "send", send)
+    monkeypatch.setattr(link, "close", close)
+    if timeout:
+        monkeypatch.setattr(pb, "REQUEST_DEADLINE_SECONDS", 0)
+        assert (await _collect(broker, _request()))[-1]["code"] == "PUPPY_TIMEOUT"
+    else:
+        stream = broker.dispatch(KEY, _request())
+        assert (await anext(stream))["text"] == "x"
+        with pytest.raises(pb.PuppyBrokerOffline):
+            await stream.aclose()
+    assert len(original.closed) == 1
+    assert link.replaced and not link.pending and link.busy_request_id is None
+    assert await broker.get(KEY) is not link and broker.is_linked(KEY)
+    assert replacement.closed == [] and replacement.sent == []

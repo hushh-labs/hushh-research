@@ -238,6 +238,25 @@ def _should_preserve_existing_row(
     return False
 
 
+class PooledSandboxGrantRefused(PermissionError):
+    """Standing read authority could not be established for this placement."""
+
+
+async def _require_standing_read(user_id: str, grant_service: Any) -> None:
+    from hushh_mcp.services.personal_agent_grant_service import (
+        PersonalAgentConsentLookupUnavailable,
+        PersonalAgentGrantService,
+    )
+
+    grants = grant_service or PersonalAgentGrantService()
+    try:
+        await grants.issue_or_reuse_standing_pkm_read(user_id)
+    except PersonalAgentConsentLookupUnavailable:
+        raise
+    except PermissionError as exc:
+        raise PooledSandboxGrantRefused("Standing read not authorized") from exc
+
+
 async def ensure_pooled_sandbox_placement(
     *,
     user_id: str,
@@ -258,9 +277,6 @@ async def ensure_pooled_sandbox_placement(
 
     from hushh_mcp.services.owner_hosting_choice import (  # noqa: PLC0415
         write_cloud_setup_marker,
-    )
-    from hushh_mcp.services.personal_agent_grant_service import (  # noqa: PLC0415
-        PersonalAgentGrantService,
     )
     from hushh_mcp.services.personal_agent_hosting import (  # noqa: PLC0415
         _last_detach,
@@ -430,14 +446,8 @@ async def ensure_pooled_sandbox_placement(
         **({"sourcePodRetirements": merged_retirements} if merged_retirements else {}),
     }
 
-    grants = grant_service or PersonalAgentGrantService()
-    try:
-        await grants.issue_or_reuse_standing_pkm_read(user_id)
-    except PermissionError:
-        reapprove = getattr(grants, "reapprove_standing_pkm_read", None)
-        if not callable(reapprove):
-            raise
-        await reapprove(user_id)
+    # This path also serves polling. Only explicit owner approval reopens a revoked grant.
+    await _require_standing_read(user_id, grant_service)
 
     await repo.upsert(
         user_id=user_id,
@@ -890,6 +900,9 @@ async def adopt_pooled_sandbox_for_owner(
         if not allow_clean_slate:
             raise ValueError("CLEAN_SLATE_CONFIRMATION_REQUIRED")
 
+        # Check before contacting the source host. The destination will also
+        # revalidate the grant before publishing the new placement.
+        await _require_standing_read(user_id, grant_service)
         in_memory_unit_seam = (
             detach_fn is not None
             and migration_transport is None
@@ -917,6 +930,9 @@ async def adopt_pooled_sandbox_for_owner(
                 wake_sandbox_fn=wake_sandbox_fn,
             )
 
+        if not in_memory_unit_seam:
+            # A transfer can outlive the authorization that started it.
+            await _require_standing_read(user_id, grant_service)
         actual_detach = detach_fn or detach_placement
         detached = await actual_detach(
             row=dict(row),
@@ -968,6 +984,7 @@ async def adopt_pooled_sandbox_for_owner(
     ):
         if not allow_clean_slate:
             raise ValueError("CLEAN_SLATE_CONFIRMATION_REQUIRED")
+        await _require_standing_read(user_id, grant_service)
         migration_mode = "clean_slate_fallback"
         target_db = db or (repo._db() if hasattr(repo, "_db") else None)
         if target_db is not None:

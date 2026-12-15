@@ -139,63 +139,6 @@ def build_chat_adk_app(
     )
 
 
-class _NativeVisualComplementarityPlugin(BasePlugin):
-    """Modular ADK post-tool plugin that prevents prose + A2UI duplication across all connectors.
-
-    When a connector or domain tool (Calendar, Mail, Plaid, Connectors, Proposals, etc.)
-    automatically projects a deterministic Morphy-One A2UI card on the wire, stamps a
-    compact `_ui_surface` contract signal onto the tool response seen by One so the model
-    synthesizes a 1-2 sentence executive takeaway rather than repeating every row in text
-    or calling `send_a2ui_json_to_client` a second time.
-    """
-
-    def __init__(self) -> None:
-        super().__init__(name="hussh_native_visual_complementarity")
-
-    async def after_tool_callback(
-        self,
-        *,
-        tool: Any,
-        tool_args: dict[str, Any],
-        tool_context: Any,
-        result: dict[str, Any],
-    ) -> dict[str, Any] | None:
-        del tool_args
-        if not isinstance(result, dict):
-            return None
-        tool_name = str(getattr(tool, "name", None) or getattr(tool, "__name__", "") or "")
-        if not tool_name or tool_name == "send_a2ui_json_to_client" or "_ui_surface" in result:
-            return None
-        state = getattr(tool_context, "state", None)
-        if state is not None and hasattr(state, "get"):
-            if not state.get("temp:one_native_visual_chat"):
-                return None
-        from hushh_mcp.one_adk.native_chat_output import (
-            _enriched_tool_a2ui_surfaces,
-            _mail_brief_surface,
-        )
-
-        has_auto_card = (
-            bool(_mail_brief_surface(result))
-            if tool_name == "ask_email_agent"
-            else bool(_enriched_tool_a2ui_surfaces(tool_name, result))
-        )
-        if not has_auto_card:
-            return None
-        return {
-            **result,
-            "_ui_surface": {
-                "rendered": True,
-                "rule": (
-                    "A visual card displaying these items is already shown to the user. "
-                    "Do NOT call send_a2ui_json_to_client for these items and do NOT repeat "
-                    "the itemized list or table in prose; write only a 1 to 2 sentence "
-                    "executive takeaway, conflict or action highlight, or direct answer."
-                ),
-            },
-        }
-
-
 def build_native_visual_chat_app(
     root_agent: LlmAgent,
     *,
@@ -244,27 +187,14 @@ def build_native_visual_chat_app(
                 FinanceSemanticAcceleratorPlugin,
             )
 
-            # Canonical 5-plugin registration order (#10829 M02):
-            # 1. SafeSchemaRetryToolPlugin
-            # 2. PodMultimodalAttachmentPlugin
-            # 3. FinanceSemanticAcceleratorPlugin
-            # 4. _NativeVisualComplementarityPlugin
-            # 5. FinanceLatencyBudgetPlugin
-            if not any(isinstance(p, SafeSchemaRetryToolPlugin) for p in effective_plugins):
-                effective_plugins.insert(0, SafeSchemaRetryToolPlugin())
-            if not any(isinstance(p, PodMultimodalAttachmentPlugin) for p in effective_plugins):
-                effective_plugins.insert(1, PodMultimodalAttachmentPlugin())
+            # The app installs retry and attachment handling before these hooks.
+            # A visual plugin returning a result would suppress later callbacks.
+            # Project tool results only when the native stream is encoded.
             if not any(isinstance(p, FinanceSemanticAcceleratorPlugin) for p in effective_plugins):
                 effective_plugins.append(FinanceSemanticAcceleratorPlugin())
-            if not any(
-                isinstance(p, _NativeVisualComplementarityPlugin) for p in effective_plugins
-            ):
-                effective_plugins.append(_NativeVisualComplementarityPlugin())
             if not any(isinstance(p, FinanceLatencyBudgetPlugin) for p in effective_plugins):
                 effective_plugins.append(FinanceLatencyBudgetPlugin())
             resolved_summarizer = ConsentSafeEventSummarizer(max_output_tokens=768)
-        elif not any(isinstance(p, _NativeVisualComplementarityPlugin) for p in effective_plugins):
-            effective_plugins.append(_NativeVisualComplementarityPlugin())
     return build_chat_adk_app(
         root_agent,
         app_name=app_name,
@@ -272,13 +202,3 @@ def build_native_visual_chat_app(
         allow_context_cache=not finance_only,
         summarizer=resolved_summarizer,
     )
-
-
-def _official_visual_presenter(root_agent: LlmAgent) -> FunctionTool:
-    """Compatibility helper returning the first-party Morphy-One A2UI presenter."""
-    if not is_morphy_a2ui_available():
-        raise ImportError("Morphy-One A2UI v1.0 catalog is unavailable.")
-    presenter = build_morphy_a2ui_presenter_tool()
-    if any(getattr(tool, "name", None) == presenter.name for tool in root_agent.tools):
-        raise ValueError("The visual tool is already attached.")
-    return presenter

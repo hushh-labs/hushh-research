@@ -10,7 +10,7 @@ Load this playbook whenever One composes, selects, or introduces an inline Morph
 ## Prose vs Surface Rule
 - Default to 1 to 2 calm sentences of plain prose for direct factual answers, short follow-ups, clarifications, and conversational turns where no structured decision, comparison, preview, or confirmation helps.
 - Emit a structured A2UI surface when the owner benefits from scanning, previewing, triaging, editing an amount, or tapping an explicit consent or financial commitment.
-- Never repeat fields, values, statuses, prices, event rows, or button labels already rendered inside an inline card. When a tool result carries `_ui_surface`, the card is already on screen: write only a 1 to 2 sentence takeaway or conflict highlight and do not call `send_a2ui_json_to_client` to duplicate it. A one-line lead-in such as `"Review the request:"` is enough.
+- Never repeat fields, values, statuses, prices, event rows, or button labels already rendered inside an inline card. For automatic cards, add only a short takeaway or conflict highlight. Never duplicate a card or claim that a device displayed it without confirmation. A one-line lead-in such as `"Review the request:"` is enough.
 - Format every date and time on an A2UI surface in everyday human form (for example, `"Fri, Dec 12 · 10:00 AM - 10:30 AM"` or `"Fri, Dec 12 · All day"`), never raw ISO-8601 strings or serialized `dateTime` dictionaries.
 
 ## Seven Canonical Modular Archetypes

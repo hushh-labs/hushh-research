@@ -17,6 +17,7 @@ import {
 
 /** What One already worked out about a conversation, handed to the reply writer as context. */
 export type DraftObligation = {
+  reschedule_missed?: boolean;
   title: string;
   reason?: string;
   due?: string;
@@ -362,7 +363,11 @@ function mailFollowupsClient() {
           // people already on the email, and is sent the same way.
           ...(result.hand_over ? { cc: result.cc ?? [], handOver: true } : {}),
         };
-    draftMemory.remember(memoKey, source, { draft: written, notes });
+    // Revalidate free time on reopen. The pod reuses the text if the options
+    // still match. An intent and the immediate click still share one request.
+    if (!extra.obligations?.some(item => item.reschedule_missed)) {
+      draftMemory.remember(memoKey, source, { draft: written, notes });
+    }
     return { draft: written, notes };
   }
   async function attachFile(file: File, signal: AbortSignal): Promise<MailAttachment> {

@@ -956,3 +956,129 @@ async def test_connected_browser_executor_harvests_and_wipes_worker_captured_log
         await executor.close()
         worker_task.cancel()
         await asyncio.gather(worker_task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("regression", [0, 1])
+async def test_legacy_revision_damage_blocks_only_that_task_without_replay(monkeypatch, regression):
+    from hushh_mcp.services.pod_browser.contracts import BrowserRefused
+    from hushh_mcp.services.pod_browser.task_recovery import CLOSED_KIND, KIND
+
+    f = task_runtime_fixture(monkeypatch)
+    first = await f.runtime.start(f.owner, f.request)
+    await f.runtime._tasks[first.binding.task_id].worker
+    await f.runtime.drain()
+    f.log.records.clear()
+    value = first.model_dump(mode="json")
+    value.update(phase="running", revision=9, review=None, summary=None, approved_origins=[])
+    await f.log.append(KIND, {"request_id": "request_1", "snapshot": value})
+    value.update(revision=9 - regression, control_owner="owner")
+    await f.log.append(KIND, {"request_id": "request_2", "snapshot": value})
+    value.update(
+        revision=15,
+        phase="completed",
+        control_owner="stopped",
+        summary="untrusted",
+        goal_completed=True,
+    )
+    await f.log.append(CLOSED_KIND, {"request_id": "request_2", "snapshot": value})
+    fresh = task_runtime_fixture(monkeypatch, log=f.log)
+    for rid in ("request_1", "request_2"):
+        with pytest.raises(BrowserRefused, match="RECOVERY_REQUIRES_OWNER"):
+            await fresh.runtime.start(
+                fresh.owner, fresh.request.model_copy(update={"request_id": rid})
+            )
+    old = fresh.runtime._recovered[first.binding.task_id]
+    assert (old.phase, old.control_owner, old.summary) == ("outcome_uncertain", "stopped", None)
+    assert not (old.goal_completed or old.tabs or old.activity_receipt or old.login_capture)
+    assert len(f.log.records) == 3
+    new = await fresh.runtime.start(
+        fresh.owner, fresh.request.model_copy(update={"request_id": "request_3"})
+    )
+    assert new.binding.task_id != first.binding.task_id
+    await fresh.runtime.drain()
+
+
+@pytest.mark.parametrize("written", [False, True])
+async def test_browser_first_checkpoint_reconciles_unknown_ack_before_retry(monkeypatch, written):
+    from hushh_mcp.services.pod_browser.contracts import BrowserRefused
+
+    f = task_runtime_fixture(monkeypatch)
+    append = f.log.append
+
+    async def lose_ack(*args, **kwargs):
+        if written:
+            await append(*args, **kwargs)
+        raise TimeoutError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(f.log, "append", lose_ack)
+        with pytest.raises(TimeoutError):
+            await f.runtime.start(f.owner, f.request)
+    if written:
+        with pytest.raises(BrowserRefused, match="RECOVERY_REQUIRES_OWNER"):
+            await f.runtime.start(f.owner, f.request)
+        assert len(f.log.records) == 1
+    else:
+        await f.runtime.start(f.owner, f.request)
+        assert f.log.records
+    await f.runtime.drain()
+
+
+@pytest.mark.parametrize("fault", ["owner", "pod", "binding", "rebound", "after_close"])
+async def test_browser_recovery_still_rejects_untrusted_history(monkeypatch, fault):
+    from hushh_mcp.services.pod_browser.contracts import BrowserRefused
+    from hushh_mcp.services.pod_browser.task_recovery import (
+        CLOSED_KIND,
+        KIND,
+        recover_browser_tasks,
+    )
+
+    f = task_runtime_fixture(monkeypatch)
+    first = await f.runtime.start(f.owner, f.request)
+    await f.runtime.drain()
+    f.log.records.clear()
+    raw = first.model_dump(mode="json")
+    raw.update(phase="running", review=None, summary=None, approved_origins=[])
+    payload = {"request_id": "request_1", "snapshot": raw}
+    await f.log.append(KIND, payload)
+    if fault == "owner":
+        raw["binding"]["owner_id"] = "another"
+    elif fault == "pod":
+        raw["binding"]["pod_id"] = "another"
+    elif fault == "binding":
+        raw["binding"]["incarnation"] = "another"
+    elif fault == "rebound":
+        raw["binding"]["task_id"] = "another"
+    else:
+        raw.update(phase="cancelled", control_owner="stopped")
+        await f.log.append(CLOSED_KIND, payload)
+    await f.log.append(KIND, payload)
+    with pytest.raises(BrowserRefused, match="TASK_LOG_INVALID"):
+        await recover_browser_tasks(f.log, "owner", "pod", incarnation="epoch")
+
+
+async def test_browser_checkpoint_publication_keeps_revision_order(monkeypatch):
+    f = task_runtime_fixture(monkeypatch)
+    first = await f.runtime.start(f.owner, f.request)
+    task = f.runtime._tasks[first.binding.task_id]
+    await task.worker
+    entered, release = asyncio.Event(), asyncio.Event()
+    append = f.log.append
+
+    async def slow_first(*args, **kwargs):
+        if not entered.is_set():
+            entered.set()
+            await release.wait()
+        return await append(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(f.log, "append", slow_first)
+        a = asyncio.create_task(f.runtime._checkpoint(task))
+        await asyncio.wait_for(entered.wait(), 2)
+        b = asyncio.create_task(f.runtime._checkpoint(task))
+        await asyncio.sleep(0)
+        release.set()
+        await asyncio.gather(a, b)
+    revisions = [row["payload"]["snapshot"]["revision"] for row in f.log.records[-2:]]
+    assert revisions[0] < revisions[1]
+    await f.runtime.drain()

@@ -118,7 +118,8 @@ async def complete_connect(
 
 class PodGoogleAccessTokenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
-    action: Literal["grant", "access_token", "accounts"] = "access_token"
+    action: Literal["grant", "access_token", "accounts", "calendar_review"] = "access_token"
+    calendar_review: dict | None = None
     service: Literal["calendar", "gmail", "drive"]
     level: Literal["read", "manage", "read_calendar_list"] = "read"
     account_id: str = Field(default="default", alias="accountId", max_length=128)
@@ -191,16 +192,45 @@ async def broker_pod_google_access_token(
 
     acct = (payload.account_id or "default").strip() or "default"
 
+    if payload.action == "calendar_review":
+        from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest
+        from hushh_mcp.services.google_connection_contract import (
+            GoogleConnectionError as BookingError,
+        )
+
+        try:
+            if payload.service == "calendar" and payload.calendar_review == {
+                "action": "default_hours"
+            }:
+                from hushh_mcp.services.calendar_booking_store import saved_schedule
+
+                saved = await saved_schedule(owner_id)
+                return {"status": "ok", "data": saved.model_dump(mode="json") if saved else None}
+            query = OwnerRequest.model_validate(payload.calendar_review)
+            if payload.service != "calendar" or query.action not in {
+                "schedules",
+                "workspace",
+                "review",
+            }:
+                raise HTTPException(403)
+            return {"status": "ok", "data": await BookingLinks().owner(owner_id, query)}
+        except BookingError as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.reason_code}) from None
+        except ValueError:
+            raise HTTPException(422) from None
+
     if payload.action == "accounts":
         svc = get_google_connection_service()
         if payload.service == "calendar":
+            from hushh_mcp.services.google_calendar_account_status import calendar_account_capacity
+
             cal_status = await svc.calendar_accounts_status(
                 user_id=owner_id, include_pictures=False
             )
             return {
                 "status": "ok",
                 "accounts": cal_status.get("accounts", []),
-                "accountLimit": int(cal_status.get("account_limit") or 5),
+                "accountLimit": calendar_account_capacity(cal_status),
             }
         if payload.service == "gmail":
             from hushh_mcp.services.gmail_receipts_service import (  # noqa: PLC0415

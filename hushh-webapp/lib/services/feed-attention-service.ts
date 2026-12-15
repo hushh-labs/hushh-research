@@ -1,0 +1,51 @@
+import { ApiService } from "./api-service";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { bumpFeedPresentationRevision } from "@/lib/cache/feed-invalidation-epoch";
+import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
+import type { FeedItem } from "./feed-service";
+
+export type AttentionView = "for_you" | "needs_you" | "digest";
+export type AttentionFeedback = "seen" | "dismiss" | "mute_person" | "mute_category" | "not_interested" | "snooze";
+export type AttentionCapabilities = { enabled: boolean; admitted?: boolean; revision: string; policy_revision: string };
+export type AttentionChild = { source_id: string; receipt_id: string; operation_key: string; state: string; destination: string; item: FeedItem | null };
+export type AttentionCase = {
+  id: string; material_version: string; intent: string; object_id: string; session_id: string;
+  agent: string; category: string; person_key: string | null; tier: number; why: string;
+  state: string; needs_you: boolean; protected: boolean; at: string; expires_at: string | null;
+  destination: string; next_action: string | null; child_count: number; children: AttentionChild[]; unread: boolean;
+};
+export type AttentionPage = { items: AttentionCase[]; live: AttentionCase[]; next_cursor: string | null;
+  revision: string; view: AttentionView; overflow_count: number; needs_you_count: number; unread_count: number;
+  covered_operation_keys: string[]; config: { snooze_days: number } };
+type RequestScope = { idToken: string; isCurrent: () => boolean; signal?: AbortSignal };
+
+async function request<T>(path: string, scope: RequestScope, body?: object): Promise<T> {
+  if (!scope.isCurrent()) throw new DOMException("Session changed", "AbortError");
+  const response = await ApiService.apiFetch(`/api/one/feed/attention${path}`, {
+    method: body ? "POST" : "GET", cache: "no-store", signal: scope.signal,
+    isEffectCurrent: scope.isCurrent,
+    headers: { Authorization: `Bearer ${scope.idToken}`, ...(body ? { "Content-Type": "application/json" } : {}) },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const value = await response.json().catch(() => null);
+  if (!scope.isCurrent()) throw new DOMException("Session changed", "AbortError");
+  if (!response.ok) throw Object.assign(new Error("Feed could not refresh."), { code: value?.detail?.code, status: response.status });
+  return value as T;
+}
+
+export const FeedAttentionService = {
+  capabilities: (scope: RequestScope) => request<AttentionCapabilities>("/capabilities", scope),
+  page: (scope: RequestScope, view: AttentionView, cursor?: string | null) => {
+    const query = new URLSearchParams({ view });
+    if (cursor) query.set("cursor", cursor);
+    return request<AttentionPage>(`?${query}`, scope);
+  },
+  detail: (scope: RequestScope, id: string) => request<AttentionCase>(`/${encodeURIComponent(id)}`, scope),
+  feedback: async (scope: RequestScope, owner: string, item: AttentionCase, operation: AttentionFeedback) => {
+    await request(`/${encodeURIComponent(item.id)}/feedback`, scope, { material_version: item.material_version, operation });
+    if (!scope.isCurrent()) return;
+    CacheSyncService.onFeedChanged(owner);
+    bumpFeedPresentationRevision(owner);
+    dispatchFeedStateChanged(operation === "seen" ? "read" : "action");
+  },
+};

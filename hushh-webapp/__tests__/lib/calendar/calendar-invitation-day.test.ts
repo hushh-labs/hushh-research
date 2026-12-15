@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  accountProblem, instantAt, overlaps, proposalProblem, snapMinutes, unreadAccounts, wallParts,
+  accountProblem, availabilityLine, hiddenLabel, instantAt, overlaps, peopleRead, proposalMessage, proposalProblem, snapMinutes, unreadAccounts, wallParts,
+  type InvitationDayColumn,
 } from "@/lib/calendar/calendar-invitation-day";
 import type { InvitationAccountRead } from "@/lib/calendar/calendar-invitation-model";
 
@@ -91,5 +92,46 @@ describe("what the owner is told about an account that could not be read", () =>
     expect(unreadAccounts([fine])).toEqual([]);
     const other = account({ accountId: "third", reason: "calendar_selection_empty" });
     expect(unreadAccounts([lapsed], [other])).toEqual([lapsed, other]);
+  });
+});
+
+describe("the one line about a proposed time", () => {
+  const person = (over: Partial<InvitationDayColumn> = {}): InvitationDayColumn => ({ key: "p", label: "Maya", organizer: false, state: "known", reason: null, busy: [], ...over });
+
+  it("counts who could be read and why the rest could not, without calling anyone free", () => {
+    expect(peopleRead([])).toEqual({ known: 0, notShared: 0, unchecked: 0 });
+    expect(peopleRead([person(), person(), person({ state: "unknown", reason: "not_shared" }), person({ state: "unknown", reason: "unavailable" }), person({ state: "unknown", reason: null })]))
+      .toEqual({ known: 2, notShared: 1, unchecked: 2 });
+  });
+
+  it("says free for you and for everyone who could be read, with what could not be read said alongside", () => {
+    expect(availabilityLine({ youBusy: false, busy: [], read: { known: 0, notShared: 0, unchecked: 0 } })).toEqual({ tone: "ok", text: "Free for you" });
+    expect(availabilityLine({ youBusy: false, busy: [], read: { known: 5, notShared: 0, unchecked: 0 } })).toEqual({ tone: "ok", text: "Free for you and 5 teammates" });
+    expect(availabilityLine({ youBusy: false, busy: [], read: { known: 1, notShared: 0, unchecked: 0 } }).text).toBe("Free for you and 1 teammate");
+    // Unread calendars are never counted as free, and are never hidden from the sentence either.
+    expect(availabilityLine({ youBusy: false, busy: [], read: { known: 0, notShared: 5, unchecked: 0 } }).text).toBe("Free for you · 5 calendars not shared");
+    expect(availabilityLine({ youBusy: false, busy: [], read: { known: 2, notShared: 1, unchecked: 0 } }).text).toBe("Free for you and 2 teammates · 1 calendar not shared");
+    expect(availabilityLine({ youBusy: false, busy: [], read: { known: 0, notShared: 1, unchecked: 2 } }).text).toBe("Free for you · 1 calendar not shared · 2 calendars couldn’t be checked");
+  });
+
+  it("is an error when the owner is busy and only a warning when someone else is", () => {
+    expect(availabilityLine({ youBusy: true, busy: [], read: { known: 3, notShared: 0, unchecked: 0 } })).toEqual({ tone: "error", text: "Overlaps with your calendar" });
+    expect(availabilityLine({ youBusy: true, busy: ["Maya", "Ankit"], read: { known: 3, notShared: 0, unchecked: 0 } }).text).toBe("Overlaps with your calendar and 2 teammates");
+    expect(availabilityLine({ youBusy: false, busy: ["Maya"], read: { known: 3, notShared: 0, unchecked: 0 } })).toEqual({ tone: "warn", text: "Overlaps with Maya’s calendar" });
+    expect(availabilityLine({ youBusy: false, busy: ["Maya", "Ankit", "Divya"], read: { known: 3, notShared: 0, unchecked: 0 } }).text).toBe("Overlaps with 3 teammates’ calendars");
+  });
+
+  it("names the pill for calendars that could not be drawn by why they could not", () => {
+    expect(hiddenLabel({ known: 0, notShared: 5, unchecked: 0 })).toBe("5 calendars not shared");
+    expect(hiddenLabel({ known: 0, notShared: 1, unchecked: 0 })).toBe("1 calendar not shared");
+    expect(hiddenLabel({ known: 2, notShared: 0, unchecked: 2 })).toBe("2 calendars couldn’t be checked");
+    expect(hiddenLabel({ known: 0, notShared: 1, unchecked: 2 })).toBe("3 calendars not visible");
+  });
+
+  it("writes a plain message that names the requested time and the proposed one, and adds the owner's note", () => {
+    const base = { first: "Maya", title: "Design review", requested: "Mon 14 Oct, 10–10:30 am", proposed: "Mon 14 Oct, 11–11:30 am" };
+    expect(proposalMessage({ ...base, note: "" })).toBe("Hi Maya, I can’t make Design review (Mon 14 Oct, 10–10:30 am). Could we do Mon 14 Oct, 11–11:30 am instead?");
+    expect(proposalMessage({ ...base, note: "  After lunch works better.  " })).toBe("Hi Maya, I can’t make Design review (Mon 14 Oct, 10–10:30 am). Could we do Mon 14 Oct, 11–11:30 am instead?\n\nAfter lunch works better.");
+    expect(proposalMessage({ ...base, title: " ", requested: "", note: "" })).toBe("Hi Maya, I can’t make our meeting. Could we do Mon 14 Oct, 11–11:30 am instead?");
   });
 });

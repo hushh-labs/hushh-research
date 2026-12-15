@@ -103,6 +103,7 @@ from hushh_mcp.one_adk.pod_chat_tool_admission import (
 )
 from hushh_mcp.one_adk.pod_chat_transport import (
     attach_pod_chat_frames,
+    mark_turn_stopping,
     stop_preparing_turn,
     subscribe_owner_run_events,
     turn_is_preparing,
@@ -1098,6 +1099,7 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
     settlement = queued_input_registry.request_stop(owner.owner, conversation_id)
     if settlement is None:
         return {"stopped": stop_preparing_turn(owner.owner, conversation_id), "returned": []}
+    mark_turn_stopping(owner.owner, conversation_id)
     return {"stopped": True, "returned": list(settlement.returned)}
 
 

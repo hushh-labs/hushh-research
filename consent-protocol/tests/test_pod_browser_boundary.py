@@ -582,6 +582,10 @@ async def test_browser_one_roster_requires_qualified_runtime_and_current_app_sco
         assert fixture.launcher.calls == 0
         return
 
+    from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn
+
+    turn = AdmittedNativePodTurn(thread_id="browser-thread", run_id="turn", state={})
+    await context.stream_native(None, turn).aclose()
     with context._browser_scope():
         assert browser_task_hand_available()
         assert start_browser_task in agent_tree._one_roster_tools(specialist_model="test-model")
@@ -590,6 +594,7 @@ async def test_browser_one_roster_requires_qualified_runtime_and_current_app_sco
         async def delegate(owner, request):
             await owner.check()
             assert owner.environment == wire_environment
+            assert request.conversation_id == turn.thread_id
             return BrowserTaskReceipt(
                 binding=binding(environment=owner.environment), phase="needs_owner", revision=1
             )

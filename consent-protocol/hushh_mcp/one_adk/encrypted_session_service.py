@@ -550,6 +550,27 @@ class EncryptedAdkSessionService(BaseSessionService):
             )
         return session
 
+    async def commit_complete_snapshot(self, session: Session, *, create: bool) -> bool:
+        """Commit a whole completed turn without rebasing it onto concurrent work."""
+        if getattr(session, "_hushh_partial_history", False):
+            raise ValueError("A complete session is required.")
+        values = dict(
+            app=session.app_name, user=session.user_id, session=session.id, **self._encode(session)
+        )
+        if create:
+            result = await self._repository.create(**values)
+        else:
+            result = await self._repository.replace(
+                **values,
+                revision=self._revision(session),
+                chat_marker=CHAT_CIPHERTEXT_LIKE,
+                generated=False,
+            )
+        if not result.data:
+            return False
+        self._set_revision(session, int(result.data[0]["revision"]))
+        return True
+
     async def create_session(
         self,
         *,

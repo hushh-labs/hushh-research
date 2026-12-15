@@ -23,9 +23,10 @@ test.beforeAll(async () => {
       plugins: [{ name: "fixture-css", transform(source, id) {
         if (!id.includes("node_modules") && /\.[tj]sx?$/.test(id)) for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       } }], resolve: { alias: [
-        ...["@/lib/capacitor/native-navigation", "@/lib/capacitor/native-presentation-regions", "@/components/app-ui/native-chat-chrome"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/files-move-boundaries.tsx") })),
+        ...["@/lib/capacitor/native-navigation", "@/lib/capacitor/native-presentation-regions", "@/components/app-ui/native-chat-chrome", "./native-chat-chrome"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/files-move-boundaries.tsx") })),
         { find: /^\.\/files-(?:settings-panel|organization-history)$/, replacement: path.join(root, "e2e/fixtures/files-move-boundaries.tsx") },
-        ...["@/lib/hermes/local-host", "@/lib/hermes/use-puppy-link", "@/lib/services/puppy-one-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/puppy-machine-boundary.ts") })),
+        ...["next/navigation", "@/components/agent/agent-structured-experience"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/agent-markdown-boundaries.ts") })),
+        ...["@/lib/firebase", "@/lib/services/api-service", "@/lib/vault/vault-context", "@/lib/services/owner-pod-endpoint", "@/lib/hermes/local-host", "@/lib/hermes/use-puppy-link", "@/lib/services/puppy-one-service"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/puppy-machine-boundary.ts") })),
         { find: "@/lib/agent/use-puppy-catalog", replacement: path.join(root, "e2e/fixtures/puppy-catalog-boundary.ts") },
         { find: "@", replacement: root },
       ] }, define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
@@ -129,4 +130,44 @@ for (const width of [320, 390, 768, 1280]) {
   });
 }
 
+}
+
+for (const [width, height, variant, top] of [
+  [1390, 667, "main", 188], [768, 844, "main", 188], [640, 844, "main", 148],
+  [390, 844, "main", 148], [320, 667, "main", 148], [390, 844, "compact", 76],
+] as const) {
+  test(`Saved Puppy chat clears the shared header at ${width}px (${variant})`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.setViewportSize({ width, height });
+    await page.goto(`about:blank#${variant}`);
+    await page.setContent(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`);
+    await page.addScriptTag({ content: script });
+    await awaitProductFont(page);
+    const transcript = page.getByTestId("puppy-transcript");
+    await expect(transcript).toBeVisible();
+    await expect(page.locator("[data-puppy-controls]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Copy response" })).toBeVisible();
+    const identity = (await page.locator("[data-agent-chat-identity-pill]").boundingBox())!;
+    const user = (await transcript.locator('[data-one-chat-bubble="user"]').boundingBox())!;
+    const reply = (await transcript.locator('[data-one-chat-bubble="assistant"]').boundingBox())!;
+    expect(user.y).toBeCloseTo(top, 0);
+    expect(user.y).toBeGreaterThan(identity.y + identity.height);
+    expect(Math.abs(reply.x * 2 + reply.width - width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(user.x + user.width - reply.x - reply.width)).toBeLessThanOrEqual(1);
+    expect(await transcript.evaluate(node => node.scrollWidth - node.clientWidth)).toBe(0);
+    const picker = page.getByTestId("puppy-header-chip");
+    if (width >= 640) {
+      await expect(picker).toBeEnabled();
+      const chip = (await picker.boundingBox())!;
+      expect(chip.height).toBe(44);
+      expect(chip.x).toBeGreaterThan(identity.x + identity.width);
+      await picker.click();
+      await page.getByRole("button", { name: "This machine", exact: true }).click();
+      await expect(page.getByRole("heading", { name: "This machine", exact: true })).toBeVisible();
+    } else {
+      await expect(picker).toHaveCount(0);
+    }
+    expect(errors).toEqual([]);
+  });
 }

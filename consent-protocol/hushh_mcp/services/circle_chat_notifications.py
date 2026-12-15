@@ -109,7 +109,7 @@ def _dispatch_one() -> bool:
         if isinstance(previews, str):
             previews = json.loads(previews)
 
-        def eligible(renew, connection=None, row=row, user=user):
+        def eligible(renew, connection=None, row=row, user=user, previews=previews):
             with nullcontext(connection) if connection is not None else db.engine.begin() as conn:
                 head = (
                     "UPDATE circle_chat_recipients r SET push_due_at=now()+interval '60 seconds' FROM"
@@ -119,11 +119,10 @@ def _dispatch_one() -> bool:
                 # Held through the provider transaction: a mutation suppressing
                 # this recipient cannot commit between eligibility and send.
                 tail = " RETURNING r.message_id" if renew else " FOR SHARE OF r"
-                return bool(
-                    conn.execute(
-                        text(
-                            head  # nosec B608 # Static SELECT/UPDATE variants share fixed authority predicates; values are bound.
-                            + """ circle_chat_messages m, one_location_circles c, one_location_circle_memberships member
+                current = conn.execute(
+                    text(
+                        head  # nosec B608 # Static SELECT/UPDATE variants share fixed authority predicates; values are bound.
+                        + """ circle_chat_messages m, one_location_circles c, one_location_circle_memberships member
                   WHERE r.message_id=:message AND r.recipient_user_id=:user AND r.push_status='leased' AND r.push_attempts=:attempt
                   AND r.read_at IS NULL AND m.id=r.message_id AND m.circle_id=c.id AND c.status='active'
                   AND r.deleted_at IS NULL AND m.deleted_for_everyone_at IS NULL
@@ -131,15 +130,30 @@ def _dispatch_one() -> bool:
                   AND member.status='active' AND member.joined_at=r.membership_joined_at
                   AND NOT EXISTS (SELECT 1 FROM circle_chat_preferences p WHERE p.circle_id=c.id AND p.user_id=r.recipient_user_id AND p.muted)
                   """
-                            + tail
+                        + tail
+                    ),
+                    {
+                        "message": row["message_id"],
+                        "user": user,
+                        "attempt": row["push_attempts"],
+                    },
+                ).scalar()
+                if not current:
+                    return False
+                if not renew:
+                    # A fresh statement sees an edit that committed while the
+                    # recipient lock was waiting; that lock now fences new edits.
+                    latest_previews = conn.execute(
+                        text(
+                            "SELECT notification_previews FROM circle_chat_messages WHERE id=:message"
                         ),
-                        {
-                            "message": row["message_id"],
-                            "user": user,
-                            "attempt": row["push_attempts"],
-                        },
+                        {"message": row["message_id"]},
                     ).scalar()
-                )
+                    if isinstance(latest_previews, str):
+                        latest_previews = json.loads(latest_previews)
+                    previews.clear()
+                    previews.update(latest_previews or {})
+                return True
 
         attempted = deliver_chat_push(
             db,

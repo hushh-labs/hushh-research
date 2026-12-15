@@ -921,3 +921,23 @@ it("admits receipt resolve (POST) and sync-hint (GET) only with app pkm.read aut
   expect(missingHint.status).toBe(404);
   expect(pod.refreshEndpointFromHub).not.toHaveBeenCalled();
 });
+
+it("requires the exact Information Exchange POST path and an app read grant", async () => {
+  const fetch = vi.fn(async () => Response.json({ status: "ready" }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
+    session: { session: "synthetic", role: "device", scopes: ["pkm.read"] } };
+  pod.currentPodConnection.mockResolvedValue(connection);
+  const path = "information-exchange/prepare";
+  const post = { method: "POST", body: JSON.stringify({ query: "statement" }) };
+  await expect(ownerPodRequest(path, post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  connection.session.role = "app";
+  connection.session.scopes = [];
+  await expect(ownerPodRequest(path, post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  connection.session.scopes = ["pkm.read"];
+  await expect(ownerPodRequest(path, { method: "GET" }, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  await expect(ownerPodRequest(path + "?other=1", post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+  await ownerPodRequest(path, post, ports);
+  expect(fetch).toHaveBeenCalledOnce();
+});

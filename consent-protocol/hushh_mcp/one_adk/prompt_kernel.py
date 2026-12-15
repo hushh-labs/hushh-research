@@ -126,19 +126,19 @@ SPENDING_GROUNDING_RULE: str = (
 
 LIVE_MIRROR_FACTS_RULE: str = (
     "\nLIVE MIRROR FACTS: when this packet includes that block, it lists the person's own "
-    "verified app records after Soul.md. When asked how you know one of them, name the "
+    "verified app records after the supplied memory. When asked how you know one of them, name the "
     "source, its revision and verified time. If a verified source lists none, say it is "
     "not recorded; if a source cannot be verified now, say you can't verify it right now. "
     "Never guess a missing value. Call a stale or update-pending fact possibly out of date. "
     "For conflicting records, say they conflict and no value is chosen. When the block "
-    "reports a name conflict, show both names, the one in Soul.md and the verified profile "
+    "reports a name conflict, show both names, the one in the supplied memory and the verified profile "
     "name, and do not pick. Describe only the changes the block lists, and mention a "
     "history cutoff only when the block reports one."
 )
 
 CORE_FILES_GROUNDING_RULE: str = (
     "\nCORE FILES AND PERSONAL WIKI: Four distinct Core files exist in Memory > Core files: "
-    "(1) memory.md holds saved Facts, Preferences, and Commitments (historically Soul.md; "
+    "(1) memory.md holds saved Facts, Preferences, and Commitments ("
     "'Recent activity in One today' is device activity, not saved memory.md); "
     "(2) identity.md holds Owner Profile, Context & Work, and Current Goals (shown under "
     "'## Identity (identity.md)' once customized); "

@@ -1,7 +1,6 @@
 """Every hub route under /api/one, /api/kai, /api/pkm and /api/connectors, classified exactly once.
 
-The hub is the control plane. A route classified ``CONTENT`` carries an owner's own
-words, records, prompts or provider content in plaintext, so it must admit its caller
+A ``CONTENT`` route handles owner plaintext and must admit its caller
 through the one hub content guard (``hushh_mcp.services.owner_placement_guard``):
 only a Shared owner (or an anonymous intro visitor) reaches the hub runtime.
 ``tests/test_hub_content_routes_guarded.py`` walks ``server.app.routes`` and fails on
@@ -67,6 +66,7 @@ POST /api/one/finance/advisor-reviews/portfolio-analysis
 POST /api/one/finance/advisor-reviews/{request_id}/meeting/action
 GET,POST /api/connectors/google_drive/sharing/packets/{packet_id}/preview
 POST /api/one/todos/suggestions
+POST /api/one/calendar/booking/owner
 POST /api/one/calendar/board/day
 POST /api/one/calendar/board/range
 POST /api/one/calendar/schedule/brief
@@ -271,6 +271,7 @@ DELETE /api/one/world-model/invitations/{invitation_id}
 POST /api/one/world-model/claims
 POST /api/connectors/google_drive/collection/processing
 POST /api/connectors/google_drive/sharing/packets/{packet_id}/listing
+POST /api/one/feed/attention/{case_id}/feedback
 POST /api/one/feed/clear
 POST /api/one/feed/{item_id}/dismiss
 POST /api/one/feed/{item_id}/restore
@@ -323,6 +324,7 @@ GET /api/one/finance/advisor-reviews/{request_id}/sandbox-payout
 POST /api/one/finance/advisor-reviews/{request_id}/sandbox-payout/{action}
 GET /api/one/messages/unread-count
 POST /api/one/world-model/invitation-preview
+DELETE,GET,POST /api/one/calendar/booking/public
 POST /api/one/calendar/rescheduling/options
 GET /api/one/source-snapshots/document-request-payments
 [CIPHERTEXT]

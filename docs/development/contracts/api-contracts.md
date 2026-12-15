@@ -405,6 +405,19 @@ history restoration, with no Browser launch, live historical controller, idle
 polling, model call or GET-triggered write. Receipt metadata grants no execution
 or information authority.
 
+## Puppy conversations
+
+The private pod admits the owner app session with the vault chat key. The Puppy
+application namespace is separate from Cloud history. Device credentials cannot
+read or write conversations.
+
+- `GET /api/one/pod/puppy/conversations` returns the owner's saved Puppy sidebar.
+- `GET /api/one/pod/puppy/conversations/{thread}` returns up to 50 messages. Pass the returned `before` cursor for an older page. The thread identifier is a UUID.
+- `PATCH` on that item accepts a title. `DELETE` records a logical deletion.
+- `POST /api/one/pod/turn/stream` with `runtimeProvider=puppy` and `puppyThreadRevision` uses the pod transcript. Send revision zero for a new thread and omit browser history. A successful terminal event carries the saved `conversation`. Reopen on `PUPPY_THREAD_CHANGED`. Omitting the revision preserves the temporary protocol.
+
+See [Puppy conversation context](../../architecture/modules/puppy.md#conversation-context) for model residency and idle release.
+
 ## Private-agent scheduled tasks
 
 `POST /api/one/pod/tasks` accepts `once`, `daily`, `weekly`, and `monthly` in
@@ -822,3 +835,25 @@ or outcome-unknown state. It reads the existing sealed proposal ledger and never
 contacts Google, dispatches an action or falls back to the hub. Executing or failed
 settlement remains uncertain; only durable executed settlement proves delivery.
 Unknown, foreign and non-send proposals are unavailable.
+
+
+## UAT Feed attention preview
+
+`GET /api/one/feed/attention/capabilities` is authenticated and owner-specific,
+with `Cache-Control: private, no-store`. Preview requires an unambiguous UAT
+runtime identity, all required columns of the four migration 489 tables, the
+operator's global `attention_v1.enabled=true`, and the authenticated Firebase UID
+in `feed_attention_activations`. The global switch defaults false and the
+activation list defaults empty. There is no public activation endpoint.
+
+Page, detail, presentation feedback and `attention_proof=true` search enforce the
+same admission on every request. Missing/partial schema, including a schema race,
+returns disabled (`FEED_ATTENTION_DISABLED` for preview operations); the client
+uses ordinary legacy Feed and search without an error notice. Capabilities
+returns `enabled=false`. Other operational failures retain their error contract.
+Legacy endpoints and the default `attention_proof=false` search remain unchanged.
+
+Remove an activation to return that account to legacy on its next request. Set
+`feed_attention_runtime.enabled=false` for one-switch rollback for all accounts;
+retain activation, case, preference, source and proof records. No preview tap or
+presentation feedback grants access, sends a message, or initiates payment.

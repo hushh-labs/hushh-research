@@ -256,6 +256,9 @@ GET /api/one/connections/{counterpart_user_id}/context
 GET /api/one/connections/{counterpart_user_id}/information-scopes
 GET /api/one/connections/{counterpart_user_id}/scope-catalog
 GET /api/one/feed
+GET /api/one/feed/attention
+GET /api/one/feed/attention/capabilities
+GET /api/one/feed/attention/{case_id}
 GET /api/one/feed/live
 POST /api/one/feed/search
 POST /api/one/feed/funding-history

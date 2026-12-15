@@ -2,7 +2,7 @@
 
 import { resolveAppEnvironment } from "@/lib/app-env";
 import { deadlineSignal, whileNotAborted } from "@/lib/agent/puppy-abort";
-import { supportsPuppyRelay } from "@/lib/one/owner-cloud";
+import { isPuppyLiveOnBuild, supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
 import { AuthService } from "@/lib/services/auth-service";
 import { PhoneRecoveryService } from "@/lib/services/phone-recovery-service";
@@ -109,12 +109,18 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
     if (!current() || !vaultOwnerToken) return;
     let cancelled = false;
     void ApiService.getPersonalAgentStatus().then(value => {
-      if (!cancelled && current()) patch({ puppyReady: supportsPuppyRelay(value) && value.state === "active" });
+      if (!cancelled && current()) patch({ puppyReady: isPuppyLiveOnBuild() && supportsPuppyRelay(value) && value.state === "active" });
     }).catch(() => { if (!cancelled && current()) patch({ puppyReady: false }); });
     const generation = scope.actionGeneration;
-    void Promise.all(puppyDeviceIds.split(",").filter(Boolean).map(async id => [id, await ApiService.getPuppyAccess(id, vaultOwnerToken)] as const))
-      .then(entries => { if (!cancelled && current() && generation === scope.actionGeneration) patch({ puppyAccess: Object.fromEntries(entries) }); })
-      .catch(() => { if (!cancelled && current() && generation === scope.actionGeneration) patch({ puppyAccess: {} }); });
+    void Promise.allSettled(puppyDeviceIds.split(",").filter(Boolean).map(async id =>
+      [id, await ApiService.getPuppyAccess(id, vaultOwnerToken)] as const
+    )).then(results => {
+      if (cancelled || !current() || generation !== scope.actionGeneration) return;
+      // A failed lookup leaves only that Mac unknown. Other grants remain revocable.
+      patch({ puppyAccess: Object.fromEntries(results.flatMap(result =>
+        result.status === "fulfilled" ? [result.value] : []
+      )) });
+    });
     return () => { cancelled = true; };
   }, [current, patch, vaultOwnerToken, puppyDeviceIds, scope]);
   const showPuppyAccess = (id: string) => status.puppyReady || status.puppyAccess[id] === true || status.pendingPuppyWithdrawal.includes(id);
@@ -145,6 +151,7 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
     if (!canAct() || scope.pending || status.uncertain || !showPuppyAccess(id) || !vaultOwnerToken || !ownerId ||
         status.puppyAccess[id] === undefined || !devices.some(device => device.device_id === id && device.status === "active" && device.platform === "macos")) return;
     const enabled = status.pendingPuppyWithdrawal.includes(id) ? false : !status.puppyAccess[id];
+    if (enabled && !status.puppyReady) return;
     const request = Symbol(); scope.pending = request; scope.actionGeneration += 1;
     const admittedGeneration = scope.actionGeneration;
     const admittedCurrent = () => {

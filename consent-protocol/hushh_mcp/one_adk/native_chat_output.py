@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 import re
 import time
 from typing import Any
@@ -36,8 +35,6 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_drive_share_review_surface,
     build_finance_portfolio_surface,
     build_finance_share_surface,
-    build_goal_plan_surface,
-    build_location_proposal_surface,
     build_mail_brief_surface,
     build_mail_draft_review_surface,
     build_market_movers_surface,
@@ -46,7 +43,6 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_portfolio_optimizer_surface,
     build_portfolio_picker_surface,
     build_portfolio_upload_surface,
-    build_schedule_proposal_surface,
     build_sensitive_code_surface,
     build_stock_decision_surface,
     build_stock_preview_surface,
@@ -60,7 +56,7 @@ from hushh_mcp.one_adk.pod_schedule_proposal import (
     pod_schedule_control_from_result,
     pod_schedule_proposal_from_result,
 )
-from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
+from hushh_mcp.one_adk.state_keys import STATE_GMAIL_TODO_REVIEW, STATE_PENDING_DIRECTIVE
 from hushh_mcp.services.chat_key import current_chat_key_markers
 from hushh_mcp.services.email_mail_brief import MailBrief
 
@@ -92,7 +88,6 @@ _CLIENT_DIRECTIVE_PREFIXES: tuple[str, ...] = (
     "circle_chat.",
     "advisor_reviews.",
     "earnings.",
-    "goals.",
     "schedules.",
 )
 _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
@@ -100,6 +95,8 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "pkm.add",
         "gmail.connect",
         "calendar.connect",
+        "calendar.review_booking",
+        "calendar.booking_requests",
         "drive.connect",
         "contacts.connect",
         "consent.cancel_request",
@@ -194,7 +191,9 @@ def _extract_directive_action_key(payload: dict[str, Any]) -> str | None:
     return None
 
 
-def _validate_client_directive(raw: Any) -> tuple[str, dict[str, Any]] | None:
+def _validate_client_directive(
+    raw: Any, *, state_key: str | None = None
+) -> tuple[str, dict[str, Any]] | None:
     if not isinstance(raw, dict):
         return None
     kind = raw.get("kind")
@@ -203,13 +202,26 @@ def _validate_client_directive(raw: Any) -> tuple[str, dict[str, Any]] | None:
     payload = raw.get("payload")
     if not isinstance(payload, dict):
         return None
-    if _extract_directive_action_key(payload) is None:
+    # Mail metadata belongs only to the private review staged by the tool. Never
+    # accept this capability from an inline model result or a generic action.
+    mail_review = payload.get("type") == "gmail.create_todos"
+    if mail_review:
+        if (
+            state_key != STATE_GMAIL_TODO_REVIEW
+            or raw.get("delegateAgentId") != "agent_email"
+            or kind != "action"
+            or "actionId" in payload
+        ):
+            return None
+    elif _extract_directive_action_key(payload) is None:
         return None
     try:
         sanitized = _sanitize_directive_value(payload)
     except ValueError:
         return None
-    if not isinstance(sanitized, dict) or _extract_directive_action_key(sanitized) is None:
+    if not isinstance(sanitized, dict) or (
+        not mail_review and _extract_directive_action_key(sanitized) is None
+    ):
         return None
     return kind, sanitized
 
@@ -217,7 +229,7 @@ def _validate_client_directive(raw: Any) -> tuple[str, dict[str, Any]] | None:
 def _client_directive_frames(event: Event) -> list[str]:
     if event.partial is True:
         return []
-    candidates: list[Any] = []
+    candidates: list[tuple[str | None, Any]] = []
     actions = getattr(event, "actions", None)
     state_delta = getattr(actions, "state_delta", None)
     if isinstance(state_delta, dict):
@@ -225,7 +237,7 @@ def _client_directive_frames(event: Event) -> list[str]:
             if isinstance(key, str) and (
                 key == STATE_PENDING_DIRECTIVE or key.startswith(f"{STATE_PENDING_DIRECTIVE}:")
             ):
-                candidates.append(state_delta[key])
+                candidates.append((key, state_delta[key]))
     content = getattr(event, "content", None)
     if content is not None:
         for part in content.parts or []:
@@ -237,10 +249,10 @@ def _client_directive_frames(event: Event) -> list[str]:
             raw_resp = response.response
             if isinstance(raw_resp, dict):
                 if "directive" in raw_resp:
-                    candidates.append(raw_resp["directive"])
+                    candidates.append((None, raw_resp["directive"]))
                 unwrapped = _unwrap_tool_dict(raw_resp)
                 if unwrapped is not None and unwrapped is not raw_resp and "directive" in unwrapped:
-                    candidates.append(unwrapped["directive"])
+                    candidates.append((None, unwrapped["directive"]))
     if not candidates:
         return []
 
@@ -255,8 +267,8 @@ def _client_directive_frames(event: Event) -> list[str]:
     markers = current_chat_key_markers()
     seen: set[str] = set()
     out: list[str] = []
-    for raw_candidate in candidates:
-        validated = _validate_client_directive(raw_candidate)
+    for state_key, raw_candidate in candidates:
+        validated = _validate_client_directive(raw_candidate, state_key=state_key)
         if validated is None:
             continue
         kind, sanitized_payload = validated
@@ -491,6 +503,8 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
             conn_state = (
                 "owner_cloud_required"
                 if status in {"owner_cloud_required", "unsupported_custody"}
+                else status
+                if status in {"unavailable", "permission_required"}
                 else "reconnect_required"
                 if status in {"reconnect_required", "reconnect_needed"}
                 else "connected"
@@ -830,75 +844,7 @@ def _enriched_tool_a2ui_surfaces(tool_name: str, raw_response: Any) -> list[dict
                 )
             ]
 
-        if tool_name == POD_SCHEDULE_TOOL:
-            from hushh_mcp.one_adk.morphy_a2ui import format_human_a2ui_datetime
-
-            sched = pod_schedule_proposal_from_result(payload)
-            if sched:
-                cadence = str(sched["repeat"]).capitalize()
-                if sched.get("run_at"):
-                    human_run = (
-                        format_human_a2ui_datetime(sched["run_at"]) or str(sched["run_at"])[:16]
-                    )
-                    cadence = f"{cadence} · {human_run}"
-                return [
-                    build_schedule_proposal_surface(
-                        title=sched["title"],
-                        cadence_label=cadence,
-                        instruction_summary=sched["instruction"],
-                        timezone_label=sched["timezone"],
-                    )
-                ]
-
-        if tool_name == GOAL_PLAN_TOOL:
-            goal = goal_plan_proposal_from_result(payload)
-            if goal:
-                approaches = [
-                    {
-                        "id": str(item.get("id") or f"opt_{idx}"),
-                        "label": str(item.get("label") or item.get("title") or "Option"),
-                        "detail": str(item.get("detail") or item.get("summary") or ""),
-                    }
-                    for idx, item in enumerate(goal.get("approaches") or [])
-                    if isinstance(item, dict)
-                ]
-                milestones = [
-                    str(m.get("title") if isinstance(m, dict) else m)
-                    for m in (goal.get("milestones") or goal.get("steps") or [])
-                    if str(m.get("title") if isinstance(m, dict) else m).strip()
-                ]
-                return [
-                    build_goal_plan_surface(
-                        title=str(goal.get("title") or "Goal plan"),
-                        target_date=str(goal.get("target_date") or goal.get("targetDate") or "")
-                        or None,
-                        approaches=approaches,
-                        milestones=milestones,
-                    )
-                ]
-
-        if tool_name == TOOL_NAME:
-            loc = location_chat_proposal_from_result(payload)
-            if loc:
-                recipients_raw = loc.get("recipients") or loc.get("people") or []
-                recipients = [
-                    str(r.get("displayName") if isinstance(r, dict) else r)
-                    for r in (recipients_raw if isinstance(recipients_raw, list) else [])
-                    if str(r.get("displayName") if isinstance(r, dict) else r).strip()
-                ] or ["Trusted contact"]
-                return [
-                    build_location_proposal_surface(
-                        action_label=str(
-                            loc.get("title") or loc.get("action") or "Share temporary location"
-                        ),
-                        recipients=recipients,
-                        duration_label=str(loc.get("durationLabel") or loc.get("duration") or "")
-                        or None,
-                        note=str(loc.get("note") or loc.get("summary") or "") or None,
-                    )
-                ]
-
-        if tool_name in {"start_browser_task", "inspect_browser_task", "resume_browser_task"}:
+        if tool_name in {"inspect_browser_task", "resume_browser_task"}:
             raw_binding = payload.get("binding")
             binding: dict[str, Any] = raw_binding if isinstance(raw_binding, dict) else {}
             task_id = str(payload.get("task_id") or binding.get("task_id") or "").strip()
@@ -1381,21 +1327,12 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                     + json.dumps(receipt, allow_nan=False, separators=(",", ":"))
                     + "\n\n"
                 )
-            browser_surfaces = _enriched_tool_a2ui_surfaces(response.name, response.response)
-            if browser_surfaces:
-                parts.append(
-                    {
-                        "functionResponse": {
-                            "name": A2UI_TOOL_NAME,
-                            "response": {"validated_a2ui_json": browser_surfaces},
-                        }
-                    }
-                )
             continue
-        if location_chat_review and response.name == TOOL_NAME:
-            proposal = location_chat_proposal_from_result(response.response)
-            if proposal:
-                parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
+        if response.name == TOOL_NAME:
+            if location_chat_review:
+                proposal = location_chat_proposal_from_result(response.response)
+                if proposal:
+                    parts.append({"functionResponse": {"name": TOOL_NAME, "response": proposal}})
             continue
         if response.name in (GOAL_PLAN_TOOL, SAVED_GOALS_TOOL):
             proposal = goal_plan_proposal_from_result(
@@ -1404,10 +1341,7 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
             if proposal:
                 parts.append({"functionResponse": {"name": response.name, "response": proposal}})
             continue
-        if (
-            response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL)
-            and os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
-        ):
+        if response.name in (POD_SCHEDULE_TOOL, POD_SCHEDULE_CONTROL_TOOL):
             project = (
                 pod_schedule_control_from_result
                 if response.name == POD_SCHEDULE_CONTROL_TOOL

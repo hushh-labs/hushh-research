@@ -473,6 +473,9 @@ async def test_core_files_read_propose_apply_and_tier3_cache_invalidation() -> N
         assert "Prefers morning workouts" in mem["untrusted_content"]
         assert "Opened Files" not in mem["untrusted_content"]
         assert mem["editable_via_proposal"] is False
+        later = await core_files_tools.read_core_file("memory", _typed_ctx(owner=owner))
+        assert later["source"] == "default_template"
+        assert "Prefers morning workouts" not in later["untrusted_content"]
 
         ident = await core_files_tools.read_core_file("identity", ctx)
         assert ident["file_name"] == "identity.md"
@@ -1323,7 +1326,8 @@ async def test_owner_feed_pod_feed_port_reads_signed_feed_without_postgres(
         token_signing.reset_caches()
 
 
-def test_pod_chat_context_runtime_scope_binds_tasks_feed_and_core_files_ports(
+@pytest.mark.asyncio
+async def test_pod_chat_context_runtime_scope_binds_tasks_feed_and_core_files_ports(
     tmp_path: Path,
 ) -> None:
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
@@ -1337,6 +1341,10 @@ def test_pod_chat_context_runtime_scope_binds_tasks_feed_and_core_files_ports(
     ctx = PodChatContext.__new__(PodChatContext)
     ctx.owner = "owner_ctx"
     ctx.hushh_id = "ha1_ctx_pod"
+    ctx.require_access = AsyncMock()
+    writer = core_files_tools.PodCommitLogCoreFilesStore(log)
+    await writer.put_override(ctx.owner, "style", "Begin with dates.")
+    await writer.put_override("other", "style", "Do not disclose.")
     ctx.log = log
     ctx.sessions = SimpleNamespace()
     ctx.runtime = SimpleNamespace(owner_user_id="owner_ctx")
@@ -1360,6 +1368,41 @@ def test_pod_chat_context_runtime_scope_binds_tasks_feed_and_core_files_ports(
             core_files_tools.PodCommitLogCoreFilesStore,
         )
 
+        await core_files_tools.active_core_files_port().list_overrides(ctx.owner)
+
+    # AG-UI prepares memory and executes the model in separate runtime scopes.
+    with ctx.runtime_scope():
+        tail = core_files_tools.render_tier3_core_files_tail(ctx.owner)
+        assert "Begin with dates." in tail
+        assert "Do not disclose." not in tail
+
     assert tasks_feed_tools._tasks_port.get() is None
     assert tasks_feed_tools._feed_port.get() is None
     assert core_files_tools.active_core_files_port() is None
+
+
+@pytest.mark.asyncio
+async def test_core_file_replay_is_incremental_and_refuses_failed_readmission(
+    tmp_path, monkeypatch
+):
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"R" * 32, owner_id="ha1_core")
+    store = core_files_tools.PodCommitLogCoreFilesStore
+    await store(log).put_override("owner", "style", "Old style")
+    fold = AsyncMock(wraps=log.fold_since)
+    monkeypatch.setattr(log, "fold_since", fold)
+    assert await store(log).list_overrides("owner") == {"style.md": "Old style"}
+    assert fold.await_args.args[0].seq == 1
+
+    # Simulate edits through a separately opened log between two turns.
+    other = PodCommitLog(LocalObjectStore(str(tmp_path)), b"R" * 32, owner_id="ha1_core")
+    await store(other).put_override("owner", "style", "Intermediate")
+    await store(other).put_override("owner", "style", "Newest")
+    denied = store(log, AsyncMock(side_effect=[None, PermissionError("revoked")]))
+    with pytest.raises(PermissionError, match="revoked"):
+        await denied.list_overrides("owner")
+    assert denied.cached_overrides("owner") == {}
+    assert await store(log).list_overrides("owner") == {"style.md": "Newest"}
+    assert fold.await_args.args[0].seq == 1
+    assert await store(log).list_overrides("other") == {}

@@ -412,6 +412,132 @@ def test_message_actions_refuse_lossy_schema_rollback(chat_db, monkeypatch, acti
 
 
 @pytest.mark.parametrize("scope", ["edit", "everyone"])
+@pytest.mark.parametrize("attempts", [0, 4])
+def test_mutation_rechecks_push_preview_without_losing_the_unread_alert(
+    chat_db, monkeypatch, scope, attempts
+):
+    service = CircleChatService(chat_db)
+    circle = _seed(chat_db)
+    sent = service.send("alice", circle, _payload(service, circle))
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text(
+                'UPDATE circle_chat_messages SET notification_previews = \'{"device-key":"obsolete-preview"}\'::jsonb WHERE id=CAST(:id AS uuid)'
+            ),
+            {"id": sent["id"]},
+        )
+        conn.execute(
+            text(
+                "UPDATE circle_chat_recipients SET push_status=:status, push_attempts=:attempts, push_due_at=now() WHERE message_id=CAST(:id AS uuid) AND recipient_user_id='bob'"
+            ),
+            {"id": sent["id"], "attempts": attempts, "status": "leased" if attempts else "pending"},
+        )
+    monkeypatch.setattr(pushes, "get_db", lambda: chat_db)
+    from hushh_mcp.services import chat_notification_state
+
+    monkeypatch.setattr(chat_notification_state, "sync_chat_read", lambda *_a, **_k: {})
+    delivered = []
+
+    def deliver(_db, _user, *, eligible, preview_for, **_kwargs):
+        assert preview_for({"preview_key_id": "device-key"}) == "obsolete-preview"
+        service.mutate(
+            "alice",
+            circle,
+            sent["id"],
+            {
+                "ciphertext": _b64(32),
+                "iv": _b64(12),
+                "expectedRevision": 0,
+            },
+            scope=scope,
+        )
+        if not eligible(True):
+            assert scope == "everyone"
+            return True
+        with chat_db.engine.begin() as conn:
+            assert eligible(False, conn)
+            delivered.append(preview_for({"preview_key_id": "device-key"}))
+        return True
+
+    monkeypatch.setattr(pushes, "deliver_chat_push", deliver)
+    assert pushes._dispatch_one()
+    assert delivered == ([None] if scope == "edit" else [])
+    with chat_db.engine.connect() as conn:
+        row = (
+            conn.execute(
+                text(
+                    "SELECT push_status, push_attempts FROM circle_chat_recipients WHERE message_id=CAST(:id AS uuid) AND recipient_user_id='bob'"
+                ),
+                {"id": sent["id"]},
+            )
+            .mappings()
+            .one()
+        )
+        assert row["push_status"] == ("sent" if scope == "edit" else "suppressed")
+        assert row["push_attempts"] == attempts + 1
+
+
+def test_push_preview_is_fresh_after_waiting_for_an_edit_commit(chat_db, monkeypatch):
+    import time
+
+    service = CircleChatService(chat_db)
+    circle = _seed(chat_db)
+    sent = service.send("alice", circle, _payload(service, circle))
+    with chat_db.engine.begin() as conn:
+        conn.execute(
+            text(
+                'UPDATE circle_chat_messages SET notification_previews = \'{"device-key":"obsolete-preview"}\'::jsonb WHERE id=CAST(:id AS uuid)'
+            ),
+            {"id": sent["id"]},
+        )
+    monkeypatch.setattr(pushes, "get_db", lambda: chat_db)
+
+    def deliver(_db, _user, *, eligible, preview_for, **_kwargs):
+        assert eligible(True)
+
+        def inspect():
+            with chat_db.engine.begin() as conn:
+                assert eligible(False, conn)
+                return preview_for({"preview_key_id": "device-key"})
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with chat_db.engine.begin() as editing:
+                editing.execute(
+                    text(
+                        "UPDATE circle_chat_messages SET notification_previews='{}'::jsonb WHERE id=CAST(:id AS uuid)"
+                    ),
+                    {"id": sent["id"]},
+                )
+                editing.execute(
+                    text(
+                        "UPDATE circle_chat_recipients SET push_status=push_status WHERE message_id=CAST(:id AS uuid) AND recipient_user_id='bob'"
+                    ),
+                    {"id": sent["id"]},
+                )
+                checking = pool.submit(inspect)
+                waiting = False
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not checking.done():
+                    with chat_db.engine.connect() as observer:
+                        waiting = bool(
+                            observer.execute(
+                                text(
+                                    "SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE '%FOR SHARE OF r%' LIMIT 1"
+                                )
+                            ).scalar()
+                        )
+                    if waiting:
+                        break
+                    time.sleep(0.01)
+                assert waiting, "Eligibility must wait for the edited recipient row"
+            assert checking.result(timeout=5) is None
+        return True
+
+    monkeypatch.setattr(pushes, "deliver_chat_push", deliver)
+    assert pushes._dispatch_one()
+
+
+@pytest.mark.parametrize("scope", ["edit", "everyone"])
 def test_mutation_waits_for_a_provider_send_that_already_passed_eligibility(
     chat_db, monkeypatch, scope
 ):

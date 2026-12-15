@@ -459,6 +459,9 @@ jobs:
 
       - name: Materialize frontend contract + native Firebase config
         shell: bash
+        env:
+          PUPPY_ONE_PRODUCTION_ENABLED: "${{ vars.PUPPY_ONE_PRODUCTION_ENABLED == '1' && '1' || '0' }}"
+          PUPPY_ONE_UAT_ENABLED: "${{ vars.PUPPY_ONE_UAT_ENABLED == '1' && '1' || '0' }}"
         run: |
           set -euo pipefail
 
@@ -505,6 +508,7 @@ jobs:
             GOOGLE_IOS_CONNECTOR_ID="${PROD_GOOGLE_IOS_CONNECTOR_CLIENT_ID:-}"
             RUNTIME_PROFILE="prod"
             APP_ENV="production"
+            PUPPY_ONE_ENABLED="${PUPPY_ONE_PRODUCTION_ENABLED:-0}"
           else
             BACKEND_URL="$(get BACKEND_URL)"
             require BACKEND_URL "$BACKEND_URL"
@@ -526,6 +530,7 @@ jobs:
             GOOGLE_IOS_CONNECTOR_ID="$(get GOOGLE_IOS_CONNECTOR_CLIENT_ID)"
             RUNTIME_PROFILE="uat"
             APP_ENV="uat"
+            PUPPY_ONE_ENABLED="${PUPPY_ONE_UAT_ENABLED:-0}"
           fi
           if [ "${BACKEND_TARGET}" = "production" ] || [ "${BACKEND_TARGET}" = "stage_dark" ]; then
             MAPS_IOS_KEY="${PROD_MAPS_IOS_KEY:-}"
@@ -546,6 +551,7 @@ jobs:
 
           put APP_RUNTIME_PROFILE "$RUNTIME_PROFILE"
           put NEXT_PUBLIC_APP_ENV "$APP_ENV"
+          put NEXT_PUBLIC_PUPPY_ONE_ENABLED "$PUPPY_ONE_ENABLED"
           put NEXT_PUBLIC_BACKEND_URL "$BACKEND_URL"
           put NEXT_PUBLIC_APP_URL "$APP_URL"
           if [[ "${BACKEND_TARGET:-production}" == "uat" ]]; then

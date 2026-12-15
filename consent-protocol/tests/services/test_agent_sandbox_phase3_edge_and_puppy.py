@@ -399,6 +399,14 @@ async def test_edge_gateway_http_ws_continuity_internal_block_and_reaper(
             claim_client.delete_claim(cname)
 
 
+async def _wait_for_gateway_start(server: uvicorn.Server) -> None:
+    # Thread.start() can return before Uvicorn has bound the loopback port.
+    # Wait for the listener, without retrying the request under test.
+    async with asyncio.timeout(3):
+        while not server.started:
+            await asyncio.sleep(0.01)
+
+
 async def test_edge_gateway_propagates_deploy_env_to_virgin_standby(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -426,6 +434,7 @@ async def test_edge_gateway_propagates_deploy_env_to_virgin_standby(
     gw_thread.start()
 
     try:
+        await _wait_for_gateway_start(gw_server)
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(f"http://127.0.0.1:{gw_port}/u/owner_uat/health")
             assert resp.status_code == 200
@@ -474,6 +483,7 @@ async def test_private_meeting_files_flag_reaches_a_pod_only_when_the_edge_enabl
     gw_thread.start()
 
     try:
+        await _wait_for_gateway_start(gw_server)
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(f"http://127.0.0.1:{gw_port}/u/owner_flag/health")
             assert resp.status_code == 200
@@ -515,6 +525,7 @@ async def test_edge_gateway_refuses_private_meeting_file_doors_for_every_pod_whi
     gw_thread.start()
     door = f"http://127.0.0.1:{gw_port}/u/owner_flag/api/one/pod/calendar/meetings/library"
     try:
+        await _wait_for_gateway_start(gw_server)
         async with httpx.AsyncClient(timeout=10.0) as client:
             # On: the request reaches the owner's pod, which is claimed for it.
             await client.post(door, json={})
@@ -556,6 +567,7 @@ async def test_edge_gateway_cors_sse_sentinel_storage_activation_and_waking(
     )
     sentinel_runtime.start_background()
     ctrl = SentinelControlClient(
+        expected_replicas=1,
         base_url=f"http://127.0.0.1:{sentinel_runtime.control_port}",
         control_token=ctrl_token,
     )
