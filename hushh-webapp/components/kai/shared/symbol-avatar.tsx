@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useSyncExternalStore, type CSSProperties } from "react";
 
-import { cn } from "@/lib/utils";
+import { isNative } from "@/lib/capacitor/platform";
 import { localCompanyMark } from "@/lib/kai/company-mark";
+import { resolveRuntimeBackendUrl } from "@/lib/runtime/settings";
+import { cn } from "@/lib/utils";
 
 const DARK_BACKING_LOGO_SYMBOLS = new Set([
   "DIS",
@@ -38,7 +40,10 @@ function rememberArtwork(url: string, result: SettledArtwork) {
 }
 
 function settleArtwork(url: string, loaded: boolean) {
-  const result: SettledArtwork = { state: loaded ? "loaded" : "fallback", expires: loaded ? Infinity : Date.now() + 60_000 };
+  const result: SettledArtwork = {
+    state: loaded ? "loaded" : "fallback",
+    expires: loaded ? Infinity : Date.now() + 5 * 60_000,
+  };
   const active = activeArtwork.get(url);
   if (!active) return rememberArtwork(url, result);
   if (active.result?.state === result.state) return;
@@ -79,6 +84,17 @@ function hashText(value: string): number {
   return hash;
 }
 
+function buildFirstPartyLogoUrl(symbol: string): string {
+  const encoded = `${encodeURIComponent(symbol)}.png`;
+  if (isNative()) {
+    const backendOrigin = resolveRuntimeBackendUrl();
+    if (backendOrigin) {
+      return `${backendOrigin}/api/market/logo/${encoded}`;
+    }
+  }
+  return `/api/market/logo/${encoded}`;
+}
+
 export function getCompanyLogoUrl({
   symbol,
   name,
@@ -90,7 +106,7 @@ export function getCompanyLogoUrl({
 }): string | null {
   if (isCash) {
     if (/chase/i.test(String(name || ""))) {
-      return "https://financialmodelingprep.com/image-stock/JPM.png";
+      return buildFirstPartyLogoUrl("JPM");
     }
     return null;
   }
@@ -98,8 +114,8 @@ export function getCompanyLogoUrl({
   const normalized = String(symbol || "")
     .trim()
     .toUpperCase();
-  if (!normalized) return null;
-  return `https://financialmodelingprep.com/image-stock/${encodeURIComponent(normalized)}.png`;
+  if (!normalized || !/^[A-Z0-9][A-Z0-9.-]{0,15}$/.test(normalized)) return null;
+  return buildFirstPartyLogoUrl(normalized);
 }
 
 function getMarkerGlyph(symbol: string, isCash: boolean): string {
@@ -171,13 +187,19 @@ export function SymbolAvatar({
   const isFallback = !source || state === "fallback";
   const isLoaded = Boolean(source && state === "loaded");
 
-  // If a remote logo CDN hangs or stalls, fall back cleanly to the branded monogram
-  // instead of leaving an empty circle indefinitely.
+  // Only arm a stall timeout for eager images. Browser `loading="lazy"` intentionally
+  // defers offscreen fetches until scroll; timing them out from mount kills below-the-fold logos.
   useEffect(() => {
-    if (!source || state !== "pending" || !/^https?:\/\//i.test(source)) return;
-    const timer = window.setTimeout(() => settleArtwork(source, false), 3500);
+    if (!source || state !== "pending" || loading !== "eager") return;
+    const timer = window.setTimeout(() => settleArtwork(source, false), 8_000);
     return () => window.clearTimeout(timer);
-  }, [source, state]);
+  }, [loading, source, state]);
+
+  const handleImgRef = (node: HTMLImageElement | null) => {
+    if (node && node.complete && state === "pending" && source) {
+      settleArtwork(source, node.naturalWidth > 4);
+    }
+  };
 
   return (
     <span
@@ -204,11 +226,7 @@ export function SymbolAvatar({
         // eslint-disable-next-line @next/next/no-img-element
         <img
           key={source}
-          ref={(node) => {
-            if (node && node.complete && state === "pending") {
-              settleArtwork(source, node.naturalWidth > 4);
-            }
-          }}
+          ref={handleImgRef}
           src={source}
           alt=""
           className={cn(

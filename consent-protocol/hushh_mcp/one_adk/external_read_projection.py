@@ -337,13 +337,27 @@ def durable_external_read_projection(session: Session) -> Session:
         if (part.function_call and part.function_call.name in WIKI_TOOL_NAMES)
         or (part.function_response and part.function_response.name in WIKI_TOOL_NAMES)
     }
+    _PRIVATE_FINANCE_MIRROR_TOOLS = frozenset(
+        {
+            "read_portfolio_snapshot",
+            "read_plaid_financial_posture",
+            "run_portfolio_optimizer",
+            "get_weekly_money_flywheel",
+        }
+    )
     plaid_invocations = {
         event.invocation_id
         for event in session.events
         if event.content
         for part in (event.content.parts or [])
-        if (part.function_call and part.function_call.name in PLAID_TOOL_NAMES)
-        or (part.function_response and part.function_response.name in PLAID_TOOL_NAMES)
+        if (
+            part.function_call
+            and part.function_call.name in (PLAID_TOOL_NAMES | _PRIVATE_FINANCE_MIRROR_TOOLS)
+        )
+        or (
+            part.function_response
+            and part.function_response.name in (PLAID_TOOL_NAMES | _PRIVATE_FINANCE_MIRROR_TOOLS)
+        )
     }
     has_visual_payload = any(
         (part.function_call and part.function_call.name == A2UI_TOOL_NAME)
