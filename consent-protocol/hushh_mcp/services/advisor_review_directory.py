@@ -1,11 +1,75 @@
 """Map discoverable verified identities to secure review targets, never by name."""
 
+import threading
+from typing import Any
+
 from sqlalchemy import text
 
 from db.db_client import get_db
 from hushh_mcp.services.connections_service import ConnectionsService
-from hushh_mcp.services.finance_sharing_service import FinanceSharingError, one, require_advisor
+from hushh_mcp.services.finance_sharing_service import FinanceSharingError, one
 from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
+from hushh_mcp.services.ria_iam_service import _IAM_REQUIRED_TABLES, RIAIAMService
+
+_SCHEMA_CAPABILITIES_CACHE: dict[int, dict[str, bool]] = {}
+_SCHEMA_CAPABILITIES_LOCK = threading.RLock()
+
+
+def _get_schema_capabilities(conn, engine) -> dict[str, bool]:
+    engine_key = id(engine)
+    with _SCHEMA_CAPABILITIES_LOCK:
+        cached = _SCHEMA_CAPABILITIES_CACHE.get(engine_key)
+    if cached is not None:
+        return cached
+
+    ready = one(
+        conn,
+        """SELECT count(*) AS count FROM pg_catalog.pg_tables
+      WHERE schemaname = current_schema() AND tablename = ANY(:tables)""",
+        {"tables": list(_IAM_REQUIRED_TABLES)},
+    )
+    iam_ready = bool(ready and ready["count"] == len(_IAM_REQUIRED_TABLES))
+    table_flags = (
+        conn.execute(
+            text(
+                "SELECT"
+                " EXISTS (SELECT 1 FROM information_schema.columns"
+                "   WHERE table_schema = current_schema()"
+                "     AND table_name = 'ria_business_contacts'"
+                "     AND column_name = 'city') AS has_contacts,"
+                " EXISTS (SELECT 1 FROM information_schema.columns"
+                "   WHERE table_schema = current_schema()"
+                "     AND table_name = 'marketplace_public_profiles'"
+                "     AND column_name = 'location_hint') AS has_mp,"
+                " (EXISTS (SELECT 1 FROM information_schema.columns"
+                "   WHERE table_schema = current_schema()"
+                "     AND table_name = 'ria_firm_memberships'"
+                "     AND column_name = 'firm_id')"
+                "  AND EXISTS (SELECT 1 FROM information_schema.columns"
+                "   WHERE table_schema = current_schema()"
+                "     AND table_name = 'ria_firms'"
+                "     AND column_name = 'legal_name')"
+                "  AND EXISTS (SELECT 1 FROM information_schema.columns"
+                "   WHERE table_schema = current_schema()"
+                "     AND table_name = 'ria_profiles'"
+                "     AND column_name = 'id')) AS has_firms"
+            )
+        )
+        .mappings()
+        .first()
+        or {}
+    )
+    caps = {
+        "iam_ready": iam_ready,
+        "has_contacts": bool(table_flags.get("has_contacts")),
+        "has_mp": bool(table_flags.get("has_mp")),
+        "has_firms": bool(table_flags.get("has_firms")),
+    }
+    # Only cache when IAM tables are provisioned so post-migration test fixtures don't stick stale False.
+    if iam_ready:
+        with _SCHEMA_CAPABILITIES_LOCK:
+            _SCHEMA_CAPABILITIES_CACHE[engine_key] = caps
+    return caps
 
 
 def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=None):
@@ -61,165 +125,188 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
     eligible_ids = {person["userId"] for person in visible["items"]}
     seen_person_refs: set[str] = set()
     by_crd: dict[str, int] = {}
+    ordered_candidate_ids = [
+        uid for uid in dict.fromkeys(ids) if uid and uid != viewer and uid in eligible_ids
+    ]
+    if not ordered_candidate_ids:
+        return {"items": [], "hasMore": has_more}
+
+    verified_statuses = {str(s).strip().lower() for s in RIAIAMService._RIA_VERIFIED_STATUSES}
     with database.engine.begin() as conn:
-        table_flags = (
+        caps = _get_schema_capabilities(conn, database.engine)
+        if not caps["iam_ready"]:
+            raise FinanceSharingError("FINANCE_SHARE_NOT_READY", 503)
+        has_contacts = caps["has_contacts"]
+        has_mp = caps["has_mp"]
+        has_firms = caps["has_firms"]
+
+        contacts_select = (
+            ", bc.city_area AS contact_city_area, bc.country_code AS contact_country_code"
+            if has_contacts
+            else ", NULL::text AS contact_city_area, NULL::text AS contact_country_code"
+        )
+        contacts_join = (
+            """LEFT JOIN LATERAL (
+                SELECT NULLIF(CONCAT_WS(', ', NULLIF(city, ''), NULLIF(area_locality, '')), '') AS city_area,
+                       NULLIF(country_code, '') AS country_code
+                FROM ria_business_contacts WHERE user_id = r.user_id LIMIT 1
+            ) bc ON true"""
+            if has_contacts
+            else ""
+        )
+        mp_select = (
+            ", mp.location_hint AS mp_location_hint"
+            if has_mp
+            else ", NULL::text AS mp_location_hint"
+        )
+        mp_join = (
+            """LEFT JOIN LATERAL (
+                SELECT NULLIF(location_hint, '') AS location_hint
+                FROM marketplace_public_profiles WHERE user_id = r.user_id LIMIT 1
+            ) mp ON true"""
+            if has_mp
+            else ""
+        )
+        firm_select = (
+            ", fm_firm.legal_name AS firm_legal_name"
+            if has_firms
+            else ", NULL::text AS firm_legal_name"
+        )
+        firm_join = (
+            """LEFT JOIN LATERAL (
+                SELECT NULLIF(rf.legal_name, '') AS legal_name
+                FROM ria_firm_memberships fm
+                JOIN ria_firms rf ON rf.id = fm.firm_id
+                WHERE fm.ria_profile_id = r.id
+                ORDER BY fm.created_at DESC LIMIT 1
+            ) fm_firm ON true"""
+            if has_firms
+            else ""
+        )
+
+        batch_rows = (
             conn.execute(
                 text(
-                    "SELECT"
-                    " EXISTS (SELECT 1 FROM information_schema.columns"
-                    "   WHERE table_schema = current_schema()"
-                    "     AND table_name = 'ria_business_contacts'"
-                    "     AND column_name = 'city') AS has_contacts,"
-                    " EXISTS (SELECT 1 FROM information_schema.columns"
-                    "   WHERE table_schema = current_schema()"
-                    "     AND table_name = 'marketplace_public_profiles'"
-                    "     AND column_name = 'location_hint') AS has_mp,"
-                    " (EXISTS (SELECT 1 FROM information_schema.columns"
-                    "   WHERE table_schema = current_schema()"
-                    "     AND table_name = 'ria_firm_memberships'"
-                    "     AND column_name = 'firm_id')"
-                    "  AND EXISTS (SELECT 1 FROM information_schema.columns"
-                    "   WHERE table_schema = current_schema()"
-                    "     AND table_name = 'ria_firms'"
-                    "     AND column_name = 'legal_name')"
-                    "  AND EXISTS (SELECT 1 FROM information_schema.columns"
-                    "   WHERE table_schema = current_schema()"
-                    "     AND table_name = 'ria_profiles'"
-                    "     AND column_name = 'id')) AS has_firms"
-                )
+                    f"""SELECT r.user_id,
+                    p.public_person_ref,
+                    r.display_name,
+                    COALESCE(to_jsonb(r)->>'advisory_status', r.verification_status, 'draft') AS advisory_status,
+                    COALESCE(to_jsonb(r)->>'bio', '') AS bio,
+                    COALESCE(to_jsonb(r)->'services_offered', '[]'::jsonb) AS services_offered,
+                    COALESCE(to_jsonb(r)->'fee_structure', '[]'::jsonb) AS fee_structure,
+                    COALESCE(to_jsonb(r)->'certifications', '[]'::jsonb) AS certifications,
+                    COALESCE(
+                        NULLIF(to_jsonb(r)->>'individual_crd', ''),
+                        NULLIF(to_jsonb(r)->>'finra_crd', ''),
+                        NULLIF(to_jsonb(r)->>'license_number', '')
+                    ) AS crd,
+                    NULLIF(to_jsonb(r)->>'regulator', '') AS regulator,
+                    NULLIF(to_jsonb(r)->>'min_engagement_amount', '') AS min_engagement_amount,
+                    COALESCE(NULLIF(to_jsonb(r)->>'min_engagement_currency', ''), 'USD') AS min_engagement_currency,
+                    k.key_id,
+                    k.public_key_jwk
+                    {contacts_select}
+                    {mp_select}
+                    {firm_select}
+                    FROM ria_profiles r
+                    JOIN actor_profiles p ON p.user_id = r.user_id
+                    LEFT JOIN LATERAL (
+                        SELECT key_id, public_key_jwk
+                        FROM one_location_recipient_keys
+                        WHERE user_id = r.user_id AND status = 'active'
+                        ORDER BY created_at DESC LIMIT 1
+                    ) k ON true
+                    {contacts_join}
+                    {mp_join}
+                    {firm_join}
+                    WHERE r.user_id = ANY(:uids)
+                      AND NOT EXISTS (
+                        SELECT 1 FROM direct_message_blocks
+                        WHERE (blocker_user_id = :viewer AND blocked_user_id = r.user_id)
+                           OR (blocker_user_id = r.user_id AND blocked_user_id = :viewer)
+                      )"""
+                ),
+                {"uids": ordered_candidate_ids, "viewer": viewer},
             )
             .mappings()
-            .first()
-            or {}
+            .all()
         )
-        has_contacts = bool(table_flags.get("has_contacts"))
-        has_mp = bool(table_flags.get("has_mp"))
-        has_firms = bool(table_flags.get("has_firms"))
-        for uid in dict.fromkeys(ids):
-            if uid == viewer or uid not in eligible_ids:
+        rows_by_uid: dict[str, Any] = {str(r["user_id"]): r for r in batch_rows}
+
+        for uid in ordered_candidate_ids:
+            row = rows_by_uid.get(uid)
+            if not row or not row["public_person_ref"]:
                 continue
-            try:
-                require_advisor(conn, uid)
-            except FinanceSharingError as exc:
-                if exc.code == "FINANCE_ADVISOR_NOT_VERIFIED":
-                    continue
-                raise
-            row = one(
-                conn,
-                """SELECT p.public_person_ref,r.display_name,
-                to_jsonb(r)->>'id' AS ria_profile_id,
-                COALESCE(to_jsonb(r)->>'bio', '') AS bio,
-                COALESCE(to_jsonb(r)->'services_offered', '[]'::jsonb) AS services_offered,
-                COALESCE(to_jsonb(r)->'fee_structure', '[]'::jsonb) AS fee_structure,
-                COALESCE(to_jsonb(r)->'certifications', '[]'::jsonb) AS certifications,
-                COALESCE(
-                    NULLIF(to_jsonb(r)->>'individual_crd', ''),
-                    NULLIF(to_jsonb(r)->>'finra_crd', ''),
-                    NULLIF(to_jsonb(r)->>'license_number', '')
-                ) AS crd,
-                NULLIF(to_jsonb(r)->>'regulator', '') AS regulator,
-                NULLIF(to_jsonb(r)->>'min_engagement_amount', '') AS min_engagement_amount,
-                COALESCE(NULLIF(to_jsonb(r)->>'min_engagement_currency', ''), 'USD') AS min_engagement_currency,
-                k.key_id,k.public_key_jwk
-                FROM ria_profiles r JOIN actor_profiles p ON p.user_id=r.user_id
-                LEFT JOIN LATERAL(SELECT key_id,public_key_jwk FROM one_location_recipient_keys
-                    WHERE user_id=r.user_id AND status='active' ORDER BY created_at DESC LIMIT 1) k ON true
-                WHERE r.user_id=:uid AND NOT EXISTS(SELECT 1 FROM direct_message_blocks
-                    WHERE (blocker_user_id=:viewer AND blocked_user_id=:uid) OR (blocker_user_id=:uid AND blocked_user_id=:viewer))""",
-                {"uid": uid, "viewer": viewer},
+            status_val = str(row["advisory_status"] or "").strip().lower()
+            crd_raw = str(row["crd"] or "").strip()
+            crd_key = crd_raw.lower()
+            name_lower = str(row["display_name"] or "").strip().lower()
+            if (
+                status_val == "bypassed"
+                or status_val not in verified_statuses
+                or crd_key.startswith(("dev_uat", "dev-uat", "uat-qa"))
+                or "dev/uat" in name_lower
+            ):
+                continue
+            person_ref = str(row["public_person_ref"])
+            if person_ref in seen_person_refs:
+                continue
+            locality = (
+                row["contact_city_area"]
+                or row["contact_country_code"]
+                or row["mp_location_hint"]
+                or None
             )
-            if row and row["public_person_ref"]:
-                locality = None
-                if has_contacts:
-                    bc = one(
-                        conn,
-                        "SELECT NULLIF(CONCAT_WS(', ', NULLIF(city, ''), NULLIF(area_locality, '')), '') AS city_area,"
-                        " NULLIF(country_code, '') AS country_code"
-                        " FROM ria_business_contacts WHERE user_id = :uid LIMIT 1",
-                        {"uid": uid},
-                    )
-                    if bc:
-                        locality = bc["city_area"] or bc["country_code"]
-                if not locality and has_mp:
-                    mp = one(
-                        conn,
-                        "SELECT NULLIF(location_hint, '') AS location_hint"
-                        " FROM marketplace_public_profiles WHERE user_id = :uid LIMIT 1",
-                        {"uid": uid},
-                    )
-                    if mp:
-                        locality = mp["location_hint"]
-                firm_name = None
-                ria_profile_id = str(row["ria_profile_id"] or "").strip()
-                if has_firms and ria_profile_id:
-                    firm = one(
-                        conn,
-                        "SELECT NULLIF(rf.legal_name, '') AS legal_name"
-                        " FROM ria_firm_memberships fm"
-                        " JOIN ria_firms rf ON rf.id = fm.firm_id"
-                        " WHERE fm.ria_profile_id = :pid"
-                        " ORDER BY fm.created_at DESC LIMIT 1",
-                        {"pid": ria_profile_id},
-                    )
-                    if firm:
-                        firm_name = firm["legal_name"]
-                person_ref = str(row["public_person_ref"])
-                if person_ref in seen_person_refs:
-                    continue
-                crd_raw = str(row["crd"] or "").strip()
-                crd_key = crd_raw.lower()
-                name_lower = str(row["display_name"] or "").strip().lower()
-                if crd_key.startswith(("dev_uat", "dev-uat", "uat-qa")) or "dev/uat" in name_lower:
-                    continue
-                fee_list = [
-                    str(item).strip() for item in (row["fee_structure"] or []) if str(item).strip()
-                ]
-                min_eng_raw = row["min_engagement_amount"]
-                fee_parts = list(fee_list)
-                if min_eng_raw:
-                    try:
-                        min_val = float(min_eng_raw)
-                        if min_val > 0:
-                            min_label = (
-                                f"${min_val / 1000:.0f}K min"
-                                if min_val >= 1000
-                                else f"${min_val:,.0f} min"
-                            )
-                            fee_parts.append(min_label)
-                    except (TypeError, ValueError):
-                        pass
-                fee_summary = " · ".join(fee_parts) if fee_parts else "Fee schedule per Form ADV"
-                certs = [
-                    str(item).strip() for item in (row["certifications"] or []) if str(item).strip()
-                ]
-                candidate = {
-                    "userId": uid,
-                    "personRef": person_ref,
-                    "name": row["display_name"],
-                    "bio": (row["bio"] or "")[:250],
-                    "crd": crd_raw or None,
-                    "regulator": row["regulator"] or "SEC / FINRA",
-                    "firmName": firm_name or None,
-                    "locality": locality or None,
-                    "feeStructure": fee_list,
-                    "feeSummary": fee_summary,
-                    "certifications": certs,
-                    "rating": None,
-                    "reviewCount": 0,
-                    "verified": True,
-                    "servicesOffered": list(row["services_offered"] or []),
-                    "keyId": row["key_id"],
-                    "publicKeyJwk": row["public_key_jwk"],
-                    "ready": bool(row["key_id"]),
-                }
-                if crd_key and crd_key in by_crd:
-                    existing_idx = by_crd[crd_key]
-                    if candidate["ready"] and not result[existing_idx]["ready"]:
-                        result[existing_idx] = candidate
-                        seen_person_refs.add(person_ref)
-                    continue
-                seen_person_refs.add(person_ref)
-                if crd_key:
-                    by_crd[crd_key] = len(result)
-                result.append(candidate)
+            firm_name = row["firm_legal_name"] or None
+            fee_list = [
+                str(item).strip() for item in (row["fee_structure"] or []) if str(item).strip()
+            ]
+            min_eng_raw = row["min_engagement_amount"]
+            fee_parts = list(fee_list)
+            if min_eng_raw:
+                try:
+                    min_val = float(min_eng_raw)
+                    if min_val > 0:
+                        min_label = (
+                            f"${min_val / 1000:.0f}K min"
+                            if min_val >= 1000
+                            else f"${min_val:,.0f} min"
+                        )
+                        fee_parts.append(min_label)
+                except (TypeError, ValueError):
+                    pass
+            fee_summary = " · ".join(fee_parts) if fee_parts else "Fee schedule per Form ADV"
+            certs = [
+                str(item).strip() for item in (row["certifications"] or []) if str(item).strip()
+            ]
+            candidate = {
+                "userId": uid,
+                "personRef": person_ref,
+                "name": row["display_name"],
+                "bio": (row["bio"] or "")[:250],
+                "crd": crd_raw or None,
+                "regulator": row["regulator"] or "SEC / FINRA",
+                "firmName": firm_name,
+                "locality": locality,
+                "feeStructure": fee_list,
+                "feeSummary": fee_summary,
+                "certifications": certs,
+                "rating": None,
+                "reviewCount": 0,
+                "verified": True,
+                "servicesOffered": list(row["services_offered"] or []),
+                "keyId": row["key_id"],
+                "publicKeyJwk": row["public_key_jwk"],
+                "ready": bool(row["key_id"]),
+            }
+            if crd_key and crd_key in by_crd:
+                existing_idx = by_crd[crd_key]
+                if candidate["ready"] and not result[existing_idx]["ready"]:
+                    result[existing_idx] = candidate
+                    seen_person_refs.add(person_ref)
+                continue
+            seen_person_refs.add(person_ref)
+            if crd_key:
+                by_crd[crd_key] = len(result)
+            result.append(candidate)
     return {"items": result, "hasMore": has_more}

@@ -549,15 +549,43 @@ export function DebateStreamView({
     round1: false,
     round2: false,
   });
+  const rawTokenBufferRef = useRef<{
+    1: Record<string, string>;
+    2: Record<string, string>;
+  }>({ 1: {}, 2: {} });
+  const dirtyAgentsRef = useRef<{ 1: Set<string>; 2: Set<string> }>({
+    1: new Set(),
+    2: new Set(),
+  });
 
   const flushTokenPaint = useCallback(() => {
     tokenPaintFrameRef.current = null;
     const pending = pendingTokenPaintRef.current;
     pendingTokenPaintRef.current = { round1: false, round2: false };
     if (pending.round1) {
+      for (const ag of dirtyAgentsRef.current[1]) {
+        const raw = rawTokenBufferRef.current[1][ag];
+        if (typeof raw === "string" && round1StatesRef.current[ag]) {
+          round1StatesRef.current[ag] = {
+            ...round1StatesRef.current[ag],
+            text: toInvestorStreamText(raw),
+          };
+        }
+      }
+      dirtyAgentsRef.current[1].clear();
       setRound1States({ ...round1StatesRef.current });
     }
     if (pending.round2) {
+      for (const ag of dirtyAgentsRef.current[2]) {
+        const raw = rawTokenBufferRef.current[2][ag];
+        if (typeof raw === "string" && round2StatesRef.current[ag]) {
+          round2StatesRef.current[ag] = {
+            ...round2StatesRef.current[ag],
+            text: toInvestorStreamText(raw),
+          };
+        }
+      }
+      dirtyAgentsRef.current[2].clear();
       setRound2States({ ...round2StatesRef.current });
     }
   }, []);
@@ -697,6 +725,8 @@ export function DebateStreamView({
     persistedNotifiedRef.current = false;
     processedSeqRef.current = 0;
     // Reset refs
+    rawTokenBufferRef.current = { 1: {}, 2: {} };
+    dirtyAgentsRef.current = { 1: new Set(), 2: new Set() };
     round1StatesRef.current = JSON.parse(JSON.stringify(INITIAL_ROUND_STATE));
     round2StatesRef.current = JSON.parse(JSON.stringify(INITIAL_ROUND_STATE));
   }, [cancelTokenPaint, dismissFinalizingToast]);
@@ -791,8 +821,8 @@ export function DebateStreamView({
         }
         case "agent_token": {
           const ag = (data.agent || data.agent_name || "").toString().toLowerCase();
-          const txt = toInvestorStreamText((data.text || data.token || "").toString());
-          if (!ag || !txt) break;
+          const rawChunk = (data.text || data.token || "").toString();
+          if (!ag || !rawChunk) break;
           const r = resolveRoundForEnvelope(data);
           if (r === 2 && activeRoundRef.current !== 2) {
             activeRoundRef.current = 2;
@@ -802,11 +832,12 @@ export function DebateStreamView({
           const ref = r === 1 ? round1StatesRef : round2StatesRef;
           const runRef = ref.current;
           if (runRef?.[ag]) {
-            runRef[ag] = {
-              ...runRef[ag],
-              stage: runRef[ag].stage === "idle" ? "active" : runRef[ag].stage,
-              text: toInvestorStreamText((runRef[ag].text || "") + txt),
-            };
+            const prevRaw = rawTokenBufferRef.current[r][ag] ?? runRef[ag].text ?? "";
+            rawTokenBufferRef.current[r][ag] = prevRaw + rawChunk;
+            dirtyAgentsRef.current[r].add(ag);
+            if (runRef[ag].stage === "idle") {
+              runRef[ag] = { ...runRef[ag], stage: "active" };
+            }
           }
 
           queueTokenPaint(r);
@@ -814,6 +845,9 @@ export function DebateStreamView({
         }
         case "agent_complete": {
           const r = resolveRoundForEnvelope(data);
+          const completedAgent = (data.agent || "").toString().toLowerCase();
+          delete rawTokenBufferRef.current[r][completedAgent];
+          dirtyAgentsRef.current[r].delete(completedAgent);
           updateAgentState(r, (data.agent || "").toString(), {
             stage: "complete",
             statusMessage: "Analysis complete",
