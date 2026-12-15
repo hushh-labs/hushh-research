@@ -119,6 +119,7 @@ describe("pod-chat-live-mirror", () => {
           'data: {"type":"TOOL_CALL_RESULT","toolCallId":"tc-1"}\n\n',
           'data: {"type":"TEXT_MESSAGE_CONTENT","delta":"Hello "}\n\n',
           'data: {"type":"TEXT_MESSAGE_CONTENT","delta":"from iPhone"}\n\n',
+          'data: {"type":"TEXT_MESSAGE_END"}\n\n',
           'data: {"type":"RUN_FINISHED"}\n\n',
         ],
         { "X-One-Chat-Transport": "ag-ui" },
@@ -129,6 +130,7 @@ describe("pod-chat-live-mirror", () => {
     const startedTools: string[] = [];
     const finishedTools: string[] = [];
     const onComplete = vi.fn();
+    const onTextEnd = vi.fn();
 
     const outcome = await attachPodChatLiveStream({
       conversationId: "conv-agui",
@@ -139,6 +141,7 @@ describe("pod-chat-live-mirror", () => {
         onText: (t) => texts.push(t),
         onToolStart: (ev) => startedTools.push(String(ev.raw?.toolName ?? "")),
         onToolResult: (ev) => finishedTools.push(String(ev.raw?.toolName ?? "")),
+        onTextEnd,
         onComplete,
       },
     });
@@ -147,6 +150,7 @@ describe("pod-chat-live-mirror", () => {
     expect(startedTools).toEqual(["gmail_search_mail"]);
     expect(finishedTools).toEqual(["gmail_search_mail"]);
     expect(texts).toEqual(["Hello ", "Hello from iPhone"]);
+    expect(onTextEnd).toHaveBeenCalledBefore(onComplete);
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 

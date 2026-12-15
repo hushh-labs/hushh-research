@@ -7,7 +7,7 @@ import type { NativeDrawerActions } from "@/lib/capacitor/native-drawer-presenta
 import type { NativeDrawerSection } from "@/lib/capacitor/native-drawers";
 import { useNativeDrawerPresentation } from "@/lib/capacitor/use-native-drawer-presentation";
 import type { AgentChatConversation } from "@/lib/services/agent-chat-client";
-import { conversationGroupKey, conversationTimestamp, displayConversationLabel, formatRelativeTime, GROUP_LABELS, GROUP_ORDER, focusedHistory, normalizeTitle } from "./agent-history-sidebar";
+import { conversationGroupKey, conversationTimestamp, displayConversationLabel, formatRelativeTime, GROUP_LABELS, GROUP_ORDER, focusedHistory, historyPinConflict, normalizeTitle } from "./agent-history-sidebar";
 
 export type HistoryPort = {
   owner: string | null;
@@ -41,7 +41,9 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
   const rows = new Map<string, (typeof port.conversations)[number][]>();
   const now = Date.now();
   const pinned = port.surface === "one" ? port.pinnedOne : undefined;
-  const focused = focusedHistory(port.conversations, pinned?.id ?? null, Boolean(pinned));
+  const pinConflict = !!pinned && historyPinConflict(port.conversations, pinned.id);
+  const searching = Boolean(port.search?.query.trim());
+  const focused = searching ? [] : focusedHistory(port.conversations, pinned?.id ?? null, !!pinned && !pinConflict);
   for (const conversation of [...focused].sort((a, b) => conversationTimestamp(b) - conversationTimestamp(a))) {
     const group = conversationGroupKey(conversationTimestamp(conversation), now);
     rows.set(group, [...rows.get(group) ?? [], conversation]);
@@ -52,9 +54,9 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
   const createEnabled = port.ready && !(port.createDisabled ?? port.disabled);
   const sections: NativeDrawerSection[] = [{ id: "create", rows: [{ id: "new", label: "New chat", symbol: "square.and.pencil", enabled: createEnabled }] }];
   if (pinned) {
-    callbacks.set("one-stream", pinned.select);
+    if (!pinConflict) callbacks.set("one-stream", pinned.select);
     sections.unshift({ id: "pinned", rows: [{ id: "one-stream", label: "One", detail: "Main chat",
-      selected: pinned.selected, enabled, ...(pinned.waiting > 0 ? { trailing: String(pinned.waiting) } : {}) }] });
+      selected: pinned.selected && !pinConflict, enabled: enabled && !pinConflict, ...(pinned.waiting > 0 ? { trailing: String(pinned.waiting) } : {}) }] });
   }
   const searchHandles = new Set(port.search?.results.map(result =>
     `search:${port.surface}:${result.conversation.id}:${result.messageId ?? "title"}`));
@@ -85,7 +87,7 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
     if (port.search.limited) sections.push({ id: "search-limit", rows: [{ id: "refine-search", label: "Refine your search for more matches.", enabled: false }] });
     if (port.search.incomplete) sections.push({ id: "search-incomplete", rows: [{ id: "incomplete", label: "Some chats couldn’t be searched.", enabled: false }] });
   }
-  for (const key of port.search?.query.trim() ? [] : GROUP_ORDER) {
+  for (const key of GROUP_ORDER) {
     const group = rows.get(key);
     if (!group) continue;
     sections.push({ id: `group-${key}`, title: GROUP_LABELS[key], rows: group.map(conversation => {
@@ -94,14 +96,17 @@ export function nativeHistoryProjection(port: HistoryPort, handles = new Map<str
       if (!id) { id = `chat-${crypto.randomUUID()}`; handles.set(key, id); }
       const renameActionId = `${id}-rename`, deleteActionId = `${id}-delete`;
       callbacks.set(id, () => port.select(conversation.id));
-      callbacks.set(renameActionId, choice => {
+      const editable = port.surface === "puppy" ||
+        (conversation.is_main_chat === false && conversation.id !== pinned?.id);
+      if (editable) callbacks.set(renameActionId, choice => {
         const title = normalizeTitle(choice.text ?? "");
         if (!title || title.length > 160) return;
         return port.rename(conversation.id, title);
       });
-      callbacks.set(deleteActionId, () => port.remove(conversation.id));
+      if (editable) callbacks.set(deleteActionId, () => port.remove(conversation.id));
       const detail = formatRelativeTime(conversationTimestamp(conversation));
-      return { id, label: displayConversationLabel(conversation), ...(detail ? { detail } : {}), renameActionId, deleteActionId,
+      return { id, label: displayConversationLabel(conversation), ...(detail ? { detail } : {}),
+        ...(editable ? { renameActionId, deleteActionId } : {}),
         enabled, selected: conversation.id === port.selected, pending: conversation.id === port.pending };
     }) });
   }

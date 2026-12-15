@@ -12,6 +12,7 @@ import ssl
 import time
 import urllib.parse
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -28,6 +29,15 @@ class ClaimedSandboxEndpoint:
     pod_ip: str
     port: int = 8080
     ready: bool = True
+    claim_uid: str | None = None
+
+
+class ClaimDeletion(Enum):
+    """Only a provider that owns the entire workload can attest termination."""
+
+    ACCEPTED = "accepted"
+    UNKNOWN = "unknown"
+    TERMINATED = "terminated"
 
 
 class SandboxClaimPort(Protocol):
@@ -87,6 +97,13 @@ class InMemorySandboxClaimClient:
         )
         self.active_claims[claim_name] = endpoint
         return endpoint
+
+    def delete_allocated_claim(self, endpoint: ClaimedSandboxEndpoint) -> ClaimDeletion:
+        # This exact in-memory object is the entire simulated workload.
+        if self.active_claims.get(endpoint.claim_name) is not endpoint:
+            return ClaimDeletion.UNKNOWN
+        self.delete_claim(endpoint.claim_name)
+        return ClaimDeletion.TERMINATED
 
     def delete_claim(self, claim_name: str) -> None:
         self.active_claims.pop(claim_name, None)
@@ -288,6 +305,7 @@ class LiveK8sSandboxClaimClient:
 
                 acknowledged = True
                 deadline = time.monotonic() + max(2.0, float(timeout_s))
+                claim_uid = (created.get("metadata") or {}).get("uid")
                 latest = created
                 while time.monotonic() < deadline:
                     sandbox_name = str(
@@ -307,6 +325,7 @@ class LiveK8sSandboxClaimClient:
                                 sandbox_name=sandbox_name,
                                 pod_ip=pod_ip,
                                 ready=True,
+                                claim_uid=claim_uid,
                             )
                     time.sleep(self.poll_interval_s)
                     get_status, latest = self._request_json("GET", f"{base}/{claim_name}")
@@ -330,14 +349,24 @@ class LiveK8sSandboxClaimClient:
             raise
 
     def delete_claim(self, claim_name: str) -> None:
+        self._delete_claim(claim_name)
+
+    def delete_allocated_claim(self, endpoint: ClaimedSandboxEndpoint) -> ClaimDeletion:
+        if not endpoint.claim_uid or endpoint.namespace != self.namespace:
+            # A name alone cannot distinguish a replacement on an uncertain retry.
+            return ClaimDeletion.UNKNOWN
+        return self._delete_claim(endpoint.claim_name, endpoint.claim_uid)
+
+    def _delete_claim(self, claim_name: str, uid: str | None = None) -> ClaimDeletion:
         base = f"/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/{self.namespace}/sandboxclaims"
-        status, body = self._request_json(
-            "DELETE",
-            f"{base}/{claim_name}",
-            {"propagationPolicy": "Foreground"},
-        )
+        options: dict[str, Any] = {"propagationPolicy": "Foreground"}
+        if uid:
+            options["preconditions"] = {"uid": uid}
+        status, body = self._request_json("DELETE", f"{base}/{claim_name}", options)
         if status not in {200, 202, 404}:
             raise RuntimeError(f"SandboxClaim delete failed ({status}): {body}")
+        # Even a missing claim says nothing about its former pod or guest.
+        return ClaimDeletion.UNKNOWN if status == 404 else ClaimDeletion.ACCEPTED
 
     def inspect_pod_termination(self, sandbox_name: str) -> str | None:
         """Return a value-free termination reason if the claimed pod exited or crashed."""
