@@ -1204,10 +1204,76 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
             }
         ),
     )
+    from google.adk.agents import BaseAgent
+    from google.adk.events import Event, EventActions
+    from google.genai import types as genai_types
+
+    from hushh_mcp.agents.kai.stock_committee_adk import (
+        TEMP_KEY_DECISION_CARD,
+        TEMP_KEY_FUNDAMENTAL,
+        TEMP_KEY_SENTIMENT,
+        TEMP_KEY_VALUATION,
+    )
+
+    class _ScriptedSpecialist(BaseAgent):
+        state_key: str
+        payload: dict
+
+        async def _run_async_impl(self, ctx):
+            ctx.session.state[self.state_key] = dict(self.payload)
+            yield Event(
+                author=self.name,
+                invocation_id=ctx.invocation_id,
+                content=genai_types.Content(role="model", parts=[genai_types.Part(text="ok")]),
+                actions=EventActions(state_delta={self.state_key: dict(self.payload)}),
+            )
+
+    owner_ctx.state["temp:kai_committee_subagents"] = {
+        "stage1": [
+            _ScriptedSpecialist(
+                name="kai_fundamental_analyst",
+                state_key=TEMP_KEY_FUNDAMENTAL,
+                payload={
+                    "recommendation": "buy",
+                    "confidence": 0.84,
+                    "summary": "High gross margins and strong cash flow growth.",
+                },
+            ),
+            _ScriptedSpecialist(
+                name="kai_sentiment_analyst",
+                state_key=TEMP_KEY_SENTIMENT,
+                payload={
+                    "recommendation": "bullish",
+                    "confidence": 0.78,
+                    "summary": "Constructive AI data-center demand momentum.",
+                },
+            ),
+            _ScriptedSpecialist(
+                name="kai_valuation_analyst",
+                state_key=TEMP_KEY_VALUATION,
+                payload={
+                    "recommendation": "undervalued",
+                    "confidence": 0.76,
+                    "valuation_verdict": "undervalued",
+                    "summary": "Forward earnings growth supports current multiple.",
+                },
+            ),
+        ],
+        "synthesis": _ScriptedSpecialist(
+            name="kai_synthesis_agent",
+            state_key=TEMP_KEY_DECISION_CARD,
+            payload={
+                "thesis": "Buy NVDA on durable data-center fundamentals and unanimous specialist conviction.",
+                "action_plan": ["Scale in gradually on pullbacks."],
+            },
+        ),
+    }
     debate = await fdt.run_stock_debate(owner_ctx, ticker="NVDA", depth="standard")
     assert debate["status"] == "ok"
     assert debate["decision"] == "BUY"
-    assert debate["artifact_id"].startswith("kai_decision_nvda_")
+    assert debate["short_circuited_round2"] is True
+    assert debate["artifact_id"].startswith("kai_committee_nvda_")
+    assert debate["artifact_version"] == 0
     debate_surfaces = _finance_tool_a2ui_surfaces("run_stock_debate", debate, "ok")
     assert len(debate_surfaces) == 1
     assert (

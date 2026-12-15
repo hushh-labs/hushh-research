@@ -33,6 +33,11 @@ from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from hushh_mcp.agents.kai.runtime import run_kai_debate_turn
 from hushh_mcp.agents.kai.stock_committee_adk import (
+    TEMP_KEY_FUNDAMENTAL,
+    TEMP_KEY_SENTIMENT,
+    TEMP_KEY_VALUATION,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
     KaiConsensusEscalationAgent as KaiConsensusEscalationAgent,
 )
 from hushh_mcp.agents.kai.stock_committee_adk import (
@@ -42,6 +47,9 @@ from hushh_mcp.agents.kai.stock_committee_adk import (
     build_kai_stock_committee_agent as build_kai_stock_committee_agent,
 )
 from hushh_mcp.agents.kai.stock_committee_adk import (
+    compute_alphaagents_consensus as compute_alphaagents_consensus,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
     evaluate_round1_consensus as evaluate_round1_consensus,
 )
 from hushh_mcp.agents.kai.stock_committee_adk import (
@@ -49,6 +57,9 @@ from hushh_mcp.agents.kai.stock_committee_adk import (
 )
 from hushh_mcp.agents.kai.stock_committee_adk import (
     prepare_ticker_dossier as prepare_ticker_dossier,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    run_kai_stock_committee as run_kai_stock_committee,
 )
 from hushh_mcp.operons.kai.llm import stream_gemini_response
 
@@ -1061,7 +1072,7 @@ class DebateEngine:
         insight: Any,
         stream_error_message: Optional[str] = None,
     ) -> str:
-        return build_deterministic_statement(agent_name, insight, stream_error_message)
+        return str(build_deterministic_statement(agent_name, insight, stream_error_message))
 
     def _is_retryable_stream_error(self, message: str) -> bool:
         text = str(message).lower()
@@ -1161,7 +1172,8 @@ class DebateEngine:
     ) -> bool:
         """Skip Round 2 LLM rebuttal calls when all 3 Round 1 specialists agree with high conviction."""
         ctx = self.user_context if isinstance(self.user_context, dict) else {}
-        req_ctx = ctx.get("request_context") if isinstance(ctx.get("request_context"), dict) else {}
+        raw_req_ctx = ctx.get("request_context")
+        req_ctx: dict[str, Any] = raw_req_ctx if isinstance(raw_req_ctx, dict) else {}
         if bool(ctx.get("deep_debate") or req_ctx.get("deep_debate")):
             return False
         if isinstance(self.renaissance_context, dict) and self.renaissance_context.get(
@@ -1173,18 +1185,38 @@ class DebateEngine:
         if any(bool(getattr(item, "analysis_degraded", False)) for item in insights):
             return False
 
-        votes = [
-            self._recommendation_to_decision(str(getattr(item, "recommendation", "") or ""))
-            for item in insights
-        ]
-        # Skip Round-2 rebuttal when all 3 agree OR when a clear 2-of-3 majority
-        # agrees without direct opposing buy-vs-reduce conflict (cuts 40-60s wait).
-        unique_votes = set(votes)
-        if len(unique_votes) == 1:
+        # Delegate canonical Round-1 consensus evaluation to the ADK AlphaAgents committee module.
+        adk_eval = evaluate_round1_consensus(
+            {
+                TEMP_KEY_FUNDAMENTAL: {
+                    "recommendation": str(getattr(fundamental_insight, "recommendation", "") or ""),
+                    "confidence": float(getattr(fundamental_insight, "confidence", 0.0) or 0.0),
+                },
+                TEMP_KEY_SENTIMENT: {
+                    "recommendation": str(getattr(sentiment_insight, "recommendation", "") or ""),
+                    "confidence": float(getattr(sentiment_insight, "confidence", 0.0) or 0.0),
+                },
+                TEMP_KEY_VALUATION: {
+                    "recommendation": str(getattr(valuation_insight, "recommendation", "") or ""),
+                    "confidence": float(getattr(valuation_insight, "confidence", 0.0) or 0.0),
+                },
+            },
+            threshold=0.55,
+            risk_profile=self.risk_profile,
+        )
+        if adk_eval["unanimous"]:
             min_confidence = min(
                 float(getattr(item, "confidence", 0.0) or 0.0) for item in insights
             )
             return min_confidence >= 0.55
+
+        votes = [
+            self._recommendation_to_decision(str(getattr(item, "recommendation", "") or ""))
+            for item in insights
+        ]
+        # Skip Round-2 rebuttal when a clear 2-of-3 majority agrees without
+        # direct opposing buy-vs-reduce conflict (cuts 40-60s wait).
+        unique_votes = set(votes)
         if len(unique_votes) == 2 and not ({"buy", "reduce"}.issubset(unique_votes)):
             mean_confidence = sum(
                 float(getattr(item, "confidence", 0.0) or 0.0) for item in insights
@@ -1208,86 +1240,101 @@ class DebateEngine:
         sentiment: SentimentInsight,
         valuation: ValuationInsight,
     ) -> tuple[DecisionType, float]:
-        """Calculate weighted decision based on risk profile."""
-        # Convert recommendations to numeric scores
+        """Calculate AlphaAgents risk-profile-weighted decision via stock_committee_adk."""
         scores = {
             "fundamental": self._rec_to_score(fundamental.recommendation),
             "sentiment": self._rec_to_score(sentiment.recommendation),
             "valuation": self._rec_to_score(valuation.recommendation),
         }
-
-        # Discount degraded/fallback specialists so missing-data neutral defaults
-        # cannot drown out evidence-backed analysts into a flat 50% HOLD.
-        insights_map = {
-            "fundamental": fundamental,
-            "sentiment": sentiment,
-            "valuation": valuation,
-        }
-        if all(insight.analysis_degraded for insight in insights_map.values()):
-            return "hold", 0.0
-        effective_weights = {
-            agent_id: self.agent_weights[agent_id]
-            * (0.35 if bool(getattr(insight, "analysis_degraded", False)) else 1.0)
-            for agent_id, insight in insights_map.items()
-        }
-        total_weight = sum(effective_weights.values()) or 1.0
-
-        # Calculate normalized weighted score
-        weighted_score = (
-            sum(scores[agent_id] * effective_weights[agent_id] for agent_id in scores)
-            / total_weight
+        consensus = compute_alphaagents_consensus(
+            stances={
+                "fundamental": fundamental.recommendation,
+                "sentiment": sentiment.recommendation,
+                "valuation": valuation.recommendation,
+            },
+            confidences={
+                "fundamental": float(getattr(fundamental, "confidence", 0.5) or 0.0),
+                "sentiment": float(getattr(sentiment, "confidence", 0.5) or 0.0),
+                "valuation": float(getattr(valuation, "confidence", 0.5) or 0.0),
+            },
+            risk_profile=self.risk_profile,
+            degraded={
+                "fundamental": bool(getattr(fundamental, "analysis_degraded", False)),
+                "sentiment": bool(getattr(sentiment, "analysis_degraded", False)),
+                "valuation": bool(getattr(valuation, "analysis_degraded", False)),
+            },
+            score_shift=self._context_score_shift(scores),
         )
-        weighted_score += self._context_score_shift(scores)
-        weighted_score = max(-1.0, min(1.0, weighted_score))
+        decision_lower = str(consensus["consensus_decision"] or "HOLD").lower()
+        decision: DecisionType = (
+            decision_lower if decision_lower in {"buy", "hold", "reduce"} else "hold"  # type: ignore[assignment]
+        )
+        return decision, float(consensus["weighted_confidence"])
 
-        # Calculate reliability-weighted confidence
-        weighted_confidence = (
-            sum(
-                float(getattr(insights_map[agent_id], "confidence", 0.5) or 0.0)
-                * effective_weights[agent_id]
-                for agent_id in insights_map
+    async def run_adk_committee_debate(
+        self,
+        *,
+        ticker: str,
+        owner_id: Optional[str] = None,
+        session_id: str = "debate-engine",
+        depth: str = "standard",
+        model: Any = None,
+        dossier: Optional[Dict[str, Any]] = None,
+        artifact_service: Any = None,
+        stage1_sub_agents: Any = None,
+        round2_sub_agents: Any = None,
+        synthesis_agent: Any = None,
+    ) -> tuple[DebateResult, Dict[str, Any]]:
+        """Execute the live ADK 2.15 AlphaAgents committee on gemini-4-hydrogen."""
+        resolved_owner = str(owner_id or self.user_id or "debate-owner").strip()
+        payload = await run_kai_stock_committee(
+            ticker=ticker,
+            owner_id=resolved_owner,
+            session_id=session_id,
+            risk_profile=self.risk_profile,
+            depth=depth,
+            model=model,
+            dossier=dossier,
+            artifact_service=artifact_service,
+            stage1_sub_agents=stage1_sub_agents,
+            round2_sub_agents=round2_sub_agents,
+            synthesis_agent=synthesis_agent,
+        )
+        if payload.get("status") != "ok":
+            raise RuntimeError(
+                str(payload.get("message") or payload.get("error") or "Committee unavailable")
             )
-            / total_weight
+
+        decision_raw = str(payload.get("decision") or "HOLD").lower()
+        decision: DecisionType = (
+            decision_raw if decision_raw in {"buy", "hold", "reduce"} else "hold"  # type: ignore[assignment]
         )
-        weighted_confidence = max(0.0, min(1.0, weighted_confidence))
+        pillars = payload.get("pillars") or []
+        agent_votes: Dict[str, DecisionType] = {}
+        statements: Dict[str, str] = {}
+        for item in pillars:
+            if not isinstance(item, dict):
+                continue
+            desk = str(item.get("specialist") or "").strip().lower()
+            stance = str(item.get("stance") or "HOLD").strip().lower()
+            if desk in {"fundamental", "sentiment", "valuation"}:
+                agent_votes[desk] = stance if stance in {"buy", "hold", "reduce"} else "hold"  # type: ignore[assignment]
+                statements[desk] = str(item.get("summary") or "")
 
-        # Convert score to decisive BUY / HOLD / REDUCE call while respecting
-        # strict specialist majority so a 2-of-3 HOLD never displays a BUY badge.
-        non_degraded_votes = [
-            self._recommendation_to_decision(str(getattr(insight, "recommendation", "") or ""))
-            for insight in insights_map.values()
-            if not getattr(insight, "analysis_degraded", False)
-        ]
-        vote_counts = {
-            "buy": non_degraded_votes.count("buy"),
-            "hold": non_degraded_votes.count("hold"),
-            "reduce": non_degraded_votes.count("reduce"),
-        }
-        strict_majority_needed = (len(non_degraded_votes) // 2) + 1 if non_degraded_votes else 0
-
-        if weighted_score >= 0.28:
-            decision: DecisionType = "buy"
-        elif weighted_score <= -0.28:
-            decision = "reduce"
-        else:
-            decision = "hold"
-
-        if strict_majority_needed > 0 and vote_counts["hold"] >= strict_majority_needed:
-            decision = "hold"
-        elif (
-            strict_majority_needed > 0
-            and vote_counts["buy"] >= strict_majority_needed
-            and decision == "reduce"
-        ):
-            decision = "hold"
-        elif (
-            strict_majority_needed > 0
-            and vote_counts["reduce"] >= strict_majority_needed
-            and decision == "buy"
-        ):
-            decision = "hold"
-
-        return decision, weighted_confidence
+        now = datetime.now(timezone.utc)
+        rounds = [DebateRound(1, statements, now)]
+        self.rounds = rounds
+        dissent = list(payload.get("dissenting_opinions") or [])
+        result = DebateResult(
+            decision=decision,
+            confidence=float(payload.get("conviction") or 0.6),
+            consensus_reached=len(dissent) == 0,
+            rounds=rounds,
+            agent_votes=agent_votes,
+            dissenting_opinions=dissent,
+            final_statement=str(payload.get("summary") or ""),
+        )
+        return result, payload
 
     def _context_score_shift(self, scores: Dict[str, float]) -> float:
         """
@@ -1371,13 +1418,12 @@ class DebateEngine:
                     pair = (agent_ids[i], agent_ids[j])
 
         if max_gap == 0:
-            pair = tuple(
-                sorted(
-                    agent_ids,
-                    key=lambda agent_id: len(str(insights[agent_id].summary or "")),
-                    reverse=True,
-                )[:2]
+            ranked = sorted(
+                agent_ids,
+                key=lambda agent_id: len(str(insights[agent_id].summary or "")),
+                reverse=True,
             )
+            pair = (ranked[0], ranked[1])
 
         first_id, second_id = pair
         first = insights[first_id]
