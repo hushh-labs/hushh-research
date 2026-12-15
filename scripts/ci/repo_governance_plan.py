@@ -42,6 +42,7 @@ RELEASE_CONTROLLER_TESTS = (
     "consent-protocol/tests/test_direct_uat_acceptance.py",
     "consent-protocol/tests/test_advisors_runtime_config_wiring.py",
     "consent-protocol/tests/test_cloudbuild_step_arg_limit.py",
+    "consent-protocol/tests/test_dark_sandbox_route.py",
     "consent-protocol/tests/test_dev_release_classification.py",
     "consent-protocol/tests/test_frontend_prebuilt_image_contract.py",
     "consent-protocol/tests/test_hushh_tech_runtime_config.py",
