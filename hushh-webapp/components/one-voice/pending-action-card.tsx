@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { useCoarseClock } from "@/lib/perf/use-periodic-task";
+import { syncCoarseClock, useCoarseClock } from "@/lib/perf/use-periodic-task";
 import {
   AlertTriangle,
   Check,
@@ -236,7 +236,13 @@ function useCountdown(
   expiresAt: string | null | undefined,
   active: boolean,
 ): number | null {
-  const now = useCoarseClock(1000, { enabled: Boolean(active && expiresAt) });
+  useEffect(() => {
+    if (active && expiresAt) syncCoarseClock(1000);
+  }, [active, expiresAt]);
+  const now = Math.max(
+    Date.now(),
+    useCoarseClock(1000, { enabled: Boolean(active && expiresAt) }),
+  );
   return remainingMs(expiresAt, now);
 }
 
