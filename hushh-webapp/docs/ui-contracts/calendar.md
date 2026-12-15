@@ -138,6 +138,16 @@ stacked cards on narrow screens. Add, targeted reconnect, permission upgrade
 and disconnect act on one account. A disconnected slot can be reused. Google
 Mail authority remains separate from Calendar authority.
 
+On a private agent, removing an account is held to what the owner reviewed. The
+dialog names the account by its address, and the removal carries that account
+and its login (`credential_id`). If the agent now holds a different login under
+that name, for example the primary moved, nothing is removed, the dialog shows
+the account as it is now, and the owner confirms again. A failed account list
+read is never taken to mean one login, so nothing is removed on a guess. Only an
+agent that says it has no account list (404, 405 or 501), reports no other login
+it cannot list, and still shows the reviewed address may remove its single login
+as a whole.
+
 The web OAuth completion for an Add account attempt identifies the saved grant
 with `completed_account_id`, including `default` when the primary account is
 reauthorized. The callback verifies that exact `accounts[]` entry and its
