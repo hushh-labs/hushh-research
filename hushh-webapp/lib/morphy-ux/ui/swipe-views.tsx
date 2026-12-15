@@ -573,11 +573,9 @@ export function SwipeViews({
    * "the content disappears, then the next content appears" describes.
    *
    * So the height is floored at whatever was already rendered for as long as
-   * the pager is moving, and only comes down once it has settled. Growing
-   * early is harmless (the pager is the last element on the page, so a taller
-   * box just extends the scroll); shrinking early is the defect. The release
-   * eases over `--motion-duration-md`, and Reduce Motion drops that to a cut
-   * via `motion-reduce:transition-none` on the viewport.
+   * the pager is moving, and releases cleanly in one layout pass once the
+   * outgoing pane has cleared the viewport (never animating `height` frame by
+   * frame on the main thread).
    */
   useEffect(() => {
     if (heightMode !== "active") {
@@ -1108,12 +1106,9 @@ export function SwipeViews({
       className={cn(
         // Hidden overflow still scrolls when a field gains focus mid-flight,
         // creating a second horizontal offset outside Embla's ownership.
+        // Height releases in one commit after the outgoing pane clears rather
+        // than running a per-frame layout animation (`transition-[height]`).
         "w-full min-h-0 overflow-hidden supports-[overflow:clip]:overflow-clip",
-        // Only the release beat eases. Growing has to be instant or the
-        // incoming pane is the one that gets clipped instead.
-        heightMode === "active" &&
-          heightSettling &&
-          "transition-[height] duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
         className,
       )}
       ref={emblaRef}
