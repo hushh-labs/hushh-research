@@ -83,6 +83,8 @@ export function DirectMessageSharedContent({
   textClassName,
   searchQuery,
   highlightClassName,
+  onRequestAnother,
+  onShareAgain,
 }: {
   content: string;
   senderIsViewer: boolean;
@@ -90,6 +92,8 @@ export function DirectMessageSharedContent({
   textClassName?: string;
   searchQuery?: string;
   highlightClassName?: string;
+  onRequestAnother?: () => void;
+  onShareAgain?: () => void;
 }) {
   const answerRequest = answerRequestReference(content);
   if (answerRequest) {
@@ -112,6 +116,7 @@ export function DirectMessageSharedContent({
           bundleId={infoRequest}
           senderIsViewer={senderIsViewer}
           peerPersonRef={peerPersonRef}
+          onRequestAnother={onRequestAnother}
         />
       </SharedCardErrorBoundary>
     );
@@ -123,6 +128,7 @@ export function DirectMessageSharedContent({
         <DirectMessageLocationShareCard
           grantId={locationShare}
           senderIsViewer={senderIsViewer}
+          onShareAgain={onShareAgain}
         />
       </SharedCardErrorBoundary>
     );
