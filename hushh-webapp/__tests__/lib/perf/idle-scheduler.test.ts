@@ -134,4 +134,34 @@ describe("idle scheduler", () => {
     unmount();
     expect(idleSchedulerTaskIds()).toEqual([]);
   });
+
+  it("resyncs sibling useCoarseClock subscribers on join and avoids duplicate wake on resume", async () => {
+    const first = renderHook(() => useCoarseClock(30_000));
+    const t0 = first.result.current;
+
+    vi.advanceTimersByTime(5_000);
+    const second = renderHook(() => useCoarseClock(30_000));
+    expect(second.result.current).toBe(Date.now());
+    expect(first.result.current).toBe(second.result.current);
+    expect(first.result.current).toBe(t0 + 5_000);
+
+    // After returning from background beyond one interval, visibilitychange must
+    // resync immediately without a duplicate afterFrame tick 16ms later.
+    visibility = "hidden";
+    vi.advanceTimersByTime(35_000);
+    visibility = "visible";
+    const expectedOnReturn = Date.now();
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(first.result.current).toBe(expectedOnReturn);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(first.result.current).toBe(expectedOnReturn);
+
+    first.unmount();
+    second.unmount();
+  });
 });

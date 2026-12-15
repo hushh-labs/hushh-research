@@ -1,8 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { registerPeriodicTask } from "@/lib/perf/idle-scheduler";
+import {
+  markPeriodicTaskRan,
+  registerPeriodicTask,
+} from "@/lib/perf/idle-scheduler";
 
 /**
  * Run `callback` on the shared idle clock every `intervalMs` while `enabled`
@@ -68,8 +71,27 @@ export function syncCoarseClock(intervalMs: number, now = Date.now()): void {
 
 function subscribeClock(intervalMs: number, listener: () => void): () => void {
   const store = clockFor(intervalMs);
-  store.value = Date.now();
+  const now = Date.now();
+  if (store.listeners.size > 0) {
+    // Resync already-mounted sibling subscribers alongside a newly enabled
+    // consumer so two views sharing an interval stay on the same clock.
+    syncCoarseClock(intervalMs, now);
+  } else {
+    store.value = now;
+  }
   store.listeners.add(listener);
+  // Register visibilitychange before registerPeriodicTask so this handler runs
+  // first and pushes nextAt forward via markPeriodicTaskRan, avoiding a second
+  // afterFrame wake from idle-scheduler's own resume listener.
+  if (!store.onVisibilityChange && typeof document !== "undefined") {
+    store.onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        syncCoarseClock(intervalMs);
+        markPeriodicTaskRan(`coarse-clock:${intervalMs}`);
+      }
+    };
+    document.addEventListener("visibilitychange", store.onVisibilityChange);
+  }
   if (!store.unregister) {
     store.unregister = registerPeriodicTask({
       id: `coarse-clock:${intervalMs}`,
@@ -79,12 +101,6 @@ function subscribeClock(intervalMs: number, listener: () => void): () => void {
         for (const notify of store.listeners) notify();
       },
     });
-  }
-  if (!store.onVisibilityChange && typeof document !== "undefined") {
-    store.onVisibilityChange = () => {
-      if (document.visibilityState === "visible") syncCoarseClock(intervalMs);
-    };
-    document.addEventListener("visibilitychange", store.onVisibilityChange);
   }
   return () => {
     store.listeners.delete(listener);
@@ -110,6 +126,13 @@ export function useCoarseClock(
   options: { enabled?: boolean } = {},
 ): number {
   const { enabled = true } = options;
+  useState(() => {
+    if (typeof window !== "undefined" && enabled) {
+      const store = clockFor(intervalMs);
+      if (!store.listeners.size) store.value = Date.now();
+    }
+    return null;
+  });
   const subscribe = useCallback(
     (listener: () => void) =>
       enabled ? subscribeClock(intervalMs, listener) : () => {},
@@ -118,6 +141,6 @@ export function useCoarseClock(
   return useSyncExternalStore(
     subscribe,
     () => clockFor(intervalMs).value,
-    () => clockFor(intervalMs).value,
+    () => 0,
   );
 }
