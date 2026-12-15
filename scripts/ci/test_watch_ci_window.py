@@ -190,6 +190,55 @@ class WindowTest(unittest.TestCase):
         state, _ = watch.observe(get, state, NOW+watch.POLL)
         self.assertEqual(len(calls), 2)
 
+    def test_early_failure_survives_missing_sample_and_is_scoped_to_attempt(self):
+        current = run(7)
+        jobs = [dict(id=40, status="in_progress"), dict(id=41, status="in_progress")]
+        jobs.extend(dict(id=i, status="completed", conclusion=c)
+                    for i, c in enumerate(("success", "skipped", "cancelled", "neutral"), 42))
+        unavailable = False
+
+        def get(path):
+            if path.startswith("?"):
+                return page(current)
+            if path == "/7/attempts/1":
+                return run(7, 1, "failure")
+            if unavailable:
+                raise OSError("temporary failure")
+            return {"total_count": len(jobs), "jobs": jobs}
+
+        state, alerts = watch.observe(get, {}, NOW)
+        self.assertEqual(alerts, [])
+        jobs[0].update(status="completed", conclusion="failure")
+        state, alerts = watch.observe(get, state, NOW + watch.POLL)
+        self.assertEqual(alerts, [])  # Existing sampling cadence.
+        state, alerts = watch.observe(get, state, NOW + watch.JOB_REFRESH)
+        self.assertEqual(alerts, ["job failure pr 7:1 job=40"])
+        self.assertEqual(state["jobs"]["7:1"]["running"], [[41, 0]])
+        self.assertEqual(state["runs"]["7:1"]["failed_jobs"], {"40": "failure"})
+        unavailable = True
+        state, alerts = watch.observe(get, json.loads(json.dumps(state)), NOW + 2 * watch.JOB_REFRESH)
+        self.assertEqual(alerts, [])
+        unavailable = False
+        jobs.append(dict(id=46, status="completed", conclusion="timed_out"))
+        state, alerts = watch.observe(get, state, NOW + 3 * watch.JOB_REFRESH)
+        self.assertEqual(alerts, ["job timed_out pr 7:1 job=46"])
+        current.update(run_attempt=2)
+        jobs.pop()
+        state, alerts = watch.observe(get, state, NOW + 4 * watch.JOB_REFRESH)
+        self.assertEqual(alerts, ["failure pr 7:1", "job failure pr 7:2 job=40"])
+        self.assertEqual(state["runs"]["7:1"]["failed_jobs"], {"40": "failure", "46": "timed_out"})
+        self.assertEqual(state["runs"]["7:2"]["failed_jobs"], {"40": "failure"})
+
+    def test_terminal_job_sample_does_not_duplicate_workflow_failure(self):
+        def get(path):
+            if path.startswith("?"):
+                return page(run(8, outcome="failure", created_at=watch.utc(NOW - 1800)))
+            return {"total_count": 1, "jobs": [dict(id=55, status="completed", conclusion="failure")]}
+
+        state, alerts = watch.observe(get, {}, NOW)
+        self.assertEqual(alerts, ["failure pr 8:1"])
+        self.assertEqual(state["runs"]["8:1"]["failed_jobs"], {"55": "failure"})
+
     def test_checkpoint_is_atomic(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "state.json"

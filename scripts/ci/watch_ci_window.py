@@ -116,6 +116,7 @@ def job_snapshot(get, row, now):
     if not isinstance(data["total_count"], int) or len(jobs) > data["total_count"] or len(jobs) > 100:
         raise ValueError("invalid job coverage")
     waits, queued, running = [], [], []
+    failed = {}
     for job in jobs:
         created = epoch(job["created_at"]) if job.get("created_at") else None
         if job.get("runner_id") and job.get("started_at"):
@@ -124,11 +125,13 @@ def job_snapshot(get, row, now):
                 waits.append(started - created)
         elif job["status"] == "queued" and created is not None and created <= now:
             queued.append(now - created)
+        if job["status"] == "completed" and job.get("conclusion") in FAILURES:
+            failed[str(int(job["id"]))] = job["conclusion"]
         if job["status"] == "in_progress":
             completed = sum(step["status"] == "completed" for step in job.get("steps", []))
             running.append((job["id"], completed))
     return dict(as_of=now, total=data["total_count"], seen=len(jobs), waits=waits,
-                queued=queued, running=[list(pair) for pair in sorted(running)])
+                queued=queued, running=[list(pair) for pair in sorted(running)]), failed
 
 
 def job_groups(rows, now):
@@ -161,11 +164,20 @@ def job_samples(get, rows, groups, previous, now, alerts):
         prior = samples.get(key, {})
         terminal = row["status"] == "completed"
         try:
-            sample = job_snapshot(get, row, now)
+            sample, failed = job_snapshot(get, row, now)
         except (OSError, TimeoutExpired, ValueError, KeyError, TypeError):
             # Optional telemetry must not prevent a workflow checkpoint.
             samples[key] = dict(as_of=now, terminal=terminal, unavailable=True)
             return
+        # Keep failures on the attempt. A missing page or expired sample must
+        # not cause a second alert. Terminal runs already have outcome alerts.
+        if failed:
+            seen = row.get("failed_jobs", {})
+            if not terminal:
+                for job_id, conclusion in failed.items():
+                    if job_id not in seen:
+                        alerts.append(f"job {conclusion} {row['lane']} {key} job={job_id}")
+            rows[key] = dict(row, failed_jobs={**seen, **failed})
         sample["terminal"] = terminal
         samples[key] = sample
         if terminal:
@@ -229,6 +241,8 @@ def observe(get, old, now):
         if len(rows) >= MAX_ATTEMPTS and key not in rows:
             raise ValueError("checkpoint capacity")
         prior = previous.get(key, {})
+        if "failed_jobs" in prior:
+            row["failed_jobs"] = prior["failed_jobs"]
         if row["conclusion"] in FAILURES and row["conclusion"] != prior.get("conclusion"):
             alerts.append(f"{row['conclusion']} {row['lane']} {key}")
         rows[key] = row
