@@ -869,7 +869,8 @@ export function KaiMarketPreviewView() {
       isSessionLive &&
       Boolean(baseEffectivePayload) &&
       (marketPaneActive || Boolean(selectedOverviewMetricId || selectedMover)),
-    intervalMs: 2500,
+    intervalMs: 15_000,
+    trackClock: true,
   });
   const effectivePayload = useMemo(
     () =>
