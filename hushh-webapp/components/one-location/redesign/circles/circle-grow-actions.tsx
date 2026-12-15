@@ -6,7 +6,7 @@
  * Surfaces the two consent-preserving ways to add loved ones to a named Circle
  * *in context* (Check-In, SMS contacts, the share composer, …) instead of only
  * from the Circle detail screen:
- *   1. Invite an existing connection (targeted member invite they must accept).
+ *   1. Add existing connections, who join right away.
  *   2. Share the 12-character Circle code via the native/web share sheet.
  *
  * PRESENTATION + LOCAL SELECTION STATE ONLY. Every network mutation is delegated
@@ -300,7 +300,7 @@ export function CircleInvitePeopleSheet({
         <SheetHeader>
           <SheetTitle>Add people to {circleName}</SheetTitle>
           <SheetDescription>
-            Choose connections. They join after accepting.
+            Choose connections. They join right away.
           </SheetDescription>
         </SheetHeader>
 
