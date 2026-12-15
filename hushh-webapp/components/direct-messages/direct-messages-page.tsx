@@ -100,7 +100,6 @@ import {
   CreditCard,
   MapPin,
   Share2,
-  ShieldCheck,
 } from "@/components/icons";
 import { useAuth } from "@/hooks/use-auth";
 import { DirectMessagesResourceService, type DirectMessageSelection } from "@/lib/services/direct-messages-resource-service";
@@ -139,10 +138,10 @@ import { messageSearchHasMatch } from "@/lib/direct-messages/message-search";
 import { DirectMessageSharedLedgerProvider } from "./direct-message-shared-ledger-context";
 import {
   DirectMessageAnswerRequestDialog,
-  DirectMessageInfoRequestLauncher,
   DirectMessageLocationShareDialog,
   DirectMessageWalletShareDialog,
 } from "./direct-message-share-request-dialogs";
+import { DirectMessageCardRequestDialog } from "./direct-message-card-request-dialog";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { isWalletCardShare } from "@/lib/wallet/wallet-card-share";
 import { connectionMessagePreview as walletMessagePreview } from "@/lib/finance-sharing/message-preview";
@@ -519,7 +518,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [composerError, setComposerError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [shareDialogMode, setShareDialogMode] = useState<
-    "answer" | "info" | "location" | "wallet" | null
+    "answer" | "question" | "card-request" | "location" | "wallet" | null
   >(null);
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -2939,13 +2938,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                               data-testid="dm-composer-ask-or-request-doc"
                               onSelect={() => setShareDialogMode("answer")}
                             >
-                              <Share2 className="h-4 w-4" aria-hidden="true" /> Ask or request doc
+                              <Share2 className="h-4 w-4" aria-hidden="true" /> Request a document
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                              data-testid="dm-composer-request-info"
-                              onSelect={() => setShareDialogMode("info")}
+                              data-testid="dm-composer-ask-question"
+                              data-voice-control-id="messages-ask-question"
+                              onSelect={() => setShareDialogMode("question")}
                             >
-                              <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Request info
+                              <MessageCircle className="h-4 w-4" aria-hidden="true" /> Ask a question
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              data-testid="dm-composer-request-card"
+                              data-voice-control-id="messages-request-card"
+                              onSelect={() => setShareDialogMode("card-request")}
+                            >
+                              <CreditCard className="h-4 w-4" aria-hidden="true" /> Request a card
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               data-testid="dm-composer-share-location"
@@ -3189,9 +3196,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           </div>
         </DialogContent>
       </Dialog>
-      {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "answer" ? (
+      {(thread.peerPersonRef ?? requestedPersonRef) && (shareDialogMode === "answer" || shareDialogMode === "question") ? (
         <DirectMessageAnswerRequestDialog
+          key={JSON.stringify([userId, thread.peerPersonRef ?? requestedPersonRef, shareDialogMode])}
           open
+          presentation={shareDialogMode === "question" ? "question" : "document"}
           onOpenChange={(next) => {
             if (!next) setShareDialogMode(null);
           }}
@@ -3200,15 +3209,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           onSendOpaqueMessage={sendOpaqueShareMessage}
         />
       ) : null}
-      {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "info" ? (
-        <DirectMessageInfoRequestLauncher
+      {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "card-request" ? (
+        <DirectMessageCardRequestDialog
+          key={JSON.stringify([userId, thread.peerPersonRef ?? requestedPersonRef])}
           open
           onOpenChange={(next) => {
             if (!next) setShareDialogMode(null);
           }}
           peerPersonRef={(thread.peerPersonRef ?? requestedPersonRef)!}
           peerDisplayName={selectedLabel}
-          onSendOpaqueMessage={sendOpaqueShareMessage}
+          onRequested={() => {
+            if (!userId) return;
+            dispatchDirectMessagesUpdated({ userId, conversationId: thread.conversation?.id ?? null, messageId: null, source: "send" });
+          }}
         />
       ) : null}
       {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "location" ? (
