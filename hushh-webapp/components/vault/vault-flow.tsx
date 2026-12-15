@@ -1454,8 +1454,9 @@ function OwnerVaultFlow({
       return;
     }
     if (vaultMode !== "generated_default_web_prf") {
-      // Non web-PRF modes do not gate on platform authenticator availability.
-      setWebPrfDecision("available");
+      // The first web-PRF render still sees the previous mode's decision.
+      // Only a completed browser probe may authorize an automatic prompt.
+      setWebPrfDecision("unknown");
       return;
     }
     let cancelled = false;
