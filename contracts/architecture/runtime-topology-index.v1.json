@@ -1626,6 +1626,16 @@
       "primary_access_path": "One Information Marketplace access-request inbox: a buyer files a request for owner-approved access to a published data-slice safe projection; the owner lists, approves, or denies server-side from the marketplace surface or via Agent One over A2A."
     },
     {
+      "data_class": "personal_metadata",
+      "exact_tables": [
+        "information_subscriptions"
+      ],
+      "id": "information_subscriptions",
+      "lifecycle_status": "current",
+      "owner": "iam-consent-governance",
+      "primary_access_path": "Owner-granted per-piece subscriptions: create, renew, revoke and the expiry sweep through InformationSubscriptionService, and flow authorization against the live row; every transition and flow is appended to consent_audit."
+    },
+    {
       "data_class": "workflow_state",
       "exact_tables": [
         "kai_analyze_runs",
@@ -7714,7 +7724,7 @@
     "action_gateway": "077bcc6aed9a7a20be76596566f0802272e7030f4efa1b24affcbe47edfde10a",
     "agent_registry": "7eb1c5f42cd2cc815ff281ebb1609364718e7d73e38397a34c510ddcbf8645f3",
     "cache_manifest": "2e8085f0a31f8d18f58876870730f0653495be82aee656ab4ffb64b6451387bf",
-    "data_plane": "541b4eee178fb89c2a9131f6a56917090282e69363013ef402b3d4d1b02c8e56",
+    "data_plane": "8f6a906f77c36a37542919f0e7b9614031ffe75507c240f02d9d78e714e37f1a",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "e41dd31083cc58d8863f60862d3dae7a934b7a31bdce2a2600f21cf6fa8192e2",
     "route_index": "071d4654fef6adb5ab526099b62404bb58042b9314f6194f5e1661348c689442",
@@ -7733,6 +7743,6 @@
     "one_specialist_tools": 6,
     "physical_routes": 170,
     "semantic_routes": 17,
-    "table_families": 153
+    "table_families": 154
   }
 }

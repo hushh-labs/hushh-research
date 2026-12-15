@@ -2647,6 +2647,25 @@
       "wiped_at",
       "wrapped_key_b64"
     ],
+    "information_subscriptions": [
+      "cadence",
+      "consent_request_id",
+      "consent_token",
+      "created_at",
+      "expired_at",
+      "owner_user_id",
+      "piece_ref",
+      "price_amount_cents",
+      "price_currency",
+      "revoked_at",
+      "scope",
+      "status",
+      "subscriber_id",
+      "subscription_id",
+      "term_ends_at",
+      "term_starts_at",
+      "updated_at"
+    ],
     "investor_profiles": [
       "admission_status",
       "aum_billions",
