@@ -25,10 +25,10 @@ from hushh_mcp.services.chat_key import MAX_BINDING_SECONDS, current_request_cha
 _PRODUCERS: set[asyncio.Task[None]] = set()
 _OWNED_PRODUCERS: dict[tuple[str, str], asyncio.Task[None]] = {}
 _ACTIVE_HUBS: dict[tuple[str, str], _ActiveTurnHub] = {}
-_OWNED_TERMINAL: set[tuple[str, str]] = set()
-_OWNED_SETTLED_EVENTS: dict[tuple[str, str], asyncio.Event] = {}
 _OWNER_EVENT_SUBSCRIBERS: dict[str, set[asyncio.Queue[bytes]]] = {}
 
+_STOP_HANDOFF_SECONDS = 15.0
+_TERMINAL_HANDOFF_SECONDS = 2.0
 _MAX_FRAMES = 64
 _MAX_BYTES = 1024 * 1024
 _MAX_REPLAY_FRAMES = 512
@@ -57,11 +57,24 @@ def has_active_chat_turn(owner: str | None = None) -> bool:
     return False
 
 
+def mark_turn_stopping(owner: str, conversation: str) -> None:
+    """Allow one successor to wait for this writer after an acknowledged Stop."""
+    hub = _ACTIVE_HUBS.get((owner, conversation))
+    if hub is not None:
+        hub.begin_handoff(_STOP_HANDOFF_SECONDS)
+
+
 def stop_preparing_turn(owner: str, conversation: str) -> bool:
-    task = _OWNED_PRODUCERS.get((owner, conversation))
-    if task is None or task.done():
+    key = (owner, conversation)
+    task = _OWNED_PRODUCERS.get(key)
+    hub = _ACTIVE_HUBS.get(key)
+    if task is None or task.done() or hub is None:
         return False
-    task.cancel()
+    # A missing inbox can also mean it has already closed. Repeated Stop must
+    # never cancel the final encrypted snapshot or a previous cancellation.
+    if not hub.started and hub.handoff_until is None and not task.cancel():
+        return False
+    hub.begin_handoff(_STOP_HANDOFF_SECONDS)
     return True
 
 
@@ -227,6 +240,14 @@ class _ActiveTurnHub:
         self.replay_bytes = 0
         self.replay_truncated = False
         self.finished = False
+        self.started = False
+        self.handoff_until: float | None = None
+        self.waiting = False
+
+    def begin_handoff(self, seconds: float) -> None:
+        # Neither a second Stop nor the client's pre-start retries extend this budget.
+        if self.handoff_until is None:
+            self.handoff_until = time.monotonic() + seconds
 
     def _record_replay(self, frame: bytes) -> None:
         if self.replay_truncated:
@@ -317,11 +338,23 @@ async def stream_pod_chat_frames[Event](
     """Keep preparation, timeout, detach, live mirroring, and settlement on one owner lane."""
     key = (owner_id, conversation_id)
     existing = _OWNED_PRODUCERS.get(key)
-    if existing is not None and not existing.done() and key in _OWNED_TERMINAL:
-        settled_event = _OWNED_SETTLED_EVENTS.get(key)
-        if settled_event is not None:
-            with contextlib.suppress(TimeoutError):
-                await asyncio.wait_for(settled_event.wait(), timeout=2.0)
+    previous = _ACTIVE_HUBS.get(key)
+    if (
+        existing is not None
+        and not existing.done()
+        and previous is not None
+        and previous.handoff_until is not None
+        and not previous.waiting
+    ):
+        # Stop acknowledges intent. Only producer completion releases the encrypted
+        # writer. A timeout or a disconnected successor must never cancel that writer.
+        previous.waiting = True
+        try:
+            remaining = previous.handoff_until - time.monotonic()
+            if remaining > 0:
+                await asyncio.wait({existing}, timeout=remaining)
+        finally:
+            previous.waiting = False
         existing = _OWNED_PRODUCERS.get(key)
     if existing is not None and not existing.done():
         yield busy_frame()
@@ -337,8 +370,9 @@ async def stream_pod_chat_frames[Event](
             async with asyncio.timeout(timeout), aclosing(open_source()) as stream:
                 # Exhaust the run: terminal delivery can precede encrypted cleanup.
                 async for event in stream:
+                    hub.started = True
                     if is_terminal(event):
-                        _OWNED_TERMINAL.add(key)
+                        hub.begin_handoff(_TERMINAL_HANDOFF_SECONDS)
                     frame = encode(event)
                     if frame:
                         await hub.publish(frame)
@@ -353,10 +387,6 @@ async def stream_pod_chat_frames[Event](
             del _OWNED_PRODUCERS[key]
         if _ACTIVE_HUBS.get(key) is hub:
             del _ACTIVE_HUBS[key]
-        _OWNED_TERMINAL.discard(key)
-        settled_event = _OWNED_SETTLED_EVENTS.pop(key, None)
-        if settled_event is not None:
-            settled_event.set()
         if not task.cancelled() and task.exception() is not None:
             logger.error("pod_chat.producer_failed")
         hub.finish()
@@ -366,8 +396,6 @@ async def stream_pod_chat_frames[Event](
             {"conversationId": conversation_id, "transport": transport},
         )
 
-    _OWNED_TERMINAL.discard(key)
-    _OWNED_SETTLED_EVENTS[key] = asyncio.Event()
     _ACTIVE_HUBS[key] = hub
     producer = asyncio.create_task(produce())
     _PRODUCERS.add(producer)
