@@ -7469,7 +7469,7 @@ class OneLocationAgentService:
             + """
                 AND EXISTS (SELECT 1 FROM eligible_recipient)
                 AND NOT EXISTS (SELECT 1 FROM replayed_grant)
-              RETURNING g.id
+              RETURNING g.id, g.status, g.revoked_at, g.updated_at
             ),
             created_grant AS (
               INSERT INTO one_location_share_grants (
@@ -7483,7 +7483,14 @@ class OneLocationAgentService:
                 'cap.location.live.view', CAST(:capability_scopes AS JSONB),
                 :duration_hours, :expires_at, :duration_mode,
                 CAST(:source_circle_id AS UUID), CAST(:envelope_id AS UUID), NOW(), NOW(),
-                CAST(:metadata_json AS JSONB)
+                CAST(:metadata_json AS JSONB) || jsonb_build_object(
+                  'replaced_grants', COALESCE((
+                    SELECT jsonb_agg(jsonb_build_object(
+                      'id', id, 'status', status,
+                      'revokedAt', revoked_at, 'updatedAt', updated_at
+                    )) FROM revoked_grants
+                  ), '[]'::jsonb)
+                )
               FROM eligible_recipient
               CROSS JOIN (SELECT COUNT(*) FROM revoked_grants) revoke_barrier
               WHERE NOT EXISTS (SELECT 1 FROM replayed_grant)
@@ -7749,6 +7756,14 @@ class OneLocationAgentService:
             "envelope": envelope_payload,
             "idempotentReplay": idempotent_replay,
         }
+        stored_metadata = _loads_json(raw_grant.get("metadata"))
+        if isinstance(stored_metadata, dict) and isinstance(
+            stored_metadata.get("replaced_grants"), list
+        ):
+            # Persisted in the original transaction so an ambiguous-response
+            # retry can reconcile exactly the same replaced cards. Absence on
+            # legacy operations means unknown, not an empty replacement set.
+            result["replacedGrants"] = stored_metadata["replaced_grants"]
         if recipient_alerted is not None:
             result["recipientAlerted"] = recipient_alerted
         return result

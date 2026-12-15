@@ -22,10 +22,12 @@ import {
   IllustratedRequestActions,
 } from "@/components/app-ui/illustrated-request-dialog";
 import { useAuth } from "@/hooks/use-auth";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { useVault } from "@/lib/vault/vault-context";
 import {
   snapshotVaultSessionEpoch,
   isVaultSessionEpochCurrent,
+  subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import {
   AnswerRequestService,
@@ -41,13 +43,11 @@ import { PersonInformationRequestDialog } from "@/components/connections/person-
 import { useLocationAccountSettings } from "@/lib/location/account-settings";
 import { coarsenPoint } from "@/lib/location/coarsen";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
-import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
 import type {
   OneLocationEncryptedEnvelope,
   OneLocationRecipient,
 } from "@/lib/one-location/types";
-import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { apiErrorCode } from "@/lib/services/api-client";
 import { normalizeVaultGovernance } from "@/lib/pkm/vault-governance";
 import {
@@ -78,7 +78,6 @@ import {
   formatInfoRequestReference,
   formatLocationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
-import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-context";
 
 function defaultDateWindow(): { start: string; end: string } {
   const end = new Date();
@@ -573,7 +572,9 @@ export function DirectMessageLocationShareDialog({
   const { userId } = useAuth();
   const { vaultOwnerToken, isVaultUnlocked } = useVault();
   const account = useLocationAccountSettings();
-  const sharedLedger = useDirectMessageSharedLedger();
+  const currentScope = useRef({ userId, vaultOwnerToken, isVaultUnlocked, peerPersonRef, open });
+  currentScope.current = { userId, vaultOwnerToken, isVaultUnlocked, peerPersonRef, open };
+  const lifetime = useRef(0);
 
   const [recipient, setRecipient] = useState<OneLocationRecipient | null>(null);
   const [loadingRecipient, setLoadingRecipient] = useState(false);
@@ -586,6 +587,23 @@ export function DirectMessageLocationShareDialog({
     clientMessageId: string;
     grantId: string | null;
   } | null>(null);
+
+  useEffect(() => {
+    const retire = () => {
+      lifetime.current += 1;
+      pendingShareRef.current = null;
+      setSubmitting(false);
+      setError(null);
+    };
+    retire();
+    const stopAuth = subscribeAuthSessionGeneration(retire);
+    const stopVault = subscribeVaultSessionEpoch(retire);
+    return () => {
+      lifetime.current += 1;
+      stopAuth();
+      stopVault();
+    };
+  }, [isVaultUnlocked, open, peerPersonRef, userId, vaultOwnerToken]);
 
   const precision: "precise" | "approximate" =
     account.settings?.precision === "approximate" ? "approximate" : "precise";
@@ -658,6 +676,13 @@ export function DirectMessageLocationShareDialog({
 
   const handleSubmit = async () => {
     if (!canSubmit || !vaultOwnerToken || !userId || !recipient) return;
+    const generation = lifetime.current;
+    const authGeneration = getAuthSessionGeneration();
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const isCurrent = () => lifetime.current === generation && currentScope.current.open &&
+      getAuthSessionGeneration() === authGeneration && isVaultSessionEpochCurrent(vaultEpoch) &&
+      currentScope.current.userId === userId && currentScope.current.vaultOwnerToken === vaultOwnerToken &&
+      currentScope.current.isVaultUnlocked && currentScope.current.peerPersonRef === peerPersonRef;
     const fingerprint = `${peerPersonRef}:${recipient.userId}:${recipient.keyId}:${duration}:${precision}`;
     if (pendingShareRef.current?.fingerprint !== fingerprint) {
       pendingShareRef.current = {
@@ -676,6 +701,7 @@ export function DirectMessageLocationShareDialog({
         const point = await OneLocationService.captureCurrentPosition({
           fresh: true,
         });
+        if (!isCurrent()) return;
         const coarsened = coarsenPoint(point, precision);
         const envelope = tagEnvelopePrecision(
           await encryptLocationForRecipient({
@@ -685,6 +711,7 @@ export function DirectMessageLocationShareDialog({
           }),
           precision,
         );
+        if (!isCurrent()) return;
         const durationFields =
           duration === "until_stopped"
             ? { durationMode: "until_stopped" as const }
@@ -701,24 +728,25 @@ export function DirectMessageLocationShareDialog({
           confirmedAt: new Date().toISOString(),
           envelope,
           shareKind: "share",
+          isEffectCurrent: isCurrent,
         });
+        if (!isCurrent()) return;
         grantId = created.grant.id;
         pending.grantId = grantId;
-        if (sharedLedger) {
-          sharedLedger.location.applyOwnerGrant(created.grant);
-        } else {
-          OneLocationStateResource.invalidate(userId);
-        }
-        dispatchFeedStateChanged("action");
+        // The service publishes the receipt under its captured actor/epoch.
+        // Mounted cards observe that resource; this callback must not replay
+        // an older active result over a newer replacement or Stop response.
       }
 
       await onSendOpaqueMessage(
         formatLocationShareReference(grantId),
         pending.clientMessageId,
       );
+      if (!isCurrent()) return;
       pendingShareRef.current = null;
       onOpenChange(false);
     } catch (caught) {
+      if (!isCurrent()) return;
       const code = apiErrorCode(caught);
       if (code === "LOCATION_SHARING_OFF") {
         setError(
@@ -732,7 +760,7 @@ export function DirectMessageLocationShareDialog({
         );
       }
     } finally {
-      setSubmitting(false);
+      if (isCurrent()) setSubmitting(false);
     }
   };
 
@@ -783,6 +811,9 @@ export function DirectMessageLocationShareDialog({
                 />
                 <p className="text-xs text-muted-foreground">
                   Precision: {precision === "approximate" ? "Approximate area" : "Precise location"}. You can stop sharing anytime from the chat card.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Sharing again replaces your existing live share with {peerDisplayName}.
                 </p>
               </fieldset>
             )}
