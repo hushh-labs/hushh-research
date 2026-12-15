@@ -14,6 +14,7 @@ import {
   formatAnswerRequestReference,
   formatInfoRequestReference,
   formatLocationShareReference,
+  peopleShareMessageId,
 } from "@/lib/direct-messages/shared-content-contract";
 import { VaultContext, type VaultContextType } from "@/lib/vault/vault-context";
 import { ConsentCenterService } from "@/lib/services/consent-center-service";
@@ -75,6 +76,18 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     vi.useRealTimers();
     OneLocationStateResource.discardAll();
     CacheService.getInstance().clear();
+  });
+
+  it("binds a replayed card identity to its sender, recipient and typed opaque reference", () => {
+    const reference = formatAnswerRequestReference(SAMPLE_UUID);
+    const id = peopleShareMessageId("owner", "peer", reference);
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(id).toBe(peopleShareMessageId("owner", "peer", reference));
+    expect(id).not.toBe(SAMPLE_UUID);
+    expect(id).not.toBe(peopleShareMessageId("other-owner", "peer", reference));
+    expect(id).not.toBe(peopleShareMessageId("owner", "other-peer", reference));
+    expect(id).not.toBe(peopleShareMessageId("owner", "peer", formatInfoRequestReference(SAMPLE_UUID)));
+    expect(() => peopleShareMessageId("owner", "peer", "Human message")).toThrow();
   });
 
   it("strips all native opaque share/request tokens from plain-text copy", () => {
