@@ -447,6 +447,19 @@ task save in that review. A settled `propose_file_schedule` response carries onl
 its type, readiness status, proposed time and recurrence. The first valid draft
 for the admitted turn opens the same Files review as AG-UI. File selection and
 explicit confirmation in that review own schedule creation.
+For Mail follow-ups, only the email tool's private pending review can emit the
+`gmail.create_todos` client directive. A model response, activity trace or tool
+summary cannot open this review. Match the active session and the ordered,
+opaque proposal IDs before showing one card. Confirmation calls the private task
+writer. A prepared review proves neither a save nor a change to the mailbox.
+
+Measure `hushh:agent-chat:wire-start`, `response-headers` and `first-text` once
+per turn on both transports. Exclude whitespace, progress and thoughts from the
+first text. For a user-visible latency sample, measure from send to the first
+relevant rendered answer or enabled review in the same foreground conversation.
+Report cold setup and final confirmation separately. Keep message content,
+identifiers and tool payloads out of timing marks.
+
 An isolated SDK rehearsal verifies the catalog and the presenter boundary.
 After the owner session settles, the rehearsal emits `done` for completion or
 an empty `review` frame for an approval pause. Access failures use fixed error

@@ -279,6 +279,46 @@ async def test_a_review_applies_the_models_tool_calls_and_records_a_checkpoint(
     assert status["facts"] == 2 and status["tombstones"] == 1
 
 
+@pytest.mark.parametrize("status", ["pending", "failed", "disabled"])
+async def test_primary_wiki_holds_review_until_saved(tmp_path, scripted, monkeypatch, status):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk import wiki_recall_tools
+    from hushh_mcp.services.wiki_memory import WikiKnowledgeWriter
+
+    service, _ = await _seed(tmp_path)
+    wiki = SimpleNamespace(
+        read_capture_checkpoint=AsyncMock(return_value=SimpleNamespace(capture_opt_in=True))
+    )
+    monkeypatch.setattr(wiki_recall_tools, "optional_pod_wiki_library", lambda: wiki)
+    monkeypatch.setattr(
+        wiki_recall_tools, "read_pod_wiki_migration_state", AsyncMock(return_value="wiki_primary")
+    )
+    capture = AsyncMock(side_effect=[{"status": status}, {"status": "saved", "deduped": True}])
+    monkeypatch.setattr(WikiKnowledgeWriter, "capture_pod_review", capture)
+    scripted(script=[("remember", {"fact": "prefers early meetings"})])
+
+    if status == "disabled":
+        # An opt-out already visible at admission must never reactivate classic writes.
+        wiki.read_capture_checkpoint.return_value.capture_opt_in = False
+        disabled = await _run(service)
+        assert disabled.outcome == "failed" and disabled.written == 0
+        assert len(await service.fact_index()) == 1
+        capture.assert_not_awaited()
+        wiki.read_capture_checkpoint.return_value.capture_opt_in = True
+
+    held = await _run(service)
+    assert held.outcome == "failed" and held.checkpoint_seq is None
+    assert held.written == 0 and held.pkm_proposals == []
+    assert service.unreviewed_count() == 3
+
+    saved = await _run(service)
+    assert saved.outcome == "applied" and saved.checkpoint_seq is not None
+    assert service.unreviewed_count() == 0
+    assert capture.await_args_list[0] == capture.await_args_list[1]
+
+
 async def test_nothing_to_save_records_a_checkpoint_and_writes_nothing(tmp_path, scripted):
     service, _ = await _seed(tmp_path)
     scripted(script=[], final_text=NOTHING_TO_SAVE)

@@ -41,6 +41,16 @@ function directiveItems(
   return items;
 }
 
+/** The review and the saved selection must refer to the same ordered items. */
+export function isGmailTodoReview(payload: Record<string, unknown>): boolean {
+  const id = payload.proposalId;
+  if (payload.type !== "gmail.create_todos" || typeof id !== "string" ||
+      !/^gmail_todo_[a-f0-9]{32}$/.test(id) || !Array.isArray(payload.messages)) return false;
+  const items = directiveItems(payload);
+  return items.length > 0 && items.length === payload.messages.length &&
+    items.every((item, index) => item.id === `${id}:${index + 1}`);
+}
+
 /**
  * Save the exact owner-confirmed Gmail follow-ups that the server resolved.
  * The Gmail message ids remain server-side; only the safe title and opaque

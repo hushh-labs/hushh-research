@@ -741,9 +741,10 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
         expect(onSettled).toHaveBeenCalledWith(cancelled, "cancelled");
       });
 
-      // Local timezone formatting includes explicit timezone abbreviation/offset.
-      const formatted = formatLocalScheduleDateTime(runAt);
-      expect(formatted.length).toBeGreaterThan(8);
+      // An explicit proposal zone can differ from the browser's default.
+      const proposalTime = Date.parse("2026-12-15T04:30:00Z") / 1000;
+      const formatted = formatLocalScheduleDateTime(proposalTime, "Asia/Kolkata");
+      expect(formatted).toContain("10:00");
 
       const proposalView = render(
         <ChatAgentScheduleReview
@@ -753,8 +754,8 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
             title: "Morning reminder",
             instruction: "Remind me at 9 AM.",
             repeat: "once",
-            timezone: "UTC",
-            runAt,
+            timezone: "Asia/Kolkata",
+            runAt: proposalTime,
             endsAt: null,
           }}
           onReply={vi.fn()}
@@ -763,6 +764,7 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
         />,
       );
       expect(proposalView.container.textContent).toContain(formatted);
+      expect(proposalView.container.textContent).toContain("Asia/Kolkata");
     });
   });
 });
