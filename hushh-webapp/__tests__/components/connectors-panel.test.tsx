@@ -133,6 +133,39 @@ describe("supported connector catalog", () => {
   });
   afterEach(() => { cleanup(); publishValidatedAuthSessionPrincipal(null); });
 
+  it("verifies hosted Calendar access and drops stale permissions when the account check fails", async () => {
+    state.privatePlacement.mockResolvedValue(true);
+    let reads = 0;
+    state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path === "connectors/calendar/accounts") {
+        if (++reads === 3) return Response.json({}, { status: 503 });
+        return Response.json({ accounts: [{
+          accountId: "a".repeat(32), provider: "google", status: "connected", isDefault: true,
+          email: "primary@example.test", capabilities: { read: true, manage: reads === 1 },
+          ...(reads === 1 ? { credentialId: "hub-calendar:default:0123456789abcdef" }
+            : { credentialId: null, custody: "hub" }),
+        }] });
+      }
+      return Response.json({ connectorId: path.split("/")[1], status: "connected",
+        capabilities: { read: true, manage: true }, accessLevel: "manage" });
+    });
+    render(<ConnectorsPanel open surface="profile" activeConnector="calendar" {...callbacks} />);
+    const detail = within(await screen.findByTestId("private-connector-detail-calendar"));
+    expect(await detail.findByText("Primary · Reading & changes")).toBeVisible();
+    expect(detail.getAllByText("Allowed · review required")).toHaveLength(3);
+    expect(detail.queryByRole("button", { name: /Disconnect|Add another account/ })).toBeNull();
+    const refresh = () => fireEvent.click(detail.getByRole("button", { name: "Refresh connection" }));
+    refresh();
+    expect(await detail.findByText("Primary · Reading only")).toBeVisible();
+    expect(detail.queryByText("Allowed · review required")).toBeNull();
+    expect(detail.getByRole("button", { name: "Allow changes" })).toBeEnabled();
+    refresh();
+    expect(await detail.findByText(/Could not verify accounts/)).toBeVisible();
+    expect(detail.queryByText(/primary@example.test|Accounts checked|Allowed|Allow changes/)).toBeNull();
+    expect(detail.queryByRole("button", { name: /Disconnect|Add another account/ })).toBeNull();
+    expect(reads).toBe(3);
+  });
+
   it("shows the checked primary account and clears its details when the next lookup fails", async () => {
     state.privatePlacement.mockResolvedValue(true);
     let reads = 0;
@@ -249,9 +282,13 @@ describe("supported connector catalog", () => {
 
   it.each([false, true])('shows private Calendar changes only from the confirmed manage capability (%s)', async manage => {
     state.privatePlacement.mockResolvedValue(true);
-    state.ownerPodRequest.mockImplementation(async (path: string) => new Response(JSON.stringify({
-      connectorId: path.split('/')[1], status: 'connected', accessLevel: 'manage', capabilities: { read: true, manage },
-    })));
+    state.ownerPodRequest.mockImplementation(async (path: string) => Response.json(path === "connectors/calendar/accounts"
+      ? { accounts: [{
+          accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc",
+          provider: "google", status: "connected", isDefault: true, email: "primary@example.test",
+          capabilities: { read: true, manage: true },
+        }] }
+      : { connectorId: path.split('/')[1], status: 'connected', accessLevel: 'manage', capabilities: { read: true, manage } }));
     render(<ConnectorsPanel open surface="profile" activeConnector="calendar" {...callbacks} />);
     const permissions = await screen.findByRole('group', { name: 'Calendar permissions' });
     expect(within(permissions).getByText('Create events').parentElement).toHaveTextContent(manage ? 'Allowed · review required' : 'Not enabled');

@@ -14,6 +14,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
+from google.adk.tools import FunctionTool
 from pydantic import ValidationError
 
 from api.routes.one import calendar_booking_links as routes
@@ -164,8 +165,20 @@ async def submit(engine, token, key):
     return await engine.act(token, PublicAction(action="submit", guest=guest, hold_id=key))
 
 
+def test_booking_instructions_preserve_explicit_single_use():
+    agents = Path(tools.__file__).resolve().parents[1]
+    for instructions in (
+        (agents / "one/skills/calendar-scheduling/SKILL.md").read_text(),
+        (agents / "calendar/agent.yaml").read_text(),
+        FunctionTool(tools.propose_calendar_booking_link).description,
+    ):
+        assert "single-use" in instructions and "settings.max_uses=1" in instructions
+        assert "with omitted settings" not in instructions
+
+
 @pytest.mark.asyncio
-async def test_minimal_adk_default(engine, monkeypatch):
+@pytest.mark.parametrize("max_uses", [None, 1], ids=["default", "single-use"])
+async def test_adk_booking_link_review_and_confirmation(engine, monkeypatch, max_uses):
     ctx = SimpleNamespace(
         state={
             "hussh:user_id": owner,
@@ -177,7 +190,14 @@ async def test_minimal_adk_default(engine, monkeypatch):
     monkeypatch.setattr(tools, "calendar_booking_request", engine.owner)
     monkeypatch.setattr(tools, "calendar_turn_refusal", AsyncMock(return_value=None))
     monkeypatch.setattr(tools, "require_action", AsyncMock(return_value=None))
-    response = await tools.propose_calendar_booking_link(ctx, title="Quick Chat")
+    args = {"title": "Quick Chat"}
+    if max_uses is not None:
+        args["settings"] = {"max_uses": max_uses}
+    response = await FunctionTool(tools.propose_calendar_booking_link).run_async(
+        args=args, tool_context=ctx
+    )
+    assert response["status"] == "success"
+    assert response["event"]["max_uses"] == max_uses
     review = await engine.owner(
         owner, OwnerRequest(action="preview", id=response["directive"]["payload"]["reviewId"])
     )
@@ -186,10 +206,25 @@ async def test_minimal_adk_default(engine, monkeypatch):
     assert event["conflict_account_ids"] == ["other", "default", "third"]
     assert event["duration_minutes"] == 30 and event["location_config"]["kind"] == "google_meet"
     assert event["requires_owner_confirmation"] is False
+    assert event["max_uses"] == max_uses
     assert review["schedule_preview"] == AvailabilitySchedule.standard("Asia/Kolkata").model_dump(
         mode="json"
     )
     assert not (await engine.owner(owner, OwnerRequest()))["links"]
+    confirmed = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    assert confirmed["event"]["max_uses"] == max_uses
+    assert (await engine.owner(owner, OwnerRequest()))["links"] == [confirmed]
+
+
+def test_booking_link_requires_manage_and_selects_writable_account():
+    accounts = {"default": {"access_level": "read"}}
+    with pytest.raises(GoogleConnectionError) as denied:
+        google.resolve(EventType(max_uses=1), accounts)
+    assert denied.value.reason_code == "calendar_permission_required"
+    accounts["other"] = {"access_level": "manage"}
+    resolved = google.resolve(EventType(max_uses=1), accounts)
+    assert resolved.destination_account_id == "other"
+    assert resolved.max_uses == 1
 
 
 @pytest.mark.asyncio

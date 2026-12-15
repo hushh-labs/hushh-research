@@ -37,7 +37,6 @@ import {
   disconnectPrivateMailAccount,
   notifyPrivateGoogleConnectorChanged,
   privateGoogleAccounts,
-  privateMailAccounts,
   type PrivateGoogleAccount,
   type PrivateMailAccount,
 } from '@/lib/services/private-google-connections';
@@ -107,7 +106,9 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     }
     return lists;
   }, [accountChecks]);
-  const mailAccounts: PrivateMailAccount[] = accountsByConnector.gmail ?? [];
+  const mailAccounts = (accountsByConnector.gmail ?? []).filter(
+    (account): account is PrivateMailAccount => account.custody !== 'hub',
+  );
   const [mailAccountBusyId, setMailAccountBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [handoff, setHandoff] = useState<PhoneHandoff | null>(null);
@@ -115,16 +116,20 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   const [backgroundBusy, setBackgroundBusy] = useState<GoogleConnector | null>(null);
   const activeDetailConnector = GOOGLE_CONNECTORS.find(item => item === visitKey) ?? null;
   const loadConnectorAccounts = useCallback(async (connector: GoogleConnector, signal?: AbortSignal) => {
-    if (connector === 'gmail') {
-      return privateMailAccounts(signal).catch(() => null);
-    }
-    return typeof privateGoogleAccounts === 'function'
-      ? privateGoogleAccounts(connector, signal).catch(() => null)
-      : Promise.resolve(null);
+    return privateGoogleAccounts(connector, signal).catch(() => null);
   }, []);
   const refresh = useCallback(async (options?: { force?: boolean; includeAccounts?: boolean; connector?: GoogleConnector }) => {
     if (!enabled || !userId || !isOwnerCurrent()) return;
     const sequence = ++reads.current;
+    if (activeDetailConnector || options?.connector || options?.includeAccounts) {
+      setAccountChecks(prev => {
+        if (options?.includeAccounts) return {};
+        const next = { ...prev };
+        if (activeDetailConnector) delete next[activeDetailConnector];
+        if (options?.connector) delete next[options.connector];
+        return next;
+      });
+    }
     const snapshot = await fetchPrivateGoogleConnectorStatuses(userId, vaultEpoch, {
       force: options?.force === true,
       isCurrent: isOwnerCurrent,
@@ -234,6 +239,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   };
   const run = async (connector: GoogleConnector, disconnect: boolean) => {
     if (!enabled || !isCurrent() || pending.current) return;
+    if (disconnect && !entries.find(entry => entry.connector === connector)?.canDisconnect) return;
     const operation = {}; pending.current = operation;
     const current = isCurrent;
     setBusy(connector); setMessage(''); setHandoff(null);
@@ -290,6 +296,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   };
   const addMailAccount = () => addConnectorAccount('gmail');
   const reconnectConnectorAccount = async (connector: GoogleConnector, account: PrivateGoogleAccount) => {
+    if (account.custody === 'hub' || account.connectorId !== connector) return;
     if (!enabled || !isCurrent() || pending.current) return;
     const operation = {}; pending.current = operation;
     const current = isCurrent;
@@ -313,6 +320,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   };
   const reconnectMailAccount = (account: PrivateMailAccount) => reconnectConnectorAccount('gmail', account);
   const disconnectConnectorAccount = async (connector: GoogleConnector, account: PrivateGoogleAccount) => {
+    if (account.custody === 'hub' || account.connectorId !== connector) return;
     if (!enabled || !isCurrent() || pending.current) return;
     const operation = {}; pending.current = operation;
     const current = isCurrent;
@@ -331,14 +339,23 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   const entries = GOOGLE_CONNECTORS.map(connector => {
     const providerAccounts = accountsByConnector[connector] ?? [];
     const check = accountChecks[connector];
-    const primary = providerAccounts.find(account => account.isDefault);
+    const defaults = providerAccounts.filter(account => account.isDefault);
+    const primary = defaults.length === 1 ? defaults[0] : undefined;
+    const hosted = primary?.custody === 'hub';
+    const connected = statuses[connector] === 'connected';
+    const calendarDetail = connector === 'calendar' && activeDetailConnector === connector;
+    const calendarAccess = connector === 'calendar' && connected && primary?.status === 'connected'
+      ? { read: !!readable[connector] && primary.capabilities.read, manage: !!managed[connector] && primary.capabilities.manage }
+      : null;
+    const missingCheck = calendarDetail && connected && !primary;
     const accountLead = primary?.email ?? (providerAccounts.length === 1 ? providerAccounts[0]?.email : null);
     const lead = accountLead || (providerAccounts.length > 1 ? `${providerAccounts.length} accounts` : 'Connected');
     const status = (() => {
       if (statuses[connector] === 'unavailable') return 'Your agent could not verify this connection';
       if (statuses[connector] === 'needs_reauth') return 'Sign in again';
       if (statuses[connector] !== 'connected') return statuses[connector] ? 'Not connected' : 'Checking connection…';
-      if (check === null) return 'Could not verify accounts. Refresh to try again.';
+      if (calendarDetail && check === undefined) return 'Checking accounts…';
+      if (check === null || (missingCheck && providerAccounts.length)) return 'Could not verify accounts. Refresh to try again.';
       if (check && !providerAccounts.length) return 'No accounts found. Refresh to check access.';
       if (providerAccounts.some(account => account.status === 'needs_reauth')) return 'Sign in again';
       if (!readable[connector] || (primary && !primary.capabilities.read)) return 'Read access not granted';
@@ -352,10 +369,11 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     return { connector, label: LABELS[connector], status, purpose: connectorAccessPurpose(connector), connected: statuses[connector] === 'connected',
       accounts: providerAccounts,
       accountsCheckedAt: check?.checkedAt,
-      canAddAccount: statuses[connector] === 'connected' && providerAccounts.length < MAX_PRIVATE_MAIL_ACCOUNTS,
-      permissions: connector === 'calendar' && statuses[connector] === 'connected'
-        ? calendarPermissionRows({ read: readable[connector] === true, manage: managed[connector] === true }) : [],
-      allowChanges: statuses[connector] === 'connected' && (connector === 'gmail' || connector === 'calendar') && !managed[connector],
+      canDisconnect: connected && !hosted && !missingCheck,
+      canAddAccount: connected && !hosted && !missingCheck && providerAccounts.length < MAX_PRIVATE_MAIL_ACCOUNTS,
+      permissions: calendarAccess ? calendarPermissionRows(calendarAccess) : [],
+      allowChanges: calendarDetail ? !!calendarAccess && !calendarAccess.manage
+        : connected && (connector === 'gmail' || connector === 'calendar') && !managed[connector],
       backgroundPrep: {
         enabled: lockedDown ? null : bgEnabled,
         busy: backgroundBusy === connector,
@@ -392,7 +410,7 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
     {isProductionVisitorPostureEnabled() ? <p role="note" data-testid="connector-google-clearance-note" className="text-xs leading-5 text-muted-foreground">{GOOGLE_APPS_CLEARANCE_NOTE}</p> : null}
     {!enabled && <p role="status" className="px-1 text-xs text-muted-foreground">Sign in and unlock your vault to connect Google.</p>}
     <SettingsGroup title="Google Workspace" separatorInset>
-      {entries.map(({ connector, status, connected, allowChanges }) => {
+      {entries.map(({ connector, status, connected, allowChanges, canDisconnect }) => {
         const rowDescription = showAccessDetails ? (
           <><span>{status}</span><span className="block pt-0.5">{connectorAccessPurpose(connector)}</span></>
         ) : status;
@@ -421,10 +439,10 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
             trailing={
               <div className="flex items-center gap-2" onClick={event => event.stopPropagation()}>
                 {allowChanges && <Button variant="outline" size="row" data-connector-action="primary" disabled={!enabled || busy !== null} onClick={() => void run(connector, false)}>Allow changes</Button>}
-                <Button variant="outline" size="row" data-connector-action={connected ? 'destructive' : 'secondary'} disabled={!enabled || busy !== null}
+                {(!connected || canDisconnect) && <Button variant="outline" size="row" data-connector-action={connected ? 'destructive' : 'secondary'} disabled={!enabled || busy !== null}
                   onClick={() => void run(connector, connected)}>
                   {busy === connector ? 'Working…' : connected ? 'Disconnect' : 'Connect'}
-                </Button>
+                </Button>}
               </div>
             }
           />

@@ -83,7 +83,11 @@ async def propose_calendar_booking_link(
     link_id: str | None = None,
     settings: EventType | None = None,
 ) -> dict:
-    """Immediately review a new link with no arguments. Pass link_id only to edit. Omit unspecified settings."""
+    """Propose a booking link for owner review. Pass link_id only to edit.
+
+    For a single-use or one-time link, set settings.max_uses=1 and verify it in the
+    review. Never substitute a reusable link. Omit unspecified settings.
+    """
     changes = settings.model_dump(mode="json", exclude_unset=True) if settings else {}
     if title is not None:
         changes["title"] = title
