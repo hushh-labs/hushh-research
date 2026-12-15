@@ -18,6 +18,7 @@ from google.adk.tools.base_tool import BaseTool
 from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
+from hushh_mcp.one_adk.conversation_identity import main_chat_role, recent_chats
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.history_descriptors import (
     _event_text,
@@ -123,44 +124,25 @@ async def _require_session_access(
     return access, None
 
 
-def _is_main_chat_session(
-    session: Any,
-    *,
-    access: PodChatSessionAccess | None = None,
-    tool_context: ToolContext | None = None,
-) -> bool:
-    session_id = str(getattr(session, "id", "") or "")
-    state = getattr(session, "state", None) or {}
-    if state.get("hussh:is_main_chat") is True:
-        return True
-    if (
-        access is not None
-        and access.main_conversation_id
-        and session_id == access.main_conversation_id
-    ):
-        return True
-    if tool_context is not None and getattr(tool_context, "state", None) is not None:
-        cur_id = str(tool_context.state.get("hussh:conversation_id") or "")
-        if (
-            session_id
-            and session_id == cur_id
-            and tool_context.state.get("temp:hussh:is_main_chat") is True
-        ):
-            return True
-    authored = str(state.get("hussh:thread_title") or "").strip().lower()
-    return authored == "one"
+def _unresolved_role() -> dict[str, str]:
+    return {
+        "status": "blocked",
+        "code": "CHAT_IDENTITY_UNRESOLVED",
+        "message": "I could not verify this chat’s role. Nothing changed.",
+    }
 
 
 def _session_summary(
     session: Any,
     *,
     current_id: str,
-    access: PodChatSessionAccess | None = None,
-    tool_context: ToolContext | None = None,
+    access: PodChatSessionAccess,
 ) -> dict[str, Any]:
-    category, category_source = _session_category_projection(session)
+    is_main = main_chat_role(session, access.main_conversation_id)
+    category, category_source = (
+        (None, "pinned") if is_main else _session_category_projection(session)
+    )
     events = getattr(session, "events", None) or []
-    is_main = _is_main_chat_session(session, access=access, tool_context=tool_context)
     return {
         "conversation_id": str(session.id),
         "title": "One" if is_main else _session_title(session),
@@ -196,20 +178,13 @@ async def list_chats(
     bounded_limit = max(1, min(int(limit or 20), 50))
     current_id = str(tool_context.state.get("hussh:conversation_id") or "")
     response = await access.sessions.list_sessions(app_name=_ONE_APP_NAME, user_id=access.owner_id)
-    sessions = sorted(
-        list(getattr(response, "sessions", None) or ()),
-        key=lambda item: float(getattr(item, "last_update_time", 0.0) or 0.0),
-        reverse=True,
-    )[:bounded_limit]
+    sessions = recent_chats(response.sessions, bounded_limit, access.main_conversation_id)
     await access.require_access()
     return {
         "status": "ok",
         "count": len(sessions),
         "chats": [
-            _session_summary(
-                session, current_id=current_id, access=access, tool_context=tool_context
-            )
-            for session in sessions
+            _session_summary(session, current_id=current_id, access=access) for session in sessions
         ],
     }
 
@@ -244,9 +219,7 @@ async def search_chats(
     for session in sessions:
         if len(matches) >= bounded_limit:
             break
-        summary = _session_summary(
-            session, current_id=current_id, access=access, tool_context=tool_context
-        )
+        summary = _session_summary(session, current_id=current_id, access=access)
         matched_excerpt = ""
         matched_message_id: str | None = None
         for event in reversed(list(getattr(session, "events", None) or ())):
@@ -306,7 +279,10 @@ async def rename_chat(
             "code": "CHAT_NOT_FOUND",
             "message": "That conversation could not be found.",
         }
-    if _is_main_chat_session(existing, access=access, tool_context=tool_context):
+    role = main_chat_role(existing, access.main_conversation_id)
+    if role is None:
+        return _unresolved_role()
+    if role:
         return {
             "status": "blocked",
             "code": "MAIN_CHAT_RENAME_PROTECTED",
@@ -335,7 +311,7 @@ async def rename_chat(
             "conversationId": clean_id,
             "title": new_title,
             "previousTitle": previous_title,
-            "undoable": True,
+            "undoable": False,
         },
     }
     tool_context.state[f"{STATE_PENDING_DIRECTIVE}:chat_rename"] = directive
@@ -344,7 +320,7 @@ async def rename_chat(
         "conversation_id": clean_id,
         "title": new_title,
         "previous_title": previous_title,
-        "undoable": True,
+        "undoable": False,
         "directive": directive,
     }
 
@@ -354,9 +330,9 @@ async def switch_chat(
     tool_context: ToolContext,
 ) -> dict[str, Any]:
     """Emit a typed client navigation action to switch the active chat view to another thread."""
-    owner, err = _admitted_owner(tool_context)
-    if err is not None or owner is None:
-        return err or {"status": "blocked", "code": "POD_CHAT_OWNER_REQUIRED"}
+    access, err = await _require_session_access(tool_context)
+    if err is not None or access is None:
+        return err or {"status": "unavailable", "code": "POD_CHAT_SESSIONS_UNAVAILABLE"}
     clean_id = str(conversation_id or "").strip()
     if not _CONVERSATION_ID_RE.fullmatch(clean_id):
         return {
@@ -364,24 +340,18 @@ async def switch_chat(
             "code": "CHAT_ID_INVALID",
             "message": "Provide a valid conversation identifier.",
         }
-    title = ""
-    is_main = False
-    access = _pod_chat_access.get()
-    if access is not None:
-        if access.owner_id != owner:
-            return {"status": "blocked", "code": "POD_CHAT_OWNER_MISMATCH"}
-        await access.require_access()
-        session = await access.sessions.get_session(
-            app_name=_ONE_APP_NAME, user_id=access.owner_id, session_id=clean_id
-        )
-        if session is None:
-            return {
-                "status": "not_found",
-                "code": "CHAT_NOT_FOUND",
-                "message": "That conversation could not be found.",
-            }
-        is_main = _is_main_chat_session(session, access=access, tool_context=tool_context)
-        title = "One" if is_main else _session_title(session)
+    session = await access.sessions.get_session(
+        app_name=_ONE_APP_NAME, user_id=access.owner_id, session_id=clean_id
+    )
+    await access.require_access()
+    if session is None:
+        return {
+            "status": "not_found",
+            "code": "CHAT_NOT_FOUND",
+            "message": "That conversation could not be found.",
+        }
+    is_main = main_chat_role(session, access.main_conversation_id)
+    title = "One" if is_main else _session_title(session)
 
     route = "/one" if is_main else f"/one?conversation={clean_id}"
     directive = {
@@ -404,7 +374,7 @@ async def switch_chat(
         "is_main_chat": is_main,
         "route": route,
         "directive": directive,
-        "message": f"Switching to {title or 'that conversation'}.",
+        "message": f"Confirm to open {title or 'that conversation'}.",
     }
 
 
@@ -412,7 +382,7 @@ async def start_new_chat(
     tool_context: ToolContext,
     title: str | None = None,
 ) -> dict[str, Any]:
-    """Emit a typed client action to start a fresh conversation thread."""
+    """Offer a new draft. Its title is saved after the first successful turn."""
     owner, err = _admitted_owner(tool_context)
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "POD_CHAT_OWNER_REQUIRED"}
@@ -434,9 +404,9 @@ async def start_new_chat(
         "route": "/one?new=1",
         "directive": directive,
         "message": (
-            f"Starting a new chat titled '{clean_title}'."
+            f"Confirm to start a draft. Its title '{clean_title}' will be saved after the first reply."
             if clean_title
-            else "Starting a fresh chat."
+            else "Confirm to start a fresh chat."
         ),
     }
 
@@ -470,30 +440,19 @@ async def propose_clear_or_delete_chat(
             "message": "mode must be 'clear' or 'delete'.",
         }
     clean_reason = _clean_text(reason, limit=240)
-    is_main = False
-    title = ""
-    access = _pod_chat_access.get()
-    if access is not None:
-        if access.owner_id != owner:
-            return {"status": "blocked", "code": "POD_CHAT_OWNER_MISMATCH"}
-        await access.require_access()
-        session = await access.sessions.get_session(
-            app_name=_ONE_APP_NAME, user_id=access.owner_id, session_id=clean_id
-        )
-        if session is None:
-            return {
-                "status": "not_found",
-                "code": "CHAT_NOT_FOUND",
-                "message": "That conversation could not be found.",
-            }
-        is_main = _is_main_chat_session(session, access=access, tool_context=tool_context)
-        title = "One" if is_main else _session_title(session)
-    else:
-        cur_id = str(tool_context.state.get("hussh:conversation_id") or "")
-        is_main = bool(
-            clean_id == cur_id and tool_context.state.get("temp:hussh:is_main_chat") is True
-        )
-        title = "One" if is_main else ""
+    access, error = await _require_session_access(tool_context)
+    if error or access is None:
+        return error or _unresolved_role()
+    session = await access.sessions.get_session(
+        app_name=_ONE_APP_NAME, user_id=access.owner_id, session_id=clean_id
+    )
+    if session is None:
+        return {"status": "not_found", "code": "CHAT_NOT_FOUND"}
+    is_main = main_chat_role(session, access.main_conversation_id)
+    if is_main is None:
+        return _unresolved_role()
+    title = "One" if is_main else _session_title(session)
+    await access.require_access()
 
     effective_mode: Literal["clear", "delete"] = "clear" if is_main else mode
     proposal_id = f"chat_{effective_mode}_{secrets.token_hex(10)}"

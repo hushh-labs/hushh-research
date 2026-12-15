@@ -39,6 +39,7 @@ from hushh_mcp.one_adk.adk_session_repository import (
     PostgresAdkSessionRepository,
     SessionRecordResult,
 )
+from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, main_chat_role
 from hushh_mcp.one_adk.drive_result_privacy import redact_drive_session_json
 from hushh_mcp.one_adk.encrypted_checkpoint_store import (
     EncryptedSessionCheckpointStore as EncryptedSessionCheckpointStore,
@@ -167,6 +168,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         if repository is None and pod_mode():
             raise RuntimeError("Private sessions require the injected owner repository.")
         self._cipher = cipher or ChatCipher()
+        self._main_chat_request: tuple[str, str] | None = None
         # An explicit runtime may supply its repository. Shared defaults retain the
         # existing SQL adapter and value-free database error boundary.
         self._shared_reply_replace: Callable[..., Awaitable[SessionRecordResult]] | None = None
@@ -571,6 +573,14 @@ class EncryptedAdkSessionService(BaseSessionService):
         self._set_revision(session, int(result.data[0]["revision"]))
         return True
 
+    def request_main_chat(self, *, user_id: str, session_id: str) -> None:
+        """Bind a creation hint to this request's owner and exact thread only."""
+        self._main_chat_request = (user_id, session_id)
+
+    def _main_row(self, row: dict, app: str, owner: str) -> bool:
+        session = self._decode_timed(row, app_name=app, user_id=owner, session_id=row["session_id"])
+        return main_chat_role(session) is True
+
     async def create_session(
         self,
         *,
@@ -587,12 +597,24 @@ class EncryptedAdkSessionService(BaseSessionService):
             events=[],
             last_update_time=time.time(),
         )
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+
+        pod_chat = app_name == "hussh_one" and isinstance(self._repository, PodAdkSessionRepository)
+        if pod_chat:
+            if self._main_chat_request == (user_id, session.id):
+                session.state.update({MAIN_CHAT: True, "hussh:thread_title": "One"})
+            else:
+                session.state.setdefault(MAIN_CHAT, False)
         persistence_started_at = time.perf_counter()
         try:
             encoded = self._encode(session)
-            result = await self._repository.create(
-                **{"app": app_name, "user": user_id, "session": session.id, **encoded}
-            )
+            params = {"app": app_name, "user": user_id, "session": session.id, **encoded}
+            if pod_chat and main_chat_role(session) is True:
+                result = await self._repository.create(
+                    **params, main_exists=lambda row: self._main_row(row, app_name, user_id)
+                )
+            else:
+                result = await self._repository.create(**params)
         finally:
             self._record_phase("persistence", persistence_started_at)
         if not result.data:
@@ -696,9 +718,19 @@ class EncryptedAdkSessionService(BaseSessionService):
             return ListSessionsResponse(sessions=[])
         read_started_at = time.perf_counter()
         try:
-            result = await self._repository.list(
-                **{"app": app_name, "user": user_id, "chat_marker": CHAT_CIPHERTEXT_LIKE}
-            )
+            from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+
+            def include_main(row: dict) -> bool:
+                try:
+                    return self._main_row(row, app_name, user_id)
+                except ChatKeyMismatchError:
+                    return False
+
+            params = {"app": app_name, "user": user_id, "chat_marker": CHAT_CIPHERTEXT_LIKE}
+            if app_name == "hussh_one" and isinstance(self._repository, PodAdkSessionRepository):
+                result = await self._repository.list(**params, include_main=include_main)
+            else:
+                result = await self._repository.list(**params)
         finally:
             self._record_phase("read", read_started_at)
         sessions = []
@@ -856,6 +888,10 @@ class EncryptedAdkSessionService(BaseSessionService):
             self._revision(session)
         if event.partial:
             return event
+        # Only creation sets a role. Turn deltas may neither promote a
+        # secondary nor demote a protected Main, including on CAS retries.
+        if session.app_name == "hussh_one" and MAIN_CHAT in event.actions.state_delta:
+            event.actions.state_delta.pop(MAIN_CHAT)
         if getattr(session, "_hushh_partial_history", False):
             latest = await self.get_session(
                 app_name=session.app_name,

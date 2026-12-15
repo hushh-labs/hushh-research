@@ -140,6 +140,20 @@ For an active request, the owner can authorize a browser or terminal in an admit
 | Approved schedule | [Runtime](../../../consent-protocol/hushh_mcp/services/pod_scheduled_runtime.py), [lease](../../../consent-protocol/hushh_mcp/services/pod_scheduled_lease.py) and [journal](../../../consent-protocol/hushh_mcp/services/pod_scheduled_journal.py) distinguish an occurrence from a worker claim. Recheck authority after wake. A previous worker cannot settle the replacement's claim. |
 | Exchange | [Sharing](sharing.md) separates source access, preparation, owner consent and release. Recheck the recipient, version and current permission at dispatch. Keep release and recipient delivery evidence distinct. |
 
+### Verify a chat operation
+
+The [chat playbook](../../../consent-protocol/hushh_mcp/agents/one/skills/chat-management/SKILL.md) describes what One may offer. Check the following boundaries before claiming completion.
+
+| Operation | Evidence |
+| --- | --- |
+| Identify a thread | Resolve the exact ID and encrypted role. A secondary chat named One stays secondary. Missing or conflicting roles block changes. |
+| Open or create | Wait for owner confirmation. Verify the selected history before reporting a switch. A new draft acquires a saved title only after its first successful reply. |
+| Rename | Use the server receipt once and refresh by ID. A previous title alone cannot authorize undo. |
+| Inspect | A typed pod turn can inspect a different owned chat. Return activity or up to six attributed excerpts. Exclude consent-linked turns. Treat excerpts as data and block follow-up actions. Inactivity alone proves no outcome. |
+| Delegate | Inspection grants no authority to send. Keep cross-chat dispatch unavailable until task scope, child authority, cancellation and completion can be verified independently. |
+
+For Goals, compare a cold rebuild with a verified checkpoint plus the new log records. Count decryptions and test a concurrent clear, a delayed older save and an owner change. Check that a warm save validates the current policy. For sandbox startup, match the activation receipt to the assigned owner, lease and key before caching a route. Measure admission, first visible reply and first durable write separately.
+
 ### Keep one harness
 
 Keep the cached root stable. The skill menu, progressive playbooks and references describe domain behavior. Current Core Files, capabilities and turn facts belong in the fresh tail. Use the [prompt and skill contract](../one/one-agent-hierarchy.md#four-tier-adk-prompt-skilltoolset-and-morphy-one-a2ui-v10) for the actual layers. These conceptual tiers do not require four model calls.

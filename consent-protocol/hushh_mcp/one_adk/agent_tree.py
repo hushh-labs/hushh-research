@@ -162,6 +162,7 @@ from hushh_mcp.one_adk.email_memory_turn import (
 )
 from hushh_mcp.one_adk.email_specialist_context import admit_email_directive, email_task_context
 from hushh_mcp.one_adk.external_read_boundary import (
+    STATE_CHAT_INSPECTION,
     STATE_EXECUTION_SURFACE,
     after_external_read_tool,
     before_external_read_tool,
@@ -2451,6 +2452,7 @@ def _one_roster_tools(
             browser_task_hand_available,
             start_browser_task,
         )
+        from hushh_mcp.one_adk.pod_chat_inspection import ChatInspectionToolset
         from hushh_mcp.one_adk.pod_chat_tools import ChatManagementToolset
         from hushh_mcp.one_adk.tasks_feed_tools import TasksAndFeedToolset
         from hushh_mcp.one_adk.terminal_tools import (
@@ -2461,7 +2463,7 @@ def _one_roster_tools(
             terminal_write,
         )
 
-        tools.extend([ChatManagementToolset(), TasksAndFeedToolset()])
+        tools.extend([ChatManagementToolset(), ChatInspectionToolset(), TasksAndFeedToolset()])
         if browser_task_hand_available():
             tools.append(start_browser_task)
         if terminal_hand_available():
@@ -2592,6 +2594,11 @@ def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
     """
     from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_PRIVATE
 
+    # Cross-chat text is evidence only. Even presentation and reviewed MCP calls
+    # must not turn it into a second operation in this invocation.
+    invocation = getattr(tool_context, "invocation_id", None)
+    if invocation and tool_context.state.get(STATE_CHAT_INSPECTION) == invocation:
+        return {"status": "blocked", "reason": "connector_read_complete"}
     if getattr(tool_context, "invocation_id", None) in (
         tool_context.state.get(STATE_RECEIPT_PRIVATE) or []
     ):

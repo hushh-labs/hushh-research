@@ -1572,6 +1572,51 @@ def test_stm_uses_documented_model_window_and_calibrates_whole_request():
 
 
 @pytest.mark.asyncio
+async def test_pod_chat_role_survives_restart_conflicting_turns_and_two_devices(tmp_path):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+        PodAdkSessionUnavailable,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"s" * 32, owner_id="HA1roles")
+
+    def device():
+        repo = PodAdkSessionRepository(
+            projection=PodAdkSessionProjection(owner_id="owner", hushh_id="HA1roles", log=log),
+            require_access=AsyncMock(),
+        )
+        return EncryptedAdkSessionService(static_chat_cipher(), repository=repo)
+
+    scope = dict(app_name="hussh_one", user_id="owner")
+    key = "hussh:is_main_chat"
+
+    async def claim(name):
+        client = device()
+        client.request_main_chat(user_id="owner", session_id=name)
+        return await client.create_session(**scope, session_id=name)
+
+    results = await asyncio.gather(claim("a"), claim("b"), return_exceptions=True)
+    assert sum(isinstance(result, PodAdkSessionUnavailable) for result in results) == 1
+    main = next(result for result in results if isinstance(result, Session))
+    service = device()
+    side = await service.create_session(
+        **scope, session_id="c", state={"hussh:thread_title": "One"}
+    )
+    again = await claim(side.id)
+    assert again.state[key] is False
+    for target in (main, side):
+        await service.append_event(
+            target, Event(author="user", actions=EventActions(state_delta={key: target is side}))
+        )
+    reopened = await device().list_sessions(**scope)
+    assert {row.id: row.state[key] for row in reopened.sessions} == {main.id: True, "c": False}
+
+
+@pytest.mark.asyncio
 async def test_keyed_search_traverses_old_sessions_and_old_message_pages_without_plaintext_index(
     tmp_path,
 ):
@@ -1619,16 +1664,19 @@ async def test_keyed_search_traverses_old_sessions_and_old_message_pages_without
                 ),
             ),
         )
+    service.request_main_chat(user_id="owner", session_id="main-before-window")
+    await service.create_session(
+        app_name=ONE_APP_NAME, user_id="owner", session_id="main-before-window"
+    )
     for index in range(101):
         await service.create_session(
             app_name=ONE_APP_NAME, user_id="owner", session_id=f"chat-{index:03}"
         )
-    assert old.id not in {
-        session.id
-        for session in (
-            await service.list_sessions(app_name=ONE_APP_NAME, user_id="owner")
-        ).sessions
-    }
+    recent = (await service.list_sessions(app_name=ONE_APP_NAME, user_id="owner")).sessions
+    assert old.id not in {session.id for session in recent}
+    assert [row.id for row in recent if row.state.get("hussh:is_main_chat")] == [
+        "main-before-window"
+    ]
     cursor = None
     hits = []
     visited = set()
@@ -1726,4 +1774,8 @@ async def test_puppy_completed_pairs_reopen_on_another_device_and_never_rebase(t
     with pytest.raises(HTTPException):
         await late.commit("late", "discard", "qwen", "v1")
     assert (await puppy.conversations(a))["conversations"] == []
-    assert (await b.sessions.get_session(**cloud)).state == {"cloud": "private"}
+    # Same ID, separate app namespaces. Puppy writes cannot change either cloud field.
+    assert (await b.sessions.get_session(**cloud)).state == {
+        "cloud": "private",
+        "hussh:is_main_chat": False,
+    }

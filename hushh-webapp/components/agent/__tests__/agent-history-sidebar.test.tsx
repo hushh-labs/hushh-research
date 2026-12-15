@@ -16,6 +16,7 @@ vi.mock("@/lib/services/agent-chat-client", () => ({ searchAgentChatHistory: vi.
 const conversations: AgentChatConversation[] = [
   {
     id: "conv_1",
+    is_main_chat: false,
     title: "What needs a reply today?",
     status: "active",
     message_count: 2,
@@ -44,6 +45,63 @@ function renderSidebar(extra: Partial<Parameters<typeof AgentHistorySidebar>[0]>
 }
 
 describe("AgentHistorySidebar", () => {
+  it("keeps conflicting Main roles readable by ID without choosing or mutating either row", async () => {
+    const select = vi.fn(), selectMain = vi.fn();
+    const rows = ["older", "newer"].map(id => ({ ...conversations[0], id, title: id, is_main_chat: true }));
+    const props = { conversations: rows, activeConversationId: "older", mode: "mobile" as const,
+      pinnedOneConversationId: "newer", onSelectOneStream: selectMain, onCreateNew: vi.fn(),
+      onSelectConversation: select, onRenameConversation: vi.fn(), onDeleteConversation: vi.fn() };
+    const view = render(<AgentHistorySidebar {...props} />);
+    expect(screen.getByTestId("agent-history-pinned-one")).toBeDisabled();
+    const target = screen.getByRole("button", { name: /^Newer/ });
+    fireEvent.click(target);
+    expect(select).toHaveBeenCalledWith("newer");
+    view.rerender(<AgentHistorySidebar {...props} activeConversationId="newer" />);
+    expect(target).toHaveAttribute("aria-current", "page");
+    expect(screen.queryByLabelText("Loading chats")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Open actions/ })).toBeNull();
+
+    const projection = nativeHistoryProjection({ owner: "owner", vaultEpoch: 1, ready: true, open: true,
+      surface: "one", conversations: rows, selected: "newer", pending: null, loading: false,
+      pinnedOne: { id: "newer", selected: true, waiting: 0, select: selectMain },
+      select, create: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn() });
+    expect(projection.actions.rows.has("one-stream")).toBe(false);
+    const nativeRows = projection.sections.filter(section => section.id.startsWith("group-")).flatMap(section => section.rows);
+    expect(nativeRows).toHaveLength(2);
+    expect(nativeRows.every(row => !row.deleteActionId && !row.renameActionId)).toBe(true);
+    await projection.actions.rows.get(nativeRows.find(row => row.label === "Older")!.id)?.({} as never);
+    expect(select).toHaveBeenLastCalledWith("older");
+    expect(selectMain).not.toHaveBeenCalled();
+  });
+
+  it("withdraws a mobile delete when the row role becomes unresolved before the tap", async () => {
+    const remove = vi.fn();
+    const props = { conversations, activeConversationId: null, mode: "mobile" as const,
+      onCreateNew: vi.fn(), onSelectConversation: vi.fn(), onRenameConversation: vi.fn(), onDeleteConversation: remove };
+    const view = render(<AgentHistorySidebar {...props} />);
+    fireEvent.keyDown(screen.getByRole("button", { name: /Open actions/ }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    view.rerender(<AgentHistorySidebar {...props} conversations={[{ ...conversations[0], is_main_chat: null }]} />);
+    const stale = screen.queryByRole("button", { name: "Delete" });
+    if (stale) fireEvent.click(stale);
+    expect(remove).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("projects native message search without reading offscreen history timestamps", () => {
+    let reads = 0;
+    const rows = Array.from({ length: 20 }, (_, i) => ({ ...conversations[0], id: String(i),
+      get last_message_at() { reads++; return i + 1; } }));
+    const projection = nativeHistoryProjection({ owner: "owner", vaultEpoch: 1, ready: true, open: true,
+      surface: "one", conversations: rows, selected: null, pending: null, loading: false,
+      search: { query: "apple", pending: false, results: [{ conversation: rows[0], messageId: "m", excerpt: "apple", createdAt: null }],
+        error: false, incomplete: false, hasMore: false, limited: false, setQuery: vi.fn(), more: vi.fn(), retry: vi.fn() },
+      select: vi.fn(), create: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn() });
+    expect(projection.sections.find(section => section.id === "search-results")?.rows[0].label).toBe("apple");
+    expect(reads).toBe(0);
+  });
+
   it("never retargets native actions when activity order or the agent surface changes", async () => {
     const handles = new Map<string, string>();
     const rename = vi.fn(), remove = vi.fn();
@@ -64,7 +122,7 @@ describe("AgentHistorySidebar", () => {
   it("pins the main stream and keeps focused One chats chronological without smart category pills", async () => {
     const selectMain = vi.fn();
     const port = { owner: "test-owner", vaultEpoch: 1, ready: true, open: true, surface: "one" as const,
-      conversations: [{ ...conversations[0], id: "pinned" }, { ...conversations[0], id: "legacy", title: "One" },
+      conversations: [{ ...conversations[0], id: "pinned", is_main_chat: true }, { ...conversations[0], id: "legacy", title: "One", is_main_chat: null },
         { ...conversations[0], category: "Travel", category_source: "custom" as const }], selected: null, pending: null, loading: false,
       create: vi.fn(), select: vi.fn(), rename: vi.fn(), remove: vi.fn(), setOpen: vi.fn(),
       pinnedOne: { id: "pinned", selected: true, waiting: 2, select: selectMain } };
@@ -77,6 +135,10 @@ describe("AgentHistorySidebar", () => {
     const pin = sections[0].rows[0];
     expect(pin).toMatchObject({ label: "One", selected: true, trailing: "2" });
     expect(pin.deleteActionId).toBeUndefined();
+    const legacy = sections.flatMap(section => section.rows).find(row => row !== pin && row.label === "One");
+    expect(legacy).toBeDefined();
+    expect(legacy?.deleteActionId).toBeUndefined();
+    expect(legacy?.renameActionId).toBeUndefined();
     await actions.rows.get(pin.id)?.({ ...event, rowId: pin.id });
     expect(selectMain).toHaveBeenCalledOnce();
     expect(nativeHistoryProjection({ ...port, conversations: [] }).sections[0].rows[0].id).toBe(pin.id);
@@ -433,7 +495,8 @@ describe("AgentHistorySidebar", () => {
         conversations={[
           {
             id: "conv_one",
-            title: "One",
+            is_main_chat: true,
+            title: "Home",
             status: "active",
             message_count: 4,
             created_at: new Date().toISOString(),
@@ -441,6 +504,8 @@ describe("AgentHistorySidebar", () => {
             last_message_at: new Date().toISOString(),
           },
           ...conversations,
+          { ...conversations[0], id: "secondary", title: "  oNe " },
+          { ...conversations[0], id: "legacy", title: "One", is_main_chat: null },
         ]}
         activeConversationId="conv_one"
         pinnedOneConversationId="conv_one"
@@ -473,7 +538,11 @@ describe("AgentHistorySidebar", () => {
     expect(pinnedOne.compareDocumentPosition(newChat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(pinnedOne.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(todayList.compareDocumentPosition(search) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(todayList).queryByText("One")).toBeNull();
+    expect(within(todayList).getByText("One")).toBeInTheDocument();
+    expect(within(todayList).getByText("ONe")).toBeInTheDocument();
+    expect(within(todayList).getByRole("button", { name: "Open actions for ONe" })).toBeEnabled();
+    expect(within(todayList).queryByRole("button", { name: "Open actions for One" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Open actions for Main chat" })).toBeNull();
     expect(within(todayList).getByText("What needs a reply today?")).toBeInTheDocument();
 
     const rowActions = within(todayList).getByRole("button", { name: "Open actions for What needs a reply today?" });

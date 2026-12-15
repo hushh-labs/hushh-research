@@ -21,6 +21,7 @@ from hushh_mcp.services.connector_feature_admission import connector_feature_ena
 logger = logging.getLogger(__name__)
 
 STATE_EXECUTION_SURFACE = "temp:one_execution_surface"
+STATE_CHAT_INSPECTION = "temp:one_chat_inspection_invocation"
 STATE_EXTERNAL_READ = "temp:one_external_read_invocation"
 STATE_EXTERNAL_READ_CONTINUATION = "temp:one_external_read_model_continuation"
 STATE_OWNER_AVAILABILITY_ONLY = "temp:one_owner_availability_only_invocation"
@@ -140,6 +141,7 @@ DIRECT_MAIL_READ_TOOLS = frozenset(
     }
 )
 READ_TOOLS = {
+    "inspect_chat": None,
     MAIL_TOOL: "gmail_chat_reads",
     "gmail_search_mail": "gmail_chat_reads",
     "gmail_scan_receipts": "gmail_chat_reads",
@@ -882,6 +884,8 @@ def before_external_read_tool(tool: Any, args: dict, tool_context: Any) -> dict 
             tool_context.state[STATE_OWNER_AVAILABILITY_ONLY] = None
         if tool.name == "probe_private_connector":
             tool_context.state[STATE_PROBE_UNTRUSTED] = invocation
+        if tool.name == "inspect_chat":
+            tool_context.state[STATE_CHAT_INSPECTION] = invocation
     return None
 
 

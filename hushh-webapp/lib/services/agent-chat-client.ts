@@ -202,6 +202,8 @@ export function buildAgentUserMessageContent(
 }
 
 export type AgentChatConversation = {
+  /** Missing or null means the pod could not establish a role. */
+  is_main_chat?: boolean | null;
   id: string;
   title: string;
   category?: string | null;
@@ -514,6 +516,7 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "preferences.set_agent_name": "Rename agent",
   "preferences.set_reasoning_trace": "Toggle reasoning trace",
   "preferences.enable_notifications": "Enable notifications",
+  "chat.rename_conversation": "Refresh chat title",
   "chat.switch_conversation": "Switch chat",
   "chat.start_new": "Start new chat",
   "chat.clear_main": "Clear Main Chat",
@@ -531,6 +534,8 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
 };
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
+  "chat.start_new",
+  "chat.switch_conversation",
   "chat.clear_main",
   "chat.delete_conversation",
   "chat.clear_conversation",
@@ -4591,6 +4596,7 @@ export async function getAgentChatHistory(input: {
     throw error;
   }
   const payload = (await response.json()) as {
+    conversation_id?: unknown;
     messages?: Array<Omit<AgentChatMessage, "metadata"> & {
       metadata?: {
         kind?: string;
@@ -4616,13 +4622,20 @@ export async function getAgentChatHistory(input: {
     /** Shared requests whose access has ended: {bundle_id: "revoked" | "expired"}. */
     consentAccessEnded?: unknown;
   };
-  if (!Array.isArray(payload.messages)) {
-    const empty: AgentChatHistoryList = [];
-    Object.defineProperty(empty, "_pageMeta", {
-      value: { hasMore: false, oldestCursor: null },
-      enumerable: false,
-    });
-    return empty;
+  // A pending turn may have no messages. Verify the envelope even then, and
+  // reject a mixed page before filtering roles or caching any of its rows.
+  if (
+    !input.conversationId ||
+    payload?.conversation_id !== input.conversationId ||
+    !Array.isArray(payload.messages) ||
+    payload.messages.some((message) =>
+      message?.conversation_id !== input.conversationId ||
+      typeof message.id !== "string" || !message.id.trim() ||
+      typeof message.role !== "string" ||
+      typeof message.content !== "string"
+    )
+  ) {
+    throw new Error("Invalid chat history response.");
   }
   const limitUsed = input.limit ?? 50;
   const inferredHasMore =
@@ -4972,8 +4985,9 @@ export async function renameAgentChatConversation(input: {
 export async function deleteAgentChatConversation(input: {
   conversationId: string;
   vaultOwnerToken: string;
+  vaultKey: string;
 }): Promise<{ conversation_id: string; deleted: boolean }> {
-  const response = await ApiService.deleteAgentChatConversation(input);
+  const response = await sendWithChatKey(() => ApiService.deleteAgentChatConversation(input));
   if (!response.ok) {
     throw new Error(await readError(response));
   }
