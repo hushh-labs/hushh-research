@@ -145,6 +145,19 @@ WORK_DIR="$(mktemp -d /tmp/hussh-sandbox-reconcile.XXXXXX)"
 chmod 700 "${WORK_DIR}"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
+# Kubernetes consumes the signed index. Cloud Run records its executable
+# manifest, so pin that exact child before creating any dark resources.
+EDGE_IMAGE_REF="$IMAGE_REF"
+if [[ -n "$DARK_EDGE_TAG" ]]; then
+  [[ "$POD_REPO" == "us-central1-docker.pkg.dev/hushh-pda/one-pod-release/consent-protocol-pod" ]] || exit 1
+  gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+  docker buildx imagetools inspect --raw "$IMAGE_REF" > "$WORK_DIR/edge-manifest.json"
+  EDGE_IMAGE_REF="$(python3 scripts/ci/resolve-cloud-run-image.py \
+    --image-reference "$IMAGE_REF" --manifest-json "$WORK_DIR/edge-manifest.json" \
+    --sha "${EXPECTED_TAG:5:40}" --json-output "$WORK_DIR/edge-pin.json")"
+  [[ "$EDGE_IMAGE_REF" == "$POD_REPO@"* && "${EDGE_IMAGE_REF#*@}" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+fi
+
 CA_FILE="${WORK_DIR}/ca.crt"
 TOKEN_FILE="${WORK_DIR}/token"
 touch "${CA_FILE}" "${TOKEN_FILE}"
@@ -884,7 +897,7 @@ if [[ "${DEPLOY_ENV}" == "production" ]]; then
   EDGE_MEMORY="2Gi"
 fi
 
-echo "Reconciling Cloud Run ${EDGE_SERVICE} in ${PROJECT_ID} (${REGION}) with image ${IMAGE_REF}..."
+echo "Reconciling Cloud Run ${EDGE_SERVICE} in ${PROJECT_ID} (${REGION}) with image ${EDGE_IMAGE_REF}..."
 # Keep --max-instances=1 while _leases and _owner_locks remain process-local in edge_gateway_app.py.
 edge_flags=(--min-instances=1 --allow-unauthenticated)
 if [[ -n "$DARK_EDGE_TAG" ]]; then
@@ -893,7 +906,7 @@ fi
 gcloud run deploy "${EDGE_SERVICE}" \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
-  --image="${IMAGE_REF}" \
+  --image="${EDGE_IMAGE_REF}" \
   --command="/opt/venv/bin/uvicorn" \
   --args="hushh_mcp.services.agent_sandbox.edge_gateway_app:create_edge_gateway_from_env,--factory,--host,0.0.0.0,--port,8080" \
   --service-account="${EDGE_SA}" \
@@ -914,7 +927,7 @@ gcloud run deploy "${EDGE_SERVICE}" \
 
 if [[ -n "$DARK_EDGE_TAG" ]]; then
   DEPLOYED_EDGE_URL="$(python3 scripts/deploy/dark_sandbox_route.py --tag "$DARK_EDGE_TAG" \
-    --public "$PUBLIC_EDGE_REVISION" --image "$IMAGE_REF")"
+    --public "$PUBLIC_EDGE_REVISION" --image "$EDGE_IMAGE_REF")"
   [[ "$DEPLOYED_EDGE_URL" == "$EXISTING_EDGE_URL" ]] || exit 1
   curl -fsS --max-time 60 "${DEPLOYED_EDGE_URL}/health" >/dev/null
   exit 0
