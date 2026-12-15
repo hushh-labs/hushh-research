@@ -5,6 +5,7 @@ import { snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
 import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
 import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
+import { privateGoogleAccounts } from '@/lib/services/private-google-connections';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -338,9 +339,23 @@ export function CalendarAgentPage({
         toast.error('Unlock your vault to connect Google.', { className: presentationStyles.toast });
         return;
       }
+      // Adding or signing in again to one of the agent's other Calendar logins names that slot, exactly as the
+      // Connectors drawer does; the primary login is connected without one. Only Calendar access is requested.
+      let mailAccount: { mode: 'add' } | { mode: 'reconnect'; accountId: string; credentialId: string } | undefined;
+      if (additional && !accountId) mailAccount = { mode: 'add' };
+      else if (additional && accountId && accountId !== 'default') {
+        const held = (await privateGoogleAccounts('calendar').catch(() => [])).find(item => item.accountId === accountId);
+        if (!held || held.custody === 'hub' || !held.credentialId) {
+          activity.settled("blocked");
+          toast.error("This Calendar account could not be checked. Refresh and try again.", { className: presentationStyles.toast });
+          return;
+        }
+        mailAccount = { mode: 'reconnect', accountId: held.accountId, credentialId: held.credentialId };
+      }
       const outcome = await connectGoogleConnector('calendar', {
         // The shared flow asks for subscribed-calendar access with the first grant; so does the private one.
         ...(includeCalendarList ? { includeCalendarList: true } : {}),
+        ...(mailAccount ? { mailAccount } : {}),
         vaultOwnerCapability: vaultOwnerToken,
         confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
         isCurrent: () => activeOwnerIdRef.current === operationOwnerId,
