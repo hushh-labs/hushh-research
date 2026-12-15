@@ -3,6 +3,7 @@
   "rules": {
     "root-custom-property-write": {
       "components/app-ui/app-bottom-shell.tsx": 6,
+      "components/app-ui/app-profile-edge-gesture.tsx": 1,
       "components/keyboard-inset-manager.tsx": 1,
       "components/navbar.tsx": 1
     },

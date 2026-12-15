@@ -1,7 +1,7 @@
 "use client";
 
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { ChevronLeft } from "@/components/icons";
 import { usePathname } from "next/navigation";
@@ -80,17 +80,16 @@ function hasBlockingOverlay(): boolean {
 }
 
 function setIndicator(
-  indicator: HTMLElement | null,
+  root: HTMLElement,
   params: { active: boolean; offset?: number; y?: number },
 ) {
-  if (!indicator) return;
-  indicator.dataset.appProfileEdgeActive = params.active ? "true" : "false";
-  indicator.style.setProperty(
+  root.dataset.appProfileEdgeActive = params.active ? "true" : "false";
+  root.style.setProperty(
     "--app-profile-edge-offset",
     `${Math.max(0, params.offset ?? 0)}px`,
   );
-  indicator.style.setProperty("--app-profile-edge-y", `${params.y ?? -64}px`);
-  indicator.style.setProperty(
+  root.style.setProperty("--app-profile-edge-y", `${params.y ?? -64}px`);
+  root.style.setProperty(
     "--app-profile-edge-opacity",
     params.active ? "1" : "0",
   );
@@ -106,7 +105,6 @@ function consume(event: Event) {
  * a carousel, pager, input, or the app-owned extreme-left back gesture.
  */
 export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
-  const indicatorRef = useRef<HTMLDivElement | null>(null);
   const interfaceRevision = useInterfaceRevision();
   const pathname = usePathname() || "/";
 
@@ -120,7 +118,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       return;
     }
 
-    const indicator = indicatorRef.current;
+    const root = document.documentElement;
     let gesture: ProfileBodyGesture | null = null;
     let suppressedClick: { link: HTMLAnchorElement; expires: number } | null = null;
 
@@ -128,7 +126,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
     const reset = () => {
       if (!gesture) return;
       gesture = null;
-      setIndicator(indicator, { active: false });
+      setIndicator(root, { active: false });
       if (previewing) previewProfilePane({ phase: "cancel", distance: 0 });
       previewing = false;
     };
@@ -137,7 +135,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       reset();
       suppressedClick = null;
       gesture = { ...params, axis: "undecided" };
-      setIndicator(indicator, {
+      setIndicator(root, {
         active: true,
         y: Math.max(16, Math.min(window.innerHeight - 64, params.startY - 24)),
       });
@@ -175,7 +173,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
         1,
         Math.abs(deltaX) / INDICATOR_REVEAL_DISTANCE_PX,
       );
-      setIndicator(indicator, {
+      setIndicator(root, {
         active: true,
         offset: progress * INDICATOR_MAX_OFFSET_PX,
         y: Math.max(16, Math.min(window.innerHeight - 64, y - 24)),
@@ -201,7 +199,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
 
       if (current.axis === "horizontal" && (!current.link || shouldOpen)) consume(event);
       gesture = null;
-      setIndicator(indicator, { active: false });
+      setIndicator(root, { active: false });
       if (previewing) previewProfilePane({ phase: shouldOpen ? "commit" : "cancel", distance: horizontal });
       previewing = false;
       if (shouldOpen) {
@@ -355,16 +353,15 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       window.removeEventListener("touchmove", touchMove, true);
       window.removeEventListener("touchend", touchEnd, true);
       window.removeEventListener("touchcancel", reset, true);
-      indicator?.removeAttribute("data-app-profile-edge-active");
-      indicator?.style.removeProperty("--app-profile-edge-offset");
-      indicator?.style.removeProperty("--app-profile-edge-y");
-      indicator?.style.removeProperty("--app-profile-edge-opacity");
+      root.removeAttribute("data-app-profile-edge-active");
+      root.style.removeProperty("--app-profile-edge-offset");
+      root.style.removeProperty("--app-profile-edge-y");
+      root.style.removeProperty("--app-profile-edge-opacity");
     };
   }, [enabled, pathname, interfaceRevision]);
 
   return (
     <div
-      ref={indicatorRef}
       aria-hidden
       data-testid="app-profile-edge-indicator"
       className="pointer-events-none fixed right-0 top-0 z-[130] flex h-12 w-12 items-center justify-center rounded-l-2xl border border-border/60 bg-background/86 text-foreground shadow-lg backdrop-blur-xl transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none"

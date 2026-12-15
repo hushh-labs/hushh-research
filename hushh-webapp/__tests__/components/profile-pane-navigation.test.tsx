@@ -57,7 +57,6 @@ describe("Profile pane touch navigation", () => {
       fireEvent.touchMove(document, { touches: [{ identifier: 1, clientX: 180, clientY: 164 }] });
       fireEvent.touchEnd(document, { changedTouches: [{ identifier: 1, clientX: 150, clientY: 164 }] });
       expect(opened).not.toHaveBeenCalled();
-      expect(view.getByTestId("app-profile-edge-indicator").hasAttribute("data-app-profile-edge-active")).toBe(false);
       expect(document.documentElement.hasAttribute("data-app-profile-edge-active")).toBe(false);
     } finally {
       view.unmount();
@@ -132,10 +131,8 @@ describe("Profile pane touch navigation", () => {
     expect(cancellation).not.toHaveBeenCalled();
     expect(move.defaultPrevented).toBe(false);
     expect(
-      view.getByTestId("app-profile-edge-indicator").getAttribute("data-app-profile-edge-active"),
+      document.documentElement.getAttribute("data-app-profile-edge-active"),
     ).toBe("true");
-    expect(document.documentElement.hasAttribute("data-app-profile-edge-active")).toBe(false);
-    expect(document.documentElement.style.getPropertyValue("--app-profile-edge-offset")).toBe("");
 
     fireEvent.touchEnd(document, {
       changedTouches: [{ identifier: 7, clientX: 150, clientY: 162 }],
