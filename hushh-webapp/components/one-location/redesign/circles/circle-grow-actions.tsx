@@ -60,35 +60,20 @@ function growErrorMessage(error: unknown, fallback: string): string {
     : fallback;
 }
 
-/** Build the toast confirmation from actual added vs requested counts. */
-export function circleAddResultMessage(
-  addedCount: number,
-  requestedCount: number,
-): string {
-  if (addedCount === 0) return "No people were added.";
-  if (addedCount < requestedCount) {
-    return `Added ${addedCount} of ${requestedCount} people.`;
-  }
-  return addedCount === 1
-    ? "Added to the Circle."
-    : `${addedCount} people added to the Circle.`;
-}
-
-/** Show warning when nobody was added and success otherwise. */
 export function notifyCircleAddResult(
-  addedCount: number,
-  requestedCount: number,
-  fullMessage = circleAddResultMessage(addedCount, requestedCount),
+  added: number,
+  requested: number,
+  fullMessage = added === 1
+    ? "Added to the Circle."
+    : `${added} people added to the Circle.`,
 ): void {
   const options = { className: connectTypography.toast };
-  if (addedCount === 0) {
+  if (!added) {
     toast.warning("No people were added.", options);
     return;
   }
   toast.success(
-    addedCount < requestedCount
-      ? circleAddResultMessage(addedCount, requestedCount)
-      : fullMessage,
+    added < requested ? `Added ${added} of ${requested} people.` : fullMessage,
     options,
   );
 }

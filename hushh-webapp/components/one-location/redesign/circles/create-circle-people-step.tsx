@@ -31,7 +31,7 @@ export type CreateCirclePeopleProps = {
   circleName: string;
   active: boolean;
   onLoad: CirclePeoplePageLoader;
-  onAdd: (circleId: string, userIds: string[]) => Promise<unknown>;
+  onAdd: (circleId: string, userIds: string[]) => Promise<string[]>;
   onComplete: (circleId: string) => void;
   onBack: () => void;
   onSavingChange: (saving: boolean) => void;
@@ -114,7 +114,7 @@ export function useCreateCirclePeopleModel({ circleId, active, onLoad, onAdd, on
     try {
       const addedIds = addSelected ? await onAdd(circleId, selected) : null;
       if (mountedRef.current && lookup.current.circleId === circleId && lookup.current.ownerEpoch === ownerEpoch) {
-        if (addSelected && Array.isArray(addedIds)) {
+        if (addedIds) {
           notifyCircleAddResult(
             addedIds.length,
             selected.length,

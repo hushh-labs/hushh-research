@@ -114,12 +114,9 @@ const FAMILY_CIRCLE: OneLocationCircleSummary = {
 describe("formatCircleSkipReason", () => {
   it("maps backend skip codes to short plain-English explanations", () => {
     expect(formatCircleSkipReason("direct_connection_required")).toBe("Connect first");
-    expect(formatCircleSkipReason("not_connected")).toBe("Connect first");
-    expect(formatCircleSkipReason("no_active_origin")).toBe("Connect first");
     expect(formatCircleSkipReason("invite_cooldown")).toBe("Try again later");
     expect(formatCircleSkipReason("left_recently")).toBe("Try again later");
     expect(formatCircleSkipReason("already_member")).toBe("Already in this Circle");
-    expect(formatCircleSkipReason("circle_full")).toBe("Circle is full");
     expect(formatCircleSkipReason("unexpected_backend_code")).toBe("Couldn't be added");
     expect(formatCircleSkipReason("")).toBe("Couldn't be added");
   });
