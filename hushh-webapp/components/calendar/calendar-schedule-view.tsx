@@ -106,16 +106,12 @@ function factRows(state: BriefState): BriefItem[] {
     action: { kind: "overlap" as const, events: fact.events, segment: fact.segment } }));
 }
 
+/** One reads the day in the background. Nothing is drawn until there is something real to show, so the page never flashes or jumps. */
 function BriefPanel({ state, selectedKey, onSelect, onAction, busy }: { state: BriefState; selectedKey: string; onSelect: (key: string) => void; onAction: (item: BriefItem, trigger: HTMLButtonElement) => void; busy: boolean }) {
-  if (state.status === "idle") return null;
-  if (state.status === "loading") return <section className={styles.brief} aria-label="From One" aria-busy="true">
-    <header className={styles.briefHead}><p className={styles.briefSign} aria-hidden="true"><span>From</span> <span>🤫</span> <span>One</span></p></header>
-    <p className={styles.briefQuiet} role="status">Reading your day…</p>
-  </section>;
+  if (state.status === "idle" || state.status === "loading") return null;
   const own = state.status === "ready";
   const items = own ? state.items : factRows(state);
-  if (own && !items.length) return null;
-  if (!own && !items.length) return <section className={styles.brief} aria-label="From One"><p className={styles.briefQuiet} role="status">One’s suggestions aren’t available right now.</p></section>;
+  if (!items.length) return null;
   const selected = items.find(item => item.key === selectedKey) ?? items[0]!;
   return <section className={styles.brief} aria-labelledby="schedule-brief-sign" data-source={own ? "one" : "calendar"}>
     <header className={styles.briefHead}>
