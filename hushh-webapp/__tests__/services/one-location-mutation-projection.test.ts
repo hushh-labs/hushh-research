@@ -67,6 +67,33 @@ describe("authoritative location mutation publication", () => {
     expect(OneLocationStateResource.readPresentation("next-actor")).toBeNull();
   });
 
+  it("settles only the shares an emergency stop confirmed", async () => {
+    OneLocationStateResource.write("actor", state([grant("sos"), grant("other")]));
+    vi.mocked(apiJson).mockResolvedValueOnce({ revokedGrantIds: ["sos"] });
+    const consentEvents: unknown[] = [];
+    const onConsent = (event: Event) => consentEvents.push((event as CustomEvent).detail);
+    window.addEventListener(CONSENT_STATE_CHANGED_EVENT, onConsent);
+    await OneLocationService.stopEmergencySos("synthetic-token");
+    window.removeEventListener(CONSENT_STATE_CHANGED_EVENT, onConsent);
+    expect(OneLocationStateResource.readPresentation("actor")!.ownerGrants.map(row => [row.id, row.status]))
+      .toEqual([["sos", "revoked"], ["other", "active"]]);
+    expect(consentEvents).toEqual([{ reconcile: true, source: "location_stop" }]);
+  });
+
+  it.each(["account", "vault"])("does not repopulate a retired %s session after an emergency stop", async boundary => {
+    OneLocationStateResource.write("actor", state([grant("sos")]));
+    let finish!: (value: unknown) => void;
+    vi.mocked(apiJson).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const pending = OneLocationService.stopEmergencySos("synthetic-token");
+    if (boundary === "account") publishValidatedAuthSessionOwner("next-actor");
+    else advanceVaultSessionEpoch();
+    OneLocationStateResource.discard("actor");
+    finish({ revokedGrantIds: ["sos"] });
+    await pending;
+    expect(OneLocationStateResource.readPresentation("actor")).toBeNull();
+    expect(OneLocationStateResource.readPresentation("next-actor")).toBeNull();
+  });
+
   it.each(["account", "vault"])("does not repopulate a retired %s session after creating a share", async boundary => {
     OneLocationStateResource.write("actor", state([]));
     let finish!: (value: unknown) => void;

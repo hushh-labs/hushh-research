@@ -2566,16 +2566,34 @@ export class OneLocationService {
 
   static async stopEmergencySos(
     vaultOwnerToken: string,
+    options?: { grantIds?: readonly string[] },
   ): Promise<EmergencyStopResponse> {
+    const grantIds = options?.grantIds
+      ? Array.from(
+          new Set(
+            options.grantIds.map((id) => String(id).trim()).filter(Boolean),
+          ),
+        )
+      : undefined;
+    const actor = snapshotValidatedAuthSessionOwner();
+    const vaultEpoch = snapshotVaultSessionEpoch();
     const response = await apiJson<EmergencyStopResponse>(
       "/api/one/location/emergency-stop",
       {
         method: "POST",
         cache: "no-store",
         headers: jsonAuthHeaders(vaultOwnerToken),
+        ...(grantIds !== undefined ? { body: JSON.stringify({ grantIds }) } : {}),
       },
     );
-    announceFeedActivity();
+    if (actor && isValidatedAuthSessionOwnerCurrent(actor) && isVaultSessionEpochCurrent(vaultEpoch)) {
+      for (const id of response.revokedGrantIds ?? []) {
+        OneLocationStateResource.mergeOwnerGrant(actor.userId, { id, status: "revoked" });
+      }
+      CacheSyncService.onConsentMutated(actor.userId);
+      dispatchConsentStateChanged({ reconcile: true, source: "location_stop" });
+      announceFeedActivity();
+    }
     return response;
   }
 
