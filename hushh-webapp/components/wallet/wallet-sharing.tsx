@@ -164,7 +164,7 @@ export function WalletSharing({ cardDetails = false, active = true, getHistoryCo
     </section>
   );
 
-  return <div className={`${styles.content} ${presentationStyles.walletSurface} mx-auto w-full max-w-[820px] space-y-6 pb-4`} data-testid="wallet-sharing-content">
+  return <div className={`${styles.content} ${presentationStyles.walletSurface} w-full space-y-6 pb-4`} data-testid="wallet-sharing-content">
     {cardDetails ? <p className="text-xs text-muted-foreground">These recipients have Wallet-wide access, including this card.</p> : null}
     {!current ? <p role="status" className="text-sm text-muted-foreground">Loading shared access…</p> : current.error ? <div role="alert" className="space-y-3 rounded-2xl border border-border p-5"><p className="text-sm">Couldn&apos;t load shared access.</p><Button variant="secondary" size="compact" className={presentationStyles.quietAction} onClick={() => setRevision(value => value + 1)}>Try again</Button></div> : renderGroup(cardDetails ? "Wallet access" : "Wallet-wide access", current.grants, true)}
     {!cardDetails && owner && getHistoryContext ? <>

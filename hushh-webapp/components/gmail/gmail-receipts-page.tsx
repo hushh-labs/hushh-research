@@ -2495,7 +2495,9 @@ function MailPageContent({
   const content = (
     <AppPageShell ref={nativeFrame}
       as="div"
-      width="reading"
+      // The workspace shares Location's agent column with the top bar and the
+      // tab strip; setup and KYC keep the narrower reading measure.
+      width={journeyVariant === "workspace" && !standaloneKyc ? "agent" : "reading"}
       headerContentSpacing="compact"
       className={`${mailStyles.typography} ${journeyVariant === "workspace" && !standaloneKyc ? "" : mailStyles.fullPageTitle} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.5rem)]`}
       nativeTest={{
