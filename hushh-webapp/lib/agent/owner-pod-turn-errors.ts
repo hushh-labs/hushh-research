@@ -69,7 +69,7 @@ const PLACEMENT_MESSAGES: Readonly<Record<string, string>> = {
   byoc: "Your agent runs in your own cloud. Open chat again so this device can reach it directly.",
   pending: "Your agent is still being set up in your cloud. Chat opens here as soon as it is ready.",
   hussh_pods:
-    "Open Hosting in Profile to check your agent’s connection, then try again.",
+    "Chat is paused here until this device connects to your private agent. Open Hosting in Profile to reconnect, then try again.",
   unplaced: "Choose where your agent runs to start chatting. Open Hosting in Profile to pick a home for it.",
 };
 const PRIVATE_RUNTIME_GENERIC =
