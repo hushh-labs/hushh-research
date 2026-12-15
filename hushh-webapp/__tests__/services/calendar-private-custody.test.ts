@@ -4,6 +4,8 @@ const apiFetch = vi.hoisted(() => vi.fn());
 const ownerPodRequest = vi.hoisted(() => vi.fn());
 const privateStatus = vi.hoisted(() => vi.fn());
 const disconnectPrivate = vi.hoisted(() => vi.fn());
+const privateAccounts = vi.hoisted(() => vi.fn());
+const disconnectAccount = vi.hoisted(() => vi.fn());
 const session = vi.hoisted(() => ({ ownerId: "custody-owner" as string | undefined }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch, ownerPodRequest } }));
 const routingRead = vi.hoisted(() => vi.fn(async () => false));
@@ -16,6 +18,8 @@ vi.mock("@/lib/services/private-google-connections", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/services/private-google-connections")>()),
   privateGoogleStatus: privateStatus,
   disconnectPrivateGoogle: disconnectPrivate,
+  privateGoogleAccounts: privateAccounts,
+  disconnectPrivateGoogleAccount: disconnectAccount,
 }));
 
 import { resetConnectorCustodyForTests } from "@/lib/one/connector-custody";
@@ -43,6 +47,9 @@ describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () 
     ownerPodRequest.mockReset();
     privateStatus.mockReset();
     disconnectPrivate.mockReset();
+    // An agent that cannot list its accounts is the default; a test that lists them says so.
+    privateAccounts.mockReset().mockRejectedValue(new Error("Unsupported account list."));
+    disconnectAccount.mockReset();
     session.ownerId = "custody-owner";
     routingRead.mockReset().mockResolvedValue(false);
   });
@@ -136,6 +143,60 @@ describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () 
     });
     privateStatus.mockResolvedValue({ connectorId: "calendar", status: "absent", accessLevel: null, capabilities: { read: false, manage: false } });
     expect(await GoogleCalendarService.status("token", "custody-owner")).toMatchObject({ connected: false, accounts: [] });
+  });
+
+  describe("when the agent lists every Calendar login it holds", () => {
+    const login = (index: number, extra: object = {}) => ({
+      connectorId: "calendar", accountId: String(index).padStart(32, "a"), email: `person${index}@example.com`, provider: "google", status: "connected",
+      isDefault: index === 0, accessLevel: "manage", capabilities: { read: true, manage: true, calendarList: true },
+      credentialId: `0000000${index}-2222-4333-8444-555555555555`, ...extra,
+    });
+
+    it("names all of them, with the primary as default and the rest by their own id, and admits three", async () => {
+      privateAccounts.mockResolvedValue([login(0), login(1)]);
+      const status = await becomePrivateOwner();
+      expect(status.accounts).toEqual([
+        expect.objectContaining({ account_id: "default", google_email: "person0@example.com", connected: true, status: "connected" }),
+        expect.objectContaining({ account_id: login(1).accountId, google_email: "person1@example.com", connected: true }),
+      ]);
+      // The extra login is no longer "not checked", and the board may offer a third account.
+      expect(status).toMatchObject({ account_limit: 3, private_agent_required: true });
+      expect(status.unsupported_account_count).toBeUndefined();
+      expect(status.over_limit).toBeUndefined();
+    });
+
+    it("shows a signed-out login as needing sign-in, and four logins as over the limit", async () => {
+      privateAccounts.mockResolvedValue([login(0), login(1, { status: "needs_reauth", accessLevel: null, capabilities: { read: false, manage: false } }), login(2), login(3)]);
+      const status = await becomePrivateOwner();
+      expect(status.accounts?.[1]).toMatchObject({ connected: false, status: "needs_reauth" });
+      expect(status).toMatchObject({ over_limit: true, reason_code: "account_cap_exceeded" });
+    });
+
+    it("keeps reporting the extra logins as not checked when the agent cannot list them", async () => {
+      privateStatus.mockResolvedValue({ ...connected, unsupportedAccountCount: 1 });
+      apiFetch.mockResolvedValueOnce(shared({ private_agent_required: true }));
+      const status = await GoogleCalendarService.status("token", "custody-owner");
+      expect(status).toMatchObject({ account_limit: 1, unsupported_account_count: 1, reason_code: "calendar_account_unavailable" });
+      expect(status.accounts).toHaveLength(1);
+    });
+
+    it("disconnects the named login on the agent with its own credential, and never another", async () => {
+      privateAccounts.mockResolvedValue([login(0), login(1)]);
+      disconnectAccount.mockResolvedValue({ disconnected: true, providerRevoked: true });
+      await becomePrivateOwner();
+      await GoogleCalendarService.disconnect("token", "custody-owner", login(1).accountId);
+      expect(disconnectAccount).toHaveBeenCalledOnce();
+      expect(disconnectAccount).toHaveBeenCalledWith("calendar", login(1).accountId, login(1).credentialId);
+      // The primary is `default` on the board; the agent knows it by its own id.
+      disconnectAccount.mockClear();
+      await GoogleCalendarService.disconnect("token", "custody-owner", "default");
+      expect(disconnectAccount).toHaveBeenCalledWith("calendar", login(0).accountId, login(0).credentialId);
+      // An account the agent does not hold is refused, and nothing is disconnected.
+      disconnectAccount.mockClear();
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", "f".repeat(32))).rejects.toMatchObject({ reasonCode: "calendar_account_unavailable" });
+      expect(disconnectAccount).not.toHaveBeenCalled();
+      expect(disconnectPrivate).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps the shared connection for an owner whose Google the hub holds", async () => {
