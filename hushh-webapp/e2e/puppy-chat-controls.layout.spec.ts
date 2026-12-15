@@ -160,7 +160,7 @@ for (const [width, height, variant, top] of [
     if (width >= 640) {
       await expect(picker).toBeEnabled();
       const chip = (await picker.boundingBox())!;
-      expect(chip.height).toBe(36);
+      expect(chip.height).toBe(44);
       expect(chip.x).toBeGreaterThan(identity.x + identity.width);
       await picker.click();
       await page.getByRole("button", { name: "This machine", exact: true }).click();

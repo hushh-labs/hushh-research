@@ -466,7 +466,7 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
           type="button"
           size="default"
           variant="none"
-          className="w-full justify-center"
+          className="!min-h-11 w-full justify-center"
           data-consent-quiet-action="true"
           disabled={sending}
           onClick={() => setChanging((current) => !current)}
@@ -477,7 +477,7 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
           data-consent-role="compact-action"
           type="button"
           size="default"
-          className="w-full justify-center px-4"
+          className="!min-h-11 w-full justify-center px-4"
           disabled={!canSend}
           onClick={() => onSend({ scopes, purpose: reason.trim(), durationHours, priceBinding: price?.binding })}
         >

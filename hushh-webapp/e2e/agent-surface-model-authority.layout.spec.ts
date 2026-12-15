@@ -248,7 +248,7 @@ function renderScreen(mode: Mode, variant: Variant, width: number): string {
       <button type="button" data-testid="history-button" aria-label="Open chat history" class="${escapeHtml(SRC.header.historyClass)}"></button>
       <div data-agent-chat-header-region="identity" data-testid="agent-identity" class="${SRC.header.identityClass}">
         <div data-agent-chat-brand-tile data-testid="agent-brand-tile" class="${SRC.header.brandTileClass}">${brand}</div>
-        <div class="min-w-0">
+        <div data-agent-chat-identity-pill="true" class="min-w-0">
           <div data-testid="agent-name" data-profile-role="${SRC.header.nameRole}" class="${SRC.header.nameClass}">${escapeHtml(plan.name)}</div>
           ${subtitle ? `<p data-testid="agent-subtitle" class="${SRC.header.subtitleClass}"><span class="block truncate">${escapeHtml(subtitle)}</span></p>` : ""}
         </div>
@@ -293,8 +293,8 @@ function renderScreen(mode: Mode, variant: Variant, width: number): string {
    * turn in flight survives a glance at Puppy. The spec asserts both halves.
    */
   const oneTranscript = variant.welcomeName !== undefined ? `
-    <div class="${SRC.welcome.viewportClass} ${plan.oneTranscriptHidden}">
-      <div data-testid="one-transcript" class="${SRC.welcome.scrollClass}">
+    <div data-one-transcript-viewport="true" class="${SRC.welcome.viewportClass} ${plan.oneTranscriptHidden}">
+      <div role="region" data-testid="one-transcript" class="${SRC.welcome.scrollClass}">
         <div class="${SRC.welcome.transcriptColumnClass}">
           <section data-testid="welcome" class="${SRC.welcome.sectionClass}">
             <div class="${SRC.welcome.columnClass}">
@@ -321,7 +321,13 @@ function renderScreen(mode: Mode, variant: Variant, width: number): string {
       </div>
     </form>`;
 
-  return `${header}${puppySurface}${oneTranscript}${oneComposer}`;
+  if (variant.welcomeName === undefined) {
+    return `<section class="relative overflow-hidden">${header}${puppySurface}${oneTranscript}${oneComposer}</section>`;
+  }
+  // The floating header and scroll inset share a positioned split section.
+  return `
+    <section data-one-chat-split-section="true" data-agent-surface-mode="${mode}"
+      class="relative flex h-dvh min-w-0 flex-col overflow-hidden">${header}${oneTranscript}${oneComposer}</section>`;
 }
 
 const TOKENS = `

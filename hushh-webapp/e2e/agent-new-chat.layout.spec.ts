@@ -49,6 +49,43 @@ test.beforeAll(async () => {
 test.afterAll(() => { if (directory) fs.rmSync(directory, { recursive: true, force: true }); });
 
 for (const width of [375, 1440]) {
+  test(`One dims the top edge without fading the transcript at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 640 });
+    await page.setContent(`<style>${css}</style>
+      <section data-one-chat-split-section="true" data-agent-surface-mode="one" style="position:relative">
+        <header class="agent-chat-header" data-one-centered-header="true"><button>Menu</button></header>
+        <div data-one-transcript-viewport="true" data-infinity-scroll-active="true"
+          style="height:640px;background:#c69658;--infinity-top-edge:1;--infinity-bottom-edge:1"></div>
+      </section>`);
+    const header = page.locator("header");
+    const dim = () => header.evaluate(el => {
+      const veil = getComputedStyle(el, "::before");
+      return [veil.opacity, veil.backgroundImage, veil.pointerEvents];
+    });
+    expect((await dim())[0]).toBe("0");
+    await page.locator("section").evaluate(el => el.style.setProperty("--infinity-shell-top-edge", "1"));
+    for (const dark of [false, true]) {
+      await page.evaluate(enabled => document.documentElement.classList.toggle("dark", enabled), dark);
+      const [opacity, gradient, pointerEvents] = await dim();
+      expect(opacity).toBe("1");
+      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.28" : "0.12"})`);
+      expect(pointerEvents).toBe("none");
+      const mask = await page.locator("[data-one-transcript-viewport]").evaluate(el => getComputedStyle(el).maskImage);
+      expect(mask).toMatch(/^linear-gradient\(rgb\(0, 0, 0\) 0px/);
+      expect(mask).toContain("rgba(0, 0, 0, 0) 100%");
+      await page.locator("section").evaluate(el => {
+        el.dataset.agentSurfaceMode = "puppy";
+        el.style.setProperty("--infinity-puppy-top-edge", "0.5");
+      });
+      expect((await dim())[0]).toBe("0.5");
+      await page.locator("section").evaluate(el => { el.dataset.agentSurfaceMode = "one"; });
+      const box = await header.boundingBox();
+      expect(box).toMatchObject({ x: 0, y: 0, width });
+      await page.getByRole("button", { name: "Menu" }).click({ trial: true });
+      await page.screenshot({ path: testInfo.outputPath(dark ? "dark.png" : "light.png") });
+    }
+  });
+
   test(`One keeps progress above the transcript until the first token at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
     await page.clock.install();
@@ -95,7 +132,7 @@ for (const width of [375, 1440]) {
       const url = new URL(route.request().url());
       const json = (payload: unknown) => route.fulfill({ json: payload });
       if (url.pathname === "/new-chat-fixture") return route.fulfill({
-        contentType: "text/html",
+        contentType: "text/html; charset=utf-8",
         body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>`,
       });
       if (url.pathname === "/api/one/personal-agent/status") return json({ hostingMode: "shared" });
@@ -157,6 +194,10 @@ for (const width of [375, 1440]) {
     ];
     for (const { name, prompt, tool, label } of scenarios) {
       await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1");
+      const dock = page.getByTestId("agent-chat-composer");
+      await expect(dock).toBeVisible();
+      const bounds = (await dock.boundingBox())!;
+      expect(Math.abs(bounds.x + bounds.width / 2 - width / 2)).toBeLessThanOrEqual(1);
       await page.getByRole("textbox", { name: "Message One" }).fill(prompt);
       await page.getByRole("button", { name: "Send message", exact: true }).click();
       expect(pageErrors).toEqual([]);
@@ -184,8 +225,11 @@ for (const width of [375, 1440]) {
       }
 
       const firstToken = "Here is what I found.";
-      const tail = " This is the complete fixture answer.";
+      const tail = name === "simple"
+        ? " A comet is a small body of ice and dust that travels around the Sun.".repeat(70)
+        : " This is the complete fixture answer.";
       const pendingRow = transcript.locator('[data-message-role="assistant"]').last();
+      await expect(pendingRow).toHaveCSS("transform", "none");
       const pendingY = (await pendingRow.boundingBox())!.y;
       await emit(
         { type: "TEXT_MESSAGE_START", messageId: answerId, role: "assistant" },
@@ -209,6 +253,31 @@ for (const width of [375, 1440]) {
       await expect(transcript.getByText(firstToken + tail, { exact: true })).toBeVisible();
       await expect(subtitle).toHaveText("Ready");
       await expect(indicator).toHaveCount(0);
+      if (name === "simple") {
+        // Scroll a real prompt behind the header. The edge engine should
+        // darken only the overlay, never punch a hole in the transcript.
+        await page.clock.fastForward(1_000);
+        const promptBox = transcript.getByText(prompt, { exact: true });
+        // The virtual clock does not deliver native scroll events. Sample at the
+        // first real event, after the document capture listener has run.
+        const edge = await promptBox.evaluate(el => {
+          const region = el.closest('[role="region"]')!;
+          const header = document.querySelector(".agent-chat-header")!;
+          return new Promise<number>(resolve => {
+            region.addEventListener("scroll", () => {
+              resolve(Number(getComputedStyle(header, "::before").opacity));
+            }, { once: true });
+            region.scrollTop += el.getBoundingClientRect().top - 24;
+          });
+        });
+        await expect(page.locator("[data-one-transcript-viewport]")).toHaveAttribute("data-infinity-scroll-active", "true");
+        expect(edge).toBeGreaterThan(0);
+        expect((await promptBox.boundingBox())!.y).toBeCloseTo(24, -1);
+        for (const theme of ["light", "dark"]) {
+          await page.evaluate(theme => document.documentElement.classList.toggle("dark", theme === "dark"), theme);
+          await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`chat-edge-${theme}.png`) });
+        }
+      }
       if (name === "calendar") {
         savedTurn = { prompt, answer: firstToken + tail };
         await page.reload();
@@ -220,6 +289,52 @@ for (const width of [375, 1440]) {
         await expect(indicator).toHaveCount(0);
         await page.screenshot({ path: testInfo.outputPath("finished-reload.png") });
       }
+    }
+    // Replacing an unanswered turn owns one Stop receipt. The old turn must
+    // not insert a retryable assistant error in front of the new question.
+    {
+      const path = "**/agent-chat/runs/*/stop";
+      const queue = width === 1440;
+      if (queue) await page.evaluate(() => {
+        localStorage.setItem("CapacitorStorage.hushh_settings", JSON.stringify({ queueWhileReplying: true }));
+      });
+      let stops = 0;
+      await page.route(path, route => {
+        stops++;
+        return route.fulfill({ json: { stopped: true, returned: [] } });
+      });
+      await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1");
+      const composer = page.getByRole("textbox", { name: "Message One" });
+      await composer.fill("Start a draft.");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      await expect(indicator).toBeVisible();
+      await composer.fill("Use a shorter outline.");
+      const override = page.getByTestId("agent-chat-send-immediately");
+      if (queue) {
+        await expect(page.getByTitle("Queue message (Enter)")).toBeVisible();
+        await override.click();
+      } else {
+        await expect(override).toHaveCount(0);
+        await page.getByTitle("Send immediately (Enter)").click();
+      }
+      await expect.poll(() => stops).toBe(1);
+      await expect(transcript.getByText("Use a shorter outline.", { exact: true })).toHaveCount(1, { timeout: 1_000 });
+      await expect(transcript.getByText(/Stopped|Try again/i)).toHaveCount(0);
+      await expect(transcript.locator('[data-message-role="assistant"]')).toHaveCount(1);
+      await expect(indicator).toBeVisible();
+      await emit(
+        { type: "TEXT_MESSAGE_START", messageId: "replacement", role: "assistant" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: "replacement", delta: "Short outline." },
+        { type: "TEXT_MESSAGE_END", messageId: "replacement" },
+        { type: "RUN_FINISHED", threadId, runId },
+      );
+      await expect(transcript.getByText("Short outline.", { exact: true })).toHaveCount(1);
+      await expect(subtitle).toHaveText("Ready");
+      await expect(transcript.getByText(/Stopped|Try again/i)).toHaveCount(0);
+      await expect(transcript.getByRole("button", { name: "Regenerate response" })).toHaveCount(1);
+      expect(stops).toBe(1);
+      if (queue) await page.evaluate(() => localStorage.removeItem("CapacitorStorage.hushh_settings"));
+      await page.unroute(path);
     }
     // Do not send RUN_FINISHED. A forced reader close must not issue a
     // second Stop, including after an acknowledgement or a service failure.
@@ -257,7 +372,7 @@ test("owner AI identifies its provider in the header and a sheet-sized frame", a
   await page.route("http://localhost/**", async route => {
     const url = new URL(route.request().url());
     if (url.pathname === "/new-chat-fixture") return route.fulfill({
-      contentType: "text/html",
+      contentType: "text/html; charset=utf-8",
       body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>`,
     });
     if (url.pathname.startsWith("/one-presence/")) {
@@ -282,6 +397,26 @@ test("owner AI identifies its provider in the header and a sheet-sized frame", a
   expect(await modelText.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
 });
 
+test("a locked owner keeps the draft on this device", async ({ page }) => {
+  const turns: string[] = [];
+  await page.route("http://localhost/**", route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    if (url.pathname === "/new-chat-fixture") return route.fulfill({
+      contentType: "text/html; charset=utf-8",
+      body: `<!doctype html><meta charset="utf-8"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>`,
+    });
+    if (request.method() === "POST" && url.pathname.includes("agent-chat")) turns.push(url.pathname);
+    return route.fulfill({ json: {} });
+  });
+  await page.goto("http://localhost/new-chat-fixture?typing=1");
+  await page.getByRole("textbox", { name: "Message One" }).fill("Keep this private");
+  await page.getByRole("button", { name: "Send message", exact: true }).click();
+  await expect(page.getByText(/what you type stays on this device/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Unlock vault", exact: true })).toBeVisible();
+  expect(turns).toEqual([]);
+});
+
 for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, true, "Start new chat"], [1440, false, "Start new chat"]] as const) {
   test(`new chat resets and recovers after a failed turn at ${width}px (anonymous=${anonymous})`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 844 });
@@ -292,7 +427,7 @@ for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, 
     const history: string[] = [];
     await page.route("http://localhost/**", async route => {
       const url = new URL(route.request().url());
-      if (url.pathname === "/new-chat-fixture") return route.fulfill({ contentType: "text/html", body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>` });
+      if (url.pathname === "/new-chat-fixture") return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>` });
       if (url.pathname === "/api/one/personal-agent/status" && route.request().method() === "GET")
         return route.fulfill({ contentType: "application/json", body: JSON.stringify({ hostingMode: "shared" }) });
       if (url.pathname === "/api/one/agent-chat" && route.request().method() === "POST") {
@@ -318,7 +453,7 @@ for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, 
       }
       return route.fulfill({ contentType: "application/json", body: "{}" });
     });
-    await page.goto(`http://localhost/new-chat-fixture?anonymous=${anonymous ? 1 : 0}&long=${width === 393 ? 1 : 0}`);
+    await page.goto(`http://localhost/new-chat-fixture?typing=1&vault=${anonymous ? 0 : 1}&anonymous=${anonymous ? 1 : 0}&long=${width === 393 ? 1 : 0}`);
     if (!anonymous) {
       const greeting = page.getByRole("heading", { name: width === 393 ? /^Hi Alexandria/ : "Hi Test" });
       await expect(greeting).toBeVisible();
@@ -390,7 +525,10 @@ for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, 
       await page.keyboard.press("Escape");
     }
     expect(turns).toBe(2);
-    expect(history).toEqual([]);
+    // An unlocked owner can list their own threads from the drawer. Starting
+    // fresh must never request a prior transcript or read another owner.
+    if (anonymous) expect(history).toEqual([]);
+    else expect([...new Set(history)]).toEqual(["/api/one/agent-chat/conversations/new-chat-test-owner"]);
     expect(errors).toEqual([]);
     await page.screenshot({ path: testInfo.outputPath("new-chat-recovered.png") });
   });
@@ -398,7 +536,8 @@ for (const [width, anonymous, entry] of [[393, false, "Create new chat"], [768, 
 
 test("market gainers open Market stock details without leaving One chat", async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 844 });
-  const quoteTime = "2026-11-19T20:00:00Z";
+  // The chart merges today's quote into the series. Anchor the weekly sample to it.
+  const quoteTime = new Date().toISOString();
   const selectedReads: string[] = [];
   let marketReads = 0;
   let chatTurns = 0;
@@ -416,7 +555,7 @@ test("market gainers open Market stock details without leaving One chat", async 
   await page.route("http://localhost/**", async route => {
     const { pathname, searchParams } = new URL(route.request().url());
     if (pathname === "/new-chat-fixture") {
-      return route.fulfill({ contentType: "text/html", body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>` });
+      return route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>` });
     }
     if (pathname === "/api/one/personal-agent/status") return route.fulfill(json({ hostingMode: "shared" }));
     if (pathname.startsWith("/api/kai/market/insights/baseline/")) {
@@ -428,7 +567,7 @@ test("market gainers open Market stock details without leaving One chat", async 
       return route.fulfill(json({ quotes: [{ ...gainer, quoted_at: quoteTime }] }));
     }
     if (pathname.startsWith("/api/kai/market/history/")) {
-      selectedReads.push("history:" + searchParams.get("symbol"));
+      selectedReads.push(`history:${searchParams.get("symbol")}:${searchParams.get("period") ?? "1mo"}`);
       const date = Date.parse(quoteTime) / 1000;
       return route.fulfill(json({ points: [14, 3, 0].map((days, i) => ({ t: date - days * 86400, p: 16 + i })) }));
     }
@@ -461,7 +600,7 @@ test("market gainers open Market stock details without leaving One chat", async 
     return route.fulfill(json({}));
   });
 
-  await page.goto("http://localhost/new-chat-fixture?vault=1");
+  await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1");
   const chatUrl = page.url();
   const composer = page.getByRole("textbox", { name: "Message One" });
   await composer.fill("Show me today's top gainers");
@@ -469,14 +608,16 @@ test("market gainers open Market stock details without leaving One chat", async 
 
   const transcript = page.getByRole("region", { name: "Agent conversation history" });
   await expect(transcript.getByRole("heading", { name: "Top Gainers" })).toBeVisible();
-  await expect(transcript.getByText("Market gainers are unavailable right now.", { exact: true })).toBeVisible();
-  await transcript.getByRole("button", { name: "Retry market gainers", exact: true }).click();
+  await expect(transcript.getByText("Top Gainers are unavailable right now.", { exact: true })).toBeVisible();
+  await transcript.getByRole("button", { name: "Retry", exact: true }).click();
   await expect(transcript.getByText(/Saved prices/)).toBeVisible();
   expect(marketReads).toBe(2);
   expect(chatTurns).toBe(1);
   const row = transcript.getByRole("button", { name: /DEMO/ });
   await expect(row).toContainText("+9.50%");
-  expect(selectedReads).toEqual([]);
+  // The visible sparkline loads its price series. Opening the sheet should
+  // reuse it, adding only the intraday series and the selected company's news.
+  await expect.poll(() => selectedReads.slice()).toEqual(["history:DEMO:1mo"]);
   await row.click();
   const detail = page.getByRole("dialog", { name: "Sample Company", exact: true });
   await expect(detail.getByRole("region", { name: "Stock quote" })).toContainText("$18.25");
@@ -485,7 +626,7 @@ test("market gainers open Market stock details without leaving One chat", async 
   await expect(detail.getByRole("button", { name: "1W", exact: true })).toHaveAttribute("aria-pressed", "true");
   await expect(detail.getByRole("heading", { name: "Company facts" })).toBeVisible();
   await expect(detail.getByRole("region", { name: "Company news" })).toContainText("Sample Company reports quarterly results");
-  expect(selectedReads.sort()).toEqual(["history:DEMO", "news:DEMO"]);
+  expect(selectedReads.sort()).toEqual(["history:DEMO:1d", "history:DEMO:1mo", "news:DEMO"]);
   await expect(page).toHaveURL(chatUrl);
 
   await page.keyboard.press("Escape");
@@ -506,7 +647,7 @@ async function openNativeChat(page: Page, respond: (message: string) => string |
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
     if (pathname === "/new-chat-fixture") return route.fulfill({
-      contentType: "text/html",
+      contentType: "text/html; charset=utf-8",
       body: `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script>`,
     });
     if (pathname === "/fixture-pod/agent-chat/capabilities") return route.fulfill({
@@ -530,6 +671,9 @@ async function openNativeChat(page: Page, respond: (message: string) => string |
 }
 
 test("native chat keeps both answers in order when the next question is already queued", async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("CapacitorStorage.hushh_settings", JSON.stringify({ queueWhileReplying: true }));
+  });
   const first = "Which planet is closest to the Sun?";
   const second = "Which is the largest planet?";
   const replies = ["Mercury is the closest planet to the Sun.", "Jupiter is the largest planet."];

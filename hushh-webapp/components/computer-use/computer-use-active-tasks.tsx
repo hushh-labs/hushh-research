@@ -44,6 +44,7 @@ type ActiveTasksProps = {
 };
 
 type BrowserTimelineSlotsValue = Readonly<{
+  renderedTaskIds: ReadonlySet<string>;
   byMessageId: ReadonlyMap<string, ReactNode>;
   unanchored: ReactNode;
 }>;
@@ -91,6 +92,27 @@ export function BrowserTasksTimelineProvider(
     >
       {children}
     </OwnerBrowserTasks>
+  );
+}
+
+/** A persisted tool observation cannot operate a live browser. Retire the
+ * receipt only when this conversation actually renders the matching task. */
+export function BrowserTaskReceipt({ taskId, phase }: {
+  taskId: string;
+  phase: "running" | "needs_owner" | "halted" | "completed";
+}) {
+  const slots = useContext(BrowserTimelineSlotsContext);
+  if (slots?.renderedTaskIds.has(taskId)) return null;
+  const label = {
+    running: "Running",
+    needs_owner: "Waiting for you",
+    halted: "Paused",
+    completed: "Completed",
+  }[phase];
+  return (
+    <p className="ui-text-row-description text-muted-foreground">
+      Private Browser · Last update · {label}
+    </p>
   );
 }
 
@@ -607,6 +629,7 @@ function OwnerBrowserTasks({
       ),
       ...timelineLiveTasks,
     ];
+    const renderedTaskIds = new Set<string>();
     const byMessageLists = new Map<string, ReactNode[]>();
     const unanchoredNodes: ReactNode[] = [];
     if (ownerMatches) {
@@ -680,6 +703,7 @@ function OwnerBrowserTasks({
           byMessageLists.set(originalAnchorId, receipts);
         }
         const node = renderTaskRow(task, taskId === primaryTaskId);
+        renderedTaskIds.add(taskId);
         if (targetMessageId) {
           const existing = byMessageLists.get(targetMessageId) ?? [];
           existing.push(node);
@@ -694,6 +718,7 @@ function OwnerBrowserTasks({
       byMessageId.set(msgId, <>{nodes}</>);
     }
     const contextValue: BrowserTimelineSlotsValue = {
+      renderedTaskIds,
       byMessageId,
       unanchored: unanchoredNodes.length > 0 ? <>{unanchoredNodes}</> : null,
     };

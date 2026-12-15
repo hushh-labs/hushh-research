@@ -887,3 +887,78 @@ async def test_calendar_review_contract_requires_the_exact_supported_client_vers
 ):
     state, _ = pod_agent_chat.trusted_state(_turn(calendarReviewContract=contract), _owner())
     assert state["temp:one_calendar_review_contract"] is admitted
+
+
+async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancelling_it(
+    registry, monkeypatch
+):
+    import asyncio
+
+    from hushh_mcp.one_adk import pod_chat_transport as transport
+
+    owner = SimpleNamespace(owner="handoff-owner")
+    thread = "handoff-thread"
+    cleanup = asyncio.Event()
+    release = asyncio.Event()
+    order = []
+
+    async def previous():
+        registry.open_run(owner.owner, thread, "first", accepting=True)
+        try:
+            yield b"partial"
+            await cleanup.wait()
+        finally:
+            registry.close_run(owner.owner, thread, "first")
+        await release.wait()
+        order.append("settled")
+
+    async def replacement():
+        order.append("opened")
+        yield b"done"
+
+    def frames(source):
+        return transport.stream_pod_chat_frames(
+            source,
+            owner_id=owner.owner,
+            conversation_id=thread,
+            encode=lambda frame: frame,
+            is_terminal=lambda frame: frame == b"done",
+            busy_frame=lambda: b"busy",
+            error_frame=lambda _: b"error",
+        )
+
+    async def send():
+        return [frame async for frame in frames(replacement)]
+
+    first = frames(previous)
+    assert await anext(first) == b"partial"
+    await first.aclose()  # The browser can detach before the Pod releases its writer.
+    stranger = await pod_agent_chat.stop_agent_turn(thread, SimpleNamespace(owner="other"))
+    assert not stranger["stopped"]
+    assert await asyncio.wait_for(send(), 1) == [b"busy"]
+    assert (await pod_agent_chat.stop_agent_turn(thread, owner))["stopped"]
+    try:
+        cleanup.set()
+        await asyncio.sleep(0)
+        # The inbox closes before the final snapshot. Neither a repeated Stop nor
+        # an expired handoff can abort the writer during that window.
+        expired = transport.time.monotonic() + transport._STOP_HANDOFF_SECONDS + 1
+        with monkeypatch.context() as clock:
+            clock.setattr(transport, "time", SimpleNamespace(monotonic=lambda: expired))
+            assert (await pod_agent_chat.stop_agent_turn(thread, owner))["stopped"]
+            assert await asyncio.wait_for(send(), 1) == [b"busy"]
+        disconnected = asyncio.create_task(send())
+        await asyncio.sleep(0)
+        assert not disconnected.done()
+        disconnected.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await disconnected
+        waiting = asyncio.create_task(send())
+        await asyncio.sleep(0)
+        assert await asyncio.wait_for(send(), 1) == [b"busy"]
+        assert not order
+    finally:
+        release.set()
+    assert await asyncio.wait_for(waiting, 1) == [b"done"]
+    assert order == ["settled", "opened"]
+    assert not transport.turn_is_preparing(owner.owner, thread)

@@ -76,6 +76,20 @@ function fakeServer() {
 }
 
 describe("live turn queue", () => {
+  it("can still stop an owned turn after closing it to new offers", async () => {
+    const stop = vi.fn(async () => ({ stopped: true, returned: [] }));
+    const queue = new LiveTurnQueue({ ...fakeServer().ports, stop });
+    queue.begin("chat");
+    queue.stopAccepting();
+    expect(queue.liveConversationId).toBeNull();
+    expect(queue.hasActiveTurn).toBe(true);
+    expect(await queue.offer("late", "Later")).toBe("waiting");
+    expect(await queue.stop()).toEqual({ stopped: true, waiting: [] });
+    expect(stop).toHaveBeenCalledExactlyOnceWith("chat");
+    await queue.settle();
+    expect(queue.hasActiveTurn).toBe(false);
+  });
+
   it("queues while One streams and lands a message the turn took, once", async () => {
     const server = fakeServer();
     const queue = new LiveTurnQueue(server.ports);

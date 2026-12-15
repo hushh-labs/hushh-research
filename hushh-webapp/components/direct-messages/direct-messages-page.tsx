@@ -9,6 +9,7 @@ import { replaceMessageHistory } from "@/lib/direct-messages/message-history";
 import { beginReaction, reconcileReactions, settleReaction } from "@/lib/direct-messages/reaction-mutation";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { useMessageDraft } from "@/lib/direct-messages/use-message-draft";
+import { useConnectedPeopleSearch } from "@/lib/direct-messages/use-connected-people-search";
 import { MessagesDraftService, MessageDraftSessionExpiredError } from "@/lib/services/messages-draft-service";
 import { writeLastMessagesSelection, type LastMessagesSelection } from "@/lib/direct-messages/last-selection";
 
@@ -520,7 +521,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [newChatError, setNewChatError] = useState(false);
   const [lane, setLane] = useState<"people" | "circles">(restoredSelection?.lane ?? "people");
   const [circleThreadOpen, setCircleThreadOpen] = useState(false);
-  const [circleCount, setCircleCount] = useState(0);
+  const circleCountScope = useMemo(() => ({ userId, token: vault?.vaultOwnerToken, key: vault?.vaultKey }),
+    [userId, vault?.vaultOwnerToken, vault?.vaultKey]);
+  const [circleCountState, setCircleCountState] = useState<{ scope: object; value: number | null } | null>(null);
+  const setCircleCount = useCallback((value: number | null) => setCircleCountState({ scope: circleCountScope, value }), [circleCountScope]);
+  const circleCount = circleCountState?.scope === circleCountScope ? circleCountState.value : null;
   const [loadingInbox, setLoadingInbox] = useState(false);
   const [inboxError, setInboxError] = useState<string | null>(null);
   const [loadingThread, setLoadingThread] = useState(false);
@@ -1463,6 +1468,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       : threadError ? "direct_messages_read" : null,
   } as const;
   const normalizedInboxSearch = inboxSearch.trim().toLocaleLowerCase();
+  const connectedSearch = useConnectedPeopleSearch({ user, userId, query: normalizedInboxSearch, enabled: lane === "people" && !newChatOpen });
   const nextInboxCursor = storedInbox?.ownerId === userId ? storedInbox.nextCursor : null;
   useEffect(() => {
     if (lane === "people" && normalizedInboxSearch && nextInboxCursor && !loadingInbox && !refreshingInbox && !loadingInboxPage && !inboxPageError) {
@@ -1471,12 +1477,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, [lane, normalizedInboxSearch, nextInboxCursor, loadingInbox, refreshingInbox, loadingInboxPage, inboxPageError, loadInboxPage]);
   const visibleConversations = normalizedInboxSearch
     ? inboxItems.filter((conversation) =>
-        [conversationLabel(conversation), conversationPreview(conversation)]
+        [conversationLabel(conversation), conversationPreview(conversation), conversation.latestMessage && !conversation.latestMessage.deletedForEveryoneAt ? walletMessagePreview(conversation.latestMessage.content) : ""]
           .join(" ")
           .toLocaleLowerCase()
           .includes(normalizedInboxSearch),
       )
     : inboxItems;
+  const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
+  const connectedPeople = connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
+  const matchingNames = new Map<string, number>();
+  for (const name of [...visibleConversations.map(conversationLabel), ...connectedPeople.map(person => person.displayName || "Connection")]) {
+    const key = name.trim().toLocaleLowerCase();
+    matchingNames.set(key, (matchingNames.get(key) ?? 0) + 1);
+  }
+  const connectionEmails = new Map(connectedSearch.items.filter(person => person.publicPersonRef && person.email?.trim()).map(person => [person.publicPersonRef!, person.email!.trim()] as const));
+  const emailNames = new Map<string, number>();
+  for (const person of connectedSearch.items) {
+    if (!person.email?.trim()) continue;
+    const key = JSON.stringify([(person.displayName || "Connection").trim().toLocaleLowerCase(), person.email.trim().toLocaleLowerCase()]);
+    emailNames.set(key, (emailNames.get(key) ?? 0) + 1);
+  }
+  const duplicateNameEmail = (name: string, email?: string | null) => (matchingNames.get(name.trim().toLocaleLowerCase()) ?? 0) > 1 && email &&
+    email.toLocaleLowerCase() !== name.trim().toLocaleLowerCase() && emailNames.get(JSON.stringify([name.trim().toLocaleLowerCase(), email.toLocaleLowerCase()])) === 1 ? email : null;
 
   const openConversation = (conversation: DirectMessageConversation) => {
     // Reopening the active route can be a router no-op. Refresh its exact
@@ -1491,6 +1513,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     }
     if (onSelect) onSelect({ kind: "conversation", ref: conversation.id });
     else void navigateDirectMessage(router, { conversationId: conversation.id });
+  };
+
+  const openConnectedPerson = (person: ConnectionSummaryEntry) => {
+    if (!userId || ownerRef.current !== userId || !person.publicPersonRef) return;
+    if (!DirectMessagesResourceService.readThread(userId, `person:${person.publicPersonRef}`)) {
+      const session = DirectMessagesResourceService.beginRequest(userId);
+      DirectMessagesResourceService.writeThread(userId, session, `person:${person.publicPersonRef}`, {
+        ...EMPTY_THREAD, peerPersonRef: person.publicPersonRef,
+        peerDisplayName: person.displayName ?? null, peerPhotoUrl: person.photoUrl ?? null,
+      }, []);
+    }
+    setNewChatOpen(false);
+    if (requestedPersonRef === person.publicPersonRef || displayThread.peerPersonRef === person.publicPersonRef) {
+      void loadThread({ preserveMessages: isCurrentRead });
+      return;
+    }
+    if (onSelect) onSelect({ kind: "person", ref: person.publicPersonRef });
+    else void navigateDirectMessage(router, { personRef: person.publicPersonRef });
   };
 
   const backToConnections = () => {
@@ -2075,8 +2115,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         {
           value: "circles",
           label: "Circles",
-          accessibleLabel: `Circles ${circleCount}`,
-          badge: circleCount,
+          accessibleLabel: circleCount === null ? "Circles count unavailable" : `Circles ${circleCount}`,
+          badge: circleCount ?? "—",
         },
       ]}
     />
@@ -2174,7 +2214,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 </Button>
               </div>
             ) : null}
-            {!loadingInbox && !inboxError && !nextInboxCursor && visibleConversations.length === 0 ? (
+            {!loadingInbox && !inboxError && !nextInboxCursor && visibleConversations.length === 0 && (!normalizedInboxSearch || !connectedSearch.loading && !connectedSearch.error && !connectedSearch.tooLong && !connectedSearch.hasMore && connectedPeople.length === 0) ? (
               <div className={styles.emptyInbox}>
                 <MessageCircle className="h-7 w-7" aria-hidden="true" />
                 <h2>{inboxSearch ? "No matching chats" : "No chats yet"}</h2>
@@ -2185,6 +2225,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
             ) : null}
             {visibleConversations.map((conversation) => {
+              const email = duplicateNameEmail(conversationLabel(conversation), connectionEmails.get(conversation.peerPersonRef ?? ""));
               const active =
                 activeConversationId === conversation.id ||
                 requestedConversationId === conversation.id ||
@@ -2195,7 +2236,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               return (
                 <DirectMessageInboxRow
                   key={conversation.id}
-                  label={conversationLabel(conversation)}
+                  label={`${conversationLabel(conversation)}${email ? `, ${email}` : ""}`}
                   active={active}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
@@ -2219,6 +2260,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <span className={styles.conversationName}>
                       {conversationLabel(conversation)}
                     </span>
+                    {email ? <span className="text-xs text-muted-foreground">{email}</span> : null}
                     <span className={styles.conversationPreview}>
                       {conversationPreview(conversation)}
                     </span>
@@ -2236,6 +2278,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 </DirectMessageInboxRow>
               );
             })}
+            {normalizedInboxSearch ? <section aria-label="Connected people" className="px-3 py-2">
+              {connectedPeople.length ? <h2 className="mb-2 text-xs text-muted-foreground">Connected people</h2> : null}
+              {connectedSearch.loading ? <p role="status" className="text-sm text-muted-foreground">Searching connections…</p> : null}
+              {connectedSearch.tooLong ? <p role="status" className="text-sm text-muted-foreground">Use up to 160 characters to find connected people.</p> : null}
+              {connectedSearch.error ? <p role="status" className="text-sm text-muted-foreground">Connections could not be searched.</p> : null}
+              {connectedPeople.map(person => {
+                const name = person.displayName || "Connection";
+                const email = duplicateNameEmail(name, person.email?.trim());
+                return <PersonSelectionSurface key={person.userId} className={styles.newChatPerson} aria-label={`Message ${name}${email ? `, ${email}` : ""}`}
+                  disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
+                  <ConnectionPersonAvatar userId={person.userId} label={name} photoUrl={person.photoUrl} size="list" />
+                  <span><span className="block">{name}</span>{email ? <span className="block text-xs text-muted-foreground">{email}</span> : null}
+                    {!person.publicPersonRef ? <span className="block text-xs text-muted-foreground">Profile unavailable</span> : null}</span>
+                </PersonSelectionSurface>;
+              })}
+              {connectedSearch.hasMore || connectedSearch.error ? <Button type="button" variant="none" effect="fade" className={quietStyles.action}
+                disabled={connectedSearch.loading} onClick={connectedSearch.loadMore}>{connectedSearch.error ? "Retry connection search" : "Load more connections"}</Button> : null}
+            </section> : null}
             {nextInboxCursor ? <div className={styles.emptyInbox}>
               {loadingInboxPage ? <p role="status">{normalizedInboxSearch ? "Searching remaining chats…" : "Loading more chats…"}</p> : null}
               {inboxPageError ? <p role="status">{inboxPageError}</p> : null}
@@ -3069,26 +3129,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             ) : null}
             {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
               aria-label={`Message ${person.displayName || "connection"}`}
-              disabled={!person.publicPersonRef} onClick={() => {
-                if (!person.publicPersonRef) return;
-                if (userId && !DirectMessagesResourceService.readThread(userId, `person:${person.publicPersonRef}`)) {
-                  const session = DirectMessagesResourceService.beginRequest(userId);
-                  DirectMessagesResourceService.writeThread(userId, session, `person:${person.publicPersonRef}`, {
-                    ...EMPTY_THREAD, peerPersonRef: person.publicPersonRef,
-                    peerDisplayName: person.displayName ?? null, peerPhotoUrl: person.photoUrl ?? null,
-                  }, []);
-                }
-                setNewChatOpen(false);
-                if (
-                  (requestedPersonRef && requestedPersonRef === person.publicPersonRef) ||
-                  (displayThread.peerPersonRef && displayThread.peerPersonRef === person.publicPersonRef)
-                ) {
-                  void loadThread({ preserveMessages: isCurrentRead });
-                  return;
-                }
-                if (onSelect) onSelect({ kind: "person", ref: person.publicPersonRef });
-                else void navigateDirectMessage(router, { personRef: person.publicPersonRef });
-              }}>
+              disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
               <ConnectionPersonAvatar
                 userId={person.userId}
                 label={person.displayName || "Connection"}

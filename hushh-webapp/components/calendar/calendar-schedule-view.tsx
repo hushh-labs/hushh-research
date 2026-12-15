@@ -38,6 +38,15 @@ function periodHeading(period: SchedulePeriod, date: string, today: string): str
   return dateText(date, { weekday: "long", day: "numeric", month: "long", ...(date.slice(0, 4) !== today.slice(0, 4) ? { year: "numeric" } : {}) });
 }
 
+/** The calendar mark with today's day of the month inside it, as on a phone's calendar icon. */
+function TodayGlyph({ today }: { today: string }) {
+  const day = String(Number(today.slice(8)));
+  return <svg className={styles.dateGlyph} data-today-glyph={day} aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+    <rect x="3" y="4.5" width="18" height="16.5" rx="3" /><path d="M8 2.5v4M16 2.5v4M3 9.5h18" />
+    <text x="12" y="18.2" textAnchor="middle" fill="currentColor" stroke="none" fontSize="8.6" fontWeight="700" style={{ fontFamily: "inherit", fontVariantNumeric: "tabular-nums" }}>{day}</text>
+  </svg>;
+}
+
 function VideoGlyph() {
   return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="6" width="14" height="12" rx="3" /><path d="m16 10 6-3v10l-6-3" /></svg>;
 }
@@ -232,7 +241,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
           <h2 id="schedule-heading" className={styles.heroTitle}>{period === "week" ? periodHeading(period, date, today) : <time dateTime={period === "month" ? date.slice(0, 7) : date}>{periodHeading(period, date, today)}</time>}</h2>
           <p className={styles.heroSummary}>{loading && !board ? "Checking calendars…" : heroSummary}</p>
           <div className={styles.controls}>
-            <label className={styles.view}><CalendarDays aria-hidden /><select aria-label="Calendar view" value={select} disabled={props.disabled} onChange={event => props.onPeriod(event.target.value as SchedulePeriod)}>
+            <label className={styles.view}><TodayGlyph today={today} /><select aria-label="Calendar view" value={select} disabled={props.disabled} onChange={event => props.onPeriod(event.target.value as SchedulePeriod)}>
               <option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="free">Free time</option></select><ChevronRight aria-hidden /></label>
             <div className={styles.stepper}>
               <button type="button" className={styles.step} disabled={props.disabled} aria-label={`Previous ${stepUnit}`} onClick={() => step(-1)}><ChevronLeft aria-hidden className="size-4" /></button>

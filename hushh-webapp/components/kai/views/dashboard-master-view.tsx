@@ -62,7 +62,7 @@ import { AllocationSection } from "@/components/kai/charts/allocation-section";
 import { PortfolioAllocationBreakdown } from "@/components/kai/charts/portfolio-allocation-breakdown";
 import { SectorAllocationChart } from "@/components/kai/charts/sector-allocation-chart";
 import { HoldingDetailsDrawer } from "@/components/kai/holdings/holding-details-drawer";
-import { finiteNumber, toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
+import { finiteNumber, holdingsTotalForWeights, toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
 import { HoldingGainLoss } from "@/components/kai/holdings/holding-gain-loss";
 import { holdingTableColumns } from "@/components/kai/holdings/holding-table-columns";
 import { EditHoldingModal } from "@/components/kai/modals/edit-holding-modal";
@@ -172,8 +172,8 @@ const FINANCIAL_INTENT_MAP = [
   "analysis.decisions",
 ] as const;
 
-function formatPercent(value: number): string {
-  return `${value.toFixed(1)}%`;
+function formatPercent(value: number | null): string {
+  return value === null ? "—" : `${value.toFixed(1)}%`;
 }
 
 function compareHoldingsByMarketValueDesc<
@@ -939,11 +939,48 @@ export function DashboardMasterView({
       }));
   }, [activeSource, displayedPortfolio, sortedHoldingsDraft]);
 
+  const syntheticCashPosition = useMemo(() => {
+    if (isHoldingsEditing) return null;
+    const cashAmount = model.canonicalModel.totals.cashValue;
+    if (!Number.isFinite(cashAmount) || cashAmount <= 0) return null;
+    const hasExplicitCash = sourceHoldingRows.some(
+      (holding) =>
+        !holding.pending_delete &&
+        (holding.is_cash_equivalent === true ||
+          String(holding.symbol || "").trim().toUpperCase() === "CASH"),
+    );
+    if (hasExplicitCash) return null;
+    const syntheticCashEntry: ManagedHolding = {
+      client_id: "synthetic-cash-balance",
+      symbol: "CASH",
+      name: "Cash & Money Market Sweep",
+      quantity: cashAmount,
+      price: 1,
+      market_value: cashAmount,
+      cost_basis: cashAmount,
+      unrealized_gain_loss: 0,
+      unrealized_gain_loss_pct: 0,
+      is_cash_equivalent: true,
+      asset_type: "Cash & Cash Equivalents",
+      sector: "Cash & Cash Equivalents",
+      currency: resolvePortfolioCurrency(displayedPortfolio),
+      pending_delete: false,
+    };
+    return groupHoldingPositions([syntheticCashEntry])[0] ?? null;
+  }, [
+    displayedPortfolio,
+    isHoldingsEditing,
+    model.canonicalModel.totals.cashValue,
+    sourceHoldingRows,
+  ]);
+
   const allocationFilteredHoldingRows = useMemo(() => {
     const positions = groupHoldingPositions(sourceHoldingRows).sort(
       compareHoldingsByMarketValueDesc,
     );
-    if (!selectedAllocationName) return positions;
+    if (!selectedAllocationName) {
+      return syntheticCashPosition ? [...positions, syntheticCashPosition] : positions;
+    }
     const selectedSymbols = new Set(
       model.canonicalModel.positions
         .filter((position) => {
@@ -976,35 +1013,15 @@ export function DashboardMasterView({
     // If the user selected the Cash filter and cash is counted in the portfolio total
     // (via account_summary.cash_balance) without an explicit holding row, synthesize a
     // read-only Cash & Sweep row so the Cash tab never says "No results found".
-    if (selectedAllocationName === "Cash" && filtered.length === 0) {
-      const cashAmount = model.canonicalModel.totals.cashValue;
-      if (Number.isFinite(cashAmount) && cashAmount > 0) {
-        const syntheticCashEntry: ManagedHolding = {
-          client_id: "synthetic-cash-balance",
-          symbol: "CASH",
-          name: "Cash & Money Market Sweep",
-          quantity: cashAmount,
-          price: 1,
-          market_value: cashAmount,
-          cost_basis: cashAmount,
-          unrealized_gain_loss: 0,
-          unrealized_gain_loss_pct: 0,
-          is_cash_equivalent: true,
-          asset_type: "Cash & Cash Equivalents",
-          sector: "Cash & Cash Equivalents",
-          currency: resolvePortfolioCurrency(displayedPortfolio),
-          pending_delete: false,
-        };
-        return groupHoldingPositions([syntheticCashEntry]);
-      }
+    if (selectedAllocationName === "Cash" && filtered.length === 0 && syntheticCashPosition) {
+      return [syntheticCashPosition];
     }
     return filtered;
   }, [
-    displayedPortfolio,
     model.canonicalModel.positions,
-    model.canonicalModel.totals.cashValue,
     selectedAllocationName,
     sourceHoldingRows,
+    syntheticCashPosition,
   ]);
 
   const mobileHoldingRows = useMemo(() => {
@@ -1649,29 +1666,32 @@ export function DashboardMasterView({
     );
   }, []);
 
-  const holdingsTableDenominator = useMemo(() => {
-    const activeTotal = sourceHoldingRows
-      .filter((holding) => !holding.pending_delete)
-      .reduce((sum, holding) => sum + Number(holding.market_value || 0), 0);
-    if (activeTotal > 0) return activeTotal;
-    return sourceHoldingRows.reduce(
-      (sum, holding) => sum + Number(holding.market_value || 0),
-      0,
-    );
-  }, [sourceHoldingRows]);
+  const holdingsTableDenominator = useMemo(
+    () =>
+      holdingsTotalForWeights(
+        syntheticCashPosition ? [...sourceHoldingRows, syntheticCashPosition] : sourceHoldingRows,
+      ),
+    [sourceHoldingRows, syntheticCashPosition],
+  );
 
   const selectedHolding = useMemo(() => {
-    const holding = groupHoldingPositions(sourceHoldingRows).find((row) => row.client_id === selectedHoldingId);
+    const holding =
+      syntheticCashPosition && selectedHoldingId === syntheticCashPosition.client_id
+        ? syntheticCashPosition
+        : groupHoldingPositions(sourceHoldingRows).find((row) => row.client_id === selectedHoldingId);
     return holding ? toHoldingViewModel(holding, holdingsTableDenominator, {
       source: activeSource === "statement" ? "Statement" : "Linked account",
       valuationKind: activeSource === "statement" ? "statement" : "linked",
       statementAsOf: activeSource === "statement" ? displayedPortfolio?.account_info?.statement_period_end : null,
     }) : null;
-  }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator, activeSource, displayedPortfolio]);
+  }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator, activeSource, displayedPortfolio, syntheticCashPosition]);
   const selectedEntries = useMemo(() => {
-    const position = groupHoldingPositions(sourceHoldingRows).find(row => row.client_id === selectedHoldingId);
+    const position =
+      syntheticCashPosition && selectedHoldingId === syntheticCashPosition.client_id
+        ? syntheticCashPosition
+        : groupHoldingPositions(sourceHoldingRows).find(row => row.client_id === selectedHoldingId);
     return (position?.entries ?? []).map(row => toHoldingViewModel(row, holdingsTableDenominator));
-  }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator]);
+  }, [sourceHoldingRows, selectedHoldingId, holdingsTableDenominator, syntheticCashPosition]);
   const loadHoldingHistory = useStockHistoryLoader(userId);
 
   const openHoldingEntries = useCallback((holdingId: string) => {
@@ -2430,6 +2450,43 @@ export function DashboardMasterView({
                 </SurfaceInset>
               ) : null}
 
+              {!isHoldingsEditing && (model.allocation.length > 1 || Boolean(syntheticCashPosition)) ? (
+                <div
+                  className="flex flex-wrap items-center gap-1.5"
+                  role="group"
+                  aria-label="Filter holdings by asset class"
+                  data-testid="holdings-bucket-filters"
+                >
+                  {[
+                    { key: null as string | null, label: "All" },
+                    ...Array.from(
+                      new Set([
+                        ...model.allocation.map((entry) => entry.name),
+                        ...(syntheticCashPosition ? ["Cash"] : []),
+                      ]),
+                    ).map((bucket) => ({ key: bucket, label: bucket })),
+                  ].map((option) => {
+                    const active = selectedAllocationName === option.key;
+                    return (
+                      <button
+                        key={option.label}
+                        type="button"
+                        onClick={() => setSelectedAllocationName(option.key)}
+                        aria-pressed={active}
+                        className={cn(
+                          "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
+                          active
+                            ? "border-foreground bg-foreground text-background"
+                            : "border-border/70 bg-background/80 text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {option.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
               <div className="relative md:hidden">
                 <Search className="pointer-events-none absolute left-3.5 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
@@ -2512,7 +2569,9 @@ export function DashboardMasterView({
                 open={Boolean(selectedHolding) && !isModalOpen && !entriesOpenedFrom}
                 holding={selectedHolding}
                 entries={selectedEntries}
-                canManageHoldings={canEditStatement}
+                canManageHoldings={
+                  canEditStatement && selectedHoldingId !== "synthetic-cash-balance"
+                }
                 onManageEntries={() => {
                   if (!isHoldingsEditing) {
                     const committed = lastCommittedHoldingsPortfolioRef.current;
@@ -2719,7 +2778,17 @@ export function DashboardMasterView({
         setIsHoldingsEditing(true);
       } });
       const key = `${activeSource}:${activeStatementSnapshotId}:${holdingsSearch}`, page = nativePage.key === key ? Math.min(nativePage.page, Math.max(0, Math.ceil(mobileHoldingRows.length / 40) - 1)) : 0;
-      const rows: NativeWorkspaceSurfaceRow[] = mobileHoldingRows.slice(page * 40, (page + 1) * 40).map(holding => ({ key: `holding:${holding.client_id}`, label: holding.symbol || "Holding", detail: `${holding.name || "Unnamed security"}${holding.entries.length > 1 ? ` · ${holding.entries.length} entries` : ""} · ${formatSavedPortfolioMoney(Number(holding.market_value || 0), holding.currency || holding.iso_currency_code || portfolioCurrency)} · ${formatPercent(holdingsTableDenominator > 0 ? Number(holding.market_value || 0) / holdingsTableDenominator * 100 : 0)}`, web: true, run: () => setSelectedHoldingId(holding.client_id) }));
+      const rows: NativeWorkspaceSurfaceRow[] = mobileHoldingRows.slice(page * 40, (page + 1) * 40).map(holding => {
+        const view = toHoldingViewModel(holding, holdingsTableDenominator);
+        const entries = holding.entries.length > 1 ? ` · ${holding.entries.length} entries` : "";
+        return {
+          key: `holding:${holding.client_id}`,
+          label: holding.symbol || "Holding",
+          detail: `${view.name}${entries} · ${formatSavedPortfolioMoney(view.marketValue, view.currency || portfolioCurrency)} · ${formatPercent(view.portfolioWeightPct)}`,
+          web: true,
+          run: () => setSelectedHoldingId(holding.client_id),
+        };
+      });
       if (!rows.length) rows.push({ key: "holdings-empty", label: holdingsSearch ? "No matching holdings." : "No positions are available in this source." });
       if (page > 0) rows.push({ key: "holdings-previous", label: "Previous holdings", run: () => setNativePage({ key, page: page - 1 }) });
       if ((page + 1) * 40 < mobileHoldingRows.length) rows.push({ key: "holdings-next", label: "More holdings", run: () => setNativePage({ key, page: page + 1 }) });

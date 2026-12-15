@@ -6,6 +6,7 @@ import { connectionAvatarInitials } from "@/components/connections/connection-pe
 import { overviewFacts } from "@/components/kai/views/portfolio-display-facts";
 import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
 import { sinceBought } from "@/lib/kai/portfolio-performance";
+import { localCompanyMark, matchesLocalCompanyMark } from "@/lib/kai/company-mark";
 import type { PortfolioData } from "@/components/kai/types/portfolio";
 import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
 
@@ -49,9 +50,9 @@ describe("Issue #10926 Finance P0 fixes", () => {
       { symbol: "KO", name: "Coca-Cola", market_value: 10_000, sector: "Consumer Staples" },
       { symbol: "JNJ", name: "Johnson & Johnson", market_value: 10_000, sector: "Health Care" },
       { symbol: "PG", name: "Procter & Gamble", market_value: 10_000, sector: "Consumer Staples" },
-      { symbol: "NEE", name: "NextEra Energy", market_value: 10_000, sector: "Utilities" },
-      { symbol: "SCHD", name: "Schwab Dividend ETF", market_value: 10_000, sector: "Dividend Equity ETF" },
-      { symbol: "BND", name: "Vanguard Total Bond ETF", market_value: 10_348.5, asset_type: "fixed_income" },
+      { symbol: "VZ", name: "Verizon Communications", market_value: 10_000, sector: "Communication Services" },
+      { symbol: "T", name: "AT&T Inc.", market_value: 10_000, sector: "Communication Services" },
+      { symbol: "DUK", name: "Duke Energy", market_value: 10_348.5, sector: "Utilities" },
     ];
     expect(derivePortfolioRiskBucket(sixDividendConservative)).toBe("conservative");
   });
@@ -159,5 +160,10 @@ describe("Issue #10926 Finance P0 fixes", () => {
     expect(facts.change).toBeCloseTo(bought!.gain, 2);
     expect(facts.changePct).toBeCloseTo(bought!.pct!, 2);
     expect(facts.unitemizedBalance).toBeCloseTo(6_896.64, 2);
+  });
+
+  it("provides a local SPDR mark for SPY so ETF avatars never render blank white", () => {
+    expect(localCompanyMark("SPY")).toBe("/brand/holdings/spdr.svg");
+    expect(matchesLocalCompanyMark("SPY", "SPDR S&P 500 ETF Trust")).toBe(true);
   });
 });

@@ -7,9 +7,9 @@ import { parseLastMessagesSelection, readLastMessagesSelection, writeLastMessage
 import { dispatchCircleChatChanged } from "@/lib/circle-chat/events";
 import { ONE_LOCATION_STATE_CHANGED_EVENT } from "@/lib/one-location/one-location-state-events";
 
-const mocks = vi.hoisted(() => ({ listCircles: vi.fn(), startChat: vi.fn(), stopChat: vi.fn() }));
+const mocks = vi.hoisted(() => ({ ownerId: "viewer", listCircles: vi.fn(), startChat: vi.fn(), stopChat: vi.fn() }));
 
-vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { uid: "viewer" }, userId: "viewer" }) }));
+vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { uid: mocks.ownerId }, userId: mocks.ownerId }) }));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
@@ -34,6 +34,7 @@ const circle = (id: string) => ({ id, name: id, kind: "custom", role: "owner", m
 
 describe("CircleMessagesPane saved selection", () => {
   beforeEach(() => {
+    mocks.ownerId = "viewer";
     window.sessionStorage.clear();
     mocks.listCircles.mockReset();
     mocks.startChat.mockClear();
@@ -227,6 +228,73 @@ describe("CircleMessagesPane saved selection", () => {
       "/one/connect?tab=circles&action=circle-detail&circleId=room",
     );
   });
+
+  it("reports an unknown Circle count until an authoritative empty result arrives", async () => {
+    const count = vi.fn();
+    let finish!: (items: ReturnType<typeof circle>[]) => void;
+    mocks.listCircles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<CircleMessagesPane active onCircleCountChange={count} />);
+    expect(count).toHaveBeenLastCalledWith(null);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading circles");
+    expect(screen.queryByText("No circles yet")).not.toBeInTheDocument();
+    await act(async () => finish([]));
+    expect(count).toHaveBeenLastCalledWith(0);
+    expect(screen.getByText("No circles yet")).toBeVisible();
+  });
+
+  it("retains the last admitted Circle count while refresh fails and recovers on retry", async () => {
+    const count = vi.fn();
+    let fail!: (error: Error) => void;
+    mocks.listCircles.mockResolvedValueOnce([circle("room"), circle("family")])
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { fail = reject; }))
+      .mockResolvedValueOnce([circle("room")]);
+    render(<CircleMessagesPane active onCircleCountChange={count} />);
+    await screen.findByRole("button", { name: "room 2 members" });
+    expect(count).toHaveBeenLastCalledWith(2);
+    fireEvent.click(screen.getByRole("button", { name: "Refresh circles" }));
+    expect(screen.getByRole("button", { name: "Refresh circles" })).toHaveAttribute("aria-busy", "true");
+    expect(count).toHaveBeenLastCalledWith(2);
+    await act(async () => fail(new Error("synthetic refresh failure")));
+    expect(count).toHaveBeenLastCalledWith(2);
+    expect(screen.getByRole("button", { name: "room 2 members" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(count).toHaveBeenLastCalledWith(1));
+  });
+
+  it.each(["owner", "token", "key"] as const)("retires a Circle count when its %s changes and rejects the previous read", async change => {
+    const { VaultContext } = await import("@/lib/vault/vault-context");
+    const count = vi.fn();
+    let finishOld!: (items: ReturnType<typeof circle>[]) => void;
+    let finishNew!: (items: ReturnType<typeof circle>[]) => void;
+    mocks.listCircles.mockResolvedValueOnce([circle("old")])
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+    const vault = { vaultOwnerToken: "old-token", vaultKey: "old-key" };
+    const renderPane = (value: typeof vault) => <VaultContext.Provider value={value as never}>
+      <CircleMessagesPane active onCircleCountChange={count} />
+    </VaultContext.Provider>;
+    const view = render(renderPane(vault));
+    await screen.findByRole("button", { name: "old 2 members" });
+    fireEvent.click(screen.getByRole("button", { name: "Refresh circles" }));
+    await waitFor(() => expect(mocks.listCircles).toHaveBeenCalledTimes(2));
+    if (change === "owner") mocks.ownerId = "next-owner";
+    const nextVault = {
+      vaultOwnerToken: change === "token" ? "next-token" : vault.vaultOwnerToken,
+      vaultKey: change === "key" ? "next-key" : vault.vaultKey,
+    };
+    view.rerender(renderPane(nextVault));
+    expect(count).toHaveBeenLastCalledWith(null);
+    expect(screen.queryByRole("button", { name: "old 2 members" })).not.toBeInTheDocument();
+    expect(screen.queryByText("No circles yet")).not.toBeInTheDocument();
+    await waitFor(() => expect(mocks.listCircles).toHaveBeenCalledTimes(3));
+    await act(async () => finishOld([circle("retired")]));
+    expect(count).toHaveBeenLastCalledWith(null);
+    await act(async () => finishNew([circle("current"), circle("second")]));
+    await screen.findByRole("button", { name: "current 2 members" });
+    expect(count).toHaveBeenLastCalledWith(2);
+    expect(screen.queryByRole("button", { name: "retired 2 members" })).not.toBeInTheDocument();
+  });
+
 
   it("offers an Unlock One CTA when vault credentials are locked", async () => {
     const { VaultContext } = await import("@/lib/vault/vault-context");

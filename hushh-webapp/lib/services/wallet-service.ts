@@ -580,11 +580,32 @@ export class WalletService {
   static async getCard(
     params: VaultContextParams & { cardId: string },
   ): Promise<{ summary: WalletCardSummary; secrets: WalletCardSecrets } | null> {
+    return this.cardFromDomain(await this.loadDomain(params), params.cardId);
+  }
+
+  /** Match and reveal from the same authenticated snapshot. A choice contains metadata only. */
+  static async resolveCardForReveal(params: VaultContextParams, reference: string) {
     const data = await this.loadDomain(params);
+    const summaries = summariesFromDomain(data);
+    if (!summaries.length) return { status: "empty" } as const;
+    const ref = reference.trim().toLowerCase();
+    const matches = ref ? summaries.filter(card =>
+      card.cardId.toLowerCase() === ref ||
+      card.nickname.trim().toLowerCase() === ref ||
+      (/^\d{4}$/.test(ref) && card.last4 === ref),
+    ) : [];
+    const [match] = matches;
+    if (!match) return { status: "not_found" } as const;
+    if (matches.length > 1) return { status: "choose", summaries: matches } as const;
+    const card = this.cardFromDomain(data, match.cardId);
+    return card ? { status: "ready", card } as const : { status: "unavailable" } as const;
+  }
+
+  private static cardFromDomain(data: Record<string, unknown> | null, cardId: string) {
     const summaryBranch = isRecord(data?.summary) ? data.summary : {};
     const secretsBranch = isRecord(data?.secrets) ? data.secrets : {};
-    const summary = toSummary(params.cardId, summaryBranch[params.cardId]);
-    const rawSecrets = secretsBranch[params.cardId];
+    const summary = toSummary(cardId, summaryBranch[cardId]);
+    const rawSecrets = secretsBranch[cardId];
     if (!summary || !isRecord(rawSecrets)) return null;
     return {
       summary,

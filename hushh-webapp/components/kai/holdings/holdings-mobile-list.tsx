@@ -10,7 +10,7 @@ import {
   type HoldingMobileCardViewModel,
 } from "@/components/kai/holdings/holding-mobile-card";
 import { HoldingDetailsDrawer } from "@/components/kai/holdings/holding-details-drawer";
-import { finiteNumber, toHoldingViewModel, type HoldingsListItem } from "@/components/kai/holdings/holding-view-model";
+import { holdingsTotalForWeights, toHoldingViewModel, type HoldingsListItem } from "@/components/kai/holdings/holding-view-model";
 import { cn } from "@/lib/utils";
 
 type HoldingsFilter = "all" | "winners" | "losers" | "cash";
@@ -53,23 +53,17 @@ export function HoldingsMobileList({
   const [selectedHoldingId, setSelectedHoldingId] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  const totalMarketValue = useMemo(() => {
-    const activeTotal = holdings
-      .filter((holding) => !holding.pending_delete)
-      .reduce((sum, holding) => sum + (finiteNumber(holding.market_value) ?? 0), 0);
-    if (activeTotal > 0) return activeTotal;
-    return holdings.reduce((sum, holding) => sum + (finiteNumber(holding.market_value) ?? 0), 0);
-  }, [holdings]);
+  const totalMarketValue = useMemo(() => holdingsTotalForWeights(holdings), [holdings]);
 
   const holdingsViewModels = useMemo(
     () =>
       holdings
         .map((holding) => toHoldingViewModel(holding, totalMarketValue))
         .sort((a, b) => {
-          if (b.portfolioWeightPct !== a.portfolioWeightPct) {
-            return b.portfolioWeightPct - a.portfolioWeightPct;
-          }
-          if (b.marketValue !== a.marketValue) {
+          // Every row shares the same denominator. Keep unavailable values last.
+          if (a.marketValue !== b.marketValue) {
+            if (a.marketValue === null) return 1;
+            if (b.marketValue === null) return -1;
             return b.marketValue - a.marketValue;
           }
           return a.symbol.localeCompare(b.symbol, undefined, {

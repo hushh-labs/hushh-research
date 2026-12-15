@@ -1024,13 +1024,24 @@ def test_saved_goal_workspace_is_an_owner_review_offer_only(monkeypatch):
     assert review_saved_goal_workspace(
         "goal", "complete", updates={"title": "Do not change"}, tool_context=context
     ) == {"status": "invalid_proposal"}
+    added = {"steps": ["Collect documents", "Submit application", "Verify status"]}
+    edit = review_saved_goal_workspace("goal", "edit", "Plan", added, context)
+    assert goal_plan_proposal_from_result(edit, workspace=True)["workspace"]["updates"] == added
+    for invalid in ([], [""], ["extra"] * 9):
+        assert review_saved_goal_workspace("goal", "edit", "Plan", {"steps": invalid}, context) == {
+            "status": "invalid_proposal"
+        }
     assert review_saved_goal_workspace("task", "edit", tool_context=context) == {
         "status": "invalid_proposal"
     }
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
-    assert review_saved_goal_workspace(**workspace, tool_context=context) == {
+    assert review_saved_goal_workspace(**workspace, tool_context=context) == offer
+    background = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "scheduled_task"})
+    assert review_saved_goal_workspace(**workspace, tool_context=background) == {
         "status": "invalid_proposal"
     }
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    assert review_saved_goal_workspace(**workspace, tool_context=context) == offer
 
 
 def test_dev_goal_question_survives_native_chat_projection(monkeypatch):

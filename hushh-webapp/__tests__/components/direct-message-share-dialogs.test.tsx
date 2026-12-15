@@ -3,15 +3,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import {
+  DirectMessageAnswerRequestDialog,
   DirectMessageInfoRequestLauncher,
   DirectMessageLocationShareDialog,
   DirectMessageWalletShareDialog,
 } from "@/components/direct-messages/direct-message-share-request-dialogs";
 import {
+  formatAnswerRequestReference,
   formatInfoRequestReference,
   formatLocationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
 import { PersonProfileService } from "@/lib/services/person-profile-service";
+import { AnswerRequestService } from "@/lib/services/answer-request-service";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
@@ -396,6 +399,52 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       expect.any(String),
       encryptedPayload,
     );
+  });
+
+  it.each([
+    { option: "Either", wire: "either", title: "Ask a question", intent: "question" },
+    { option: "Document", wire: "pdf", title: "Request a document", intent: "files" },
+    { option: "Answer", wire: "structured", title: "Ask a question", intent: "question" },
+  ] as const)("uses the shared request presentation while preserving the $wire request contract", async ({ option, wire, title, intent }) => {
+    const create = vi.spyOn(AnswerRequestService, "create").mockResolvedValue({
+      requestId: UUID_V7_BUNDLE,
+    } as Awaited<ReturnType<typeof AnswerRequestService.create>>);
+    const onSendOpaqueMessage = vi.fn(async () => undefined);
+    const onOpenChange = vi.fn();
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={onOpenChange}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSendOpaqueMessage} />);
+    const send = screen.getByRole("button", { name: "Send request" });
+    expect(send).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: option, exact: true }));
+    expect(screen.getByRole("dialog", { name: title })).toHaveAttribute("data-request-dialog", intent);
+    expect(screen.getByText("To Bob", { exact: true })).toBeVisible();
+    expect(screen.getByText("They choose what to share.")).toBeVisible();
+    fireEvent.change(screen.getByTestId("dm-answer-request-input"), { target: { value: "Please share the latest statement." } });
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(create).toHaveBeenCalledExactlyOnceWith("firebase-id-token", "peer-ref-1", {
+      question: "Please share the latest statement.",
+      periodStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      periodEnd: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      engagementMode: "owner_deferred",
+      formatPreference: wire,
+    }, { clientRequestId: expect.any(String) });
+    expect(onSendOpaqueMessage).toHaveBeenCalledExactlyOnceWith(formatAnswerRequestReference(UUID_V7_BUNDLE), expect.any(String));
+  });
+
+  it("explains a short request without sending it and keeps Cancel available", () => {
+    const create = vi.spyOn(AnswerRequestService, "create");
+    const onOpenChange = vi.fn();
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={onOpenChange}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: "Your question" });
+    fireEvent.change(input, { target: { value: "Hi" } });
+    expect(input).toHaveAccessibleDescription("Use at least 6 characters.");
+    expect(screen.getByRole("button", { name: "Send request" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("blocks Wallet sharing fail-closed when all saved cards are private (shareable: false)", async () => {

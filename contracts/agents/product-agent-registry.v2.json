@@ -3620,8 +3620,8 @@
             }
           ],
           "performance": {
-            "latency_p95_ms": 45000,
-            "max_output_tokens": 8192
+            "latency_p95_ms": 25000,
+            "max_output_tokens": 2048
           },
           "privacy": {
             "context_allowlist": [

@@ -76,6 +76,7 @@ function accountsRead(items: WireAccount[] | undefined): InvitationAccountRead[]
 type WireBusy = { start_at?: string; end_at?: string };
 type DayViewResponse = {
   date?: string;
+  workspace_domain?: string | null;
   you?: { complete?: boolean; accounts?: WireAccount[]; busy?: WireBusy[]; original?: WireBusy };
   people?: { key?: string; label?: string; organizer?: boolean; status?: string; reason?: string | null; busy?: WireBusy[] }[];
 };
@@ -120,7 +121,9 @@ export async function readInvitationDayView(params: ReadAuth & InvitationWindow 
       reason: person.reason === "not_shared" || person.reason === "unavailable" ? person.reason : person.status === "known" ? null : "unavailable", busy,
     });
   }
-  return { date, you: { complete: result.you.complete, accounts: accountsRead(result.you.accounts), busy: you }, people, original };
+  // Only a bare domain is ever shown; anything else is dropped rather than put in front of the owner.
+  const domain = typeof result.workspace_domain === "string" && /^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(result.workspace_domain) ? result.workspace_domain.toLowerCase() : null;
+  return { date, you: { complete: result.you.complete, accounts: accountsRead(result.you.accounts), busy: you }, people, original, workspaceDomain: domain };
 }
 
 /**

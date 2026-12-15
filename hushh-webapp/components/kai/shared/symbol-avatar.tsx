@@ -204,6 +204,11 @@ export function SymbolAvatar({
         // eslint-disable-next-line @next/next/no-img-element
         <img
           key={source}
+          ref={(node) => {
+            if (node && node.complete && state === "pending") {
+              settleArtwork(source, node.naturalWidth > 4);
+            }
+          }}
           src={source}
           alt=""
           className={cn(
