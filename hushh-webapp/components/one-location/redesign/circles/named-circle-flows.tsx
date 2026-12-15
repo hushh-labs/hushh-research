@@ -1362,6 +1362,7 @@ const CIRCLE_MEMBERS_HEADING_ID = "one-location-circle-members-heading";
 
 function CircleMemberRow({
   member,
+  memberProfileOrigin,
   currentUserId,
   isOwner,
   busy,
@@ -1373,6 +1374,7 @@ function CircleMemberRow({
   cancelling = false,
 }: {
   member: OneLocationCircleMember;
+  memberProfileOrigin: string;
   currentUserId: string | null;
   isOwner: boolean;
   busy: boolean;
@@ -1573,7 +1575,7 @@ function CircleMemberRow({
           profileHref={
             member.publicPersonRef
               ? buildPersonProfileRoute(member.publicPersonRef, {
-                  from: ROUTES.ONE_LOCATION,
+                  from: memberProfileOrigin,
                 })
               : null
           }
@@ -1618,6 +1620,7 @@ function normalizeCircleName(value: string): string {
 
 export function CircleDetailFlow({
   circleId,
+  memberProfileOrigin = ROUTES.ONE_LOCATION,
   initialCircleSummary,
   sessionScope,
   currentUserId,
@@ -1650,6 +1653,8 @@ export function CircleDetailFlow({
   onPhotoUpdate,
 }: {
   circleId: string;
+  /** Return destination for a member profile opened outside the retained preview. */
+  memberProfileOrigin?: string;
   /** Display identity only; fresh detail remains the sole authority for actions. */
   initialCircleSummary?: Pick<OneLocationCircleSummary, "id" | "name" | "memberCount">;
   /** In-memory unlock identity; never serialized or used as an access grant. */
@@ -2559,7 +2564,7 @@ export function CircleDetailFlow({
       const cta = !self && member.relationship && member.relationship !== "self" ? relationshipCta(member.relationship) : null;
       const actions: NonNullable<NativeWorkspaceSurfaceSection["rows"][number]["inlineActions"]> = [
         ...(!self && member.publicPersonRef ? [{ key: "profile", label: "Profile", tone: "ghost" as const, placement: "menu" as const,
-          run: () => requestInternalAppNavigation({ href: buildPersonProfileRoute(member.publicPersonRef!, { from: ROUTES.ONE_LOCATION }), replace: false, scroll: false, source: "tap", transitionMode: "full" }) }] : []),
+          run: () => requestInternalAppNavigation({ href: buildPersonProfileRoute(member.publicPersonRef!, { from: memberProfileOrigin }), replace: false, scroll: false, source: "tap", transitionMode: "full" }) }] : []),
         ...(!self && member.publicPersonRef && member.relationship === "connected" ? [{ key: "message", label: "Message", tone: "ghost" as const, placement: "menu" as const,
           run: () => requestInternalAppNavigation({ href: buildDirectMessageRoute({ personRef: member.publicPersonRef! }), replace: false, scroll: false, source: "tap", transitionMode: "full" }) }] : []),
         ...(!self && member.secureLocationReady ? [{ key: "share", label: "Share location", enabled: !busy, tone: "ghost" as const, placement: "menu" as const, run: () => onShareWithMember(circle.id, member.userId) }] : []),
@@ -3368,6 +3373,7 @@ export function CircleDetailFlow({
                   <CircleMemberRow
                     key={member.userId}
                     member={member}
+                    memberProfileOrigin={memberProfileOrigin}
                     currentUserId={currentUserId}
                     isOwner={Boolean(isOwner)}
                     busy={busy}

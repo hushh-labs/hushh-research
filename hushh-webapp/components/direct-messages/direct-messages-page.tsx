@@ -10,6 +10,7 @@ import { beginReaction, reconcileReactions, settleReaction } from "@/lib/direct-
 import { VaultContext } from "@/lib/vault/vault-context";
 import { useMessageDraft } from "@/lib/direct-messages/use-message-draft";
 import { useConnectedPeopleSearch } from "@/lib/direct-messages/use-connected-people-search";
+import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { MessagesDraftService, MessageDraftSessionExpiredError } from "@/lib/services/messages-draft-service";
 import { writeLastMessagesSelection, type LastMessagesSelection } from "@/lib/direct-messages/last-selection";
 
@@ -24,7 +25,6 @@ import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
   FormEvent,
-  type ClipboardEvent,
   type ReactNode,
   useCallback,
   useContext,
@@ -76,8 +76,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import {
   ArrowBendUpLeft,
   ArrowLeft,
-  Check,
-  CheckCheck,
   Copy,
   Loader2,
   MessageCircle,
@@ -133,6 +131,8 @@ import { useChatAlertVisibility } from "@/lib/notifications/chat-alert-visibilit
 import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
 
 import styles from "./direct-messages-page.module.css";
+import { MessageDeliveryStatus } from "./message-delivery-status";
+import { connectionChoiceDetails } from "@/lib/direct-messages/connection-choice-details";
 import quietStyles from "./messages-quiet-action.module.css";
 import { DirectMessageSharedContent, MessageSearchText, directMessagePlainText } from "./direct-message-shared-content";
 import { messageSearchHasMatch } from "@/lib/direct-messages/message-search";
@@ -359,34 +359,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
   </div>;
 }
 
-const MESSAGE_LIMIT_FEEDBACK = `${DIRECT_MESSAGE_MAX_LENGTH.toLocaleString()}-character limit. Your text wasn’t changed.`;
-
-function messageInsertionFits(input: HTMLTextAreaElement, text: string): boolean {
-  return input.value.length - (input.selectionEnd - input.selectionStart) + text.length <= DIRECT_MESSAGE_MAX_LENGTH;
-}
-
-function guardMessagePaste(event: ClipboardEvent<HTMLTextAreaElement>, reject: (message: string) => void) {
-  const text = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
-  if (!messageInsertionFits(event.currentTarget, text)) {
-    event.preventDefault();
-    reject(`Paste not added. ${MESSAGE_LIMIT_FEEDBACK}`);
-  }
-}
-
-function guardMessageTyping(event: FormEvent<HTMLTextAreaElement> & { data?: string | null }, reject: (message: string) => void) {
-  const native = event.nativeEvent as InputEvent;
-  // Let the native bounded editor own IME pre-edit; onChange still rejects any oversized committed value.
-  if (native.isComposing || native.type === "compositionend") return;
-  const text = event.data ?? native.data ?? (native.inputType === "insertLineBreak" ? "\n" : null);
-  if (text && !messageInsertionFits(event.currentTarget, text)) {
-    event.preventDefault();
-    reject(MESSAGE_LIMIT_FEEDBACK);
-  }
-}
-
-function messageLengthLabel(length: number): string {
-  return `${length.toLocaleString()}/${DIRECT_MESSAGE_MAX_LENGTH.toLocaleString()}${length >= DIRECT_MESSAGE_MAX_LENGTH ? " · Character limit reached" : ""}`;
-}
+const MESSAGE_LIMIT_FEEDBACK = messageLimitFeedback();
 
 function conversationLabel(conversation: DirectMessageConversation): string {
   return conversation.peerDisplayName || "Connection";
@@ -1502,20 +1475,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     : inboxItems;
   const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
   const connectedPeople = connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
-  const matchingNames = new Map<string, number>();
-  for (const name of [...visibleConversations.map(conversationLabel), ...connectedPeople.map(person => person.displayName || "Connection")]) {
-    const key = name.trim().toLocaleLowerCase();
-    matchingNames.set(key, (matchingNames.get(key) ?? 0) + 1);
-  }
   const connectionEmails = new Map(connectedSearch.items.filter(person => person.publicPersonRef && person.email?.trim()).map(person => [person.publicPersonRef!, person.email!.trim()] as const));
-  const emailNames = new Map<string, number>();
-  for (const person of connectedSearch.items) {
-    if (!person.email?.trim()) continue;
-    const key = JSON.stringify([(person.displayName || "Connection").trim().toLocaleLowerCase(), person.email.trim().toLocaleLowerCase()]);
-    emailNames.set(key, (emailNames.get(key) ?? 0) + 1);
-  }
-  const duplicateNameEmail = (name: string, email?: string | null) => (matchingNames.get(name.trim().toLocaleLowerCase()) ?? 0) > 1 && email &&
-    email.toLocaleLowerCase() !== name.trim().toLocaleLowerCase() && emailNames.get(JSON.stringify([name.trim().toLocaleLowerCase(), email.toLocaleLowerCase()])) === 1 ? email : null;
+  const inboxChoiceDetails = connectionChoiceDetails([
+    ...visibleConversations.map(chat => ({ id: `chat:${chat.id}`, name: conversationLabel(chat), email: connectionEmails.get(chat.peerPersonRef ?? "") })),
+    ...connectedPeople.map(person => ({ id: `person:${person.userId}`, name: person.displayName || "Connection", email: person.email })),
+  ]);
+  const newChatChoiceDetails = connectionChoiceDetails(newChatPeople.map(person => ({
+    id: person.userId, name: person.displayName || "Connection", email: person.email,
+  })));
 
   const openConversation = (conversation: DirectMessageConversation) => {
     // Reopening the active route can be a router no-op. Refresh its exact
@@ -2305,7 +2272,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
             ) : null}
             {visibleConversations.map((conversation) => {
-              const email = duplicateNameEmail(conversationLabel(conversation), connectionEmails.get(conversation.peerPersonRef ?? ""));
+              const email = inboxChoiceDetails.get(`chat:${conversation.id}`);
               const active =
                 activeConversationId === conversation.id ||
                 requestedConversationId === conversation.id ||
@@ -2342,7 +2309,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     </span>
                     {email ? <span className="text-xs text-muted-foreground">{email}</span> : null}
                     <span className={styles.conversationPreview}>
-                      {conversationPreview(conversation)}
+                      {conversation.latestMessage?.senderIsViewer && !conversation.latestMessage.deletedForEveryoneAt && !conversation.latestMessageRemoval
+                        ? <MessageDeliveryStatus message={conversation.latestMessage} className={styles.inboxDeliveryState} /> : null}
+                      <span>{conversationPreview(conversation)}</span>
                     </span>
                   </span>
                   <span className={styles.conversationMeta}>
@@ -2365,7 +2334,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               {connectedSearch.error ? <p role="status" className="text-sm text-muted-foreground">Connections could not be searched.</p> : null}
               {connectedPeople.map(person => {
                 const name = person.displayName || "Connection";
-                const email = duplicateNameEmail(name, person.email?.trim());
+                const email = inboxChoiceDetails.get(`person:${person.userId}`);
                 return <PersonSelectionSurface key={person.userId} className={styles.newChatPerson} aria-label={`Message ${name}${email ? `, ${email}` : ""}`}
                   disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
                   <ConnectionPersonAvatar userId={person.userId} label={name} photoUrl={person.photoUrl} size="list" />
@@ -2734,17 +2703,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       </time>
                                     </span>
                                     {message.senderIsViewer ? (
-                                      <span
-                                        className={styles.messageDeliveryState}
-                                        aria-label={message.readAt ? "Read" : message.deliveredAt ? "Delivered" : "Sent"}
-                                        title={message.readAt ? "Read" : message.deliveredAt ? "Delivered" : "Sent"}
-                                      >
-                                        {message.readAt || message.deliveredAt ? (
-                                          <CheckCheck aria-hidden="true" className="h-3.5 w-3.5" />
-                                        ) : (
-                                          <Check aria-hidden="true" className="h-3.5 w-3.5" />
-                                        )}
-                                      </span>
+                                      <MessageDeliveryStatus message={message} className={styles.messageDeliveryState} />
                                     ) : null}
                                   </div>
                               </OneChatBubble>
@@ -3211,7 +3170,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
             ) : null}
             {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
-              aria-label={`Message ${person.displayName || "connection"}`}
+              aria-label={`Message ${person.displayName || "connection"}${newChatChoiceDetails.has(person.userId) ? `, ${newChatChoiceDetails.get(person.userId)}` : ""}`}
               disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
               <ConnectionPersonAvatar
                 userId={person.userId}
@@ -3221,7 +3180,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 fromContacts={person.connectedFromContacts}
                 size="list"
               />
-              <span>{person.displayName || "Connection"}</span>
+              <span><span className="block">{person.displayName || "Connection"}</span>
+                {newChatChoiceDetails.has(person.userId) ? <span className="block text-xs text-muted-foreground">{newChatChoiceDetails.get(person.userId)}</span> : null}
+              </span>
             </PersonSelectionSurface>)}
             {newChatHasMore ? <Button type="button" variant="none" effect="fade" className={cn(styles.newChatMore, quietStyles.action)} disabled={newChatLoading}
               onClick={() => setNewChatPage((page) => page + 1)}>Load more</Button> : null}
