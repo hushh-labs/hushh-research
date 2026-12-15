@@ -353,3 +353,67 @@ def test_verify_live_enforces_canonical_hub_and_rejects_stage_hub(monkeypatch):
                 route.verify_live(image=IMAGE)
     with pytest.raises(SystemExit, match="image mismatch"):
         route.verify_live(image="repo@sha256:" + "b" * 64)
+
+
+def test_live_production_reconcile_resolves_executable_digest_for_edge_and_gate(tmp_path):
+    child = IMAGE.split("@")[1]
+    manifest = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [
+                {
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "digest": "sha256:" + "c" * 64,
+                    "platform": {"os": "unknown", "architecture": "unknown"},
+                    "size": 123,
+                },
+                {
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "digest": child,
+                    "platform": {"os": "linux", "architecture": "amd64"},
+                    "size": 456,
+                },
+            ],
+        }
+    )
+    index_digest = "sha256:" + hashlib.sha256(manifest.encode()).hexdigest()
+    repo = "us-central1-docker.pkg.dev/hushh-pda/one-pod-release/consent-protocol-pod"
+    # Extract lines 144-166 (the executable-image pin block) directly from reconcile-sandbox-cluster.sh.
+    script = (SCRIPT / "reconcile-sandbox-cluster.sh").read_text()
+    start = script.index('EDGE_IMAGE_REF="$IMAGE_REF"')
+    end = script.index('CA_FILE="${WORK_DIR}/ca.crt"', start)
+    snippet = script[start:end]
+    runner = f"""
+set -euo pipefail
+WORK_DIR="$OUT"
+DEPLOY_ENV="production"
+DARK_EDGE_TAG=""
+POD_REPO="{repo}"
+EXPECTED_TAG="prod-{"b" * 40}-112233-1"
+IMAGE_REF="{repo}@{index_digest}"
+gcloud() {{ echo "$*" >> "$OUT/cloud"; }}
+docker() {{
+  [[ "$*" == "buildx imagetools inspect --raw $IMAGE_REF" ]] || return 94
+  printf '%s' "$MANIFEST"
+}}
+{snippet}
+printf 'IMAGE_REF=%s\\nEDGE_IMAGE_REF=%s\\n' "$IMAGE_REF" "$EDGE_IMAGE_REF" > "$OUT/resolved"
+"""
+    result = subprocess.run(  # noqa: S603
+        ["/bin/bash", "-euc", runner],
+        cwd=ROOT,
+        env={
+            "OUT": str(tmp_path),
+            "MANIFEST": manifest,
+            "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+        },
+        text=True,
+        capture_output=True,
+        timeout=12,
+    )
+    assert result.returncode == 0, result.stderr
+    resolved = dict(line.split("=", 1) for line in (tmp_path / "resolved").read_text().splitlines())
+    assert resolved["IMAGE_REF"] == f"{repo}@{index_digest}"
+    assert resolved["EDGE_IMAGE_REF"] == f"{repo}@{child}"
+    assert '--live --image "${EDGE_IMAGE_REF}"' in script

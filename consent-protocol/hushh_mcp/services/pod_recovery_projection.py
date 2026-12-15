@@ -123,9 +123,9 @@ class OwnerRecoveryProjection:
     def schema_version(self) -> int:
         return self._schema
 
-    def _decode(self, log, blob: bytes | None, binding: dict) -> tuple[Any, list, int]:
+    def _decode(self, log, blob: bytes | None, binding: dict) -> tuple[Any, list, int, bool, Any]:
         if blob is None:
-            return None, [], SCHEMA_VERSION
+            return None, [], SCHEMA_VERSION, False, None
         if len(blob) > self.max_bytes:
             raise PodLogTampered("Owner recovery projection exceeds its bound.")
         value = log._unseal(blob)
@@ -148,14 +148,15 @@ class OwnerRecoveryProjection:
             or len(value["records"]) > self.max_records
         ):
             raise PodLogTampered("Owner recovery projection binding invalid.")
+        origin_alias = False
         if value.get("location") != binding["location"]:
-            if _is_cloud_run_origin_alias_location(value.get("location"), binding["location"]):
-                logger.warning(
-                    "pod.owner_recovery_projection_origin_alias_rebuild",
-                    extra={"owner": self.owner},
-                )
-                return None, [], SCHEMA_VERSION
-            raise PodLogTampered("Owner recovery projection binding invalid.")
+            if not _is_cloud_run_origin_alias_location(value.get("location"), binding["location"]):
+                raise PodLogTampered("Owner recovery projection binding invalid.")
+            origin_alias = True
+            logger.warning(
+                "pod.owner_recovery_projection_origin_alias_rebuild",
+                extra={"owner": self.owner},
+            )
         cursor = PodLogCursor(**value["cursor"])
         previous = 0
         kinds = record_kinds()
@@ -174,8 +175,8 @@ class OwnerRecoveryProjection:
         # Browser task/dispatch record kind. Never discard a valid schema-3
         # anchor during pod startup, which must stay inside the 25s lease budget.
         if type(raw_schema) is not int or raw_schema < MIN_STARTUP_SCHEMA_VERSION:
-            return None, [], SCHEMA_VERSION
-        return cursor, value["records"], raw_schema
+            return None, [], SCHEMA_VERSION, origin_alias, (cursor if origin_alias else None)
+        return cursor, value["records"], raw_schema, origin_alias, None
 
     async def recover(self, log: Any, *, force_save: bool = False) -> list[dict] | None:
         if log._owner_id != self.owner:
@@ -194,7 +195,11 @@ class OwnerRecoveryProjection:
                     )
                 except ObjectReadTooLarge:
                     raise PodLogTampered("Owner recovery projection exceeds its bound.") from None
-            anchor, records, effective_schema = self._decode(log, blob, binding)
+            anchor, records, effective_schema, needs_reseal, verify_anchor = self._decode(
+                log, blob, binding
+            )
+            if verify_anchor is not None:
+                await log.fold_since(verify_anchor, lambda _: None)
             saved_seq = self._saved_seq if self._loaded else anchor.seq if anchor else 0
             tail: list[dict] = []
             size = len(json.dumps(records, ensure_ascii=False).encode())
@@ -237,7 +242,13 @@ class OwnerRecoveryProjection:
                 True,
                 effective_schema,
             )
-            if force_save or blob is None or anchor is None or cursor.seq - saved_seq >= INTERVAL:
+            if (
+                force_save
+                or needs_reseal
+                or blob is None
+                or anchor is None
+                or cursor.seq - saved_seq >= INTERVAL
+            ):
                 await log.require_open()
                 try:
                     written = await log._store.put_if_generation(KEY, sealed, generation)

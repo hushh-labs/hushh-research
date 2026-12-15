@@ -250,18 +250,34 @@ async def test_prefix_token_store_cloud_run_tag_alias_rebuilds_and_rejects_forei
         owner_id=OWNER,
     )
     await stage_log.append("pod_config_v1", {"hushh_id": OWNER, "config": {"sandbox": True}})
+    earlier_head = await backing.get(stage_log.HEAD)
+    await stage_log.append("pod_config_v1", {"hushh_id": OWNER, "config": {"sandbox": False}})
+    latest_head = await backing.get(stage_log.HEAD)
     assert await OwnerRecoveryProjection(owner=OWNER).recover(stage_log) is not None
 
-    # Positive control: shifting from Cloud Run traffic-tag origin to canonical service host rebuilds safely.
     live_log = PodCommitLog(
         make_store(f"https://consent-protocol-rpphvsc3tq-uc.a.run.app{prefix}"),
         DEK,
         owner_id=OWNER,
     )
+    # Rollback negative control: a rolled-back head behind the authenticated stage--- cursor MUST raise PodLogTampered and never overwrite the checkpoint.
+    (tmp_path / "pod_shared" / stage_log.HEAD).write_bytes(earlier_head)
+    with pytest.raises(PodLogTampered):
+        await OwnerRecoveryProjection(owner=OWNER).replay(live_log)
+    preserved = live_log._unseal(await backing.get(KEY))
+    assert preserved["cursor"]["seq"] == 2
+    assert (
+        preserved["location"]["origin"]
+        == "https://stage---consent-protocol-rpphvsc3tq-uc.a.run.app"
+    )
+
+    # Positive control: when the chain reaches the authenticated cursor, shifting from Cloud Run traffic-tag origin to canonical host reseals safely.
+    (tmp_path / "pod_shared" / stage_log.HEAD).write_bytes(latest_head)
     rebuilt = await OwnerRecoveryProjection(owner=OWNER).replay(live_log)
-    assert [row["kind"] for row in rebuilt] == ["pod_config_v1"]
+    assert [row["kind"] for row in rebuilt] == ["pod_config_v1", "pod_config_v1"]
     resealed = live_log._unseal(await backing.get(KEY))
     assert resealed["location"]["origin"] == "https://consent-protocol-rpphvsc3tq-uc.a.run.app"
+    assert resealed["cursor"]["seq"] == 2
 
     # Negative controls: foreign Cloud Run host, double tag, non-Cloud-Run host, or different prefix must still fail closed.
     from hushh_mcp.services.pod_recovery_projection import _is_cloud_run_origin_alias_location
