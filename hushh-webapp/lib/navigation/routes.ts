@@ -17,6 +17,14 @@ export const DIRECT_MESSAGES_PATH = "/one/messages";
 /** Browser-only Firebase handoff; never part of signed-in app navigation. */
 export const HUSHH_TECH_LAUNCH_PATH = "/products/hushh-tech/launch";
 
+export type OneVaultTab = "all" | "logins" | "cards" | "keys";
+
+/** Build the canonical `/one/vault` URL for a given Vault & Secrets tab. */
+export function buildOneVaultRoute(tab?: OneVaultTab): string {
+  if (!tab || tab === "all") return ROUTES.ONE_VAULT;
+  return withQuery(ROUTES.ONE_VAULT, { tab });
+}
+
 export type KaiMarketTab = "market" | "portfolio" | "analysis";
 export type KaiPortfolioSection =
   "holdings" | "allocation" | "performance" | "sources" | "analysis";
@@ -183,6 +191,7 @@ export const ROUTES = {
   PKM: "/one/pkm",
   PKM_RECENT: "/one/pkm/recent",
   PKM_LOGINS: "/one/pkm/logins",
+  ONE_VAULT: "/one/vault",
   PKM_LOCATION: "/one/pkm/location",
   PKM_LOCATION_DETAIL: "/one/pkm/location/detail",
   ONE_MARKETPLACE: "/one/marketplace",

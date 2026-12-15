@@ -186,15 +186,51 @@ function alignSettledSwipePosition(api: EmblaCarouselType, index: number): void 
 }
 
 function isNestedHorizontalScrollTarget(target: EventTarget | null): boolean {
-  return (
-    target instanceof Element &&
-    Boolean(target.closest(`[${SWIPE_VIEWS_HORIZONTAL_SCROLL_ATTR}]`))
-  );
+  if (!(target instanceof Element)) return false;
+  const marked = target.closest<HTMLElement>(`[${SWIPE_VIEWS_HORIZONTAL_SCROLL_ATTR}]`);
+  if (marked) {
+    // When a horizontal sub-rail does not actually overflow, let the root
+    // workspace pager own horizontal gestures across the body.
+    if (marked.scrollWidth > 0 && marked.clientWidth > 0 && marked.scrollWidth <= marked.clientWidth + 4) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+function findEdgePinnedHorizontalRail(
+  target: EventTarget | null,
+  rootNode: HTMLElement | null,
+): HTMLElement | null {
+  if (!(target instanceof Element)) return null;
+  let node: HTMLElement | null = target instanceof HTMLElement ? target : target.parentElement;
+  while (node && node !== rootNode && node !== document.body) {
+    const marked = node.hasAttribute(SWIPE_VIEWS_HORIZONTAL_SCROLL_ATTR);
+    const style = typeof window !== "undefined" ? window.getComputedStyle(node) : null;
+    const scrollableX =
+      marked ||
+      Boolean(
+        style &&
+          (style.overflowX === "auto" || style.overflowX === "scroll"),
+      );
+    if (scrollableX && node.scrollWidth > node.clientWidth + 4) {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
 }
 
 function isInteractiveTarget(target: EventTarget | null): boolean {
   return target instanceof Element && Boolean(target.closest(
     "button, input, select, textarea, a[href], [role='button'], [role='slider'], [contenteditable='true']",
+  ));
+}
+
+function isFormControlOrSliderTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest(
+    "input, select, textarea, [role='slider'], [data-slot='slider'], [contenteditable='true'], [data-no-route-swipe]",
   ));
 }
 
@@ -433,6 +469,7 @@ export function SwipeViews({
   // new closure alone cannot refresh a loading/locked gesture guard.
   const disabledRef = useRef(disabled);
   const dragClickPending = useRef(false);
+  const suppressDraggedControlClickUntilRef = useRef(0);
   const releaseDragClick = (event: React.SyntheticEvent<HTMLDivElement>) => {
     if (!dragClickPending.current || !event.nativeEvent.isTrusted ||
       !isInteractiveTarget(event.target) ||
@@ -452,26 +489,12 @@ export function SwipeViews({
     (emblaApi: EmblaCarouselType, event: Event) => {
       if (
         disabledRef.current ||
-        isInteractiveTarget(event.target) ||
+        isFormControlOrSliderTarget(event.target) ||
         isNestedHorizontalScrollTarget(event.target) ||
         isNestedSwipeViewsTarget(event.target, emblaApi.rootNode())
       ) {
         return false;
       }
-      // Every pane tracks the finger, including the first and last.
-      //
-      // This used to return `index > 0 && index < options.length - 1`, so Embla
-      // never owned the gesture on a boundary pane. On a three-tab surface that
-      // left drag working on exactly one pane, and on any two-tab surface the
-      // predicate was unsatisfiable and drag never worked at all. A separate
-      // release-only fallback hid the failure with a jump on lift. Embla now
-      // owns both edge drags and the selected snap; there is one gesture path.
-      //
-      // The original worry -- elastic over-drag exposing empty canvas past the
-      // ends -- is already answered by `containScroll: "trimSnaps"` on the
-      // carousel: Embla clamps to the snap bounds, and the resistance you feel
-      // at the edge is the rubber-banding a native pager has. That is the
-      // behaviour being asked for, not a defect to suppress.
       return true;
     },
     [],
@@ -1049,6 +1072,7 @@ export function SwipeViews({
     };
     const onPointerDown = () => {
       dragClickPending.current = false;
+      suppressDraggedControlClickUntilRef.current = 0;
       gestureStartValueRef.current = selectionValueRef.current;
       programmaticSelectionRef.current = false;
       isDraggingRef.current = true;
@@ -1063,6 +1087,8 @@ export function SwipeViews({
       // so it can return to route-driven state immediately.
       if (hasMovedSincePointerDownRef.current) {
         dragClickPending.current = preserveControlActivationAfterSwipe;
+        suppressDraggedControlClickUntilRef.current =
+          (typeof performance !== "undefined" ? performance.now() : Date.now()) + 420;
         syncTabIndicator(true);
         return;
       }
@@ -1091,12 +1117,156 @@ export function SwipeViews({
     syncTabIndicator,
   ]);
 
+  // Edge handoff from nested horizontal sub-rails (e.g. ticker or chip strips):
+  // when a sub-rail is already pinned at its left or right scroll boundary and
+  // the user swipes further past that edge, hand off to the root workspace tab
+  // pager so the gesture never feels dead at a rail boundary.
+  useEffect(() => {
+    if (!emblaApi) return;
+    const root = emblaApi.rootNode();
+    if (!root) return;
+    let handoff: {
+      rail: HTMLElement;
+      startX: number;
+      startY: number;
+      startTime: number;
+      atLeftEdge: boolean;
+      atRightEdge: boolean;
+      locked: "undecided" | "handoff" | "rail";
+    } | null = null;
+
+    const onTouchStart = (event: TouchEvent) => {
+      if (disabledRef.current || event.touches.length !== 1) {
+        handoff = null;
+        return;
+      }
+      const touch = event.touches[0];
+      if (!touch || isFormControlOrSliderTarget(event.target) || isNestedSwipeViewsTarget(event.target, root)) {
+        handoff = null;
+        return;
+      }
+      const rail = findEdgePinnedHorizontalRail(event.target, root);
+      if (!rail) {
+        handoff = null;
+        return;
+      }
+      const atLeftEdge = rail.scrollLeft <= 1;
+      const atRightEdge = rail.scrollLeft + rail.clientWidth >= rail.scrollWidth - 2;
+      if (!atLeftEdge && !atRightEdge) {
+        handoff = null;
+        return;
+      }
+      handoff = {
+        rail,
+        startX: touch.clientX,
+        startY: touch.clientY,
+        startTime: event.timeStamp || performance.now(),
+        atLeftEdge,
+        atRightEdge,
+        locked: "undecided",
+      };
+    };
+
+    const onTouchMove = (event: TouchEvent) => {
+      if (!handoff || event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      if (!touch) return;
+      const dx = touch.clientX - handoff.startX;
+      const dy = touch.clientY - handoff.startY;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      if (handoff.locked === "undecided") {
+        if (absX < 10 && absY < 10) return;
+        const pullsPastLeft = dx > 0 && handoff.atLeftEdge && activeIndexRef.current > 0;
+        const pullsPastRight = dx < 0 && handoff.atRightEdge && activeIndexRef.current < options.length - 1;
+        if (absX > absY * 1.4 && (pullsPastLeft || pullsPastRight)) {
+          handoff.locked = "handoff";
+        } else {
+          handoff.locked = "rail";
+          handoff = null;
+          return;
+        }
+      }
+      if (handoff.locked !== "handoff") return;
+      const width = Math.max(1, root.getBoundingClientRect().width);
+      const nextPos = clampSwipePosition(activeIndexRef.current - dx / width, options.length);
+      setTopShellTabSwipeState(tabSetId, nextPos, true);
+    };
+
+    const onTouchEnd = (event: TouchEvent) => {
+      if (!handoff) return;
+      const current = handoff;
+      handoff = null;
+      if (current.locked !== "handoff" || event.changedTouches.length !== 1) return;
+      const touch = event.changedTouches[0];
+      if (!touch) return;
+      const dx = touch.clientX - current.startX;
+      const dy = touch.clientY - current.startY;
+      const absX = Math.abs(dx);
+      const absY = Math.abs(dy);
+      const elapsed = Math.max(1, (event.timeStamp || performance.now()) - current.startTime);
+      const velocity = absX / elapsed;
+      const targetIndex = activeIndexRef.current + (dx < 0 ? 1 : -1);
+      if (
+        targetIndex >= 0 &&
+        targetIndex < options.length &&
+        absX > absY * 1.35 &&
+        (absX >= 52 || (absX >= 24 && velocity >= 0.45))
+      ) {
+        suppressDraggedControlClickUntilRef.current =
+          (typeof performance !== "undefined" ? performance.now() : Date.now()) + 420;
+        const nextValue = options[targetIndex]?.value;
+        scrollToSelection(emblaApi, targetIndex);
+        if (nextValue && nextValue !== activeValueRef.current) {
+          lastReportedValueRef.current = nextValue;
+          onSelectionChange?.(nextValue);
+          onSelectionCommit?.(nextValue);
+        }
+      } else {
+        setTopShellTabSwipeState(tabSetId, activeIndexRef.current, false);
+      }
+    };
+
+    const onCancel = () => {
+      if (handoff?.locked === "handoff") {
+        setTopShellTabSwipeState(tabSetId, activeIndexRef.current, false);
+      }
+      handoff = null;
+    };
+
+    root.addEventListener("touchstart", onTouchStart, { passive: true });
+    root.addEventListener("touchmove", onTouchMove, { passive: true });
+    root.addEventListener("touchend", onTouchEnd, { passive: true });
+    root.addEventListener("touchcancel", onCancel, { passive: true });
+    return () => {
+      root.removeEventListener("touchstart", onTouchStart);
+      root.removeEventListener("touchmove", onTouchMove);
+      root.removeEventListener("touchend", onTouchEnd);
+      root.removeEventListener("touchcancel", onCancel);
+    };
+  }, [emblaApi, onSelectionChange, onSelectionCommit, options, scrollToSelection, tabSetId]);
+
   return (
     <div
       data-swipe-views-root="true"
-      onPointerDownCapture={preserveControlActivationAfterSwipe ? (event) => {
-        if (event.isPrimary && event.button === 0) releaseDragClick(event);
-      } : undefined}
+      onClickCapture={(event) => {
+        const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+        if (
+          event.nativeEvent.detail > 0 &&
+          suppressDraggedControlClickUntilRef.current > 0 &&
+          now < suppressDraggedControlClickUntilRef.current
+        ) {
+          suppressDraggedControlClickUntilRef.current = 0;
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+      onPointerDownCapture={(event) => {
+        if (event.isPrimary && event.button === 0) {
+          suppressDraggedControlClickUntilRef.current = 0;
+          if (preserveControlActivationAfterSwipe) releaseDragClick(event);
+        }
+      }}
       onKeyDownCapture={preserveControlActivationAfterSwipe ? (event) => {
         if (event.key === "Enter" || event.key === " ") releaseDragClick(event);
       } : undefined}

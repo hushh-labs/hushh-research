@@ -1,10 +1,12 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import { Activity, Brain } from "@/components/icons";
+import { ChevronRight as CaretRight } from "@/components/icons";
+import { useSettingsRowIconMotion } from "@/components/app-ui/settings-ui";
 import {
   ProfilePreferenceAccentIcon,
+  ProfilePreferenceAiConnectionIcon,
   ProfilePreferenceAppearanceIcon,
+  ProfilePreferenceReasoningIcon,
   ProfilePreferenceVoiceIcon,
 } from "./profile-pane-icons";
 import { ThemeToggleLean } from "@/components/theme-toggle";
@@ -33,33 +35,6 @@ type AppearancePreferencesProps = {
   onVoiceClick: () => void;
 };
 
-function RowIcon({ children }: { children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="20"
-      height="20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
-
-function ChevronIcon() {
-  return (
-    <RowIcon>
-      <path d="m9 6 6 6-6 6" />
-    </RowIcon>
-  );
-}
-
 function RowCopy({ title, description }: { title: string; description?: string }) {
   return (
     <span className={styles.copy}>
@@ -79,22 +54,16 @@ export function ProfileAppearancePreferences({
   onVoiceClick,
 }: AppearancePreferencesProps) {
   const [settings, updateSettings] = useSettings();
-  const [savingTrace, setSavingTrace] = useState(false);
+  const appearanceMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
+  const accentMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
+  const reasoningMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
+  const aiMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
+  const voiceMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
   const toggleAgentTrace = async (showAgentTrace: boolean) => {
-    if (savingTrace) return;
-    setSavingTrace(true);
-    const operation = updateSettings({ showAgentTrace });
-    void morphyToast.promise(operation, {
-      loading: "Saving…",
-      success: showAgentTrace ? "Reasoning and tools shown in Chat" : "Reasoning and tools hidden",
-      error: "Couldn’t save preference.",
-    });
     try {
-      await operation;
+      await updateSettings({ showAgentTrace });
     } catch {
-      /* Action-bound toast owns transient failure feedback. */
-    } finally {
-      setSavingTrace(false);
+      morphyToast.error("Couldn’t save preference.");
     }
   };
   return (
@@ -104,7 +73,11 @@ export function ProfileAppearancePreferences({
       data-profile-appearance-preferences
     >
       <div className={styles.card}>
-        <div className={`${styles.row} ${styles.themeRow}`}>
+        <div
+          ref={appearanceMotion.rowRef}
+          className={`${styles.row} ${styles.themeRow}`}
+          {...appearanceMotion.motionProps}
+        >
           <div className={styles.themeHeading}>
             <span className={styles.icon}>
               <ProfilePreferenceAppearanceIcon />
@@ -120,7 +93,11 @@ export function ProfileAppearancePreferences({
           </span>
         </div>
 
-        <div className={styles.row}>
+        <div
+          ref={accentMotion.rowRef}
+          className={styles.row}
+          {...accentMotion.motionProps}
+        >
           <span className={styles.icon}>
             <ProfilePreferenceAccentIcon />
           </span>
@@ -171,9 +148,13 @@ export function ProfileAppearancePreferences({
           </span>
         </div>
 
-        <div className={styles.row}>
+        <div
+          ref={reasoningMotion.rowRef}
+          className={styles.row}
+          {...reasoningMotion.motionProps}
+        >
           <span className={styles.icon}>
-            <Activity />
+            <ProfilePreferenceReasoningIcon />
           </span>
           <RowCopy
             title="Reasoning & tools"
@@ -184,37 +165,41 @@ export function ProfileAppearancePreferences({
               size="ios"
               aria-label="Reasoning and tools"
               checked={settings?.showAgentTrace === true}
-              disabled={!settings || savingTrace}
+              disabled={!settings}
               onCheckedChange={(checked) => void toggleAgentTrace(checked)}
             />
           </span>
         </div>
 
         <button
+          ref={aiMotion.rowRef}
           type="button"
           className={`${styles.row} ${styles.action}`}
           onClick={onGeminiClick}
+          {...aiMotion.motionProps}
         >
           <span className={styles.icon}>
-            <Brain />
+            <ProfilePreferenceAiConnectionIcon />
           </span>
           <RowCopy title="AI connection" description="Cloud or your own key." />
           <span className={`${styles.trailing} ${styles.chevron}`}>
-            <ChevronIcon />
+            <CaretRight aria-hidden="true" />
           </span>
         </button>
 
         <button
+          ref={voiceMotion.rowRef}
           type="button"
           className={`${styles.row} ${styles.action}`}
           onClick={onVoiceClick}
+          {...voiceMotion.motionProps}
         >
           <span className={styles.icon}>
             <ProfilePreferenceVoiceIcon />
           </span>
           <RowCopy title="Voice" description="Abilities and safety controls." />
           <span className={`${styles.trailing} ${styles.chevron}`}>
-            <ChevronIcon />
+            <CaretRight aria-hidden="true" />
           </span>
         </button>
       </div>

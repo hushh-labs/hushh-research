@@ -1,14 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useLayoutEffect, useRef } from "react";
 import {
-  ChevronLeftIcon as ChevronLeft,
   SpinnerGapIcon as Loader2,
   LockIcon as Lock,
   ShieldWarningIcon as ShieldAlert,
 } from "@/components/icons";
-import { SecretsListGroup } from "@/components/secrets/secrets-list-group";
-import { useBackLayer } from "@/lib/navigation/back-layers";
 
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
 import {
@@ -25,7 +22,7 @@ import { PkmDomainSharing } from "@/components/profile/pkm-domain-sharing";
 import { MemoryCommerceSummary } from "@/components/profile/memory-commerce-summary";
 import { ScopeTariffEditor } from "@/components/consent/scope-tariff-editor";
 import { consentScopeForPermission } from "@/lib/personal-knowledge-model/slice-publishing";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { Button } from "@/lib/morphy-ux/morphy";
 import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { buildPkmShareBundles } from "@/lib/profile/pkm-memory-tree";
@@ -41,14 +38,67 @@ import {
 import { NativeMemoryWorkspace, type NativeMemoryRetainedOwners } from "./native-memory-workspace";
 import { MemoryCommerceSummaryView } from "./memory-commerce-summary";
 
+function PkmCategoryUrlSync({ model }: { model: PkmNaturalModel }) {
+  const searchParams = useSearchParams();
+  const rawCategory = searchParams?.get("category")?.trim() || null;
+  const urlCategory =
+    rawCategory && rawCategory !== "location" ? rawCategory : null;
+  const lastObservedRef = useRef<{
+    initialized: boolean;
+    category: string | null;
+    identity: symbol;
+  }>({
+    initialized: false,
+    category: null,
+    identity: model.presentationIdentity,
+  });
+
+  useLayoutEffect(() => {
+    const prev = lastObservedRef.current;
+    const identityChanged = prev.identity !== model.presentationIdentity;
+    const urlChanged = !prev.initialized || prev.category !== urlCategory;
+    lastObservedRef.current = {
+      initialized: true,
+      category: urlCategory,
+      identity: model.presentationIdentity,
+    };
+    if (urlChanged) {
+      if (!prev.initialized && urlCategory === null) return;
+      model.syncCategoryFromUrl(urlCategory);
+      return;
+    }
+    if (identityChanged && urlCategory !== null) {
+      model.syncCategoryFromUrl(urlCategory);
+    }
+  }, [urlCategory, model]);
+
+  return null;
+}
+
 export function PkmNaturalPanel(
   options: PkmNaturalModelOptions & { onOpenExplorer?: () => void } = {},
 ) {
   const model = usePkmNaturalModel(options);
   const pathname = normalizeStaticExportPathname(usePathname() ?? "/");
   if (pathname === ROUTES.PKM && (options.view ?? "home") === "home") {
-    return <NativeMemoryWorkspace model={model} renderFallback={owners =>
-      <PkmNaturalPanelBody model={model} view="home" locationMemoryId={null} retainedOwners={owners} />} />;
+    return (
+      <>
+        <Suspense fallback={null}>
+          <PkmCategoryUrlSync model={model} />
+        </Suspense>
+        <NativeMemoryWorkspace
+          model={model}
+          renderFallback={(owners) => (
+            <PkmNaturalPanelBody
+              model={model}
+              view="home"
+              locationMemoryId={null}
+              retainedOwners={owners}
+            />
+          )}
+        />
+      </>
+    );
   }
   return (
     <PkmNaturalPanelBody
@@ -73,18 +123,6 @@ export function PkmNaturalPanelBody({
   retainedOwners?: NativeMemoryRetainedOwners;
   locationSearch?: { query: string; setQuery: (value: string) => void };
 }) {
-  const [localSecretsOpen, setLocalSecretsOpen] = useState(false);
-  const secretsOpen = retainedOwners?.secrets ? retainedOwners.secrets.open : localSecretsOpen;
-  const setSecretsOpen = retainedOwners?.secrets ? retainedOwners.secrets.setOpen : setLocalSecretsOpen;
-  const activeRoute = normalizeStaticExportPathname(usePathname() ?? ROUTES.PKM);
-  useBackLayer(
-    activeRoute,
-    !retainedOwners?.secrets && secretsOpen ? 2 : 0,
-    () => {
-      setSecretsOpen(false);
-      return true;
-    },
-  );
   const {
     authLoading,
     sessionVerificationRequired,
@@ -440,35 +478,6 @@ export function PkmNaturalPanelBody({
     );
   }
 
-  if (secretsOpen && isVaultUnlocked) {
-    return (
-      <>
-        {nativeBeacon}
-        <div className="space-y-4 pb-1 pr-px" data-memory-secrets="true">
-          <div className="flex items-center justify-between gap-2 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 py-2.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setSecretsOpen(false)}
-                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full bg-foreground/[0.05] px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-foreground/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)] dark:bg-white/[0.08]"
-              >
-                <ChevronLeft className="size-3.5 shrink-0" aria-hidden="true" />
-                Memory
-              </button>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-foreground">Vault &amp; Secrets</p>
-                <p className="truncate text-xs text-muted-foreground">
-                  Encrypted logins, Wallet cards, keys, and IDs
-                </p>
-              </div>
-            </div>
-          </div>
-          <SecretsListGroup onUnlock={() => model.navigate(ROUTES.PROFILE_SECURITY_VAULT)} />
-        </div>
-      </>
-    );
-  }
-
   return (
     <>
       {nativeBeacon}
@@ -499,7 +508,7 @@ export function PkmNaturalPanelBody({
           <>
             {categories.length > 0 ? (
               <SettingsGroup
-                title="Scopes"
+                title="Categories"
                 separatorInset
                 testId="memory-categories"
               >
@@ -514,7 +523,7 @@ export function PkmNaturalPanelBody({
                 className="px-4 py-4 text-sm text-muted-foreground"
                 data-testid="memory-scopes-empty"
               >
-                No sharable scopes saved yet.
+                No categories saved yet.
               </SurfaceInset>
             ) : null}
 
@@ -552,7 +561,7 @@ export function PkmNaturalPanelBody({
           </>
         )}
         <section aria-label="Secrets" data-memory-secrets="true">
-          <SettingsGroup title="Vault & Secrets" separatorInset testId="memory-secrets-entry">
+          <SettingsGroup title="Secrets" separatorInset testId="memory-secrets-entry">
             <SettingsRow
               icon={Lock}
               title="Vault & Secrets"
@@ -560,7 +569,7 @@ export function PkmNaturalPanelBody({
               chevron
               ariaLabel="Open Secrets"
               testId="memory-open-secrets"
-              onClick={() => setSecretsOpen(true)}
+              onClick={() => navigate(ROUTES.ONE_VAULT)}
             />
           </SettingsGroup>
         </section>

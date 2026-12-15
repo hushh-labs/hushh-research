@@ -113,17 +113,17 @@ export function nativeMemorySaved({ model, commerce, handle, handoff, openPaymen
   } else {
     const categories = model.categories.map(category);
     if (!categories.length && model.metadata && !model.bootstrapLoading && !model.bootstrapError && !model.memoryCardsLoading && !model.memoryCardsLoadError) {
-      group("empty", [row("empty", "No sharable scopes saved yet.")]);
+      group("empty", [row("empty", "No categories saved yet.")]);
     }
-    group("categories", categories, model.categories.length ? "Scopes" : undefined);
+    group("categories", categories, model.categories.length ? "Categories" : undefined);
     if (model.bootstrapError) group("bootstrap-error", [row("bootstrap-error", "Some saved details couldn’t be loaded."),
       row("bootstrap-retry", "Try again", undefined, () => model.setRefreshNonce(value => value + 1))]);
     if (model.memoryCardsLoadError) group("refresh-error", [row("refresh-error", "Some saved details couldn’t be refreshed. Your available details are still here."),
       row("refresh-retry", "Retry", undefined, () => model.setMemoryCardsNonce(value => value + 1))]);
   }
 
-  group("secrets", [row("secrets-open", "Secrets", "Encrypted website logins, keys, and ID numbers.",
-    hand("secrets", () => openSecrets?.()), { chevron: true })], "Secrets");
+  group("secrets", [row("secrets-open", "Vault & Secrets", "Encrypted logins, Wallet cards, API keys, and IDs.",
+    hand("navigation", () => model.navigate(ROUTES.ONE_VAULT)), { chevron: true })], "Secrets");
 
   if (commerce.user) {
     const earnings = commerce.data?.earnings;

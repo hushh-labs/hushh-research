@@ -30,6 +30,9 @@ import { isNative } from "@/lib/capacitor/platform";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { backendPhoneIsMissing } from "@/lib/auth/phone-identity";
 import {
+  Bell,
+  KeyRound,
+  MessageSquareIcon as MessageSquare,
   WarningIcon as AlertTriangle,
   SpinnerGapIcon as Loader2,
   ArrowsClockwiseIcon as RefreshCw,
@@ -112,7 +115,7 @@ import {
 } from "@/components/profile/profile-legal-section";
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { ProfileAppearancePreferences } from "@/components/profile/profile-appearance-preferences";
-import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
+import { FeedPushPromptView, useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { ProfileAppearanceControls } from "@/components/profile/profile-appearance-controls";
 import { ExperimentalNativeInterface } from "@/components/profile/experimental-native-interface";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -2360,6 +2363,7 @@ function ProfilePageContent({
         id: "profile_access",
         label: "Access & sharing",
         purpose: "opens consent-backed access and sharing controls.",
+        actionId: "route.profile_access_panel",
         role: "card",
         voiceAliases: ["access", "sharing", "consent access"],
       },
@@ -2369,7 +2373,7 @@ function ProfilePageContent({
               id: "profile_connected_systems",
               label: "Connected Systems",
               purpose: "opens connected CRM systems.",
-              actionId: "route.profile_connected_systems_panel",
+              actionId: "route.profile_connected_systems",
               role: "card",
               voiceAliases: ["connected systems", "crm", "salesforce"],
             },
@@ -2387,6 +2391,14 @@ function ProfilePageContent({
           "unlock vault",
           "vault security",
         ],
+      },
+      {
+        id: "profile_vault_secrets",
+        label: "Vault & Secrets",
+        purpose: "opens saved website logins, Wallet cards, keys, and IDs.",
+        actionId: "route.one_vault",
+        role: "card",
+        voiceAliases: ["vault and secrets", "secrets", "saved passwords", "logins"],
       },
       {
         id: "profile_trusted_devices",
@@ -3786,7 +3798,7 @@ function ProfilePageContent({
         ) : null}
       </SettingsGroup>
       <SettingsGroup title="Payments">
-        <SettingsRow icon={FinanceAgentIcon} iconTone="capability"
+        <SettingsRow icon={PROFILE_ICONS.payouts} iconTone="capability"
           title="Payouts" description="Bank setup, earnings and transactions."
           voiceControlId="profile_payouts" voiceActionId="route.profile_payouts"
           voiceLabel="Payouts" voicePurpose="Opens payout setup and transaction history."
@@ -3845,7 +3857,8 @@ function ProfilePageContent({
       {appearanceControls}
       <SettingsGroup>
         <SettingsRow
-          leading={<Brain className="h-8 w-8" />}
+          icon={PROFILE_ICONS.aiConnection}
+          iconTone="capability"
           title="AI connection"
           description="Cloud connection or your own key."
           chevron
@@ -3871,12 +3884,7 @@ function ProfilePageContent({
       )}
       <ChatSendPreference />
       <ExperimentalNativeInterface />
-      <SettingsGroup title="Notifications">
-        <p className="px-4 py-3 text-sm text-muted-foreground">
-          Manage device alerts for messages, shares, and requests.
-        </p>
-        <FeedPushPrompt context="settings" />
-      </SettingsGroup>
+      <NotificationsPreferenceGroup />
       <CommunicationPreferencesSection
         nativeScene={presentation === "native-page"}
         userId={applicationOwnerId ?? null}
@@ -3899,6 +3907,14 @@ function ProfilePageContent({
           onClick={() =>
             updateProfileView({ panel: "security", detail: "vault" }, "push")
           }
+        />
+        <SettingsRow
+          icon={KeyRound}
+          iconTone="capability"
+          title="Vault & Secrets"
+          description="Saved website logins, Wallet cards, keys, and IDs."
+          chevron
+          onClick={() => router.push("/one/vault")}
         />
       </SettingsGroup>
     </div>
@@ -5473,6 +5489,24 @@ function ProfilePageContent({
   </NativeProfilePresentation></>;
 }
 
+function NotificationsPreferenceGroup() {
+  const pushPrompt = useFeedPushPrompt("settings");
+  return (
+    <SettingsGroup title="Notifications">
+      {pushPrompt ? (
+        <FeedPushPromptView model={pushPrompt} />
+      ) : (
+        <SettingsRow
+          icon={PROFILE_ICONS.bell}
+          iconTone="capability"
+          title="Device alerts"
+          description="Messages, shares, and requests"
+        />
+      )}
+    </SettingsGroup>
+  );
+}
+
 function ChatSendPreference() {
   const [settings, updateSettings] = useSettings();
   const [saving, setSaving] = useState(false);
@@ -5490,6 +5524,8 @@ function ChatSendPreference() {
   return (
     <SettingsGroup title="Chat">
       <SettingsRow
+        icon={PROFILE_ICONS.message}
+        iconTone="capability"
         title="Queue follow-up messages"
         description="Let One finish before sending. Turn off to interrupt and send immediately on this device."
         trailing={

@@ -223,8 +223,8 @@ export default function TrustedDevicesPage({
                   return (
                     <SettingsRow
                       key={device.device_id}
-                      icon={Globe}
-                      iconTone="gray"
+                      icon={PROFILE_ICONS.globe}
+                      iconTone="capability"
                       title={
                         <span className="inline-flex items-center gap-2">
                           <span className="truncate">{device.device_name}</span>

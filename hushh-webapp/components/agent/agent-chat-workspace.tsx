@@ -17,6 +17,7 @@ import { CalendarInsightsService, type MeetingContext, type MeetingSelection } f
 import { Capacitor } from "@capacitor/core";
 import { useTheme } from "next-themes";
 import { readAccent, writeAccent, type AppAccent } from "@/lib/theme/accent";
+import { commitThemeTransition } from "@/lib/theme/theme-preference";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import {
   Fragment,
@@ -7848,12 +7849,12 @@ export function AgentChatWorkspace({
             activeTheme === "light" || activeTheme === "dark" || activeTheme === "system"
               ? activeTheme
               : "system";
-          setTheme(nextTheme);
+          commitThemeTransition(nextTheme, () => setTheme(nextTheme));
           toast.success(`Switched theme to ${nextTheme}.`, {
             duration: 6000,
             action: {
               label: "Undo",
-              onClick: () => setTheme(previousTheme),
+              onClick: () => commitThemeTransition(previousTheme, () => setTheme(previousTheme)),
             },
           });
           return {
@@ -14658,7 +14659,7 @@ export function AgentChatWorkspace({
                     position="popper"
                     align="end"
                     sideOffset={6}
-                    className="z-[560] min-w-[12rem]"
+                    className="min-w-[12rem]"
                   >
                     {modelPreference.choices.map((choice) => (
                       <SelectItem key={choice.model_id} value={choice.model_id}>
@@ -14803,11 +14804,11 @@ export function AgentChatWorkspace({
               : modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
               ? <OneModelConnection connection={modelPreference} fullWidth />
               : canPickOneModel && modelPreference && !isPuppySurface && !hasInlineModelPicker ? (
-              <Select value={modelPreference.effective_model} disabled={modelPreferenceSaving} onValueChange={handleOneModelChange}>
-                <SelectTrigger aria-label="One's model" aria-busy={modelPreferenceSaving || undefined} className="h-11 w-full">
+              <Select value={modelPreference.effective_model} onValueChange={handleOneModelChange}>
+                <SelectTrigger aria-label="One's model" aria-busy={modelPreferenceSaving || undefined} className="h-9 min-h-9 w-full">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent position="popper" className="z-[560]">
+                <SelectContent position="popper">
                   {modelPreference.choices.map((choice) => <SelectItem key={choice.model_id} value={choice.model_id}>{choice.label}</SelectItem>)}
                 </SelectContent>
               </Select>
@@ -14858,13 +14859,13 @@ export function AgentChatWorkspace({
                   <section
                     data-testid="puppy-coming-soon-surface"
                     aria-live="polite"
-                    className="mx-auto flex min-h-0 flex-1 max-w-md flex-col items-center justify-center gap-3 px-6 py-16 text-center"
+                    className="mx-auto flex min-h-0 flex-1 max-w-md flex-col items-center justify-center gap-2.5 px-6 py-16 text-center"
                   >
                     <span className="inline-flex items-center rounded-full bg-foreground/[0.06] px-3 py-1 text-xs font-medium text-[var(--app-text-secondary)]">
                       Coming soon
                     </span>
                     <h2 className="text-xl font-semibold tracking-tight text-foreground">
-                      Puppy One is coming soon
+                      Puppy One
                     </h2>
                     <p className="text-sm leading-relaxed text-[var(--app-text-secondary)]">
                       Run a private companion model on your own computer, paired directly with One.

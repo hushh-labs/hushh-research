@@ -1,7 +1,11 @@
 "use client";
 import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
+import {
+  MorphyCombobox,
+  type MorphyComboboxOption,
+} from "@/lib/morphy-ux/ui/searchable-combobox";
 import {
   ownerRequest,
   bookingUrl,
@@ -14,6 +18,12 @@ import {
   type Account,
 } from "@/lib/services/calendar-booking-links";
 const control = "rounded-xl border bg-background px-3 py-2 w-full mt-1";
+const LOCATION_OPTIONS: readonly MorphyComboboxOption[] = (
+  ["google_meet", "in_person", "phone", "custom_link"] as const
+).map((k) => ({
+  value: k,
+  label: k === "google_meet" ? "Google Meet" : k.replace("_", " "),
+}));
 const button =
   "rounded-full border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50";
 const primary =
@@ -184,6 +194,7 @@ export function BookingWorkspace({
   reviewId?: string;
   close?: () => void;
 }) {
+  const baseId = useId();
   const getToken = useRef(getIdToken);
   getToken.current = getIdToken;
   const [workspace, setWorkspace] = useState<Workspace>();
@@ -372,55 +383,55 @@ export function BookingWorkspace({
                     }
                   />
                 </label>
-                <label>
-                  Location
-                  <select
-                    disabled={!!reviewId}
-                    className={control}
+                <div>
+                  <label htmlFor={`${baseId}-location`} className="block">
+                    Location
+                  </label>
+                  <MorphyCombobox
+                    id={`${baseId}-location`}
+                    disabled={busy || !!reviewId}
+                    className="mt-1 rounded-xl"
                     value={event.location_config.kind}
-                    onChange={(e) =>
+                    onValueChange={(nextKind) =>
                       patch({
-                        location_config: { kind: e.target.value, value: "" },
+                        location_config: { kind: nextKind, value: "" },
                       })
                     }
+                    options={LOCATION_OPTIONS}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor={`${baseId}-destination-account`}
+                    className="block"
                   >
-                    {["google_meet", "in_person", "phone", "custom_link"].map(
-                      (k) => (
-                        <option key={k} value={k}>
-                          {k === "google_meet"
-                            ? "Google Meet"
-                            : k.replace("_", " ")}
-                        </option>
-                      ),
-                    )}
-                  </select>
-                </label>
-                <label>
-                  Destination Account
-                  <select
-                    className={control}
+                    Destination Account
+                  </label>
+                  <MorphyCombobox
+                    id={`${baseId}-destination-account`}
+                    disabled={busy}
+                    className="mt-1 rounded-xl"
+                    placeholder="Select account..."
                     value={event.destination_account_id}
-                    onChange={(e) =>
+                    onValueChange={(nextAccountId) =>
                       patch({
-                        destination_account_id: e.target.value,
+                        destination_account_id: nextAccountId,
                         conflict_account_ids: Array.from(
                           new Set([
                             ...event.conflict_account_ids,
-                            e.target.value,
+                            nextAccountId,
                           ]),
                         ),
                       })
                     }
-                  >
-                    {accounts
+                    options={accounts
                       .filter((a) => a.writable)
-                      .map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.label}
-                        </option>
-                      ))}
-                  </select>
-                </label>
+                      .map((a) => ({
+                        value: a.id,
+                        label: a.label,
+                      }))}
+                  />
+                </div>
                 {event.location_config.kind !== "google_meet" && (
                   <label>
                     Location details
@@ -502,22 +513,24 @@ export function BookingWorkspace({
                   </summary>
                   <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {workspace && (
-                      <label>
-                        Schedule
-                        <select
-                          className={control}
+                      <div>
+                        <label htmlFor={`${baseId}-schedule`} className="block">
+                          Schedule
+                        </label>
+                        <MorphyCombobox
+                          id={`${baseId}-schedule`}
+                          disabled={busy}
+                          className="mt-1 rounded-xl"
                           value={event.schedule_id || "default"}
-                          onChange={(e) =>
-                            patch({ schedule_id: e.target.value })
+                          onValueChange={(nextScheduleId) =>
+                            patch({ schedule_id: nextScheduleId })
                           }
-                        >
-                          {workspace.schedules.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                          options={workspace.schedules.map((s) => ({
+                            value: s.id,
+                            label: s.name,
+                          }))}
+                        />
+                      </div>
                     )}
                     {(
                       [

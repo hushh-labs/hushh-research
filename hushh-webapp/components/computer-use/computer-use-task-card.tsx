@@ -577,10 +577,11 @@ export function ComputerUseTaskCard({
         className="flex w-full min-w-0 items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-foreground/[0.02] px-3.5 py-2 text-xs text-muted-foreground"
         aria-label="Browser task"
       >
-        <span className="truncate font-medium text-foreground">
-          {verifiedDomain ? `Browser · ${verifiedDomain}` : "Browser"}
+        <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium text-foreground">
+          <Globe className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="truncate">{verifiedDomain ?? "Browser"}</span>
         </span>
-        <span className="truncate" role="status">{receiptText}</span>
+        <span className="truncate" role="status">{receiptText.replace(/^Browser task /i, "").replace(/\.$/, "")}</span>
       </section>
     );
   }
@@ -651,26 +652,43 @@ export function ComputerUseTaskCard({
     );
   }
 
-  const backgroundStatusDot =
+  const showCompletedInlineSummary = Boolean(
+    state.verified &&
+      snapshot &&
+      (snapshot.phase === "completed" || snapshot.phase === "needs_owner" || interactiveReady) &&
+      snapshot.summary,
+  );
+  const statusSubline =
+    snapshot?.phase === "completed"
+      ? showCompletedInlineSummary
+        ? null
+        : "Finished"
+      : message;
+  const globeTone =
     snapshot?.phase === "running"
-      ? "bg-[color:var(--app-accent)] motion-safe:animate-pulse"
+      ? "text-[color:var(--app-accent)]"
       : snapshot?.controlOwner === "owner"
-        ? "bg-emerald-500"
+        ? "text-emerald-500"
         : snapshot?.phase === "needs_owner"
-          ? "bg-amber-500"
-          : "bg-muted-foreground/50";
+          ? "text-amber-500"
+          : "text-muted-foreground";
 
   return (
     <section
       ref={cardRef}
       data-testid="browser-background-chip"
-      className="w-full min-w-0 space-y-3 rounded-[var(--app-card-radius-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_1px_2px_rgba(20,20,22,0.035),0_10px_28px_-16px_rgba(20,20,22,0.10)] dark:shadow-none dark:ring-1 dark:ring-white/[0.08]"
+      className="w-full min-w-0 space-y-2.5 rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/70 bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[0_1px_2px_rgba(20,20,22,0.035),0_10px_28px_-16px_rgba(20,20,22,0.08)] dark:border-white/[0.08] dark:shadow-none"
       aria-label="Browser task"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-[170px] flex-1">
-          <div className="flex min-w-0 items-center gap-1.5">
-            <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${backgroundStatusDot}`} />
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="relative inline-flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
+              <Globe className={`size-4 shrink-0 ${globeTone}`} />
+              {snapshot?.phase === "running" ? (
+                <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-[color:var(--app-accent)] motion-safe:animate-pulse" />
+              ) : null}
+            </span>
             <span
               data-testid="browser-chip-title"
               className="shrink-0 whitespace-nowrap text-[13px] font-semibold leading-[1.35] tracking-[-0.01em] text-foreground"
@@ -678,12 +696,16 @@ export function ComputerUseTaskCard({
               {headerTitle}
             </span>
             {verifiedDomain ? (
-              <span className="min-w-0 truncate font-mono text-[11px] leading-tight text-muted-foreground">
+              <span className="min-w-0 truncate rounded-full bg-foreground/[0.045] px-2 py-0.5 font-mono text-[11px] leading-tight text-muted-foreground dark:bg-white/[0.06]">
                 {verifiedDomain}
               </span>
             ) : null}
           </div>
-          <p className="mt-0.5 text-[12px] leading-[1.4] text-muted-foreground" role="status">{message}</p>
+          {statusSubline ? (
+            <p className="mt-1 text-[12px] leading-[1.4] text-muted-foreground" role="status">
+              {statusSubline}
+            </p>
+          ) : null}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
         {usable && snapshot?.controlOwner === "owner" && !open ? (
@@ -770,7 +792,7 @@ export function ComputerUseTaskCard({
       {usable && snapshot?.phase === "needs_owner" && snapshot.controlOwner !== "owner" ? (
         <div
           data-testid="browser-protected-entry-card"
-          className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[color:var(--app-separator)] bg-foreground/[0.03] px-2.5 py-2 text-xs"
+          className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[color:var(--app-separator)]/65 pt-2.5 text-xs"
         >
           <div className="flex min-w-0 flex-1 items-start gap-2">
             <Lock className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" aria-hidden />
@@ -802,12 +824,12 @@ export function ComputerUseTaskCard({
           ) : null}
         </div>
       ) : null}
-      {state.verified && snapshot && (snapshot.phase === "completed" || snapshot.phase === "needs_owner" || interactiveReady) && snapshot.summary ? (
+      {showCompletedInlineSummary && snapshot?.summary ? (
         <div
           data-testid="browser-task-summary"
-          className="rounded-lg border border-[color:var(--app-separator)]/70 bg-background/70 px-2.5 py-2"
+          className="border-t border-[color:var(--app-separator)]/60 pt-2.5"
         >
-          <p className="whitespace-pre-wrap break-words text-[12.5px] leading-[1.45] text-foreground/90">
+          <p className="whitespace-pre-wrap break-words text-[13px] leading-[1.48] text-foreground/88">
             {snapshot.summary}
           </p>
         </div>

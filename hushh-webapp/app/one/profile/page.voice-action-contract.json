@@ -1108,6 +1108,95 @@
         "components/consent/document-hashcoins.tsx"
       ],
       "speaker_persona": "one"
+    },
+    {
+      "action_id": "route.profile_preferences_panel",
+      "label": "Open Preferences",
+      "meaning": "Opens appearance, accent, notifications, and writing preferences in Profile.",
+      "aliases": [
+        "open preferences",
+        "open appearance settings"
+      ],
+      "search_keywords": [
+        "preferences",
+        "appearance",
+        "accent",
+        "notifications",
+        "theme"
+      ],
+      "reachability": {
+        "routes": [
+          "/one/profile/preferences"
+        ],
+        "screens": [
+          "profile_account",
+          "profile_preferences"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": []
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/one/profile/preferences"
+      },
+      "control_ids": [
+        "profile_preferences"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "components/profile/profile-workspace-page.tsx"
+      ],
+      "speaker_persona": "one"
+    },
+    {
+      "action_id": "route.profile_trusted_devices",
+      "label": "Open Trusted Devices",
+      "meaning": "Opens connected trusted devices and pairing controls in Profile Security.",
+      "aliases": [
+        "open trusted devices",
+        "manage connected devices"
+      ],
+      "search_keywords": [
+        "trusted devices",
+        "connected devices",
+        "security",
+        "devices"
+      ],
+      "reachability": {
+        "routes": [
+          "/one/profile/security"
+        ],
+        "screens": [
+          "profile_account",
+          "profile_security"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": []
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/one/profile/security"
+      },
+      "control_ids": [
+        "profile_trusted_devices"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "components/profile/profile-workspace-page.tsx"
+      ],
+      "speaker_persona": "one"
     }
   ],
   "search": {}

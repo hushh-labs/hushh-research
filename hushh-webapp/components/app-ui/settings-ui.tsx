@@ -5,12 +5,20 @@ import {
   cloneElement,
   createContext,
   isValidElement,
+  useCallback,
   useEffect,
   useContext,
   useId,
+  useRef,
   useState,
 } from "react";
-import type { MouseEvent, ReactElement, ReactNode } from "react";
+import type {
+  FocusEvent,
+  MouseEvent,
+  PointerEvent,
+  ReactElement,
+  ReactNode,
+} from "react";
 import {
   CaretRightIcon as ChevronRight,
   XIcon as X,
@@ -455,6 +463,114 @@ export function SettingsGroup({
   );
 }
 
+const SETTINGS_ICON_PLAYING_ATTR = "data-settings-icon-playing";
+const SHORTCUT_ICON_PLAYING_ATTR = "data-shortcut-icon-playing";
+const SETTINGS_ICON_CYCLE_CLEAR_MS = 760;
+
+const activeSettingsIconFinishes = new Set<() => void>();
+let settingsIconGlobalGuardsInstalled = false;
+
+function ensureSettingsIconGlobalGuards() {
+  if (settingsIconGlobalGuardsInstalled || typeof window === "undefined") return;
+  settingsIconGlobalGuardsInstalled = true;
+  const drainAll = () => {
+    for (const stop of [...activeSettingsIconFinishes]) stop();
+  };
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) drainAll();
+  });
+  if (typeof window.matchMedia === "function") {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    mq.addEventListener("change", () => {
+      if (mq.matches) drainAll();
+    });
+  }
+}
+
+function isReducedMotionActive(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+/**
+ * Zero-rerender, O(1)-listener single-cycle hover/focus/tap-start latch for SettingsRow glyphs.
+ * Mutates only data attributes on the row shell so neither row copy nor trailing controls rerender.
+ */
+export function useSettingsRowIconMotion<T extends HTMLElement = HTMLDivElement>(
+  enabled: boolean,
+) {
+  const rowRef = useRef<T | null>(null);
+  const timerRef = useRef<number>(0);
+  const playingRef = useRef(false);
+  const ownsShortcutAttrRef = useRef(false);
+
+  const finish = useCallback(() => {
+    if (timerRef.current) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = 0;
+    }
+    playingRef.current = false;
+    activeSettingsIconFinishes.delete(finish);
+    const row = rowRef.current;
+    if (!row) return;
+    row.removeAttribute(SETTINGS_ICON_PLAYING_ATTR);
+    if (ownsShortcutAttrRef.current) {
+      ownsShortcutAttrRef.current = false;
+      row.removeAttribute(SHORTCUT_ICON_PLAYING_ATTR);
+    }
+  }, []);
+
+  useEffect(() => () => finish(), [finish]);
+
+  const start = useCallback(() => {
+    if (!enabled || playingRef.current) return;
+    const row = rowRef.current;
+    if (!row || typeof document === "undefined" || document.hidden || isReducedMotionActive()) {
+      return;
+    }
+    ensureSettingsIconGlobalGuards();
+    playingRef.current = true;
+    activeSettingsIconFinishes.add(finish);
+    row.setAttribute(SETTINGS_ICON_PLAYING_ATTR, "true");
+    if (!row.querySelector("[data-weave-loop]")) {
+      ownsShortcutAttrRef.current = true;
+      row.setAttribute(SHORTCUT_ICON_PLAYING_ATTR, "true");
+    }
+    timerRef.current = window.setTimeout(finish, SETTINGS_ICON_CYCLE_CLEAR_MS);
+  }, [enabled, finish]);
+
+  return {
+    rowRef,
+    motionProps: enabled
+      ? {
+          onPointerEnter: (event: PointerEvent<T>) => {
+            if (event.pointerType !== "touch") start();
+          },
+          onPointerDownCapture: () => {
+            start();
+          },
+          onTouchStartCapture: () => {
+            start();
+          },
+          onFocusCapture: (event: FocusEvent<T>) => {
+            if (
+              event.target instanceof Element &&
+              event.target.matches(":focus-visible")
+            ) {
+              start();
+            }
+          },
+          onClickCapture: () => {
+            start();
+          },
+        }
+      : {},
+  };
+}
+
 export function SettingsRow({
   asChild = false,
   children,
@@ -540,6 +656,8 @@ export function SettingsRow({
   const resolvedAsChild = asChild && isValidElement(children);
   const isInteractive =
     !disabled && (typeof onClick === "function" || resolvedAsChild);
+  const { rowRef: rowMotionRef, motionProps: rowMotionProps } =
+    useSettingsRowIconMotion(!disabled && Boolean(icon || leading));
   const shouldStackTrailing = stackTrailingOnMobile && Boolean(trailing);
   const hasInteractiveTrailing =
     trailingInteractive || containsInteractiveNode(trailing);
@@ -836,8 +954,10 @@ export function SettingsRow({
       // Not a second control: the keyboard and assistive-tech surface is the
       // button inside; this only collects its bubbled clicks.
       <div
+        ref={rowMotionRef}
         className={rowShellClassName}
         {...rowDataProps}
+        {...rowMotionProps}
         data-row-surface="overlay"
         onClick={handleRowClick}
       >
@@ -889,7 +1009,12 @@ export function SettingsRow({
 
   if (resolvedAsChild) {
     return (
-      <div className={rowShellClassName} {...rowDataProps}>
+      <div
+        ref={rowMotionRef}
+        className={rowShellClassName}
+        {...rowDataProps}
+        {...rowMotionProps}
+      >
         <Comp
           {...(!resolvedAsChild
             ? { "aria-disabled": (disabled && !leadingInteractive) || undefined }
@@ -904,7 +1029,12 @@ export function SettingsRow({
   }
 
   return (
-    <div className={rowShellClassName} {...rowDataProps}>
+    <div
+      ref={rowMotionRef}
+      className={rowShellClassName}
+      {...rowDataProps}
+      {...rowMotionProps}
+    >
       {isInteractive ? (
         <span
           aria-hidden

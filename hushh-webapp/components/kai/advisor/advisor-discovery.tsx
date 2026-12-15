@@ -14,8 +14,9 @@ import { buildPersonProfileRoute } from "@/lib/navigation/routes";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import type { AdvisorSearchResult } from "@/lib/services/advisor-directory-service";
 import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import {
-  ADVISOR_LOCATION_COUNTRIES,
+  ADVISOR_LOCATION_COUNTRY_OPTIONS,
   AdvisorRecommendations,
   useAdvisorRecommendations,
   type AdvisorCountryCode,
@@ -29,6 +30,13 @@ type Search =
   | { scope: "global"; query: string }
   | ({ scope: "nearby"; radiusMiles: number } & ({ postalCode: string } | { latitude: number; longitude: number }));
 type Tab = "connections" | "nearby" | "all";
+
+const SEARCH_RADIUS_OPTIONS = [
+  { value: "0.25", label: "0.25 miles" },
+  { value: "1", label: "1 mile" },
+  { value: "5", label: "5 miles" },
+  { value: "25", label: "25 miles" },
+] as const;
 
 export function AdvisorDiscovery({ context, onChoose }: {
   context: FinanceShareContext;
@@ -312,19 +320,15 @@ export function AdvisorDiscovery({ context, onChoose }: {
           }}
         >
           <div className={styles.recommendLocationGrid}>
-            <select
+            <MorphyCombobox
               aria-label="Recommendation country"
+              searchPlaceholder="Search country..."
               value={recommendations.country}
-              onChange={(event) =>
-                recommendations.setCountry(event.target.value as AdvisorCountryCode)
+              onValueChange={(next) =>
+                recommendations.setCountry(next as AdvisorCountryCode)
               }
-            >
-              {ADVISOR_LOCATION_COUNTRIES.map((option) => (
-                <option key={option.code} value={option.code}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              options={ADVISOR_LOCATION_COUNTRY_OPTIONS}
+            />
             <Input
               aria-label="Recommendation ZIP or PIN code"
               placeholder={recommendations.countryMeta.placeholder}
@@ -391,9 +395,13 @@ export function AdvisorDiscovery({ context, onChoose }: {
           if (postalCode.trim().length >= 3) { reset(); void search({ scope: "nearby", postalCode: postalCode.trim(), radiusMiles: Number(radius) }); }
         }}>
           <Input aria-label="Postal code" placeholder="Postal code" maxLength={12} value={postalCode} onChange={event => setPostal(event.target.value)} />
-          <select aria-label="Search radius" value={radius} onChange={event => setRadius(event.target.value)}>
-            <option value="0.25">0.25 miles</option><option value="1">1 mile</option><option value="5">5 miles</option><option value="25">25 miles</option>
-          </select>
+          <MorphyCombobox
+            aria-label="Search radius"
+            value={radius}
+            onValueChange={setRadius}
+            options={SEARCH_RADIUS_OPTIONS}
+            className="w-auto min-w-[7.75rem] shrink-0"
+          />
           <ShellActionSurface type="submit" variant="pill" className={styles.discoveryAction} disabled={busy || postalCode.trim().length < 3}>Search nearby</ShellActionSurface>
         </form>
         <ShellActionSurface variant="pill" className={styles.discoveryAction} disabled={busy} onClick={locate}>Use my location</ShellActionSurface>

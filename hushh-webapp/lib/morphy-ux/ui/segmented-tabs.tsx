@@ -104,7 +104,7 @@ export function SegmentedTabs({
         <div
           aria-hidden="true"
           data-testid="segmented-tabs-indicator"
-          className="pointer-events-none absolute inset-y-0.5 left-0 z-0 flex items-center justify-center transition-transform duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none"
+          className="pointer-events-none absolute inset-y-0.5 left-0 z-0 flex items-center justify-center transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
           style={{
             width: `${100 / options.length}%`,
             transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
