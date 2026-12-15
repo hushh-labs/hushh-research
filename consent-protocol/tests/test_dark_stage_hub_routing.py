@@ -138,6 +138,7 @@ async def test_edge_gateway_and_virgin_standby_propagate_production_deploy_env(
     from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
         ClaimedSandboxEndpoint,
         SandboxEdgeGatewayManager,
+        derive_owner_pod_identity,
     )
     from hushh_mcp.services.agent_sandbox.virgin_standby import VirginStandbyRuntime
 
@@ -145,9 +146,17 @@ async def test_edge_gateway_and_virgin_standby_propagate_production_deploy_env(
 
     async def _fake_post(self: httpx.AsyncClient, url: str, **kwargs):
         captured_payload.update(kwargs.get("json") or {})
+        owner = captured_payload["hushh_id"]
+        _, public, key_id = derive_owner_pod_identity(b"p" * 32, owner)
         return httpx.Response(
             status_code=200,
-            json={"status": "activating"},
+            json={
+                "status": "activating",
+                "hushh_id": owner,
+                "lease_id": captured_payload["lease_id"],
+                "podKeyId": key_id,
+                "publicKey": public,
+            },
             request=httpx.Request("POST", url),
         )
 
