@@ -54,7 +54,7 @@ from hushh_mcp.services.mail_overview import (
     reader_failure,
     seal_source_id,
 )
-from hushh_mcp.services.mail_overview_window import ConnectionRowStore, WindowStore, is_choice
+from hushh_mcp.services.mail_overview_window import ConnectionRowStore, WindowStore
 from hushh_mcp.services.mail_priority import clean_priority, tier_of
 
 _logger = logging.getLogger(__name__)
@@ -1762,7 +1762,7 @@ def reset_brief_state() -> None:
 
 
 def window_days_of(chosen: Any) -> int:
-    """The look-back to read: the owner's choice when it is one of the offered windows, else the default."""
+    """The look-back to read: a window a mailbox can hold, else the long-standing brief window."""
     return chosen if type(chosen) is int and chosen in BRIEF_WINDOW_CHOICES else BRIEF_WINDOW_DAYS
 
 
@@ -1791,17 +1791,15 @@ async def build_brief(
     reader_factory: ReaderFactory = OverviewMailReader,
     runner: Runner | None = None,
     clock: Callable[[], datetime] | None = None,
-    scan_window_days: int | None = None,
     windows: WindowStore | None = None,
     on_stage: StageReporter | None = None,
 ) -> dict[str, Any]:
     """The verified attention items and updates for the connected mailbox.
 
-    How far back to look is asked once per owner and Google account (1, 7, 30 or 90 days) and then
-    kept: `scan_window_days` is the owner's answer, used only when none stands yet, and a mailbox read
-    before the choice existed keeps its 21 days. Until the owner answers nothing is read and the answer
-    says `window.needed`. The newest `BRIEF_MAX_MESSAGES` in the window are assessed and
-    `coverage.may_be_partial` says when the window held more.
+    How far back to look is the window kept for the owner's Google account (an earlier pick of 1, 7, 30
+    or 90 days, or the 21 days of a mailbox read before there was a choice), else 7 days: nobody is
+    asked. The newest `BRIEF_MAX_MESSAGES` in the window are assessed and `coverage.may_be_partial`
+    says when the window held more.
     """
     _require_reads(user_id)
     if not brief_enabled():
@@ -1812,18 +1810,6 @@ async def build_brief(
     now = (clock or (lambda: datetime.now(timezone.utc)))()
     store = windows or ConnectionRowStore(gmail)
     days = await store.load(user_id, connected)
-    if days is None and is_choice(scan_window_days):
-        days = await store.choose(user_id, connected, int(scan_window_days or 0))
-    if days is None:
-        # A mailbox the owner has not answered for reads nothing, and says so.
-        return {
-            "account": connected,
-            "generated_at": now.isoformat(),
-            "coverage": {"messages": 0, "window_days": BRIEF_WINDOW_DAYS, "may_be_partial": False},
-            "window": {"days": None, "needed": True, "choices": list(BRIEF_WINDOW_CHOICES)},
-            "attention": [],
-            "updates": [],
-        }
     await _report(on_stage, "reading")
     # Ask Gmail only where the mailbox stands (one small request). When nothing has changed since the last
     # brief for this window, that brief is the answer and the mailbox is not read at all.
@@ -1878,7 +1864,6 @@ async def build_brief(
         "account": account,
         "generated_at": now.isoformat(),
         "coverage": coverage,
-        "window": {"days": days, "needed": False, "choices": list(BRIEF_WINDOW_CHOICES)},
     }
     if not packet.messages:
         return base | {"attention": [], "updates": []}

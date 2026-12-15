@@ -175,18 +175,6 @@ export type BriefReminder = {
   revised?: { from: string; fromText: string | null };
 };
 
-/** How far back a mailbox's first scan reads, in days. The owner chooses once. */
-export const SCAN_WINDOW_CHOICES = [1, 7, 30, 90] as const;
-export type ScanWindowDays = (typeof SCAN_WINDOW_CHOICES)[number];
-export const RECOMMENDED_SCAN_WINDOW: ScanWindowDays = 7;
-
-export type ScanWindow = {
-  /** The window this mailbox is read with. Null while it is waiting for the owner's choice. */
-  days: number | null;
-  /** True for a mailbox that was just connected: nothing is read until the owner chooses. */
-  needed: boolean;
-};
-
 export type MailBrief = {
   account: string;
   generatedAt: string;
@@ -203,8 +191,6 @@ export type MailBrief = {
   updates: UpdateItem[];
   /** Upcoming dates the mail states. Empty from a source that does not offer them. */
   reminders: BriefReminder[];
-  /** Present for a private mailbox: how far back it is read, and whether it is still waiting to be told. */
-  window?: ScanWindow;
   incomplete?: ("attention" | "updates" | "reminders")[];
   /**
    * Reminders a later email closed (the delivery arrived, the request was withdrawn). A reminder the
@@ -540,19 +526,6 @@ function parseReminder(value: unknown): BriefReminder | null {
   };
 }
 
-function parseWindow(value: unknown): ScanWindow | undefined {
-  const row = record(value);
-  if (!row || typeof row.needed !== "boolean") return undefined;
-  // A mailbox read before the choice existed reports the window it was read with (21 days).
-  const days = typeof row.days === "number" && Number.isInteger(row.days) && row.days > 0 && row.days <= 365 ? row.days : null;
-  return { days, needed: row.needed };
-}
-
-function windowOf(root: Record<string, unknown>): { window?: ScanWindow } {
-  const window = parseWindow(root.window);
-  return window ? { window } : {};
-}
-
 function unique<T extends { id: string }>(items: T[]): T[] {
   const seen = new Set<string>();
   return items.filter((item) => (seen.has(item.id) ? false : (seen.add(item.id), true)));
@@ -606,7 +579,6 @@ export function parseMailBrief(body: unknown): MailBrief {
       }),
     ),
     ...closedRemindersOf(root),
-    ...windowOf(root),
     ...verificationOf(root),
   };
 }
@@ -670,12 +642,9 @@ const BRIEF_STAGES: ReadonlySet<string> = new Set(["connecting", "reading", "ass
  * second model run.
  */
 export async function fetchMailBrief(
-  input: Auth & { scanWindowDays?: ScanWindowDays | null; onStage?: (stage: BriefStage) => void },
+  input: Auth & { onStage?: (stage: BriefStage) => void },
 ): Promise<MailBrief> {
-  // The owner's first answer, sent only until the hub confirms it saved it. The hub keeps the first
-  // answer and ignores any later one, so a repeat is harmless.
-  const choice = input.scanWindowDays && SCAN_WINDOW_CHOICES.includes(input.scanWindowDays) ? { scan_window_days: input.scanWindowDays } : {};
-  const body = { ...accountField(input), ...choice };
+  const body = accountField(input);
   if (input.onStage) {
     const streamed = await streamBrief(body, input, input.onStage);
     if (streamed) return streamed;

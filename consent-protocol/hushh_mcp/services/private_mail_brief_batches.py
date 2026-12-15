@@ -48,12 +48,9 @@ from hushh_mcp.services.mail_overview import (
 from hushh_mcp.services.mail_source_identity import seal_source_id
 from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 from hushh_mcp.services.pod_mail_sync_state import (
-    LEGACY_WINDOW_DAYS,
-    WINDOW_CHOICES,
     MailboxLedger,
     VolatileStore,
     fingerprint,
-    is_window_choice,
     model_identity,
     thread_marks,
     thread_signature,
@@ -91,11 +88,10 @@ def _contributions(rows: list[dict]) -> dict[str, dict[str, list[Any]]]:
 # One request does this much work, saves it, and says where it stopped. The app asks again at
 # once, so a long first scan is a series of short requests that any replica of the pod can resume.
 SCAN_BUDGET_SECONDS = 35.0
-# A newly connected mailbox is read for as many days back as its owner chose (one of
-# `WINDOW_CHOICES`), newest first; a mailbox read before the choice existed keeps 21. Mail older than
-# that is old by the time it is connected: it is not read, and nothing is asked about it. From then
-# on only what changes is read, and what was found stays until its conversation changes.
-FIRST_SCAN_DAYS = LEGACY_WINDOW_DAYS
+# A newly connected mailbox is read for the default window (`DEFAULT_WINDOW_DAYS`) back, newest first;
+# a mailbox that already has a window keeps it. Mail older than that is old by the time it is
+# connected: it is not read, and nothing is asked about it. From then on only what changes is read,
+# and what was found stays until its conversation changes.
 # A model call reads at most this many messages: what fits in one prompt, not a limit on mail.
 MODEL_BATCH_MESSAGES = 16
 # A conversation longer than this is read in part: its first message, its newest ones, the owner's
@@ -232,9 +228,7 @@ class _Run:
         clock,
         wall,
         budget,
-        window_choice=None,
     ):
-        self.window_choice = window_choice if is_window_choice(window_choice) else None
         self.new_reader, self.check = new_reader, check
         self.owner, self.account = owner, account
         self.credential, self.subject = credential, subject
@@ -301,9 +295,7 @@ class _Run:
             _logger.warning("private_mail_sync not_stored")
         self.saved_at = now
 
-    def _frame(
-        self, *, complete: bool, saved: bool = False, needs_window: bool = False
-    ) -> dict[str, Any]:
+    def _frame(self, *, complete: bool, saved: bool = False) -> dict[str, Any]:
         now = self.wall()
         attention, updates, unverified = self.ledger.view(now)
         scan = self.ledger.scan
@@ -315,13 +307,6 @@ class _Run:
                 # What was read when the mailbox was connected. Older mail is read only if it changes.
                 "window_days": self.ledger.window_days(),
                 "may_be_partial": not complete,
-            },
-            # How far back this mailbox is read. A mailbox that was just connected asks its owner
-            # once, and reads nothing until they answer.
-            "window": {
-                "days": None if needs_window else self.ledger.window_days(),
-                "needed": needs_window,
-                "choices": list(WINDOW_CHOICES),
             },
             "scan": {
                 "checked": scan["seen"],
@@ -867,7 +852,7 @@ class _Run:
             if self.paused:
                 await self._save()
                 return
-        # Never wider than the window the owner chose: with no known position the read starts one
+        # Never wider than the mailbox window: with no known position the read starts one
         # window back from now, not at the beginning of the mailbox.
         ledger.reset_scan(
             after=anchor - _DAY_SECONDS
@@ -941,21 +926,13 @@ class _Run:
                     self.credential, self.subject, signature, self.wall()
                 )
             self.mode = "first" if self.ledger.scan["state"] == "first" else "update"
-            if self.ledger.needs_window():
-                if self.window_choice and self.ledger.choose_window(
-                    self.window_choice, self.wall()
-                ):
-                    # The choice is saved before anything is read, so an interrupted scan resumes
-                    # with the same window on any device.
-                    await self._save(force=True)
-                    # Said at once, before the first Gmail read: the screen leaves the question and
-                    # shows that the check has begun, instead of waiting for the first model round.
-                    yield self._frame(complete=False)
-                else:
-                    # Nothing is read from Gmail and nothing is asked of the model until the owner
-                    # chooses how far back to look.
-                    yield self._frame(complete=False, needs_window=True)
-                    return
+            if self.ledger.start_window(self.wall()):
+                # A mailbox that was just connected starts with the default window. It is saved before
+                # anything is read, so an interrupted scan resumes with the same window on any device.
+                await self._save(force=True)
+                # Said at once, before the first Gmail read: the screen shows that the check has begun
+                # instead of waiting for the first model round.
+                yield self._frame(complete=False)
             complete = False
             try:
                 if self.ledger.threads:
@@ -1003,7 +980,6 @@ async def brief_batches(
     clock=time.monotonic,
     wall=time.time,
     budget=SCAN_BUDGET_SECONDS,
-    window_days=None,
 ):
     """Frames of what needs the owner in one mailbox, each a full and verified picture.
 
@@ -1026,7 +1002,6 @@ async def brief_batches(
         clock,
         wall,
         budget,
-        window_days,
     )
     async for frame in run.frames():
         yield frame

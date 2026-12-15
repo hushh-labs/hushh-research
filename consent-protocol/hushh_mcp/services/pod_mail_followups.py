@@ -56,12 +56,6 @@ class Selection(BaseModel):
     connection: str = Field(min_length=1, max_length=256)
 
 
-class BriefSelection(Selection):
-    # How far back a newly connected mailbox is read, once, as the owner chose it. Ignored for a
-    # mailbox that is already being read or that was read before the choice existed.
-    scan_window_days: Literal[1, 7, 30, 90] | None = None
-
-
 class Search(Selection):
     query: str = Field(min_length=1, max_length=512)
 
@@ -517,7 +511,6 @@ async def run_mail(
             model_factory,
             subject=held.account_subject,
             store=resolve_store(owner),
-            window_days=getattr(selection, "scan_window_days", None),
         )
 
     return await assess_mail(
@@ -898,18 +891,13 @@ def _known_promise(selection, row, reader, owner_email: str, source_ref):
     }
 
 
-async def _brief_window_days(selection, owner, credential_id, delivery_context) -> int:
-    """How far back a single-pass brief reads.
-
-    The owner's choice in this request wins. Otherwise the mailbox's own saved window, which the
-    sealed scan uses, so the two ways of reading one mailbox never disagree. A mailbox with no
-    saved window, or a store that cannot be read, reads the default window.
+async def _brief_window_days(owner, credential_id, delivery_context) -> int:
+    """How far back a single-pass brief reads: the mailbox's own saved window, which the sealed scan
+    uses, so the two ways of reading one mailbox never disagree. A mailbox that has none yet reads the
+    default first window (7 days); a store that cannot be read reads the long-standing brief window.
     """
     from hushh_mcp.services import mail_overview_brief as brief
 
-    chosen = getattr(selection, "scan_window_days", None)
-    if chosen is not None:
-        return brief.window_days_of(chosen)
     held = delivery_context[1] if delivery_context else None
     try:
         from hushh_mcp.services.pod_mail_sync_state import (
@@ -978,8 +966,8 @@ async def assess_mail(
         from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 
         revision = ai_selection_revision()
-        # The same window the sealed scan reads: the one chosen in this request, else the mailbox's own.
-        days = await _brief_window_days(selection, owner, credential_id, delivery_context)
+        # The same window the sealed scan reads: the mailbox's own.
+        days = await _brief_window_days(owner, credential_id, delivery_context)
         try:
             rows = await reader.brief_window(days=days, limit=brief.BRIEF_MAX_MESSAGES)
         except GmailMetadataError as error:
