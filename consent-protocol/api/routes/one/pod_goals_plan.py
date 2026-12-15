@@ -145,7 +145,10 @@ def _legacy_base(current: store.GoalsSnapshot, body: dict[str, Any]) -> str:
                 ),
             },
         )
-    return current.revision
+    revision = current.revision
+    if not isinstance(revision, str) or not revision:
+        raise PodLogTampered("Missing Goals snapshot revision")
+    return revision
 
 
 @router.put("/goals-plan")

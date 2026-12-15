@@ -1,5 +1,6 @@
 """Goals saves must share verified history across request-local logs."""
 
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -167,6 +168,25 @@ async def test_legacy_put_requires_revision_for_destructive_replacement(fresh, m
         {**legacy, "expected_plan_revision": before["planRevision"]}
     )
     assert result["updated"] and result["planRevision"] != before["planRevision"]
+
+
+async def test_legacy_put_cannot_fall_back_to_an_unconditional_save(fresh, monkeypatch):
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(route, "_admit_owner", AsyncMock(return_value="owner_a"))
+    monkeypatch.setattr(route, "_hushh_id", lambda: "pod_a")
+    monkeypatch.setattr(route, "_log", fresh)
+    snapshot = await goals.read_goals_snapshot(fresh(), **OWNER)
+    monkeypatch.setattr(
+        goals, "read_goals_snapshot", AsyncMock(return_value=replace(snapshot, revision=""))
+    )
+    save = AsyncMock()
+    monkeypatch.setattr(goals, "save_goals_snapshot", save)
+    with pytest.raises(HTTPException) as refused:
+        await route.put_pod_goals_plan(plan(1))
+    assert refused.value.status_code == 503
+    assert refused.value.detail["code"] == "GOALS_PROJECTION_UNVERIFIED"
+    save.assert_not_awaited()
 
 
 async def test_internal_projection_can_replace_after_explicit_clear(fresh):

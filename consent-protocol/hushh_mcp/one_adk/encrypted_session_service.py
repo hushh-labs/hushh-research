@@ -688,8 +688,13 @@ class EncryptedAdkSessionService(BaseSessionService):
         )
         from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
 
-        pod_chat = app_name == "hussh_one" and isinstance(self._repository, PodAdkSessionRepository)
-        if pod_chat:
+        repository = self._repository
+        pod_chat = (
+            repository
+            if app_name == "hussh_one" and isinstance(repository, PodAdkSessionRepository)
+            else None
+        )
+        if pod_chat is not None:
             if self._main_chat_request == (user_id, session.id):
                 session.state.update({MAIN_CHAT: True, "hussh:thread_title": "One"})
             else:
@@ -698,8 +703,9 @@ class EncryptedAdkSessionService(BaseSessionService):
         try:
             encoded = self._encode(session)
             params = {"app": app_name, "user": user_id, "session": session.id, **encoded}
-            if pod_chat and main_chat_role(session) is True:
-                result = await self._repository.create(
+            result: SessionRecordResult
+            if pod_chat is not None and main_chat_role(session) is True:
+                result = await pod_chat.create(
                     **params, main_exists=lambda row: self._main_row(row, app_name, user_id)
                 )
             else:

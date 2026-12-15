@@ -29,7 +29,7 @@ _MAX_TEXT = 500
 
 
 def _excerpts(session: Session) -> dict[str, Any]:
-    messages = []
+    messages: list[dict[str, str]] = []
     truncated = len(session.events) > _EVENT_WINDOW
     for row in reversed(_visible_chat_rows(session, session.events[-_EVENT_WINDOW:])):
         text = row["text"]
