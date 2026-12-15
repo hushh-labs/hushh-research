@@ -148,6 +148,13 @@ server answered. Before a signed rehearsal, check the following in order.
    measuring prompt size. Keep signed-in browser work in the background and
    leave the person's selected tab and focus unchanged.
 
+Before running the local pre-PR checks, compare `git diff --stat origin/dev...HEAD`
+with `git diff --stat origin/dev HEAD` using the freshly fetched destination.
+The first shows your changes since the common ancestor. The check selector
+uses the second. If upstream changes pull unrelated code into the check,
+reconcile the destination once and rerun the affected checks on the combined
+tree. Preserve the history of published branches.
+
 Before a shared Dev deployment, run the workflow's read-only release input
 check from the reviewed Main checkout. Use the freshly fetched Dev candidate
 and Main control commits. A green application check alone can miss a changed
