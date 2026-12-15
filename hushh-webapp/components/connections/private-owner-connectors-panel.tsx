@@ -151,7 +151,7 @@ export function PrivateOwnerConnectorsPanel(props: {
               Allow changes
             </Button>
           ) : null}
-          {entry.connected && entry.canDisconnect === false ? null : !(showGoogleAccounts && entryAccounts.length > 1) ? (
+          {!entry.canConnect && !entry.canDisconnect ? null : !(showGoogleAccounts && entryAccounts.length > 1) ? (
             <Button
               variant={entry.connected ? "outline" : "default"}
               size="compact"
@@ -322,9 +322,9 @@ export function PrivateOwnerConnectorsPanel(props: {
       actions: [
         ...(entry.canAddAccount ? [{ label: "Add another account", disabled, run: () => { void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount()); } }] : []),
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),
-        ...(entry.connected && entry.canDisconnect === false ? [] : [{ label: google.busy === entry.connector ? "Working…" : entry.connected ? (entryAccounts.length > 1 ? "Disconnect all" : "Disconnect") : "Connect", disabled,
+        ...(!entry.canConnect && !entry.canDisconnect ? [] : [{ label: google.busy === entry.connector ? "Working…" : entry.connected ? (entryAccounts.length > 1 ? "Disconnect all" : "Disconnect") : "Connect", disabled,
           destructive: entry.connected, run: () => { void google.run(entry.connector, entry.connected); } }]),
-        { label: "Refresh", disabled, run: () => { void google.refresh({ force: true, includeAccounts: true }); } },
+        { label: "Refresh", disabled: disabled || refreshingGoogle, run: triggerGoogleRefresh },
       ] } : selected === "plaid" ? plaid.detailPresentation
       : selected === "stripe" ? { kind: "private-stripe", status: stripe.checking ? "Checking Stripe tools and Sandbox account…" : STRIPE_CONNECTION_STATUS[stripe.status],
       purpose: "Use Payments and earnings to fund purchases and receive earnings. Stripe tool sign-in is optional for sharing.", message: "", busy: stripe.busy || stripe.checking,

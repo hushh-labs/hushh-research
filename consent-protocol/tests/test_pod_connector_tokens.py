@@ -470,3 +470,133 @@ async def test_pod_connection_recovery_reason_only_names_actual_grant_failures(
         )
     assert mismatch.value.status_code == 403 and mismatch.value.reason_code is None
     source.access_token.assert_not_awaited()
+
+
+def _install_recovery(log, monkeypatch, **limits):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services import pod_session_authority
+    from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
+
+    authority = SimpleNamespace(
+        store=SimpleNamespace(_log=log),
+        recovery_projection=OwnerRecoveryProjection(owner=OWNER, **limits),
+        require_held=AsyncMock(),
+    )
+    monkeypatch.setattr(pod_session_authority, "_ACTIVE", authority)
+    return authority
+
+
+async def test_verified_connector_tail_keeps_account_floors_and_actual_head(
+    log, monkeypatch, tmp_path
+):
+    from hushh_mcp.services.pod_commit_log import PodLogFenced
+    from hushh_mcp.services.pod_connector_credential_seal import ConnectorCredentialRefused
+
+    primary = await _connect(log)
+    extra = await _connect(
+        log,
+        issued=2,
+        credential_id="11111111-2222-4333-8444-555555555555",
+        subject="22222222",
+        mail_account={"mode": "add"},
+    )
+    authority = _install_recovery(log, monkeypatch)
+    await authority.recovery_projection.recover(log)
+    # The request resolves a fresh handle, not the log object used during startup.
+    current = PodCommitLog(LocalObjectStore(str(tmp_path / "s")), b"\x07" * 32, owner_id=OWNER)
+    reads = []
+    original = current._store.get
+
+    async def track(key):
+        if key.startswith("records/"):
+            reads.append(key)
+        return await original(key)
+
+    monkeypatch.setattr(current._store, "get", track)
+    held, floors = await store.read_connector_credentials(current, hushh_id=OWNER)
+    assert len(held) == 2 and floors == {"gmail": 2}
+    assert reads == []
+    await log.append("unrelated", {})
+    await store.read_connector_credentials(current, hushh_id=OWNER)
+    assert len(reads) == 1
+    # The retained credential ends at seq 2, but append must use the full head (3).
+    with pytest.raises(store.MailAccountAlreadyConnected) as duplicate:
+        await _connect(
+            current, issued=3, subject=extra.account_subject, mail_account={"mode": "add"}
+        )
+    assert duplicate.value.account_id == extra.account_id
+    with pytest.raises(ConnectorCredentialRefused, match="MAIL_ACCOUNT_CHANGED"):
+        await _connect(current, issued=3, credential_id=extra.credential_id)
+    assert store.active_connector_credential("gmail") == primary
+    assert (
+        await store.clear_connector_credential(
+            current, hushh_id=OWNER, connector_id="gmail", account_id=extra.account_id
+        )
+        == extra
+    )
+    with pytest.raises(ConnectorCredentialRefused, match="STALE_CREDENTIAL"):
+        await _connect(current, issued=2)
+    assert await store.read_connector_credentials(current, hushh_id=OWNER) == (
+        {"gmail": primary},
+        {"gmail": 2},
+    )
+    await log.fence_for_erasure(owner_id=OWNER, attempt_id="erase")
+    with pytest.raises(PodLogFenced):
+        await store.read_connector_credentials(current, hushh_id=OWNER)
+
+
+async def test_connector_recovery_fallback_and_fence_do_not_publish_credentials(
+    log, monkeypatch, tmp_path
+):
+    from hushh_mcp.services.pod_commit_log import PodLogFenced
+
+    await _connect(log, issued=7)
+    await store.clear_connector_credential(log, hushh_id=OWNER, connector_id="gmail")
+    authority = _install_recovery(log, monkeypatch, max_records=1)
+    other = PodCommitLog(LocalObjectStore(str(tmp_path / "other")), b"\x07" * 32, owner_id=OWNER)
+    assert await store.read_connector_credentials(other, hushh_id=OWNER) == ({}, {})
+    assert await store.read_connector_credentials(log, hushh_id=OWNER) == ({}, {"gmail": 7})
+    assert authority.recovery_projection._uncached
+    authority.require_held.side_effect = [None, None, PodLogFenced("lease lost during full replay")]
+    with pytest.raises(PodLogFenced):
+        await _connect(log, issued=8)
+    assert store.held_connector_ids() == ()
+    assert store.credentials_from_records(await log.replay(), hushh_id=OWNER) == ({}, {"gmail": 7})
+
+
+async def test_empty_reauthorization_does_not_read_the_log(log, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    read = AsyncMock(side_effect=AssertionError("unexpected credential scan"))
+    monkeypatch.setattr(store, "read_connector_credentials", read)
+    await transition.invalidate_pod_grants(log, hushh_id=OWNER, admission={"reauthAccounts": []})
+    read.assert_not_awaited()
+
+
+async def test_competing_clear_invalidates_projected_rotation(log, monkeypatch):
+    held = await _connect(log)
+    authority = _install_recovery(log, monkeypatch)
+    await authority.recovery_projection.recover(log)
+    append = log.append
+
+    async def competing_clear(kind, payload, *, expected_seq):
+        monkeypatch.setattr(log, "append", append)
+        await store.clear_connector_credential(log, hushh_id=OWNER, connector_id="gmail")
+        return await append(kind, payload, expected_seq=expected_seq)
+
+    monkeypatch.setattr(log, "append", competing_clear)
+    assert (
+        await store.advance_credential(
+            log,
+            hushh_id=OWNER,
+            connector_id="gmail",
+            expected_generation=held.generation,
+            expected_credential_id=held.credential_id,
+            refresh_token="synthetic-rotation",
+        )
+        is None
+    )
+    assert store.held_connector_ids() == ()
+    assert await store.read_connector_credentials(log, hushh_id=OWNER) == ({}, {"gmail": 1})

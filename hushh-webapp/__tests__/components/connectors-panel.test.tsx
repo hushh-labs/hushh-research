@@ -133,6 +133,69 @@ describe("supported connector catalog", () => {
   });
   afterEach(() => { cleanup(); publishValidatedAuthSessionPrincipal(null); });
 
+  it("withholds web and native Calendar actions until verified and recovers with Refresh", async () => {
+    state.privatePlacement.mockResolvedValue(true);
+    let failCheck!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { failCheck = resolve; });
+    let checks = 0;
+    state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path === "connectors/calendar" && ++checks === 1) return pending;
+      return Response.json({ connectorId: path.split("/")[1], status: "absent" });
+    });
+    let presentation: ConnectorsPanelPresentation | undefined;
+    const actions = () => presentation?.detail?.kind === "private-google"
+      ? presentation.detail.actions.map(item => item.label) : [];
+    render(<ConnectorsPanel open surface="profile" activeConnector="calendar" {...callbacks}
+      render={model => { presentation = model; return model.webBody; }} />);
+    const detail = within(await screen.findByTestId("private-connector-detail-calendar"));
+    expect(detail.getByText("Checking connection…")).toBeVisible();
+    expect(detail.queryByRole("button", { name: /^(Connect|Disconnect)$/ })).toBeNull();
+    expect(actions()).toEqual(["Refresh"]);
+    await act(async () => { failCheck(Response.json({}, { status: 503 })); });
+    expect(await detail.findByText("Your agent could not verify this connection")).toBeVisible();
+    expect(detail.queryByRole("button", { name: /^(Connect|Disconnect)$/ })).toBeNull();
+    expect(actions()).toEqual(["Refresh"]);
+    fireEvent.click(detail.getByRole("button", { name: "Refresh connection" }));
+    expect(await detail.findByRole("button", { name: "Connect" })).toBeEnabled();
+    expect(actions()).toEqual(["Connect", "Refresh"]);
+    expect(checks).toBe(2);
+  });
+
+  it("finishes Calendar and its forced recheck while Drive remains pending", async () => {
+    state.privatePlacement.mockResolvedValue(true);
+    let releaseDrive!: (response: Response) => void;
+    const drive = new Promise<Response>(resolve => { releaseDrive = resolve; });
+    const requests = (path: string) => state.ownerPodRequest.mock.calls.filter(([url]) => url === path).length;
+    state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path === "connectors/drive") return drive;
+      if (path === "connectors/calendar/accounts") return Response.json({ accounts: [{
+        accountId: "a".repeat(32), provider: "google", status: "connected", isDefault: true,
+        email: "primary@example.test", capabilities: { read: true, manage: requests(path) === 1 },
+        credentialId: null, custody: "hub",
+      }] });
+      return Response.json({ connectorId: path.split("/")[1], status: "connected",
+        capabilities: { read: true, manage: true }, accessLevel: "manage" });
+    });
+    render(<ConnectorsPanel open surface="profile" activeConnector="calendar" {...callbacks} />);
+    const detail = within(await screen.findByTestId("private-connector-detail-calendar"));
+    try {
+      expect(await detail.findByText("Primary · Reading & changes")).toBeVisible();
+      expect(requests("connectors/drive")).toBe(1);
+      expect(requests("connectors/calendar")).toBe(1);
+      const refresh = detail.getByRole("button", { name: "Refresh connection" });
+      fireEvent.click(refresh);
+      expect(await detail.findByText("Primary · Reading only")).toBeVisible();
+      expect(refresh).toBeEnabled();
+      expect(detail.queryByRole("button", { name: /^(Connect|Disconnect)$/ })).toBeNull();
+      expect(requests("connectors/drive")).toBe(1);
+      expect(requests("connectors/calendar")).toBe(2);
+      expect(requests("connectors/calendar/accounts")).toBe(2);
+    } finally {
+      await act(async () => { releaseDrive(Response.json({}, { status: 503 })); });
+    }
+    expect(detail.getByText("Primary · Reading only")).toBeVisible();
+  });
+
   it("verifies hosted Calendar access and drops stale permissions when the account check fails", async () => {
     state.privatePlacement.mockResolvedValue(true);
     let reads = 0;
@@ -196,6 +259,13 @@ describe("supported connector catalog", () => {
 
   it('private placement mounts only pod connectors, uses 1-row progressive disclosure, and drills cleanly into Google and Plaid details', async () => {
     state.privatePlacement.mockResolvedValue(true);
+    state.ownerPodRequest.mockImplementation(async (path: string) => Response.json(path === "connectors/gmail/accounts"
+      ? { accounts: [{
+          accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc",
+          provider: "google", status: "connected", isDefault: true, email: "primary@example.test",
+          capabilities: { read: true, manage: false },
+        }] }
+      : { connectorId: path.split('/')[1], status: 'connected', capabilities: { read: true, manage: false }, accessLevel: 'read' }));
     state.financial = {
       loading: false,
       error: null,
@@ -241,7 +311,7 @@ describe("supported connector catalog", () => {
     // Drilling into Gmail exposes Allow changes, Disconnect, quiet Refresh connection icon, and Background preparation.
     fireEvent.click(within(screen.getByTestId('private-connector-row-gmail')).getByRole('button'));
     const gmailDetail = await screen.findByTestId('private-connector-detail-gmail');
-    expect(within(gmailDetail).getByRole('button', { name: 'Allow changes' })).toBeEnabled();
+    expect(await within(gmailDetail).findByRole('button', { name: 'Allow changes' })).toBeEnabled();
     expect(within(gmailDetail).getByRole('button', { name: 'Disconnect' })).toHaveAttribute('data-connector-action', 'destructive');
     expect(within(gmailDetail).getByRole('button', { name: 'Refresh connection' })).toBeEnabled();
 

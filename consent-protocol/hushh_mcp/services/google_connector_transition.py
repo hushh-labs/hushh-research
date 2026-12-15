@@ -459,6 +459,8 @@ async def invalidate_pod_grants(log: Any, *, hushh_id: str, admission: dict) -> 
     )
 
     accounts = admission["reauthAccounts"]
+    if accounts == []:
+        return
     held, _ = await credentials.read_connector_credentials(log, hushh_id=hushh_id)
     source = google_token_source()
     affected = []
@@ -467,7 +469,6 @@ async def invalidate_pod_grants(log: Any, *, hushh_id: str, admission: dict) -> 
         if (
             credential.connector_id not in credentials.GOOGLE_CONNECTORS
             or credential.status != credentials.STATUS_CONNECTED
-            or not accounts
             or (None not in accounts and account not in accounts)
         ):
             continue
