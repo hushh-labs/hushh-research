@@ -68,12 +68,16 @@ export function DirectMessageLocationShareCard({
     OneLocationGrant | null | undefined
   >(undefined);
   const [busy, setBusy] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const retryScope = useRef<string | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const sequenceRef = useRef(0);
 
   useEffect(() => {
     currentScope.current = scopeKey;
     setBusy(false);
+    setRetrying(false);
+    retryScope.current = null;
     setLocalError(null);
     return () => { currentScope.current = ""; sequenceRef.current += 1; };
   }, [scopeKey]);
@@ -85,6 +89,10 @@ export function DirectMessageLocationShareCard({
       return;
     }
     const seq = ++sequenceRef.current;
+    const authGeneration = getAuthSessionGeneration();
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const isCurrent = () => seq === sequenceRef.current && currentScope.current === scopeKey &&
+      getAuthSessionGeneration() === authGeneration && isVaultSessionEpochCurrent(vaultEpoch);
     setLocalError(null);
     try {
       const fresh = OneLocationStateResource.peek(userId);
@@ -94,12 +102,12 @@ export function DirectMessageLocationShareCard({
           : await OneLocationStateResource.load(userId, () =>
               OneLocationService.getState(vaultOwnerToken),
             );
-      if (seq !== sequenceRef.current || currentScope.current !== scopeKey) return;
+      if (!isCurrent()) return;
       const pool = senderIsViewer ? state.ownerGrants : state.receivedGrants;
       standaloneScope.current = scopeKey;
       setStandaloneGrant(pool.find((item) => item.id === grantId) ?? null);
     } catch {
-      if (seq === sequenceRef.current) {
+      if (isCurrent()) {
         setLocalError("Location status is temporarily unavailable.");
       }
     }
@@ -159,6 +167,31 @@ export function DirectMessageLocationShareCard({
 
   const error = localError ?? sharedLedger?.location.error ?? null;
 
+  const handleRetry = async () => {
+    if (!userId || !vaultOwnerToken || !isVaultUnlocked || retryScope.current === scopeKey) return;
+    const authGeneration = getAuthSessionGeneration();
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const isCurrent = () => currentScope.current === scopeKey &&
+      getAuthSessionGeneration() === authGeneration && isVaultSessionEpochCurrent(vaultEpoch);
+    retryScope.current = scopeKey;
+    setRetrying(true);
+    setLocalError(null);
+    try {
+      if (sharedLedger) await sharedLedger.location.refresh();
+      else {
+        OneLocationStateResource.invalidate(userId);
+        await loadStandalone();
+      }
+    } catch {
+      if (isCurrent()) setLocalError("Location status is temporarily unavailable.");
+    } finally {
+      if (isCurrent()) {
+        retryScope.current = null;
+        setRetrying(false);
+      }
+    }
+  };
+
   const handleStop = async () => {
     if (!vaultOwnerToken || busy) return;
     const authGeneration = getAuthSessionGeneration();
@@ -187,6 +220,10 @@ export function DirectMessageLocationShareCard({
     grant?.status === "active" && expiresAtMs !== null && expiresAtMs > Date.now(),
   ));
   const active = isGrantActive(grant ?? null, Math.max(nowMs, Date.now()));
+  const ended = Boolean(grant && (grant.status === "revoked" || grant.status === "expired" ||
+    (grant.status === "active" && !active)));
+  const checking = isVaultUnlocked && grant === undefined && !error;
+  const unavailable = isVaultUnlocked && !checking && !active && !ended;
   const endValue = grant?.status === "revoked" ? grant.revokedAt : grant?.expiresAt;
   const endAtMs = parseTimestamp(endValue);
 
@@ -199,28 +236,31 @@ export function DirectMessageLocationShareCard({
         <span className="text-xs font-semibold tracking-tight text-muted-foreground">
           {senderIsViewer ? "Location shared" : "Live location"}
         </span>
-        {grant === undefined ? (
+        {!isVaultUnlocked || checking ? (
           isVaultUnlocked ? (
             <span className="text-[11px] text-muted-foreground">Checking…</span>
           ) : null
         ) : active ? (
           <StatusPill tone="live">Active</StatusPill>
-        ) : (
+        ) : ended ? (
           <StatusPill tone="neutral">Ended</StatusPill>
+        ) : (
+          <StatusPill tone="neutral">Unavailable</StatusPill>
         )}
       </div>
 
       <p className="text-sm leading-snug text-foreground">
         {!isVaultUnlocked
           ? "Unlock your vault to view live location status."
-          : grant === undefined
+          : checking
             ? "Checking live location share…"
             : active && grant
               ? durationText(grant)
-              : "This location share has ended."}
+              : ended ? "This location share has ended."
+                : "Live location status is unavailable."}
       </p>
 
-      {grant && endAtMs !== null && endValue ? (
+      {grant && (active || ended) && endAtMs !== null && endValue ? (
         <p className="text-xs text-muted-foreground">
           {active ? "Ends " : "Ended "}
           <time dateTime={endValue}>
@@ -239,6 +279,12 @@ export function DirectMessageLocationShareCard({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-2 pt-1">
+        {isVaultUnlocked && (unavailable || error || retrying) ? (
+          <Button type="button" variant="none" size="sm" disabled={retrying}
+            onClick={() => void handleRetry()} className="min-h-11 px-2.5 text-xs">
+            {retrying ? "Retrying\u2026" : "Try again"}
+          </Button>
+        ) : null}
         {active ? (
           <Link
             href={ROUTES.ONE_LOCATION}

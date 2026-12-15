@@ -37,6 +37,7 @@ import { useDirectMessageSharedLedger } from "./direct-message-shared-ledger-con
 type ResolvedStatus =
   | "pending"
   | "granted"
+  | "partially_granted"
   | "denied"
   | "revoked"
   | "cancelled"
@@ -49,7 +50,8 @@ type LiveInfoRequestView = {
   status: ResolvedStatus;
   canCancel: boolean;
   canReview: boolean;
-  cancelledAt: string | null;
+  event: { label: string; at: string } | null;
+  accessEndsAt: string | null;
 };
 
 function eventTime(value: unknown): string | null {
@@ -59,10 +61,16 @@ function eventTime(value: unknown): string | null {
   return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 }
 
+function normalizedStatus(status: string): string {
+  const value = String(status || "").toLowerCase();
+  return ({ active: "granted", approved: "granted", declined: "denied", canceled: "cancelled" } as Record<string, string>)[value] ?? value;
+}
+
 function summarizeStatuses(statuses: string[], cancelled: boolean): ResolvedStatus {
   if (cancelled) return "cancelled";
-  const normalized = statuses.map((s) => String(s || "").toLowerCase());
-  if (normalized.length === 0) return "pending";
+  const normalized = statuses.map(normalizedStatus);
+  if (!normalized.length || normalized.some(value =>
+    !["pending", "granted", "partially_granted", "denied", "revoked", "cancelled", "expired"].includes(value))) return "mixed";
   const unique = new Set(normalized);
   if (unique.size === 1) {
     const only = normalized[0];
@@ -71,11 +79,14 @@ function summarizeStatuses(statuses: string[], cancelled: boolean): ResolvedStat
     if (only === "revoked") return "revoked";
     if (only === "cancelled" || only === "canceled") return "cancelled";
     if (only === "expired") return "expired";
-    return "pending";
+    if (only === "pending" || only === "partially_granted") return only;
+    return "mixed";
   }
   if (unique.has("pending")) return "pending";
-  if (unique.has("granted") || unique.has("approved")) return "granted";
+  if (unique.has("granted") || unique.has("partially_granted")) return "partially_granted";
   if (unique.has("revoked")) return "revoked";
+  if (unique.has("denied")) return "denied";
+  if (unique.has("expired")) return "expired";
   return "mixed";
 }
 
@@ -86,6 +97,8 @@ function statusBadge(status: ResolvedStatus): {
   switch (status) {
     case "granted":
       return { label: "Shared", tone: "ready" };
+    case "partially_granted":
+      return { label: "Partly shared", tone: "ready" };
     case "pending":
       return { label: "Pending", tone: "pending" };
     case "revoked":
@@ -97,7 +110,7 @@ function statusBadge(status: ResolvedStatus): {
     case "expired":
       return { label: "Expired", tone: "neutral" };
     default:
-      return { label: "Updated", tone: "neutral" };
+      return { label: "Unavailable", tone: "neutral" };
   }
 }
 
@@ -107,14 +120,27 @@ function viewFromOwnerBundle(bundle: InformationRequestBundle): LiveInfoRequestV
     bundle.items.map((item) => item.status),
     bundle.cancelled,
   );
+  const currentProgress = progress?.outcome === status ? progress : null;
+  const event = currentProgress ? {
+    pending: { label: "Requested", at: currentProgress.requestedAt },
+    granted: { label: "Decided", at: currentProgress.decidedAt },
+    partially_granted: { label: "Decided", at: currentProgress.decidedAt },
+    denied: { label: "Decided", at: currentProgress.decidedAt },
+    revoked: { label: "Access ended", at: currentProgress.endedAt },
+    cancelled: { label: "Cancelled", at: currentProgress.cancelledAt },
+    expired: { label: "Access ended", at: currentProgress.endedAt },
+    mixed: null,
+  }[status] : null;
+  const at = eventTime(event?.at);
   return {
     purpose: bundle.purpose || null,
     labels: bundle.items.map((item) => item.label).filter(Boolean),
     status,
     canCancel: status === "pending" && !bundle.cancelled,
     canReview: false,
-    cancelledAt: status === "cancelled" && progress?.outcome === "cancelled"
-      ? eventTime(progress.decidedAt) : null,
+    event: event && at ? { label: event.label, at } : null,
+    accessEndsAt: status === "granted" || status === "partially_granted"
+      ? eventTime(currentProgress?.accessEndsAt) : null,
   };
 }
 
@@ -127,10 +153,40 @@ function viewFromConsentEntries(
     (entry) => entry.bundle_id === bundleId || entry.request_id === bundleId,
   );
   if (matched.length === 0) return null;
-  const status = summarizeStatuses(
-    matched.map((entry) => entry.status),
-    false,
-  );
+  // Incoming and history are independent reads. A grouped field has no version
+  // timestamp: disagreement cannot prove a current grant or a pending decision.
+  const projections = new Map<string, string>();
+  const currentEntries = new Map<string, ConsentCenterEntry>();
+  const rememberEntry = (entry: ConsentCenterEntry) => {
+    const key = entry.request_id ?? entry.id;
+    const previous = currentEntries.get(key);
+    const stamp = Date.parse(eventTime(entry.issued_at) ?? "") || 0;
+    const previousStamp = Date.parse(eventTime(previous?.issued_at) ?? "") || 0;
+    if (!previous || stamp > previousStamp) currentEntries.set(key, entry);
+    else if (stamp === previousStamp && normalizedStatus(previous.status) !== normalizedStatus(entry.status)) {
+      currentEntries.set(key, { ...entry, status: "unavailable" });
+    }
+  };
+  for (const entry of matched) {
+    if (entry.bundle_items?.length) {
+      for (const item of entry.bundle_items) {
+        const status = normalizedStatus(item.status);
+        const previous = projections.get(item.request_id);
+        projections.set(item.request_id, previous && previous !== status ? "unavailable" : status);
+        if (item.entry) rememberEntry(item.entry);
+      }
+      if (entry.request_id && entry.action) rememberEntry(entry);
+    } else rememberEntry(entry);
+  }
+  const fields = new Map(projections);
+  for (const [id, entry] of currentEntries) {
+    const value = normalizedStatus(entry.status);
+    const projection = fields.get(id);
+    fields.set(id, projection && projection !== value ? "unavailable" : value);
+  }
+  const status = summarizeStatuses(Array.from(fields.values()), false);
+  const current = Array.from(currentEntries).flatMap(([id, entry]) =>
+    fields.get(id) === normalizedStatus(entry.status) ? [entry] : []);
   const labels = matched
     .flatMap((entry) =>
       entry.bundle_labels?.length
@@ -142,18 +198,27 @@ function viewFromConsentEntries(
             : [],
     )
     .filter(Boolean);
-  const cancellations = matched
-    .filter(entry => String(entry.action).toUpperCase() === "CANCELLED")
-    .map(entry => eventTime(entry.issued_at))
-    .filter((stamp): stamp is string => stamp !== null)
+  const actions: Record<string, string> = {
+    pending: "REQUESTED", granted: "CONSENT_GRANTED", partially_granted: "CONSENT_GRANTED",
+    denied: "CONSENT_DENIED", revoked: "REVOKED", cancelled: "CANCELLED", expired: "TIMEOUT",
+  };
+  const times = current.filter(entry => String(entry.action).toUpperCase() === actions[status])
+    .map(entry => eventTime(entry.issued_at)).filter((stamp): stamp is string => stamp !== null)
     .sort((left, right) => Date.parse(right) - Date.parse(left));
+  const ends = current.filter(entry => String(entry.action).toUpperCase() === "CONSENT_GRANTED" &&
+    normalizedStatus(entry.status) === "granted")
+    .map(entry => eventTime(entry.expires_at)).filter((stamp): stamp is string => stamp !== null)
+    .sort((left, right) => Date.parse(right) - Date.parse(left));
+  const eventLabel = { pending: "Requested", granted: "Shared", partially_granted: "Shared",
+    denied: "Declined", revoked: "Revoked", cancelled: "Cancelled", expired: "Expired", mixed: "" }[status];
   return {
     purpose: matched[0]?.reason ?? null,
     labels: Array.from(new Set(labels)),
     status,
     canCancel: false,
     canReview: !senderIsViewer && status === "pending",
-    cancelledAt: status === "cancelled" ? cancellations[0] ?? null : null,
+    event: times[0] ? { label: eventLabel, at: times[0] } : null,
+    accessEndsAt: status === "granted" || status === "partially_granted" ? ends[0] ?? null : null,
   };
 }
 
@@ -329,7 +394,11 @@ export function DirectMessageInfoRequestCard({
   const unavailable = !locked && !view && !loading && settled;
   const [retrying, setRetrying] = useState(false);
   const retryRef = useRef(false);
-  useEffect(() => { setLocalError(null); setRetrying(false); retryRef.current = false; }, [scope]);
+  const cancelScope = useRef<typeof scope | null>(null);
+  useEffect(() => {
+    setLocalError(null); setBusy(false); setRetrying(false);
+    retryRef.current = false; cancelScope.current = null;
+  }, [scope]);
   const retry = async () => {
     if (retryRef.current || loading || locked || (!useOwnerEndpoint && !user) || !userId || !isCurrentScope()) return;
     retryRef.current = true;
@@ -352,7 +421,9 @@ export function DirectMessageInfoRequestCard({
   };
 
   const handleCancel = async () => {
-    if (!vaultOwnerToken || !userId || busy) return;
+    if (!vaultOwnerToken || !userId || !view?.canCancel ||
+      cancelScope.current === scope || !isCurrentScope()) return;
+    cancelScope.current = scope;
     setBusy(true);
     setLocalError(null);
     try {
@@ -360,6 +431,7 @@ export function DirectMessageInfoRequestCard({
         bundleId,
         vaultOwnerToken,
       });
+      if (!isCurrentScope()) return;
       CacheSyncService.onConsentMutated(userId);
       sharedLedger?.consent.invalidateOwnerBundle(bundleId);
       dispatchConsentStateChanged({
@@ -371,9 +443,9 @@ export function DirectMessageInfoRequestCard({
         await loadOwnerBundle();
       }
     } catch {
-      setLocalError("Could not cancel this request right now.");
+      if (isCurrentScope()) setLocalError("Could not cancel this request right now.");
     } finally {
-      setBusy(false);
+      if (isCurrentScope()) { cancelScope.current = null; setBusy(false); }
     }
   };
 
@@ -416,13 +488,24 @@ export function DirectMessageInfoRequestCard({
         </p>
       ) : null}
 
-      {view?.status === "cancelled" && view.cancelledAt ? (
+      {view?.event ? (
         <p className="text-xs text-muted-foreground">
-          Cancelled <time dateTime={view.cancelledAt}>
+          {view.event.label} <time dateTime={view.event.at}>
             {new Intl.DateTimeFormat(undefined, {
               year: "numeric", month: "short", day: "numeric",
               hour: "numeric", minute: "2-digit", timeZoneName: "short",
-            }).format(new Date(view.cancelledAt))}
+            }).format(new Date(view.event.at))}
+          </time>
+        </p>
+      ) : null}
+
+      {view?.accessEndsAt ? (
+        <p className="text-xs text-muted-foreground">
+          Access ends <time dateTime={view.accessEndsAt}>
+            {new Intl.DateTimeFormat(undefined, {
+              year: "numeric", month: "short", day: "numeric",
+              hour: "numeric", minute: "2-digit", timeZoneName: "short",
+            }).format(new Date(view.accessEndsAt))}
           </time>
         </p>
       ) : null}
@@ -445,7 +528,7 @@ export function DirectMessageInfoRequestCard({
 
       {admitted ? (
       <div className="flex flex-wrap items-center gap-2 pt-1">
-        {!locked && (useOwnerEndpoint || user) && userId && (unavailable || readError || retrying) ? (
+        {!locked && (useOwnerEndpoint || user) && userId && (unavailable || view?.status === "mixed" || readError || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={loading || retrying}
             onClick={() => void retry()} className="min-h-11 px-2.5 text-xs">
             {loading || retrying ? "Retrying\u2026" : "Try again"}
@@ -458,7 +541,7 @@ export function DirectMessageInfoRequestCard({
           >
             Review &amp; respond
           </Link>
-        ) : view?.status === "granted" ? (
+        ) : view?.status === "granted" || view?.status === "partially_granted" ? (
           <Link
             href={profileSharedHref}
             className="inline-flex min-h-9 items-center rounded-lg border border-border px-3 text-xs font-semibold text-foreground"
