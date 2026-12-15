@@ -26,17 +26,22 @@ import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { DIRECT_MESSAGE_MAX_LENGTH } from "@/lib/direct-messages/limits";
 import { MESSAGE_SEARCH_HIGHLIGHT_LIMIT, messageSearchHasMatch } from "@/lib/direct-messages/message-search";
 
+const cardFailures = vi.hoisted(() => new Set<string>());
+
 const mockAuthState = vi.hoisted(() => ({
   user: null as { getIdToken: () => Promise<string> } | null,
   userId: null as string | null,
 }));
 
 vi.mock("@/components/consent/answer-request-card", () => ({
-  AnswerRequestCard: ({ requestId, embedded }: { requestId: string; embedded?: boolean }) => (
+  AnswerRequestCard: ({ requestId, embedded }: { requestId: string; embedded?: boolean }) => {
+    if (cardFailures.has(requestId)) throw new Error("Synthetic card render failure");
+    return (
     <div data-testid="mock-answer-request-card" data-embedded={String(Boolean(embedded))}>
       {requestId}
     </div>
-  ),
+    );
+  },
 }));
 
 vi.mock("@/hooks/use-auth", () => ({
@@ -66,6 +71,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     mockAuthState.user = null;
     mockAuthState.userId = null;
     vi.restoreAllMocks();
+    cardFailures.clear();
     OneLocationStateResource.discardAll();
     CacheService.getInstance().clear();
   });
@@ -75,6 +81,37 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     vi.useRealTimers();
     OneLocationStateResource.discardAll();
     CacheService.getInstance().clear();
+  });
+
+  it("recovers a failed card only after explicit retry and keeps adjacent text usable", () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    cardFailures.add(SAMPLE_UUID);
+    render(<>
+      <DirectMessageSharedContent content={formatAnswerRequestReference(SAMPLE_UUID)} senderIsViewer />
+      <DirectMessageSharedContent content="Neighboring message" senderIsViewer={false} />
+    </>);
+    expect(screen.getByText("This request card is temporarily unavailable.")).toBeVisible();
+    expect(screen.getByText("Neighboring message")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.queryByTestId("mock-answer-request-card")).not.toBeInTheDocument();
+    expect(screen.getByText("Neighboring message")).toBeVisible();
+    cardFailures.clear();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByTestId("mock-answer-request-card")).toHaveTextContent(SAMPLE_UUID);
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it.each(["another request", "information", "location"])("retires a failed boundary when the reference changes to %s", kind => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    cardFailures.add(SAMPLE_UUID);
+    const view = render(<DirectMessageSharedContent content={formatAnswerRequestReference(SAMPLE_UUID)} senderIsViewer />);
+    expect(screen.getByText("This request card is temporarily unavailable.")).toBeVisible();
+    const content = kind === "another request" ? formatAnswerRequestReference(SECOND_UUID)
+      : kind === "information" ? formatInfoRequestReference(SAMPLE_UUID) : formatLocationShareReference(SAMPLE_UUID);
+    view.rerender(<DirectMessageSharedContent content={content} senderIsViewer />);
+    expect(screen.queryByText(/temporarily unavailable/)).not.toBeInTheDocument();
+    expect(screen.getByTestId(kind === "another request" ? "mock-answer-request-card"
+      : kind === "information" ? `dm-info-request-card-${SAMPLE_UUID}` : `dm-location-share-card-${SAMPLE_UUID}`)).toBeVisible();
   });
 
   it("strips all native opaque share/request tokens from plain-text copy", () => {

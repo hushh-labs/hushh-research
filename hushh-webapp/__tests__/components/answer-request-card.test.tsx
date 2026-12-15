@@ -464,3 +464,32 @@ it("offers Retry preparation only after automatic attempts are exhausted", async
   expect(screen.getByRole("button", { name: "Retry preparation" })).toBeVisible();
   expect(screen.getByRole("alert")).toHaveTextContent("Preparation could not finish");
 });
+
+
+it.each(["cancelled", "declined", "expired", "revoked", "not_found", "answered", "approved", "answering"])(
+  "keeps canonical owner %s state when an outdated inbox still offers review", async requestStatus => {
+    m.state.mockResolvedValue({ role: "owner", requestStatus, question: "Current request" });
+    m.inbox.mockResolvedValue([{ requestId: REQUEST, status: "awaiting_owner", question: "Outdated request" }]);
+    render(<AnswerRequestCard requestId={REQUEST} />);
+    expect(await screen.findByText("Current request")).toBeVisible();
+    expect(screen.queryByText("Owner review")).not.toBeInTheDocument();
+    expect(m.checkout).not.toHaveBeenCalled();
+    expect(m.sweep).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["pending_resolution", "awaiting_owner", "awaiting_owner_engagement"])(
+  "retains owner review for canonical %s requests", async requestStatus => {
+    m.state.mockResolvedValue({ role: "owner", requestStatus, question: "Current request" });
+    m.inbox.mockResolvedValue([{ requestId: REQUEST, status: "awaiting_owner", question: "Current request" }]);
+    render(<AnswerRequestCard requestId={REQUEST} />);
+    expect(await screen.findByText("Owner review")).toBeVisible();
+  },
+);
+
+it("never offers owner review to a requester with an outdated inbox entry", async () => {
+  m.inbox.mockResolvedValue([{ requestId: REQUEST, status: "awaiting_owner", question: "Outdated request" }]);
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  expect(await screen.findByRole("button", { name: "Open answer" })).toBeVisible();
+  expect(screen.queryByText("Owner review")).not.toBeInTheDocument();
+});
