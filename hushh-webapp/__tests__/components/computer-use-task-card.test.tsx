@@ -1175,6 +1175,47 @@ it.each(["lock", "epoch", "privacy"])("retires delayed account reads and post-Al
   expect(snapshotValidatedAuthSessionOwner()).toEqual(identity); view.unmount(); controller.dispose();
 });
 
+it("waits for the first browser status on return and offers retry only after an actual failure", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const api = transport();
+  vi.mocked(api.read)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(snapshot({ phase: "completed", summary: "Read the example page." }));
+  const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
+  try {
+    expect(api.read).not.toHaveBeenCalled();
+    expect(screen.getByText("Checking browser availability…")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByText(/Couldn’t reach the browser/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Read the example page.")).toBeVisible();
+    expect(api.read).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  } finally {
+    view.unmount();
+    hidden.mockRestore();
+  }
+});
+
+it("recovers from a rejected first event using the bound task, without accepting a late event", async () => {
+  const api = transport();
+  api.watchEvents = vi.fn(async (_binding, _signal, receive) => {
+    receive(snapshot({ controlEpoch: 0 }));
+    receive(snapshot({ revision: 5, phase: "completed", summary: "Late event" }));
+  });
+  vi.mocked(api.read).mockResolvedValue(snapshot({ phase: "completed", summary: "Verified result" }));
+  const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
+  try {
+    expect(await screen.findByText("Verified result")).toBeVisible();
+    expect(screen.queryByText("Late event")).toBeNull();
+    expect(api.read).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+  }
+});
+
 it("refreshes and reconnects watchEvents SSE when an active stream closes before terminal completion", async () => {
   vi.useFakeTimers();
   try {
