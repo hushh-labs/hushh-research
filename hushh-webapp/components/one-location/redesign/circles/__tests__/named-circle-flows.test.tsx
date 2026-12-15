@@ -26,6 +26,7 @@ import {
   JoinCircleFlow,
 } from "@/components/one-location/redesign/circles/named-circle-flows";
 import { CIRCLE_MEMBER_MENU_CLASSNAME } from "@/components/one-location/redesign/circles/circle-member-row-layout";
+import { MEMBER_ACTIONS_SHEET_QUERY } from "@/components/one-location/redesign/circles/circle-member-actions-menu";
 import { useCreateCirclePeopleModel } from "@/components/one-location/redesign/circles/create-circle-people-step";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -172,6 +173,23 @@ function detailProps(
 }
 
 describe("named Circle flows", () => {
+  it.each([undefined, ROUTES.ONE_MESSAGES])("keeps a member profile fallback bound to its host (%s)", async (memberProfileOrigin) => {
+    const matchMedia = window.matchMedia;
+    const media = matchMedia(MEMBER_ACTIONS_SHEET_QUERY);
+    window.matchMedia = query => ({ ...media, media: query, matches: query === MEMBER_ACTIONS_SHEET_QUERY });
+    try {
+      const detail = circle("family", "Family");
+      detail.members.push({ userId: "friend", displayName: "Friend", publicPersonRef: "person-friend",
+        role: "member", phoneVerified: true, secureLocationReady: true });
+      detail.memberCount = 2;
+      render(<CircleDetailFlow circleId="family" memberProfileOrigin={memberProfileOrigin} {...detailProps(async () => detail)} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Actions for Friend" }));
+      const profile = await screen.findByRole("menuitem", { name: "View profile" });
+      expect(profile).toHaveAttribute("href", `/people/person-friend?from=${encodeURIComponent(memberProfileOrigin ?? ROUTES.ONE_LOCATION)}`);
+      expect(screen.getByText("Family", { exact: true })).toBeVisible();
+    } finally { window.matchMedia = matchMedia; }
+  });
+
   describe("Circle creation observations", () => {
     afterEach(() => vi.restoreAllMocks());
 
