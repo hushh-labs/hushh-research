@@ -16,6 +16,7 @@ import uuid
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterator, NotRequired, TypedDict, cast
 from uuid import UUID
@@ -146,6 +147,15 @@ _NOTIFICATION_EXECUTOR = ThreadPoolExecutor(
     max_workers=max(1, int(os.getenv("ONE_LOCATION_NOTIFICATION_WORKERS", "2"))),
     thread_name_prefix="one-location-notify",
 )
+
+
+@dataclass(frozen=True)
+class _SosStopNotice:
+    grant_id: str
+    recipient_user_id: str
+    recipient_label: str
+    revoked_via_sms: bool
+    share_kind: str
 
 
 class _MetadataNotification(TypedDict):
@@ -14133,32 +14143,151 @@ class OneLocationAgentService:
             "circlesCount": len(circles),
         }
 
-    def stop_emergency_sos(self, *, owner_user_id: str) -> dict[str, Any]:
-        """Immediately stop all active Save My Soul (SOS) and emergency_override shares (LOC-056)."""
-        rows = self._execute_many(
-            """
-            UPDATE one_location_share_grants
-            SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
-            WHERE owner_user_id = :owner_user_id
-              AND status = 'active'
-              AND (
-                COALESCE(metadata->>'share_kind', '') = 'sos'
-                OR COALESCE(metadata->>'reason', '') IN ('sos', 'sos_panic', 'emergency_override')
-              )
-            RETURNING id, recipient_user_id
-            """,
-            {"owner_user_id": owner_user_id},
+    def stop_emergency_sos(
+        self,
+        *,
+        owner_user_id: str,
+        grant_ids: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
+        """Stop active SOS and emergency_override shares, optionally scoped to confirmed grant ids."""
+        scoped_ids: list[str] | None = None
+        if grant_ids is not None:
+            scoped_ids = sorted({str(UUID(str(gid))) for gid in grant_ids if str(gid).strip()})
+            if not scoped_ids:
+                return {
+                    "status": "sos_stopped",
+                    "revokedCount": 0,
+                    "revokedGrantIds": [],
+                    "notifiedRecipients": 0,
+                    "pushQueuedRecipients": 0,
+                }
+        params: dict[str, Any] = {
+            "owner_user_id": owner_user_id,
+            "grant_ids": scoped_ids,
+        }
+        active_sos_where = """
+                WHERE owner_user_id = :owner_user_id
+                  AND status = 'active'
+                  AND (
+                    COALESCE(metadata->>'share_kind', '') = 'sos'
+                    OR (
+                      COALESCE(metadata->>'share_kind', '') = ''
+                      AND COALESCE(metadata->>'reason', '') IN ('sos', 'sos_panic')
+                    )
+                    OR COALESCE(metadata->>'reason', '') = 'emergency_override'
+                  )
+                  AND (
+                    CAST(:grant_ids AS UUID[]) IS NULL
+                    OR id = ANY(CAST(:grant_ids AS UUID[]))
+                  )
+        """
+        # Identity reads run before the write transaction: a failed read
+        # inside it would abort the revoke. A grant added in between falls
+        # back to the generic label rather than reading under the lock.
+        candidates = self._execute_many(
+            "SELECT DISTINCT recipient_user_id FROM one_location_share_grants"  # nosec B608
+            + active_sos_where,
+            params,
         )
-        stopped_ids = [str(r.get("id") or "") for r in rows if r.get("id")]
-        recipient_ids = sorted(
-            {str(r.get("recipient_user_id") or "") for r in rows if r.get("recipient_user_id")}
+        owner_label = (
+            _identity_notification_label(self._identity_row(owner_user_id)) if candidates else ""
         )
-        owner_label = "Someone"
-        if recipient_ids:
+        recipient_labels: dict[str, str] = {
+            recipient_id: _identity_notification_label(self._identity_row(recipient_id))
+            for recipient_id in {str(c.get("recipient_user_id") or "") for c in candidates}
+            if recipient_id
+        }
+        with self._event_bound_writer():
+            rows = self._execute_many(
+                "UPDATE one_location_share_grants"  # nosec B608 # static predicate, bound params
+                " SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()"
+                + active_sos_where
+                + " RETURNING id, recipient_user_id, metadata",
+                params,
+            )
+            stopped_ids = [str(r.get("id") or "") for r in rows if r.get("id")]
+            if rows and not owner_label:
+                owner_label = _identity_notification_label(None)
+            revoked_notifications: list[_SosStopNotice] = []
+            for row in rows:
+                grant_id = str(row.get("id") or "")
+                recipient_user_id = str(row.get("recipient_user_id") or "") or None
+                if not grant_id:
+                    continue
+                recipient_label = recipient_labels.get(
+                    recipient_user_id or "", _identity_notification_label(None)
+                )
+                revoked_metadata = _loads_json(row.get("metadata"))
+                if not isinstance(revoked_metadata, dict):
+                    revoked_metadata = {}
+                stored_share_kind = str(revoked_metadata.get("share_kind") or "").strip().lower()
+                stored_reason = str(revoked_metadata.get("reason") or "").strip().lower()
+                # Legacy SOS rows lacked share_kind; respect any recorded share_kind first.
+                revoked_via_sms = _is_sos_lane(stored_share_kind) or (
+                    not stored_share_kind and stored_reason in {"sos", "sos_panic"}
+                )
+                event_share_kind = "sos" if revoked_via_sms else "standard"
+                self._insert_event(
+                    owner_user_id=owner_user_id,
+                    actor_user_id=owner_user_id,
+                    recipient_user_id=recipient_user_id,
+                    grant_id=grant_id,
+                    event_type="location_share_revoked",
+                    metadata={
+                        "reason": "owner_revoke",
+                        "counterpart_label": recipient_label,
+                        "share_kind": event_share_kind,
+                    },
+                    required=True,
+                )
+                if recipient_user_id:
+                    revoked_notifications.append(
+                        _SosStopNotice(
+                            grant_id=grant_id,
+                            recipient_user_id=recipient_user_id,
+                            recipient_label=recipient_label,
+                            revoked_via_sms=revoked_via_sms,
+                            share_kind=event_share_kind,
+                        )
+                    )
+        # Post-commit only. Per-grant revokes are silent so the recipient's
+        # devices retire each alarm; the per-recipient "Save My Soul ended"
+        # push below is the one visible alert.
+        for notice in revoked_notifications:
             try:
-                owner_label = _identity_notification_label(self._identity_row(owner_user_id))
-            except Exception:  # noqa: BLE001
-                owner_label = "Someone"
+                self._send_metadata_notification(
+                    user_id=notice.recipient_user_id,
+                    notification_type="location_share_revoked",
+                    title=(
+                        "SMS location sharing stopped"
+                        if notice.revoked_via_sms
+                        else "Location access revoked"
+                    ),
+                    body=(
+                        f"{owner_label} stopped sharing their location with you over SMS."
+                        if notice.revoked_via_sms
+                        else f"{owner_label} removed your location access."
+                    ),
+                    notification_tag=f"one-location-revoked:{notice.grant_id}",
+                    request_url=_one_location_url(grantId=notice.grant_id, section="shared"),
+                    data={
+                        "grant_id": notice.grant_id,
+                        "owner_user_id": owner_user_id,
+                        "owner_display_label": owner_label,
+                        "recipient_user_id": notice.recipient_user_id,
+                        "recipient_display_label": notice.recipient_label,
+                        "share_kind": notice.share_kind,
+                        "sync_only": "true",
+                    },
+                    show_alert=False,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "one_location.sos.safe_stop_notify_failed grant_id=%s error=%s",
+                    notice.grant_id,
+                    exc,
+                )
+        recipient_ids = sorted({notice.recipient_user_id for notice in revoked_notifications})
         notified_count = 0
         push_queued_count = 0
         for recipient_uid in recipient_ids:

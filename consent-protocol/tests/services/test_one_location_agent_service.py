@@ -10224,37 +10224,322 @@ def test_list_eligible_location_recipients_filters_blocked_peers(monkeypatch):
 def test_stop_emergency_sos_revokes_only_sos_and_emergency_grants(monkeypatch):
     service = OneLocationAgentService()
     sqls: list[str] = []
-    sent_notifications: list[dict[str, object]] = []
+    events: list[dict[str, object]] = []
+    notifications: list[dict[str, object]] = []
 
     def _fake_many(sql, params=None):
         text = str(sql)
         sqls.append(text)
+        if "SELECT DISTINCT recipient_user_id" in text:
+            return [{"recipient_user_id": uid} for uid in ("u_alka", "u_legacy", "u_override")]
         if "UPDATE one_location_share_grants" in text:
-            return [{"id": "g_sos_1", "recipient_user_id": "u_alka"}]
+            return [
+                {
+                    "id": "g_sos_1",
+                    "recipient_user_id": "u_alka",
+                    "metadata": {"share_kind": "sos", "reason": "sos_panic"},
+                },
+                {
+                    "id": "g_legacy_1",
+                    "recipient_user_id": "u_legacy",
+                    "metadata": {"reason": "sos_panic"},
+                },
+                {
+                    "id": "g_override_1",
+                    "recipient_user_id": "u_override",
+                    "metadata": {"share_kind": "share", "reason": "emergency_override"},
+                },
+            ]
         return []
 
     monkeypatch.setattr(service, "_execute_many", _fake_many)
-    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: None)
-    monkeypatch.setattr(service, "_identity_row", lambda uid: {"display_name": "Alex"})
+
+    def _identity(uid):
+        sqls.append(f"identity:{uid}")
+        return {"user_id": uid, "display_name": "Bryan" if uid == "owner_1" else uid}
+
+    monkeypatch.setattr(service, "_identity_row", _identity)
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
     monkeypatch.setattr(
         service,
         "_send_metadata_notification",
-        lambda **kwargs: sent_notifications.append(kwargs) or True,
+        lambda **kwargs: notifications.append(kwargs) or True,
     )
     res = service.stop_emergency_sos(owner_user_id="owner_1")
+    # Identity reads finish before the revoke write opens.
+    update_at = next(i for i, q in enumerate(sqls) if "UPDATE one_location_share_grants" in q)
+    assert all(i < update_at for i, q in enumerate(sqls) if q.startswith("identity:"))
     assert res["status"] == "sos_stopped"
-    assert res["revokedCount"] == 1
-    assert res["revokedGrantIds"] == ["g_sos_1"]
-    assert res["notifiedRecipients"] == 1
-    assert res["pushQueuedRecipients"] == 1
-    assert len(sent_notifications) == 1
-    assert sent_notifications[0]["notification_type"] == "location_sos_safe_stopped"
-    assert "Save My Soul" in sent_notifications[0]["title"]
-    # Guard boundary: SQL restricts revocation strictly to SOS/emergency grants, never normal live shares.
+    assert res["revokedCount"] == 3
+    assert res["revokedGrantIds"] == ["g_sos_1", "g_legacy_1", "g_override_1"]
+    assert res["notifiedRecipients"] == 3
+    # SQL matches recorded share_kind='sos', legacy sos rows missing share_kind, and emergency_override.
     assert any(
-        "share_kind', '') = 'sos'" in q and "'sos_panic'" in q and "'emergency_override'" in q
+        "share_kind', '') = 'sos'" in q
+        and "share_kind', '') = ''" in q
+        and "'sos_panic'" in q
+        and "'emergency_override'" in q
         for q in sqls
     )
+    revoked_events = {
+        e["grant_id"]: e for e in events if e.get("event_type") == "location_share_revoked"
+    }
+    assert revoked_events["g_sos_1"]["metadata"]["share_kind"] == "sos"
+    assert revoked_events["g_legacy_1"]["metadata"]["share_kind"] == "sos"
+    assert revoked_events["g_override_1"]["metadata"]["share_kind"] == "standard"
+    assert all(e["required"] is True for e in revoked_events.values())
+    assert res["pushQueuedRecipients"] == 3
+    ended = [n for n in notifications if n["notification_type"] == "location_sos_safe_stopped"]
+    assert sorted(n["user_id"] for n in ended) == ["u_alka", "u_legacy", "u_override"]
+    assert all(n["show_alert"] is True for n in ended)
+    revokes = [n for n in notifications if n["notification_type"] == "location_share_revoked"]
+    # One visible alert per recipient: the per-grant revoke only retires the alarm.
+    assert all(n["show_alert"] is False for n in revokes)
+    by_grant = {n["data"]["grant_id"]: n for n in revokes}
+    assert by_grant["g_sos_1"]["title"] == "SMS location sharing stopped"
+    assert by_grant["g_sos_1"]["data"]["share_kind"] == "sos"
+    assert by_grant["g_legacy_1"]["title"] == "SMS location sharing stopped"
+    assert by_grant["g_legacy_1"]["data"]["share_kind"] == "sos"
+    assert by_grant["g_override_1"]["title"] == "Location access revoked"
+    assert by_grant["g_override_1"]["body"] == "Bryan removed your location access."
+    assert by_grant["g_override_1"]["data"]["share_kind"] == "standard"
+
+
+def test_stop_emergency_sos_scopes_to_confirmed_grant_ids_and_defers_notifications(monkeypatch):
+    from contextlib import contextmanager
+
+    service = OneLocationAgentService()
+    captured_params: list[dict[str, object]] = []
+    captured_sqls: list[str] = []
+    order: list[str] = []
+    alice_id = "11111111-1111-4111-8111-111111111111"
+
+    @contextmanager
+    def _fake_writer():
+        order.append("tx_enter")
+        yield
+        order.append("tx_commit")
+
+    def _fake_many(sql, params=None):
+        captured_sqls.append(str(sql))
+        captured_params.append(dict(params or {}))
+        return [
+            {
+                "id": alice_id,
+                "recipient_user_id": "u_alice",
+                "metadata": {"share_kind": "sos", "reason": "sos_panic"},
+            }
+        ]
+
+    monkeypatch.setattr(service, "_event_bound_writer", _fake_writer)
+    monkeypatch.setattr(service, "_execute_many", _fake_many)
+    monkeypatch.setattr(
+        service,
+        "_identity_row",
+        lambda uid: {"user_id": uid, "display_name": "Bryan" if uid == "owner_1" else "Alice"},
+    )
+    monkeypatch.setattr(
+        service,
+        "_insert_event",
+        lambda **kwargs: order.append(f"event:{kwargs.get('event_type')}"),
+    )
+    monkeypatch.setattr(
+        service,
+        "_send_metadata_notification",
+        lambda **kwargs: order.append(f"notify:{kwargs.get('user_id')}") or True,
+    )
+
+    res = service.stop_emergency_sos(owner_user_id="owner_1", grant_ids=[alice_id])
+    assert res["revokedGrantIds"] == [alice_id]
+    assert any("id = ANY(CAST(:grant_ids AS UUID[]))" in q for q in captured_sqls)
+    assert captured_params[0]["grant_ids"] == [alice_id]
+    # Required revoke event runs inside the transaction; pushes and summary audit run post-commit.
+    assert order == [
+        "tx_enter",
+        "event:location_share_revoked",
+        "tx_commit",
+        "notify:u_alice",  # silent per-grant revoke
+        "notify:u_alice",  # visible "Save My Soul ended"
+        "event:location_sos_safe_stopped",
+    ]
+
+
+def test_stop_emergency_sos_sends_no_notifications_on_transaction_failure(monkeypatch):
+    service = OneLocationAgentService()
+    notifications: list[dict[str, object]] = []
+
+    monkeypatch.setattr(
+        service,
+        "_execute_many",
+        lambda sql, params=None: [
+            {
+                "id": "g_sos_1",
+                "recipient_user_id": "u_alka",
+                "metadata": {"share_kind": "sos"},
+            }
+        ],
+    )
+    monkeypatch.setattr(
+        service,
+        "_identity_row",
+        lambda uid: {"user_id": uid, "display_name": uid},
+    )
+
+    def _fail_required(**kwargs):
+        if kwargs.get("required"):
+            raise RuntimeError("db write failed")
+
+    monkeypatch.setattr(service, "_insert_event", _fail_required)
+    monkeypatch.setattr(
+        service,
+        "_send_metadata_notification",
+        lambda **kwargs: notifications.append(kwargs) or True,
+    )
+
+    with pytest.raises(RuntimeError, match="db write failed"):
+        service.stop_emergency_sos(owner_user_id="owner_1")
+    assert notifications == []
+
+
+def test_stop_location_emergency_sos_route_forwards_optional_grant_ids(monkeypatch):
+    from fastapi import Response
+
+    from api.routes.one import location_chat_plans as route_mod
+
+    calls: list[tuple[str, list[str] | None]] = []
+
+    class _StubService:
+        def stop_emergency_sos(self, *, owner_user_id: str, grant_ids=None):
+            calls.append((owner_user_id, grant_ids))
+            return {
+                "status": "sos_stopped",
+                "revokedCount": len(grant_ids or []),
+                "revokedGrantIds": list(grant_ids or []),
+                "notifiedRecipients": 0,
+            }
+
+    monkeypatch.setattr(route_mod, "_service", lambda: _StubService())
+    token = {"user_id": "owner_1"}
+    gid = "11111111-1111-4111-8111-111111111111"
+
+    route_mod.stop_location_emergency_sos(Response(), payload=None, token_data=token)
+    route_mod.stop_location_emergency_sos(
+        Response(),
+        payload=route_mod.StopEmergencySosRequest.model_validate({"grantIds": [gid]}),
+        token_data=token,
+    )
+    assert calls == [("owner_1", None), ("owner_1", [gid])]
+
+
+def test_stop_emergency_sos_is_idempotent_when_no_active_sos_grants_exist(monkeypatch):
+    service = OneLocationAgentService()
+    events: list[dict[str, object]] = []
+    notifications: list[dict[str, object]] = []
+
+    monkeypatch.setattr(service, "_execute_many", lambda sql, params=None: [])
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
+    monkeypatch.setattr(
+        service,
+        "_send_metadata_notification",
+        lambda **kwargs: notifications.append(kwargs) or True,
+    )
+    res = service.stop_emergency_sos(owner_user_id="owner_1")
+    assert res == {
+        "status": "sos_stopped",
+        "revokedCount": 0,
+        "revokedGrantIds": [],
+        "notifiedRecipients": 0,
+        "pushQueuedRecipients": 0,
+    }
+    assert [e for e in events if e.get("event_type") == "location_share_revoked"] == []
+    assert notifications == []
+
+
+def _no_sse(monkeypatch):
+    import api.consent_listener as listener
+
+    def _down(*_a, **_kw):
+        raise RuntimeError("sse down")
+
+    monkeypatch.setattr(listener, "publish_user_state_event_threadsafe", _down)
+
+
+def test_stop_emergency_sos_counts_distinct_queued_recipients_after_dispatch(monkeypatch):
+    service = OneLocationAgentService()
+    events: list[dict[str, object]] = []
+    # Two grants for u_dup (one succeeds, one returns False) + one raising for u_err.
+    monkeypatch.setattr(
+        service,
+        "_execute_many",
+        lambda *_a, **_kw: [
+            {"id": "g1", "recipient_user_id": "u_dup", "metadata": {"share_kind": "sos"}},
+            {"id": "g2", "recipient_user_id": "u_dup", "metadata": {"share_kind": "sos"}},
+            {"id": "g3", "recipient_user_id": "u_err", "metadata": {"share_kind": "sos"}},
+        ],
+    )
+    monkeypatch.setattr(service, "_identity_row", lambda uid: {"user_id": uid, "display_name": uid})
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
+
+    def _notify(**kwargs):
+        if kwargs["notification_type"] == "location_share_revoked":
+            if kwargs["data"]["grant_id"] == "g3":
+                raise RuntimeError("push backend down")
+            return True
+        return kwargs["user_id"] == "u_dup"
+
+    _no_sse(monkeypatch)
+    monkeypatch.setattr(service, "_send_metadata_notification", _notify)
+    res = service.stop_emergency_sos(owner_user_id="owner_1")
+    assert res == {
+        "status": "sos_stopped",
+        "revokedCount": 3,
+        "revokedGrantIds": ["g1", "g2", "g3"],
+        "notifiedRecipients": 1,
+        "pushQueuedRecipients": 1,
+    }
+    audit = [e for e in events if e.get("event_type") == "location_sos_safe_stopped"][-1]
+    assert audit["metadata"] == {
+        "stopped_grant_count": 3,
+        "notified_recipient_count": 1,
+        "push_queued_recipient_count": 1,
+    }
+
+
+def test_stop_emergency_sos_empty_scope_skips_update_and_preserves_revokes_when_false(monkeypatch):
+    service = OneLocationAgentService()
+    called_sql = False
+
+    def _unexpected(*_a, **_kw):
+        nonlocal called_sql
+        called_sql = True
+        return []
+
+    monkeypatch.setattr(service, "_execute_many", _unexpected)
+    res_empty = service.stop_emergency_sos(owner_user_id="owner_1", grant_ids=[])
+    assert called_sql is False
+    assert res_empty == {
+        "status": "sos_stopped",
+        "revokedCount": 0,
+        "revokedGrantIds": [],
+        "notifiedRecipients": 0,
+        "pushQueuedRecipients": 0,
+    }
+
+    # False from notification dispatch still preserves revocations and reports 0 notified.
+    monkeypatch.setattr(
+        service,
+        "_execute_many",
+        lambda *_a, **_kw: [
+            {"id": "g1", "recipient_user_id": "u_1", "metadata": {"reason": "sos_panic"}}
+        ],
+    )
+    monkeypatch.setattr(service, "_identity_row", lambda uid: {"user_id": uid, "display_name": uid})
+    monkeypatch.setattr(service, "_insert_event", lambda **_kw: None)
+    monkeypatch.setattr(service, "_send_metadata_notification", lambda **_kw: False)
+    _no_sse(monkeypatch)
+    res_false = service.stop_emergency_sos(owner_user_id="owner_1", grant_ids=None)
+    assert res_false["revokedGrantIds"] == ["g1"]
+    assert res_false["notifiedRecipients"] == 0
 
 
 def test_view_latest_envelope_returns_not_modified_without_emitting_view_event(monkeypatch):

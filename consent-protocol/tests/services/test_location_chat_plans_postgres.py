@@ -697,6 +697,50 @@ def test_owner_can_stop_the_selected_grant_when_peer_is_unavailable(
     ]
 
 
+def test_sos_stop_rolls_back_every_revoke_when_one_recipient_fails(location_plans, monkeypatch):
+    service_type, db = location_plans
+    service = service_type()
+    db.execute_raw(
+        """INSERT INTO one_location_share_grants(
+               owner_user_id, recipient_user_id, recipient_key_id, status,
+               duration_hours, expires_at, metadata)
+           VALUES ('owner', 'other', 'key', 'active', 8, NOW() + INTERVAL '8 hours',
+                   '{"share_kind": "sos"}'),
+                  ('owner', 'third', 'key-3', 'active', 8, NOW() + INTERVAL '8 hours',
+                   '{"share_kind": "sos"}')"""
+    )
+    notified = []
+    monkeypatch.setattr(
+        service, "_send_metadata_notification", lambda **sent: notified.append(sent) or True
+    )
+    insert_event = service._insert_event
+    recorded = []
+
+    def fail_second_recipient(**event):
+        if recorded:
+            raise RuntimeError("event write failed")
+        insert_event(**event)
+        recorded.append(event["recipient_user_id"])
+
+    def saved():
+        grants = db.execute_raw("SELECT status FROM one_location_share_grants").data
+        events = db.execute_raw(
+            "SELECT id FROM one_location_events WHERE event_type = 'location_share_revoked'"
+        ).data
+        return [grant["status"] for grant in grants], len(events)
+
+    with monkeypatch.context() as failing:
+        failing.setattr(service, "_insert_event", fail_second_recipient)
+        with pytest.raises(RuntimeError, match="event write failed"):
+            service.stop_emergency_sos(owner_user_id="owner")
+    assert len(recorded) == 1
+    assert saved() == (["active", "active"], 0)
+    assert notified == []
+
+    assert service.stop_emergency_sos(owner_user_id="owner")["revokedCount"] == 2
+    assert saved() == (["revoked", "revoked"], 2)
+
+
 def test_chat_extension_requests_settle_in_place_in_either_surface(location_plans):
     service, db = location_plans
     initial = offer(service)
