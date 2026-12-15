@@ -6,6 +6,7 @@ Identity Python redirect sample, adapted to Hussh's account and storage boundari
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import re
@@ -13,11 +14,16 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from threading import Lock
+from time import monotonic
 from typing import Any
 from urllib.parse import urlsplit
 
 import asyncpg
 import stripe
+from google.api_core.exceptions import GoogleAPICallError
+from google.auth.exceptions import GoogleAuthError
+from google.cloud import secretmanager
 
 from db.connection import get_pool
 from hushh_mcp.runtime_settings import get_app_runtime_settings
@@ -40,6 +46,12 @@ _LAST_ERRORS = {
 }
 _EVENT_PREFIX = "identity.verification_session."
 _STATES = frozenset({"requires_input", "processing", "verified", "canceled"})
+_UAT_PROJECT = "hushh-pda-uat"
+_KEY_ENV = "STRIPE_IDENTITY_SECRET_KEY"
+_SIGNING_SECRET_ENV = "STRIPE_IDENTITY_WEBHOOK_SECRET"  # noqa: S105
+_uat_credential_lock = Lock()
+_uat_credentials: tuple[str, str] = ("", "")
+_uat_credential_refresh_at = 0.0
 
 
 class IdentityVerificationError(RuntimeError):
@@ -61,14 +73,53 @@ class IdentityConfig:
         return self.mode == "live"
 
 
-def identity_config() -> IdentityConfig:
-    if os.getenv("STRIPE_IDENTITY_ENABLED", "").strip().lower() != "true":
+def _read_uat_credentials() -> tuple[str, str]:
+    with secretmanager.SecretManagerServiceClient() as client:
+        key, webhook_secret = (
+            client.access_secret_version(
+                request={"name": f"projects/{_UAT_PROJECT}/secrets/{name}/versions/latest"},
+                retry=None,
+                timeout=3,
+            )
+            .payload.data.decode()
+            .strip()
+            for name in (_KEY_ENV, _SIGNING_SECRET_ENV)
+        )
+    return key, webhook_secret
+
+
+def _uat_test_credentials() -> tuple[str, str]:
+    global _uat_credentials, _uat_credential_refresh_at
+    with _uat_credential_lock:
+        if monotonic() >= _uat_credential_refresh_at:
+            try:
+                _uat_credentials = _read_uat_credentials()
+            except (GoogleAPICallError, GoogleAuthError, UnicodeError):
+                _uat_credentials = ("", "")
+            _uat_credential_refresh_at = monotonic() + (300 if all(_uat_credentials) else 30)
+        return _uat_credentials
+
+
+async def identity_config() -> IdentityConfig:
+    enabled = os.getenv("STRIPE_IDENTITY_ENABLED", "").strip().lower()
+    deploy_environment = stripe_environment()
+    production = "production" in {deploy_environment, os.getenv("ENVIRONMENT", "").strip().lower()}
+    shared_uat = (
+        enabled in {"", "true"}
+        and not production
+        and deploy_environment == "uat"
+        and os.getenv("GOOGLE_CLOUD_PROJECT") == _UAT_PROJECT
+        and os.getenv("K_SERVICE") == "consent-protocol"
+    )
+    if enabled != "true" and not shared_uat:
         raise IdentityVerificationError("identity_unavailable", 404)
-    production = "production" in {stripe_environment(), os.getenv("ENVIRONMENT", "").lower()}
+
     mode = "live" if production else "test"
-    key = os.getenv("STRIPE_IDENTITY_SECRET_KEY", "").strip()
-    webhook_secret = os.getenv("STRIPE_IDENTITY_WEBHOOK_SECRET", "").strip()
+    key = os.getenv(_KEY_ENV, "").strip()
+    webhook_secret = os.getenv(_SIGNING_SECRET_ENV, "").strip()
     origin = get_app_runtime_settings().app_frontend_origin.rstrip("/")
+    if shared_uat and not key and not webhook_secret:
+        key, webhook_secret = await asyncio.to_thread(_uat_test_credentials)
     parsed = urlsplit(origin)
     local = parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1"}
     if (
