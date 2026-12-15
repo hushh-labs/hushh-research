@@ -216,7 +216,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     : unsupportedAccountCount ? "Only the default account is available on this board. Other accounts were not checked." : null;
   const onlyAccount = status.accounts?.length === 1 ? status.accounts[0] : undefined;
   const onlyId = onlyAccount?.account_id, onlyEmail = onlyAccount?.google_email;
-  const key = `${unsupportedAccountCount}:${userId}:${date}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
+  const key = `${userId}:${unsupportedAccountCount}:${date}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
   const requestKey = `${key}:${revision}`;
   const currentKey = useRef(requestKey); currentKey.current = requestKey;
   const request = useRef(0);
@@ -277,7 +277,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   // window, the owner or an account changes, not when another day in it is picked.
   const rangeFrom = period === "month" ? monthGrid(date)[0]! : weekStart(date);
   const rangeTo = period === "month" ? monthGrid(date).at(-1)! : shiftDate(weekStart(date), 6);
-  const rangeBase = `${unsupportedAccountCount}:${userId}:${rangeFrom}:${rangeTo}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
+  const rangeBase = `${userId}:${unsupportedAccountCount}:${rangeFrom}:${rangeTo}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
   const rangeKey = `${rangeBase}:${revision}`;
   const rangeCurrent = useRef(rangeKey); rangeCurrent.current = rangeKey;
   const [rangeSnapshot, setRangeSnapshot] = useState<{ key: string; value: CalendarBoardRange | null; error: string | null }>({ key: "", value: null, error: null });
@@ -293,7 +293,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         const value = await readScheduleRange({ firebaseIdToken, startDate: rangeFrom, endDate: rangeTo, timeZone: zone, accountId: onlyId, accountEmail: onlyEmail, unsupportedAccountCount, signal: controller.signal, isEffectCurrent: isCurrent });
         if (isCurrent()) { setRangeSnapshot({ key: rangeKey, value, error: null }); if (value.complete) storeScheduleRange(rangeBase, value); }
       } catch (failure) {
-        if (isCurrent()) setRangeSnapshot(previous => ({ key: rangeKey, value: previous.value, error: failure instanceof Error ? failure.message : "Booked days could not be checked." }));
+        if (isCurrent()) setRangeSnapshot(previous => ({ key: rangeKey, value: previous.key === rangeKey ? previous.value : scheduleRangeSnapshot(rangeBase), error: failure instanceof Error ? failure.message : "Booked days could not be checked." }));
       }
     })();
     return () => controller.abort();
