@@ -1383,6 +1383,12 @@ tests/test_pod_action_proposals.py
 tests/test_pod_actions.py
 tests/test_pod_agent_chat_connectors.py
 tests/test_pod_agent_chat_runs.py
+tests/test_core_files_wiki_memory_harness.py
+tests/test_native_adk_lean_core_and_a2ui.py
+tests/test_morphy_a2ui_catalog.py
+tests/test_finance_pr1c_in_pod_mirrors.py
+tests/test_finance_turnaround_10747.py
+tests/services/test_sandbox_request_timing.py
 tests/test_pod_command_proposals.py
 tests/test_pod_connector_advert.py
 tests/test_pod_connector_credential_seal.py
@@ -1423,6 +1429,13 @@ tests/routes/test_feed_route.py
 # device reads the same server state, another account is untouched, and account
 # deletion leaves no Feed. PostgreSQL runs in the serial lane.
 tests/test_feed_account_session_postgres.py
+tests/test_feed_activity_postgres.py
+tests/test_feed_attention_postgres.py
+tests/test_feed_presentation_postgres.py
+tests/test_feed_migration.py
+tests/test_feed_search_postgres.py
+tests/test_feed_location_postgres.py
+tests/test_feed_attention_policy.py
 tests/test_one_location_recipient_feed_clear_migration.py
 tests/services/test_direct_messages_service.py
 tests/routes/test_direct_messages_route.py

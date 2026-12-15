@@ -16,6 +16,7 @@ from google.genai.errors import ClientError
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 from hushh_mcp.hushh_adk.telemetry import private_telemetry
+from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore, pod_core_files_scope
 from hushh_mcp.one_adk.mcp_call_approval import (
     STATE_MCP_APPROVAL,
     admit_resume_receipt,
@@ -465,7 +466,10 @@ async def execute_scheduled_one(
         try:
             await segment.check()
             runner = await segment.build(stack)
+            core_files = PodCommitLogCoreFilesStore(lease.journal.log, segment.check)
+            await core_files.list_overrides(segment.owner.owner)
             with (
+                pod_core_files_scope(core_files),
                 bind_specialist_runtime(segment.specialists),
                 bind_mcp_turn(segment.scope),
                 bind_mcp_approval_port(ScheduledMcpApprovalPort(segment.owner, segment.storage)),

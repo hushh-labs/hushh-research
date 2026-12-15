@@ -190,7 +190,7 @@ class HandOver:
             ]
             base["rule"] = (
                 "It is not certain that the owner is the colleague. Write the safe reading: one short "
-                "acknowledgement to recipients.to. Promise nothing, and never ask for an update, a status or news."
+                "acknowledgement to recipients.to. Thank them for letting you know. Do not imply a progress report was requested or delivered. Promise nothing, and never ask for an update, a status or news."
             )
         return base
 

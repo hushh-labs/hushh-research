@@ -25,7 +25,7 @@ import {
   invitationKey, readInvitationCheck, readInvitationDayView, readInvitationHolds, readInvitationOpenings, readInvitations, type InvitationWindow,
 } from "@/lib/calendar/calendar-invitation-reads";
 import {
-  answerPrivately, confirmReview, declineWithoutEmail, draftEmail, MAIL_UNAVAILABLE, mailCannotSend, offerReason, outcomeNotice, reviewAccept, sendEmailReply, withdrawOffer,
+  answerPrivately, confirmReview, declineWithoutEmail, draftEmail, MAIL_UNAVAILABLE, MAIL_UNAVAILABLE_FOR_PROPOSAL, mailCannotSend, offerReason, outcomeNotice, reviewAccept, sendEmailReply, withdrawOffer,
   type EmailPlan, type ReplyContext,
 } from "@/lib/calendar/calendar-invitation-replies";
 import {
@@ -238,14 +238,16 @@ export function CalendarInvitationsBoard(props: Props) {
   /** Answer on Calendar only: the owner's reason goes on the response and no email is sent. */
   const decline = (event: CalendarInvitation, reason: string) => run(async () => { finish(await declineWithoutEmail(reply(event), reason), event); });
   /** Mail that cannot send is a plain notice in the sheet; nothing has changed yet and nothing asks for access. */
-  const mailGuard = async (work: () => Promise<void>) => {
+  const mailGuard = async (work: () => Promise<void>, unavailable = MAIL_UNAVAILABLE) => {
     try { setNotice(null); await work(); }
-    catch (failure) { if (mailCannotSend(failure)) { setNotice(MAIL_UNAVAILABLE); return; } throw failure; }
+    catch (failure) { if (mailCannotSend(failure)) { setNotice(unavailable); return; } throw failure; }
   };
+  // A proposed time has no "answer without an email", so its notice points at copying the message instead.
   const draft = (event: CalendarInvitation, reason: string, opening?: InvitationOpening) => run(() => mailGuard(async () => {
     setSheet({ kind: "draft", event, plan: await draftEmail(reply(event), { reason, opening }) });
-  }));
-  const send = (event: CalendarInvitation, plan: EmailPlan, body: string) => run(() => mailGuard(async () => { finish(await sendEmailReply(reply(event), plan, body), event); }));
+  }, opening ? MAIL_UNAVAILABLE_FOR_PROPOSAL : MAIL_UNAVAILABLE));
+  const send = (event: CalendarInvitation, plan: EmailPlan, body: string) => run(() => mailGuard(async () => { finish(await sendEmailReply(reply(event), plan, body), event); },
+    plan.opening ? MAIL_UNAVAILABLE_FOR_PROPOSAL : MAIL_UNAVAILABLE));
   const withdraw = (event: CalendarInvitation, hold: InvitationHold) => run(async () => {
     await withdrawOffer(reply(event), hold.holdId);
     morphyToast.success(`Offer withdrawn. ${organizerFirstName(event.organizer)}’s original invitation still needs a reply.`, { className: presentationStyles.toast });
@@ -290,7 +292,7 @@ export function CalendarInvitationsBoard(props: Props) {
       case "accept": return <AcceptSheet clashes={sheet.clashes} unchecked={sheet.unchecked} zone={zone} busy={working} onConfirm={() => void accept(event, { review: sheet.review })} onClose={close} />;
       case "decline": return <DeclineReasonSheet title={event.title} organizer={name} initial={sheet.reason} busy={working} notice={notice}
         onDraft={reason => void draft(event, reason)} onDeclineOnly={reason => void decline(event, reason)} onClose={close} />;
-      case "draft": return <DraftReplySheet draft={sheet.plan.draft} offer={Boolean(sheet.plan.opening)} organizerFirst={first} busy={working} notice={notice} onSend={body => void send(event, sheet.plan, body)}
+      case "draft": return <DraftReplySheet draft={sheet.plan.draft} offer={Boolean(sheet.plan.opening)} organizerFirst={first} busy={working} notice={notice} mailBlocked={notice === MAIL_UNAVAILABLE_FOR_PROPOSAL} onSend={body => void send(event, sheet.plan, body)}
         onBack={() => { setNotice(null); setSheet(sheet.plan.opening ? { kind: "suggest", event, again: { opening: sheet.plan.opening, message: sheet.plan.reason === offerReason(event.title) ? "" : sheet.plan.reason } } : { kind: "decline", event, reason: sheet.plan.reason }); }} onClose={close} />;
       case "suggest": {
         // The day is read for the date the owner picks: suggested times and the owner's accounts across every
@@ -299,7 +301,7 @@ export function CalendarInvitationsBoard(props: Props) {
         const read = async () => ({ firebaseIdToken: await tokenGetter.current(), ...(data?.window ?? window_), event, timeZone: zone, custody: data?.custody ?? "shared" as const, accountId, expectedAccountEmail: emailOf });
         return <ProposeTimeSheet event={event} organizer={name} zone={zone} today={today} now={now} initial={sheet.again}
           loadOpenings={async day => readInvitationOpenings({ ...(await read()), date: day })} loadDayView={async day => readInvitationDayView({ ...(await read()), date: day })}
-          onReconnect={reconnect} busy={working} notice={notice}
+          onReconnect={reconnect} busy={working} notice={notice} mailBlocked={notice === MAIL_UNAVAILABLE_FOR_PROPOSAL}
           onSend={({ opening, message }) => void draft(event, message || offerReason(event.title), opening)} onClose={close} />;
       }
       case "withdraw": return active?.hold ? <WithdrawSheet organizerFirst={first} label={`${event.title} · ${dayLabel(Date.parse(active.hold.startAt), zone)} · ${compactRange({ start: Date.parse(active.hold.startAt), end: Date.parse(active.hold.endAt) }, zone)}`} busy={working} onWithdraw={() => void withdraw(event, active.hold!)} onClose={close} /> : null;

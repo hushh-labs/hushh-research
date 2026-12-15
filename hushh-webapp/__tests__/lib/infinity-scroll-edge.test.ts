@@ -31,6 +31,28 @@ function defineScrollGeometry(
 }
 
 describe("Infinity Display scroll-edge alpha mask engine", () => {
+  it("keeps the two retained transcripts independent of each other and inner cards", () => {
+    const split = document.createElement("section");
+    split.dataset.oneChatSplitSection = "true";
+    split.innerHTML = `
+      <div data-one-transcript-viewport="true"><div role="region"></div></div>
+      <div data-testid="puppy-transcript" data-puppy-chat-viewport="true"></div>
+      <div data-infinity-scroll="true"></div>`;
+    document.body.append(split);
+    try {
+      const scrollers = split.querySelectorAll<HTMLElement>('[role="region"], [data-testid], [data-infinity-scroll]');
+      scrollers.forEach((node, index) => {
+        node.style.overflowY = "auto";
+        defineScrollGeometry(node, { scrollTop: index === 0 ? 128 : 0, scrollHeight: 1200, clientHeight: 600 });
+        syncInfinityScrollElement(node);
+      });
+      expect(split.style.getPropertyValue("--infinity-shell-top-edge")).toBe("1");
+      expect(split.style.getPropertyValue("--infinity-puppy-top-edge")).toBe("0");
+    } finally {
+      split.remove();
+    }
+  });
+
   it("keeps resting topmost chat blocks 100% unmasked at scrollTop = 0 and activates symmetric top/bottom masks as content scrolls", () => {
     const viewport = document.createElement("div");
     viewport.setAttribute("data-one-transcript-viewport", "true");

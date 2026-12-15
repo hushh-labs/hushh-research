@@ -2515,13 +2515,12 @@ async def read_my_pkm_domain_summary(domain: str, tool_context: ToolContext) -> 
 
     from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 
-    # Typed chat has exactly one approved memory source: browser-supplied
-    # Soul.md. A model selecting this compatibility tool cannot reopen a
-    # second memory lane through the discovery index.
+    # A typed turn uses the consented memory packet. The compatibility tool
+    # cannot use the discovery index to read another memory source.
     if tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat":
         return {
             "status": "unavailable",
-            "message": "Use the supplied Soul.md for chat memory. Legacy domain summaries are not a chat memory source.",
+            "message": "Use the supplied memory.md for chat memory. Legacy domain summaries are not a chat memory source.",
         }
 
     requested = normalize_domain_key(domain)

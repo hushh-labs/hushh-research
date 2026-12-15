@@ -116,6 +116,7 @@ export type PrivateGoogleStatus = {
   capabilities: { read: boolean; manage: boolean; readOther?: boolean; calendarList?: boolean };
   /** The owner's own Google address. Reported for Calendar only, never for another connector. */
   accountEmail?: string;
+  unsupportedAccountCount?: number;
 };
 
 export type PrivateGoogleAccount = PrivateGoogleStatus & {
@@ -191,6 +192,8 @@ export async function privateGoogleStatus(connector: GoogleConnector, signal?: A
   const connected = value.status === 'connected';
   return {
     connectorId: connector, status: value.status!,
+    ...(connector === 'calendar' && Number.isSafeInteger(value.unsupportedAccountCount) && value.unsupportedAccountCount! > 0
+      ? { unsupportedAccountCount: value.unsupportedAccountCount } : {}),
     accessLevel: connected && (value.accessLevel === 'read' || value.accessLevel === 'manage') ? value.accessLevel : null,
     capabilities: {
       read: connected && value.capabilities?.read === true,
@@ -209,16 +212,22 @@ export async function disconnectPrivateGoogle(connector: GoogleConnector): Promi
   notifyPrivateGoogleConnectorChanged(connector);
 }
 
-export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1): Promise<Record<string, unknown>> {
+export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, accountId?: string): Promise<Record<string, unknown>> {
   const prefix = kind === 'calendar' ? 'gcal' : 'gmod';
   if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) throw new Error('This action belongs to a different agent. Ask your private agent again.');
   const response = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, {
     method: 'POST',
-    ...(kind === 'calendar' && reviewContract === 1 ? {
+    ...(kind === 'calendar' && (reviewContract === 1 || accountId !== undefined) ? {
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ review_contract: 1 }),
+      body: JSON.stringify({ review_contract: reviewContract, account_id: accountId }),
     } : {}),
   });
+  if (kind === 'calendar' && response.status === 409) {
+    const code = (await response.json().catch(() => null))?.detail?.code;
+    if (code === 'calendar_cancelled_requires_review' || code === 'calendar_diverged_requires_review') {
+      throw Object.assign(new Error('The existing booking changed or was cancelled. Review it again.'), { reasonCode: code });
+    }
+  }
   if (!response.ok) throw new Error('Your private agent could not confirm this change. Check the provider before trying again.');
   const value = await response.json() as { proposalId?: string; kind?: string; result?: unknown };
   if (value.proposalId !== proposalId || value.kind !== kind || !value.result || typeof value.result !== 'object' || Array.isArray(value.result))

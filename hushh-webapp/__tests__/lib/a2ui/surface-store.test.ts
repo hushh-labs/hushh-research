@@ -22,6 +22,20 @@ const update = (path: string, value: unknown) => ({
 });
 
 describe("One read-only A2UI catalog", () => {
+  it.each([
+    ["finance.refresh_stock:MSFT", true],
+    ["mail.open_draft:AbC-Def_1", true],
+    ["calendar.confirm_proposal:" + "A".repeat(96), true],
+    ["mail.open_Draft:abc", false],
+    ["mail.open_draft:", false],
+    ["mail.open_draft:a b", false],
+    ["mail.open_draft:" + "A".repeat(160), false],
+  ] as const)("validates action names independently from opaque ids in %s", (intent, accepted) => {
+    const components = [{ id: "root", component: "ActionRow", actions: [{ label: "Review", intent }] }];
+    const payload = { ...create, createSurface: { ...create.createSurface, components } };
+    expect(applyA2uiMessage(new Map(), payload).has("holdings")).toBe(accepted);
+  });
+
   it.each(["consent-protocol", "hushh-webapp"])(
     "ships the canonical catalog in %s",
     (packageDir) => {

@@ -24,7 +24,7 @@ from uuid import uuid4
 
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import BaseTool, FunctionTool, ToolContext
-from google.adk.tools.base_toolset import BaseToolset
+from google.adk.tools.base_toolset import BaseToolset, ToolPredicate
 
 from hushh_mcp.one_adk.advisor_tools import (
     prepare_advisor_review_brief,
@@ -743,6 +743,7 @@ async def search_verified_advisors(
     query: str = "",
     specialty: str = "",
     holding_loss: str = "",
+    max_results: int = 5,
 ) -> dict[str, Any]:
     """Search SEC/FINRA verified financial advisors, optionally anchored on a losing holding."""
     user_id, auth_err = _resolve_owner_authority(tool_context)
@@ -755,6 +756,7 @@ async def search_verified_advisors(
         tool_context=tool_context,
         query=combined_query,
         specialty=specialty,
+        max_results=max_results,
     )
     if isinstance(result, dict) and holding_loss.strip():
         result = {**result, "holding_loss_context": holding_loss.strip()[:80]}
@@ -1023,8 +1025,8 @@ class FinanceDomainToolset(BaseToolset):
 
     name: str = "finance_domain"
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *, tool_filter: ToolPredicate | None = None) -> None:
+        super().__init__(tool_filter=tool_filter)
         self._tools: tuple[BaseTool, ...] = tuple(FunctionTool(fn) for fn in FINANCE_DOMAIN_TOOLS)
         self.declared_tools: tuple[BaseTool, ...] = self._tools
         self.declared_names: tuple[str, ...] = tuple(tool.name for tool in self._tools)
@@ -1084,7 +1086,7 @@ class FinanceDomainToolset(BaseToolset):
             from hushh_mcp.one_adk.finance_flywheel import get_weekly_money_flywheel
 
             resolved.append(FunctionTool(get_weekly_money_flywheel))
-        return resolved
+        return [tool for tool in resolved if self._is_tool_selected(tool, readonly_context)]
 
 
 __all__ = [

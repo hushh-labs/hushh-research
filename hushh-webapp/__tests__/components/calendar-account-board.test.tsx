@@ -7,6 +7,7 @@ import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
 import { calendarDate } from "@/components/calendar/calendar-schedule-presentation";
 import { clearScheduleBriefAnswers } from "@/components/calendar/use-schedule-brief";
 import { CacheService } from "@/lib/services/cache-service";
+import { invalidateScheduleSnapshots } from "@/lib/calendar/calendar-schedule-resource";
 
 const mocks = vi.hoisted(() => ({
   readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
@@ -143,6 +144,27 @@ describe("three-account Calendar board", () => {
   });
 
   afterEach(() => vi.useRealTimers());
+
+  it("clears day and range snapshots for every coverage level of the changed owner", async () => {
+    const cache = CacheService.getInstance();
+    const keys = new Set<string>();
+    const unsubscribe = cache.subscribe(event => {
+      if (event.type === "set" && event.key.startsWith("calendar_schedule_")) keys.add(event.key);
+    });
+    try {
+      const view = render(page());
+      await waitFor(() => expect(keys.size).toBe(2));
+      view.rerender(page({ ...status, unsupported_account_count: 1 }));
+      await waitFor(() => expect(keys.size).toBe(4));
+      expect(mocks.readRange).toHaveBeenLastCalledWith(expect.objectContaining({ unsupportedAccountCount: 1 }));
+      invalidateScheduleSnapshots("other");
+      for (const key of keys) expect(cache.peek(key)).not.toBeNull();
+      invalidateScheduleSnapshots("owner");
+      for (const key of keys) expect(cache.peek(key)).toBeNull();
+    } finally {
+      unsubscribe();
+    }
+  });
 
   it("offers Add account in the top-right account menu only while fewer than three accounts are connected and the runtime admits another", async () => {
     // Like Mail's mailbox menu. Three is a menu rule, not the capacity: the backend keeps five, nothing
@@ -357,6 +379,10 @@ describe("three-account Calendar board", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: /third@example.com/ }));
     expect(screen.getByRole("button", { name: "Calendar account: third@example.com" }).querySelector("[data-photo-url]")).toHaveAttribute("data-photo-url", thirdPhoto);
     fireEvent.click(screen.getByRole("tab", { name: "Invitations" }));
+    expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Schedule", "Invitations", "Insights"]);
+    const links = screen.getByText("Booking Links & Availability");
+    expect(links.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
+    expect(links.closest('[data-slot="card"]')).toHaveClass("mx-auto", "max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))]");
     // Invitations has no picker of its own: the account chip beside the profile is the one selector.
     const invitations = screen.getAllByRole("region", { name: "Invitations" })[0]!;
     expect(within(invitations).queryByText("Calendar account")).toBeNull();

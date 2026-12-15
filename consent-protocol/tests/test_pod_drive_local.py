@@ -157,3 +157,58 @@ async def test_pod_drive_search_compiles_bare_keywords_and_surfaces_drive_read_e
     failed = await drive_tools.read_google_drive("list_recent_files", {}, h.tool_context())
     assert failed["status"] == "unavailable"
     assert failed["reason"] == "provider_response_invalid"
+
+
+async def test_information_exchange_reads_the_actual_pod_drive_transport(agent, monkeypatch):
+    from types import SimpleNamespace
+
+    from hushh_mcp.services import pod_session_authority
+    from hushh_mcp.services.information_exchange.connector_reader import ConnectorReader
+    from hushh_mcp.services.information_exchange.contracts import PreparationRequest
+    from hushh_mcp.services.information_exchange.preparation_dispatcher import PreparationDispatcher
+
+    log, tokens, google = agent
+    authority = pod_session_authority.active_session_authority()
+    monkeypatch.setattr(
+        pod_session_authority,
+        "active_session_authority",
+        lambda: SimpleNamespace(
+            hushh_id=h.OWNER_HUSHH,
+            store=SimpleNamespace(_log=log),
+            require_held=authority.require_held,
+        ),
+    )
+    metadata = {
+        "id": "f1",
+        "name": "Plan",
+        "mimeType": "text/plain",
+        "trashed": False,
+        "version": "4",
+        "modifiedTime": "2026-12-12T08:00:00Z",
+        "capabilities": {"canDownload": True},
+        "size": "16",
+    }
+    google.on(
+        "GET",
+        FILES + "/f1",
+        lambda req: "Plan 2026-12" if req.url.params.get("alt") == "media" else metadata,
+    )
+    page = await ConnectorReader().search_and_inspect(owner_user_id=h.OWNER_UID, query="Plan")
+    [file] = page.candidates
+    assert file.file_id == "f1"
+    assert file.source_revision == "4"
+    assert "Plan 2026-12" in file.excerpt_text
+    assert file.source_sha256 is None
+    assert tokens.asks == [("drive", "read")] * 3
+
+    result = await PreparationDispatcher().prepare(
+        owner_user_id=h.OWNER_UID,
+        request=PreparationRequest(
+            request_id="request", query=" Plan ", requested_periods=["2026-12"]
+        ),
+    )
+    assert result.hosting_mode == "byoc"
+    assert result.status == "ready"
+    assert result.assessment.coverage_status == "matched"
+    assert result.assessment.covered_periods == ["2026-12"]
+    assert tokens.asks == [("drive", "read")] * 6

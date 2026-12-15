@@ -205,7 +205,13 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
   if (clientHeight > 0) {
     const chatSplit = target.closest<HTMLElement>('[data-one-chat-split-section="true"]');
     if (chatSplit) {
-      chatSplit.style.setProperty("--infinity-shell-top-edge", top);
+      // Both transcripts stay mounted. Their scroll positions are independent,
+      // and scrolling a nested card must never change the header.
+      if (target.dataset.oneTranscriptViewport === "true") {
+        chatSplit.style.setProperty("--infinity-shell-top-edge", top);
+      } else if (target.dataset.puppyChatViewport === "true") {
+        chatSplit.style.setProperty("--infinity-puppy-top-edge", top);
+      }
     } else if (!selfStage) {
       const topMasks = document.querySelectorAll<HTMLElement>(".ambient-chrome-mask--top");
       for (let i = 0; i < topMasks.length; i += 1) {

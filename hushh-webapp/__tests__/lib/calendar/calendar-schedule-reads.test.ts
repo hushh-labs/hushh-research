@@ -37,6 +37,9 @@ describe("one Schedule read for either hosting", () => {
     expect(result.accounts[0]!.events[0]).toMatchObject({ title: "Product sync", account_id: "default", account_email: "me@example.com" });
     expect(result.shared_free_windows).toEqual([{ start_at: "2026-11-25T06:30:00Z", end_at: "2026-11-25T09:30:00Z" }]);
     expect(result.conflicts).toEqual([]);
+    const partial = await readScheduleDay({ ...auth, ...day, unsupportedAccountCount: 1 });
+    expect(partial).toMatchObject({ complete: false, shared_free_windows: [], accounts: [{ free_windows: [] }] });
+    await expect(readScheduleDay({ ...auth, ...day, accountId: "work" })).rejects.toMatchObject({ reasonCode: "calendar_account_unavailable" });
     expect(mocks.private.mock.calls.find(call => String(call[0]).endsWith("availability"))![1]).toMatchObject({ all_windows: true, duration_minutes: 15 });
   });
 

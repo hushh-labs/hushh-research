@@ -199,7 +199,8 @@ export type A2uiSurfaces = ReadonlyMap<string, A2uiSurface>;
 const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const MAX_COMPONENTS = 64;
 const MAX_SURFACES = 12;
-const INTENT_RE = /^[a-z][a-z0-9_.:-]{1,79}$/;
+// Keep action names lowercase. Identifiers after the separator are case-sensitive.
+const INTENT_RE = /^(?=.{2,160}$)[a-z][a-z0-9_.-]{0,79}(?::[A-Za-z0-9_.:-]+)?$/;
 const SECRET_REF_RE = /^[a-zA-Z0-9._:-]{3,64}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 

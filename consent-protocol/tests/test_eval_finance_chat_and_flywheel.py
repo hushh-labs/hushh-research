@@ -100,3 +100,47 @@ async def test_eval_finance_chat_28_gold_cases_pass_all_strict_slos():
     assert report["cost_reduction_pct"] >= 55.0
     assert report["hangs_over_30s"] == 0
     assert report["preroute_p95_ms"] < 15.0
+
+
+@pytest.mark.asyncio
+async def test_root_finance_tools_have_one_callable_per_declaration(monkeypatch):
+    from hushh_mcp.one_adk import advisor_tools, agent_tree, finance_domain_toolset
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_ID", "owner")
+    roster = agent_tree._one_roster_tools()
+    calls = []
+
+    async def directory(*, tool_context, query, specialty, max_results):
+        calls.append((query, specialty, max_results))
+        return {"status": "ok"}
+
+    monkeypatch.setattr(finance_domain_toolset, "_search_verified_advisors", directory)
+    ctx = SimpleNamespace(user_id="owner", state={"hussh:user_id": "owner"})
+    for enabled in (False, True, False):
+        monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", str(enabled).lower())
+        for surface in ("typed_chat", "voice", "scheduled"):
+            ctx.state[STATE_EXECUTION_SURFACE] = surface
+            functions = [entry for entry in roster if entry is agent_tree.get_market_quotes]
+            for entry in roster:
+                if isinstance(entry, (FinanceDomainToolset, advisor_tools.AdvisorToolset)):
+                    functions.extend(tool.func for tool in await entry.get_tools(ctx))
+            names = [fn.__name__ for fn in functions]
+            assert names.count("get_market_quotes") == 1
+            assert len(names) == len(set(names))
+            assert names.count("propose_advisor_enquiry_or_booking") == int(surface == "typed_chat")
+            expected = surface == "typed_chat" or (surface == "voice" and enabled)
+            assert names.count("prepare_advisor_review_brief") == int(expected)
+            assert names.count("search_verified_advisors") == int(expected)
+            if surface != "typed_chat":
+                continue
+            search = functions[names.index("search_verified_advisors")]
+            if not enabled:
+                assert search is advisor_tools.search_verified_advisors
+                continue
+            result = await search(ctx, query="planning", holding_loss="example", max_results=2)
+            assert result["holding_loss_context"] == "example"
+            foreign = SimpleNamespace(user_id="other", state=ctx.state)
+            assert (await search(foreign, query="private"))["status"] == "owner_mismatch"
+    assert calls == [("planning example", "", 2)]

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
+import { CHAT_MODEL_PICKER_CLASSNAME } from "@/components/agent/chat-message-styles";
 
 /**
  * The agent chat header's layout contract: the One | Puppy toggle can never
@@ -72,9 +73,10 @@ describe("agent chat header layout", () => {
     // No reserved fixed-width slot for the picker; its cap lives on the
     // trigger itself so a long model name still truncates.
     expect(header).not.toMatch(/<span className="flex w-\[[\d.]+rem\] shrink-0/);
-    expect(openingTag(header, 'data-testid="agent-chat-model-picker"')).toContain(
-      "max-w-[7.5rem]",
-    );
+    expect(openingTag(header, 'data-testid="agent-chat-model-picker"')).toContain("CHAT_MODEL_PICKER_CLASSNAME");
+    expect(CHAT_MODEL_PICKER_CLASSNAME).toContain("max-w-[7.5rem]");
+    expect(header.indexOf("data-puppy-inline-picker")).toBeGreaterThan(0);
+    expect(header.indexOf("data-puppy-inline-picker")).toBeLessThan(toggle);
     // In flow: never absolutely or fixed positioned over the header.
     const toggleTag = header.slice(
       header.lastIndexOf("<SegmentedControl", toggle),

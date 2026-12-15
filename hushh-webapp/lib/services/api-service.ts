@@ -4598,10 +4598,20 @@ export class ApiService {
     return result ? { ...result, hushhId } : null;
   }
 
-  private static async activatePuppyWhenIdle(deviceId: string, vaultOwnerToken?: string, signal?: AbortSignal): Promise<void> {
+  private static async activatePuppyWhenIdle(deviceId: string, vaultOwnerToken?: string, signal?: AbortSignal, hushhId?: string): Promise<void> {
+    const owner = snapshotValidatedAuthSessionPrincipal();
+    const epoch = snapshotVaultSessionEpoch();
     const activation = await import("./pod-activation");
-    return activation.activatePuppyWhenIdle(deviceId, vaultOwnerToken, signal,
-      { status: (id) => this.ownerDirectPuppyStatus(id, signal), hub: (url, init) => this.apiFetch(url, init) });
+    if (!owner || !isValidatedAuthSessionOwnerCurrent(owner) || !isVaultSessionEpochCurrent(epoch))
+      throw new Error("POD_OWNER_CHANGED");
+    const key = JSON.stringify([owner.ownerId, owner.generation, epoch, hushhId, deviceId, !!vaultOwnerToken]);
+    return activation.joinPuppyActivation(key, signal, shared => activation.activatePuppyWhenIdle(
+      deviceId, vaultOwnerToken, shared,
+      {
+        isCurrent: () => isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch),
+        status: (id) => this.ownerDirectPuppyStatus(id, shared),
+        hub: (url, init) => this.apiFetch(url, init),
+      }));
   }
 
   static async issuePuppyInferenceGrant(deviceId: string): Promise<{
@@ -4969,7 +4979,7 @@ export class ApiService {
     onAgentAnswered?.(); // awake: any further wait is the machine sharing its list
     const catalog = await first.json() as Awaited<ReturnType<typeof ApiService.getPuppyDirectModels>>;
     if (catalog.status === "available") return catalog;
-    await this.activatePuppyWhenIdle(deviceId, vaultOwnerToken, signal);
+    await this.activatePuppyWhenIdle(deviceId, vaultOwnerToken, signal, hushhId);
     const deadline = Date.now() + 20_000;
     let last = catalog;
     do {
@@ -5033,7 +5043,7 @@ export class ApiService {
     hushhId: string,
     body: string,
     signal?: AbortSignal,
-    puppy?: { deviceId: string; vaultOwnerToken?: string },
+    puppy?: { deviceId: string; vaultOwnerToken?: string; saved?: PuppyPodTurnInput["saved"] },
     stream = false,
     requestId?: string,
     onDispatch?: () => void,
@@ -5051,6 +5061,9 @@ export class ApiService {
       }),
     );
     if (!uid || !ownerIsCurrent()) return null;
+    const savedOwner = puppy?.saved?.owner;
+    if (savedOwner && (uid !== savedOwner.ownerId || !isVaultSessionEpochCurrent(savedOwner.epoch)))
+      throw new Error("POD_OWNER_CHANGED");
     const ownerPod = await import("./owner-pod-endpoint");
     let pin = await ownerPod.loadPinnedEndpoint(uid);
     if (!pin) {
@@ -5069,18 +5082,30 @@ export class ApiService {
       }
     }
     if (pin.hushhId !== hushhId) throw new Error("POD_DIRECT_UNAVAILABLE:OWNER_MISMATCH");
-    // Wake the pod and the owner-approved Mac together; dispatch only after both finish.
-    const activation = puppy && ApiService.activatePuppyWhenIdle(
-      puppy.deviceId, puppy.vaultOwnerToken, signal,
-    ).then(() => null, (error: unknown) => ({ error }));
+    signal?.throwIfAborted();
+    if (!ownerIsCurrent() || (savedOwner && !isVaultSessionEpochCurrent(savedOwner.epoch)))
+      throw new Error("POD_OWNER_CHANGED");
+    // Admission and activation run concurrently. A failed admission releases
+    // only this turn's share of the wake, even if the catalog is still waiting.
+    const wake = puppy && new AbortController();
+    if (stream) globalThis.performance?.mark?.("puppy.turn.admission-started");
+    const activation = puppy && wake && ApiService.activatePuppyWhenIdle(
+      puppy.deviceId, puppy.vaultOwnerToken, signal ? AbortSignal.any([signal, wake.signal]) : wake.signal, hushhId,
+    ).then(() => {
+      if (stream && !wake.signal.aborted && !signal?.aborted)
+        globalThis.performance?.mark?.("puppy.turn.relay-ready");
+      return null;
+    }, (error: unknown) => ({ error }));
     let session: import("./owner-pod-endpoint").PodSessionRecord;
     try {
       const connection = await ownerPod.currentPodConnection(uid, await ApiService.ownerPodTransport());
       if (connection.endpoint.hushhId !== hushhId || !ownerIsCurrent()) throw new Error("POD_OWNER_CHANGED");
       pin = connection.endpoint;
       session = connection.session;
+      signal?.throwIfAborted();
       if (stream) globalThis.performance?.mark?.("puppy.turn.session-admitted");
     } catch (error) {
+      wake?.abort();
       const code = error instanceof Error ? error.message : "unknown";
       throw new Error(`POD_DIRECT_UNAVAILABLE:${code}`);
     }
@@ -5088,10 +5113,13 @@ export class ApiService {
       const result = await activation;
       if (result) throw result.error;
       if (!ownerIsCurrent()) throw new Error("POD_OWNER_CHANGED");
-      if (stream) globalThis.performance?.mark?.("puppy.turn.activation-sent");
     }
     const url = `${pin.url}/api/one/pod/turn${stream ? "/stream" : ""}`;
+    const chatHeaders = savedOwner ? await oneChatKeyHeaders(savedOwner.vaultKey) : {};
+    if (!ownerIsCurrent() || (savedOwner && !isVaultSessionEpochCurrent(savedOwner.epoch)))
+      throw new Error("POD_OWNER_CHANGED");
     const headers = {
+      ...chatHeaders,
       "Content-Type": "application/json",
       Authorization: `Bearer ${session.session}`,
       ...(stream ? {
@@ -5128,6 +5156,7 @@ export class ApiService {
       const detail = payload?.detail;
       const code = detail && typeof detail === "object" ? String(detail.code ?? "") : "";
       if (code === "PUPPY_OFFLINE") throw new Error("PUPPY_OFFLINE");
+      if (code === "PUPPY_THREAD_CHANGED") throw new Error(code);
       if (code === "POD_TURN_TIMEOUT") throw new Error("AGENT_UNREACHABLE");
       if (response.status === 401 || response.status === 403) {
         throw new Error(code ? `AGENT_NOT_YOURS:${code}` : "AGENT_NOT_YOURS");
@@ -5151,7 +5180,7 @@ export class ApiService {
       },
       open: (body, signal, requestId, dispatched) => ApiService.ownerDirectPodResponse(
         input.hushhId, body, signal,
-        { deviceId: input.puppyDeviceId, vaultOwnerToken: input.vaultOwnerToken },
+        { deviceId: input.puppyDeviceId, vaultOwnerToken: input.vaultOwnerToken, saved: input.saved },
         true, requestId, dispatched,
       ),
     });

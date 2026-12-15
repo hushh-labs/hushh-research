@@ -291,6 +291,7 @@ async def _observability_middleware(request: Request, call_next):
     from db.query_telemetry import begin_query_telemetry, reset_query_telemetry
     from hushh_mcp.consent.audit_logger import bind_trace_id, reset_trace_id
     from hushh_mcp.consent.pii_sanitizer import sanitize_log_value
+    from hushh_mcp.services.sandbox_timing import bind_pod_request, pod_phase, reset_pod_request
 
     request_id = _resolve_request_id(request)
     trace_id = _resolve_trace_id(request, request_id)
@@ -312,10 +313,12 @@ async def _observability_middleware(request: Request, call_next):
     # Audit and request metadata share the resolved trace correlation; the
     # request ID keeps its existing response-header compatibility.
     audit_token = bind_trace_id(trace_id)
+    pod_token = bind_pod_request(request_id)
     try:
         with request_trace_context(request_id, trace_id):
             failed = False
             try:
+                pod_phase("received", time.monotonic())
                 with phone_request_trace_span(request, "receive"):
                     response = await call_next(request)
             except Exception:
@@ -329,6 +332,7 @@ async def _observability_middleware(request: Request, call_next):
             _log_request_summary(metadata, start, response, failed=failed)
             return response
     finally:
+        reset_pod_request(pod_token)
         reset_trace_id(audit_token)
         _read_only_request_ctx.reset(read_only_token)
         _request_trace_ctx.reset(token)

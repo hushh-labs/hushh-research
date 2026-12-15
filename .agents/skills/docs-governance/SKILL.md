@@ -8,6 +8,7 @@ description: Use when reorganizing docs, deciding documentation homes, consolida
 ## Purpose and Trigger
 
 - Primary scope: `docs-governance-intake`
+- Route documentation changes with `./bin/hushh agents route-task docs-sync`.
 - Trigger on documentation structure, canonical homes, brand visual assets, `llms.txt` discovery, consolidation, stale-plan retirement, and verification.
 - Avoid overlap with `repo-context`, `frontend`, `backend`, and `repo-operations`.
 Use the [authoring contract](../../../docs/development/documentation.md) for policy;

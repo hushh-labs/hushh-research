@@ -1,10 +1,11 @@
 import type { ComponentProps } from "react";
 import type { NativeWorkspaceRoute } from "@/lib/capacitor/native-workspace-surface";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatPlanningReceipt } from "@/components/agent/chat-planning-preview";
 import GoalsPage from "@/app/one/goals/page";
 import { GoalsWorkspace } from "@/components/goals/goals-workspace";
-import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
+import { ChatGoalDraft, ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { readGoalChatProposal, readGoalPlanProposal, type GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
@@ -97,6 +98,36 @@ describe("Goals workspace", () => {
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [task] });
   });
 
+  it("opens only the receipt goal in production Chat and keeps adding steps review-only", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    try {
+      const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+      const fresh = { ...goal, id: "fresh", taskIds: [], outcome: "Check the launch plan" };
+      const open = vi.fn();
+      const receipt = { kind: "goal", state: "saved", goalId: fresh.id } as const;
+      const view = render(<ChatPlanningReceipt outcome={receipt} />);
+      expect(screen.queryByRole("link")).toBeNull();
+      view.rerender(<ChatPlanningReceipt outcome={receipt} onOpenGoal={open} />);
+      fireEvent.click(screen.getByRole("button", { name: "View goal" }));
+      expect(open).toHaveBeenCalledExactlyOnceWith(fresh.id);
+      const card = (id: string) => <ChatSavedGoalsCard key={id} receiptGoalId={id} active busy={false}
+        offer={{ target: "goal", intent: "view", query: "" }} credentials={credentials} onEditorOpenChange={vi.fn()} />;
+      mocks.loadWorkspace.mockResolvedValue({ goals: [goal, fresh], tasks: [task] });
+      view.rerender(card(fresh.id));
+      expect(await screen.findByText(fresh.outcome)).toBeVisible();
+      expect(screen.queryByText(goal.outcome)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Add steps" }));
+      expect(screen.getByLabelText("Task 1")).toHaveValue("");
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+      expect(mocks.savePlan).not.toHaveBeenCalled();
+      view.rerender(card("gone"));
+      expect(await screen.findByText("This goal is no longer available.")).toBeVisible();
+      expect(screen.queryByText(goal.title)).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("edits a selected goal and completes saved goals and tasks only after confirmation", async () => {
     const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
     const secondGoal = { ...goal, id: "goal-b", targetDate: "2028-06-01", revision: 4 };
@@ -112,14 +143,17 @@ describe("Goals workspace", () => {
     );
     const request = readGoalChatProposal("review_saved_goal_workspace", {
       status: "workspace_requested", type: "goals.workspace",
-      workspace: { target: "goal", intent: "edit", query: goal.title, updates: { title: "Launch checklist reviewed" } },
+      workspace: { target: "goal", intent: "edit", query: goal.title, updates: { title: "Launch checklist reviewed", steps: ["Collect", "Submit", "Verify"] } },
     });
     if (!request || !("workspace" in request)) throw new Error("Expected a saved-goal edit offer");
     const view = render(card(request.workspace));
     const match = await screen.findByRole("button", { name: /Plan launch.*2028-06-01/ });
     expect(mocks.savePlan).not.toHaveBeenCalled();
     fireEvent.click(match);
+    expect(screen.getByText(/0 of 1 steps complete/)).toBeVisible();
+    expect(screen.getByRole("list", { name: "Linked tasks" })).toHaveTextContent(/Next.*Draft agenda/);
     fireEvent.click(screen.getByRole("button", { name: "Edit goal", exact: true }));
+    expect(screen.getByLabelText("Task 3")).toHaveValue("Verify");
     expect(screen.getByLabelText("Goal name")).toHaveValue("Launch checklist reviewed");
     expect(mocks.savePlan).not.toHaveBeenCalled();
     const form = screen.getByRole("form", { name: "Edit goal" });
@@ -130,7 +164,7 @@ describe("Goals workspace", () => {
     await screen.findByText("Goal updated.");
     expect(mocks.savePlan).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       goalId: secondGoal.id, expectedRevision: 4, confirmedByUser: true,
-      plan: expect.objectContaining({ title: revised.title }),
+      plan: expect.objectContaining({ title: revised.title, steps: ["Collect", "Submit", "Verify"] }),
     }));
     expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.click(await screen.findByRole("button", { name: "Edit goal" }));
@@ -149,8 +183,14 @@ describe("Goals workspace", () => {
     view.rerender(card({ target: "task", intent: "complete", query: readyTask.title }));
     const complete = await screen.findByRole("button", { name: "Mark task complete" });
     expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+    const next = { ...readyTask, id: "step-b", title: "Confirm agenda" };
+    mocks.loadWorkspace.mockResolvedValueOnce({
+      goals: [{ ...goal, taskIds: [task.id, next.id], targetDate: "2000-01-01" }], tasks: [next, task],
+    });
     fireEvent.click(complete);
     await screen.findByText("Task marked complete.");
+    expect(await screen.findByText(/1 of 2 steps complete/)).toHaveTextContent(/Behind.*overdue/);
+    expect(screen.getByRole("list", { name: "Linked tasks" })).toHaveTextContent(/Draft agenda.*Done.*Next.*Confirm agenda/);
     expect(mocks.setTaskStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       task: readyTask, expectedRevision: 3, status: "done",
     }));
@@ -190,6 +230,10 @@ describe("Goals workspace", () => {
       onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, clarification: question })!} />);
     expect(screen.getByText(question.question)).toBeVisible();
     expect(screen.getByText("Read the agenda")).toBeVisible();
+    rerender(<ChatGoalPlanCard key="first" conversational hidden credentials={credentials}
+      onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, clarification: question })!} />);
+    expect(screen.getByText(question.question)).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Answers" })).not.toBeInTheDocument();
     rerender(<ChatGoalPlanCard key="choose-first" conversational credentials={credentials}
       onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps: [], clarification: question })!} />);
     expect(screen.getByText(question.question)).toBeVisible();
@@ -201,9 +245,15 @@ describe("Goals workspace", () => {
     expect(mocks.create).not.toHaveBeenCalled();
 
     const steps = ["Map launch-day support hours", "Flag coverage gaps"];
-    rerender(<ChatGoalPlanCard key="next" conversational credentials={credentials}
-      onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps })!} />);
-    expect(screen.queryByText(question.question)).not.toBeInTheDocument();
+    rerender(<>
+      <ChatGoalDraft plan={readGoalPlanProposal({ ...wire, steps: [], clarification: question })!} />
+      <ChatGoalPlanCard key="next" conversational credentials={credentials}
+        onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps })!} />
+    </>);
+    expect(screen.getByText(question.question)).toBeVisible();
+    const earlier = within(screen.getByRole("region", { name: "Earlier goal draft" }));
+    for (const answer of question.answers) expect(earlier.getByRole("button", { name: answer })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Refine in Chat" })).not.toBeInTheDocument();
     expect(screen.getByText(steps[0])).toBeVisible();
     expect(screen.getByRole("button", { name: "Edit details" })).toBeVisible();
     mocks.create.mockResolvedValueOnce({ goalId: goal.id, result: { success: true } });
@@ -350,7 +400,7 @@ describe("Goals workspace", () => {
     const approaches = [
       { label: "Buy gradually", tradeoff: "Spread out purchases.", steps: ["Prioritize purchases"] },
       { label: "Upgrade comfort first", tradeoff: "Spend more on seating.", steps: ["Try chairs"] },
-      { label: "Reuse what I own", tradeoff: "Keep initial costs low.", steps: ["Inventory available gear"] },
+      { label: "Reuse what I own", tradeoff: "Keep initial costs low, but check the old desk and chair for comfort first.", steps: ["Inventory available gear"] },
     ];
     const proposal = readGoalPlanProposal({ status: "proposal_ready", type: "goals.plan",
       title: "Set up a home office", outcome: "A comfortable place for focused work",
@@ -363,15 +413,32 @@ describe("Goals workspace", () => {
       expect(screen.getByRole("button", { name: option.label })).toHaveAccessibleDescription(option.tradeoff);
       expect(screen.getByText(option.tradeoff)).toBeVisible();
     }
-    fireEvent.click(screen.getByRole("button", { name: approaches[2].label }));
+    // The shared button label is single-line. Both lines must wrap inside it and select the same path.
+    const description = screen.getByText(approaches[2].tradeoff);
+    const wrappingContent = description.closest("span.whitespace-normal");
+    expect(wrappingContent).toContainElement(screen.getByText(approaches[2].label));
+    fireEvent.click(description);
     expect(onAnswer).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(approaches[2].label));
     expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
+    view.rerender(<ChatGoalPlanCard conversational earlierTurn hidden proposal={proposal!} credentials={credentials} onAnswer={onAnswer} />);
+    for (const option of approaches) {
+      const button = screen.getByRole("button", { name: option.label });
+      expect(button).toBeDisabled();
+      expect(screen.getByText(option.tradeoff)).toBeVisible();
+      fireEvent.click(button);
+    }
+    expect(onAnswer).toHaveBeenCalledTimes(1);
     view.rerender(<ChatGoalPlanCard conversational proposal={proposal!} credentials={credentials} />);
     fireEvent.click(screen.getByRole("button", { name: approaches[2].label }));
     expect(screen.getByRole("button", { name: approaches[2].label })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText(approaches[2].steps[0])).toBeVisible();
     expect(screen.queryByText(approaches[0].steps[0])).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save goal" })).toBeEnabled();
+    view.rerender(<ChatGoalDraft plan={{ ...proposal!, approaches: undefined, steps: approaches[2].steps }} />);
+    expect(screen.getByText(approaches[2].steps[0])).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save goal" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit details" })).toBeDisabled();
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("reconciles a chosen approach after an uncertain save (saved: %s)", async (alreadySaved) => {

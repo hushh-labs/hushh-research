@@ -85,3 +85,22 @@ describe("Puppy pod stream consumer", () => {
     await expect(pending).rejects.toThrow("PUPPY_STREAM_INVALID");
   });
 });
+
+it("sends a saved revision without browser history or vault material and returns the commit receipt", async () => {
+  const { streamDirectPuppyTurn } = await import("@/lib/services/puppy-pod-stream");
+  const stream = heldStream();
+  const conversation = { id: "thread", revision: 5, title: "Synthetic" };
+  const open = vi.fn(async (_body: string) => stream.response);
+  const result = streamDirectPuppyTurn({
+    hushhId: "pod", puppyDeviceId: "mac", conversationId: "thread", message: "continue",
+    history: [{ role: "assistant", content: "do not replay" }],
+    saved: { owner: { ownerId: "owner", vaultKey: "local key", epoch: 1 }, revision: 4 },
+    onToken: vi.fn(),
+  }, { open, stop: async () => true });
+  stream.push(frame("done", { model: "qwen", modelReported: true, conversation }));
+  await expect(result).resolves.toMatchObject({ conversation });
+  expect(JSON.parse(open.mock.calls[0][0])).toEqual({
+    conversationId: "thread", puppyDeviceId: "mac", puppyThreadRevision: 4,
+    runtimeProvider: "puppy", message: "continue",
+  });
+});

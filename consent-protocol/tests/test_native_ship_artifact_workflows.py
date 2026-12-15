@@ -393,6 +393,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
                 "PATH": f"{gcloud.parent}:{os.environ['PATH']}",
                 "FAKE_SECRETS": str(secrets),
                 "BACKEND_TARGET": "uat",
+                "PUPPY_ONE_UAT_ENABLED": "1",
                 "GCP_PROJECT_ID": "hushh-pda-uat",
                 "GITHUB_ENV": str(github_env),
             },
@@ -403,6 +404,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     assert accepted.returncode == 0, accepted.stderr
     assert "APP_RUNTIME_PROFILE=uat\n" in exported
     assert "NEXT_PUBLIC_APP_ENV=uat\n" in exported
+    assert "NEXT_PUBLIC_PUPPY_ONE_ENABLED=1\n" in exported
     assert f"NEXT_PUBLIC_BACKEND_URL={UAT_BACKEND}\n" in exported
     assert "NEXT_PUBLIC_PASSKEY_RP_ID=uat.one.hushh.ai\n" in exported
     assert "NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY=test-value\n" in exported
@@ -432,6 +434,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
             cwd=tmp_path,
             env={
                 "BACKEND_TARGET": backend_target,
+                "PUPPY_ONE_UAT_ENABLED": "1",
                 "GCP_PROJECT_ID": "hushh-pda-uat",
                 "GITHUB_ENV": str(github_env),
                 "PROD_BACKEND_URL": backend_url,
@@ -455,6 +458,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     assert stage_ok.returncode == 0, stage_ok.stderr
     assert "APP_RUNTIME_PROFILE=prod\n" in stage_env
     assert "NEXT_PUBLIC_APP_ENV=production\n" in stage_env
+    assert "NEXT_PUBLIC_PUPPY_ONE_ENABLED=0\n" in stage_env
     assert f"NEXT_PUBLIC_BACKEND_URL={DARK_STAGE_BACKEND}\n" in stage_env
     assert "NEXT_PUBLIC_APP_URL=https://stage.one.hussh.ai\n" in stage_env
     assert "NEXT_PUBLIC_PASSKEY_RP_ID=one.hushh.ai\n" in stage_env

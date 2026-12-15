@@ -284,6 +284,23 @@ def test_hyphenated_memory_gate_has_the_same_controller_owner_as_its_tests() -> 
         assert "live-memory-source" in selected.check_ids
 
 
+def test_local_verification_scripts_select_controller_checks() -> None:
+    for name in (
+        "hushh-mcp-package-check.sh",
+        "reuse-local-node-modules.mjs",
+        "test_reuse_local_node_modules.mjs",
+        "run-with-isolated-postgres.sh",
+        "web-common.sh",
+        "web-core-check.sh",
+    ):
+        selected = build_selection(
+            {"CI_VALIDATION_LEVEL": "focused", "CI_CHANGED_FILES": f"scripts/ci/{name}"}
+        )
+        assert selected.error is None, name
+        assert selected.groups == ("controller",), name
+        assert "local-dependency-reuse" in selected.check_ids, name
+
+
 def test_affected_unit_selector_test_is_a_controller_owner() -> None:
     path = "hushh-webapp/scripts/testing/affected-tests.test.mjs"
     selection = build_selection(
@@ -561,6 +578,7 @@ def main() -> int:
         test_restoration_fixture_paths_select_controller_owner_and_history_consumers,
         test_known_product_path_does_not_expand_critical_groups,
         test_hyphenated_memory_gate_has_the_same_controller_owner_as_its_tests,
+        test_local_verification_scripts_select_controller_checks,
         test_affected_unit_selector_test_is_a_controller_owner,
         test_release_always_adds_core_authority_checks_and_only_affected_regressions,
         test_recovery_selects_main_controllers_without_replacing_the_application_delta,

@@ -722,6 +722,56 @@ def test_dev_owner_only_readiness_rejects_wrong_cluster_service_role_and_acl_dri
 
     assert ready()
 
+    monkeypatch.setattr(custody_qualification, "DEV_CUSTODY_SYSTEM_IDENTIFIER_SHA256", "0" * 64)
+    assert not ready(), "runtime readiness accepted a different PostgreSQL system identifier"
+    monkeypatch.setattr(
+        custody_qualification,
+        "DEV_CUSTODY_SYSTEM_IDENTIFIER_SHA256",
+        local_system_identifier_hash,
+    )
+
+    pg.execute("CREATE ROLE service_role NOLOGIN")
+    assert not ready(), "runtime readiness accepted a present service_role"
+    pg.execute("DROP ROLE service_role")
+    assert ready()
+
+    signature = "public.begin_hosted_files_executor(text,jsonb,jsonb,timestamptz,timestamptz,jsonb,text,text,text,jsonb,text,text)"
+    owner_execute("CREATE ROLE hosted_custody_unexpected NOLOGIN")
+    owner_execute(f"GRANT EXECUTE ON FUNCTION {signature} TO hosted_custody_unexpected")
+    assert not ready(), "runtime readiness accepted an unexpected ACL grantee"
+    owner_execute(f"REVOKE EXECUTE ON FUNCTION {signature} FROM hosted_custody_unexpected")
+    assert ready()
+
+    owner_execute(
+        f"GRANT EXECUTE ON FUNCTION {signature} TO hosted_custody_unexpected WITH GRANT OPTION"
+    )
+    assert not ready(), "runtime readiness accepted an ACL grant option"
+    owner_execute(f"REVOKE EXECUTE ON FUNCTION {signature} FROM hosted_custody_unexpected CASCADE")
+    assert ready()
+
+    public_signature = "public.personal_agent_upgrade_lease_host_binding(jsonb)"
+    owner_execute("CREATE ROLE hosted_custody_grantor NOLOGIN")
+    owner_execute(
+        f"GRANT EXECUTE ON FUNCTION {public_signature} TO hosted_custody_grantor WITH GRANT OPTION"
+    )
+    owner_execute("SET ROLE hosted_custody_grantor")
+    owner_execute(f"GRANT EXECUTE ON FUNCTION {public_signature} TO PUBLIC")
+    owner_execute("RESET ROLE")
+    assert owner_execute(
+        "SELECT EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL "
+        "aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a "
+        "WHERE p.oid=to_regprocedure(%s) AND a.grantee=0 "
+        "AND a.grantor=(SELECT oid FROM pg_roles WHERE rolname='hosted_custody_grantor'))",
+        (public_signature,),
+    )[0][0]
+    assert not ready(), "runtime readiness accepted a non-owner ACL grantor"
+    owner_execute(
+        f"REVOKE EXECUTE ON FUNCTION {public_signature} FROM hosted_custody_grantor CASCADE"
+    )
+    owner_execute("DROP ROLE hosted_custody_grantor")
+    owner_execute("DROP ROLE hosted_custody_unexpected")
+    assert ready()
+
     # Execute the immutable 420/421 replay adapters against this same Dev-profile
     # database. The wrong database principal must fail at the migration's
     # server-side identity check before the owner-only profile is accepted.
@@ -735,7 +785,13 @@ def test_dev_owner_only_readiness_rejects_wrong_cluster_service_role_and_acl_dri
         ["420_private_agent_lifecycle_foundation.sql", "421_cloud_removal_recovery.sql"],
     )
 
+    # Preserve the live source catalog, then release its cluster. The target
+    # needs an independent system identifier and a database named postgres.
     custody_family = _readiness_cases._custody_family()
+    functions = _readiness_cases._read_custody_family(pg, custody_family)
+    rollback = _readiness_cases._read_rollback_marker_and_trigger(pg)
+    owner_connection.close()
+    pg.stop()
     empty_prelude = tmp_path / "empty-postgres-prelude.sql"
     empty_prelude.write_text("SELECT 1;\n", encoding="utf-8")
     monkeypatch.setattr(postgres_harness, "PRELUDE", empty_prelude)
@@ -768,10 +824,8 @@ def test_dev_owner_only_readiness_rejects_wrong_cluster_service_role_and_acl_dri
 
     target_execute("SET check_function_bodies=off")
     target_execute("ALTER TABLE public.personal_agent_registry OWNER TO hushh_uat_app")
-    _readiness_cases._copy_custody_family(pg, target_connection, custody_family)
-    _readiness_cases._copy_rollback_marker_and_trigger(
-        pg, target_connection, lambda statement, params=None: target_execute(statement, params)
-    )
+    _readiness_cases._copy_custody_family(functions, target_connection)
+    _readiness_cases._copy_rollback_marker_and_trigger(rollback, target_connection, target_execute)
     target_execute("SET check_function_bodies=on")
     target_server.execute("DROP OWNED BY service_role; DROP ROLE service_role")
     target_identity = target_execute(
@@ -922,59 +976,3 @@ def test_dev_owner_only_readiness_rejects_wrong_cluster_service_role_and_acl_dri
         _readiness_cases._custody_family_catalog(target_connection, custody_family)
         == custody_before
     )
-
-    monkeypatch.setattr(
-        custody_qualification,
-        "DEV_CUSTODY_SYSTEM_IDENTIFIER_SHA256",
-        local_system_identifier_hash,
-    )
-
-    monkeypatch.setattr(custody_qualification, "DEV_CUSTODY_SYSTEM_IDENTIFIER_SHA256", "0" * 64)
-    assert not ready(), "runtime readiness accepted a different PostgreSQL system identifier"
-    monkeypatch.setattr(
-        custody_qualification,
-        "DEV_CUSTODY_SYSTEM_IDENTIFIER_SHA256",
-        local_system_identifier_hash,
-    )
-
-    pg.execute("CREATE ROLE service_role NOLOGIN")
-    assert not ready(), "runtime readiness accepted a present service_role"
-    pg.execute("DROP ROLE service_role")
-    assert ready()
-
-    signature = "public.begin_hosted_files_executor(text,jsonb,jsonb,timestamptz,timestamptz,jsonb,text,text,text,jsonb,text,text)"
-    owner_execute("CREATE ROLE hosted_custody_unexpected NOLOGIN")
-    owner_execute(f"GRANT EXECUTE ON FUNCTION {signature} TO hosted_custody_unexpected")
-    assert not ready(), "runtime readiness accepted an unexpected ACL grantee"
-    owner_execute(f"REVOKE EXECUTE ON FUNCTION {signature} FROM hosted_custody_unexpected")
-    assert ready()
-
-    owner_execute(
-        f"GRANT EXECUTE ON FUNCTION {signature} TO hosted_custody_unexpected WITH GRANT OPTION"
-    )
-    assert not ready(), "runtime readiness accepted an ACL grant option"
-    owner_execute(f"REVOKE EXECUTE ON FUNCTION {signature} FROM hosted_custody_unexpected CASCADE")
-    assert ready()
-
-    public_signature = "public.personal_agent_upgrade_lease_host_binding(jsonb)"
-    owner_execute("CREATE ROLE hosted_custody_grantor NOLOGIN")
-    owner_execute(
-        f"GRANT EXECUTE ON FUNCTION {public_signature} TO hosted_custody_grantor WITH GRANT OPTION"
-    )
-    owner_execute("SET ROLE hosted_custody_grantor")
-    owner_execute(f"GRANT EXECUTE ON FUNCTION {public_signature} TO PUBLIC")
-    owner_execute("RESET ROLE")
-    assert owner_execute(
-        "SELECT EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL "
-        "aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a "
-        "WHERE p.oid=to_regprocedure(%s) AND a.grantee=0 "
-        "AND a.grantor=(SELECT oid FROM pg_roles WHERE rolname='hosted_custody_grantor'))",
-        (public_signature,),
-    )[0][0]
-    assert not ready(), "runtime readiness accepted a non-owner ACL grantor"
-    owner_execute(
-        f"REVOKE EXECUTE ON FUNCTION {public_signature} FROM hosted_custody_grantor CASCADE"
-    )
-    owner_execute("DROP ROLE hosted_custody_grantor")
-    owner_execute("DROP ROLE hosted_custody_unexpected")
-    assert ready()

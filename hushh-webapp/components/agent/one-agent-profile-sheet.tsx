@@ -1,5 +1,6 @@
 "use client";
 
+import { BrowserTabManager } from "@/components/computer-use/browser-tab-manager";
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -1219,7 +1220,12 @@ function OneProfileContent({
           </TabsList>
         </div>
         <div ref={scrollRef} className={styles.scroll} data-one-profile-scroll>
-          <TabsContent value="activity">{activity}</TabsContent>
+          <TabsContent value="activity">
+            {open && tab === "activity" && user && userId && isVaultUnlocked && vaultKey && vaultOwnerToken ? (
+              <BrowserTabManager ownerId={userId} onOpenPreview={() => onOpenChange(false)} />
+            ) : null}
+            {activity}
+          </TabsContent>
           <TabsContent value="todo">{todo}</TabsContent>
           <TabsContent value="approvals">{approvals}</TabsContent>
         </div>

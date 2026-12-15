@@ -7,11 +7,11 @@ the owner's own cloud holds its own Google logins instead, so here:
 * :func:`pod_tool_owner` is the in-agent owner check every connector tool shares. The
   turn state is built by the agent's own chat route from a verified app session
   (``pod_agent_chat.trusted_state``): the owner's user id, the typed-chat surface and
-  a request-scoped ``pod-session:`` token. A hosted pod, the hub, a voice turn, or a
+  a request-scoped ``pod-session:`` token. A legacy hosted pod, the hub, a voice turn, or a
   state that does not carry all of these is refused;
-* :func:`pod_connector_roster` is the tool list One adds in an owner-cloud agent:
+* :func:`pod_connector_roster` is the tool list for supported private pods:
   Drive (read, write, reviewed share and trash), reviewed Gmail mailbox changes and
-  Contacts. Each tool still checks its own login at call time and asks the owner to
+  owner-cloud Contacts. Each tool still checks its own login at call time and asks the owner to
   connect when it is missing, so the list never depends on what is connected yet.
 
 Calendar keeps its existing tools, which call :func:`calendar_turn_refusal`
@@ -31,6 +31,13 @@ from hushh_mcp.services.pod_owner_cloud import (
 )
 
 _PROVIDERS = frozenset({"drive", "gmail", "contacts", "calendar"})
+
+
+def workspace_unavailable_message(connector: str) -> str:
+    return (
+        f"I can’t check {connector} in this session. "
+        "Open One in Confidential Sandbox or your own cloud to check access."
+    )
 
 
 def _workspace_connector_pod_runtime() -> bool:
@@ -88,7 +95,7 @@ async def calendar_turn_refusal(tool_context: Any) -> Optional[dict[str, Any]]:
         return {
             "status": "failed",
             "reason": "hosted_pod_unavailable",
-            "message": "Calendar is not connected in this agent.",
+            "message": workspace_unavailable_message("Google Calendar"),
         }
     if not _workspace_connector_pod_runtime():
         return None
@@ -98,6 +105,39 @@ async def calendar_turn_refusal(tool_context: Any) -> Optional[dict[str, Any]]:
             "message": "Ask about your calendar in your own chat with your agent.",
         }
     return None
+
+
+async def calendar_booking_request(owner, query):
+    """The signed serving pod may inspect or stage. Firebase owns confirmation."""
+    import asyncio
+
+    from hushh_mcp.services.calendar_booking_links import BookingLinks
+    from hushh_mcp.services.calendar_booking_store import refusal
+    from hushh_mcp.services.pod_google_connections import PodGoogleConnections
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+
+    if not private_pod_runtime() and not _workspace_connector_pod_runtime():
+        return await BookingLinks().owner(owner, query)
+    message = "Booking links require hosted access to Google Calendar."
+    if not PodGoogleConnections._hosted_ace_brokered():
+        raise refusal(message=message)
+    try:
+        response = await asyncio.to_thread(
+            PodHubClient().post,
+            "/api/one/google/pod-access-token",
+            json={
+                "action": "calendar_review",
+                "service": "calendar",
+                "calendar_review": query.model_dump(mode="json", exclude_unset=True),
+            },
+        )
+        if response.status_code == 200:
+            return response.json()["data"]
+        if response.json().get("detail", {}).get("code") == "calendar_permission_required":
+            message = "Connect a writable Google Calendar account."
+    except Exception:
+        raise refusal(message=message) from None
+    raise refusal(message=message)
 
 
 def pod_connector_roster() -> list[Any]:

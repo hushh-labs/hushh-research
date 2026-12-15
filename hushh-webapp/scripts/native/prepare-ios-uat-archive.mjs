@@ -180,6 +180,7 @@ export function buildIosUatRuntimeEnv({
       publicSources,
       "true",
     ),
+    NEXT_PUBLIC_PUPPY_ONE_ENABLED: firstConfiguredValue("NEXT_PUBLIC_PUPPY_ONE_ENABLED", publicSources, "0"),
     NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED: firstConfiguredValue(
       "NEXT_PUBLIC_ONE_MAIN_CHAT_LOCATION_ENABLED",
       publicSources,

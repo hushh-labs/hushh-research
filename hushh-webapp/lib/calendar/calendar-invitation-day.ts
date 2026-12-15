@@ -21,6 +21,12 @@ export type InvitationDayView = {
   you: { complete: boolean; accounts: InvitationAccountRead[]; busy: ScheduleInterval[] };
   people: InvitationDayColumn[];
   original: ScheduleInterval | null;
+  /**
+   * The one organisation (a domain such as `example.com`) whose calendars stayed hidden only because
+   * none of the owner's connected accounts is on it, and another account could still be connected.
+   * It lets the screen say which account to sign in with; absent means there is nothing to suggest.
+   */
+  workspaceDomain?: string | null;
 };
 
 /** A proposal is a start and an end on one local day, typed or picked from the timeline. */
@@ -113,4 +119,52 @@ export function unreadAccounts(...reads: Array<InvitationAccountRead[] | undefin
     if (!seen.has(key)) seen.set(key, account);
   }
   return [...seen.values()];
+}
+
+/** How many of the other people on the invitation could be read, and why the rest could not. */
+export type PeopleRead = { known: number; notShared: number; unchecked: number };
+
+export function peopleRead(people: InvitationDayColumn[]): PeopleRead {
+  const read: PeopleRead = { known: 0, notShared: 0, unchecked: 0 };
+  for (const person of people) {
+    if (person.state === "known") read.known += 1;
+    else if (person.reason === "not_shared") read.notShared += 1;
+    else read.unchecked += 1;
+  }
+  return read;
+}
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+
+/**
+ * The single line under the proposed time: whether it suits the owner and everyone who could be read.
+ * A person who could not be read is named as not shared or not checked, never counted as free, and
+ * never blocks. Another person looking busy only warns; the owner's own busy time is an error.
+ */
+export function availabilityLine(input: { youBusy: boolean; busy: string[]; read: PeopleRead }): { tone: "ok" | "warn" | "error"; text: string } {
+  const { youBusy, busy, read } = input;
+  if (youBusy) return { tone: "error", text: `Overlaps with your calendar${busy.length ? ` and ${plural(busy.length, "teammate", "teammates")}` : ""}` };
+  if (busy.length) return { tone: "warn", text: `Overlaps with ${busy.length === 1 ? `${busy[0]}’s calendar` : `${busy.length} teammates’ calendars`}` };
+  const unread = [read.notShared ? `${plural(read.notShared, "calendar", "calendars")} not shared` : "", read.unchecked ? `${plural(read.unchecked, "calendar", "calendars")} couldn’t be checked` : ""].filter(Boolean);
+  const who = read.known ? `Free for you and ${plural(read.known, "teammate", "teammates")}` : "Free for you";
+  return { tone: "ok", text: [who, ...unread].join(" · ") };
+}
+
+/**
+ * A plain message the owner can send by any other means when Mail cannot send the reviewed email. It
+ * names the invitation, the requested time and the proposed one, and changes nothing on any calendar.
+ */
+export function proposalMessage(input: { first: string; title: string; requested: string; proposed: string; note: string }): string {
+  const lines = [`Hi ${input.first}, I can’t make ${input.title.trim() || "our meeting"}${input.requested ? ` (${input.requested})` : ""}. Could we do ${input.proposed} instead?`];
+  if (input.note.trim()) lines.push(input.note.trim());
+  return lines.join("\n\n");
+}
+
+/** The one pill that stands for every calendar that could not be drawn, in the words for why. */
+export function hiddenLabel(read: PeopleRead): string {
+  const total = read.notShared + read.unchecked;
+  const calendars = `${total} ${total === 1 ? "calendar" : "calendars"}`;
+  if (!read.unchecked) return `${calendars} not shared`;
+  if (!read.notShared) return `${calendars} couldn’t be checked`;
+  return `${calendars} not visible`;
 }

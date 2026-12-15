@@ -795,7 +795,9 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
     relatedFiles,
     directFiles: changedTests,
     coreFiles,
-    excludeFiles: [...new Set([...excluded, ...changedTests])].sort(),
+    // Direct owners can be the only related tests. Let discovery see them,
+    // then subtract the files Vitest actually ran in executePlan.
+    excludeFiles: [...new Set(excluded)].sort(),
     accountDeletionClientOwner: accountOwner,
     noUnitImpact: requestedLevel === "focused" && relatedFiles.length === 0 && changedTests.length === 0 && accountOwner,
   };

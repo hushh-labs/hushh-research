@@ -1,7 +1,12 @@
 import { createRoot } from "react-dom/client";
+import { AmbientChromeController } from "../../components/app-ui/ambient-chrome-mask";
 import { AgentChatWorkspace } from "../../components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "../../components/agent/agent-dock";
 import { AgentBarSurface } from "../../components/agent/agent-bar-surface";
+import {
+  BOTTOM_CHROME_COLUMN_CLASSNAME,
+  BOTTOM_CHROME_INSET_CLASSNAME,
+} from "../../components/app-ui/bottom-chrome-column";
 import { Toaster } from "../../components/ui/sonner";
 import { publishValidatedAuthSessionPrincipal } from "../../lib/auth/session-owner";
 import { OneModelConnection } from "../../components/agent/one-model-connection";
@@ -13,6 +18,11 @@ if (typingProof) {
   // Keep the app stream parser and history client behind its transport boundary.
   // eslint-disable-next-line no-restricted-syntax -- The fixture implements the browser transport stub.
   ApiService.agentChatRequest = (path, init) => fetch(path, init);
+  if (new URLSearchParams(location.search).has("native")) {
+    window.addEventListener("fixture-sign-out", () => publishValidatedAuthSessionPrincipal(null));
+    // eslint-disable-next-line no-restricted-syntax -- Synthetic pod transport, confined to the loopback fixture.
+    ApiService.ownerPodRequest = (path, init) => fetch("/fixture-pod/" + path, init);
+  }
 }
 
 publishValidatedAuthSessionPrincipal(location.search.includes("anonymous=1") ? null : {
@@ -26,8 +36,11 @@ if (location.search.includes("model_frame=1")) {
   }} /></div>);
 } else root.render(
   <AgentDockProvider>
-    <div className="fixed inset-x-0 bottom-0 z-50 p-3">
-      <AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary>
+    <AmbientChromeController enabled />
+    <div className={`fixed inset-x-0 bottom-0 z-50 ${BOTTOM_CHROME_INSET_CLASSNAME} pb-[max(0.5rem,var(--app-safe-area-bottom-effective))]`}>
+      <div className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center`}>
+        <AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary>
+      </div>
     </div>
     <AgentChatWorkspace className={typingProof ? "h-dvh" : undefined} />
     <Toaster />
