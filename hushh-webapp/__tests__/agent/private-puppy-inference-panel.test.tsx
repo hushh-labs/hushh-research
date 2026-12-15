@@ -21,6 +21,7 @@ vi.mock("@/lib/hermes/use-puppy-link", () => ({
 }));
 vi.mock("@/lib/services/puppy-one-service", () => ({
   refreshPuppyLink: mocks.refreshPuppyLink,
+  fetchPuppyResources: async () => null,
 }));
 vi.mock("@/lib/services/api-service", () => ({
   PUPPY_TURN_DEADLINE_MS: 205_000,
@@ -39,7 +40,7 @@ vi.mock("@/components/agent/pod-memory-consent-row", () => ({
   PodMemoryConsentRow: () => null,
 }));
 vi.mock("@/components/agent/puppy-remote-model-picker", () => ({
-  PuppyRemoteModelPicker: () => null,
+  PuppyRemoteModelPicker: ({chatModel}: {chatModel?: string}) => <span data-testid="model-slot">{chatModel}</span>,
 }));
 
 import { PrivatePuppyInferencePanel } from "@/components/agent/private-puppy-inference-panel";
@@ -49,7 +50,9 @@ import { useNativeDockPorts } from "@/components/agent/native-dock-port";
 import type { DockEvent } from "@/lib/capacitor/native-dock";
 
 beforeEach(() => {
-  vi.resetAllMocks(); // also drops any queued once-implementations a failed test left behind
+  // Reset only transport stubs. Resetting the whole window erases matchMedia.
+  for (const mock of Object.values(mocks)) if (vi.isMockFunction(mock)) mock.mockReset();
+  Object.defineProperty(HTMLElement.prototype, "scrollTo", { configurable: true, value: vi.fn() });
   mocks.ownerToken = "owner-capability";
   mocks.link = { state: "quiet", device: { id: "device-1", name: "MacBook Pro" } };
   mocks.pendingRevocations.mockResolvedValue([]);
@@ -429,7 +432,7 @@ describe("private Puppy relay", () => {
     expect(screen.getByText(/I answer with the model on your computer/)).toBeInTheDocument();
   });
 
-  it("follows the answer only while the owner is at the bottom", async () => {
+  it("reveals a question once and leaves scrolling to the owner throughout streaming", async () => {
     const control: { token?: (text: string) => void; finish?: () => void } = {};
     mocks.streamPuppyPodTurn.mockImplementation(({ onDispatch, onToken }: { onDispatch: () => void; onToken: (text: string) => void }) =>
       new Promise((resolve) => {
@@ -445,20 +448,73 @@ describe("private Puppy relay", () => {
     Object.defineProperty(transcript, "scrollTop", { configurable: true, get: () => top, set: (value: number) => { top = value; } });
     await ask();
     await waitFor(() => expect(control.token).toBeDefined());
-    expect(top).toBe(1_000);
+    expect(transcript.scrollTo).toHaveBeenCalledTimes(1);
+    expect(transcript.scrollTo).toHaveBeenCalledWith({ top: expect.any(Number), behavior: "smooth" });
 
-    // The owner scrolls up to reread; streamed words leave them there.
+    vi.spyOn(transcript, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 200 } as DOMRect);
+    const reply = transcript.querySelector<HTMLElement>('[data-message-role="assistant"]')!;
+    vi.spyOn(reply, "getBoundingClientRect").mockImplementation(() => ({ top: 500 - top, bottom: 984 - top } as DOMRect));
+    // The owner scrolls up to reread. Streamed words leave them there.
     top = 100;
     fireEvent.scroll(transcript);
     await act(async () => { control.token?.("Hello"); await new Promise((resolve) => setTimeout(resolve, 40)); });
     expect(screen.getByText("Hello")).toBeInTheDocument();
     expect(top).toBe(100);
 
-    // Back at the bottom, it follows again.
+    fireEvent.click(screen.getByRole("button", { name: "Jump to latest" }));
+    expect(transcript.scrollTo).toHaveBeenLastCalledWith({ top: 800, behavior: "smooth" });
+    // Reaching the end never gives a token permission to move the viewport.
     top = 800;
     fireEvent.scroll(transcript);
     await act(async () => { control.token?.(" there"); await new Promise((resolve) => setTimeout(resolve, 40)); });
-    expect(top).toBe(1_000);
+    expect(top).toBe(800);
+    expect(transcript.scrollTo).toHaveBeenCalledTimes(2);
     await act(async () => { control.finish?.(); });
   });
+});
+
+it("hydrates the selected thread and its single header model together before the next send", async () => {
+  const { SavedPuppyPanel } = await import("@/components/agent/saved-puppy-panel");
+  const service = await import("@/lib/services/puppy-history");
+  const storage = await import("@/lib/storage/encrypted-owner-ui-cache");
+  const { snapshotVaultSessionEpoch } = await import("@/lib/vault/session-epoch");
+  const owner = { ownerId: "owner-1", vaultKey: "a".repeat(64), epoch: snapshotVaultSessionEpoch() };
+  const row = { id: crypto.randomUUID(), title: "Test", revision: 1, message_count: 2,
+    model: "prior", catalogVersion: "a".repeat(64), status: "active" };
+  const cache = vi.spyOn(storage, "readEncryptedOwnerUiRecord").mockResolvedValue({
+    value: { conversation: row, before: null, turns: [{id:"a",role:"assistant",text:"Old message"}] },
+    updatedAt: Date.now(),
+  });
+  let resolve!: (page: unknown) => void;
+  const read = vi.spyOn(service, "puppyHistoryRequest").mockImplementation(() => new Promise(done => { resolve = done; }));
+  const header = document.createElement("div");
+  document.body.append(header);
+  const saved = vi.fn();
+  try {
+    const view = render(<SavedPuppyPanel active conversationId={row.id} row={row} owner={owner}
+      pickerHost={header} onSaved={saved} refresh={vi.fn()} />);
+    await screen.findByText("Old message");
+    expect(header.textContent).toBe("prior");
+    expect(view.container.querySelector('[data-testid="model-slot"]')).toBeNull();
+    expect(screen.getByRole("textbox", {name:"Message Puppy One"})).toBeDisabled();
+    const conversation = { ...row, revision: 2, model:"qwen" };
+    act(() => resolve({ conversation, before:null, turns:[{ id:"b", role:"assistant", text:"Latest reply" }] }));
+    await screen.findByText("Latest reply");
+    expect(screen.queryByText("Old message")).toBeNull();
+    expect(header.textContent).toBe("qwen");
+    mocks.streamPuppyPodTurn.mockImplementationOnce(async ({onToken}) => {
+      onToken("Done");
+      return { model:"qwen", modelReported:true, conversation:{...conversation, revision:3} };
+    });
+    await ask("Continue");
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({revision:3})));
+    expect(mocks.streamPuppyPodTurn.mock.calls[0][0]).toMatchObject({
+      puppyModel:"qwen", saved:{revision:2}, history:[],
+    });
+    view.unmount();
+  } finally {
+    header.remove();
+    read.mockRestore();
+    cache.mockRestore();
+  }
 });

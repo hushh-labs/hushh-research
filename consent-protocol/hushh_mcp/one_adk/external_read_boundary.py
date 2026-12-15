@@ -14,6 +14,7 @@ from typing import Any
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
+from hushh_mcp.one_adk.pod_connector_tools import workspace_unavailable_message
 from hushh_mcp.pod_connectors.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 
@@ -25,6 +26,7 @@ STATE_EXTERNAL_READ_CONTINUATION = "temp:one_external_read_model_continuation"
 STATE_OWNER_AVAILABILITY_ONLY = "temp:one_owner_availability_only_invocation"
 STATE_PROBE_UNTRUSTED = "temp:one_probe_untrusted_invocation"
 STATE_CHAINED_READ_COUNT = "temp:one_chained_read_count"
+STATE_CALENDAR_REVIEW_EPOCH = "temp:one_calendar_review_epoch"
 STATE_DRIVE_READ_OUTCOME = "temp:one_drive_read_outcome"
 STATE_MAIL_READ_OUTCOME = "temp:one_mail_read_outcome"
 STATE_CALENDAR_READ_OUTCOME = "temp:one_calendar_read_outcome"
@@ -59,10 +61,7 @@ _DRIVE_CONNECTION_ANSWERS = {
         "and links in this chat have not been verified again. Connect Google Drive in "
         "Connectors and approve access, then ask me again."
     ),
-    "hosted_pod_unavailable": (
-        "Google Drive isn’t connected inside a Hussh-hosted pod. "
-        "Switch to Shared or an owner-cloud pod to connect Google Drive."
-    ),
+    "hosted_pod_unavailable": workspace_unavailable_message("Google Drive"),
 }
 _MAIL_CONNECTION_ANSWERS = {
     "connect_required": (
@@ -84,10 +83,7 @@ _MAIL_CONNECTION_ANSWERS = {
     "connection_required": (
         "Allow Gmail changes in Connectors before I can organize your mailbox, then ask me again."
     ),
-    "hosted_pod_unavailable": (
-        "Gmail isn’t connected inside a Hussh-hosted pod. "
-        "Switch to Shared or an owner-cloud pod to connect Gmail."
-    ),
+    "hosted_pod_unavailable": workspace_unavailable_message("Gmail"),
 }
 _CALENDAR_CONNECTION_ANSWERS = {
     "connect_required": (
@@ -105,10 +101,7 @@ _CALENDAR_CONNECTION_ANSWERS = {
     "calendar_list_permission_required": (
         "Allow One to see your subscribed calendars before I can include them, then ask me again."
     ),
-    "hosted_pod_unavailable": (
-        "Google Calendar isn’t connected inside a Hussh-hosted pod. "
-        "Switch to Shared or an owner-cloud pod to connect Google Calendar."
-    ),
+    "hosted_pod_unavailable": workspace_unavailable_message("Google Calendar"),
 }
 _CALENDAR_READ_TOOLS = frozenset(
     {
@@ -121,6 +114,8 @@ _CALENDAR_READ_TOOLS = frozenset(
         "calendar_events",
         "calendar_event_detail",
         "calendar_availability",
+        "calendar_schedules",
+        "calendar_booking_links",
         "calendar_free_slots",
     }
 )
@@ -171,6 +166,8 @@ READ_TOOLS = {
     "calendar_events": None,
     "calendar_event_detail": None,
     "calendar_availability": None,
+    "calendar_schedules": None,
+    "calendar_booking_links": None,
     "calendar_free_slots": None,
     "calendar_shared_free_slots": None,
     "calendar_opening_detail": None,
@@ -188,6 +185,7 @@ READ_TOOLS = {
 
 _OWNER_AVAILABILITY_READ_TOOLS = frozenset(
     {
+        "calendar_schedules",
         "calendar_calendars",
         "calendar_availability",
         "calendar_free_slots",
@@ -270,6 +268,50 @@ def untrusted_external_read_active(context: Any) -> bool:
     )
 
 
+def _calendar_review_epoch(context: Any) -> int:
+    record = context.state.get(STATE_CALENDAR_REVIEW_EPOCH)
+    if isinstance(record, Mapping) and record.get("invocation") == getattr(
+        context, "invocation_id", None
+    ):
+        return int(record["epoch"])
+    return 0
+
+
+def calendar_untrusted_read(context: Any) -> bool:
+    # A subsequent empty lookup can reset the general read barrier. It cannot
+    # withdraw third-party content already returned during this invocation.
+    return bool(_calendar_review_epoch(context)) or untrusted_external_read_active(context)
+
+
+def calendar_review_admitted(context: Any) -> bool:
+    """After a read only the authenticated typed continuation may stage a review."""
+    invocation = getattr(context, "invocation_id", None)
+    if not external_read_active(context):
+        return not calendar_untrusted_read(context)
+    return bool(
+        context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        and context.state.get(STATE_EXTERNAL_READ_CONTINUATION) == invocation
+        and context.state.get(STATE_PROBE_UNTRUSTED) != invocation
+    )
+
+
+def calendar_read_lineage(context: Any) -> tuple:
+    """Invocation-local boundary snapshot. No provider content enters a proof."""
+    invocation = getattr(context, "invocation_id", None)
+    tracker = context.state.get(STATE_CHAINED_READ_COUNT)
+    return (
+        external_read_active(context),
+        _calendar_review_epoch(context),
+        untrusted_external_read_active(context),
+        context.state.get(STATE_PROBE_UNTRUSTED) == invocation,
+        context.state.get(STATE_EXTERNAL_READ_CONTINUATION) == invocation,
+        tracker.get("count")
+        if isinstance(tracker, Mapping) and tracker.get("invocation") == invocation
+        else 0,
+        context.state.get(STATE_EXECUTION_SURFACE),
+    )
+
+
 def _reviewed_mcp_tool(tool: Any) -> bool:
     # Identity comes from application-owned objects, never a remote tool name
     # or its read-only annotation. Only the Chat-owned governed toolset, with
@@ -292,6 +334,14 @@ def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
     if type(tool) is not FunctionTool:
         return False
     name = getattr(tool, "name", None)
+    if name in {"propose_calendar_schedule", "propose_calendar_booking_link"}:
+        from hushh_mcp.agents.calendar import booking_tools
+
+        return (
+            context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+            and tool.func is getattr(booking_tools, name)
+            and not calendar_untrusted_read(context)
+        )
     if name in {"propose_goal_plan", "propose_pod_schedule"}:
         from hushh_mcp.one_adk.goal_plan_proposal import (
             goal_conversation_enabled,
@@ -313,7 +363,9 @@ def _reviewable_draft_tool(tool: Any, context: Any) -> bool:
     }:
         from hushh_mcp.agents.calendar import tools as calendar_tools
 
-        return tool.func is getattr(calendar_tools, name)
+        return context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat" and tool.func is getattr(
+            calendar_tools, name
+        )
     if name in {"open_gmail_reply_draft", "open_gmail_forward_draft"}:
         from hushh_mcp.agents.email import chat_tools as email_chat_tools
 
@@ -426,6 +478,10 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
             if isinstance(contact_guard, Mapping) and contact_guard.get("invocation") == invocation:
                 return False
         return True
+    if name in {"calendar_schedules", "calendar_booking_links"}:
+        from hushh_mcp.agents.calendar import booking_tools
+
+        return tool.func is getattr(booking_tools, name)
     if name in {"calendar_shared_free_slots", "calendar_opening_detail"}:
         from hushh_mcp.agents.calendar import opening_tools as calendar_opening_tools
 
@@ -895,6 +951,11 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         or tool_response.get("reason") in {"connector_read_complete", "missing_argument"}
     ):
         return
+    if name in READ_TOOLS and name not in _OWNER_AVAILABILITY_READ_TOOLS:
+        tool_context.state[STATE_CALENDAR_REVIEW_EPOCH] = {
+            "invocation": invocation,
+            "epoch": _calendar_review_epoch(tool_context) + 1,
+        }
     provider = safe_args.get("provider") if name == "read_workspace_tool" else None
     is_drive = (
         name in {"ask_documents_agent", "read_selected_drive_search_result", "read_google_drive"}

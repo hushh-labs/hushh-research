@@ -27,8 +27,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional
+
+from tests.helpers.postgres_budget import TEST_SERVER_OPTIONS, cluster_lease
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PRELUDE = Path(__file__).with_name("prelude.sql")
@@ -72,6 +75,7 @@ def _ensure_template_cache_root() -> Path:
     ):
         _TEMPLATE_DATA_DIRS.clear()
         root = Path(tempfile.mkdtemp(prefix=f"hushh-pg-tpl-{pid}-"))
+        (root / ".metadata_never_index").touch()
         os.chmod(root, 0o777)  # noqa: S103 - disposable local test fixture cache
         _TEMPLATE_CACHE_ROOT = root
         _TEMPLATE_CACHE_PID = pid
@@ -128,7 +132,24 @@ def _postgres_user_exists() -> bool:
         return False
 
 
-class TempPostgres:
+class _Database:
+    def __init__(self, connection: Any) -> None:
+        self._conn = connection
+
+    def apply_file(self, path: Path) -> None:
+        sql = path.read_text(encoding="utf-8")
+        with self._conn.cursor() as cur:
+            cur.execute(sql)
+
+    def execute(self, sql: str, params: Any = None) -> list[tuple]:
+        with self._conn.cursor() as cur:
+            cur.execute(sql, params)
+            if cur.description is None:
+                return []
+            return cur.fetchall()
+
+
+class TempPostgres(_Database):
     """initdb + pg_ctl + real migrations, unix-socket only, disposable."""
 
     def __init__(self) -> None:
@@ -136,6 +157,7 @@ class TempPostgres:
         if self.bin is None:
             raise RuntimeError("no PostgreSQL binaries found")
         self.dir = tempfile.mkdtemp(prefix="hushh-pkm-oracle-")
+        (Path(self.dir) / ".metadata_never_index").touch()
         # World-writable ON PURPOSE, and only for this throwaway dir: when the
         # suite runs as root the server itself must run as the unprivileged
         # `postgres` user (initdb refuses root), which then needs to create the
@@ -144,7 +166,8 @@ class TempPostgres:
         os.chmod(self.dir, 0o777)  # noqa: S103
         self.port = self._free_port()
         self._as_postgres = os.geteuid() == 0 and _postgres_user_exists()
-        self._conn: Any = None
+        super().__init__(None)
+        self._lease = None
 
     @staticmethod
     def _free_port() -> int:
@@ -167,7 +190,7 @@ class TempPostgres:
         boot = self._run(
             f"{self.bin}/initdb -D {shlex.quote(data)} -U hushh --no-sync --no-locale --encoding=UTF8 -A trust >/dev/null 2>&1 && "
             f'{self.bin}/pg_ctl -D {shlex.quote(data)} -o "-k {self.dir} -p {self.port} '
-            f"-c listen_addresses='' -c fsync=off\" -l {shlex.quote(f'{self.dir}/log')} -w start"
+            f"-c listen_addresses='' {TEST_SERVER_OPTIONS}\" -l {shlex.quote(f'{self.dir}/log')} -w start"
         )
         if boot.returncode != 0:
             raise RuntimeError(f"postgres failed to start: {boot.stdout} {boot.stderr}")
@@ -175,7 +198,7 @@ class TempPostgres:
     def _boot_existing(self, data: str) -> None:
         boot = self._run(
             f'{self.bin}/pg_ctl -D {shlex.quote(data)} -o "-k {self.dir} -p {self.port} '
-            f"-c listen_addresses='' -c fsync=off\" -l {shlex.quote(f'{self.dir}/log')} -w start"
+            f"-c listen_addresses='' {TEST_SERVER_OPTIONS}\" -l {shlex.quote(f'{self.dir}/log')} -w start"
         )
         if boot.returncode != 0:
             raise RuntimeError(
@@ -247,14 +270,7 @@ class TempPostgres:
                     f"failed to store postgres template dir: {moved.stdout} {moved.stderr}"
                 )
         finally:
-            if builder._conn is not None:
-                builder._conn.close()
-                builder._conn = None
-            if Path(builder_data).exists():
-                builder._run(
-                    f"{builder.bin}/pg_ctl -D {shlex.quote(builder_data)} -m immediate stop >/dev/null 2>&1"
-                )
-            shutil.rmtree(builder.dir, ignore_errors=True)
+            builder.stop()
 
         _TEMPLATE_DATA_DIRS[cache_key] = template_data
         return template_data
@@ -264,6 +280,16 @@ class TempPostgres:
         recipe_key: str,
         populate: Optional[Callable[["TempPostgres"], None]] = None,
     ) -> None:
+        if self._lease is not None:
+            raise RuntimeError("Disposable server already started")
+        self._lease = cluster_lease()
+        try:
+            self._start_with_recipe(recipe_key, populate)
+        except BaseException:
+            self.stop()
+            raise
+
+    def _start_with_recipe(self, recipe_key, populate):
         data = f"{self.dir}/data"
         if not template_cache_enabled():
             self._init_and_boot_fresh(data)
@@ -298,17 +324,17 @@ class TempPostgres:
 
         self.start_with_recipe(f"default:{digest.hexdigest()}", _populate_default)
 
-    def apply_file(self, path: Path) -> None:
-        sql = path.read_text(encoding="utf-8")
-        with self._conn.cursor() as cur:
-            cur.execute(sql)
+    @contextmanager
+    def database(self, name: str):
+        """Connect to a fixture database without starting another postmaster."""
+        import psycopg2
 
-    def execute(self, sql: str, params: Any = None) -> list[tuple]:
-        with self._conn.cursor() as cur:
-            cur.execute(sql, params)
-            if cur.description is None:
-                return []
-            return cur.fetchall()
+        conn = psycopg2.connect(host=self.dir, port=self.port, user="hushh", dbname=name)
+        try:
+            conn.autocommit = True
+            yield _Database(conn)
+        finally:
+            conn.close()
 
     # -- the engine transport ---------------------------------------------------------
 
@@ -363,5 +389,14 @@ class TempPostgres:
             if self._conn is not None:
                 self._conn.close()
         finally:
-            self._run(f"{self.bin}/pg_ctl -D {self.dir}/data -m immediate stop >/dev/null 2>&1")
+            data = Path(self.dir) / "data"
+            if (data / "postmaster.pid").exists():
+                stopped = self._run(
+                    f"{self.bin}/pg_ctl -D {shlex.quote(str(data))} -m fast -w stop"
+                )
+                if stopped.returncode:
+                    raise RuntimeError(f"Could not stop owned PostgreSQL at {data}")
+            if self._lease is not None:
+                self._lease.close()
+                self._lease = None
             shutil.rmtree(self.dir, ignore_errors=True)

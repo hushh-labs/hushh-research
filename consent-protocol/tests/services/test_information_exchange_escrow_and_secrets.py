@@ -215,6 +215,57 @@ def _sample_artifact() -> SealedArtifactPayload:
 
 
 @pytest.mark.asyncio
+async def test_allow_retry_preserves_original_expiry_and_every_sealed_term(monkeypatch):
+    from datetime import timedelta
+
+    from hushh_mcp.services.information_exchange import envelope_escrow
+
+    conn = _FakeConn()
+    service = EnvelopeEscrowService()
+    now = datetime.now(UTC)
+    monkeypatch.setattr(envelope_escrow, "_now", lambda: now)
+    payload = EnvelopeAllowRequest(
+        request_id="test_request",
+        recipient_user_id="recipient",
+        exchange_kind="document_copy",
+        scope="attr.drive.statements",
+        amount_cents=100,
+        funding_id="fund_a",
+        recipient_key_id="recipient_key",
+        recipient_key_fingerprint="c" * 64,
+        wrapped_key_b64="A" * 32,
+        artifacts=[_sample_artifact()],
+    )
+
+    async def seal(**updates):
+        return await service.allow_and_seal(
+            owner_user_id="owner", conn=conn, payload=payload.model_copy(update=updates)
+        )
+
+    first = await seal()
+    now += timedelta(seconds=30)
+    assert await seal() == first
+    for change in (
+        {"funding_id": "fund_b"},
+        {"purchase_id": "purchase_b"},
+        {"wrapped_key_b64": "B" * 32},
+        {"expires_in_hours": 1},
+        {"amount_cents": 200},
+        {"recipient_user_id": "someone_else"},
+        {"artifacts": [_sample_artifact().model_copy(update={"iv_b64": "Z" * 16})]},
+    ):
+        with pytest.raises(ExchangeError) as conflict:
+            await seal(**change)
+        assert conflict.value.status == 409
+    assert len(conn.envelopes) == 1
+    assert await seal() == first
+    now += timedelta(days=8)
+    expired = await seal()
+    assert expired["status"] == "expired"
+    assert expired["expires_at"] == first["expires_at"]
+
+
+@pytest.mark.asyncio
 async def test_single_allow_free_releases_immediately_and_paid_auto_releases_on_webhook():
     conn = _FakeConn()
     svc = EnvelopeEscrowService()

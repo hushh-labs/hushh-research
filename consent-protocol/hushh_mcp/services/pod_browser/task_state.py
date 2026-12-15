@@ -52,6 +52,7 @@ class BrowserTaskState:
     phase: Phase = "running"
     revision: int = 1
     last_checkpoint_revision: int = 0
+    checkpoint_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     code: str | None = None
     summary: str | None = field(default=None, repr=False)
     activity_receipt: dict | None = None

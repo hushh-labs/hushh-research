@@ -32,7 +32,7 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 
 - **Bounded parallel lanes:** Run independent work under the [delegation contract](.agents/skills/agent-orchestration-governance/references/delegation-contract.md), verify owned-process and temporary-resource cleanup after handoff, and close child sessions when supported.
 - **Worktree lifecycle:** Bind every task-created worktree to an explicit canonical base branch (`dev`, `uat`, or `main`), merge unique changes into `origin/<base>` through the governed PR flow, fast-forward local base refs before teardown, and permanently remove task-created temporary worktrees after base-branch merge verification, peer-worktree process/dirty-tree/symlink audit, and handoff under the [local resource and process lifecycle gate](.agents/instructions.md#project-wide-local-resource-and-process-lifecycle-gate); completion alone is not proof of cleanup.
-- **Start on localhost.** Route via `./bin/hushh agents route-task <workflow-id>`. For runtime, pod or interface changes, [reproduce on the local stack first](.agents/skills/repo-operations/references/branch-runtime-ops.md#runtime-terminals). Keep the reproducer running while you fix the owning layer. Capture the failure, the corrected behavior and a negative control on the candidate before pushing to `dev`. Use hosted checks for broad coverage. Record any unavailable local dependency and the unproven behavior.
+- **Start on localhost.** Route via `./bin/hushh agents route-task <workflow-id>`. For runtime, pod or interface changes, [reproduce on the local stack first](.agents/skills/repo-operations/references/branch-runtime-ops.md#runtime-terminals). For connected chat, [verify the browser origin and serving Pod](.agents/skills/repo-operations/references/branch-runtime-ops.md#connected-chat-on-localhost) before timing a turn. Keep the reproducer running while you fix the owning layer. Capture the failure, the corrected behavior and a negative control on the candidate before pushing to `dev`. Use hosted checks for broad coverage. Record any unavailable local dependency and the unproven behavior.
 - For storage, prefix-token, capability-broker or pod wire contracts, run Tier-1.5 [Floci loopback wire verification](docs/development/quality/floci-multicloud-wire-verification.md) with `./bin/hushh protocol floci`. Check `?perf=1`, connected LAN and physical devices where available.
 
 | Task | Canonical command or skill |
@@ -49,6 +49,8 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 ## One system design map
 
 Before changing chat, a tool, memory, browser or scheduled work, use the [execution and recovery map](docs/architecture/modules/one.md). Identify the state owner, authority check and evidence for completion. Follow the [review cases](docs/architecture/modules/one.md#review-a-change) for overlapping work, refusal and recovery. Route product changes through `./bin/hushh agents route-task product-agent-development`.
+
+For every One engineering update, follow the [outcome and KPI contract](docs/architecture/modules/one.md#engineering-status-and-kpis). Name the broken invariant, evidence for the cause, owning layer, correction and remaining risk. Report baseline and current counts with denominators, time window, environment and build. Separate local proof, queued code, serving revisions and end-to-end acceptance. Mark missing measurements explicitly.
 
 ## Worktree and release map
 

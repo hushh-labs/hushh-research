@@ -107,7 +107,7 @@ def test_no_door_outside_the_turn_module_resolves_the_mode_alone() -> None:
 # -- agent-chat (AG-UI) ------------------------------------------------------------
 
 
-def _chat_context() -> Any:
+def _chat_context(tmp_path: Path) -> Any:
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
 
     context = object.__new__(PodChatContext)
@@ -118,6 +118,11 @@ def _chat_context() -> Any:
         epoch=1, local_token=lambda _claims: "local-token", local_verifier=lambda _claims: None
     )
     context.sessions = object()
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    context.log = PodCommitLog(
+        LocalObjectStore(str(tmp_path)), b"A" * 32, owner_id=context.hushh_id
+    )
 
     async def _require_access() -> None:
         return None
@@ -155,11 +160,11 @@ def _record_agent_chat_build(monkeypatch) -> dict[str, Any]:
 
 
 async def test_agent_chat_builds_one_and_its_specialists_on_the_deployment(
-    azure_pod, no_managed_or_key_builder, monkeypatch
+    azure_pod, no_managed_or_key_builder, monkeypatch, tmp_path
 ) -> None:
     seen = _record_agent_chat_build(monkeypatch)
 
-    await _chat_context().build_agent(PodTurnRequest(message="hello", conversation_id="c1"))
+    await _chat_context(tmp_path).build_agent(PodTurnRequest(message="hello", conversation_id="c1"))
 
     specialists = seen["specialists"]
     assert (specialists["provider"], specialists["model"], specialists["runtime_mode"]) == AZURE
@@ -170,6 +175,7 @@ async def test_agent_chat_builds_one_and_its_specialists_on_the_deployment(
 
 async def test_agent_chat_on_a_gcp_pod_keeps_managed_gemini_negative_control(
     monkeypatch,
+    tmp_path,
 ) -> None:
     from hushh_mcp.one_adk import text_runtime
 
@@ -182,7 +188,7 @@ async def test_agent_chat_on_a_gcp_pod_keeps_managed_gemini_negative_control(
         lambda model, **_k: built.append(model) or "managed-gemini",
     )
 
-    await _chat_context().build_agent(PodTurnRequest(message="hello", conversation_id="c1"))
+    await _chat_context(tmp_path).build_agent(PodTurnRequest(message="hello", conversation_id="c1"))
 
     specialists = seen["specialists"]
     assert (specialists["provider"], specialists["model"], specialists["runtime_mode"]) == (

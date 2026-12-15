@@ -105,6 +105,7 @@ const OWNER_POD_ROUTES = new Set([
   "memory/proposals",
   "memory/rewrite",
   "answers/compose",
+  "information-exchange/prepare",
   "memory/status",
   "memory/provider-consent",
   "status",
@@ -117,6 +118,7 @@ const OWNER_POD_ROUTES = new Set([
   "turn/stream",
   "turn/cancel",
   "agent-chat/migration/import",
+  "puppy/conversations",
   "puppy/models",
   "puppy/probe",
   "ai-selection",
@@ -189,6 +191,7 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/(scan|detail|notice|notice-source|resolve|sync-hint)$/,
   /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/state\/(tracking|topics|receipt_prefs)\/(read|write)$/,
   /^circle-rules\/rule_[a-z0-9][a-z0-9_-]{7,63}(\/toggle)?$/,
+  new RegExp(`^puppy/conversations/${UUID}$`),
   /^agent-chat\/(history|conversations)\/[A-Za-z0-9_-]{1,256}$/,
   /^agent-chat\/history\/[A-Za-z0-9_-]{1,256}\/information-requests$/,
   new RegExp(`^agent-chat/information-requests/${UUID}/conversation$`),
@@ -398,6 +401,11 @@ export async function ownerPodRequest(
     headers.set("X-Consent-Token", liveConsentToken);
   }
   const method = (init.method ?? "GET").toUpperCase();
+  if (route === "information-exchange/prepare" &&
+      (path !== route || method !== "POST" || session.role !== "app" ||
+       !session.scopes.includes("pkm.read"))) {
+    throw new Error("POD_EXCHANGE_REQUEST_REFUSED");
+  }
   if (route.startsWith("plaid/vault/")) {
     if (
       method !== "POST" ||

@@ -75,6 +75,26 @@ def test_inbox_continuation_reaches_101st_unread_and_survives_removed_anchor(
     assert service.list_conversations("alice", limit=1)["nextCursor"]
 
 
+@pytest.mark.parametrize("viewer,peer", [("alice", "bob"), ("bob", "alice")])
+def test_private_message_delete_refreshes_only_the_owners_sessions(
+    projection_db, monkeypatch, viewer, peer
+):
+    _seed_people(projection_db)
+    events = []
+    service = _message_service(projection_db, monkeypatch, events)
+    sent = service.send_message("alice", recipient_user_id="bob", content="Private visibility")
+    conversation, message = sent["conversation"]["id"], sent["message"]["id"]
+    events.clear()
+    assert service.delete_message(viewer, conversation, message, scope="me") == {
+        "scope": "me",
+        "message": None,
+    }
+    assert [owner for owner, _event in events] == [viewer]
+    assert events[0][1]["direct_message_id"] == message
+    assert service.list_messages(viewer, conversation)["items"] == []
+    assert [item["id"] for item in service.list_messages(peer, conversation)["items"]] == [message]
+
+
 def test_global_delete_atomically_clears_reactions_but_private_delete_preserves_them(
     projection_db, monkeypatch
 ):
@@ -555,6 +575,55 @@ def test_delivery_replay_and_rollback_preserve_encrypted_history_and_rls(
     )
 
 
+@pytest.mark.parametrize(
+    "visibility_column", ["deleted_for_recipient_at", "deleted_for_everyone_at"]
+)
+def test_attachment_read_waits_for_competing_deletion(
+    projection_db, monkeypatch, visibility_column
+):
+    from hushh_mcp.services.direct_messages_service import DirectMessagesError
+
+    _seed_people(projection_db)
+    service = _message_service(projection_db, monkeypatch)
+    raw = b"%PDF-1.4\nprivate document"
+    sent = service.send_message(
+        "alice",
+        recipient_user_id="bob",
+        content="",
+        attachment={
+            "name": "private.pdf",
+            "mimeType": "application/pdf",
+            "data": base64.urlsafe_b64encode(raw).decode().rstrip("="),
+        },
+    )
+    conversation, message = sent["conversation"]["id"], sent["message"]["id"]
+    entered = Event()
+    original = service._message_for_participant
+
+    def observe(*args, **kwargs):
+        entered.set()
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_message_for_participant", observe)
+    # Hold the row until after the concurrent reader tries to acquire its
+    # share lock. The reader must observe the committed deletion, not bytes.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with projection_db.engine.begin() as connection:
+            connection.execute(
+                text(
+                    f"UPDATE messages SET {visibility_column}=clock_timestamp() WHERE id=CAST(:id AS UUID)"
+                ),
+                {"id": message},
+            )
+            read = pool.submit(service.get_attachment, "bob", conversation, message)
+            assert entered.wait(5)
+            time.sleep(0.2)
+            assert not read.done()
+        with pytest.raises(DirectMessagesError) as denied:
+            read.result(timeout=5)
+    assert denied.value.code == "DIRECT_MESSAGE_NOT_FOUND"
+
+
 def test_voice_bytes_reply_and_attachment_authority_round_trip(projection_db, monkeypatch):
     from hushh_mcp.services.direct_messages_service import DirectMessagesError
 
@@ -911,6 +980,50 @@ def test_concurrent_uuid_replay_commits_one_message_feed_and_push(projection_db,
             "Hello again"
             not in connection.execute(text("SELECT content_ciphertext FROM messages")).scalar_one()
         )
+
+
+def test_send_replay_returns_current_reactions_without_repeating_delivery(
+    projection_db, monkeypatch
+):
+    _seed_people(projection_db)
+    events, pushes = [], []
+    service = _message_service(projection_db, monkeypatch, events, pushes)
+    message_id = str(uuid.uuid4())
+    sent = service.send_message(
+        "alice", recipient_user_id="bob", content="React before retry", client_message_id=message_id
+    )
+    conversation = sent["conversation"]["id"]
+    service.react_to_message("bob", conversation, message_id, emoji="👍")
+    service.react_to_message("alice", conversation, message_id, emoji="👍")
+    service.react_to_message("bob", conversation, message_id, emoji="❤️")
+    events.clear()
+    pushes.clear()
+
+    def replay():
+        result = service.send_message(
+            "alice",
+            recipient_user_id="bob",
+            content="React before retry",
+            client_message_id=message_id,
+        )
+        assert result["message"]["id"] == sent["message"]["id"]
+        assert result["message"]["content"] == sent["message"]["content"]
+        assert events == pushes == []
+        return {reaction["emoji"]: reaction for reaction in result["message"]["reactions"]}
+
+    reactions = replay()
+    assert reactions == {
+        "👍": {"emoji": "👍", "count": 2, "reactedByViewer": True},
+        "❤️": {"emoji": "❤️", "count": 1, "reactedByViewer": False},
+    }
+    service.remove_reaction("bob", conversation, message_id, emoji="👍")
+    service.remove_reaction("alice", conversation, message_id, emoji="👍")
+    service.remove_reaction("bob", conversation, message_id, emoji="❤️")
+    events.clear()
+    assert replay() == {}
+    with projection_db.engine.connect() as connection:
+        for table in ["messages", "feed_events", "direct_message_push_outbox"]:
+            assert connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 1
 
 
 def test_uuid_conflicts_do_not_replace_content_or_cross_recipient_authority(

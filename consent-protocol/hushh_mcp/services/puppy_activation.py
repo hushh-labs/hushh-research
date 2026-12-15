@@ -7,6 +7,8 @@ import json
 import time
 from uuid import uuid4
 
+from fastapi import HTTPException
+
 from hushh_mcp.services.pod_binding_service import PodBindingError, PodBindingService
 from hushh_mcp.services.puppy_placement import puppy_placement_bind
 
@@ -83,7 +85,9 @@ async def request_activation(user_id: str, device_id: str) -> dict:
           AND backend_metadata->>'serviceUid'=:service
           AND backend_metadata->'puppyAccess'->:device_id=CAST(:choice AS jsonb)
           AND backend_metadata->'directReadiness'=CAST(:ready AS jsonb)
-        RETURNING user_id""",
+        RETURNING user_id, pg_notify('one_user_state_changed',
+            json_build_object('type', 'puppy_activation_changed', 'user_id', user_id,
+                              'device_id', CAST(:device_id AS text))::text)""",
         {
             **puppy_placement_bind(metadata["puppyAccess"][device_id]),
             "owner": user_id,
@@ -101,3 +105,42 @@ async def request_activation(user_id: str, device_id: str) -> dict:
             "POD_ASSIGNMENT_CHANGED", "Your pod changed. Reconnect and try again.", status=409
         )
     return hint
+
+
+# Listener delivery and waiters share the serving event loop. The notification
+# only shortens the wait. Every decision is based on a fresh authorized read.
+_waiters: dict[tuple[str, str], set[asyncio.Event]] = {}
+
+
+def signal_activation(owner: str, device: str) -> None:
+    for signal in _waiters.get((owner, device), ()):
+        signal.set()
+
+
+async def wait_for_activation(owner: str, device: str, previous: str, read_status):
+    key = (owner, device)
+    signals = _waiters.setdefault(key, set())
+    if len(signals) >= 2:
+        raise HTTPException(429, "Device status already pending.")
+    signal = asyncio.Event()
+    signals.add(signal)
+    try:
+        status = await read_status(device, owner)
+        hint = status.get("puppyActivation")
+        if (
+            status["status"] != "active"
+            or status.get("puppyModelSelection")
+            or (hint and hint.get("id") != previous)
+        ):
+            return status
+        try:
+            await asyncio.wait_for(signal.wait(), timeout=15)
+        except TimeoutError:
+            # An unchanged response lets the device start the next bounded
+            # wait with a fresh read. No second idle delay or extra DB read.
+            return {**status, "puppyActivation": None}
+        return await read_status(device, owner)
+    finally:
+        signals.discard(signal)
+        if not signals:
+            del _waiters[key]

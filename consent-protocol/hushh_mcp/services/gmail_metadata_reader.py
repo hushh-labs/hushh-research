@@ -27,6 +27,10 @@ from weakref import WeakKeyDictionary
 import httpx
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
+from hushh_mcp.services.email_authentication_results import (
+    GMAIL_TRUSTED_AUTHSERV_IDS,
+    GMAIL_TRUSTED_RECEIVER_SUFFIXES,
+)
 from hushh_mcp.services.gmail_message_text import (
     MessageTextError,
     _safe_mail_link,
@@ -2427,6 +2431,10 @@ class GmailMetadataReader:
                 "size_bytes": payload.get("sizeEstimate"),
             }
             item["auth_security"] = parse_auth_and_security_headers(
-                headers, received_headers=received_hops, raw_headers=raw_hdr_list
+                headers,
+                received_headers=received_hops,
+                raw_headers=raw_hdr_list,
+                trusted_authserv_ids=GMAIL_TRUSTED_AUTHSERV_IDS,
+                trusted_receiver_suffixes=GMAIL_TRUSTED_RECEIVER_SUFFIXES,
             )
         return item

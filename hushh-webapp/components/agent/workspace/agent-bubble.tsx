@@ -4,9 +4,7 @@ import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compa
 
 import { isValidElement, memo, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
-  Check,
   ChevronDown,
-  Copy,
   Loader2,
   Mail,
   Maximize2,
@@ -19,7 +17,6 @@ import { openProfilePane } from "@/lib/navigation/profile-pane";
 import { ownerPodTurnRecoveryAction } from "@/lib/agent/owner-pod-turn-errors";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 import { isAndroid } from "@/lib/capacitor/platform";
 import { cn } from "@/lib/utils";
 import type { AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
@@ -35,7 +32,7 @@ import {
   type SpecialistConsentActionItem,
   type SpecialistPendingConsentRequestItem,
 } from "@/components/agent/specialist-directive-card";
-import { copyTextToClipboard } from "@/components/agent/chat-markdown-link";
+import { ChatCopyButton } from "@/components/agent/chat-copy-button";
 import { chatStructuredExperienceItems } from "@/lib/agent/structured-experience-order";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
 import { compactRedundantA2uiProse, humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
@@ -46,6 +43,7 @@ import type { AgentResponseReportReason } from "@/lib/services/agent-chat-client
 import {
   ONE_CHAT_ASSISTANT_BUBBLE_CLASSNAME,
   OneChatBubble,
+  chatMessageWidth,
   OneChatTimeSeparator,
 } from "@/components/agent/chat-message-styles";
 import { safeIsoTimestamp } from "@/lib/agent/chat-time-separators";
@@ -428,7 +426,6 @@ export const AgentBubble = memo(function AgentBubble({
   vaultOwnerToken = null,
 }: AgentBubbleProps) {
   const backgroundCard = ephemeralCard ?? businessProfileCard;
-  const [copied, setCopied] = useState(false);
   const [thoughtExpandedInline, setThoughtExpandedInline] = useState(false);
   const [thoughtOpen, setThoughtOpen] = useState(false);
   const thoughtTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -440,6 +437,7 @@ export const AgentBubble = memo(function AgentBubble({
   const isUser = message.role === "user";
   const isStreaming = message.status === "streaming";
   const isError = message.status === "error";
+  const retryLabel = isError ? "Try again" : "Regenerate response";
   const thinkingSummary =
     !isUser &&
     !isError &&
@@ -543,16 +541,6 @@ export const AgentBubble = memo(function AgentBubble({
         canRenderOneStreamEvent
       ));
 
-  const handleCopy = async () => {
-    try {
-      await copyTextToClipboard(message.text || assistantText);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
-    } catch {
-      toast.error("Could not copy response.");
-    }
-  };
-
   const connectorContinuation = useContext(AgentConnectorContinuationContext);
   // Only settled, successful prose-only answers float controls directly under
   // the paragraph; when structured cards or A2UI surfaces follow the prose,
@@ -573,27 +561,7 @@ export const AgentBubble = memo(function AgentBubble({
     <div className="flex items-center gap-1">
       {!isError ? (
         <>
-      <button
-        type="button"
-        onClick={handleCopy}
-        className="relative grid h-7 w-7 place-items-center rounded-md border border-transparent text-[rgba(0,0,0,0.46)] transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200"
-        aria-label={copied ? "Response copied" : "Copy response"}
-        title={copied ? "Copied" : "Copy response"}
-      >
-        <Copy
-          className={cn(
-            "col-start-1 row-start-1 h-3.5 w-3.5 transition-[transform,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none",
-            copied ? "scale-75 opacity-0" : "scale-100 opacity-100",
-          )}
-        />
-        <Check
-          className={cn(
-            "col-start-1 row-start-1 h-3.5 w-3.5 text-[color:var(--app-accent)] transition-[transform,opacity] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none",
-            copied ? "scale-100 opacity-100" : "scale-75 opacity-0",
-          )}
-        />
-        <MaterialRipple variant="none" effect="glass" />
-      </button>
+      <ChatCopyButton text={message.text || assistantText} />
       <button
         type="button"
         onClick={() => onRate?.(liked ? null : "up")}
@@ -639,12 +607,11 @@ export const AgentBubble = memo(function AgentBubble({
           onClick={onRetry}
           disabled={retryDisabled}
           className="relative ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-2 text-xs font-medium text-[rgba(0,0,0,0.46)] transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-45 dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200"
-          aria-label="Try again"
-          title="Try again"
+          aria-label={retryLabel}
+          title={retryLabel}
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          {/* One line everywhere: it wrapped to two lines beside the bubble. */}
-          <span>Try again</span>
+          {isError ? <span>{retryLabel}</span> : null}
           <MaterialRipple variant="none" effect="glass" disabled={retryDisabled} />
         </button>
       ) : null}
@@ -923,17 +890,14 @@ export const AgentBubble = memo(function AgentBubble({
       data-message-sent-at={safeIsoTimestamp(message.sentAtMs)}
       className={cn(
         "flex w-full items-start gap-2",
-        animateEntrance && !message.restoredFromHistory && "motion-step-enter",
+        // The status dots and streamed text animate inside one stable row.
+        // Translating their parent moves the first line during a fast reply.
+        isUser && animateEntrance && !message.restoredFromHistory && "motion-step-enter",
         isUser ? "justify-end" : "justify-start",
       )}
     >
       <div
-        className={cn(
-          "min-w-0",
-          isUser
-            ? "max-w-[88%] sm:max-w-[min(76%,42rem)]"
-            : "w-full max-w-none",
-        )}
+        className={chatMessageWidth(isUser)}
       >
         <OneChatBubble
           aria-live={!isUser && isStreaming ? "polite" : undefined}

@@ -588,15 +588,14 @@ async def test_yahoo_chart_403_falls_back_to_query2_and_quote_row_preserves_none
     assert normalized["as_of"] == rows[0]["quoted_at"]
 
 
-@pytest.mark.asyncio
-async def test_native_visual_complementarity_stamps_ui_surface_on_finance_tools(monkeypatch):
-    from types import SimpleNamespace
+def test_native_chat_projects_one_finance_card_without_changing_the_tool_result(monkeypatch):
+    import json
 
-    from hushh_mcp.one_adk.chat_adk_app import _NativeVisualComplementarityPlugin
+    from google.adk.events import Event
+    from google.genai import types
 
-    plugin = _NativeVisualComplementarityPlugin()
-    tool = SimpleNamespace(name="get_market_quotes")
-    ctx = SimpleNamespace(state={"temp:one_native_visual_chat": True})
+    from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
+
     result = {
         "status": "ok",
         "quotes": [
@@ -604,19 +603,28 @@ async def test_native_visual_complementarity_stamps_ui_surface_on_finance_tools(
         ],
     }
 
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
-    assert (
-        await plugin.after_tool_callback(tool=tool, tool_args={}, tool_context=ctx, result=result)
-        is None
+    event = Event(
+        author="one",
+        content=types.Content(
+            role="user",
+            parts=[types.Part.from_function_response(name="get_market_quotes", response=result)],
+        ),
     )
+    original = event.model_dump()
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
+    assert encode_native_chat_output(event) == b""
 
     monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
-    stamped = await plugin.after_tool_callback(
-        tool=tool, tool_args={}, tool_context=ctx, result=result
-    )
-    assert stamped is not None
-    assert stamped["_ui_surface"]["rendered"] is True
-    assert "send_a2ui_json_to_client" in stamped["_ui_surface"]["rule"]
+    frame = json.loads(encode_native_chat_output(event).removeprefix(b"data: "))
+    [part] = frame["content"]["parts"]
+    response = part["functionResponse"]
+    assert response["name"] == "send_a2ui_json_to_client"
+    [message] = response["response"]["validated_a2ui_json"]
+    surface = message["createSurface"]
+    assert surface["catalogId"] == "hussh.ai:morphy-one/v1"
+    assert surface["dataModel"]["ticker"] == "NVDA"
+    assert surface["dataModel"]["stock"]["price"] == "$142.50"
+    assert event.model_dump() == original
 
 
 def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_order(monkeypatch):
@@ -893,7 +901,7 @@ async def test_finance_semantic_prerouter_baking_principle9_and_prefetch_cancell
 async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_retirement(
     monkeypatch,
 ):
-    """PR-2B: Sentinel cache opt-in, consent-safe compaction negative controls, 5-plugin order, retired stubs."""
+    """PR-2B: Sentinel cache opt-in, consent-safe compaction negative controls, 4-plugin order, retired stubs."""
     from types import SimpleNamespace
 
     from google.adk.agents import LlmAgent
@@ -940,7 +948,7 @@ async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_reti
     assert chat_adk_app._adk_context_cache_config(dummy_root) is None
     monkeypatch.delenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", raising=False)
 
-    # 3. build_native_visual_chat_app wires canonical 5-plugin order & ConsentSafeEventSummarizer.
+    # 3. build_native_visual_chat_app wires the finance plugins & ConsentSafeEventSummarizer.
     monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     monkeypatch.setenv("HUSHH_ADK_EVENTS_COMPACTION_FORCE_TEST", "1")
     monkeypatch.delenv("HUSHH_ADK_EVENTS_COMPACTION_DISABLED", raising=False)
@@ -952,7 +960,6 @@ async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_reti
         SafeSchemaRetryToolPlugin,
         PodMultimodalAttachmentPlugin,
         FinanceSemanticAcceleratorPlugin,
-        chat_adk_app._NativeVisualComplementarityPlugin,
         FinanceLatencyBudgetPlugin,
     ]
     assert app.events_compaction_config is not None
@@ -1069,6 +1076,8 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
     from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
 
     toolset = fdt.FinanceDomainToolset()
+    # Exercise the ENVIRONMENT fallback even on an activated local Dev profile.
+    monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
     # Flag OFF in Production (and via instant kill-switch in UAT) -> returns empty tool list.
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)

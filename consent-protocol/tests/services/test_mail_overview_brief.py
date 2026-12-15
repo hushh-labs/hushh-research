@@ -1750,3 +1750,9 @@ async def test_a_progress_report_that_fails_never_fails_the_brief():
     result, _ = await _brief(fake, answer, on_stage=stage)
 
     assert result["attention"] == [] and "coverage" in result
+
+
+def test_brief_gives_the_writer_a_clock_for_events_earlier_the_same_day():
+    instant = datetime.fromisoformat("2026-12-15T18:45:00+05:30")
+    packet = build_packet([], now=instant)
+    assert json.loads(model_prompt(packet))["as_of"] == "2026-12-15T13:15+00:00"

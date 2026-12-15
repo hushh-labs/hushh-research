@@ -88,3 +88,20 @@ export function OneChatTimeSeparator({
     </div>
   );
 }
+
+/** Shared geometry across the Cloud and private pod transcripts. */
+export const CHAT_MODEL_PICKER_CLASSNAME =
+  "agent-chat-model-picker relative !h-11 !min-h-11 w-auto max-w-[7.5rem] shrink-0 gap-1.5 overflow-hidden rounded-full border border-[color:var(--app-glass-border)] bg-[color:var(--app-glass-surface)] px-2.5 py-0 text-[12px] font-medium leading-none text-foreground/90 shadow-[var(--app-glass-shadow)] [backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [-webkit-backdrop-filter:blur(var(--app-surface-blur-budget,10px))] [contain:layout_style_paint] transition-[background-color,border-color,color] duration-[140ms] active:enabled:duration-0 hover:bg-[color:var(--app-shell-surface-bg-hover)] hover:text-foreground dark:border-white/[0.12] dark:bg-[rgba(14,14,18,0.78)] dark:hover:border-white/[0.2] lg:max-w-[9rem] xl:max-w-[13.5rem]";
+
+export const CHAT_TRANSCRIPT_CLASSNAME =
+  "h-full w-full touch-pan-y overscroll-y-contain overflow-y-auto px-4 pt-5 scroll-pt-[calc(148px+var(--agent-chat-header-safe-top,0px))] [scrollbar-gutter:stable_both-edges] scrollbar-thin scrollbar-thumb-muted scrollbar-track-transparent sm:px-5 pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(7.5rem,var(--agent-chat-composer-stack-height,0px)+3.5rem)))] scroll-pb-[max(var(--agent-chat-native-occlusion,0px),calc(var(--agent-chat-composer-bottom,5rem)+max(7.5rem,var(--agent-chat-composer-stack-height,0px)+3.5rem)))] lg:px-6";
+
+export const CHAT_COLUMN_CLASSNAME =
+  "mx-auto flex min-h-full w-full max-w-[var(--app-bottom-shell-max-width)] flex-col gap-3.5";
+
+export function chatMessageWidth(isUser: boolean) {
+  return isUser ? "min-w-0 max-w-[88%] sm:max-w-[min(76%,42rem)]" : "min-w-0 w-full max-w-none";
+}
+
+export const CHAT_JUMP_CLASSNAME =
+  "pointer-events-auto inline-flex h-9 items-center gap-1.5 rounded-full bg-[color:var(--app-accent)] pl-4 pr-3 text-[14px] font-semibold tabular-nums text-[color:var(--app-accent-fg)] shadow-[0_10px_28px_-12px_var(--app-accent-deep)] transition-[transform,opacity] duration-150 ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] hover:bg-[color:var(--app-accent-hover)] active:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50 focus-visible:ring-offset-2 focus-visible:ring-offset-[color:var(--one-chat-canvas)] motion-reduce:transition-none";

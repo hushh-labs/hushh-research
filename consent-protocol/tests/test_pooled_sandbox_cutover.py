@@ -853,6 +853,31 @@ async def test_adopt_pooled_sandbox_route_maps_http_responses(
         )
     assert exc404.value.status_code == 404
 
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.services.personal_agent_grant_service import (
+        PersonalAgentConsentLookupUnavailable,
+    )
+    from hushh_mcp.services.pooled_sandbox_cutover import PooledSandboxGrantRefused
+
+    for error, status, code in (
+        (PersonalAgentConsentLookupUnavailable(), 503, "STANDING_READ_LOOKUP_UNAVAILABLE"),
+        (PooledSandboxGrantRefused(), 403, "STANDING_READ_NOT_AUTHORIZED"),
+    ):
+        monkeypatch.setattr(
+            "hushh_mcp.services.pooled_sandbox_cutover.adopt_pooled_sandbox_for_owner",
+            AsyncMock(side_effect=error),
+        )
+        with pytest.raises(HTTPException) as refused:
+            await runtime.adopt_pooled_sandbox_route.__wrapped__(
+                request=None,
+                body=runtime.PooledSandboxAdoptRequest(allowCleanSlate=True),
+                firebase_uid="u-1",
+            )
+        assert refused.value.status_code == status
+        assert refused.value.detail["code"] == code
+        assert not marked
+
     async def _clean_slate(**_kwargs: Any) -> dict[str, Any]:
         raise ValueError("CLEAN_SLATE_CONFIRMATION_REQUIRED")
 
@@ -1335,3 +1360,58 @@ async def test_direct_cutover_reenters_sandbox_automatically_after_prior_shared_
     assert restored is not None
     assert restored["deployment_target"] == "ace"
     assert restored["backend_metadata"]["endpointVersion"] == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("current_host", ["existing", None])
+@pytest.mark.parametrize("denial", ["revoked", "unavailable"])
+async def test_manual_switch_checks_read_authority_before_changing_the_prior_host(
+    monkeypatch, current_host, denial
+):
+    from unittest.mock import AsyncMock
+
+    _enable_cutover(monkeypatch)
+    uid = "test-adoption"
+    row = {
+        "user_id": uid,
+        "status": "provisioned" if current_host else "unprovisioned",
+        "deployment_target": "user_gcp",
+        "external_agent_id": current_host,
+        "user_cloud_project": "previous",
+    }
+    original = copy.deepcopy(row)
+    registry = _FakeRegistry({uid: row})
+    from hushh_mcp.services.personal_agent_grant_service import (
+        PersonalAgentConsentLookupUnavailable,
+    )
+    from hushh_mcp.services.pooled_sandbox_cutover import PooledSandboxGrantRefused
+
+    grants = AsyncMock()
+    grants.issue_or_reuse_standing_pkm_read.side_effect = (
+        PersonalAgentConsentLookupUnavailable() if denial == "unavailable" else PermissionError()
+    )
+    expected = (
+        PersonalAgentConsentLookupUnavailable
+        if denial == "unavailable"
+        else PooledSandboxGrantRefused
+    )
+    sync = AsyncMock(return_value=("synced", 0))
+    monkeypatch.setattr(
+        "hushh_mcp.services.pooled_sandbox_cutover._sync_prior_pod_to_personal_sandbox", sync
+    )
+    detach = AsyncMock(wraps=_make_fake_detach(registry))
+    with pytest.raises(expected):
+        await adopt_pooled_sandbox_for_owner(
+            user_id=uid,
+            allow_clean_slate=True,
+            registry=registry,
+            job_repo=_FakeJobs(),
+            migration_job_repo=_FakeMigrationJobs(),
+            grant_service=grants,
+            detach_fn=detach,
+            migration_transport=object(),
+        )
+    sync.assert_not_awaited()
+    detach.assert_not_awaited()
+    assert await registry.get(uid) == original
+    assert registry.upserts == []

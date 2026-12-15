@@ -150,7 +150,9 @@ describe("private-agent chat shell contract", () => {
     expect(chip).toContain('aria-label="Remove text attachment"');
     expect(workspace).toContain("collapseComposer");
     expect(workspace).toContain("combineAttachmentAndComposerText");
-    expect(workspace).toContain("await submitComposerText(undefined, { trustedComposer: event.nativeEvent.isTrusted })");
+    expect(workspace).toContain("await sendComposer(undefined, event.nativeEvent.isTrusted)");
+    expect(workspace).toContain("submitComposerText(nativeText, { trustedComposer })");
+    expect(workspace).toContain("sendImmediately(nativeText, trustedComposer)");
     expect(workspace).toContain("keepSecretsFromTurn");
     expect(workspace).toContain("const [submittedText");
     expect(workspace).toContain('source: "agent_chat_auto_capture"');
@@ -275,7 +277,12 @@ describe("private-agent chat shell contract", () => {
     expect(workspace).toContain("{puppyEverOpened ? (");
     expect(workspace).toContain("puppyLiveOnBuild ? (");
     expect(workspace).toContain('data-testid="puppy-coming-soon-surface"');
-    expect(workspace).toContain("active={isPuppySurface}");
+    // Surface switches retain a session. Locking the vault or changing
+    // owners must prevent the previous session from retaining private turns.
+    const surface = workspace.match(/<PuppyOneSurface\s[\s\S]*?\/>/)?.[0];
+    expect(surface).toContain("active={isPuppySurface && isVaultUnlocked && (!isCanonicalChatRoute || isCanonicalChatActive)}");
+    expect(surface).toContain('key={`${applicationOwnerId}:${vaultSessionEpoch}`}');
+    expect(surface).toContain("pickerHost={puppyPickerHost}");
     // Lazily, so a workspace that never opens Puppy costs the loopback
     // gateway and the trusted-device list nothing.
     expect(workspace).toContain("setPuppyEverOpened(true);");

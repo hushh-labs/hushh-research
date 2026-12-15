@@ -179,7 +179,7 @@ def payload(
 
 @pytest.mark.parametrize(
     "count,target",
-    [(1, "default"), (2, "second"), (3, "third"), (4, "fourth"), (5, "fifth")],
+    [(1, "default"), (2, "second"), (3, "third")],
 )
 @pytest.mark.asyncio
 async def test_review_rechecks_every_account_and_writes_once_to_selected_account(
@@ -206,8 +206,8 @@ async def test_review_rechecks_every_account_and_writes_once_to_selected_account
 
 @pytest.mark.parametrize(
     "count,limit",
-    [(6, None), (6, 5), (3, 2), (2, 1)],
-    ids=["sixth", "six-of-five", "private-2", "private-1"],
+    [(4, None), (6, 5), (3, 2), (2, 1)],
+    ids=["fourth", "six-of-five", "private-2", "private-1"],
 )
 @pytest.mark.asyncio
 async def test_accounts_beyond_the_runtime_limit_refuse_review_before_any_read(
@@ -478,57 +478,105 @@ def test_booking_event_id_follows_the_intent_not_the_review():
     assert booking_event_id("another-owner", plan) != first
 
 
-def _held_event(status="confirmed", summary="Bug Bash", day=21):
-    return {
-        "id": "held",
-        "status": status,
-        "summary": summary,
-        "start": {"dateTime": f"2030-10-{day}T12:00:00Z"},
-        "end": {"dateTime": f"2030-10-{day}T13:00:00Z"},
-    }
-
-
-def _provider_with_existing(writes, existing):
-    async def provider(**kwargs):
-        writes.append(kwargs)
-        if kwargs["method"] == "POST" and kwargs["payload"].get("id"):
-            raise GoogleConnectionError(
-                "Calendar already has this event",
-                status_code=409,
-                reason_code="calendar_event_exists",
-            )
-        if kwargs["method"] == "GET":
-            return copy.deepcopy(existing)
-        return {"id": "new-event", "summary": "Bug Bash"}
-
-    return provider
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "existing,posts,outcome",
+    "change",
     [
-        # Google already holds this exact meeting: a retried or double confirmation settles on it.
-        (_held_event(), 1, "held"),
-        # A cancelled or edited event only holds the id; the new booking is its own meeting.
-        (_held_event("cancelled"), 2, "new-event"),
-        (_held_event(summary="Moved", day=22), 2, "new-event"),
+        {},
+        {"status": "cancelled"},
+        {"summary": "Moved"},
+        {"location": "Other"},
+        {"description": "Changed"},
+        {"attendees": [{"email": "other@example.com"}]},
+        {"start": {"dateTime": "2030-10-21T11:00:00Z"}},
+        {"id": "wrong"},
+        {"reminders": {"useDefault": False}},
+        {"conferenceData": None},
     ],
-    ids=["same-meeting", "cancelled", "edited"],
 )
-async def test_confirmation_reconciles_a_duplicate_provider_event_before_creating_another(
-    monkeypatch, existing, posts, outcome
-):
+async def test_collision_never_reinserts(monkeypatch, change):
     owner, store, service, writes = setup(monkeypatch, 2, "second")
     review = await service.propose(
         user_id="owner", action="create", payload=payload(owner, "second")
     )
-    monkeypatch.setattr(service, "_request", _provider_with_existing(writes, existing))
-    result = await service.execute(
+
+    async def provider(**kwargs):
+        writes.append(kwargs)
+        if kwargs["method"] == "POST":
+            raise GoogleConnectionError(
+                "Duplicate", status_code=409, reason_code="calendar_event_exists"
+            )
+        return {**writes[0]["payload"], "status": "confirmed", **change}
+
+    monkeypatch.setattr(service, "_request", provider)
+    confirm = service.execute(
         user_id="owner", proposal_id=review["proposal_id"], account_id="second"
     )
-    assert result["event"]["id"] == outcome
-    sent = [w for w in writes if w["method"] == "POST"]
-    assert len(sent) == posts
-    assert "id" in sent[0]["payload"] and (posts == 1 or "id" not in sent[1]["payload"])
-    assert store.finished == [True]
+    if change:
+        with pytest.raises(GoogleConnectionError) as error:
+            await confirm
+        assert error.value.reason_code == (
+            "calendar_cancelled_requires_review"
+            if "status" in change
+            else "calendar_diverged_requires_review"
+        )
+    else:
+        assert (await confirm)["event"]["id"] == writes[0]["payload"]["id"]
+    assert [item["method"] for item in writes] == ["POST", "GET"]
+    assert store.finished == [not change]
+
+
+@pytest.mark.parametrize("all_day", [False, True])
+async def test_retry_preserves_single_event_across_dst_and_midnight(all_day):
+    from hushh_mcp.services.google_calendar_booking import execute_create
+
+    plan = {
+        "booking_source": "board",
+        "title": "Overnight",
+        "description": "",
+        "location": "Hall",
+        "time_zone": "America/New_York",
+        "send_updates": True,
+        "meeting_type": "in_person",
+        "attendees": ["guest@example.com"],
+        "all_day": all_day,
+        "start_at": "2030-03-09T23:30:00-05:00",
+        "end_at": "2030-03-10T03:30:00-04:00",
+        "start_date": "2030-03-09",
+        "end_date": "2030-03-11",
+    }
+    events = {}
+
+    async def request(**kwargs):
+        if kwargs["method"] == "GET":
+            return events[kwargs["path"].split("/")[-1]]
+        event = kwargs["payload"]
+        key = event["id"]
+        assert re.fullmatch("[a-v0-9]{5,1024}", key)
+        await asyncio.sleep(0)
+        if key in events:
+            raise GoogleConnectionError(
+                "Duplicate", status_code=409, reason_code="calendar_event_exists"
+            )
+        event.update(status="confirmed", attendees=[{"email": "GUEST@example.com"}])
+        if not all_day:
+            event.update(
+                start={"dateTime": "2030-03-10T04:30:00Z"}, end={"dateTime": "2030-03-10T07:30:00Z"}
+            )
+        events[key] = event
+        if not all_day:
+            raise GoogleConnectionError("Timeout", status_code=504, reason_code="calendar_timeout")
+        return event
+
+    calendar = SimpleNamespace(
+        _request=request, _event_payload=GoogleCalendarService._event_payload
+    )
+
+    async def confirm():
+        return await execute_create(
+            calendar, user_id="owner", proposal_id="gcal_test", plan=plan, binding=("grant",)
+        )
+
+    first, second = await asyncio.gather(confirm(), confirm())
+    assert first == second and len(events) == 1
+    if all_day:
+        assert first["start"] == {"date": "2030-03-09"} and first["end"] == {"date": "2030-03-11"}

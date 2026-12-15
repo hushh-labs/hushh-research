@@ -1,5 +1,6 @@
 "use client";
 
+import { BookingWorkspace } from "@/components/calendar/booking-workspace";
 import { NativeCalendarLayer, NativeCalendarBoardScope, NativeCalendarReactOnly, calendarNativeDayControls, useNativeCalendarFrame, useNativeCalendarEnabled, type CalendarNativeSection, type CalendarNativeRow } from "./native-calendar-workspace";
 import { shiftCalendarDate } from "./calendar-schedule-presentation";
 import { Browser } from "@capacitor/browser";
@@ -209,10 +210,13 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const owner = snapshotValidatedAuthSessionOwner();
   const ownerKey = owner ? `${owner.userId}:${owner.generation}` : userId;
   const accountGeneration = (status.accounts || []).map(account => `${account.account_id}:${account.status}:${account.google_email}:${account.access_level}:${account.calendar_list_access}:${account.grant_generation}`).join("|");
-  // A private owner has exactly one account; its identity travels with the read instead of a status request.
+  const unsupportedAccountCount = status.unsupported_account_count ?? 0;
+  const coverageWarning = status.over_limit
+    ? "Calendar supports up to three accounts. Disconnect extra accounts to check availability."
+    : unsupportedAccountCount ? "Only the default account is available on this board. Other accounts were not checked." : null;
   const onlyAccount = status.accounts?.length === 1 ? status.accounts[0] : undefined;
   const onlyId = onlyAccount?.account_id, onlyEmail = onlyAccount?.google_email;
-  const key = `${userId}:${date}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
+  const key = `${userId}:${unsupportedAccountCount}:${date}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
   const requestKey = `${key}:${revision}`;
   const currentKey = useRef(requestKey); currentKey.current = requestKey;
   const request = useRef(0);
@@ -261,19 +265,19 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       try {
         const firebaseIdToken = await tokenGetter.current();
         if (!isCurrent()) return;
-        const value = await readScheduleDay({ firebaseIdToken, date, timeZone: zone, durationMinutes: BOARD_MIN_OPENING_MINUTES, accountId: onlyId, accountEmail: onlyEmail, signal: controller.signal, isEffectCurrent: isCurrent });
+        const value = await readScheduleDay({ firebaseIdToken, date, timeZone: zone, durationMinutes: BOARD_MIN_OPENING_MINUTES, accountId: onlyId, accountEmail: onlyEmail, unsupportedAccountCount, signal: controller.signal, isEffectCurrent: isCurrent });
         if (isCurrent()) { setSnapshot({ key, value, error: null }); if (value.complete) storeScheduleDay(key, value); }
       } catch (failure) {
         if (isCurrent()) setSnapshot(previous => ({ key, value: previous.key === key ? previous.value : scheduleDaySnapshot(key), error: failure instanceof Error ? failure.message : "Calendar could not be checked." }));
       }
     })();
     return () => { controller.abort(); request.current += 1; };
-  }, [requestKey, key, date, zone, onlyId, onlyEmail]);
+  }, [requestKey, key, date, zone, onlyId, onlyEmail, unsupportedAccountCount]);
   // Week and Month need the days around the selected one. Re-read only when the visible
   // window, the owner or an account changes, not when another day in it is picked.
   const rangeFrom = period === "month" ? monthGrid(date)[0]! : weekStart(date);
   const rangeTo = period === "month" ? monthGrid(date).at(-1)! : shiftDate(weekStart(date), 6);
-  const rangeBase = `${userId}:${rangeFrom}:${rangeTo}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
+  const rangeBase = `${userId}:${unsupportedAccountCount}:${rangeFrom}:${rangeTo}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
   const rangeKey = `${rangeBase}:${revision}`;
   const rangeCurrent = useRef(rangeKey); rangeCurrent.current = rangeKey;
   const [rangeSnapshot, setRangeSnapshot] = useState<{ key: string; value: CalendarBoardRange | null; error: string | null }>({ key: "", value: null, error: null });
@@ -286,17 +290,18 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       try {
         const firebaseIdToken = await tokenGetter.current();
         if (!isCurrent()) return;
-        const value = await readScheduleRange({ firebaseIdToken, startDate: rangeFrom, endDate: rangeTo, timeZone: zone, accountId: onlyId, accountEmail: onlyEmail, signal: controller.signal, isEffectCurrent: isCurrent });
+        const value = await readScheduleRange({ firebaseIdToken, startDate: rangeFrom, endDate: rangeTo, timeZone: zone, accountId: onlyId, accountEmail: onlyEmail, unsupportedAccountCount, signal: controller.signal, isEffectCurrent: isCurrent });
         if (isCurrent()) { setRangeSnapshot({ key: rangeKey, value, error: null }); if (value.complete) storeScheduleRange(rangeBase, value); }
       } catch (failure) {
-        if (isCurrent()) setRangeSnapshot(previous => ({ key: rangeKey, value: previous.value, error: failure instanceof Error ? failure.message : "Booked days could not be checked." }));
+        if (isCurrent()) setRangeSnapshot(previous => ({ key: rangeKey, value: previous.key === rangeKey ? previous.value : scheduleRangeSnapshot(rangeBase), error: failure instanceof Error ? failure.message : "Booked days could not be checked." }));
       }
     })();
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rangeKey, tab]);
+  }, [rangeKey, tab, unsupportedAccountCount]);
   const coversRange = (value: CalendarBoardRange | null): value is CalendarBoardRange => Boolean(value && value.start_date === rangeFrom && value.end_date === rangeTo && value.time_zone === zone);
-  const range = coversRange(rangeSnapshot.value) ? rangeSnapshot.value : (() => { const remembered = scheduleRangeSnapshot(rangeBase); return coversRange(remembered) ? remembered : null; })();
+  const candidateRange = rangeSnapshot.key === rangeKey ? rangeSnapshot.value : scheduleRangeSnapshot(rangeBase);
+  const range = coversRange(candidateRange) ? candidateRange : null;
   usePeriodicTask(`calendar-board:${userId}`, 60_000, () => {
     if (tab === "board" && !selectedRef.current && !bookingRef.current && !actionBusy && !busy) setRevision(value => value + 1);
   }, { enabled: tab === "board" });
@@ -420,6 +425,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope}`} data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
     <AppPageHeaderRegion>
       {/* The app's top bar names the screen; the account chip and menu sit beside the profile, as in Mail, on every tab. */}
+      {coverageWarning && <p role="status">{coverageWarning}</p>}
       <PageHeader title="Calendar" titleRole="agent" titleVisuallyHidden className={styles.accountSummary} />
       <CalendarAccountSwitcher accounts={status.accounts || []} includeAll={tab === "board"} disabled={busy || actionBusy} status={status}
         value={tab === "board" ? scope : tab === "invitations" ? invitationAccount : insightsAccount}
@@ -439,6 +445,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       {connectionNotice}
       <div role="tabpanel" id={`top-shell-calendar-panel-${tab}`} aria-labelledby={`top-shell-calendar-tab-${tab}`}>
       {tab === "board" ? scheduleView : tab === "invitations" ? <section className={styles.secondary} aria-label="Invitations">
+        <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} />
+
         {/* The account is chosen in the top bar beside the profile, the one selector for this tab. */}
         {status.accounts?.find(account => account.account_id === invitationAccount)?.connected ? <CalendarInvitationsBoard key={invitationAccount} userId={userId} accountId={invitationAccount} onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} accountEmail={status.accounts.find(account => account.account_id === invitationAccount)?.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={invitationAccount === "default" ? onConnect : () => onReconnectAccount(invitationAccount)} onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({ start_at: startAt, end_at: endAt, accountId: invitationAccount, scope: "account", titleHint: request.title, timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision } })} /> : <p role="alert">Reconnect this account to see its invitations.</p>}
       </section> : <section className={styles.secondary} aria-label="Calendar insights">
@@ -544,6 +552,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const selectedPaneAccount = tab === "invitations" ? invitationAccount : insightsAccount;
   const selectedPaneConnected = status.accounts?.find(account => account.account_id === selectedPaneAccount)?.connected;
   const base: CalendarNativeSection[] = [{ key: "calendar-controls", title: `${status.accounts?.length || accounts.length} of ${calendarAccountLimit(status)} Google accounts added`, layout: "toolbar", rows: [
+    ...(coverageWarning ? [{ key: "coverage", label: coverageWarning }] : []),
     { key: "account-actions", label: "Calendar actions", inlineActions: [
       { key: "add-account", label: "Add account", tone: "primary", symbol: "plus", enabled: !busy && !actionBusy && (status.accounts?.length || 0) < calendarAccountLimit(status), web: true, run: onAddAccount },
       { key: "refresh", label: "Refresh Calendar", tone: "ghost", symbol: "arrow.clockwise", enabled: !busy && !actionBusy, run: refreshCurrentView },
@@ -620,7 +629,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
                 ...(actions.length ? { inlineActions: actions } : {}), web: true, run: () => open(event, null) };
             }));
           } else rows.push(...account.free_windows.slice(visiblePage * 12, (visiblePage + 1) * 12).map(window => ({ key: `${id}:free:${window.start_at}`, label: availabilityTimeRangeLabel(window.start_at, window.end_at, zone, date), enabled: !busy && board.complete && !error, web: true, run: () => openBooking(window, id, null) })));
-          if (!entries.length) rows.push({ key: `${id}:empty`, label: view === "events" ? "No readable events on this day." : "No free time on this day." });
+          if (!entries.length) rows.push({ key: `${id}:empty`, label: view === "events" ? "No readable events on this day." : board.complete ? "No free time on this day." : "Availability is unknown." });
           if (visiblePage > 0) rows.push({ key: `${id}:previous`, label: "Previous entries", run: () => setNativePage({ key: pageKey, page: visiblePage - 1 }) });
           if (visiblePage + 1 < pageCount) rows.push({ key: `${id}:next`, label: "More entries", run: () => setNativePage({ key: pageKey, page: visiblePage + 1 }) });
         }

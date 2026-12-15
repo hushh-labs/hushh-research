@@ -176,6 +176,24 @@ class CalendarToolset(WorkspaceDomainToolset):
     def __init__(self, tools: Sequence[Any]) -> None:
         super().__init__("calendar", tools)
 
+    async def get_tools(self, readonly_context: ReadonlyContext | None = None) -> list[BaseTool]:
+        tools = await super().get_tools(readonly_context)
+        if (getattr(readonly_context, "state", None) or {}).get(
+            "temp:one_execution_surface"
+        ) == "typed_chat":
+            return tools
+        return [
+            tool
+            for tool in tools
+            if tool.name
+            not in {
+                "calendar_schedules",
+                "calendar_booking_links",
+                "propose_calendar_schedule",
+                "propose_calendar_booking_link",
+            }
+        ]
+
 
 class GmailToolset(WorkspaceDomainToolset):
     """Connection-gated direct Gmail read, draft, and mailbox-change tools."""

@@ -384,6 +384,15 @@ def _times(items: Any) -> list[dict[str, str]]:
     ]
 
 
+_DOMAIN = re.compile(r"^(?=.{4,253}$)[a-z0-9-]+(\.[a-z0-9-]+)+$")
+
+
+def _domain(value: Any) -> str | None:
+    """A bare lower-case domain such as ``example.com``, or nothing: never an address or free text."""
+    text = str(value or "").strip().casefold()
+    return text if _DOMAIN.fullmatch(text) else None
+
+
 def _day_view(raw: dict[str, Any]) -> dict[str, Any]:
     """The allowlist of a day: busy times and names. Never a title, a body, a place or a provider id."""
     raw_you, people = raw.get("you"), raw.get("people")
@@ -401,6 +410,8 @@ def _day_view(raw: dict[str, Any]) -> dict[str, Any]:
             "window": {"start_at": window.get("start_at"), "end_at": window.get("end_at")},
             "original": {"start_at": original.get("start_at"), "end_at": original.get("end_at")},
         },
+        # The one organisation whose calendars stayed hidden for want of an account on it: a domain only.
+        "workspace_domain": _domain(raw.get("workspace_domain")),
         "people": [
             {
                 "key": str(person.get("key") or "")[:16],

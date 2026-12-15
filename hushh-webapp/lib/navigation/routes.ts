@@ -94,6 +94,7 @@ export function resolvePersonRefFromProfilePathname(
 }
 
 export const ROUTES = {
+  CALENDAR_BOOK: "/calendar/book",
   CALENDAR_RESCHEDULE: "/calendar/reschedule",
   HOME: "/",
   PERSON_PROFILE: "/people/[personRef]",
@@ -586,6 +587,7 @@ export function isCompletedLocationWorkspaceRoute(
 export function isOnboardingAdmissionExemptRoute(pathname: string): boolean {
   const normalizedPathname = normalizeStaticExportPathname(pathname);
   return (
+    normalizedPathname === ROUTES.CALENDAR_BOOK ||
     normalizedPathname === ROUTES.CALENDAR_RESCHEDULE ||
     normalizedPathname === ROUTES.HOME ||
     normalizedPathname === ROUTES.WELCOME ||
@@ -912,6 +914,7 @@ export function normalizeInvitationReturnTo(
 export function isPublicRoute(pathname: string): boolean {
   const normalizedPathname = normalizeStaticExportPathname(pathname);
   return (
+    normalizedPathname === ROUTES.CALENDAR_BOOK ||
     normalizedPathname === ROUTES.CALENDAR_RESCHEDULE ||
     normalizedPathname === ROUTES.HOME ||
     normalizedPathname === ROUTES.WELCOME ||
@@ -955,6 +958,7 @@ export function isPublicRoute(pathname: string): boolean {
 export function isAnalyticsExemptRoute(pathname: string): boolean {
   const normalizedPathname = normalizeStaticExportPathname(pathname);
   return (
+    normalizedPathname === ROUTES.CALENDAR_BOOK ||
     normalizedPathname === ROUTES.CALENDAR_RESCHEDULE ||
     normalizedPathname === ROUTES.DESIGN_SYSTEM ||
     normalizedPathname === ROUTES.WALLET_CARD_OPEN ||

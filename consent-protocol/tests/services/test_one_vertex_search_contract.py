@@ -119,6 +119,38 @@ async def test_configured_vertex_search_preserves_native_grounding_and_chat_comp
 
 
 @pytest.mark.parametrize("environment", ["dev", "production"])
+async def test_native_chat_search_keeps_sources_for_the_planner_only_in_dev(
+    monkeypatch, environment
+):
+    from google.adk.tools.agent_tool import AgentTool
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+    root = build_one_text_agent(model=resolve_fleet_model_name("gemini-default"))
+    tool = next(item for item in root.tools if getattr(item, "name", None) == "google_search")
+    source = "https://example.test/products/edition"
+    answer = "The requested edition is listed."
+    context = SimpleNamespace(state={}, _invocation_context=SimpleNamespace())
+    requests = []
+
+    async def search(self, *, args, tool_context):
+        requests.append(args)
+        tool_context.state["temp:_adk_grounding_metadata"] = types.GroundingMetadata(
+            grounding_chunks=[
+                types.GroundingChunk(web=types.GroundingChunkWeb(uri=source, title="Edition"))
+            ]
+        )
+        return answer
+
+    monkeypatch.setattr(AgentTool, "run_async", search)
+    request = {"request": "Find the public edition"}
+    args = {**request, "finish_turn": False} if environment == "dev" else request
+    result = await tool.run_async(args=args, tool_context=context)
+    assert requests == [request]
+    assert result.startswith(answer)
+    assert result.count(source) == (1 if environment == "dev" else 0)
+
+
+@pytest.mark.parametrize("environment", ["dev", "production"])
 def test_native_vertex_search_and_intro_heads_pin_low_thinking_across_environments(
     monkeypatch, environment
 ):

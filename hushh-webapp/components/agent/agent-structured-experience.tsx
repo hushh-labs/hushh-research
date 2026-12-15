@@ -3,7 +3,8 @@ import type { InformationRequestPrice } from "@/lib/services/person-profile-serv
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { InformationRequestReceipt } from "@/components/agent/information-request-receipt";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps } from "react";
+import { BrowserTaskReceipt } from "@/components/computer-use/computer-use-active-tasks";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { usePersonInformationRequest } from "@/lib/consent/use-person-information-request";
@@ -125,6 +126,20 @@ export type InformationRequestSubmissionReceipt = {
 
 export { AgentTranscriptRevealContext };
 
+// The task timeline owns browser controls on both streamed and restored turns.
+// Keep composite cards (downloads, review requests and other actions) intact.
+export function AgentTurnSurface(props: ComponentProps<typeof A2uiSurfaceView>) {
+  const { components } = props.surface;
+  const root = components.get("root");
+  if (root?.component === "SurfaceCard" && root.children.length === 1) {
+    const frame = components.get(root.children[0]!);
+    if (frame?.component === "LivePreviewFrame" && frame.taskId) {
+      return <BrowserTaskReceipt taskId={frame.taskId} phase={frame.phase} />;
+    }
+  }
+  return <A2uiSurfaceView {...props} />;
+}
+
 export function AgentStructuredExperienceView(props: {
   experience: AgentStructuredExperience;
   conversationId?: string | null;
@@ -190,7 +205,7 @@ function AgentStructuredExperienceBody({
   switch (experience.type) {
     case "one.a2ui_surface.v1":
       return (
-        <A2uiSurfaceView
+        <AgentTurnSurface
           surfaceId={experience.surfaceId}
           surface={experience.surface}
           allowFinanceShare={Boolean(allowPortfolioUpload)}

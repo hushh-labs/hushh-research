@@ -64,6 +64,7 @@ import {
 } from "@/lib/vault/one-chat-key";
 import {
   AGENT_TURN_DETACH_REASON,
+  AGENT_TURN_STOP_SENT_REASON,
   registerAttachedAgentTurn,
   watchDetachedAgentTurn,
 } from "@/lib/agent/agent-chat-turn-watch";
@@ -105,6 +106,7 @@ import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
 import { LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
+import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
 import { ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
 import { wakingChatTransport } from "@/lib/agent/one-chat-transport";
 import {
@@ -469,8 +471,8 @@ export class AgentChatStreamLostError extends Error {
   readonly conversationId: string;
   readonly startedAtMs: number;
 
-  constructor(conversationId: string, startedAtMs: number) {
-    super(AGENT_CHAT_STREAM_LOST_ERROR);
+  constructor(conversationId: string, startedAtMs: number, message = AGENT_CHAT_STREAM_LOST_ERROR) {
+    super(message);
     this.name = "AgentChatStreamLostError";
     this.conversationId = conversationId;
     this.startedAtMs = startedAtMs;
@@ -526,7 +528,6 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "circle_chat.send": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",
-  "goals.save_direct": "Save goal",
 };
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
@@ -590,7 +591,6 @@ export function parseNativeClientDirectiveToToolEvent(
       args: {},
       parked: true,
       statePath: `/hussh:pending_directive:${directiveId}`,
-      resume: async () => undefined,
     },
   };
 }
@@ -1148,6 +1148,26 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Google Calendar",
     message: "Preparing a cancellation for your confirmation.",
     activity: "Preparing a cancellation",
+  },
+  calendar_schedules: {
+    label: "Google Calendar",
+    message: "Reading your availability schedules.",
+    activity: "Reading your schedules",
+  },
+  calendar_booking_links: {
+    label: "Google Calendar",
+    message: "Reading your booking links.",
+    activity: "Reading booking links",
+  },
+  propose_calendar_schedule: {
+    label: "Google Calendar",
+    message: "Preparing an availability schedule for your confirmation.",
+    activity: "Preparing a schedule",
+  },
+  propose_calendar_booking_link: {
+    label: "Google Calendar",
+    message: "Preparing a booking link for your confirmation.",
+    activity: "Preparing a booking link",
   },
   files: {
     label: "Private Files",
@@ -2309,6 +2329,11 @@ async function streamAgentChatAttempt(input: {
     // Fixed names only: no prompt, owner, conversation, key or connector detail.
     performance.mark(`hushh:agent-chat:${phase}`);
   };
+  const markFirstText = (text: string, partial?: string) => {
+    if (!recordedTimings.has("first-text") && (/\S/.test(text) || (partial && /\S/.test(partial)))) {
+      markTiming("first-text");
+    }
+  };
   const timezone = chatTurnTimeZone(input.timeZoneOverride);
   // Closed to the server's schema here, so a stale branch never refuses the turn.
   const communicationPreferences = ownerStyleRequestField(input.communicationPreferences);
@@ -2389,10 +2414,28 @@ async function streamAgentChatAttempt(input: {
     const visualMode = devFinanceVisuals ? DEV_FINANCE_VISUAL_MODE : undefined;
     const headers = { Authorization: `Bearer ${input.vaultOwnerToken}`, "Content-Type": "application/json",
       ...(await oneChatKeyHeaders(input.vaultKey)) };
-    const admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, input.signal,
-      !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
-      visualMode,
-    ).catch(() => false);
+    // Capability discovery is read-only and happens before the stream watchdog.
+    // A timed-out read is not evidence that a legacy turn can be sent safely.
+    const deadline = new AbortController();
+    const admissionSignal = input.signal ? AbortSignal.any([input.signal, deadline.signal]) : deadline.signal;
+    const admissionTimer = setTimeout(() => deadline.abort(), 30_000);
+    let admitted: boolean;
+    try {
+      admitted = await admitsNativeCloudChat(headers, turnSessionCurrent, admissionSignal,
+        !nativeResume && input.locationChatReview, !nativeResume && Boolean(input.locationChatReview && input.locationChatConversation),
+        visualMode, () => handlers.onStreamHealth?.({ kind: "waking" }),
+      );
+      admissionSignal.throwIfAborted();
+    } catch (error) {
+      assertTurnSessionCurrent();
+      const failure = deadline.signal.aborted ? new AgentWakeTimeoutError() : error;
+      if (failure instanceof AgentWakeTimeoutError || failure instanceof PodNotReachedError) {
+        throw new Error(formatAgentChatErrorMessage(failure.message, failure.code), { cause: failure });
+      }
+      admitted = false;
+    } finally {
+      clearTimeout(admissionTimer);
+    }
     assertTurnSessionCurrent();
     if (nativeResume && !admitted) throw new Error("Reconnect to resume the connector review.");
     if (admitted) {
@@ -2470,6 +2513,8 @@ async function streamAgentChatAttempt(input: {
       const begun = Date.now();
       const transportAbort = new AbortController();
       let detached = false;
+      let admitted = false;
+      let terminal = false;
       const detach = () => { detached = true; transportAbort.abort(); };
       const cancel = () => {
         if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detach();
@@ -2479,16 +2524,24 @@ async function streamAgentChatAttempt(input: {
       input.signal?.addEventListener("abort", cancel, { once: true });
       const current = () => turnSessionCurrent() && !transportAbort.signal.aborted;
       try {
-        const nativeHandlers: AgentChatStreamHandlers = {
-          ...handlers,
-          onStart: (payload) => {
-            activityAttempt?.started();
-            handlers.onStart?.(payload);
-          },
-        };
         const output = await streamNativeCloudChat({
+          markTiming,
           request: { method: "POST", headers, body, signal: transportAbort.signal },
-          conversationId: threadId, ownerId: input.userId, isCurrent: current, handlers: nativeHandlers, portfolio, plaid,
+          conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid,
+          handlers: {
+            ...handlers,
+            onStart(start) {
+              admitted = true;
+              activityAttempt?.started();
+              handlers.onStart?.(start);
+            },
+            onNativeOutput(output) {
+              markFirstText(output.settledText, output.partialText);
+              // A review is recoverable until its approval card reaches the owner.
+              terminal = output.status === "complete" || output.status === "error";
+              handlers.onNativeOutput?.(output);
+            },
+          },
           locationChatReview: !nativeResume && input.locationChatReview,
         });
         if (output.status === "error") {
@@ -2508,18 +2561,33 @@ async function streamAgentChatAttempt(input: {
           if (!current() || !reviews.length) throw new Error("Reconnect to restore the connector review.");
           for (const review of reviews) handlers.onMcpReview?.(review);
           handlers.onInterrupt?.({ conversationId: threadId });
+          terminal = true;
         } else {
           activityAttempt?.settled("returned");
           handlers.onComplete?.({ conversationId: threadId });
         }
         return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
       } catch (error) {
-        if (detached) return { conversationId: threadId, model: null, text: "", interrupted: false, detached };
+        if (detached) {
+          // Navigation aborts the reader while the admitted pod turn may still run.
+          if (admitted && !terminal && ownerSessionCurrent()) {
+            watchDetachedAgentTurn({ ownerId: input.userId, conversationId: threadId, startedAtMs: begun });
+          }
+          return { conversationId: threadId, model: null, text: "", interrupted: false, detached };
+        }
+        input.signal?.throwIfAborted();
         const refusal = error instanceof Error ? chatKeyRefusalCode(error.message) : null;
         if (refusal) throw routeChatKeyRefusal(refusal, mcpVaultEpoch);
         if (error instanceof Error && error.message === "AGENT_STREAM_INCOMPLETE") {
           throw new AgentChatStreamLostError(threadId, begun);
         }
+        // A dropped POST may have reached the pod. Keep the recovery identity
+        // so an explicit retry checks history before sending anything again.
+        if (error instanceof PodSendUnconfirmedError) {
+          throw new AgentChatStreamLostError(threadId, begun, formatAgentChatErrorMessage(error.message, error.code));
+        }
+        const explanation = error instanceof Error ? ownerPodTurnErrorMessage(error.message) : null;
+        if (explanation) throw new Error(explanation, { cause: error });
         throw error;
       } finally {
         input.signal?.removeEventListener("abort", cancel);
@@ -3312,7 +3380,7 @@ async function streamAgentChatAttempt(input: {
     onTextMessageContentEvent: ({ event }) => {
       if (event.delta.length > 0) {
         attemptProducedOutput = true;
-        markTiming("first-text");
+        markFirstText(event.delta);
       }
       text += event.delta;
       handlers.onToken?.(event.delta);
@@ -3510,7 +3578,8 @@ async function streamAgentChatAttempt(input: {
       }
       if (toolName === "propose_goal_plan" || toolName === "review_saved_goal_workspace") {
         const proposal = readGoalChatProposal(toolName, event.content);
-        if (proposal && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
+        // Only the live, session-bound native tool stream can request a direct save.
+        if (proposal && !("directDraftId" in proposal) && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
         emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }
@@ -4053,10 +4122,10 @@ async function streamAgentChatAttempt(input: {
     },
   };
   const abort = () => {
-    // A detach reason means the caller stopped reading (it left the chat); the
-    // server keeps the turn. Any other abort is the caller cancelling.
+    // Detaching keeps the server turn. A queue-owned Stop already sent the
+    // cancellation. Repeating it could stop a later turn in the same thread.
     if (input.signal?.reason === AGENT_TURN_DETACH_REASON) detached = true;
-    else void stopOnServer();
+    else if (input.signal?.reason !== AGENT_TURN_STOP_SENT_REASON) void stopOnServer();
     liveness.stop();
     agent.abortRun();
     finishTerminalRun();

@@ -129,7 +129,8 @@ def _copy_function_acl(target, function, source_acl, signature):
             )
 
 
-def _copy_custody_family(source, target, family):
+def _read_custody_family(source, family):
+    functions = []
     for signature in family:
         rows = source.execute(
             "SELECT pg_get_functiondef(p.oid),p.proowner::regrole::text "
@@ -138,11 +139,17 @@ def _copy_custody_family(source, target, family):
         )
         assert len(rows) == 1, signature
         definition, owner = rows[0]
+        functions.append((signature, definition, owner, _source_function_acl(source, signature)))
+    return functions
+
+
+def _copy_custody_family(functions, target):
+    for signature, definition, owner, acl in functions:
         function = _install_function(target, signature, definition, owner)
-        _copy_function_acl(target, function, _source_function_acl(source, signature), signature)
+        _copy_function_acl(target, function, acl, signature)
 
 
-def _copy_rollback_marker_and_trigger(source, target, target_execute):
+def _read_rollback_marker_and_trigger(source):
     marker_rows = source.execute(
         "SELECT signature,definition FROM public.hosted_files_executor_976_rollback_source "
         "ORDER BY signature"
@@ -161,6 +168,11 @@ def _copy_rollback_marker_and_trigger(source, target, target_execute):
     assert len(marker_rows) == 5
     assert len(trigger_rows) == 1
     assert len(registry_trigger_rows) == 2
+    return marker_rows, trigger_rows, registry_trigger_rows
+
+
+def _copy_rollback_marker_and_trigger(snapshot, target, target_execute):
+    marker_rows, trigger_rows, registry_trigger_rows = snapshot
     target_execute(
         "CREATE TABLE public.hosted_files_executor_976_rollback_source ("
         "signature text PRIMARY KEY, definition text NOT NULL)"
@@ -203,9 +215,11 @@ def _assert_adoption_preserves_family(pg, family, monkeypatch):
     with closing(target):
         install_legacy_guards(target)
         _target_execute(target, "SET check_function_bodies=off")
-        _copy_custody_family(pg, target, family)
+        _copy_custody_family(_read_custody_family(pg, family), target)
         _target_execute(target, "SET check_function_bodies=on")
-        _copy_rollback_marker_and_trigger(pg, target, _target_execute_wrapper(target))
+        _copy_rollback_marker_and_trigger(
+            _read_rollback_marker_and_trigger(pg), target, _target_execute_wrapper(target)
+        )
         _target_execute(target, _successor_qualification())
         _replay_420_421(pg, target, database, family)
 

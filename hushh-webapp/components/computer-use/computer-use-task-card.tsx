@@ -290,6 +290,10 @@ export function ComputerUseTaskCard({
       || !snapshot?.review,
     );
   useEffect(() => {
+    if (!canPreview || snapshot?.review) return;
+    return splitPaneHost?.registerBrowser({ controller, setOpen });
+  }, [canPreview, controller, snapshot?.review, splitPaneHost]);
+  useEffect(() => {
     if (!canPreview) return;
     if (autoOpenSignal > 0 && autoOpenSignal !== lastAutoOpenSignalRef.current) {
       lastAutoOpenSignalRef.current = autoOpenSignal;

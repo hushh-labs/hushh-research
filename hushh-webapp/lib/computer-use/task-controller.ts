@@ -113,6 +113,28 @@ export class ComputerUseTaskController {
 
   refresh = (): Promise<void> => this.perform((signal) => this.transport.read(this.binding, signal), false, true);
 
+  /** The connected executor populates its tab cache only on a tab read. */
+  async refreshTabs(signal: AbortSignal) {
+    const { snapshot, verified } = this.state;
+    if (!snapshot || !verified || snapshot.review || snapshot.credentialEntryActive ||
+        isComputerUseTerminal(snapshot.phase) || this.disposed || signal.aborted) {
+      throw new Error("BROWSER_REQUEST_ENDED");
+    }
+    if (!this.transport.listTabs) return snapshot.tabs ?? [];
+    const tabs = await this.transport.listTabs(this.binding, signal);
+    const current = this.state.snapshot;
+    if (signal.aborted || this.disposed || !this.state.verified || !current ||
+        current.controlEpoch !== snapshot.controlEpoch || current.revision !== snapshot.revision ||
+        current.nextSequence !== snapshot.nextSequence || current.review || current.credentialEntryActive ||
+        isComputerUseTerminal(current.phase)) throw new Error("BROWSER_REQUEST_ENDED");
+    if (tabs.length > 6 || new Set(tabs.map((tab) => tab.tabId)).size !== tabs.length ||
+        (tabs.length && tabs.filter((tab) => tab.active).length !== 1)) {
+      throw new Error("BROWSER_RESPONSE_REFUSED");
+    }
+    this.publish({ ...this.state, snapshot: { ...current, tabs } });
+    return tabs;
+  }
+
   applyEvent = (snapshot: ComputerUseSnapshot): void => {
     if (this.disposed) return;
     if (sameComputerUseBinding(this.binding, snapshot.binding) && snapshot.phase === "cancelled") {

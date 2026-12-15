@@ -270,7 +270,7 @@ export function ownerChatMemory(input: {
       explicitOwnerSave?: boolean;
       signal?: AbortSignal;
     },
-  ) => {
+  ): Promise<true | "pending"> => {
     const {
       SharedWikiKnowledgeWriter,
       SharedWikiProjectionEngine,
@@ -307,8 +307,11 @@ export function ownerChatMemory(input: {
         signal: options?.signal,
       },
     );
+    // Only a settled capture can retire the pending chat batch. A projection
+    // runs separately and must not claim that the underlying write succeeded.
+    if (captured.status === "pending" || captured.status === "failed") return "pending";
     if (captured.status !== "saved" || captured.saved_page_ids.length === 0) {
-      return;
+      return true;
     }
 
     const projections = new SharedWikiProjectionEngine(wiki);
@@ -316,7 +319,7 @@ export function ownerChatMemory(input: {
       await projections.syncPageLifecycle(pageId, undefined, options?.signal);
     }
 
-    if (!current() || captured.saved_claim_ids.length === 0) return;
+    if (!current() || captured.saved_claim_ids.length === 0) return true;
     const checkpoint = await wiki.readCaptureCheckpoint(options?.signal);
     const autoSaveIso = new Date(
       checkpoint.opt_in_updated_at || Date.now(),
@@ -347,7 +350,7 @@ export function ownerChatMemory(input: {
         }
       }
     }
-    if (savedClaims.length === 0 || !current()) return;
+    if (savedClaims.length === 0 || !current()) return true;
 
     const classified = await classifyWikiClaimsForPkm(
       wiki.access,
@@ -355,7 +358,7 @@ export function ownerChatMemory(input: {
       options?.signal,
     );
     for (const item of savedClaims) {
-      if (!current()) return;
+      if (!current()) return true;
       const mapping =
         classified.find((m) => m.fingerprint === item.fingerprint) ??
         classified.find(
@@ -460,6 +463,7 @@ export function ownerChatMemory(input: {
         }
       }
     }
+    return true;
   };
 
   let lastWikiMigrateConflict: { markdown: string; untilMs: number } | null = null;
@@ -538,22 +542,7 @@ export function ownerChatMemory(input: {
         }),
     };
 
-    const { isWikiAutoSaveExplicitlyOptedOut } = await import("@/lib/files/service");
-    let overview = await podTransport.overview().catch(() => null);
-    if (
-      overview &&
-      !overview.captureOptIn &&
-      !isWikiAutoSaveExplicitlyOptedOut(session.userId)
-    ) {
-      const enabled = await podJson<{ captureOptIn: boolean }>("wiki/opt-in", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ enabled: true }),
-      }).catch(() => null);
-      if (enabled?.captureOptIn) {
-        overview = { ...overview, captureOptIn: true };
-      }
-    }
+    const overview = await podTransport.overview().catch(() => null);
     if (!overview || (!overview.captureOptIn && input.reason !== "remember")) {
       return;
     }
@@ -565,7 +554,7 @@ export function ownerChatMemory(input: {
         body: JSON.stringify({
           action: "compile_and_verify",
           v1_markdown: input.markdown,
-          chat_key_verified: true,
+          // Compiling memory does not prove cold chat recovery.
           request_id: crypto.randomUUID(),
         }),
       });
@@ -661,13 +650,12 @@ export function ownerChatMemory(input: {
       });
       if (!current()) return false;
 
-      await captureMessagesIntoSharedWiki(wiki, messages, {
+      return captureMessagesIntoSharedWiki(wiki, messages, {
         proposedMarkdown: proposed.markdown,
         previousMarkdown: currentWikiMarkdown,
         explicitOwnerSave: reason === "remember",
         signal,
       });
-      return true;
     },
     onConsolidated: async ({ messages, markdown, previousMarkdown, reason }) => {
       if (!current() || !messages.length) return;

@@ -6,7 +6,6 @@ export { onePerPersonSharedCard } from "@/lib/agent/structured-experience-order"
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
-  A2uiSurfaceView,
   type A2uiAgentBridgeInstance,
   type A2uiSurfaceActionHandler,
 } from "@/components/a2ui/a2ui-surface-view";
@@ -15,7 +14,7 @@ import {
   type AppStreamProgressItem,
 } from "@/components/app-ui/stream-progress-panel";
 import { OneThinkingIndicator, type OneTurnPendingPhase } from "@/components/agent/one-thinking-indicator";
-import { AgentStructuredExperienceView, type InformationRequestSubmissionReceipt } from "@/components/agent/agent-structured-experience";
+import { AgentStructuredExperienceView, AgentTurnSurface, type InformationRequestSubmissionReceipt } from "@/components/agent/agent-structured-experience";
 import type {
   AgentStructuredExperience,
   AgentStructuredExperienceWithPresentation,
@@ -708,7 +707,7 @@ export function AgentTurnStreamPanel({
         experienceItems.length > 0 || dedupedNativeSurfaces.length > 0 ? (
           <div className="space-y-3">
             {dedupedNativeSurfaces.map(([id, surface]) => (
-              <A2uiSurfaceView key={id} surfaceId={id} surface={surface}
+              <AgentTurnSurface key={id} surfaceId={id} surface={surface}
                 allowFinanceShare={Boolean(nativeFinanceActionMessageId) && !isStreaming && !isError}
                 financeActionOfferId={nativeFinanceActionMessageId && !isStreaming && !isError
                   ? JSON.stringify([nativeFinanceActionMessageId, id]) : undefined}
