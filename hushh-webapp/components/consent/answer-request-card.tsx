@@ -202,7 +202,11 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
       setState(requestState);
       setEscrowQuote(quote);
       setLoadedIdentity(`${owner ?? ""}:${requestId}`);
-      setPending(inbox.find((entry) => entry.requestId === requestId) ?? null);
+      // The canonical participant state outranks an inbox projection that may lag a decision.
+      const awaitingOwner = requestState.role === "owner" && [
+        "awaiting_owner_engagement", "pending_resolution", "awaiting_owner",
+      ].includes(requestState.requestStatus);
+      setPending(awaitingOwner ? inbox.find((entry) => entry.requestId === requestId) ?? null : null);
       setPayment(paid);
       setPayments(gates === null ? "unknown" : gates.payments ? "on" : "off");
       if (requestState.role === "requester" && !paid)

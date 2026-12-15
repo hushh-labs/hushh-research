@@ -78,6 +78,8 @@ vi.mock("@/lib/morphy-ux/button", () => ({
   ),
 }));
 vi.mock("@/components/app-ui/typography", () => ({
+  RowLabel: ({ children }: { children: ReactNode }) => <p>{children}</p>,
+  RowDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,
   BodyText: ({ children }: { children: ReactNode }) => <p>{children}</p>,
   HelperText: ({ children, role }: { children: ReactNode; role?: string }) => (
     <p role={role}>{children}</p>

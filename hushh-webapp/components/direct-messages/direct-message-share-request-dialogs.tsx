@@ -180,7 +180,7 @@ export function DirectMessageAnswerRequestDialog({
   }, [open]);
 
   const trimmed = question.trim();
-  const canSubmit = trimmed.length >= 6 && trimmed.length <= 500 && !submitting;
+  const canSubmit = trimmed.length >= 8 && trimmed.length <= 500 && !submitting;
 
   const handleSubmit = async () => {
     if (!user || !canSubmit) return;
@@ -252,14 +252,14 @@ export function DirectMessageAnswerRequestDialog({
                 }}
                 disabled={submitting}
                 rows={3}
-                minLength={6}
+                minLength={8}
                 maxLength={500}
                 placeholder={formatPreference === "pdf" ? "For example, your latest statement." : "What would you like to know?"}
-                aria-describedby={trimmed.length > 0 && trimmed.length < 6 ? questionHintId : undefined}
+                aria-describedby={trimmed.length > 0 && trimmed.length < 8 ? questionHintId : undefined}
                 data-testid="dm-answer-request-input"
               />
-              {trimmed.length > 0 && trimmed.length < 6 ? (
-                <p id={questionHintId} className="text-xs text-muted-foreground">Use at least 6 characters.</p>
+              {trimmed.length > 0 && trimmed.length < 8 ? (
+                <p id={questionHintId} className="text-xs text-muted-foreground">Use at least 8 characters.</p>
               ) : null}
             </div>
 

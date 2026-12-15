@@ -20,6 +20,23 @@
   },
   "actions": [
     {
+      "action_id": "messages.retry_shared_card",
+      "label": "Retry unavailable message card",
+      "meaning": "Explicitly retries rendering one failed document, information or location card in the current conversation. The card rechecks its existing participant, vault and consent guards; retry does not resend a request or change sharing permissions.",
+      "aliases": [],
+      "search_keywords": ["messages", "retry", "unavailable card"],
+      "risk_level": "low",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The visible failed card owns its local recovery and existing authorization checks.",
+        "intended_handler": "SharedCardErrorBoundary"
+      },
+      "guard_ids": ["auth_signed_in", "manual_user_execution"],
+      "control_ids": ["messages-retry-shared-card"],
+      "state_exposure": []
+    },
+    {
       "action_id": "route.messages_connections",
       "label": "Back to Connections",
       "meaning": "Navigates from Messages to connections.",

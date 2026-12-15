@@ -17980,6 +17980,158 @@
     },
     {
       "aliases": [
+        "Retry unavailable message card"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "messages.retry_shared_card",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Explicitly retries rendering one failed document, information or location card in the current conversation. The card rechecks its existing participant, vault and consent guards; retry does not resend a request or change sharing permissions.",
+      "execution": {
+        "binding_ref": "render:messages.retry_shared_card",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.messages.retry_shared_card",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Retry unavailable message card",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/messages"
+        ],
+        "screens": [
+          "one_messages"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "messages",
+        "retry",
+        "unavailable card"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Back to Connections",
         "back to connections"
       ],
@@ -55579,7 +55731,7 @@
   "mcp_compatible": true,
   "model_projections": {
     "location": {
-      "brain_revision": "3a04bd40a1e2408c052baba8",
+      "brain_revision": "2d2f114e2736358c5196692c",
       "capabilities": [
         {
           "candidate_id": "location.accept_circle_invite",
@@ -58450,7 +58602,7 @@
         }
       ],
       "known_unbound_implementation_count": 78,
-      "package_digest": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
+      "package_digest": "da82807932b702baed76f727c696acc7131712af1e131aa622e2873d78ce1fd9",
       "package_id": "location.brain",
       "package_version": 2,
       "schema_version": "one.location_brain_catalog.v1",
@@ -58515,7 +58667,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "f85349c7f47514a697740cac41ede1ed947a64c7ea895984a3cd478ea23753ad",
+      "projection_digest": "32ddefee778b599f5bc30e9386eab4de0f7de6ffeee9e029b7c60a77762f6f68",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -58525,16 +58677,16 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "1d87e718d6ba77a7455e36d9fae871a2b06cee21f543a5df0c2d0c768948e7e5",
-        "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
+        "capability_graph_evolution": "0cbd3b2efb55b21c26d5cc7397b1fa6f72f57d097745cc2ab253e440db0546ad",
+        "capability_runtime_compiler": "26e723c54a31afe510bef270963dc919ae3192b2ac1807588b7c9c9044e4db40",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-        "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
-        "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
-        "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
-        "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-        "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
+        "location_agent_manifest": "5d5a0b62be9924c6aaf3bd61d0f7753e9f2cc8aee748a48cf20550cf17c59261",
+        "location_knowledge_package": "da82807932b702baed76f727c696acc7131712af1e131aa622e2873d78ce1fd9",
+        "location_onboarding_runtime": "30805326977c008fe5a1455e039cc8f2807b4522a7b35c35e85bff7e23434d35",
+        "location_workflow_api_contract": "e8b5f1471a8ff3a3c44313dd7c8347d4dd3d3fec40c54f72a65743b02c0fb8a9",
+        "service_knowledge_packages": "c168f496fff4ca3feaa5d9fa93cf64b6493ffbf10da1c6d86c8694a070f455b6"
       },
-      "source_revision": "9a4ee16f96510735",
+      "source_revision": "46cf37005a39dd75",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -60052,7 +60204,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "9a4ee16f96510735",
+    "source_revision": "46cf37005a39dd75",
     "web": {
       "actions": [
         {
@@ -60095,7 +60247,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "86deaa7c05661595652cf2c883678fa131dde5193a6dc254365dfe0ee822a312",
+      "projection_digest": "683616e4138f22d25c3c46f98057c0d06825a39d038ef66557620809a58ecd9f",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60105,16 +60257,16 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "1d87e718d6ba77a7455e36d9fae871a2b06cee21f543a5df0c2d0c768948e7e5",
-        "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
+        "capability_graph_evolution": "0cbd3b2efb55b21c26d5cc7397b1fa6f72f57d097745cc2ab253e440db0546ad",
+        "capability_runtime_compiler": "26e723c54a31afe510bef270963dc919ae3192b2ac1807588b7c9c9044e4db40",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-        "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
-        "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
-        "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
-        "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-        "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
+        "location_agent_manifest": "5d5a0b62be9924c6aaf3bd61d0f7753e9f2cc8aee748a48cf20550cf17c59261",
+        "location_knowledge_package": "da82807932b702baed76f727c696acc7131712af1e131aa622e2873d78ce1fd9",
+        "location_onboarding_runtime": "30805326977c008fe5a1455e039cc8f2807b4522a7b35c35e85bff7e23434d35",
+        "location_workflow_api_contract": "e8b5f1471a8ff3a3c44313dd7c8347d4dd3d3fec40c54f72a65743b02c0fb8a9",
+        "service_knowledge_packages": "c168f496fff4ca3feaa5d9fa93cf64b6493ffbf10da1c6d86c8694a070f455b6"
       },
-      "source_revision": "9a4ee16f96510735",
+      "source_revision": "46cf37005a39dd75",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -61671,7 +61823,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "9a4ee16f96510735",
+  "revision": "46cf37005a39dd75",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -63768,12 +63920,20 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:messages.retry_shared_card"
+    ],
     "breaking": [],
-    "changed": [],
-    "compatible": [],
+    "changed": [
+      "brains:location",
+      "services:service.location",
+      "workflows:workflow.setup.location"
+    ],
+    "compatible": [
+      "workflows:workflow.setup.location"
+    ],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "9a4ee16f96510735",
     "migrated": [],
     "removed": []
   },
@@ -65855,9 +66015,9 @@
       ],
       "kind": "service",
       "knowledge_package": {
-        "brain_revision": "3a04bd40a1e2408c052baba8",
+        "brain_revision": "2d2f114e2736358c5196692c",
         "catalog_status": "complete_and_compiled",
-        "package_digest": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
+        "package_digest": "da82807932b702baed76f727c696acc7131712af1e131aa622e2873d78ce1fd9",
         "package_id": "location.brain",
         "package_version": 2,
         "schema_version": "one.service_knowledge_package.v2"
@@ -66144,21 +66304,21 @@
     }
   ],
   "source_digests": {
-    "capability_graph_evolution": "1d87e718d6ba77a7455e36d9fae871a2b06cee21f543a5df0c2d0c768948e7e5",
-    "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
+    "capability_graph_evolution": "0cbd3b2efb55b21c26d5cc7397b1fa6f72f57d097745cc2ab253e440db0546ad",
+    "capability_runtime_compiler": "26e723c54a31afe510bef270963dc919ae3192b2ac1807588b7c9c9044e4db40",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "077bcc6aed9a7a20be76596566f0802272e7030f4efa1b24affcbe47edfde10a",
-    "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
-    "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
-    "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
-    "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "7eb1c5f42cd2cc815ff281ebb1609364718e7d73e38397a34c510ddcbf8645f3",
+    "kai_action_gateway": "ac4aa8b4fc848c1b5350dd0fc484037145fe36c2ec5397c6c34a64bb15ae4fe2",
+    "location_agent_manifest": "5d5a0b62be9924c6aaf3bd61d0f7753e9f2cc8aee748a48cf20550cf17c59261",
+    "location_knowledge_package": "da82807932b702baed76f727c696acc7131712af1e131aa622e2873d78ce1fd9",
+    "location_onboarding_runtime": "30805326977c008fe5a1455e039cc8f2807b4522a7b35c35e85bff7e23434d35",
+    "location_workflow_api_contract": "e8b5f1471a8ff3a3c44313dd7c8347d4dd3d3fec40c54f72a65743b02c0fb8a9",
+    "product_agent_registry": "bce1277a85cc6c11549cfb0c01eb970e0d7c48b22b7f07f5537e141b27aee8dc",
     "route_orchestration_index": "071d4654fef6adb5ab526099b62404bb58042b9314f6194f5e1661348c689442",
-    "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
+    "service_knowledge_packages": "c168f496fff4ca3feaa5d9fa93cf64b6493ffbf10da1c6d86c8694a070f455b6"
   },
-  "source_revision": "9a4ee16f96510735",
+  "source_revision": "46cf37005a39dd75",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "9a4ee16f96510735",
+    "current_graph_revision": "46cf37005a39dd75",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -66562,6 +66722,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -67119,6 +67280,7 @@
           "975965c04f634896",
           "975c67f5a9788e64",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -67467,6 +67629,7 @@
           "975965c04f634896",
           "975c67f5a9788e64",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -68317,6 +68480,7 @@
           "985f269cad82aa7c",
           "9901faaed410026a",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -68798,6 +68962,7 @@
           "969e0e7ab203e4c0",
           "975965c04f634896",
           "99f0472c14b82aea",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -69742,6 +69907,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -70438,6 +70604,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -70727,7 +70894,7 @@
         ],
         "migration_required_graph_revisions": [],
         "rejected_graph_revisions": [],
-        "workflow_digest": "2039f4f18867cdd3152a48a9494eb1e0d8fd11cc91d4b57ae548141ad1978f4e",
+        "workflow_digest": "8a0384f3d34392a9f46106dfb2533f776f4fefba475d132a5111ab364889a29e",
         "workflow_id": "workflow.setup.location",
         "workflow_version": 2
       },
@@ -71132,6 +71299,7 @@
           "9901faaed410026a",
           "99f0472c14b82aea",
           "99f8c9ff56a09d49",
+          "9a4ee16f96510735",
           "9a5c97f52fe29676",
           "9a7cf8661130af69",
           "9a963197f59b07a1",
@@ -74974,7 +75142,7 @@
         "package_id": "location.brain",
         "package_version": 2,
         "schema_version": "one.service_knowledge_package.v2",
-        "source_digest": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4"
+        "source_digest": "da82807932b702baed76f727c696acc7131712af1e131aa622e2873d78ce1fd9"
       },
       "knowledge_projection": {
         "allowed_fact_keys": [
@@ -75197,7 +75365,7 @@
           }
         ],
         "initial_step_id": "location.onboarding.preflight",
-        "knowledge_package_digest": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
+        "knowledge_package_digest": "da82807932b702baed76f727c696acc7131712af1e131aa622e2873d78ce1fd9",
         "knowledge_package_id": "location.brain",
         "knowledge_package_version": 2,
         "migrations": [

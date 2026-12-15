@@ -433,6 +433,36 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
     expect(onSendOpaqueMessage).toHaveBeenCalledExactlyOnceWith(formatAnswerRequestReference(UUID_V7_BUNDLE), expect.any(String));
   });
 
+  it.each(["123456", "1234567", " 1234567 "])("blocks an undersized question (%s) before contacting the service", question => {
+    const create = vi.spyOn(AnswerRequestService, "create");
+    const onSend = vi.fn();
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={vi.fn()}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSend} />);
+    const input = screen.getByRole("textbox", { name: "Your question" });
+    fireEvent.change(input, { target: { value: question } });
+    expect(input).toHaveAttribute("minlength", "8");
+    expect(input).toHaveAccessibleDescription("Use at least 8 characters.");
+    const send = screen.getByRole("button", { name: "Send request" });
+    expect(send).toBeDisabled();
+    fireEvent.click(send);
+    expect(create).not.toHaveBeenCalled();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("sends a question at the service's eight-character minimum", async () => {
+    const create = vi.spyOn(AnswerRequestService, "create").mockResolvedValue({
+      requestId: UUID_V7_BUNDLE,
+    } as Awaited<ReturnType<typeof AnswerRequestService.create>>);
+    const onSend = vi.fn(async () => undefined);
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={vi.fn()}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSend} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Your question" }), { target: { value: " 12345678 " } });
+    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith("firebase-id-token", "peer-ref-1",
+      expect.objectContaining({ question: "12345678" }), expect.any(Object));
+  });
+
   it("explains a short request without sending it and keeps Cancel available", () => {
     const create = vi.spyOn(AnswerRequestService, "create");
     const onOpenChange = vi.fn();
@@ -440,7 +470,7 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={vi.fn()} />);
     const input = screen.getByRole("textbox", { name: "Your question" });
     fireEvent.change(input, { target: { value: "Hi" } });
-    expect(input).toHaveAccessibleDescription("Use at least 6 characters.");
+    expect(input).toHaveAccessibleDescription("Use at least 8 characters.");
     expect(screen.getByRole("button", { name: "Send request" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
     expect(onOpenChange).toHaveBeenCalledWith(false);
