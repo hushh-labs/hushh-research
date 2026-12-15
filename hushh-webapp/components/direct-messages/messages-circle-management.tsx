@@ -197,6 +197,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         <ArrowLeft className="size-4" aria-hidden="true" /> Back to chat
       </Button> : null}
       {circle ? <CircleDetailFlow circleId={circle.id} initialCircleSummary={circle} sessionScope={scope}
+        memberProfileOrigin={ROUTES.ONE_MESSAGES}
         currentUserId={scope.ownerId} busy={busy} reloadSignal={reload} onBack={close}
         onLoad={ports.load} onLoadOverview={ports.overview} onLoadMembersPage={ports.members}
         onRename={ports.rename} onGenerateCode={ports.generateCode} onCopyCode={ports.copyCode}

@@ -1483,8 +1483,9 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
 
-    # 1. Cold device-bridge turn omits read_portfolio_snapshot and run_portfolio_optimizer
-    # so Root One calls read_portfolio_context alone first instead of bouncing.
+    # 1. Cold and warm device-bridge turns expose identical byte-stable Finance tool declarations
+    # so Vertex prompt prefix caching stays hot across Turn 1 -> Turn 2+. Cold snapshot/optimizer
+    # calls return fail-safe `needs_portfolio_context` inside tool execution per Principle 9.
     toolset = fdt.FinanceDomainToolset()
     cold_ro = SimpleNamespace(
         state={
@@ -1493,10 +1494,10 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
             STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
         }
     )
-    cold_names = {t.name for t in await toolset.get_tools(cold_ro)}
-    assert "read_portfolio_snapshot" not in cold_names
-    assert "run_portfolio_optimizer" not in cold_names
-    assert "read_plaid_financial_posture" not in cold_names
+    cold_names = [t.name for t in await toolset.get_tools(cold_ro)]
+    assert "read_portfolio_snapshot" in cold_names
+    assert "run_portfolio_optimizer" in cold_names
+    assert "read_plaid_financial_posture" in cold_names
     assert "get_market_quotes" in cold_names
 
     # Partial in-pod financial mirror (e.g. financial.derived_v1 WITHOUT portfolio_snapshot)
@@ -1571,9 +1572,8 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     )
     merged = get_ephemeral_portfolio_mirror("owner-q3-test", "thread-q3-cold")
     assert merged is not None and "holdings" in merged and "performance" in merged
-    warm_names = {t.name for t in await toolset.get_tools(cold_ro)}
-    assert "read_portfolio_snapshot" in warm_names
-    assert "run_portfolio_optimizer" in warm_names
+    warm_names = [t.name for t in await toolset.get_tools(cold_ro)]
+    assert warm_names == cold_names
 
     # Cold portfolio_optimize route stages one-shot PortfolioOptimizerSurface for live SSE only.
     opt_ctx = SimpleNamespace(state={STATE_FINANCE_ROUTE_ID: "finance.portfolio_optimize"})
@@ -1733,3 +1733,258 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     )
     assert validated_p["performance"]["holdings_market_value"] == 391568.5
     assert validated_p["performance"]["cash_value"] == 18450.25
+
+
+@pytest.mark.asyncio
+async def test_wave1_market_refresh_policy_delta_quotes_and_logo_proxy(monkeypatch):
+    """Wave 1 (#10829/#10926): Exchange-aware session TTLs, per-symbol quote delta caching, and Hub logo proxy."""
+    import time
+
+    import httpx
+
+    from api.routes import market_quotes as mq
+    from hushh_mcp.services.market_insights_cache import market_insights_cache
+    from hushh_mcp.services.market_refresh_policy import (
+        CACHED_NON_PRICE_MARKET_OPERATIONS,
+        get_market_provider_tier_policy,
+        infer_symbol_exchange,
+        provider_company_facts_ttl_seconds,
+        provider_logo_ttl_seconds,
+    )
+
+    # 1. Exchange inference & declarative provider tier policy (positive + negative controls).
+    assert infer_symbol_exchange("INDIGO.NS") == "IN"
+    assert infer_symbol_exchange("RELIANCE.BO") == "IN"
+    assert infer_symbol_exchange("^NSEI") == "IN"
+    assert infer_symbol_exchange("VOD.L") == "UK"
+    assert infer_symbol_exchange("BTC-USD") == "24X7"
+    assert infer_symbol_exchange("AAPL") == "US"
+    assert CACHED_NON_PRICE_MARKET_OPERATIONS == frozenset({"news", "ratios", "price_targets"})
+    assert provider_company_facts_ttl_seconds() == 86400
+    assert provider_logo_ttl_seconds() == 86400
+
+    monkeypatch.setenv("KAI_MARKET_PROVIDER_TIER", "standard")
+    std_policy = get_market_provider_tier_policy()
+    monkeypatch.setenv("KAI_MARKET_PROVIDER_TIER", "institutional")
+    inst_policy = get_market_provider_tier_policy()
+    monkeypatch.setenv("KAI_MARKET_PROVIDER_TIER", "standard")
+    assert std_policy.live_quote_open_ttl_seconds == 15
+    assert inst_policy.live_quote_open_ttl_seconds < std_policy.live_quote_open_ttl_seconds
+
+    # 2. Per-symbol delta caching: 2 pre-seeded symbols + 1 missing symbol fetches ONLY the 1 missing symbol.
+    now_ts = time.time()
+    market_insights_cache.seed_entry(
+        mq.symbol_quote_cache_key("AAPL"),
+        {"symbol": "AAPL", "price": 231.5, "change_percent": 1.2, "source": "Finnhub"},
+        now_ts,
+    )
+    market_insights_cache.seed_entry(
+        mq.symbol_quote_cache_key("MSFT"),
+        {"symbol": "MSFT", "price": 448.0, "change_percent": 0.6, "source": "Finnhub"},
+        now_ts,
+    )
+    monkeypatch.setattr(mq, "_is_symbol_entry_fresh", lambda *_a, **_kw: True)
+    fetched_batches: list[list[str]] = []
+
+    async def _fake_fetch_batch(symbols, _aud, _tok):
+        fetched_batches.append(list(symbols))
+        return {
+            sym: {"symbol": sym, "price": 139.25, "change_percent": 2.4, "source": "Finnhub"}
+            for sym in symbols
+        }
+
+    monkeypatch.setattr(mq, "fetch_market_data_batch", _fake_fetch_batch)
+    delta_payload = await mq._load_delta_backed_quotes(["AAPL", "MSFT", "NVDA"], fresh_ttl=15)
+    assert fetched_batches == [["NVDA"]]
+    assert set(delta_payload["quotes"].keys()) == {"AAPL", "MSFT", "NVDA"}
+    assert delta_payload["quotes"]["NVDA"]["price"] == 139.25
+
+    # 3. First-party Hub logo proxy (/api/market/logo/{symbol}) caches 24h PNGs without leaking client IP.
+    png_bytes = b"\x89PNG\r\n\x1a\n" + (b"\x00" * 120)
+    upstream_calls: list[str] = []
+
+    class _FakeLogoClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+        async def get(self, url: str):
+            upstream_calls.append(url)
+            return httpx.Response(
+                200,
+                content=png_bytes,
+                headers={"content-type": "image/png"},
+            )
+
+    monkeypatch.setattr(mq, "market_http_client", lambda *_a, **_kw: _FakeLogoClient())
+    resp1 = await mq.public_market_logo("BRK.B.png")
+    resp2 = await mq.public_market_logo("BRK-B")
+    assert resp1.status_code == 200
+    assert resp2.status_code == 200
+    assert resp1.body == png_bytes
+    assert len(upstream_calls) == 1
+    assert "BRK-B.png" in upstream_calls[0]
+
+
+def test_wave1_symbol_scoped_404_cooldown_and_retry_after_parsing():
+    """Wave 1 (#10829): A single symbol's 404 never blacklists Finnhub/FMP globally, while 429 honors Retry-After."""
+    import httpx
+
+    from hushh_mcp.operons.kai import fetchers
+
+    with fetchers._PROVIDER_COOLDOWNS_LOCK:
+        fetchers._PROVIDER_COOLDOWNS.clear()
+
+    # Negative control: 404 on an unknown ticker scopes cooldown to pmp:not_found:BADTICKER, NOT pmp:global.
+    fetchers._mark_provider_cooldown("pmp:global", 404, symbol="BADTICKER")
+    assert not fetchers._provider_in_cooldown("pmp:global")
+    assert fetchers._provider_in_cooldown("pmp:not_found:BADTICKER")
+
+    # Positive control: 429 with Retry-After header sets global provider cooldown using server retry window.
+    resp_429 = httpx.Response(429, headers={"Retry-After": "47"})
+    assert fetchers._parse_retry_after_seconds(resp_429) == 47
+    fetchers._mark_provider_cooldown("finnhub:global", 429, response=resp_429, symbol="AAPL")
+    assert fetchers._provider_in_cooldown("finnhub:global")
+
+    with fetchers._PROVIDER_COOLDOWNS_LOCK:
+        fetchers._PROVIDER_COOLDOWNS.clear()
+
+
+@pytest.mark.asyncio
+async def test_wave1_accelerator_prefetch_openai_safety_brochure_fees_and_compaction_scrub(
+    monkeypatch,
+):
+    """Wave 1 (#10829/#10926): Prefetch consumption, non-Gemini ThinkingConfig safety, fee coercion, and compaction scrub."""
+    from types import SimpleNamespace
+
+    from google.adk.events.event import Event
+    from google.adk.events.event_actions import EventActions
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.consent_safe_summarizer import scrub_events_for_compaction
+    from hushh_mcp.one_adk.finance_accelerator_plugin import (
+        FinanceSemanticAcceleratorPlugin,
+        consume_active_finance_prefetch,
+    )
+    from hushh_mcp.one_adk.finance_domain_toolset import _coerce_string_list
+    from hushh_mcp.one_adk.semantic_prerouter import FinancePreRouteDecision
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+
+    # 1. _coerce_string_list splits comma/semicolon strings into phrases instead of single characters.
+    assert _coerce_string_list("1.00% AUM up to $2M, $250/hr planning", limit=8) == [
+        "1.00% AUM up to $2M",
+        "$250/hr planning",
+    ]
+
+    # 2. FinanceSemanticAcceleratorPlugin deduplicates shared Pod PKM prefetch, delivers quotes to tools,
+    # and skips Gemini ThinkingConfig cleanly on non-Gemini / BYOK OpenAI models (negative control).
+    pkm_calls = 0
+
+    async def _fake_quote_prefetch(_owner_id: str, _dec: FinancePreRouteDecision):
+        # Verify deadlock guard: calling consume_active_finance_prefetch inside prefetch returns None immediately.
+        assert await consume_active_finance_prefetch("public_quotes") is None
+        return {"NVDA": {"symbol": "NVDA", "price": 141.75}}
+
+    async def _fake_pkm_prefetch(_owner_id: str, _dec: FinancePreRouteDecision):
+        nonlocal pkm_calls
+        pkm_calls += 1
+        return {"portfolio_snapshot": {"total_value": 100_000}}
+
+    class _StaticRouter:
+        async def classify(self, _query: str, *, allow_phase4_flywheel: bool = False):
+            return FinancePreRouteDecision(
+                route_id="finance.market_quote",
+                matched_routes=("finance.market_quote",),
+                score=0.94,
+                threshold=0.78,
+                thinking_level="LOW",
+                layer3_slice="market_quote",
+                prefetch_targets=("public_quotes", "pod_pkm_portfolio"),
+                extracted_tickers=("NVDA",),
+                elapsed_ms=1.2,
+            )
+
+    plugin = FinanceSemanticAcceleratorPlugin(
+        router=_StaticRouter(),  # type: ignore[arg-type]
+        prefetchers={
+            "public_quotes": _fake_quote_prefetch,
+            "pod_pkm_portfolio": _fake_pkm_prefetch,
+        },
+    )
+    inv_ctx = SimpleNamespace(
+        invocation_id="inv-wave1-test",
+        user_id="owner-wave1",
+        user_content=genai_types.Content(
+            role="user", parts=[genai_types.Part.from_text(text="NVDA live quote")]
+        ),
+        session=SimpleNamespace(user_id="owner-wave1", state={"hussh:user_id": "owner-wave1"}),
+    )
+    await plugin.before_run_callback(invocation_context=inv_ctx)
+
+    # Negative control: BYOK/Managed OpenAI model must NOT receive Gemini ThinkingConfig.
+    openai_req = SimpleNamespace(model="gpt-4o", config=genai_types.GenerateContentConfig())
+    await plugin.before_model_callback(
+        callback_context=SimpleNamespace(invocation_id="inv-wave1-test"),
+        llm_request=openai_req,
+    )
+    assert openai_req.config.thinking_config is None
+
+    # Positive control: supported Gemini 4 model DOES receive ThinkingConfig, and tool consumes prefetched quote.
+    gemini_req = SimpleNamespace(
+        model="gemini-4-hydrogen", config=genai_types.GenerateContentConfig()
+    )
+    await plugin.before_model_callback(
+        callback_context=SimpleNamespace(invocation_id="inv-wave1-test"),
+        llm_request=gemini_req,
+    )
+    assert gemini_req.config.thinking_config is not None
+    prefetched = await consume_active_finance_prefetch("public_quotes")
+    assert prefetched == {"NVDA": {"symbol": "NVDA", "price": 141.75}}
+    assert pkm_calls == 1
+    await plugin.after_run_callback(invocation_context=inv_ctx)
+
+    # 3. ConsentSafeEventSummarizer drops private Pod finance tool invocations while keeping public market turns.
+    private_inv_event = Event(
+        invocation_id="inv-private-pod-1",
+        author="one",
+        content=genai_types.Content(
+            role="model",
+            parts=[
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="fc-priv-1",
+                        name="read_portfolio_snapshot",
+                        args={},
+                    )
+                )
+            ],
+        ),
+        actions=EventActions(),
+    )
+    private_follow_text = Event(
+        invocation_id="inv-private-pod-1",
+        author="one",
+        content=genai_types.Content(
+            role="model",
+            parts=[genai_types.Part.from_text(text="Secret portfolio net worth $910,356.12")],
+        ),
+    )
+    public_market_event = Event(
+        invocation_id="inv-public-mkt-2",
+        author="one",
+        content=genai_types.Content(
+            role="model",
+            parts=[genai_types.Part.from_text(text="NVDA closed at $141.75 USD as_of=2026-12-14.")],
+        ),
+    )
+    lines, obs_dates, currencies = scrub_events_for_compaction(
+        [private_inv_event, private_follow_text, public_market_event]
+    )
+    assert len(lines) == 1
+    assert "910,356.12" not in lines[0]
+    assert "NVDA closed at $141.75 USD" in lines[0]
+    assert "2026-12-14" in obs_dates
+    assert "USD" in currencies
