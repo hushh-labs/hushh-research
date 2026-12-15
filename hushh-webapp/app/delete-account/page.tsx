@@ -43,7 +43,7 @@ export default function DeleteAccountPage() {
         <p className={bodyText}>
           This page explains how to delete your Hussh One account and the
           information linked to it. It applies to the Hussh One app on Android
-          and iPhone and to one.hushh.ai. Deleting your account can’t be undone.
+          and iPhone and to one.hussh.ai. Deleting your account can’t be undone.
         </p>
 
         <h2 className={sectionHeading}>Delete it in the app</h2>

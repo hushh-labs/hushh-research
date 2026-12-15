@@ -36,6 +36,10 @@ describe("Public account deletion page (Google Play Delete account URL)", () => 
     expect(screen.getByText(/never ask for your sign-in password, your vault password/)).toBeTruthy();
     expect(screen.getByRole("heading", { name: "What we may keep" })).toBeTruthy();
 
+    // E2 (#11034): names the app at its current address, not the legacy one.
+    expect(container.textContent).toContain("one.hussh.ai");
+    expect(container.textContent).not.toContain("one.hushh.ai");
+
     // No self-service deletion without authentication.
     expect(container.querySelector("form, input, button")).toBeNull();
   });
