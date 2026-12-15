@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
 import { registerPeriodicTask } from "@/lib/perf/idle-scheduler";
 
@@ -36,6 +36,7 @@ type ClockStore = {
   value: number;
   listeners: Set<() => void>;
   unregister: (() => void) | null;
+  onVisibilityChange: (() => void) | null;
 };
 
 const clocks = new Map<number, ClockStore>();
@@ -43,14 +44,31 @@ const clocks = new Map<number, ClockStore>();
 function clockFor(intervalMs: number): ClockStore {
   let store = clocks.get(intervalMs);
   if (!store) {
-    store = { value: Date.now(), listeners: new Set(), unregister: null };
+    store = {
+      value: Date.now(),
+      listeners: new Set(),
+      unregister: null,
+      onVisibilityChange: null,
+    };
     clocks.set(intervalMs, store);
   }
   return store;
 }
 
+/**
+ * Push a fresh timestamp into the shared `intervalMs` clock immediately (for
+ * example when a countdown hits zero or a user re-enters a confirm step).
+ */
+export function syncCoarseClock(intervalMs: number, now = Date.now()): void {
+  const store = clocks.get(intervalMs);
+  if (!store || store.value === now) return;
+  store.value = now;
+  for (const notify of store.listeners) notify();
+}
+
 function subscribeClock(intervalMs: number, listener: () => void): () => void {
   const store = clockFor(intervalMs);
+  store.value = Date.now();
   store.listeners.add(listener);
   if (!store.unregister) {
     store.unregister = registerPeriodicTask({
@@ -62,24 +80,43 @@ function subscribeClock(intervalMs: number, listener: () => void): () => void {
       },
     });
   }
+  if (!store.onVisibilityChange && typeof document !== "undefined") {
+    store.onVisibilityChange = () => {
+      if (document.visibilityState === "visible") syncCoarseClock(intervalMs);
+    };
+    document.addEventListener("visibilitychange", store.onVisibilityChange);
+  }
   return () => {
     store.listeners.delete(listener);
-    if (store.listeners.size === 0 && store.unregister) {
-      store.unregister();
-      store.unregister = null;
+    if (store.listeners.size === 0) {
+      if (store.unregister) {
+        store.unregister();
+        store.unregister = null;
+      }
+      if (store.onVisibilityChange && typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", store.onVisibilityChange);
+        store.onVisibilityChange = null;
+      }
     }
   };
 }
 
 /**
- * A "now" that advances every `intervalMs` on the shared idle clock, for
- * relative-time labels and staleness checks. Every consumer of the same
- * interval shares one timer and one wake, instead of each holding a
- * `setInterval(() => setNow(Date.now()))` of its own.
+ * Shared coarse "now" aligned to `intervalMs` on the idle scheduler. Resyncs
+ * immediately on `visibilitychange` and when `enabled` turns true.
  */
-export function useCoarseClock(intervalMs: number): number {
+export function useCoarseClock(
+  intervalMs: number,
+  options: { enabled?: boolean } = {},
+): number {
+  const { enabled = true } = options;
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      enabled ? subscribeClock(intervalMs, listener) : () => {},
+    [enabled, intervalMs],
+  );
   return useSyncExternalStore(
-    (listener) => subscribeClock(intervalMs, listener),
+    subscribe,
     () => clockFor(intervalMs).value,
     () => clockFor(intervalMs).value,
   );

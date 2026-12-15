@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -7,6 +8,7 @@ import {
   registerPeriodicTask,
   resetIdleSchedulerForTests,
 } from "@/lib/perf/idle-scheduler";
+import { syncCoarseClock, useCoarseClock } from "@/lib/perf/use-periodic-task";
 
 /**
  * One wake for everything that is due, aligned to the interval, after a frame, never
@@ -98,5 +100,38 @@ describe("idle scheduler", () => {
     expect(ran).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(5_100);
     expect(ran).toHaveBeenCalledTimes(2);
+  });
+
+  it("useCoarseClock resyncs immediately on visibilitychange and skips timers while disabled", async () => {
+    const { result, rerender, unmount } = renderHook(
+      ({ enabled }) => useCoarseClock(30_000, { enabled }),
+      { initialProps: { enabled: false } },
+    );
+    expect(idleSchedulerTaskIds()).toEqual([]);
+
+    vi.advanceTimersByTime(10_000);
+    const expectedOnEnable = Date.now();
+    rerender({ enabled: true });
+    expect(idleSchedulerTaskIds()).toEqual(["coarse-clock:30000"]);
+    expect(result.current).toBe(expectedOnEnable);
+
+    // Returning from background before the 30s tick must refresh immediately.
+    visibility = "hidden";
+    vi.advanceTimersByTime(4_000);
+    visibility = "visible";
+    const expectedOnReturn = Date.now();
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(result.current).toBe(expectedOnReturn);
+
+    // Explicit sync pushes an exact timestamp to all subscribers.
+    act(() => {
+      syncCoarseClock(30_000, expectedOnReturn + 1234);
+    });
+    expect(result.current).toBe(expectedOnReturn + 1234);
+
+    unmount();
+    expect(idleSchedulerTaskIds()).toEqual([]);
   });
 });
