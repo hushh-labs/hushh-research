@@ -2409,7 +2409,11 @@ export function AgentChatWorkspace({
   const isToolWorking = activeFrontendToolCount > 0;
   const isPkmMemoryWorking = activePkmToolCount > 0;
   const isVisiblePkmMemoryWorking = visiblePkmToolCount > 0;
-  const appOpening = useAppOpening();
+  const appOpening = useAppOpening(
+    isChatLoading || isStreaming || voiceActive || chatWake.isChecking ||
+      chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "awake" ||
+      chatWake.livePresence === "gone",
+  );
   const replyJustFinished = useCompletionHold(isStreaming, hasResponseOutput);
   const milestoneMoment = useMilestoneMoment();
   // Waiting on a helper (Google's sign-in) or on the person's confirmation.
