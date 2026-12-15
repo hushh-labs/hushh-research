@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Globe,
   SpinnerGapIcon as Loader2,
   TrashIcon as Trash2,
 } from "@/components/icons";

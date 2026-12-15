@@ -481,23 +481,24 @@ function ensureSettingsIconGlobalGuards() {
   });
   if (typeof window.matchMedia === "function") {
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    mq.addEventListener("change", () => {
+    mq?.addEventListener?.("change", () => {
       if (mq.matches) drainAll();
     });
   }
 }
 
 function isReducedMotionActive(): boolean {
-  return (
+  return Boolean(
     typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)")?.matches,
   );
 }
 
 /**
  * Zero-rerender, O(1)-listener single-cycle hover/focus/tap-start latch for SettingsRow glyphs.
- * Mutates only data attributes on the row shell so neither row copy nor trailing controls rerender.
+ * Mutates only data attributes on the row shell via event.currentTarget so zero refs are read
+ * during render and neither row copy nor trailing controls rerender.
  */
 export function useSettingsRowIconMotion<T extends HTMLElement = HTMLDivElement>(
   enabled: boolean,
@@ -506,6 +507,7 @@ export function useSettingsRowIconMotion<T extends HTMLElement = HTMLDivElement>
   const timerRef = useRef<number>(0);
   const playingRef = useRef(false);
   const ownsShortcutAttrRef = useRef(false);
+  const finishRef = useRef<() => void>(() => {});
 
   const finish = useCallback(() => {
     if (timerRef.current) {
@@ -513,7 +515,7 @@ export function useSettingsRowIconMotion<T extends HTMLElement = HTMLDivElement>
       timerRef.current = 0;
     }
     playingRef.current = false;
-    activeSettingsIconFinishes.delete(finish);
+    activeSettingsIconFinishes.delete(finishRef.current);
     const row = rowRef.current;
     if (!row) return;
     row.removeAttribute(SETTINGS_ICON_PLAYING_ATTR);
@@ -523,52 +525,56 @@ export function useSettingsRowIconMotion<T extends HTMLElement = HTMLDivElement>
     }
   }, []);
 
-  useEffect(() => () => finish(), [finish]);
+  useEffect(() => {
+    finishRef.current = finish;
+    return () => finish();
+  }, [finish]);
 
-  const start = useCallback(() => {
-    if (!enabled || playingRef.current) return;
-    const row = rowRef.current;
-    if (!row || typeof document === "undefined" || document.hidden || isReducedMotionActive()) {
-      return;
-    }
-    ensureSettingsIconGlobalGuards();
-    playingRef.current = true;
-    activeSettingsIconFinishes.add(finish);
-    row.setAttribute(SETTINGS_ICON_PLAYING_ATTR, "true");
-    if (!row.querySelector("[data-weave-loop]")) {
-      ownsShortcutAttrRef.current = true;
-      row.setAttribute(SHORTCUT_ICON_PLAYING_ATTR, "true");
-    }
-    timerRef.current = window.setTimeout(finish, SETTINGS_ICON_CYCLE_CLEAR_MS);
-  }, [enabled, finish]);
+  const start = useCallback(
+    (row: T | null) => {
+      if (!enabled || playingRef.current || !row) return;
+      if (typeof document === "undefined" || document.hidden || isReducedMotionActive()) {
+        return;
+      }
+      rowRef.current = row;
+      ensureSettingsIconGlobalGuards();
+      playingRef.current = true;
+      finishRef.current = finish;
+      activeSettingsIconFinishes.add(finishRef.current);
+      row.setAttribute(SETTINGS_ICON_PLAYING_ATTR, "true");
+      if (!row.querySelector("[data-weave-loop]")) {
+        ownsShortcutAttrRef.current = true;
+        row.setAttribute(SHORTCUT_ICON_PLAYING_ATTR, "true");
+      }
+      timerRef.current = window.setTimeout(finish, SETTINGS_ICON_CYCLE_CLEAR_MS);
+    },
+    [enabled, finish],
+  );
 
-  return {
-    rowRef,
-    motionProps: enabled
-      ? {
-          onPointerEnter: (event: PointerEvent<T>) => {
-            if (event.pointerType !== "touch") start();
-          },
-          onPointerDownCapture: () => {
-            start();
-          },
-          onTouchStartCapture: () => {
-            start();
-          },
-          onFocusCapture: (event: FocusEvent<T>) => {
-            if (
-              event.target instanceof Element &&
-              event.target.matches(":focus-visible")
-            ) {
-              start();
-            }
-          },
-          onClickCapture: () => {
-            start();
-          },
-        }
-      : {},
-  };
+  return enabled
+    ? {
+        onPointerEnter: (event: PointerEvent<T>) => {
+          if (event.pointerType !== "touch") start(event.currentTarget);
+        },
+        onPointerDownCapture: (event: PointerEvent<T>) => {
+          start(event.currentTarget);
+        },
+        onTouchStartCapture: (event: React.TouchEvent<T>) => {
+          start(event.currentTarget);
+        },
+        onFocusCapture: (event: FocusEvent<T>) => {
+          if (
+            event.target instanceof Element &&
+            event.target.matches(":focus-visible")
+          ) {
+            start(event.currentTarget);
+          }
+        },
+        onClickCapture: (event: MouseEvent<T>) => {
+          start(event.currentTarget);
+        },
+      }
+    : {};
 }
 
 export function SettingsRow({
@@ -656,7 +662,7 @@ export function SettingsRow({
   const resolvedAsChild = asChild && isValidElement(children);
   const isInteractive =
     !disabled && (typeof onClick === "function" || resolvedAsChild);
-  const { rowRef: rowMotionRef, motionProps: rowMotionProps } =
+  const rowMotionProps =
     useSettingsRowIconMotion(!disabled && Boolean(icon || leading));
   const shouldStackTrailing = stackTrailingOnMobile && Boolean(trailing);
   const hasInteractiveTrailing =
@@ -954,7 +960,6 @@ export function SettingsRow({
       // Not a second control: the keyboard and assistive-tech surface is the
       // button inside; this only collects its bubbled clicks.
       <div
-        ref={rowMotionRef}
         className={rowShellClassName}
         {...rowDataProps}
         {...rowMotionProps}
@@ -1010,7 +1015,6 @@ export function SettingsRow({
   if (resolvedAsChild) {
     return (
       <div
-        ref={rowMotionRef}
         className={rowShellClassName}
         {...rowDataProps}
         {...rowMotionProps}
@@ -1030,7 +1034,6 @@ export function SettingsRow({
 
   return (
     <div
-      ref={rowMotionRef}
       className={rowShellClassName}
       {...rowDataProps}
       {...rowMotionProps}

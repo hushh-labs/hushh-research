@@ -577,6 +577,7 @@ export function ComputerUseTaskCard({
         className="flex w-full min-w-0 items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)] bg-foreground/[0.02] px-3.5 py-2 text-xs text-muted-foreground"
         aria-label="Browser task"
       >
+        <span className="sr-only">{receiptText} </span>
         <span className="inline-flex min-w-0 items-center gap-1.5 truncate font-medium text-foreground">
           <Globe className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="truncate">{verifiedDomain ?? "Browser"}</span>

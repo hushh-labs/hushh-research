@@ -27,7 +27,7 @@ export type NativeMemorySavedModel = Pick<PkmNaturalModel,
 
 /** A missing field is not a license to hide a control: null means retain the
  * complete authored React owner until native can represent this state. */
-export function nativeMemorySaved({ model, commerce, handle, handoff, openPayments, openSecrets }: {
+export function nativeMemorySaved({ model, commerce, handle, handoff, openPayments, openSecrets: _openSecrets }: {
   model: NativeMemorySavedModel;
   mirror?: LiveMirrorViewState;
   commerce: MemoryCommerceSummaryModel;

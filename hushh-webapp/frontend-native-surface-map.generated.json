@@ -9963,7 +9963,20 @@
           "out_of_scope_behavior": "Answer naturally without inventing a control."
         }
       },
-      "native": null,
+      "native": {
+        "route": "/one/vault",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fvault",
+        "expectedMarker": "native-route-one-vault",
+        "expectedRoute": "/one/vault",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded",
+          "empty-valid",
+          "unavailable-valid"
+        ]
+      },
       "shell": {
         "app_page_shell": true,
         "page_header": true,
@@ -11897,5 +11910,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "a056e852b043441ccfba32d2190041575b03a3e51002ca78875cbba2c7d92bf2"
+  "content_sha256": "5c5d565ffaf9bd049e7a3d054528872e83900b88d42f9f5f610b3b4053b25d89"
 }

@@ -30,14 +30,11 @@ import { isNative } from "@/lib/capacitor/platform";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { backendPhoneIsMissing } from "@/lib/auth/phone-identity";
 import {
-  Bell,
   KeyRound,
-  MessageSquareIcon as MessageSquare,
   WarningIcon as AlertTriangle,
   SpinnerGapIcon as Loader2,
   ArrowsClockwiseIcon as RefreshCw,
 } from "@/components/icons";
-import { FinanceAgentIcon } from "@/components/icons/agents";
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import accountStyles from "@/components/profile/profile-your-account.module.css";
 import auxiliaryTabStyles from "@/components/profile/profile-auxiliary-tabs.module.css";
@@ -99,7 +96,6 @@ import {
 } from "@/components/profile/profile-stack-navigator";
 import { ProfileKaiPreferencesPanel } from "@/components/profile/profile-kai-preferences-panel";
 import { CommunicationPreferencesSection } from "@/components/profile/communication-preferences-section";
-import { Brain } from "@/components/icons";
 import { AccountCloudCleanup } from "@/components/profile/account-cloud-cleanup";
 import { accountCleanupProvider } from "@/lib/services/account-cloud-cleanup";
 import { GeminiRuntimeSettingsView, useGeminiRuntimeSettingsModel } from "@/components/connections/gemini-runtime-settings-card";

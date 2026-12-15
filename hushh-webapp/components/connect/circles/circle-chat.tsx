@@ -195,15 +195,12 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
 
   const alertsControl = open && state && !revoked ? <label className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
     <span className={chatLane ? "sr-only" : undefined}>Alerts</span>
-    <Switch size="ios" aria-label="Chat alerts" checked={!state.muted} aria-busy={muting}
+    <Switch size="ios" aria-label="Chat alerts" checked={!state.muted} disabled={muting} aria-busy={muting}
       title={state.muted ? "Turn on circle alerts" : "Mute circle alerts"}
       className="motion-reduce:transition-none motion-reduce:[&_[data-slot=switch-thumb]]:transition-none" onCheckedChange={async (enabled) => {
-        if (muting) return;
-        const previousMuted = state.muted;
-        setState((old) => old ? { ...old, muted: !enabled } : old);
         setMuting(true);
         try { const next = await CircleChatService.mute(session, !enabled); setState((old) => old ? { ...old, muted: next.muted } : old); }
-        catch (err) { setState((old) => old ? { ...old, muted: previousMuted } : old); setError(errorText(err)); } finally { setMuting(false); }
+        catch (err) { setError(errorText(err)); } finally { setMuting(false); }
       }} />
   </label> : null;
 

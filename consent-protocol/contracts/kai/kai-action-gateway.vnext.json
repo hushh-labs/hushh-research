@@ -20493,7 +20493,8 @@
         ],
         "screens": [
           "profile_account",
-          "profile_security"
+          "profile_security",
+          "profile_security_panel"
         ],
         "hidden_navigable": false,
         "navigation_prerequisites": [],

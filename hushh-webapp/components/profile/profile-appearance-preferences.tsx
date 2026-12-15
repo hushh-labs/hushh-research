@@ -74,9 +74,8 @@ export function ProfileAppearancePreferences({
     >
       <div className={styles.card}>
         <div
-          ref={appearanceMotion.rowRef}
           className={`${styles.row} ${styles.themeRow}`}
-          {...appearanceMotion.motionProps}
+          {...appearanceMotion}
         >
           <div className={styles.themeHeading}>
             <span className={styles.icon}>
@@ -94,9 +93,8 @@ export function ProfileAppearancePreferences({
         </div>
 
         <div
-          ref={accentMotion.rowRef}
           className={styles.row}
-          {...accentMotion.motionProps}
+          {...accentMotion}
         >
           <span className={styles.icon}>
             <ProfilePreferenceAccentIcon />
@@ -149,9 +147,8 @@ export function ProfileAppearancePreferences({
         </div>
 
         <div
-          ref={reasoningMotion.rowRef}
           className={styles.row}
-          {...reasoningMotion.motionProps}
+          {...reasoningMotion}
         >
           <span className={styles.icon}>
             <ProfilePreferenceReasoningIcon />
@@ -172,11 +169,10 @@ export function ProfileAppearancePreferences({
         </div>
 
         <button
-          ref={aiMotion.rowRef}
           type="button"
           className={`${styles.row} ${styles.action}`}
           onClick={onGeminiClick}
-          {...aiMotion.motionProps}
+          {...aiMotion}
         >
           <span className={styles.icon}>
             <ProfilePreferenceAiConnectionIcon />
@@ -188,11 +184,10 @@ export function ProfileAppearancePreferences({
         </button>
 
         <button
-          ref={voiceMotion.rowRef}
           type="button"
           className={`${styles.row} ${styles.action}`}
           onClick={onVoiceClick}
-          {...voiceMotion.motionProps}
+          {...voiceMotion}
         >
           <span className={styles.icon}>
             <ProfilePreferenceVoiceIcon />

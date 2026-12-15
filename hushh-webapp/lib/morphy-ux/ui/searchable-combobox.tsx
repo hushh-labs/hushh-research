@@ -81,9 +81,12 @@ export function MorphyCombobox({
   const searchInputRef = React.useRef<HTMLInputElement | null>(null);
   const listRef = React.useRef<HTMLDivElement | null>(null);
   const latestOnValueChange = React.useRef(onValueChange);
-  latestOnValueChange.current = onValueChange;
   const latestValue = React.useRef(value);
-  latestValue.current = value;
+
+  React.useLayoutEffect(() => {
+    latestOnValueChange.current = onValueChange;
+    latestValue.current = value;
+  }, [onValueChange, value]);
 
   // Preserve compatibility with DOM change-event dispatches in automated tests
   // while keeping zero native <select> elements in the rendered UI.

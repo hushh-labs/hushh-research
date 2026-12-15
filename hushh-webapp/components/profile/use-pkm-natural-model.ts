@@ -155,7 +155,7 @@ export function usePkmNaturalModel({
   locationMemoryId = null,
 }: PkmNaturalModelOptions = {}) {
   const router = useRouter();
-  const rawPathname = typeof usePathname === "function" ? usePathname() : ROUTES.PKM;
+  const rawPathname = usePathname();
   const activePathname = normalizeStaticExportPathname(rawPathname ?? ROUTES.PKM);
   const syncsCategoryWithUrl = view === "home" && activePathname === ROUTES.PKM;
   const { user, userId: applicationOwnerId, loading: authLoading, sessionVerificationRequired } = useAuth();
