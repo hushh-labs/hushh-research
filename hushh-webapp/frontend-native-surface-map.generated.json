@@ -259,6 +259,10 @@
       "file": "app/api/kai/[...path]/route.ts"
     },
     {
+      "template": "/api/market/logo/{symbol}",
+      "file": "app/api/market/logo/[symbol]/route.ts"
+    },
+    {
       "template": "/api/market/quotes",
       "file": "app/api/market/quotes/route.ts"
     },
@@ -11839,5 +11843,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "eec238146333ecc71a2e31095068d4d3188c1643a361d01050341a547373ca31"
+  "content_sha256": "3a2beea545a2e63b1a09a6008cedc1f04d8fc126cc2ddc9b567561d1ad6ac132"
 }

@@ -124,6 +124,11 @@ async def _load_advisors_state(owner_id: str) -> dict[str, Any]:
     port = _advisors_port.get()
     if port is not None:
         return await port.read_advisors(owner_id)
+    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
+
+    prefetched = await consume_active_finance_prefetch("advisors_feed", expected_owner_id=owner_id)
+    if isinstance(prefetched, dict):
+        return dict(prefetched)
     if pod_mode():
         return await OwnerFeedAdvisorsPort().read_advisors(owner_id)
     from hushh_mcp.services.pod_data_door import _read_advisors, project_advisors_state
