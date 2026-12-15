@@ -29,7 +29,7 @@ export function HistoryConnectorsPage({ open, native, owner, context, onBack, on
     lastConnector.current = connector;
     if (!open || native || external) return;
     if (connector) {
-      scroll.current?.scrollTo({ top: 0, behavior: "instant" });
+      if (scroll.current) scroll.current.scrollTop = 0;
       detailTitle.current?.focus({ preventScroll: true });
       return;
     }
