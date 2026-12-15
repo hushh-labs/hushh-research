@@ -541,7 +541,6 @@ export function SwipeViews({
   const renderedHeightRef = useRef<number | null>(null);
   const heightFloorRef = useRef<number | null>(null);
   const measuredValueRef = useRef<string | null>(null);
-  const [heightSettling, setHeightSettling] = useState(false);
   // Bumped on settle so the measurement effect re-runs and releases the floor.
   const [heightSettleTick, setHeightSettleTick] = useState(0);
 
@@ -599,10 +598,8 @@ export function SwipeViews({
           heightFloorRef.current ?? 0,
           renderedHeightRef.current,
         );
-        setHeightSettling(false);
       } else {
         heightFloorRef.current = null;
-        setHeightSettling(false);
       }
     }
 
@@ -770,7 +767,6 @@ export function SwipeViews({
   const releaseHeightFloor = useCallback(() => {
     if (heightFloorRef.current === null) return;
     heightFloorRef.current = null;
-    setHeightSettling(true);
     setHeightSettleTick((tick) => tick + 1);
   }, []);
 
@@ -1099,15 +1095,10 @@ export function SwipeViews({
         if (event.key === "Enter" || event.key === " ") releaseDragClick(event);
       } : undefined}
       data-swipe-views-height-mode={heightMode}
-      data-swipe-views-height-settling={
-        heightMode === "active" && heightSettling ? "true" : undefined
-      }
       data-no-auto-fade="true"
       className={cn(
         // Hidden overflow still scrolls when a field gains focus mid-flight,
         // creating a second horizontal offset outside Embla's ownership.
-        // Height releases in one commit after the outgoing pane clears rather
-        // than running a per-frame layout animation (`transition-[height]`).
         "w-full min-h-0 overflow-hidden supports-[overflow:clip]:overflow-clip",
         className,
       )}

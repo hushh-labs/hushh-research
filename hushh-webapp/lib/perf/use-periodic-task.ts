@@ -71,18 +71,8 @@ export function syncCoarseClock(intervalMs: number, now = Date.now()): void {
 
 function subscribeClock(intervalMs: number, listener: () => void): () => void {
   const store = clockFor(intervalMs);
-  const now = Date.now();
-  if (store.listeners.size > 0) {
-    // Resync already-mounted sibling subscribers alongside a newly enabled
-    // consumer so two views sharing an interval stay on the same clock.
-    syncCoarseClock(intervalMs, now);
-  } else {
-    store.value = now;
-  }
+  syncCoarseClock(intervalMs);
   store.listeners.add(listener);
-  // Register visibilitychange before registerPeriodicTask so this handler runs
-  // first and pushes nextAt forward via markPeriodicTaskRan, avoiding a second
-  // afterFrame wake from idle-scheduler's own resume listener.
   if (!store.onVisibilityChange && typeof document !== "undefined") {
     store.onVisibilityChange = () => {
       if (document.visibilityState === "visible") {
@@ -96,10 +86,7 @@ function subscribeClock(intervalMs: number, listener: () => void): () => void {
     store.unregister = registerPeriodicTask({
       id: `coarse-clock:${intervalMs}`,
       intervalMs,
-      run: () => {
-        store.value = Date.now();
-        for (const notify of store.listeners) notify();
-      },
+      run: () => syncCoarseClock(intervalMs),
     });
   }
   return () => {
