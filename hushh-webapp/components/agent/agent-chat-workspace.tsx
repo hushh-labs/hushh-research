@@ -5872,6 +5872,10 @@ export function AgentChatWorkspace({
       }
       // A turn the person left is still running server-side: read fresh
       // history rather than the cache, and show it as in progress.
+      // A cached list can already be ready while the first Main transcript is pending.
+      if (targetConversationId === snapshotMainId && conversationIdRef.current === null) {
+        setIsLoadingHistory(true);
+      }
       const reattaching = isAgentTurnWatched(applicationOwnerId, targetConversationId);
       const loadSelected = () => loadAgentChatConversationHistory({
         userId: applicationOwnerId, conversationId: targetConversationId, vaultOwnerToken, vaultKey: vaultKeyRef.current ?? "",
@@ -5886,6 +5890,7 @@ export function AgentChatWorkspace({
         // It may have settled while that read was in flight; read the answer.
         if (refresh && reattaching && !isAgentTurnWatched(applicationOwnerId, targetConversationId)) stored = await loadSelected();
       } catch (error) {
+        if (!canRestoreTranscript()) return;
         if (error instanceof Error && (error as { status?: number }).status === 404) {
           clearInAppChatSelection(applicationOwnerId);
           clearAgentChatHistoryCache(applicationOwnerId, { includeDevice: true });
@@ -6053,9 +6058,10 @@ export function AgentChatWorkspace({
       token: string,
       isCurrent: () => boolean = () => true,
       preservePresentations = false,
-      switching = false,
+      source: "restore" | "switch" | "pinned-main" = "restore",
     ) => {
       if (!applicationOwnerId) return;
+      const switching = source === "switch";
       const chatEpoch = chatSessionRef.current.value;
       const isSamePinnedConversation =
         lastInitialPinnedConversationIdRef.current !== null &&
@@ -6075,7 +6081,7 @@ export function AgentChatWorkspace({
           force: switching,
         });
       } catch (error) {
-        if (switching) throw error;
+        if (source !== "restore") throw error;
         if (error instanceof Error && (error as { status?: number }).status === 404) {
           if (!isCurrent() || !chatSessionRef.current.isCurrent(chatEpoch)) return;
           clearInAppChatSelection(applicationOwnerId);
@@ -6103,7 +6109,11 @@ export function AgentChatWorkspace({
       ) {
         initialBottomPinPendingRef.current = true;
       }
-      updateConversationId(nextConversationId);
+      if (source === "pinned-main") {
+        restoreHistoryConversation(nextConversationId, pinnedOneConversationIdRef.current);
+      } else {
+        updateConversationId(nextConversationId);
+      }
       const nextMessages = restored.length > 0 ? restored : [createGreetingMessage()];
       const keepOneStreamCards =
         preservePresentations ||
@@ -6129,6 +6139,7 @@ export function AgentChatWorkspace({
     },
     [
       clearTranscriptProgrammaticScroll,
+      restoreHistoryConversation,
       restorePendingMcpReviews,
       updateConversationId,
       applicationOwnerId,
@@ -6395,7 +6406,7 @@ export function AgentChatWorkspace({
       abortAgentTurnWork();
       setIsLoadingHistory(true);
       try {
-        await restoreConversationMessages(nextConversationId, token, () => true, false, true);
+        await restoreConversationMessages(nextConversationId, token, () => true, false, "switch");
       } catch {
         if (chatSessionRef.current.isCurrent(chatEpoch)) toast.error("Could not load Agent chat.");
       } finally {
@@ -6581,30 +6592,41 @@ export function AgentChatWorkspace({
     return count;
   }, [messages]);
 
+  // The initial restore publishes the list before its transcript. Selecting Main as
+  // a switch here would retire that read and discard edits in the provisional editor.
   useEffect(() => {
     if (
-      isPuppySurface ||
-      !isVaultUnlocked ||
-      !isOneStreamDraft ||
-      conversationId !== null ||
-      !pinnedOneConversationId ||
-      isChatLoading ||
-      isStreaming ||
-      historyInteractionDisabled
-    ) {
-      return;
-    }
-    void handleSelectConversation(pinnedOneConversationId);
+      isPuppySurface || !hasChatAccess || !isVaultUnlocked || !applicationOwnerId ||
+      (!historyReadyForSlot && !slotHistoryFailed) || isLoadingHistory || !isOneStreamDraft ||
+      conversationId !== null || !pinnedOneConversationId ||
+      isChatLoading || isStreaming || historyInteractionDisabled
+    ) return;
+    const listOwner = historyListOwner.current;
+    if (!listOwner || listOwner.auth.userId !== applicationOwnerId ||
+        !isValidatedAuthSessionOwnerCurrent(listOwner.auth) || !isVaultSessionEpochCurrent(listOwner.epoch) ||
+        pinnedOneConversation?.id !== pinnedOneConversationId) return;
+    const selected = selectedInAppChat(applicationOwnerId);
+    if (selected && selected !== pinnedOneConversationId) return;
+    const token = getVaultOwnerToken();
+    if (!token) return;
+    const restoreEpoch = historyRestoreEpochRef.current;
+    const chatEpoch = chatSessionRef.current.value;
+    let cancelled = false;
+    // Pending reviews still belong to Main after its ID has been bound.
+    const current = () => isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
+      isVaultSessionEpochCurrent(listOwner.epoch) &&
+      isValidatedAuthSessionOwnerCurrent(listOwner.auth) &&
+      workspaceOwnerIdRef.current === applicationOwnerId && restoreEpoch === historyRestoreEpochRef.current &&
+      isOneStreamDraftRef.current && pinnedOneConversationIdRef.current === pinnedOneConversationId &&
+      selectedInAppChat(applicationOwnerId) === selected &&
+      (conversationIdRef.current === pinnedOneConversationId || (!cancelled && conversationIdRef.current === null));
+    void restoreConversationMessages(pinnedOneConversationId, token, current, false, "pinned-main")
+      .catch(() => { if (current()) toast.error("Could not load Agent chat."); });
+    return () => { cancelled = true; };
   }, [
-    conversationId,
-    handleSelectConversation,
-    historyInteractionDisabled,
-    isChatLoading,
-    isOneStreamDraft,
-    isPuppySurface,
-    isStreaming,
-    isVaultUnlocked,
-    pinnedOneConversationId,
+    applicationOwnerId, conversationId, getVaultOwnerToken, hasChatAccess, historyInteractionDisabled,
+    historyReadyForSlot, slotHistoryFailed, pinnedOneConversation?.id, isChatLoading, isLoadingHistory, isOneStreamDraft,
+    isPuppySurface, isStreaming, isVaultUnlocked, pinnedOneConversationId, restoreConversationMessages,
   ]);
 
   const handleSidebarSelectOneStream = useCallback(() => {
