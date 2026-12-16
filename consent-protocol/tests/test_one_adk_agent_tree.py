@@ -656,6 +656,28 @@ class TestAgentTreeShape:
         assert "Submit Verification Code => phone_mandate.submit_code" not in instruction
         assert "Never claim success until the correlated browser settlement" in instruction
 
+    @pytest.mark.parametrize(
+        ("surface", "expected"),
+        [
+            (None, True),
+            ("text", True),
+            ("voice", False),
+            ("scheduled", False),
+            ("typed_chat", False),
+        ],
+    )
+    def test_finance_guidance_respects_the_active_surface(self, surface, expected):
+        state = {} if surface is None else {_tree.STATE_EXECUTION_SURFACE: surface}
+        blocks = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert ("FINANCE OUTSIDE CHAT" in blocks.context) is expected
+        if expected:
+            assert "start_app_goal (analysis.start)" in blocks.context
+            assert "only with owner authorization" in blocks.context
+        state[STATE_USER_ID] = "owner"
+        signed_in = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert ("FINANCE OUTSIDE CHAT" in signed_in.context) is expected
+        assert signed_in.static_instruction == blocks.static_instruction
+
     def test_drive_lookup_guidance_is_limited_to_hub_with_unknown_access(self, monkeypatch):
         from hushh_mcp.one_adk import prompt_kernel
         from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
