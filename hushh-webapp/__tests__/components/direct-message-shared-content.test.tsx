@@ -163,7 +163,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     vi.spyOn(PersonProfileService, "getInformationRequest").mockResolvedValue({
       bundleId: SAMPLE_UUID, personRef: "peer", purpose: "Verify work email", durationSeconds: 3600,
       cancelled: true, items: [{ requestId: "r1", scopeRef: "work-email", label: "Work email", sensitivity: null, status: "cancelled" }],
-      progress: { requested_at: requestedAt, outcome: "cancelled", decided_at: cancelledAt, fields: [] },
+      progress: { requested_at: requestedAt, outcome: "cancelled", cancelled_at: cancelledAt, fields: [] },
     });
     vi.spyOn(ConsentCenterService, "getCenter").mockImplementation(async params => ({
       actor: "investor", summary: { pending: 0, active: 0, previous: 1 },
@@ -187,7 +187,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     vi.spyOn(PersonProfileService, "getInformationRequest").mockResolvedValue({
       bundleId: SAMPLE_UUID, personRef: "peer", purpose: "Verify work email", durationSeconds: 3600,
       cancelled: true, items: [{ requestId: "r1", scopeRef: "work-email", label: "Work email", sensitivity: null, status: "cancelled" }],
-      progress: { requested_at: "2026-12-13T09:00:00Z", outcome: "cancelled", decided_at: "invalid", fields: [] },
+      progress: { requested_at: "2026-12-13T09:00:00Z", outcome: "cancelled", decided_at: "2026-12-14T10:00:00Z", fields: [] },
     });
     render(<VaultContext.Provider value={createVaultContext()}>
       <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer />
@@ -205,6 +205,163 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
     );
     expect(screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`)).toBeTruthy();
     expect(screen.getByText("Live location")).toBeTruthy();
+  });
+
+  it.each([
+    { sender: true, shared: true, failure: "missing" },
+    { sender: false, shared: true, failure: "unknown" },
+    { sender: true, shared: false, failure: "error" },
+    { sender: false, shared: false, failure: "missing" },
+  ])("keeps unavailable location honest and retries ($sender/$shared/$failure)", async ({ sender, shared, failure }) => {
+    mockAuthState.userId = "user-owner";
+    const grant = {
+      id: SAMPLE_UUID, ownerUserId: "user-owner", recipientUserId: "user-peer",
+      recipientKeyId: "key", status: "active", consentScope: "location.live",
+      capabilityScopes: [], durationMode: "until_stopped",
+    };
+    const state = (status: string | null) => ({
+      ownerGrants: sender && status ? [{ ...grant, status }] : [],
+      receivedGrants: !sender && status ? [{ ...grant, status }] : [],
+    } as Awaited<ReturnType<typeof OneLocationService.getState>>);
+    const getState = vi.spyOn(OneLocationService, "getState");
+    if (failure === "error") getState.mockRejectedValueOnce(new Error("offline"));
+    else getState.mockResolvedValueOnce(state(failure === "unknown" ? "unrecognized" : null));
+    getState.mockResolvedValue(state("active"));
+    const content = <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer={sender} />;
+    render(<VaultContext.Provider value={createVaultContext()}>
+      {shared ? <DirectMessageSharedLedgerProvider>{content}</DirectMessageSharedLedgerProvider> : content}
+    </VaultContext.Provider>);
+    await screen.findByText("Unavailable", { exact: true });
+    expect(screen.queryByText("Ended", { exact: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop sharing" })).toBeNull();
+    expect(screen.getByTestId(`dm-location-share-card-${SAMPLE_UUID}`).querySelector("time")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByText("Active", { exact: true });
+    expect(getState).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["requester", "owner"])("shows mixed field access as partly shared for the %s", async role => {
+    mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
+    mockAuthState.userId = "user-recipient";
+    publishValidatedAuthSessionOwner("user-recipient");
+    const sharedAt = "2026-12-14T12:00:00Z";
+    const endsAt = "2026-12-21T12:00:00Z";
+    vi.spyOn(PersonProfileService, "getInformationRequest").mockResolvedValue({
+      bundleId: SAMPLE_UUID, personRef: "peer", purpose: "Verify work details", durationSeconds: 3600,
+      cancelled: false, items: [
+        { requestId: "r1", scopeRef: "email", label: "Work email", sensitivity: null, status: "granted" },
+        { requestId: "r2", scopeRef: "phone", label: "Work phone", sensitivity: null, status: "denied" },
+      ],
+      progress: { requested_at: "2026-12-13T09:00:00Z", outcome: "partially_granted",
+        decided_at: sharedAt, access_ends_at: endsAt, fields: [] },
+    });
+    vi.spyOn(ConsentCenterService, "getCenter").mockResolvedValue({
+      actor: "investor", summary: { pending: 0, active: 1, previous: 1 },
+      incoming_requests: [], active_grants: [{
+        id: "r1", request_id: "r1", kind: "active_grant", status: "granted", action: "CONSENT_GRANTED",
+        bundle_id: SAMPLE_UUID, bundle_label: "Work email", issued_at: Date.parse(sharedAt), expires_at: Date.parse(endsAt),
+        bundle_items: [{ request_id: "r1", label: "Work email", status: "granted" },
+          { request_id: "r2", label: "Work phone", status: "denied" }],
+      }], history: [{ id: "r2", request_id: "r2", kind: "history", status: "denied", action: "CONSENT_DENIED",
+        bundle_id: SAMPLE_UUID, bundle_label: "Work phone", issued_at: Date.parse(sharedAt) }],
+    } as Awaited<ReturnType<typeof ConsentCenterService.getCenter>>);
+    render(<VaultContext.Provider value={createVaultContext()}>
+      <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer={role === "requester"} />
+    </VaultContext.Provider>);
+    await screen.findByText("Partly shared", { exact: true });
+    expect(screen.queryByText("Shared", { selector: "span", exact: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel request" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Review & respond" })).toBeNull();
+    expect(Array.from(screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelectorAll("time"),
+      time => time.dateTime)).toEqual([new Date(sharedAt).toISOString(), new Date(endsAt).toISOString()]);
+    expect(screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelector("time")?.parentElement?.textContent)
+      .toMatch(role === "requester" ? /^Decided / : /^Shared /);
+  });
+
+  it("retires a location retry across same-account reauthentication", async () => {
+    mockAuthState.userId = "user-owner";
+    publishValidatedAuthSessionOwner("user-owner");
+    type State = Awaited<ReturnType<typeof OneLocationService.getState>>;
+    let finishOld!: (state: State) => void;
+    const active = { ownerGrants: [{
+      id: SAMPLE_UUID, ownerUserId: "user-owner", recipientUserId: "peer", recipientKeyId: "key",
+      status: "active", consentScope: "location.live", capabilityScopes: [], durationMode: "until_stopped",
+    }], receivedGrants: [] } as State;
+    const getState = vi.spyOn(OneLocationService, "getState")
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockResolvedValue(active);
+    render(<VaultContext.Provider value={createVaultContext()}>
+      <DirectMessageSharedContent content={formatLocationShareReference(SAMPLE_UUID)} senderIsViewer />
+    </VaultContext.Provider>);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(getState).toHaveBeenCalledTimes(2));
+    act(() => {
+      publishValidatedAuthSessionOwner(null);
+      publishValidatedAuthSessionOwner("user-owner");
+    });
+    await screen.findByText("Active", { exact: true });
+    expect(getState).toHaveBeenCalledTimes(3);
+    await act(async () => finishOld({ ownerGrants: [], receivedGrants: [] } as State));
+    expect(screen.getByText("Active", { exact: true })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retrying…" })).toBeNull();
+  });
+
+  it.each(["unavailable", "incomplete"])("never turns an %s consent projection into a pending request action", async state => {
+    mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
+    mockAuthState.userId = "user-recipient";
+    publishValidatedAuthSessionOwner("user-recipient");
+    vi.spyOn(ConsentCenterService, "getCenter").mockResolvedValue({
+      actor: "investor", summary: { pending: 0, active: 0, previous: 1 },
+      incoming_requests: [{
+        id: "unknown", request_id: null, kind: "incoming_request", status: "preparing", action: "",
+        bundle_id: SAMPLE_UUID, bundle_complete: state !== "incomplete",
+        bundle_items: [{ request_id: "r1", label: "Work email", status: state === "incomplete" ? "pending" : "unavailable" }],
+      }],
+      active_grants: [], history: [],
+    } as Awaited<ReturnType<typeof ConsentCenterService.getCenter>>);
+    render(<VaultContext.Provider value={createVaultContext()}>
+      <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer={false} />
+    </VaultContext.Provider>);
+    await screen.findByText("Unavailable", { exact: true });
+    expect(screen.queryByRole("link", { name: "Review & respond" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel request" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+  });
+
+  it.each(["stale", "current"])("reconciles %s grouped fields with revocation history before showing access", async version => {
+    mockAuthState.user = { getIdToken: vi.fn(async () => "firebase-id-token") };
+    mockAuthState.userId = "user-recipient";
+    publishValidatedAuthSessionOwner("user-recipient");
+    const grant = (requestId: string, expiresAt: string) => ({
+      id: requestId, request_id: requestId, kind: "active_grant", status: "granted", action: "CONSENT_GRANTED",
+      bundle_id: SAMPLE_UUID, issued_at: Date.parse("2026-12-14T12:00:00Z"), expires_at: Date.parse(expiresAt),
+    });
+    vi.spyOn(ConsentCenterService, "getCenter").mockImplementation(async params => ({
+      actor: "investor", summary: { pending: 0, active: 1, previous: 1 },
+      incoming_requests: params.view === "incoming" ? [{
+        id: "bundle", request_id: null, kind: "incoming_request", status: "pending", action: "",
+        bundle_id: SAMPLE_UUID, bundle_items: [
+          { request_id: "r1", label: "Email", status: "granted" },
+          { request_id: "r2", label: "Phone", status: version === "stale" ? "pending" : "revoked" },
+        ],
+      }] : [],
+      active_grants: params.view === "incoming"
+        ? [grant("r1", "2026-12-20T12:00:00Z"), grant("r2", "2026-12-30T12:00:00Z")] : [],
+      history: params.view === "history" ? [{
+        id: "revoked-r2", request_id: "r2", kind: "history", status: "revoked", action: "REVOKED",
+        bundle_id: SAMPLE_UUID, issued_at: Date.parse("2026-12-15T12:00:00Z"),
+      }] : [],
+    } as Awaited<ReturnType<typeof ConsentCenterService.getCenter>>));
+    render(<VaultContext.Provider value={createVaultContext()}>
+      <DirectMessageSharedContent content={formatInfoRequestReference(SAMPLE_UUID)} senderIsViewer={false} />
+    </VaultContext.Provider>);
+    await screen.findByText(version === "stale" ? "Unavailable" : "Partly shared", { exact: true });
+    expect(screen.queryByRole("link", { name: "Review & respond" })).toBeNull();
+    const dates = Array.from(screen.getByTestId(`dm-info-request-card-${SAMPLE_UUID}`).querySelectorAll("time"),
+      time => time.dateTime);
+    expect(dates).not.toContain("2026-12-30T12:00:00.000Z");
+    if (version === "current") expect(dates).toContain("2026-12-20T12:00:00.000Z");
   });
 
   it("shows the server end time and ends a timed location card without another network read", async () => {
@@ -473,7 +630,8 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Shared for 1 hour")).toBeTruthy();
-      expect(screen.getAllByText("This location share has ended.")).toHaveLength(2);
+      expect(screen.getAllByText("This location share has ended.")).toHaveLength(1);
+      expect(screen.getByText("Live location status is unavailable.")).toBeTruthy();
     });
 
     // 3 mounted location cards share a single OneLocationService.getState read.

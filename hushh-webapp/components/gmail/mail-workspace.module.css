@@ -11,6 +11,29 @@
   --type-card-title-size: 14px;
   --type-card-title-line: 22px;
   --type-card-title-weight: 600;
+  --type-row-label-size: var(--one-type-label-size);
+  --type-row-label-line: 21px;
+  --type-row-label-weight: 550;
+  --type-row-label-compact-size: var(--one-type-label-size);
+  --type-row-label-compact-line: 21px;
+  --type-row-label-compact-weight: 550;
+  --type-row-description-size: var(--one-type-caption-size);
+  --type-row-description-line: 18px;
+  --type-row-description-weight: 400;
+  --type-row-description-compact-size: var(--one-type-caption-size);
+  --type-row-description-compact-line: 18px;
+  --type-section-label-size: var(--one-type-heading-size);
+  --type-section-label-line: 22px;
+  --type-section-label-weight: 600;
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-line: 18px;
+  --type-compact-button-label-weight: 550;
+  --type-form-label-size: var(--one-type-label-size);
+  --type-form-label-line: 21px;
+  --type-form-label-weight: 550;
+  --type-input-value-size: var(--one-type-body-size);
+  --type-input-value-line: 22px;
+  --type-input-value-weight: 400;
   --foundation-title2-size: 14px;
   --foundation-title2-line: 22px;
   --foundation-title2-weight: 600;
@@ -110,10 +133,10 @@
 .quietDanger.action:hover { color: var(--app-destructive) !important; }
 .rowName { font-size: 14px; line-height: 21px; font-weight: 550; }
 .sourceGroup { font-size: 12px; line-height: 18px; font-weight: 600; letter-spacing: normal; }
-.status { font-size: 13px; line-height: 18px; font-weight: 600; }
+.status { font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 600; }
 .utilityAction {
-  --type-compact-button-label-size: 13px;
-  --type-compact-button-label-line: 21px;
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-line: 18px;
   --type-compact-button-label-weight: 550;
   display: inline-flex;
   min-height: 44px;
@@ -123,9 +146,9 @@
   background: transparent;
   color: var(--app-accent);
   font-family: var(--font-app-body), system-ui, sans-serif;
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   font-weight: 550;
-  line-height: 21px;
+  line-height: 18px;
   text-decoration: none;
 }
 .utilityAction:active { opacity: 0.6; }
@@ -149,29 +172,39 @@
 
 /* Portals inherit the shared dialog title role, independently of section headings. */
 .portal {
-  --foundation-title2-size: 20px;
-  --foundation-title2-line: 28px;
+  --foundation-title2-size: var(--one-type-title-size);
+  --foundation-title2-line: 22px;
   --foundation-title2-weight: 600;
-  --foundation-title3-size: 20px;
-  --foundation-title3-line: 28px;
+  --foundation-title3-size: var(--one-type-title-size);
+  --foundation-title3-line: 22px;
   --foundation-title3-weight: 600;
-  --type-navigation-title-size: 20px;
-  --type-navigation-title-line: 28px;
+  --type-navigation-title-size: var(--one-type-title-size);
+  --type-navigation-title-line: 22px;
   --type-navigation-title-weight: 600;
 }
+.portal :global(:is([data-slot="dialog-title"], [data-slot="drawer-title"], [data-slot="sheet-title"], [data-slot="alert-dialog-title"])) {
+  font-size: var(--one-type-title-size) !important;
+  line-height: 22px !important;
+  font-weight: 600 !important;
+}
+.portal :global(:is([data-slot="dialog-description"], [data-slot="drawer-description"], [data-slot="sheet-description"], [data-slot="alert-dialog-description"])) {
+  font-size: var(--one-type-caption-size) !important;
+  line-height: 18px !important;
+  font-weight: 400 !important;
+}
 .detailPortal {
-  --type-row-description-size: 14px;
-  --type-row-description-line: 20px;
+  --type-row-description-size: var(--one-type-caption-size);
+  --type-row-description-line: 18px;
   --type-row-description-weight: 400;
 }
 .fullPageTitle,
 .callback {
-  --foundation-title1-size: 28px;
-  --foundation-title1-line: 36px;
+  --foundation-title1-size: var(--one-type-title-size);
+  --foundation-title1-line: 22px;
   --foundation-title1-weight: 600;
 }
 .callbackStatus :global(p) {
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
   font-weight: 600;
 }

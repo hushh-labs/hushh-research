@@ -47,6 +47,7 @@ what it drops without a database.
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Literal, Optional
@@ -59,6 +60,8 @@ from hushh_mcp.services.pod_marketplace_read import (
     project_marketplace_read,
     read_marketplace_metadata,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class CalendarReadOptions(BaseModel):
@@ -120,6 +123,11 @@ _LOCATION_GRANT_KEEP = (
     "consentScope",
     "capabilityScopes",
     "durationHours",
+    "durationMode",
+    "precision",
+    "shareMode",
+    "startsAt",
+    "taskLabel",
     "expiresAt",
     "createdAt",
     "updatedAt",
@@ -172,11 +180,15 @@ _LOCATION_PUBLIC_INVITE_KEEP = (
 _LOCATION_REQUEST_KEEP = (
     "id",
     "ownerUserId",
+    "ownerDisplayName",
     "requesterUserId",
     "requesterDisplayName",
     "referredByUserId",
     "status",
     "message",
+    "requestedDurationHours",
+    "requestedDurationMode",
+    "extendsGrantId",
     "requestedAt",
     "resolvedAt",
     "approvedGrantId",
@@ -1720,70 +1732,130 @@ def _compute_public_links_from_state(state: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _read_location_summary(owner_id: str) -> dict[str, Any]:
-    """Read all 7 Location diagnostic/history surfaces on the Hub (read-only)."""
+    """Read all 7 Location diagnostic/history surfaces on the Hub (read-only, fault-isolated)."""
     from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
     from hushh_mcp.services.one_location_circle_service import OneLocationCircleService
 
     def _collect() -> dict[str, Any]:
         svc = OneLocationAgentService()
         circle_svc = OneLocationCircleService()
-        state = svc.list_state(user_id=owner_id, read_only=True)
-        eligible = svc.list_eligible_location_recipients(owner_user_id=owner_id)
-        # Enrich eligible people with actual circle memberships using get_circle
-        member_circles: dict[str, list[str]] = {}
+        state: dict[str, Any] | None = None
+        errors: dict[str, str] = {}
         try:
-            for circle in circle_svc.list_circles(user_id=owner_id) or []:
-                cid = str(circle.get("id") or "").strip()
-                cname = str(circle.get("name") or "").strip()
-                if not cid or not cname:
-                    continue
-                try:
-                    detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
-                except Exception:  # noqa: BLE001
-                    continue
-                for member in detail.get("members") or []:
-                    mname = str(member.get("displayName") or "").strip().lower()
-                    if mname:
-                        member_circles.setdefault(mname, [])
-                        if cname not in member_circles[mname]:
-                            member_circles[mname].append(cname)
-        except Exception:  # noqa: BLE001
-            pass
-        if isinstance(eligible, dict) and isinstance(eligible.get("people"), list):
-            enriched_people: list[dict[str, Any]] = []
-            for person in eligible["people"]:
-                if not isinstance(person, dict):
-                    continue
-                pname = str(person.get("name") or "").strip()
-                circles_for_person = list(person.get("circles") or [])
-                if not circles_for_person and pname.lower() in member_circles:
-                    circles_for_person = list(member_circles[pname.lower()])
-                enriched_people.append(
-                    {
-                        **person,
-                        "circles": circles_for_person,
-                        "isTrusted": bool(person.get("isTrusted")) or bool(circles_for_person),
-                    }
-                )
-            eligible = {**eligible, "people": enriched_people, "peopleCount": len(enriched_people)}
+            state = svc.list_state(user_id=owner_id, read_only=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "pod_data_door.location_summary.list_state_failed: %s", type(exc).__name__
+            )
+            errors["state"] = type(exc).__name__
 
-        sharing_history = svc.get_owner_sharing_history_summary(owner_user_id=owner_id, days=30)
-        checkin_history = svc.get_owner_checkin_history_summary(owner_user_id=owner_id, days=90)
-        last_sos = svc.get_last_sos_summary(owner_user_id=owner_id)
-        public_links = _compute_public_links_from_state(state)
-        setup_status = svc.get_location_setup_status(owner_user_id=owner_id)
-        incoming_shares = svc.list_incoming_shares_summary(
-            recipient_user_id=owner_id, include_expired=True, days=30
+        def _read_eligible() -> dict[str, Any]:
+            eligible = svc.list_eligible_location_recipients(owner_user_id=owner_id)
+            if not isinstance(eligible, dict):
+                return {"people": [], "peopleCount": 0, "circles": [], "circlesCount": 0}
+            people = eligible.get("people")
+            needs_enrichment = (
+                isinstance(people, list)
+                and bool(people)
+                and all(not (isinstance(p, dict) and p.get("circles")) for p in people)
+                and bool(eligible.get("circles"))
+            )
+            if needs_enrichment:
+                # Fallback for unit stubs where SQL batching is unavailable.
+                member_circles: dict[str, list[str]] = {}
+                try:
+                    for circle in circle_svc.list_circles(user_id=owner_id) or []:
+                        cid = str(circle.get("id") or "").strip()
+                        cname = str(circle.get("name") or "").strip()
+                        if not cid or not cname:
+                            continue
+                        try:
+                            detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
+                        except Exception:  # noqa: BLE001
+                            continue
+                        for member in (detail or {}).get("members") or []:
+                            mname = str(member.get("displayName") or "").strip().lower()
+                            if mname:
+                                member_circles.setdefault(mname, [])
+                                if cname not in member_circles[mname]:
+                                    member_circles[mname].append(cname)
+                except Exception:  # noqa: BLE001
+                    pass
+                if member_circles:
+                    enriched_people: list[dict[str, Any]] = []
+                    for person in people:
+                        if not isinstance(person, dict):
+                            continue
+                        pname = str(person.get("name") or "").strip()
+                        circles_for_person = list(person.get("circles") or [])
+                        if not circles_for_person and pname.lower() in member_circles:
+                            circles_for_person = list(member_circles[pname.lower()])
+                        enriched_people.append(
+                            {
+                                **person,
+                                "circles": circles_for_person,
+                                "isTrusted": bool(person.get("isTrusted"))
+                                or bool(circles_for_person),
+                            }
+                        )
+                    eligible = {
+                        **eligible,
+                        "people": enriched_people,
+                        "peopleCount": len(enriched_people),
+                    }
+            return eligible
+
+        sections: dict[str, Any] = {}
+        readers = (
+            ("eligible", _read_eligible),
+            (
+                "sharingHistory",
+                lambda: svc.get_owner_sharing_history_summary(owner_user_id=owner_id, days=30),
+            ),
+            (
+                "checkinHistory",
+                lambda: svc.get_owner_checkin_history_summary(owner_user_id=owner_id, days=90),
+            ),
+            ("lastSos", lambda: svc.get_last_sos_summary(owner_user_id=owner_id)),
+            (
+                "publicLinks",
+                lambda: (
+                    _compute_public_links_from_state(state)
+                    if isinstance(state, dict)
+                    else svc.list_owner_public_links_summary(owner_user_id=owner_id)
+                ),
+            ),
+            ("setupStatus", lambda: svc.get_location_setup_status(owner_user_id=owner_id)),
+            (
+                "incomingShares",
+                lambda: svc.list_incoming_shares_summary(
+                    recipient_user_id=owner_id,
+                    include_expired=True,
+                    days=30,
+                    state=state,
+                    read_only=True,
+                ),
+            ),
         )
-        return {
-            "eligible": eligible,
-            "sharingHistory": sharing_history,
-            "checkinHistory": checkin_history,
-            "lastSos": last_sos,
-            "publicLinks": public_links,
-            "setupStatus": setup_status,
-            "incomingShares": incoming_shares,
-        }
+        succeeded = 0
+        last_exc: Exception | None = None
+        for key, reader in readers:
+            try:
+                sections[key] = reader()
+                succeeded += 1
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "pod_data_door.location_summary.section_failed section=%s err=%s",
+                    key,
+                    type(exc).__name__,
+                )
+                errors[key] = type(exc).__name__
+                last_exc = exc
+        if succeeded == 0 and last_exc is not None:
+            raise last_exc
+        if errors:
+            sections["degradedSections"] = sorted(errors.keys())
+        return sections
 
     return await asyncio.to_thread(_collect)
 

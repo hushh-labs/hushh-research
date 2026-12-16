@@ -531,7 +531,7 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "tasks.complete": "Complete task",
   "tasks.remove": "Remove task",
   "feed.dismiss_item": "Dismiss Feed item",
-  "messages.send_direct": "Send direct message",
+  "messages.send_direct": "Send message",
   "circle_chat.send": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",

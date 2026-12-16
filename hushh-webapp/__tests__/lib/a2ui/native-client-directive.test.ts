@@ -8,8 +8,23 @@ import {
   type NativeClientDirective,
 } from "@/lib/a2ui/native-adk-visual-stream";
 import { parseNativeClientDirectiveToToolEvent } from "@/lib/services/agent-chat-client";
+import { directMessageProposal, nativeActionReview } from "@/lib/agent/action-directive-summary";
 
 describe("Native Pod Chat client_directive stream projection", () => {
+  it("keeps a message proposal bound through parsing and review", () => {
+    const payload = {
+      actionId: "messages.send_direct", recipientPersonRef: "person-1", recipientName: "Alex",
+      body: "Hello Alex", clientMessageId: "11111111-1111-4111-8111-111111111111",
+    };
+    const event = parseNativeClientDirectiveToToolEvent({ id: "dm-send", kind: "action", payload }, "chat-1");
+    expect(event?.requiresConfirmation).toBe(true);
+    expect(directMessageProposal(event?.slots ?? {})).toEqual({
+      personRef: "person-1", name: "Alex", body: "Hello Alex", clientMessageId: payload.clientMessageId,
+    });
+    expect(nativeActionReview(event!.actionId!, event!.slots)).toEqual({
+      summary: "Send a message to Alex?", details: [{ label: "Message", value: "Hello Alex" }],
+    });
+  });
   it("parses valid client_directive SSE frames and ignores malformed payloads", () => {
     const received: Array<{ directive: NativeClientDirective; sessionId?: string }> = [];
     const onDirective = vi.fn((directive: NativeClientDirective, sessionId?: string) => {
