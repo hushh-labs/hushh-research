@@ -156,13 +156,18 @@ LEGACY_REQUIRED_JOBS = {
 }
 UNIT_JOB = "Web Unit Contracts"
 UNIT_SHARDS = ("1/1", "1/3", "2/3", "3/3")
-REQUIRED_JOBS = {
+PRE_SHARDED_PROTOCOL_JOBS = {
     name for name in LEGACY_REQUIRED_JOBS
     if name != "Web Editor Performance (macOS)"
     and not name.startswith("Web Full Suite (Vitest)")
     and not name.startswith("Web Targeted Contracts (browser-")
 } | {UNIT_JOB}
-PRE_BROWSER_REMOVAL_JOBS = REQUIRED_JOBS | {"Web Targeted Contracts (browser)", "Protected Document WebKit (macOS)"}
+PRE_BROWSER_REMOVAL_JOBS = PRE_SHARDED_PROTOCOL_JOBS | {"Web Targeted Contracts (browser)", "Protected Document WebKit (macOS)"}
+REQUIRED_JOBS = (
+    {name for name in PRE_SHARDED_PROTOCOL_JOBS if not name.startswith("Protocol Database (")}
+    | {f"Protocol (Python) ({index}/3)" for index in (2, 3)}
+    | {f"Protocol Database ({index}/4)" for index in (1, 2, 3, 4)}
+)
 OPTIONAL_NATIVE = {"iOS Native (Xcode)", "Android Native (Gradle)"}
 AGGREGATE_JOBS = {"Preflight Gate", "Branch Validation Gate"}
 
@@ -462,6 +467,19 @@ def _verify_unit_jobs(matches, candidate, run_id, *, current, isolated_candidate
             "UAT unit shard coverage is incomplete or duplicated")
 
 
+def _pre_sharded_protocol_workflow(candidate: str) -> bool:
+    try:
+        workflow = git("show", f"{candidate}:.github/workflows/ci.yml").decode("utf-8")
+    except UnicodeDecodeError:
+        raise Refused("UAT workflow is not valid UTF-8") from None
+    return (
+        'name: "Protocol Database (1/2)"' in workflow
+        and 'name: "Protocol Database (2/2)"' in workflow
+        and 'name: "Protocol Database (1/4)"' not in workflow
+        and 'name: "Protocol (Python) (2/3)"' not in workflow
+    )
+
+
 def _verify_run_jobs(api, run, candidate, base, run_id, attempt, *, current=True, isolated_candidate=""):
     prefix = f"repos/{REPOSITORY}/actions"
     inventory = api.read(f"{prefix}/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
@@ -473,11 +491,26 @@ def _verify_run_jobs(api, run, candidate, base, run_id, attempt, *, current=True
         "UAT CI job inventory is incomplete",
     )
     # Only historical serving receipts may use the prior immutable workflow's
-    # inventory. Current qualification requires the new release-core policy.
+    # inventory. Current qualification requires the new release-core policy,
+    # except when an ordinary protected UAT candidate predates the 4-shard
+    # workflow cutover in its own committed `.github/workflows/ci.yml`.
     legacy = not current and any(job.get("name") == "Web Full Suite (Vitest) 1/3" for job in jobs)
     exact_job = _exact_candidate_job(jobs, base, allow_legacy_static=legacy)
     historical_browser = not current and any(job.get("name") == "Web Targeted Contracts (browser)" for job in jobs)
-    required_jobs = LEGACY_REQUIRED_JOBS if legacy else PRE_BROWSER_REMOVAL_JOBS if historical_browser else REQUIRED_JOBS
+    two_shard_db_inventory = (
+        any(job.get("name") == "Protocol Database (1/2)" for job in jobs)
+        and not any(job.get("name") == "Protocol Database (1/4)" for job in jobs)
+    )
+    historical_two_shard_db = two_shard_db_inventory and (
+        not current
+        or (not isolated_candidate and _pre_sharded_protocol_workflow(candidate))
+    )
+    required_jobs = (
+        LEGACY_REQUIRED_JOBS if legacy
+        else PRE_BROWSER_REMOVAL_JOBS if historical_browser
+        else PRE_SHARDED_PROTOCOL_JOBS if historical_two_shard_db
+        else REQUIRED_JOBS
+    )
     for name in required_jobs:
         if name == UNIT_JOB:
             unit_jobs = [job for job in jobs if job.get("name") == UNIT_JOB
@@ -504,6 +537,8 @@ def _verify_run_jobs(api, run, candidate, base, run_id, attempt, *, current=True
         required_step = None
         if name.startswith("Web Targeted Contracts ("):
             required_step = "Run targeted web contract checks"
+        elif name == "Protocol (Python)" or name.startswith("Protocol (Python) ("):
+            required_step = "Run protocol check script (single source of truth)"
         elif name.startswith("Protocol Database ("):
             required_step = "Run serial database contracts"
         elif name == "Integration":
