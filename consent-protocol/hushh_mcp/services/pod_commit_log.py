@@ -60,6 +60,11 @@ from hushh_mcp.services.pod_log_replay import (
 from hushh_mcp.services.pod_log_replay import (
     PodLogTampered as PodLogTampered,
 )
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows dev hosts lack POSIX fcntl
+    fcntl = None  # type: ignore[assignment]
 from hushh_mcp.services.pod_log_replay import (
     replay_chain,
 )
@@ -261,6 +266,8 @@ class LocalObjectStore:
 
     @staticmethod
     def _sync_directory(directory: Path) -> None:
+        if os.name == "nt":
+            return
         descriptor = os.open(directory, os.O_RDONLY)
         try:
             os.fsync(descriptor)
