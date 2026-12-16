@@ -389,6 +389,15 @@ describe("connectCalendarInPlace", () => {
     window.localStorage.clear();
   });
 
+  it("reports a blocked private Calendar retry without checking for a grant", async () => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: false, code: "GOOGLE_POPUP_BLOCKED" });
+    const start = connectCalendarInPlace({ owner, accessLevel: "manage" });
+    await expect(start.result).resolves.toBe("window_blocked");
+    expect(mocks.calendarStatus).not.toHaveBeenCalled();
+    expect(mocks.calendarStartConnect).not.toHaveBeenCalled();
+  });
+
   it("keeps a replacement owner's popup and status cache separate from Firebase UID", async () => {
     const ownerId = "acct_" + "a".repeat(32);
     publishValidatedAuthSessionPrincipal({ firebaseUid: owner.uid, ownerId, accountGeneration: 1 });
