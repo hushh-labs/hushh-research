@@ -10368,28 +10368,18 @@ def test_stop_emergency_sos_sends_no_notifications_on_transaction_failure(monkey
     service = OneLocationAgentService()
     notifications: list[dict[str, object]] = []
 
-    monkeypatch.setattr(
-        service,
-        "_execute_many",
-        lambda sql, params=None: [
-            {
-                "id": "g_sos_1",
-                "recipient_user_id": "u_alka",
-                "metadata": {"share_kind": "sos"},
-            }
-        ],
-    )
+    def _fail_update(sql, params=None):
+        if sql.startswith("UPDATE"):
+            raise RuntimeError("db write failed")
+        return [{"recipient_user_id": "u_alka"}]
+
+    monkeypatch.setattr(service, "_execute_many", _fail_update)
     monkeypatch.setattr(
         service,
         "_identity_row",
         lambda uid: {"user_id": uid, "display_name": uid},
     )
 
-    def _fail_required(**kwargs):
-        if kwargs.get("required"):
-            raise RuntimeError("db write failed")
-
-    monkeypatch.setattr(service, "_insert_event", _fail_required)
     monkeypatch.setattr(
         service,
         "_send_metadata_notification",

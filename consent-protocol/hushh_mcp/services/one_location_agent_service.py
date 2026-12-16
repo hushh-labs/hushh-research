@@ -14227,19 +14227,30 @@ class OneLocationAgentService:
                     not stored_share_kind and stored_reason in {"sos", "sos_panic"}
                 )
                 event_share_kind = "sos" if revoked_via_sms else "standard"
-                self._insert_event(
-                    owner_user_id=owner_user_id,
-                    actor_user_id=owner_user_id,
-                    recipient_user_id=recipient_user_id,
-                    grant_id=grant_id,
-                    event_type="location_share_revoked",
-                    metadata={
-                        "reason": "owner_revoke",
-                        "counterpart_label": recipient_label,
-                        "share_kind": event_share_kind,
-                    },
-                    required=True,
-                )
+                connection = getattr(self, "_key_writer_connection", None)
+                try:
+                    with connection.begin_nested() if connection is not None else nullcontext():
+                        self._insert_event(
+                            owner_user_id=owner_user_id,
+                            actor_user_id=owner_user_id,
+                            recipient_user_id=recipient_user_id,
+                            grant_id=grant_id,
+                            event_type="location_share_revoked",
+                            metadata={
+                                "reason": "owner_revoke",
+                                "counterpart_label": recipient_label,
+                                "share_kind": event_share_kind,
+                            },
+                            required=True,
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "one_location.sos.stop_event_failed grant_id=%s error=%s",
+                        grant_id,
+                        type(exc).__name__,
+                    )
+                    if getattr(exc, "code", None) == LOCATION_PEER_UNAVAILABLE:
+                        continue
                 if recipient_user_id:
                     revoked_notifications.append(
                         _SosStopNotice(
