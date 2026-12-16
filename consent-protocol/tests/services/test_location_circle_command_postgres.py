@@ -339,6 +339,68 @@ def execute(service, binding, command):
     return service.decline_member_invite(user_id="owner", invite_id=binding["inviteId"], **command)
 
 
+@pytest.mark.parametrize(
+    ("action", "hours", "replacement"),
+    [
+        ("remove_from_circle", 720, False),
+        ("leave_circle", 24.01, True),
+        ("delete_circle", 48, False),
+        ("remove_from_circle", 24, False),
+        ("leave_circle", None, False),
+    ],
+)
+def test_circle_exit_with_independent_connection(db, monkeypatch, action, hours, replacement):
+    service, binding = circle_fixture(db, monkeypatch, action)
+    monkeypatch.setattr(
+        circle_service_module,
+        "_submit_circle_lifecycle_notification",
+        lambda *_args, **_kwargs: None,
+    )
+    migrations = Path(__file__).resolve().parents[2] / "db/migrations"
+    db.execute_raw((migrations / "489_one_location_circle_trip_duration_720h.sql").read_text())
+    circle = binding["circleId"]
+    if replacement:
+        with db.engine.begin() as conn:
+            alternate = service.create_circle_in_transaction(
+                conn, owner_user_id="owner", name="Family"
+            )
+        db.execute_raw(
+            """
+            INSERT INTO one_location_circle_memberships(circle_id,user_id,role,status)
+              VALUES(CAST(:id AS UUID),'other','member','active');
+            INSERT INTO connection_origins(connection_id,origin_kind,origin_key,source_circle_id)
+              SELECT id,'named_circle','named_circle:' || :id,CAST(:id AS UUID) FROM connections
+        """,
+            {"id": alternate},
+        )
+    db.execute_raw(
+        """
+        INSERT INTO one_location_share_grants(owner_user_id,recipient_user_id,status,
+            source_circle_id,duration_mode,duration_hours,expires_at)
+        VALUES ('owner','other','active',CAST(:circle AS UUID),:mode,:hours,
+            NOW() + :hours * INTERVAL '1 hour')
+    """,
+        {"circle": circle, "mode": "timed" if hours else "until_stopped", "hours": hours},
+    )
+
+    execute(service, binding, {})
+    (grant,) = db.execute_raw("""
+        SELECT source_circle_id::text AS source, status, revoked_at FROM one_location_share_grants
+    """).data
+    if replacement:
+        assert grant == {"source": alternate, "status": "active", "revoked_at": None}
+    elif hours is None or hours <= 24:
+        assert grant == {"source": None, "status": "active", "revoked_at": None}
+    else:
+        assert grant["source"] == circle
+        assert grant["status"] == "revoked" and grant["revoked_at"] is not None
+
+    # Physical deletion cascades only grants still bound to the original Circle.
+    db.execute_raw("DELETE FROM one_location_circles WHERE id=CAST(:id AS UUID)", {"id": circle})
+    remaining = db.execute_raw("SELECT status FROM one_location_share_grants").data
+    assert remaining == ([] if grant["status"] == "revoked" else [{"status": "active"}])
+
+
 def snapshot(db):
     return {
         table: db.execute_raw(f"SELECT * FROM {table} ORDER BY 1,2").data
