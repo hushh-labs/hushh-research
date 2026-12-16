@@ -285,13 +285,17 @@ def workflow_steps():
 @pytest.mark.parametrize("posture", ["stage_dark", "live"])
 def test_required_public_fence_blocks_only_dark_stage(tmp_path, posture):
     step = workflow_steps()["Qualify uninterrupted account deletion"]["run"]
-    body = step[step.index('if [ "${decision}"') :]
+    # Supply the classifier result, then run the complete workflow decision,
+    # including the independently reviewed exception, without a cloud lookup.
+    _, classified, body = step.partition('--github-output "$GITHUB_OUTPUT")"')
+    assert classified
     output = tmp_path / "out"
     result = subprocess.run(  # noqa: S603
         ["/bin/bash", "-euc", body],
         env={
             "TRAFFIC_POSTURE": posture,
             "decision": "fence_required",
+            "HELD_REVIEW": "false",
             "GITHUB_OUTPUT": str(output),
         },
         capture_output=True,
