@@ -1064,6 +1064,10 @@ def project_messages_state(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_CIRCLE_ROSTER_LIMIT = 40
+_CIRCLE_MEMBER_LIMIT = 100
+
+
 def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
     """Fail-closed allowlist projection for Circles, full member display rosters, and chat metadata.
 
@@ -1076,7 +1080,12 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_circles, list):
         raise ValueError("circle chat circles unavailable")
     circles: list[dict[str, Any]] = []
-    for circle in raw_circles[:40]:
+    # Preserve negative evidence across signed feed re-projection. Never
+    # represent a bounded prefix as proof that a name is unique.
+    incomplete = (
+        raw.get("rosterIncomplete", False) is not False or len(raw_circles) > _CIRCLE_ROSTER_LIMIT
+    )
+    for circle in raw_circles[:_CIRCLE_ROSTER_LIMIT]:
         if not isinstance(circle, dict):
             raise ValueError("circle chat circle invalid")
         circle_id = _bounded_str(
@@ -1090,8 +1099,10 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
         raw_members = circle.get("members") or []
         if not isinstance(raw_members, list):
             raise ValueError("circle members invalid")
+        if not raw_members or len(raw_members) > _CIRCLE_MEMBER_LIMIT:
+            incomplete = True
         members: list[dict[str, Any]] = []
-        for member in raw_members[:100]:
+        for member in raw_members[:_CIRCLE_MEMBER_LIMIT]:
             if not isinstance(member, dict):
                 raise ValueError("circle member invalid")
             role = (
@@ -1163,6 +1174,8 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
         member_count = _bounded_int(
             circle.get("memberCount", len(members)), field="circle.memberCount"
         )
+        if member_count != len(members):
+            incomplete = True
         circles.append(
             {
                 "circleId": circle_id,
@@ -1189,7 +1202,7 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
                 "recentMessages": recent_messages,
             }
         )
-    return {"circles": circles}
+    return {"circles": circles, **({"rosterIncomplete": True} if incomplete else {})}
 
 
 def _normalize_fee_structure(
@@ -1864,19 +1877,30 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
     def _collect() -> dict[str, Any]:
         circle_svc = OneLocationCircleService()
         chat_svc = CircleChatService()
-        circles_raw = circle_svc.list_circles(user_id=owner_id) or []
+        circles_raw = circle_svc.list_circles(user_id=owner_id)
+        if not isinstance(circles_raw, list):
+            raise ValueError("circle roster unavailable")
+        incomplete = len(circles_raw) > _CIRCLE_ROSTER_LIMIT
         projected_circles: list[dict[str, Any]] = []
-        for circle in circles_raw[:40]:
+        for circle in circles_raw[:_CIRCLE_ROSTER_LIMIT]:
             if not isinstance(circle, dict):
+                incomplete = True
                 continue
             cid = str(circle.get("id") or "").strip()
             if not cid:
+                incomplete = True
                 continue
             members: list[dict[str, Any]] = []
             try:
                 detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
-                for member in detail.get("members") or []:
+                roster = detail.get("members")
+                if not isinstance(roster, list) or not roster:
+                    raise ValueError("circle roster unavailable")
+                if detail.get("memberCount", len(roster)) != len(roster):
+                    incomplete = True
+                for member in roster:
                     if not isinstance(member, dict):
+                        incomplete = True
                         continue
                     role = str(member.get("role") or "member")
                     relationship = str(member.get("relationship") or "none")
@@ -1893,7 +1917,7 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
                         }
                     )
             except Exception:  # noqa: BLE001
-                pass
+                incomplete = True
 
             unread_count = 0
             latest_sequence = 0
@@ -1961,7 +1985,7 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
                     "recentMessages": recent_messages,
                 }
             )
-        return {"circles": projected_circles}
+        return {"circles": projected_circles, **({"rosterIncomplete": True} if incomplete else {})}
 
     return await asyncio.to_thread(_collect)
 
