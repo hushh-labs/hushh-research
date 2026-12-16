@@ -176,6 +176,40 @@ def test_edge_gateway_sentinel_allowlist_includes_oidc_and_excludes_people() -> 
     assert "people.googleapis.com" not in src
 
 
+def _activate_empty_broker_store(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start each broker case with a readable, empty local store and no cached grant."""
+    from hushh_mcp.services import pod_connector_credentials as creds
+
+    _activate_personal_sandbox(monkeypatch)
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example.test")
+    monkeypatch.setattr(creds, "_ACTIVE", {})
+    monkeypatch.setattr(creds, "_HUB_GRANT_CACHE", {})
+    monkeypatch.setattr(creds, "_LOAD_FAILED", False)
+
+
+@pytest.mark.asyncio
+async def test_unreadable_calendar_store_fails_before_broker(monkeypatch):
+    from hushh_mcp.services import pod_connector_credentials as creds
+    from hushh_mcp.services import pod_memory_service
+    from hushh_mcp.services.google_connection_service import GoogleConnectionError
+    from hushh_mcp.services.pod_google_connections import PodGoogleConnections
+    from hushh_mcp.services.pod_hub_client import PodHubClient
+
+    _activate_personal_sandbox(monkeypatch)
+    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example.test")
+    monkeypatch.setattr(creds, "_LOAD_FAILED", True)
+    monkeypatch.setattr(pod_memory_service, "_resolve_log", lambda: None)
+    monkeypatch.setattr(
+        PodHubClient, "post", lambda *a, **kw: pytest.fail("unexpected broker call")
+    )
+    with pytest.raises(GoogleConnectionError) as error:
+        await PodGoogleConnections(owner_user_id=OWNER_UID).calendar_list_access_token(
+            user_id=OWNER_UID
+        )
+    assert error.value.status_code == 503
+    assert not error.value.reason_code
+
+
 @pytest.mark.asyncio
 async def test_personal_sandbox_bridges_hub_short_lived_token_while_byoc_stays_isolated(
     monkeypatch: pytest.MonkeyPatch,
@@ -184,10 +218,7 @@ async def test_personal_sandbox_bridges_hub_short_lived_token_while_byoc_stays_i
     from hushh_mcp.services.pod_connector_tokens import PodGoogleTokenSource
     from hushh_mcp.services.pod_hub_client import PodHubClient
 
-    _activate_personal_sandbox(monkeypatch)
-    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example.test")
-    creds.set_active_connector_credentials({})
-    creds.clear_hub_bridged_credential_cache()
+    _activate_empty_broker_store(monkeypatch)
 
     hub_calls: list[tuple[str, str, str]] = []
 
@@ -258,8 +289,7 @@ async def test_personal_sandbox_multi_account_calendar_and_inline_mail_directive
     from hushh_mcp.services.pod_google_connections import PodGoogleConnections
     from hushh_mcp.services.pod_hub_client import PodHubClient
 
-    _activate_personal_sandbox(monkeypatch)
-    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example.test")
+    _activate_empty_broker_store(monkeypatch)
 
     def fake_broker(
         self: Any,
@@ -371,17 +401,13 @@ def _connected_grant():
 async def test_broker_read_recovery_requires_a_grant_outcome(
     monkeypatch, status, body, mail, calendar
 ):
-    from hushh_mcp.services import pod_connector_credentials as creds
     from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
     from hushh_mcp.services.google_connection_service import GoogleConnectionError
     from hushh_mcp.services.pod_gmail_local import PodGmailConnection
     from hushh_mcp.services.pod_google_connections import PodGoogleConnections
     from hushh_mcp.services.pod_hub_client import PodHubClient
 
-    _activate_personal_sandbox(monkeypatch)
-    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example.test")
-    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock())
-    monkeypatch.setattr(creds, "_ACTIVE", {})
+    _activate_empty_broker_store(monkeypatch)
 
     def respond(self, path, *, json):
         assert path == "/api/one/google/pod-access-token"
@@ -422,11 +448,7 @@ async def test_failed_grant_observation_is_not_a_disconnection(monkeypatch, acco
     from hushh_mcp.services.pod_google_connections import PodGoogleConnections
     from hushh_mcp.services.pod_hub_client import PodHubClient
 
-    _activate_personal_sandbox(monkeypatch)
-    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example.test")
-    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock())
-    monkeypatch.setattr(creds, "_ACTIVE", {})
-    monkeypatch.setattr(creds, "_HUB_GRANT_CACHE", {})
+    _activate_empty_broker_store(monkeypatch)
 
     def refuse(self, path, *, json):
         assert json["action"] == "grant"
@@ -456,17 +478,12 @@ async def test_failed_grant_observation_is_not_a_disconnection(monkeypatch, acco
     ],
 )
 async def test_broker_token_is_bound_to_the_observed_grant(monkeypatch, change):
-    from hushh_mcp.services import pod_connector_credentials as creds
     from hushh_mcp.services.google_connection_service import GoogleConnectionError
     from hushh_mcp.services.pod_connector_tokens import PodGoogleTokenSource
     from hushh_mcp.services.pod_google_connections import PodGoogleConnections
     from hushh_mcp.services.pod_hub_client import PodHubClient
 
-    _activate_personal_sandbox(monkeypatch)
-    monkeypatch.setenv("HUSSH_HUB_BASE_URL", "https://hub.example.test")
-    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock())
-    monkeypatch.setattr(creds, "_ACTIVE", {})
-    monkeypatch.setattr(creds, "_HUB_GRANT_CACHE", {})
+    _activate_empty_broker_store(monkeypatch)
     calls = []
 
     def respond(self, path, *, json):
