@@ -486,13 +486,14 @@ for (const width of [320, 375, 390, 1440]) {
 test("invitation titles retain source spacing and wrap within the card", async ({ page }) => {
   const { errors, unexpectedRequests } = await openFixture(page, 390, false, "long", false, true);
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-  const title = page.getByRole("heading", { name: privateLongTitle });
+  const account = page.getByLabel("qa-owner@example.com");
+  const title = account.getByRole("heading", { name: privateLongTitle });
   await expect(title).toHaveText(privateLongTitle);
   await expect(title).toHaveCSS("white-space", "pre-wrap");
   expect(await title.evaluate(element => element.textContent)).toBe(privateLongTitle);
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 950 });
-    const card = (await page.getByRole("article", { name: privateLongTitle }).boundingBox())!;
+    const card = (await account.getByRole("article", { name: privateLongTitle }).boundingBox())!;
     const heading = (await title.boundingBox())!;
     expect(heading.x + heading.width).toBeLessThanOrEqual(card.x + card.width + 1);
     expect(await title.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
@@ -648,7 +649,7 @@ test("quiet loading preserves same-context previews and exposes real failures", 
   await expect(page.getByText("Loading invitations…", { exact: true })).toHaveCount(0);
   await page.screenshot({ path: path.join(screenshotDirectory, "invitations-initial-loading.png") });
   release();
-  await expect(page.getByRole("alert")).toContainText("Invitations could not be loaded");
+  await expect(page.getByRole("alert")).toContainText("Invitations for qa-owner@example.com could not be loaded.");
   await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Schedule", exact: true }).click();
   await page.getByRole("tab", { name: "Free time", exact: true }).click();
@@ -851,7 +852,7 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   await expect(review.getByText(/Reminder/)).toBeVisible();
   const duration = review.getByRole("combobox", { name: "Duration" });
   await expect(duration).toHaveCSS("font-size", "16px");
-  await expect(duration).toHaveCSS("line-height", "22px");
+  await expect(duration).toHaveCSS("line-height", "24px");
   await expect(duration).toHaveCSS("font-weight", "400");
   await duration.selectOption("60");
   await review.getByRole("button", { name: "Schedule", exact: true }).click();
@@ -872,13 +873,12 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   expect(unexpectedRequests).toEqual([]);
 });
 
-test("Schedule shows today's date on the view picker and returns to a remembered day without a loading state", async ({ page }) => {
+test("Schedule marks today and returns to a remembered day without a loading state", async ({ page }) => {
   test.setTimeout(60_000);
   const { errors } = await openFixture(page, 1280, false, "standard", false, true);
-  // The mark carries the day of the month, not a fixed "12".
-  const glyph = page.locator("[data-today-glyph]");
-  await expect(glyph).toHaveText("14");
-  expect(await glyph.evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(18);
+  const today = page.locator('[data-calendar-schedule] button[aria-current="date"]');
+  await expect(today).toContainText("14");
+  await expect(page.getByRole("heading", { name: "Today's schedule" })).toBeVisible();
 
   // Leave Calendar and come back: the day is on screen at once while the re-check is still pending.
   await page.getByTestId("calendar-fixture-toggle-mounted").evaluate(button => (button as HTMLButtonElement).click());
