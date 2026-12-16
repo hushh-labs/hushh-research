@@ -2587,7 +2587,11 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
                 if params is not None and hasattr(params, "model_copy"):
                     param_required = list(
                         dict.fromkeys(
-                            [*(getattr(params, "required", None) or []), "terms_check", "complete_turn"]
+                            [
+                                *(getattr(params, "required", None) or []),
+                                "terms_check",
+                                "complete_turn",
+                            ]
                         )
                     )
                     updates["parameters"] = params.model_copy(update={"required": param_required})
