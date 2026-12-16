@@ -140,15 +140,9 @@ COMMON_ARGS=(
   --max-doublings=3
 )
 
-if gcloud scheduler jobs describe "${JOB_NAME}" \
-  --project="${PROJECT_ID}" \
-  --location="${SCHEDULER_LOCATION}" >/dev/null 2>&1; then
-  gcloud scheduler jobs update http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
-    --update-headers="Content-Type=application/json" >/dev/null
-else
-  gcloud scheduler jobs create http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
-    --headers="Content-Type=application/json" >/dev/null
-fi
+# Missing or unreadable schedulers must never be provisioned by a release.
+gcloud scheduler jobs update http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
+  --update-headers="Content-Type=application/json" >/dev/null
 
 describe_job() {
   gcloud scheduler jobs describe "${JOB_NAME}" \

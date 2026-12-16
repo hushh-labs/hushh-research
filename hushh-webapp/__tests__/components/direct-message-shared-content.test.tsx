@@ -942,7 +942,7 @@ describe("DirectMessageSharedContent (#10600 Phase 1a)", () => {
       fireEvent.click(screen.getByRole("button", { name: "Try again" }));
       view.rerender(<VaultContext.Provider value={createVaultContext({ isVaultUnlocked: false, vaultOwnerToken: null })}>
         {card(true)}</VaultContext.Provider>);
-      await screen.findByText("Unlock your vault to view live request details.");
+      await screen.findByText("Unlock to see the latest request details.");
       await act(async () => finishOld({ ...cancelledBundle(), purpose: "Retired private purpose" }));
       expect(screen.queryByText("Retired private purpose")).not.toBeInTheDocument();
       expect(screen.queryByText("Cancelled")).not.toBeInTheDocument();

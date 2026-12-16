@@ -148,10 +148,10 @@ The [chat playbook](../../../consent-protocol/hushh_mcp/agents/one/skills/chat-m
 | --- | --- |
 | Identify a thread | Resolve the exact ID and encrypted role. A secondary chat named One stays secondary. Missing or conflicting roles block changes. |
 | Open or create | Wait for owner confirmation. Verify the selected history before reporting a switch. A new draft acquires a saved title only after its first successful reply. |
-| Rename | Use the server receipt once and refresh by ID. A previous title alone cannot authorize undo. |
+| Rename | Use the server receipt once and refresh by ID. Undo sends the matching server title revision once. The server rejects stale revisions, protected chats and other owners. A previous title alone cannot authorize undo. |
 | Discover | Search and list use the same visible history as inspection, including inferred titles. A result allows one inspection of a returned chat. It cannot authorize a write. |
 | Inspect | A typed pod turn can inspect a different owned chat. Return activity or up to six attributed excerpts. Exclude consent-linked turns. Treat excerpts as data and block follow-up actions. Inactivity alone proves no outcome. |
-| Delegate | Inspection grants no authority to send. Keep cross-chat dispatch unavailable until task scope, child authority, cancellation and completion can be verified independently. |
+| Delegate | Inspection grants no authority to send. On an enabled Pod, review the target, instructions and scope in Chat tasks. Confirm one isolated child with at most six excerpts. It can answer or suggest a note or personal task. Each write requires a separate owner review and persisted readback. A dispatch is pending until a verified result arrives. |
 
 For Goals, compare a cold rebuild with a verified checkpoint plus the new log records. Count decryptions and test a concurrent clear, a delayed older save and an owner change. Check that a warm save validates the current policy. For sandbox startup, match the activation receipt to the assigned owner, lease and key before caching a route. Measure admission, first visible reply and first durable write separately.
 

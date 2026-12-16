@@ -1626,3 +1626,76 @@ def test_calendar_failed_opening_replacement_never_leaves_old_slot_usable(monkey
         == "input_required"
     )
     assert ports["account-b"].last_propose is None
+
+
+@pytest.mark.parametrize(
+    "name", ["calendar_events", "calendar_availability", "calendar_free_slots"]
+)
+@pytest.mark.parametrize("local_bound", ["start_at", "end_at"])
+async def test_missing_zone_for_either_wall_time_stops_before_calendar_read(
+    monkeypatch, name, local_bound
+):
+    context = _context()
+    context.state.pop("hussh:timezone")
+    door = AsyncMock(return_value=None)
+    local = AsyncMock()
+    monkeypatch.setattr(tools, "_serve_via_door", door)
+    monkeypatch.setattr(tools, "_read_service", local)
+    window = {"start_at": "2030-10-15T15:00:00Z", "end_at": "2030-10-15T16:00:00Z"}
+    window[local_bound] = window[local_bound].removesuffix("Z")
+    args = {"duration_minutes": 30} if name == "calendar_free_slots" else {}
+    result = await getattr(tools, name)(context, **window, **args)
+    assert result["status"] == "input_required"
+    assert result["reason_code"] == "calendar_time_zone_required"
+    assert "time zone" in result["message"]
+    door.assert_not_awaited()
+    local.assert_not_awaited()
+    assert not context.state.get("hussh:pending_directive:calendar")
+
+
+@pytest.mark.parametrize(
+    "turn_zone,request_zone,offset,display_zone",
+    [
+        ("UTC", None, "+00:00", "UTC"),
+        ("", "UTC", "+00:00", "UTC"),
+        ("Asia/Calcutta", " ", "+05:30", "Asia/Kolkata"),
+        ("UTC", "America/Los_Angeles", "-07:00", "America/Los_Angeles"),
+    ],
+)
+async def test_calendar_wall_time_uses_requested_then_turn_zone(
+    monkeypatch, turn_zone, request_zone, offset, display_zone
+):
+    context = _context()
+    context.state["hussh:timezone"] = turn_zone
+    service = _Calendar()
+    monkeypatch.setattr(tools, "get_google_calendar_service", lambda: service)
+    result = await tools.calendar_events(
+        context,
+        start_at="2030-10-15T00:00:00",
+        end_at="2030-10-16T00:00:00",
+        time_zone=request_zone,
+    )
+    assert result["status"] == "ok"
+    assert result["display_time_zone"] == display_zone
+    assert service.last_list["start_at"] == "2030-10-15T00:00:00" + offset
+    assert service.last_list["end_at"] == "2030-10-16T00:00:00" + offset
+    assert service.proposal_payload is None
+
+
+async def test_absolute_calendar_bounds_need_no_owner_time_zone(monkeypatch):
+    context = _context()
+    context.state["hussh:timezone"] = " "
+    door = AsyncMock(return_value={"status": "ok", "calendars": {}})
+    monkeypatch.setattr(tools, "_serve_via_door", door)
+    result = await tools.calendar_availability(
+        context, start_at="2030-11-03T01:30:00-04:00", end_at="2030-11-03T06:30:00Z"
+    )
+    assert result["status"] == "ok"
+    door.assert_awaited_once_with(
+        context,
+        {
+            "operation": "availability",
+            "start_at": "2030-11-03T01:30:00-04:00",
+            "end_at": "2030-11-03T06:30:00+00:00",
+        },
+    )
