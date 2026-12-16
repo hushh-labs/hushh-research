@@ -101,6 +101,9 @@ def test_focused_selection_runs_only_known_affected_regression_groups() -> None:
 
 def test_explicit_ci_control_scripts_are_controller_owned() -> None:
     for path in (
+        "consent-protocol/tests/test_stranded_recovery.py",
+        "scripts/ci/verify_stranded_recovery.py",
+        "scripts/ci/reconcile_stranded_recovery.py",
         "consent-protocol/scripts/verify_azure_pwm_runtime.py",
         "consent-protocol/scripts/verify_managed_vertex_runtime.py",
         "consent-protocol/tests/helpers/production_runtime_profile.py",
