@@ -256,8 +256,8 @@ export function phoneHandoff(connector: GoogleConnector, includeOtherContacts?: 
 // fresh gesture. Google has yet to issue an authorization code.
 let blockedGooglePopup: {
   key: string;
-  current: () => boolean;
-  resume: () => Promise<ConnectOutcome>;
+  ownerSessionCurrent: () => boolean;
+  resume: (operationIsCurrent: () => boolean) => Promise<ConnectOutcome>;
   timer: ReturnType<typeof setTimeout>;
 } | undefined;
 
@@ -288,7 +288,7 @@ export async function connectGoogleConnector(
   const allowNativePrincipalFallback = isNativePlatform && !initialJsUid;
   const firebaseUid = initialJsUid ?? (isNativePlatform ? principal?.firebaseUid : undefined);
   const owner = principal?.ownerId;
-  const current = () => Boolean(
+  const ownerSessionCurrent = () => Boolean(
     principal &&
     isValidatedAuthSessionOwnerCurrent(principal) &&
     firebaseUid === principal.firebaseUid &&
@@ -296,9 +296,9 @@ export async function connectGoogleConnector(
       isNative: isNativePlatform,
       initialJsFirebaseUid: initialJsUid,
     }) &&
-    isVaultSessionEpochCurrent(vaultEpoch) &&
-    (deps.isCurrent?.() ?? true),
+    isVaultSessionEpochCurrent(vaultEpoch),
   );
+  const current = () => ownerSessionCurrent() && (deps.isCurrent?.() ?? true);
   const changedCode = () => !isVaultSessionEpochCurrent(vaultEpoch) ? 'PRIVATE_AGENT_UNLOCK_REQUIRED' : 'POD_OWNER_CHANGED';
   if (!owner) return { ok: false, code: 'PRIVATE_AGENT_SIGN_IN_REQUIRED' };
   const capability = deps.vaultOwnerCapability;
@@ -308,7 +308,9 @@ export async function connectGoogleConnector(
   const popupKey = JSON.stringify([owner, vaultEpoch, connector, requestedScopes, deps.mailAccount ?? null, webOrigin]);
   const blocked = blockedGooglePopup;
   clearBlockedGooglePopup();
-  if (browserSupported && blocked?.key === popupKey && blocked.current()) return blocked.resume();
+  // The prepared authorization stays with the same owner session. The new
+  // click supplies the request guard for the retried popup and its result.
+  if (browserSupported && blocked?.key === popupKey && blocked.ownerSessionCurrent()) return blocked.resume(current);
   // Prove this installation can reach its owner's session-only connector door
   // before asking Google for any new authority.
   try {
@@ -354,18 +356,18 @@ export async function connectGoogleConnector(
     return { ok: false, code: current() ? (error instanceof Error ? error.message : 'GOOGLE_TRANSITION_UNAVAILABLE') : changedCode() };
   }
   const approvedClient = client;
-  async function authorize(): Promise<ConnectOutcome> {
+  async function authorize(operationIsCurrent: () => boolean): Promise<ConnectOutcome> {
     let verifier: string | null = null;
     let code: string;
 
     try {
-      if (!current()) throw new Error(changedCode());
+      if (!operationIsCurrent()) throw new Error(changedCode());
       if (browserSupported) {
-        code = await requestHostedBrowserGoogleCode(approvedClient.clientId, requestedScopes, current, connector);
+        code = await requestHostedBrowserGoogleCode(approvedClient.clientId, requestedScopes, operationIsCurrent, connector);
       } else {
         const pkce = await createPkce();
         verifier = pkce.verifier;
-        if (!current()) throw new Error(changedCode());
+        if (!operationIsCurrent()) throw new Error(changedCode());
         const state = base64UrlEncode(globalThis.crypto.getRandomValues(new Uint8Array(16)));
         const redirect = await (deps.openAuthSession ?? openGoogleConnectorAuth)(
           googleAuthorizationUrl({ client: approvedClient, connector, challenge: pkce.challenge, state, includeOtherContacts: deps.includeOtherContacts, includeCalendarList: deps.includeCalendarList }),
@@ -373,12 +375,12 @@ export async function connectGoogleConnector(
         );
         code = codeFromRedirect(redirect, state, approvedClient.redirectUri);
       }
-      if (!current()) throw new Error(changedCode());
+      if (!operationIsCurrent()) throw new Error(changedCode());
     } catch (error) {
-      if (browserSupported && !current()) return { ok: false, code: changedCode() };
-      if ((connector === "gmail" || connector === "calendar") && error instanceof Error && error.message === "GOOGLE_POPUP_BLOCKED" && current()) {
+      if (browserSupported && !operationIsCurrent()) return { ok: false, code: changedCode() };
+      if ((connector === "gmail" || connector === "calendar") && error instanceof Error && error.message === "GOOGLE_POPUP_BLOCKED" && operationIsCurrent()) {
         clearBlockedGooglePopup();
-        blockedGooglePopup = { key: popupKey, current, resume: authorize,
+        blockedGooglePopup = { key: popupKey, ownerSessionCurrent, resume: authorize,
           timer: setTimeout(clearBlockedGooglePopup, 60_000) };
       }
       return { ok: false, code: error instanceof Error ? error.message : "SIGN_IN_INCOMPLETE" };
@@ -393,14 +395,14 @@ export async function connectGoogleConnector(
       scopes: requestedScopes,
       ...(deps.mailAccount ? { mailAccount: deps.mailAccount } : {}),
       transition,
-    }, firebaseUid, current, allowNativePrincipalFallback);
-    if (!current()) return { ok: false, code: changedCode() };
+    }, firebaseUid, operationIsCurrent, allowNativePrincipalFallback);
+    if (!operationIsCurrent()) return { ok: false, code: changedCode() };
     if (delivered.ok || delivered.code === "MAIL_ACCOUNT_ALREADY_CONNECTED") {
       notifyPrivateGoogleConnectorChanged(connector);
     }
     return delivered;
   }
-  return authorize();
+  return authorize(current);
 }
 
 /** Plain words for every outcome the person can see. */
