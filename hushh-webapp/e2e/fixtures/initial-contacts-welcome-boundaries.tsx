@@ -21,7 +21,7 @@ export const useOneConversationSession = (select: (state: any) => unknown) => se
 const circle = { id: "circle", name: "Contacts", memberCount: 100, memberLimit: 100, viewerCapabilities: { canManageCircle: true, canInviteMembers: true } };
 const actions = { loadCircleOverview: async () => emptyWelcome() ? { ...circle, memberCount: 1 } : circle, loadCircleMembersPage: async () => emptyWelcome()
   ? { items: [{ userId: "owner", displayName: "hushh" }], hasMore: false }
-  : { items: Array.from({ length: 50 }, (_, i) => ({ userId: i === 0 ? "owner" : `friend-${i}`, displayName: `Very long friendly contact name ${i}` })), hasMore: true }, removeMember: async (_circle: string, member: string) => { document.body.dataset.removed = member; }, copyCode: async () => {}, shareCode: async () => {}, inviteConnections: async () => {}, cancelMemberInvite: async () => {} };
+  : { items: Array.from({ length: 50 }, (_, i) => ({ userId: i === 0 ? "owner" : `friend-${i}`, displayName: `Very long friendly contact name ${i}` })), hasMore: true }, removeMember: async (_circle: string, member: string) => { document.body.dataset.removed = member; }, copyCode: async () => {}, shareCode: async () => {}, inviteConnections: async () => [], cancelMemberInvite: async () => {} };
 export const createConnectCircleActions = () => actions;
 export const OneLocationService = {
   listCircles: async () => [],

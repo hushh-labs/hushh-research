@@ -1067,17 +1067,20 @@ async def _execute_backend_direct_mutation(
             circle_id=circle_id,
             invitee_user_ids=[str(c.get("userId") or "") for c in resolution.resolved],
         )
-        added_names = [
-            str(c.get("displayName") or "")
-            for c in resolution.resolved
-            if str(c.get("userId") or "") in set(added.get("addedUserIds") or [])
-        ]
+        added_ids = {str(item) for item in added.get("addedUserIds") or []}
+        added_names: list[str] = []
+        skipped_names: list[str] = []
+        for person in resolution.resolved:
+            bucket = added_names if str(person.get("userId") or "") in added_ids else skipped_names
+            bucket.append(str(person.get("displayName") or ""))
         if not added_names:
-            added_names = [str(c.get("displayName") or "") for c in resolution.resolved]
-        return (
-            f"Added {join_names_for_speech(added_names)} to {circle_name}.",
-            {"name": join_names_for_speech(added_names)},
-        )
+            spoken = join_names_for_speech(skipped_names)
+            return f"Couldn't add {spoken} to {circle_name} right now.", {"name": spoken}
+        spoken = join_names_for_speech(added_names)
+        message = f"Added {spoken} to {circle_name}."
+        if skipped_names:
+            message += f" Couldn't add {join_names_for_speech(skipped_names)} right now."
+        return message, {"name": spoken}
 
     if action_id in ("location.stop_share", "location.approve_request", "location.decline_request"):
         agent_service = OneLocationAgentService()
