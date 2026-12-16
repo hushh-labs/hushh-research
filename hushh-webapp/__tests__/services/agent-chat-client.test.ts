@@ -71,6 +71,7 @@ import {
   formatAgentChatErrorMessage,
   findInformationRequestConversation,
   parseRestoredTurnActivity,
+  getAgentChatConsentOutcomes,
   getAgentChatHistory,
   searchAgentChatHistory,
   AgentChatSearchUnavailableError,
@@ -1098,6 +1099,16 @@ describe("One chat key transport", () => {
       mockTransport.failWith = refusal("CHAT_KEY_MISMATCH");
       await expect(turn()).rejects.toMatchObject({ recovery: "unlock" });
       expect(lockRequests).toEqual(["CHAT_KEY_REFUSED", "CHAT_KEY_REFUSED"]);
+    });
+
+    it("routes consent history key refusal through one unlock without retry", async () => {
+      vi.mocked(ApiService.getAgentChatHistory).mockReset().mockResolvedValueOnce(
+        Response.json({ detail: { code: "CHAT_KEY_REQUIRED" } }, { status: 403 }),
+      );
+      await expect(getAgentChatConsentOutcomes({ conversationId: "c1", vaultOwnerToken: "t", vaultKey: TEST_VAULT_KEY }))
+        .rejects.toMatchObject({ code: "CHAT_KEY_REQUIRED", recovery: "unlock" });
+      expect(ApiService.getAgentChatHistory).toHaveBeenCalledOnce();
+      expect(lockRequests).toEqual(["CHAT_KEY_REFUSED"]);
     });
 
     it("refuses history once per call with no retry, and a late refusal never locks a newer session", async () => {
@@ -3318,6 +3329,13 @@ describe("stream health for the slow-reply notice", () => {
   describe("conversation history identity", () => {
     const request = { vaultKey: TEST_VAULT_KEY, conversationId: "c1", vaultOwnerToken: "fixture" };
     const row = { id: "m1", conversation_id: "c1", role: "user", content: "Hello" };
+
+    it.each([undefined, "c2"])("rejects consent history with identity %s before projecting receipts", async (id) => {
+      vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(
+        Response.json({ conversation_id: id, messages: [], consentOutcomes: { bundle: "denied" } }),
+      );
+      await expect(getAgentChatConsentOutcomes(request)).rejects.toThrow("Invalid chat history response.");
+    });
 
     it.each([true, false])("accepts an empty owned transcript with pending=%s", async (pending) => {
       vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(

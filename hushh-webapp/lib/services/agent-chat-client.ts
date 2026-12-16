@@ -4798,7 +4798,12 @@ export async function getAgentChatConsentOutcomes(input: {
 }): Promise<Record<string, string>> {
   const response = await sendWithChatKey(() => ApiService.getAgentChatHistory({ ...input, limit: 1 }));
   if (!response.ok) throw new Error(await readError(response));
-  const payload = (await response.json()) as { consentOutcomes?: unknown };
+  const payload = (await response.json()) as { conversation_id?: unknown; consentOutcomes?: unknown };
+  // A mismatched response cannot mean "no continuation" to callers deciding
+  // whether to send a turn. Reject it before projecting the outcome map.
+  if (!input.conversationId || payload?.conversation_id !== input.conversationId) {
+    throw new Error("Invalid chat history response.");
+  }
   const outcomes = payload.consentOutcomes;
   if (!outcomes || typeof outcomes !== "object" || Array.isArray(outcomes)) return {};
   return Object.fromEntries(

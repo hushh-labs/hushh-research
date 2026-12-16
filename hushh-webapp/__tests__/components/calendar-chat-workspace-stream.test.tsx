@@ -111,7 +111,10 @@ it.each(["native", "AG-UI"])("shows enrollment recovery without repeating admiss
   }
 });
 
-it.each(["enrollment", "conflict"])("handles %s during a consent follow-up", async failure => {
+it.each([
+  "enrollment", "duplicate", "missing", "wrong chat", "missing chat", "wrong bundle", "wrong outcome", "unavailable",
+  "network duplicate", "network wrong chat", "network wrong outcome",
+])("handles %s during a consent follow-up", async failure => {
   const { AgentConsentContinuationContext } = await import("@/components/agent/agent-structured-experience");
   const drawer = await import("@/components/agent/agent-connections-drawer");
   const { rememberInAppChat } = await import("@/lib/agent/in-app-chat-selection");
@@ -129,23 +132,48 @@ it.each(["enrollment", "conflict"])("handles %s during a consent follow-up", asy
       })}>Continue declined request</button> : null}
     </AgentConsentContinuationContext.Consumer>
   ));
+  const duplicate = failure.endsWith("duplicate");
+  const network = failure.startsWith("network");
   const stream = vi.spyOn(ApiService, "apiFetchStream").mockRejectedValue(failure === "enrollment"
     ? new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED")
-    : Object.assign(new Error("Unable to continue."), { status: 409 }));
+    : network ? new Error("Network unavailable.") : Object.assign(new Error("Unable to continue."), { status: 409 }));
   try {
     workspace();
     const button = await screen.findByRole("button", { name: "Continue declined request" });
-    vi.mocked(ApiService.getAgentChatHistory).mockClear();
+    const history = vi.mocked(ApiService.getAgentChatHistory).mockClear();
+    if (failure !== "enrollment") {
+      history.mockImplementationOnce(async () => {
+        if (failure === "unavailable") throw new Error("History unavailable");
+        return Response.json({
+          conversation_id: failure === "missing chat" ? undefined : failure.endsWith("wrong chat") ? "another-chat" : conversationId,
+          messages: [],
+          consentOutcomes: failure === "missing" ? undefined : {
+            [failure === "wrong bundle" ? crypto.randomUUID() : bundleId]: failure.endsWith("wrong outcome") ? "granted" : "denied",
+          },
+        });
+      });
+    }
     vi.mocked(ApiService.listAgentChatConversations).mockClear();
     fireEvent.click(button);
     await waitFor(() => expect(stream).toHaveBeenCalledOnce());
-    await waitFor(() => expect(informationRequestPhase("owner", bundleId)).toBe(failure === "enrollment" ? null : "answered"));
+    await waitFor(() => expect(informationRequestPhase("owner", bundleId)).toBe(duplicate ? "answered" : null));
     if (failure === "enrollment") {
       expect(screen.getByText("Sign in to this account with Google or Apple, then try again.")).toBeVisible();
       expect(ApiService.getAgentChatHistory).not.toHaveBeenCalled();
       expect(ApiService.listAgentChatConversations).not.toHaveBeenCalled();
     } else {
-      expect(ApiService.getAgentChatHistory).toHaveBeenCalledOnce();
+      // Restoring a confirmed reply also reads history for pending MCP reviews.
+      expect(history).toHaveBeenNthCalledWith(1, expect.objectContaining({ conversationId, limit: 1 }));
+      expect(history.mock.calls.every(([input]) => input.conversationId === conversationId)).toBe(true);
+      const instruction = "One couldn’t verify this reply. Check the original request in this chat.";
+      if (duplicate) {
+        expect(screen.queryByText(instruction)).toBeNull();
+      } else {
+        expect(history).toHaveBeenCalledOnce();
+        if (!network) expect(await screen.findByText(instruction)).toBeVisible();
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      }
+      expect(stream).toHaveBeenCalledOnce();
     }
   } finally {
     setInformationRequestPhase("owner", bundleId, null);
