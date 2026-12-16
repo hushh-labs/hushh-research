@@ -107,6 +107,7 @@ class Fake(google.GoogleLinkProvider):
         self.accounts = {
             k: {
                 "grant_generation": "v1",
+                "calendar_list_access": True,
                 "access_level": "manage",
                 "google_email": k + "@private.example",
             }
@@ -118,6 +119,9 @@ class Fake(google.GoogleLinkProvider):
     async def inventory(self, who):
         assert who == owner
         return self.accounts
+
+    async def check_booking_access(self, who, event, grants):
+        await self.verify(who, {"event": event, "grants": grants})
 
     async def busy(self, who, link, start, end):
         await self.verify(who, link)
@@ -227,11 +231,11 @@ async def test_adk_booking_link_review_and_confirmation(engine, monkeypatch, max
 
 
 def test_booking_link_requires_manage_and_selects_writable_account():
-    accounts = {"default": {"access_level": "read"}}
+    accounts = {"default": {"access_level": "read", "calendar_list_access": True}}
     with pytest.raises(GoogleConnectionError) as denied:
         google.resolve(EventType(max_uses=1), accounts)
     assert denied.value.reason_code == "calendar_permission_required"
-    accounts["other"] = {"access_level": "manage"}
+    accounts["other"] = {"access_level": "manage", "calendar_list_access": True}
     resolved = google.resolve(EventType(max_uses=1), accounts)
     assert resolved.destination_account_id == "other"
     assert resolved.max_uses == 1
@@ -440,6 +444,10 @@ async def test_real_phase_one_insert(monkeypatch):
             assert not stored
             await kwargs["before_write"]()
             assert kwargs["params"] == {"sendUpdates": "all", "conferenceDataVersion": 1}
+            assert kwargs["payload"]["attendees"] == [{"email": guest["guest_email"]}]
+            assert kwargs["payload"]["conferenceData"]["createRequest"][
+                "conferenceSolutionKey"
+            ] == {"type": "hangoutsMeet"}
             stored.update(kwargs["payload"], status="confirmed", etag="read-back")
             return {"id": stored["id"], "etag": "insert-ack"}
         assert kwargs["method"] == "GET"
@@ -475,6 +483,20 @@ async def test_real_phase_one_insert(monkeypatch):
     assert result["etag"] == "read-back"
     assert re.fullmatch("[0-9a-v]{52}", result["id"])
     assert result["id"] == google.provider_id("one", clock("2026-12-15T09:00"), "sam@example.com")
+    assert result["meet"] is None
+    stored["conferenceData"]["entryPoints"] = [
+        {"entryPointType": "video", "uri": "https://meet.google.com/abc-defg-hij"}
+    ]
+    row.update(provider=result, snapshot=link)
+    assert await provider.meet(owner, row) == "https://meet.google.com/abc-defg-hij"
+    stored["attendees"] = [{"email": "somebody-else@example.com"}]
+    assert await provider.meet(owner, row) is None
+    assert [call.kwargs["method"] for call in calendar._request.await_args_list] == [
+        "POST",
+        "GET",
+        "GET",
+        "GET",
+    ]
 
 
 @pytest.mark.asyncio
@@ -602,3 +624,145 @@ async def test_expired_link_and_invalid_owner_input(engine):
         PublicAction(
             action="submit", hold_id="abc", guest={**guest, "guest_email": "not an address"}
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [1, 2, 3])
+async def test_owner_writable_destination_and_guest_availability_cover_all_grants(engine, count):
+    keys = list(engine.provider.accounts)[:count]
+    engine.provider.accounts = {
+        key: value for key, value in engine.provider.accounts.items() if key in keys
+    }
+    token, slots = await setup(engine, destination_account_id=keys[-1], max_uses=1)
+    assert slots
+    key = await hold(engine, token, slots[0])
+    result = await submit(engine, token, key)
+    assert result["status"] == "confirmed" and result["meet"]
+    with pytest.raises(GoogleConnectionError) as spent:
+        await engine.page(token, "UTC")
+    assert spent.value.status_code == 410
+
+
+@pytest.mark.asyncio
+async def test_guest_can_refresh_a_delayed_meet_without_rebooking(engine, monkeypatch):
+    token, slots = await setup(engine, max_uses=1)
+    monkeypatch.setattr(engine.provider, "write", AsyncMock(return_value={"id": "event"}))
+    meet = AsyncMock(return_value="https://meet.google.com/abc-defg-hij")
+    monkeypatch.setattr(engine.provider, "meet", meet)
+    result = await submit(engine, token, await hold(engine, token, slots[0]))
+    assert result["status"] == "confirmed" and not result["meet"]
+
+    with pytest.raises(GoogleConnectionError):
+        await engine.page(token, "UTC", receipt_only=True)
+    meet.assert_not_called()
+
+    refreshed = await engine.page(result["manage_token"], "UTC", receipt_only=True)
+    assert refreshed["meet"] == "https://meet.google.com/abc-defg-hij"
+    assert refreshed["manage_token"] == result["manage_token"]
+    engine.provider.write.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_uncertain_insert_keeps_single_use_claim_and_recovers_only_the_same_booking(
+    engine, monkeypatch
+):
+    token, slots = await setup(engine, max_uses=1)
+    first = await hold(engine, token, slots[0])
+    second = await hold(engine, token, slots[1])
+    provider_result = {"id": "one-provider-event", "meet": "https://meet.google.com/abc-defg-hij"}
+    write = AsyncMock(side_effect=GoogleConnectionError("Readback unavailable", status_code=502))
+    recover = AsyncMock(return_value=provider_result)
+    monkeypatch.setattr(engine.provider, "write", write)
+    monkeypatch.setattr(engine.provider, "recover_create", recover)
+
+    with pytest.raises(GoogleConnectionError):
+        await submit(engine, token, first)
+    assert write.await_count == 1
+    with pytest.raises(GoogleConnectionError) as spent:
+        await submit(engine, token, second)
+    assert spent.value.status_code == 410
+    with pytest.raises(GoogleConnectionError):
+        await engine.act(
+            token,
+            PublicAction(
+                action="submit",
+                hold_id=first,
+                guest={**guest, "guest_email": "other@example.com"},
+            ),
+        )
+    recover.assert_not_called()
+
+    result = await submit(engine, token, first)
+    assert result["status"] == "confirmed" and result["meet"] == provider_result["meet"]
+    assert (await submit(engine, token, first)) == result
+    write.assert_awaited_once()
+    recover.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_uncertain_owner_approval_cannot_be_declined_or_reopened(engine, monkeypatch):
+    token, slots = await setup(engine, max_uses=1, requires_owner_confirmation=True)
+    key = await hold(engine, token, slots[0])
+    pending = await submit(engine, token, key)
+    assert pending["status"] == "pending"
+    write = AsyncMock(side_effect=GoogleConnectionError("Readback unavailable", status_code=502))
+    recover = AsyncMock(return_value={"id": "event"})
+    monkeypatch.setattr(engine.provider, "write", write)
+    monkeypatch.setattr(engine.provider, "recover_create", recover)
+    approve = OwnerRequest(action="approve", id=key)
+    with pytest.raises(GoogleConnectionError, match="has not confirmed"):
+        await engine.owner(owner, approve)
+    assert (await engine.owner(owner, OwnerRequest()))["bookings"][0]["status"] == "creating"
+    with pytest.raises(GoogleConnectionError):
+        await engine.owner(owner, OwnerRequest(action="decline", id=key))
+    with pytest.raises(GoogleConnectionError):
+        await engine.act(pending["manage_token"], PublicAction(action="cancel"))
+    with pytest.raises(GoogleConnectionError):
+        await engine.page(token, "UTC")
+    assert (await engine.owner(owner, approve))["status"] == "confirmed"
+    write.assert_awaited_once()
+    recover.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_owner_review_refuses_a_reassigned_destination_slot(engine):
+    with pytest.raises(GoogleConnectionError) as refused:
+        await engine.owner(
+            owner,
+            OwnerRequest(
+                action="review",
+                event={"destination_account_id": "default"},
+                expected_destination_email="previous@example.com",
+            ),
+        )
+    assert refused.value.reason_code == "calendar_destination_unavailable"
+
+    reviewed = await engine.owner(
+        owner,
+        OwnerRequest(
+            action="review",
+            event={"destination_account_id": "other"},
+            expected_destination_email="OTHER@private.example",
+        ),
+    )
+    assert reviewed["event"]["destination_account_id"] == "other"
+
+
+@pytest.mark.asyncio
+async def test_live_provider_refusal_prevents_both_review_and_confirmation(engine, monkeypatch):
+    access = AsyncMock(
+        side_effect=GoogleConnectionError(
+            "Calendar reauthorization required",
+            status_code=401,
+            reason_code="calendar_reauthorization_required",
+        )
+    )
+    monkeypatch.setattr(engine.provider, "check_booking_access", access)
+    with pytest.raises(GoogleConnectionError):
+        await engine.owner(owner, OwnerRequest(action="review"))
+    access.side_effect = None
+    review = await engine.owner(owner, OwnerRequest(action="review"))
+    access.side_effect = GoogleConnectionError("Provider unreachable", status_code=503)
+    with pytest.raises(GoogleConnectionError):
+        await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    assert (await engine.owner(owner, OwnerRequest()))["links"] == []

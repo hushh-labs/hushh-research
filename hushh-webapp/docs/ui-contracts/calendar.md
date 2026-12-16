@@ -593,7 +593,7 @@ and `actions/calendar/invitation-response`), naming an invitation by a keyed dig
 Mounted owner: [BookingLinksCard](../../components/calendar/booking-links-card.tsx), through
 [BookingWorkspace](../../components/calendar/booking-workspace.tsx), above the invitations and in the
 same column as the three tabs. One row names Booking Links and offers New link. Created links list
-under it with their title, a line such as "30 min · Google Meet", Copy link and a More menu (Open guest
+under it with their title, a line such as "30 min · Google Meet", Copy link, Share and a More menu (Open guest
 page, Copy single-use link, Pause or Resume). With no links the card stays one row, so Needs your reply
 is not pushed down. Guest requests that need approval show under the links with Approve and Decline;
 guest words are shown as plain text and nothing is sent until the owner decides.
@@ -601,19 +601,28 @@ guest words are shown as plain text and nothing is sent until the owner decides.
 New link opens [BookingLinkDialog](../../components/calendar/booking-link-dialog.tsx) with three
 choices: Title (it follows the duration until the owner types one), Duration (15, 30, 45 or 60 minutes)
 and Location (Google Meet, Phone or In person). Phone and In person add one line for the number or place,
-because the server will not accept a link without it. Create & copy link makes the link, copies its guest
-address on the same tap, closes the dialog and shows Copied on that link.
+because the server requires it. Create link keeps the dialog open and shows Booking link ready,
+the meeting summary and a selectable guest URL. Copy shows Copied for two seconds. Share opens
+WhatsApp, X, LinkedIn and Email. More opens the device share sheet when the browser supports it.
+Each saved link that guests can still use opens this same view from its Share button. Done dismisses
+the dialog and returns focus to its trigger.
 
 The card never asks for an account, conflict calendars or hours. A link books into the account chosen at
 the top of the page when that account can be written to; otherwise the server picks the primary writable
-account. The server checks every healthy connected account for busy time and applies its own defaults:
+account. The booking workspace supplies the accounts that can receive public bookings. A private
+agent may hold separate Calendar credentials for its owner-only work. The server requires Calendar
+list access for each selected conflict account before it makes the link. Guest availability checks
+use those reviewed accounts and the server applies its own defaults:
 every day from 08:00 to 22:00 in the owner's time zone until the owner sets hours, 15 minutes notice, no
 buffers, 30 days ahead and instant booking. Hours stay editable through One in chat; the review One
 prepares there is [BookingReview](../../components/calendar/booking-review.tsx). It keeps its fields. Location
 and Destination Account are labeled searchable combobox controls, never native selects: Location is fixed and
 Destination Account is disabled while a confirm is running. Its limit line says Single use for exactly one use,
 a count such as 3 uses, and otherwise Reusable. Confirming a one-use review offers Copy Link only when the
-saved link still has one use, is active and is unused; otherwise it asks the owner to check Booking Links.
+saved link still has one use, is active and is unused. When Google is still generating a Meet link,
+the guest receipt checks for it using the booking-specific manage capability. If a single-use insert
+has an uncertain result, Check booking looks for the original event. The original use stays reserved
+until that event can be verified.
 
 Copy single-use link asks for exactly one use. The card checks that the review carries a limit of 1 before it
 confirms, and checks that the saved link has a limit of 1, is active and is unused before its address can reach

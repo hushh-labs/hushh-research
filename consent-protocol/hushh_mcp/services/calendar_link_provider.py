@@ -6,7 +6,7 @@ import asyncio
 import base64
 import hashlib
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 from hushh_mcp.services.calendar_account_board_service import account_schedule
@@ -15,7 +15,8 @@ from hushh_mcp.services.google_calendar_account_status import (
     MAX_CALENDAR_ACCOUNTS,
     calendar_account_capacity,
 )
-from hushh_mcp.services.google_calendar_booking import execute_create
+from hushh_mcp.services.google_calendar_booking import _same_booking, execute_create
+from hushh_mcp.services.google_calendar_service import _event_meeting
 from hushh_mcp.services.google_connection_service import get_google_connection_service
 
 
@@ -52,12 +53,18 @@ def resolve(event, accounts):
         "default" if "default" in writable else writable[0]
     )
     selected = event.conflict_account_ids or list(accounts)
-    if (
-        destination not in writable
-        or destination not in selected
-        or not set(selected) <= accounts.keys()
-    ):
+    if destination not in writable:
+        raise refusal(
+            "calendar_destination_unavailable", "The selected Calendar account is unavailable."
+        )
+    if destination not in selected or not set(selected) <= accounts.keys():
         raise incomplete()
+    if event.is_active and any(not accounts[key].get("calendar_list_access") for key in selected):
+        raise refusal(
+            "calendar_booking_coverage_required",
+            "Booking links need availability access to every selected conflict calendar.",
+            403,
+        )
     return event.model_copy(
         update={"destination_account_id": destination, "conflict_account_ids": selected}
     )
@@ -118,6 +125,14 @@ class GoogleLinkProvider:
         if accounts[link["event"]["destination_account_id"]]["access_level"] != "manage":
             raise incomplete()
 
+    async def check_booking_access(self, owner, event, grants):
+        """Prove the guest read path and the write-scoped destination without creating an event."""
+        destination = account_schedule(event["destination_account_id"])
+        binding = await destination._read_binding(owner)
+        await destination.calendar.calendar_metadata(user_id=owner, binding=binding)
+        now = datetime.now(UTC)
+        await self.busy(owner, {"event": event, "grants": grants}, now, now + timedelta(minutes=1))
+
     async def busy(self, owner, link, start, end):
         await self.verify(owner, link)
 
@@ -139,6 +154,76 @@ class GoogleLinkProvider:
         await self.verify(owner, link)
         return [interval for group in windows for interval in group]
 
+    @staticmethod
+    def _event_plan(link, record, key):
+        event = link["event"]
+        location = event["location_config"]
+        return {
+            "booking_source": "booking_link",
+            "account_id": event["destination_account_id"],
+            "title": event["title"],
+            "time_zone": record["time_zone"],
+            "start_at": record["start_at"],
+            "end_at": record["end_at"],
+            "description": event["description"],
+            "attendees": [record["guest"]["guest_email"]],
+            "send_updates": True,
+            "location": location["value"] if location["kind"] != "google_meet" else "",
+            "meeting_type": location["kind"],
+            "conference_request_id": key,
+        }
+
+    @staticmethod
+    def _meet(event):
+        meeting = _event_meeting(
+            {"conferenceData": event.get("conferenceData"), "hangoutLink": event.get("hangoutLink")}
+        )
+        return meeting[0] if meeting and meeting[1] == "Google Meet" else None
+
+    async def find_created(self, owner, record, key):
+        link = record["snapshot"]
+        await self.verify(owner, link)
+        destination = link["event"]["destination_account_id"]
+        schedule = account_schedule(destination)
+        binding = await schedule._read_binding(owner)
+        event = await schedule.calendar._request(
+            user_id=owner,
+            path="/calendars/primary/events/" + quote(key, safe=""),
+            method="GET",
+            access="manage",
+            expected_binding=binding,
+        )
+        await self.verify(owner, link)
+        if event.get("id") != key or not _same_booking(event, self._event_plan(link, record, key)):
+            return None
+        return self._event_result(event)
+
+    async def recover_create(self, owner, record):
+        result = await self.find_created(
+            owner, record, self._create_key(record["snapshot"], record)
+        )
+        if result is None:
+            raise incomplete()
+        return result
+
+    async def meet(self, owner, record):
+        result = await self.find_created(owner, record, record["provider"]["id"])
+        return result["meet"] if result else None
+
+    @staticmethod
+    def _create_key(link, record):
+        return provider_id(
+            link["id"], datetime.fromisoformat(record["start_at"]), record["guest"]["guest_email"]
+        )
+
+    def _event_result(self, event):
+        return {
+            "id": event["id"],
+            "etag": event.get("etag"),
+            "meet": self._meet(event),
+            "html": event.get("htmlLink"),
+        }
+
     async def write(self, owner, link, record, operation):
         event = link["event"]
         destination = event["destination_account_id"]
@@ -152,7 +237,8 @@ class GoogleLinkProvider:
             if operation != "cancel":
                 now = datetime.now(UTC)
                 if (
-                    record.get("status") == "held"
+                    record.get("status") in {"held", "creating"}
+                    and not event["requires_owner_confirmation"]
                     and datetime.fromisoformat(record["until"]) <= now
                 ):
                     raise refusal()
@@ -161,30 +247,16 @@ class GoogleLinkProvider:
 
         await guard()
         if operation == "create":
-            guest = record["guest"]
-            location = event["location_config"]
             key = provider_id(
-                link["id"], datetime.fromisoformat(record["start_at"]), guest["guest_email"]
+                link["id"],
+                datetime.fromisoformat(record["start_at"]),
+                record["guest"]["guest_email"],
             )
-            plan = {
-                "booking_source": "booking_link",
-                "account_id": destination,
-                "title": event["title"],
-                "time_zone": record["time_zone"],
-                "start_at": record["start_at"],
-                "end_at": record["end_at"],
-                "description": event["description"],
-                "attendees": [guest["guest_email"]],
-                "send_updates": True,
-                "location": location["value"] if location["kind"] != "google_meet" else "",
-                "meeting_type": location["kind"],
-                "conference_request_id": key,
-            }
             result = await execute_create(
                 calendar,
                 user_id=owner,
                 proposal_id=record["id"],
-                plan=plan,
+                plan=self._event_plan(link, record, key),
                 binding=binding,
                 before_write=guard,
                 link_booking_id=key,
@@ -223,9 +295,4 @@ class GoogleLinkProvider:
             )
         if result.get("id") != key or result.get("status") != "confirmed":
             raise incomplete()
-        return {
-            "id": key,
-            "etag": result.get("etag"),
-            "meet": result.get("hangoutLink"),
-            "html": result.get("htmlLink"),
-        }
+        return self._event_result(result)

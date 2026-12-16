@@ -117,8 +117,8 @@ it("one time tap holds quietly and one submit confirms with name and email", asy
   );
 });
 const accounts = [
-  { id: "default", label: "Owner", writable: true },
-  { id: "second", label: "Second", writable: true },
+  { id: "default", label: "Owner", email: "owner@example.com", writable: true },
+  { id: "second", label: "Second", email: "second@example.com", writable: true },
 ];
 const empty = { accounts, schedules: [], links: [], bookings: [] };
 const stored = { id: "abc", public_token: "secret", event, uses: 0 };
@@ -134,10 +134,10 @@ const connected = {
 } as unknown as GoogleCalendarStatus;
 const sentBody = (call: number) => JSON.parse(fetchMock.mock.calls[call][1].body);
 
-it("makes a link from three choices in a dialog and copies it, with no account or advanced settings", async () => {
+it("creates without copying, then shares the centered link with desktop apps and native More", async () => {
   const made = {
     ...stored,
-    event: { ...event, title: "Intro call", duration_minutes: 60 },
+    event: { ...event, title: "Intro call", duration_minutes: 60, destination_account_id: "second" },
   };
   fetchMock
     .mockResolvedValueOnce(response(empty))
@@ -171,14 +171,42 @@ it("makes a link from three choices in a dialog and copies it, with no account o
   fireEvent.change(title, { target: { value: "Intro call" } });
   fireEvent.click(within(dialog).getByRole("radio", { name: "60 min" }));
   expect(title.value).toBe("Intro call");
-  fireEvent.click(within(dialog).getByRole("button", { name: "Create & copy link" }));
-  await waitFor(() =>
-    expect(writeText).toHaveBeenCalledWith(window.location.origin + "/calendar/book#secret"),
-  );
+  const share = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "share", { configurable: true, value: share });
+  onTestFinished(() => { Reflect.deleteProperty(navigator, "share"); });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create link" }));
+  const ready = await screen.findByRole("dialog", { name: "Booking link ready" });
+  const url = window.location.origin + "/calendar/book#secret";
+  const displayed = within(ready).getByRole<HTMLInputElement>("textbox", { name: "Booking link" });
+  expect(displayed.value).toBe(url);
+  expect(displayed.selectionEnd).toBe(url.length);
+  expect(within(ready).getByText("Intro call · 60 min · Google Meet")).toBeTruthy();
+  expect(writeText).not.toHaveBeenCalled();
+  fireEvent.click(within(ready).getByRole("button", { name: "Copy" }));
+  await within(ready).findByRole("button", { name: "Copied" });
+  expect(writeText).toHaveBeenCalledWith(url);
+  fireEvent.click(within(ready).getByRole("button", { name: "Share" }));
+  const tray = within(ready);
+  for (const [label, origin, parameter] of [
+    ["WhatsApp", "https://wa.me", "text"],
+    ["X", "https://twitter.com", "url"],
+    ["LinkedIn", "https://www.linkedin.com", "url"],
+  ]) {
+    const app = tray.getByRole<HTMLAnchorElement>("link", { name: label });
+    const address = new URL(app.href);
+    expect(address.origin).toBe(origin);
+    expect(address.searchParams.get(parameter)).toContain(url);
+    expect(app.rel).toBe("noopener noreferrer");
+    expect(app.target).toBe("_blank");
+  }
+  expect(decodeURIComponent(tray.getByRole<HTMLAnchorElement>("link", { name: "Email" }).href)).toContain(url);
+  fireEvent.click(tray.getByRole("button", { name: "More" }));
+  expect(share).toHaveBeenCalledWith({ title: "Intro call", text: "Book a time for Intro call", url });
   // It books into the account chosen in Calendar; the server checks every healthy account.
   const review = sentBody(1);
   expect(review).toMatchObject({
     action: "review",
+    expected_destination_email: "second@example.com",
     event: {
       title: "Intro call",
       duration_minutes: 60,
@@ -188,9 +216,13 @@ it("makes a link from three choices in a dialog and copies it, with no account o
   });
   expect(review.event).not.toHaveProperty("conflict_account_ids");
   expect(sentBody(2)).toMatchObject({ action: "confirm", id: "review" });
+  fireEvent.click(tray.getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  const copy = await screen.findByRole("button", { name: "Copy link for Intro call" });
-  expect(copy.textContent).toBe("Copied");
+  const shareRow = await screen.findByRole("button", { name: "Share link for Intro call" });
+  fireEvent.click(shareRow);
+  expect(await screen.findByRole("dialog", { name: "Booking link ready" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "WhatsApp" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Done" }));
   expect(screen.getByText("60 min · Google Meet")).toBeTruthy();
 });
 it("asks where to meet only for a phone or in person link, and leaves the account to the server when none is chosen", async () => {
@@ -203,10 +235,10 @@ it("asks where to meet only for a phone or in person link, and leaves the accoun
   const dialog = await screen.findByRole("dialog", { name: "New booking link" });
   expect(within(dialog).queryByLabelText("Phone number")).toBeNull();
   fireEvent.click(within(dialog).getByRole("radio", { name: "Phone" }));
-  const create = within(dialog).getByRole("button", { name: "Create & copy link" });
+  const create = within(dialog).getByRole("button", { name: "Create link" });
   expect((create as HTMLButtonElement).disabled).toBe(true);
   fireEvent.change(within(dialog).getByLabelText("Phone number"), { target: { value: "+1 555 0100" } });
-  expect((create as HTMLButtonElement).disabled).toBe(false);
+  await waitFor(() => expect((create as HTMLButtonElement).disabled).toBe(false));
   fireEvent.click(create);
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
   expect(sentBody(1).event).toMatchObject({ location_config: { kind: "phone", value: "+1 555 0100" } });
@@ -320,7 +352,7 @@ it.each([
   fetchMock.mockResolvedValueOnce(response({ accounts, id: "review", event: { ...event, max_uses } }));
   render(<BookingWorkspace reviewId="review" getIdToken={async () => "firebase"} />);
   await screen.findByText("Confirm");
-  expect(screen.getByText(new RegExp(`Instant booking · ${label} ·`))).toBeTruthy();
+  expect(screen.getByText(label, { exact: true })).toBeTruthy();
 });
 async function confirmReviewedOneUse(saved: object) {
   const accounts = [{ id: "default", label: "Owner", writable: true }];
@@ -393,4 +425,92 @@ it("chat only confirms the displayed authenticated review", async () => {
     destination_account_id: "default",
     conflict_account_ids: ["default"],
   });
+});
+
+
+it("reports an owner account conflict and never shows the guest expiry message", async () => {
+  fetchMock.mockResolvedValueOnce(response(empty)).mockResolvedValueOnce({
+    ok: false,
+    status: 409,
+    json: async () => ({
+      detail: {
+        code: "calendar_destination_unavailable",
+        message: "The selected Calendar account can no longer receive bookings.",
+      },
+    }),
+  });
+  render(<BookingWorkspace getIdToken={async () => "firebase"} preferredAccountId="second" />);
+  fireEvent.click(await screen.findByRole("button", { name: "New link" }));
+  const create = screen.getByRole<HTMLButtonElement>("button", { name: "Create link" });
+  await waitFor(() => expect(create.disabled).toBe(false));
+  fireEvent.click(create);
+  expect((await screen.findByRole("alert")).textContent).toContain("can no longer receive bookings");
+  expect(screen.queryByRole("dialog", { name: "Booking link ready" })).toBeNull();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(writeText).not.toHaveBeenCalled();
+});
+
+it("does not treat Connector status as public booking authority", async () => {
+  fetchMock.mockResolvedValueOnce(response({ ...empty, accounts: [] }));
+  render(<BookingWorkspace getIdToken={async () => "firebase"} status={connected} />);
+  fireEvent.click(await screen.findByRole("button", { name: "New link" }));
+  await screen.findByText(/Your Calendar is connected/);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Create link" }).disabled).toBe(true);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it("checks the original booking after uncertain confirmation and reads a delayed Meet link", async () => {
+  const receipt = {
+    ...slot,
+    status: "confirmed",
+    title: event.title,
+    manage_token: "manage",
+    location: event.location_config,
+  };
+  fetchMock
+    .mockResolvedValueOnce(response(page))
+    .mockResolvedValueOnce(response({
+      hold_id: "held",
+      expires_at: new Date(Date.now() + 600000).toISOString(),
+    }))
+    .mockResolvedValueOnce({
+      ok: false, status: 503,
+      json: async () => ({ detail: { code: "calendar_booking_confirmation_pending" } }),
+    })
+    .mockResolvedValueOnce(response(receipt))
+    .mockResolvedValueOnce(response({ ...receipt, meet: "https://meet.google.com/abc-defg-hij" }));
+  render(<CalendarBooker />);
+  const time = new Date(slot.start_at).toLocaleString(undefined, {
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
+  fireEvent.click(await screen.findByRole("button", { name: time }));
+  await screen.findByText(/Held for 10 minutes/);
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Sam" } });
+  fireEvent.change(screen.getByLabelText("Email"), { target: { value: "sam@example.com" } });
+  fireEvent.click(screen.getByRole("button", { name: "Book Meeting" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("still confirming");
+  expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Check booking" }));
+  await screen.findByText("Meeting confirmed");
+  expect(sentBody(3)).toEqual(sentBody(2));
+
+  fireEvent.click(screen.getByRole("button", { name: "Check for Google Meet link" }));
+  const meet = await screen.findByRole<HTMLAnchorElement>("link", { name: "Join Google Meet" });
+  expect(meet.href).toBe("https://meet.google.com/abc-defg-hij");
+  expect(fetchMock.mock.calls[4][0]).toContain("receipt_only=true");
+  expect(fetchMock.mock.calls[4][1].headers.Authorization).toBe("Booking manage");
+  expect(fetchMock.mock.calls[4][1].method).toBe("GET");
+});
+
+it("does not send an owner review to an identically named account slot in another custody", async () => {
+  const differentDefault = { ...accounts[0], email: "different@example.com" };
+  fetchMock.mockResolvedValueOnce(response({ ...empty, accounts: [differentDefault] }));
+  render(<BookingWorkspace getIdToken={async () => "firebase"} status={connected} preferredAccountId="default" />);
+  fireEvent.click(await screen.findByRole("button", { name: "New link" }));
+  await screen.findByText(/selected Calendar account is connected but unavailable/);
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "Create link" }).disabled).toBe(true);
+  expect(fetchMock).toHaveBeenCalledTimes(1);
 });

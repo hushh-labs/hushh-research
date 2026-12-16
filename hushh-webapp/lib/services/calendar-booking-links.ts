@@ -1,3 +1,5 @@
+import { getApiBaseUrl } from "@/lib/services/api-service";
+
 export type Slot = { start_at: string; end_at: string; date: string };
 export type Receipt = Omit<Slot, "date"> & {
   status: "confirmed" | "pending" | "cancelled";
@@ -22,6 +24,7 @@ export type Page = {
   booking?: Receipt;
   cancel_only?: boolean;
 };
+export class BookingConfirmationPending extends Error {}
 export type Hold = { hold_id: string; expires_at: string };
 export type Shift = { start: string; end: string };
 export type Schedule = {
@@ -58,7 +61,7 @@ export type Link = {
   event: Settings;
   uses: number;
 };
-export type Account = { id: string; label: string; writable: boolean };
+export type Account = { id: string; label: string; email?: string | null; writable: boolean };
 export type Review = {
   accounts: Account[];
   schedule?: Schedule;
@@ -95,7 +98,9 @@ async function request<T>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
-  const response = await fetch("/api/one/calendar/booking/" + path, {
+  const owner = path === "owner";
+  const base = owner ? getApiBaseUrl() : "";
+  const response = await fetch(base + "/api/one/calendar/booking/" + path, {
     method: body ? "POST" : "GET",
     headers: {
       Authorization: authorization,
@@ -108,16 +113,32 @@ async function request<T>(
     signal,
   });
   const data = await response.json().catch(() => null);
-  if (!response.ok || !data)
-    throw new Error(
-      response.status === 429
-        ? "Please wait a minute and retry."
-        : data?.detail?.code === "AGENT_PRIVATE_RUNTIME_REQUIRED"
-          ? "Booking links require hosted access to Google Calendar."
-          : typeof data?.detail === "string"
-            ? data.detail
-            : "Check the details and try again.",
-    );
+  if (!response.ok || !data) {
+    const detail = data?.detail;
+    if (!owner && detail?.code === "calendar_booking_confirmation_pending") {
+      throw new BookingConfirmationPending("Google Calendar is still confirming the meeting. Check this booking again.");
+    }
+    let message = typeof detail === "string" ? detail : "Check the details and try again.";
+    if (response.status === 429) message = "Please wait a minute and retry.";
+    else if (owner) {
+      if (detail?.code === "AGENT_PRIVATE_RUNTIME_REQUIRED") {
+        message = "Public booking links are unavailable for this private Calendar setup.";
+      } else if (response.status === 401) {
+        message = detail?.code === "calendar_reauthorization_required"
+          ? "Google Calendar needs authorization before this booking link can be saved."
+          : "Sign in again to manage booking links.";
+      } else if (typeof detail?.code === "string" && typeof detail?.message === "string") {
+        message = detail.message;
+      } else if (response.status === 409 || response.status === 410) {
+        message = "The booking settings or Calendar access changed. Review them and try again.";
+      } else if (response.status >= 500) {
+        message = "The booking service is temporarily unavailable. Try again shortly.";
+      } else if (Array.isArray(detail)) {
+        message = "Check the booking details and try again.";
+      }
+    }
+    throw new Error(message);
+  }
   return data;
 }
 export function ownerRequest<T>(token: string, options: object) {
@@ -141,4 +162,13 @@ export function loadMonth(
 }
 export function guestRequest<T>(token: string, body: object) {
   return request<T>("public", "Booking " + token, body);
+}
+
+export function loadBookingReceipt(token: string, time_zone: string, signal: AbortSignal) {
+  return request<Receipt>(
+    "public?" + new URLSearchParams({ time_zone, receipt_only: "true" }),
+    "Booking " + token,
+    undefined,
+    signal,
+  );
 }

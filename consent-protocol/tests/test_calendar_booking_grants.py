@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from api.routes.one.calendar_booking_links import safe
 from hushh_mcp.agents.calendar import booking_tools
 from hushh_mcp.one_adk import pod_connector_tools as pod
 from hushh_mcp.services import calendar_link_provider as provider
@@ -23,6 +24,7 @@ from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable
         ({"grant_generation": ""}, "coverage_incomplete"),
         ({"access_level": None}, "coverage_incomplete"),
         ({"access_level": "read"}, "calendar_permission_required"),
+        ({"calendar_list_access": False}, "calendar_booking_coverage_required"),
     ],
 )
 async def test_booking_inventory_preserves_grant_diagnosis(monkeypatch, row, reason):
@@ -31,6 +33,7 @@ async def test_booking_inventory_preserves_grant_diagnosis(monkeypatch, row, rea
         "connected": True,
         "status": "connected",
         "grant_generation": "generation",
+        "calendar_list_access": True,
         "access_level": "manage",
     }
     service = SimpleNamespace(
@@ -85,10 +88,10 @@ def grant(level):
             403,
             "calendar_permission_required",
             ("events.readonly", "events"),
-            "calendar_booking_unavailable",
+            "calendar_booking_custody_unavailable",
         ),
         (409, "calendar_no_eligible_account", (), "calendar_no_eligible_account"),
-        (409, "calendar_no_eligible_account", ("events",), "calendar_booking_unavailable"),
+        (409, "calendar_no_eligible_account", ("events",), "calendar_booking_custody_unavailable"),
         (503, "calendar_permission_required", (), "calendar_booking_unavailable"),
         (503, "coverage_incomplete", ("events",), "calendar_booking_unavailable"),
         (403, "GOOGLE_POD_TOKEN_REFUSED", (), "calendar_booking_unavailable"),
@@ -103,7 +106,7 @@ async def test_booking_guidance(booking, status, code, local_grants, expected):
     assert "directive" not in result
     if expected != "calendar_permission_required":
         assert "Do not retry" in result["next_step"]
-        assert "connect" not in result["message"].lower()
+        assert "disconnect" not in result["message"].lower()
         assert "permission" not in result["message"].lower()
     if local.called:
         local.assert_called_once_with("calendar", include_hub_bridge=False)
@@ -160,3 +163,29 @@ async def test_private_only_booking_does_not_cross_custody(booking, monkeypatch)
     assert "directive" not in result
     post.assert_not_called()
     local.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("max_uses", [None, 2])
+async def test_chat_refuses_a_review_that_loses_the_one_use_limit(booking, max_uses):
+    ctx, post, _ = booking
+    data = {"id": "review", "event": {"max_uses": max_uses}}
+    post.return_value = SimpleNamespace(status_code=200, json=lambda: {"data": data})
+    result = await booking_tools.propose_calendar_booking_link(ctx, settings=EventType(max_uses=1))
+    assert result["reason"] == "calendar_booking_limit_unverified"
+    assert "directive" not in result
+
+
+@pytest.mark.asyncio
+async def test_owner_409_keeps_its_reason_and_guest_409_stays_generic():
+    async def unavailable():
+        raise provider.no_eligible_account()
+
+    owner_response = await safe(unavailable(), owner_action="review")
+    assert owner_response.status_code == 409
+    assert b"calendar_no_eligible_account" in owner_response.body
+    assert b"This time or link is no longer available" not in owner_response.body
+    guest_response = await safe(unavailable())
+    assert guest_response.status_code == 409
+    assert b"calendar_no_eligible_account" not in guest_response.body
+    assert b"This time or link is no longer available" in guest_response.body
