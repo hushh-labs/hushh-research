@@ -291,6 +291,7 @@ export type AgentTurnStreamPanelProps = {
   streamEvents: AgentVisibleStreamEvent[];
   responseText: string;
   isStreaming: boolean;
+  textSettled?: boolean;
   isError?: boolean;
   pendingPhase?: OneTurnPendingPhase;
   pendingLabel?: string | null;
@@ -524,6 +525,7 @@ export function AgentTurnStreamPanel({
   streamEvents = [],
   responseText,
   isStreaming,
+  textSettled = false,
   isError = false,
   pendingPhase = "thinking",
   pendingLabel = null,
@@ -674,10 +676,11 @@ export function AgentTurnStreamPanel({
       CONSENT_ASK_EXPERIENCE_TYPES.has(experience.type));
 
   const showElapsedLabel =
-    isStreaming &&
+    isStreaming && !textSettled &&
     combinedProgressItems.length === 0 &&
     hasResponseText;
-  const pendingIndicator = <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
+  const hasCards = experienceItems.length > 0 || dedupedNativeSurfaces.length > 0;
+  const pendingIndicator = hasCards ? null : <OneThinkingIndicator phase={pendingPhase} label={pendingLabel} />;
 
   return (
     <AppStreamPanel
@@ -704,7 +707,7 @@ export function AgentTurnStreamPanel({
       responseText={responseText}
       response={response}
       structuredContent={
-        experienceItems.length > 0 || dedupedNativeSurfaces.length > 0 ? (
+        hasCards ? (
           <div className="space-y-3">
             {dedupedNativeSurfaces.map(([id, surface]) => (
               <AgentTurnSurface key={id} surfaceId={id} surface={surface}

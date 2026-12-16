@@ -174,6 +174,11 @@ const OWNER_POD_ROUTES = new Set([
   "plaid/vault/remove",
 ]);
 
+const GOOGLE_CONNECTOR_PATH = "connectors/(?:gmail|calendar|drive|contacts)";
+const GOOGLE_CONNECTOR_ROUTE = new RegExp(`^${GOOGLE_CONNECTOR_PATH}$`);
+const GOOGLE_ACCOUNT_ROUTE = new RegExp(`^${GOOGLE_CONNECTOR_PATH}/accounts(?:/([a-f0-9]{32}))?$`);
+const LOCAL_CREDENTIAL_QUERY = /^\?credential_id=[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 /**
  * Parameterised agent routes, one exact pattern each, mirroring the pod's own
@@ -186,8 +191,8 @@ const OWNER_POD_ROUTE_PATTERNS: readonly RegExp[] = [
   /^browser\/tasks\/browser_[a-f0-9]{32}\/downloads\/[a-f0-9]{32}$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/credentials\/(use|transient)$/,
   /^browser\/tasks\/browser_[a-f0-9]{32}\/captured-login\/(claim|dismiss)$/,
-  /^connectors\/(gmail|calendar|drive|contacts)$/,
-  /^connectors\/gmail\/accounts(\/[a-f0-9]{32})?$/,
+  GOOGLE_CONNECTOR_ROUTE,
+  GOOGLE_ACCOUNT_ROUTE,
   /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/receipts\/(scan|detail|notice|notice-source|resolve|sync-hint)$/,
   /^connectors\/gmail\/accounts\/[a-f0-9]{32}\/state\/(tracking|topics|receipt_prefs)\/(read|write)$/,
   /^circle-rules\/rule_[a-z0-9][a-z0-9_-]{7,63}(\/toggle)?$/,
@@ -437,11 +442,20 @@ export async function ownerPodRequest(
       throw new Error("POD_TASK_SOURCE_READ_REFUSED");
     }
   }
-  if (/^connectors\/gmail\/accounts(\/[a-f0-9]{32})?$/.test(route) && (
-    session.role !== 'app' || body != null ||
-    (route === 'connectors/gmail/accounts' ? method !== 'GET' : method !== 'DELETE') ||
-    !session.scopes.includes(method === 'GET' ? 'pod.status' : 'pod.config')
-  )) throw new Error('POD_CONNECTOR_REQUEST_REFUSED');
+  const googleAccount = GOOGLE_ACCOUNT_ROUTE.exec(route);
+  if (googleAccount) {
+    const disconnect = Boolean(googleAccount[1]);
+    if (
+      session.role !== "app" ||
+      body != null ||
+      !session.scopes.includes(disconnect ? "pod.config" : "pod.status") ||
+      (disconnect
+        ? method !== "DELETE" || !LOCAL_CREDENTIAL_QUERY.test(path.slice(route.length))
+        : method !== "GET" || path !== route)
+    ) {
+      throw new Error("POD_CONNECTOR_REQUEST_REFUSED");
+    }
+  }
   if (route === "tasks" || route === "tasks/control") {
     if (!(route === "tasks" && method === "GET") && method !== "POST")
       throw new Error("SCHEDULE_ROUTE_REFUSED");
@@ -562,7 +576,7 @@ export async function ownerPodRequest(
       throw new Error("POD_GOALS_PLAN_REQUEST_REFUSED");
     }
   }
-  if (/^connectors\/(gmail|calendar|drive|contacts)$/.test(route)) {
+  if (GOOGLE_CONNECTOR_ROUTE.test(route)) {
     if (
       !["GET", "PUT", "DELETE"].includes(method) ||
       (method !== "PUT" && body !== undefined && body !== null) ||
@@ -658,7 +672,7 @@ export async function ownerPodRequest(
     cache: "no-store",
   };
   if (
-    /^connectors\/(gmail|calendar|drive|contacts)$/.test(route) &&
+    GOOGLE_CONNECTOR_ROUTE.test(route) &&
     method === "PUT" &&
     !isVaultSessionEpochCurrent(vaultEpoch)
   ) {

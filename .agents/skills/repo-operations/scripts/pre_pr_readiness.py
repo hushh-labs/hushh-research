@@ -265,19 +265,40 @@ def _dependency_security_advisories(base_ref: str, base_sha: str) -> dict[str, A
         REPO_ROOT
         / ".agents/skills/dependency-security-hygiene/scripts/check_dependency_advisories.py"
     )
+    unavailable = {"status": "unavailable", "non_breaking_companion_pr": [], "breaking_project_79_issue": []}
     if not script.is_file():
-        return {"status": "unavailable", "non_breaking_companion_pr": [], "breaking_project_79_issue": []}
-    result = _run(
-        ["python3", str(script), "--base-ref", base_ref, "--base-sha", base_sha, "--json"],
-        stream_output=False,
-    )
-    if not result["ok"] or not result["stdout_tail"].strip():
-        return {"status": "unavailable", "non_breaking_companion_pr": [], "breaking_project_79_issue": []}
+        return unavailable
+    # This subprocess returns a complete JSON document. _run keeps only diagnostic log tails.
     try:
-        parsed = json.loads(result["stdout_tail"])
-        return parsed if isinstance(parsed, dict) else {"status": "unavailable"}
-    except json.JSONDecodeError:
-        return {"status": "unavailable", "non_breaking_companion_pr": [], "breaking_project_79_issue": []}
+        parsed = json.loads(_capture(
+            ["python3", str(script), "--base-ref", base_ref, "--base-sha", base_sha, "--json"]
+        ))
+    except (OSError, ValueError):
+        return unavailable
+    if not isinstance(parsed, dict) or parsed.get("base_ref") != base_ref:
+        return unavailable
+    if parsed.get("status") == "unavailable":
+        return {**unavailable, "base_ref": base_ref, "reason": parsed.get("reason")}
+    if parsed.get("base_sha") != base_sha:
+        return unavailable
+    has_actions = False
+    for key in ("non_breaking_companion_pr", "breaking_project_79_issue"):
+        rows = parsed.get(key)
+        if not isinstance(rows, list):
+            return unavailable
+        has_actions |= bool(rows)
+        for row in rows:
+            if not isinstance(row, dict) or not all(
+                isinstance(row.get(k), str) and row[k].strip() for k in ("package", "manifest_path")
+            ):
+                return unavailable
+            fix = row.get("first_patched_version")
+            if fix is None and key == "breaking_project_79_issue":
+                continue
+            if not isinstance(fix, str) or not fix.strip():
+                return unavailable
+    expected = "action_recommended" if has_actions else "clean"
+    return parsed if parsed.get("status") == expected else unavailable
 
 
 def _render_text(payload: dict[str, Any]) -> str:

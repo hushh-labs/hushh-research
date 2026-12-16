@@ -27,7 +27,7 @@ async function sharedReadingGutter(page: Page): Promise<number> {
 for (const width of [360, 393, 430, 768, 1024, 1440]) {
   for (const theme of ["light", "dark"] as const) {
     for (const workspace of ["overview", "followups", "receipts"] as const) {
-      test(`Mail ${workspace} ${theme} at ${width}px uses the shared reading frame`, async ({ page }, testInfo) => {
+      test(`Mail ${workspace} ${theme} at ${width}px uses Location's agent column`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
         const errors: string[] = [];
@@ -42,14 +42,20 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         await awaitProductFont(page);
         const frame = page.locator(".app-page-shell");
         const geometry = await frame.evaluate(element => ({ width: element.getBoundingClientRect().width, gutter: parseFloat(getComputedStyle(element).paddingLeft) }));
-        expect(geometry.width).toBe(Math.min(width, 864));
+        // Location's agent column (--app-shell-agent: 55rem), the same measure as the top bar and the tab strip.
+        expect(geometry.width).toBe(Math.min(width, 880));
         expect(geometry.gutter).toBe(await sharedReadingGutter(page));
         const header = page.getByTestId("top-app-bar-breadcrumb-trail");
         await expect(header).toHaveText("Mail");
         const title = await header.locator("span").last().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
         expect(title).toEqual(["17px", "22px", "600"]);
         const tabs = page.getByRole("tablist", { name: "Gmail workspace" });
-        expect((await tabs.boundingBox())!.height).toBe(36);
+        const strip = (await tabs.boundingBox())!;
+        expect(strip.height).toBe(36);
+        // The strip and the page under it are one column: the strip spans the shell's content box.
+        const shellBox = (await frame.boundingBox())!;
+        expect(strip.x).toBeCloseTo(shellBox.x + geometry.gutter, 0);
+        expect(strip.width).toBeCloseTo(shellBox.width - 2 * geometry.gutter, 0);
         const tabType = await tabs.locator("[data-ui-contract=required-title]").first().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
         expect(tabType).toEqual(["15px", "20px", "550"]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

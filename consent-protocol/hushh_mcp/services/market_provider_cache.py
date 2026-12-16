@@ -20,6 +20,8 @@ from hushh_mcp.services.market_refresh_policy import (
     last_close_snapshot_usable,
     market_price_refresh_scope,
     price_cache_retention_seconds,
+    provider_company_facts_ttl_seconds,
+    provider_news_cache_ttl_seconds,
     provider_quote_cache_ttl_seconds,
     us_market_is_open,
     us_market_session_opened_at,
@@ -291,9 +293,14 @@ async def cached_market_provider_read(
         f"{int(request.allow_slow_fallbacks)}"
     )
     price_sensitive = request.operation in PRICE_MARKET_OPERATIONS and request.exchange == "US"
-    fresh = provider_quote_cache_ttl_seconds(600) if price_sensitive else 21_600
-    if request.operation == "news":
-        fresh = 900
+    if price_sensitive:
+        fresh = provider_quote_cache_ttl_seconds(600)
+    elif request.operation == "news":
+        fresh = provider_news_cache_ttl_seconds()
+    elif request.operation in {"ratios", "price_targets"}:
+        fresh = provider_company_facts_ttl_seconds()
+    else:
+        fresh = 21_600
     stale = max(fresh * 4, 3_600)
     fence = us_market_session_opened_at() if price_sensitive else None
     return await cached_public_information(

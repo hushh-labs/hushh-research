@@ -651,10 +651,34 @@ async def _pod_startup() -> None:
     # Memory Bank, off the boot path. Creating the engine is a slow LRO in the
     # person's project; until it resolves, turns recall from the sealed log.
     asyncio.get_running_loop().create_task(_ensure_memory_bank_task())
+    # Pre-warm baked offline ONNX Finance semantic pre-router off the boot path so
+    # Turn 1 resolves in <15ms instead of hitting the 40ms cold-start timeout.
+    if os.getenv("TESTING", "").strip().lower() not in {"1", "true", "yes"}:
+        asyncio.get_running_loop().create_task(_warm_finance_prerouter_task())
+
+
+async def _warm_finance_prerouter_task() -> None:
+    try:
+        from hushh_mcp.one_adk.semantic_prerouter import get_finance_semantic_prerouter
+        from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+        from hushh_mcp.services.embedding_client_leaf import BAKED_MODEL_DIR, BAKED_MODEL_DIR_ENV
+
+        if not one_finance_chat_semantic_brain_enabled():
+            return
+        if os.getenv(BAKED_MODEL_DIR_ENV) != BAKED_MODEL_DIR and not os.path.isdir(BAKED_MODEL_DIR):
+            return
+        router = get_finance_semantic_prerouter()
+        await asyncio.to_thread(router.classify_sync, "how is NVDA stock doing today")
+        logger.info("pod.finance_prerouter_warmed")
+    except Exception as exc:  # noqa: BLE001 - never block or fail pod startup
+        logger.debug("pod.finance_prerouter_warm_skipped reason=%s", type(exc).__name__)
 
 
 @app.on_event("shutdown")
 async def _stop_files_queue() -> None:
+    from hushh_mcp.market_data.http_pool import close_pooled_http_clients
+
+    await close_pooled_http_clients()
     names = ("files_queue_consumer", "gmail_restart_consumer")
     tasks = [task for name in names if (task := getattr(app.state, name, None)) is not None]
     for task in tasks:

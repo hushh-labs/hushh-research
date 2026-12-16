@@ -14,22 +14,29 @@ export const ONE_APP_OPENING_MS = 3000;
 /** How long the Answering pose stays after a reply finishes. */
 export const ONE_DONE_HOLD_MS = 2200;
 
-let appOpenStartedAt: number | null = null;
+let appOpenUntil: number | null = null;
 
-/** True for the first few seconds after the app opens, once per page load. */
-export function useAppOpening(durationMs: number = ONE_APP_OPENING_MS): boolean {
-  const [opening, setOpening] = useState(false);
+/** The decorative opening ends as soon as Chat has real activity to show. */
+export function useAppOpening(superseded = false): boolean {
+  const [opening, setOpening] = useState(
+    () => appOpenUntil === null || Date.now() < appOpenUntil,
+  );
   useEffect(() => {
-    // The start time outlives a remount (and a development double mount), so
-    // the opening never replays and never gets stuck on.
-    appOpenStartedAt ??= Date.now();
-    const remaining = appOpenStartedAt + durationMs - Date.now();
-    if (remaining <= 0) return;
-    setOpening(true);
+    if (superseded) {
+      appOpenUntil = 0;
+      setOpening(false);
+      return;
+    }
+    appOpenUntil ??= Date.now() + ONE_APP_OPENING_MS;
+    const remaining = appOpenUntil - Date.now();
+    if (remaining <= 0) {
+      setOpening(false);
+      return;
+    }
     const timer = window.setTimeout(() => setOpening(false), remaining);
     return () => window.clearTimeout(timer);
-  }, [durationMs]);
-  return opening;
+  }, [superseded]);
+  return opening && !superseded;
 }
 
 /**
@@ -121,7 +128,7 @@ export function useMilestoneMoment(holdMs: number = ONE_MILESTONE_HOLD_MS): bool
 
 /** Test seam: forget that the app has opened and every milestone. */
 export function resetAppOpeningForTests() {
-  appOpenStartedAt = null;
+  appOpenUntil = null;
   milestoneSeen.clear();
   milestoneStartedAt = Number.NEGATIVE_INFINITY;
 }

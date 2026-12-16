@@ -94,9 +94,11 @@ Verification:
 4. State remaining risks or unverified areas clearly.
 5. Write core tests only. A new test must protect a real contract: a regression that actually happened, a security, consent, vault or trust boundary, or a public API or schema shape. Guard a security boundary with one focused test plus a negative control that fails on the broken code. Do not add tests that restate the implementation, snapshot markup, cover trivial wiring, or duplicate an existing test.
 6. Extend the nearest existing test file before creating a new one, and delete or merge a redundant test rather than keeping both.
-7. Test the changed contract with the nearest authoritative suite. Reuse unchanged evidence and remove demonstrated duplicate execution. Ordinary PR pushes need affected checks, not a mandatory full local core mirror. Release candidates use core journeys plus affected features; broaden only for changed dependencies or unresolved risk. Appearance, spacing, colors, icons and animation measurements are developer diagnostics, not required delivery checks. Preserve functional, consent, ownership and recovery boundaries through affected unit/service/API/database tests. Automated app-browser journeys and browser-engine qualification are explicit diagnostics, not required PR, queue or release checks. One’s Browser capability and its runtime authority tests are separate and remain required when affected.
+7. Test the changed contract with the nearest authoritative suite. Reuse unchanged evidence and remove demonstrated duplicate execution. Ordinary PR pushes need affected checks, not a mandatory full local core mirror. Release candidates use core journeys plus affected features; broaden only for changed dependencies or unresolved risk. While hosted CI does not run full visual-taste journeys on every push, the authoring agent MUST locally dogfood every frontend or CSS edit (including minor follow-ups) in a live signed-in browser across Light and Dark, mobile (`390px`) and desktop (`1280px`), and interactive states (proportional to blast radius: touched screen for route-local edits, representative routes across affected areas for shared primitive/shell edits), self-critiquing rendered screenshots plus measured DOM geometry/craft probes and fixing any visual or physics flaw before reporting completion. Preserve functional, consent, ownership and recovery boundaries through affected unit/service/API/database tests. One’s Browser capability and its runtime authority tests are separate and remain required when affected.
 8. Push one completed, locally verified batch. A newer push cancels superseded PR validation. Monitor active CI, merge queues, Cloud Builds, and deployments via a local event-driven shell watcher (`30-45s` shell cadence that exits immediately on the first job failure, conflict, queue ejection, or terminal completion, using a `10-15m` background notification ceiling only for stall heartbeats) rather than replaying model context on repeated `60-120s` timers. Diagnose the original failure, then retry failed jobs only when source is unchanged through the existing governed command. Independent validation commands should finish and report all failures together with a final nonzero result. Setup, invalid selection, cancellation and unsafe fixtures stop dependent work. Never apply collect-all behavior to authorization, migrations, candidate verification or traffic promotion.
 9. Never loosen, skip or weaken a real gate to go faster; make the check cheaper instead. Core login, vault, information integrity, ownership, schema, active-model chat and rollback checks remain blocking. Secondary feature diagnostics report failures or not-run outcomes separately under the [CI readiness policy](../docs/operations/releases/ci.md#managed-provider-readiness-policy). Qualify policy-changing combined candidates once with retained functional/core checks plus affected boundaries; reuse unchanged evidence.
+
+10. On push, reconcile [dependency alerts](skills/dependency-security-hygiene/references/remediation-sop.md#push-time-remediation) against actual target pins. Automate compatible fixes in separate signed Dev PRs. Require lock and smoke checks plus protected CI. Keep unresolved and breaking updates visible to the owner. Fix new dependency review findings on the introducing branch before rerunning CI. Verify the final branch and alert state before claiming closure.
 
 For a local core run, supply `CI_IMPACT_BASE_SHA` only when the actual PR target
 and its merge base are verified. The canonical selector then runs the PKM
@@ -331,7 +333,10 @@ evidence and the parent can continue independent work. Reuse the routing decisio
 children return evidence, while the parent retains final authority. Use independent,
 bounded lanes up to the verified effective host/repository budget when this
 shortens the critical path; reuse existing idle sessions and reserve synthesis
-capacity. Do not multiply overlapping investigations or heavy test runs. Every
+capacity. Follow the [asynchronous work checkpoint](skills/agent-orchestration-governance/references/delegation-contract.md#asynchronous-work)
+at assignment, every ten minutes while active and on handoff. Launch ready lanes
+together and continue independent parent work. Wait only for a dependency.
+Do not multiply overlapping investigations or heavy test runs. Every
 handoff must settle owned workers, descendants and temporary resources, then close
 the child through supported controls. When thread closure is unavailable, report
 that limitation; completion alone proves neither closure nor reclaimed memory.
@@ -365,8 +370,21 @@ Subagents improve evidence quality; they do not replace repo skills, workflow ch
 
 ## Project-Wide Signed-in Browser Default
 
-Use the developer's existing signed-in Chrome session as the primary interactive
-surface for authorized engineering and cloud troubleshooting when available.
+Use the active host's built-in browser or the developer's existing signed-in
+Chrome session as the mandatory interactive dogfooding surface for every
+frontend, styling, icon, or motion change, as well as pixel-geometry
+(`getBoundingClientRect()`) measurement and authorized engineering
+troubleshooting. Always operate browser automation strictly in background mode:
+never call foreground `activate`, never raise or steal OS window/keyboard focus
+from the human operator, and never pop unsolicited foreground terminal or
+browser windows. Scope live verification proportionally to blast radius so zero
+time is wasted while zero shabby edges escape: after any frontend edit (even a
+small follow-up), operate the affected route or shared primitive live as a real
+user across Light and Dark, mobile (`390px`) and desktop (`1280px`), and real
+click/hover/dropdown/switch/swipe states; inspect rendered screenshots and DOM
+craft checks (`0` raw `<select>`, `0` generic sparkle chrome icons, concentric
+`R_outer - inset = R_inner` menu symmetry, single-flight theme crossfade, `0`
+console errors); and fix any visual or interaction defect before reporting done.
 Reuse established task authorization and session state; inspect available tools
 before asking for login or readiness confirmation. Verify the relevant origin,
 account, project/environment and serving revision. Ask only for a genuinely

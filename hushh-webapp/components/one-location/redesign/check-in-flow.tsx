@@ -1,6 +1,7 @@
 "use client";
 
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import { syncCoarseClock, useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { QUIET_FLOW_ACTION_CLASSNAME } from "@/components/app-ui/flow-actions";
 import { PERSON_ROW_FEEDBACK_CLASSNAME } from "@/components/connections/person-selection-surface";
 
@@ -197,7 +198,7 @@ export function CheckInFlow({
     useState<PlainLocationPoint | null>(null);
   const [confirmedAt, setConfirmedAt] = useState<string | null>(null);
   const [mapViewportResetKey, setMapViewportResetKey] = useState(0);
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const nowMs = useCoarseClock(5_000);
   const operationIdRef = useRef<string | null>(null);
   const confirmedRecipientKeysRef = useRef<Record<string, string | null> | null>(
     null,
@@ -254,11 +255,6 @@ export function CheckInFlow({
       setCircleLoadingId(null);
     }
   };
-
-  useEffect(() => {
-    const intervalId = window.setInterval(() => setNowMs(Date.now()), 5_000);
-    return () => window.clearInterval(intervalId);
-  }, []);
 
   useEffect(() => {
     if (seeded) return;
@@ -516,7 +512,7 @@ export function CheckInFlow({
     discardPrivateCheckInOperation(operationIdRef.current);
     setConfirmedPoint(null);
     setConfirmedAt(null);
-    setNowMs(Date.now());
+    syncCoarseClock(5_000);
     operationIdRef.current = null;
     confirmedRecipientKeysRef.current = null;
     privateDraft.current = null;

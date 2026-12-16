@@ -194,7 +194,22 @@ def build_native_visual_chat_app(
                 effective_plugins.append(FinanceSemanticAcceleratorPlugin())
             if not any(isinstance(p, FinanceLatencyBudgetPlugin) for p in effective_plugins):
                 effective_plugins.append(FinanceLatencyBudgetPlugin())
-            resolved_summarizer = ConsentSafeEventSummarizer(max_output_tokens=768)
+
+            def _live_revoked_bundles() -> tuple[str, ...]:
+                try:
+                    from hushh_mcp.services.pod_consent_revocation import installed_revocation_list
+
+                    held = installed_revocation_list()
+                    if held is not None and held.revoked:
+                        return tuple(held.revoked)
+                except Exception:  # noqa: BLE001
+                    pass
+                return ()
+
+            resolved_summarizer = ConsentSafeEventSummarizer(
+                max_output_tokens=768,
+                revoked_bundles_provider=_live_revoked_bundles,
+            )
     return build_chat_adk_app(
         root_agent,
         app_name=app_name,

@@ -31,6 +31,7 @@
     "hushh-webapp/app/one/setup/location/page.voice-action-contract.json",
     "hushh-webapp/app/one/setup/ria/page.voice-action-contract.json",
     "hushh-webapp/app/one/tasks/page.voice-action-contract.json",
+    "hushh-webapp/app/one/vault/page.voice-action-contract.json",
     "hushh-webapp/app/one/wallet-card/page.voice-action-contract.json",
     "hushh-webapp/app/one/wallet/page.voice-action-contract.json",
     "hushh-webapp/app/page.voice-action-contract.json",
@@ -921,6 +922,36 @@
             "one_agents"
           ],
           "hidden_navigable": false
+        }
+      },
+      "search": {},
+      "orchestration": {
+        "instruction_id": null,
+        "context_policy": null,
+        "trust_boundary": null,
+        "delegation_policy": null
+      }
+    },
+    {
+      "schema_version": "kai.local_action_contract.v1",
+      "surface_id": "one_vault",
+      "surface_title": "Vault & Secrets",
+      "docs_references": [
+        "docs/architecture/one/one-agent-hierarchy.md"
+      ],
+      "contract_file": "hushh-webapp/app/one/vault/page.voice-action-contract.json",
+      "defaults": {
+        "reachability": {
+          "routes": [
+            "/one/vault"
+          ],
+          "screens": [
+            "one_vault"
+          ],
+          "hidden_navigable": false,
+          "navigation_prerequisites": [
+            "signed-in vault owner; saved logins, cards, keys, and IDs decrypt only after vault unlock"
+          ]
         }
       },
       "search": {},
@@ -1907,9 +1938,11 @@
       "defaults": {
         "reachability": {
           "routes": [
+            "/one/vault",
             "/one/pkm"
           ],
           "screens": [
+            "one_vault",
             "pkm"
           ],
           "hidden_navigable": false
@@ -20327,6 +20360,228 @@
       }
     },
     {
+      "action_id": "route.profile_preferences_panel",
+      "surface_id": "profile_account",
+      "label": "Open Preferences",
+      "aliases": [
+        "open preferences",
+        "open appearance settings"
+      ],
+      "search_keywords": [
+        "preferences",
+        "appearance",
+        "accent",
+        "notifications",
+        "theme"
+      ],
+      "meaning": "Opens appearance, accent, notifications, and writing preferences in Profile.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/profile/preferences"
+        ],
+        "screens": [
+          "profile_account",
+          "profile_preferences"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/one/profile/preferences"
+      },
+      "control_ids": [
+        "profile_preferences"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/finance/kai-action-gateway-vnext.md",
+        "hushh-webapp/app/register-phone/page.voice-action-contract.json",
+        "components/profile/profile-workspace-page.tsx"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/profile/preferences"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.route.profile_preferences_panel",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "route.profile_preferences_panel",
+            "label": "Open Preferences",
+            "failure_behavior": "stop",
+            "settlement_target": {
+              "route": "/one/profile/preferences",
+              "screen": "profile_account"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "route.profile_trusted_devices",
+      "surface_id": "profile_account",
+      "label": "Open Trusted Devices",
+      "aliases": [
+        "open trusted devices",
+        "manage connected devices"
+      ],
+      "search_keywords": [
+        "trusted devices",
+        "connected devices",
+        "security",
+        "devices"
+      ],
+      "meaning": "Opens connected trusted devices and pairing controls in Profile Security.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/profile/security"
+        ],
+        "screens": [
+          "profile_account",
+          "profile_security",
+          "profile_security_panel"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/one/profile/security"
+      },
+      "control_ids": [
+        "profile_trusted_devices"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/finance/kai-action-gateway-vnext.md",
+        "hushh-webapp/app/register-phone/page.voice-action-contract.json",
+        "components/profile/profile-workspace-page.tsx"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/profile/security"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.route.profile_trusted_devices",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "route.profile_trusted_devices",
+            "label": "Open Trusted Devices",
+            "failure_behavior": "stop",
+            "settlement_target": {
+              "route": "/one/profile/security",
+              "screen": "profile_account"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
       "action_id": "profile.world_model.open_fact",
       "surface_id": "profile_world_model",
       "label": "Open a detail",
@@ -24957,6 +25212,113 @@
             "action_id": "todos.remove",
             "label": "Remove task",
             "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "route.one_vault",
+      "surface_id": "one_vault",
+      "label": "Open Vault & Secrets",
+      "aliases": [
+        "open vault",
+        "open vault and secrets",
+        "go to secrets",
+        "show my saved keys and logins"
+      ],
+      "search_keywords": [
+        "vault",
+        "secrets",
+        "logins",
+        "passwords",
+        "api keys",
+        "ids"
+      ],
+      "meaning": "Navigates to the owner's dedicated Vault & Secrets workspace. Navigation does not reveal, use, or share any encrypted secret.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/vault"
+        ],
+        "screens": [
+          "one_vault"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "signed-in vault owner; saved logins, cards, keys, and IDs decrypt only after vault unlock"
+        ],
+        "active_personas": [],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/one/vault"
+      },
+      "control_ids": [],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/one/one-agent-hierarchy.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/vault"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.route.one_vault",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "navigate",
+            "label": "Open the Vault & Secrets workspace",
+            "failure_behavior": "stop",
+            "settlement_target": {
+              "route": "/one/vault",
+              "screen": "one_vault"
+            }
           }
         ],
         "progress_contract": {
@@ -41674,9 +42036,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -41696,7 +42060,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/pkm"
+        "target": "/one/vault?tab=logins"
       },
       "control_ids": [],
       "state_exposure": [],
@@ -41707,7 +42071,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault?tab=logins"
         ],
         "backend_effects": []
       },
@@ -41728,11 +42092,11 @@
         "workflow_steps": [
           {
             "type": "navigate",
-            "label": "Open Memory Secrets",
+            "label": "Open Vault & Secrets logins",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/pkm",
-              "screen": "pkm"
+              "route": "/one/vault?tab=logins",
+              "screen": "one_vault"
             }
           }
         ],
@@ -41770,9 +42134,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -41807,7 +42173,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault"
         ],
         "backend_effects": []
       },
@@ -41867,9 +42233,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -41904,7 +42272,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault"
         ],
         "backend_effects": []
       },
@@ -41964,9 +42332,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -42001,7 +42371,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault"
         ],
         "backend_effects": []
       },
@@ -42061,9 +42431,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -42098,7 +42470,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault"
         ],
         "backend_effects": []
       },
@@ -42158,9 +42530,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -42196,7 +42570,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault"
         ],
         "backend_effects": []
       },
@@ -42256,9 +42630,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -42293,7 +42669,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault"
         ],
         "backend_effects": []
       },
@@ -42353,9 +42729,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -42391,7 +42769,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault"
         ],
         "backend_effects": []
       },
@@ -42451,9 +42829,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -42488,7 +42868,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault"
         ],
         "backend_effects": []
       },
@@ -42548,9 +42928,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -42585,7 +42967,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault"
         ],
         "backend_effects": []
       },
@@ -42647,9 +43029,11 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ],
         "hidden_navigable": false,
@@ -42684,7 +43068,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/pkm"
+          "current route becomes /one/vault"
         ],
         "backend_effects": []
       },

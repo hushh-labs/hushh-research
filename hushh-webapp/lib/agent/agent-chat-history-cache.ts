@@ -60,7 +60,20 @@ export type AgentChatHistorySnapshot = {
 };
 
 const entriesByUser = new Map<string, AgentChatHistoryCacheEntry>();
-const warmupsByUser = new Map<string, Promise<AgentChatHistorySnapshot>>();
+type HistoryWarmupInput = {
+  userId: string;
+  vaultOwnerToken: string;
+  /** Unlocked vault key; only its derived chat key is sent. */
+  vaultKey: string;
+  force?: boolean;
+};
+
+type HistoryWarmup = {
+  promise: Promise<AgentChatHistorySnapshot>;
+  refresh: (input: HistoryWarmupInput) => void;
+};
+
+const warmupsByUser = new Map<string, HistoryWarmup>();
 const hydrationsByUser = new Map<string, Promise<AgentChatHistorySnapshot | null>>();
 const historyLoadsByKey = new Map<string, Promise<AgentChatMessage[]>>();
 const generationByUser = new Map<string, number>();
@@ -123,6 +136,8 @@ function persistEntryToEncryptedCache(
 ): void {
   if (!userId || !canSealOwnerUiCache(vaultKey)) return;
   const boundedConversations = entry.conversations.slice(0, CONVERSATION_LIMIT);
+  const main = entry.conversations.find(item => item.is_main_chat === true);
+  if (main && !boundedConversations.includes(main)) boundedConversations[CONVERSATION_LIMIT - 1] = main;
   const allowedIds = new Set(boundedConversations.map((item) => item.id));
   const messagesByConversation: Record<string, AgentChatMessage[]> = {};
   for (const [convId, msgs] of entry.messagesByConversation.entries()) {
@@ -243,6 +258,7 @@ export function upsertAgentChatHistoryConversation(input: {
   conversationId: string;
   messages: AgentChatMessage[];
   title?: string;
+  isMainChat?: boolean;
   vaultKey?: string;
 }): void {
   const existing = entriesByUser.get(input.userId) ?? {
@@ -266,6 +282,8 @@ export function upsertAgentChatHistoryConversation(input: {
   const normalizedInputTitle =
     typeof input.title === "string" ? input.title.trim() : "";
   const updated: AgentChatConversation = {
+    ...prior,
+    is_main_chat: prior ? prior.is_main_chat : input.isMainChat,
     id: input.conversationId,
     title: normalizedInputTitle || prior?.title || firstUserTitle || "Conversation",
     status: prior?.status || "active",
@@ -341,13 +359,13 @@ export function evictInMemoryAgentChatHistoryForTests(userId?: string): void {
   hydrationsByUser.clear();
 }
 
-export function warmAgentChatHistoryCache(input: {
-  userId: string;
-  vaultOwnerToken: string;
-  /** Unlocked vault key; only its derived chat key is sent. */
-  vaultKey: string;
-  force?: boolean;
-}): Promise<AgentChatHistorySnapshot> {
+export function warmAgentChatHistoryCache(input: HistoryWarmupInput): Promise<AgentChatHistorySnapshot> {
+  const existing = warmupsByUser.get(input.userId);
+  if (existing) {
+    if (input.force) existing.refresh(input);
+    return existing.promise;
+  }
+
   const cached = entriesByUser.get(input.userId);
   if (!input.force && cached && snapshot(cached, input.userId).isFresh) {
     trackCacheResourceResolved({
@@ -360,9 +378,6 @@ export function warmAgentChatHistoryCache(input: {
     return Promise.resolve(snapshot(cached, input.userId));
   }
 
-  const existing = warmupsByUser.get(input.userId);
-  if (existing) return existing;
-
   const startedAt = Date.now();
   const generation = generationFor(input.userId);
   const hydrationPromise =
@@ -372,15 +387,37 @@ export function warmAgentChatHistoryCache(input: {
           vaultKey: input.vaultKey,
         }).catch(() => null)
       : Promise.resolve(null);
-  const warmup = listAgentChatConversations({
-    userId: input.userId,
-    vaultOwnerToken: input.vaultOwnerToken,
-    vaultKey: input.vaultKey,
-    limit: CONVERSATION_LIMIT,
-  })
-    .then(async (conversations) => {
-      await hydrationPromise;
-      assertCurrentGeneration(input.userId, generation);
+  // Synchronous forced callers share a batch. After dispatch, a mutation
+  // needs a newer list. Keep just one trailing read and never publish its
+  // predecessor to RAM, encrypted storage, prefetch, or any waiting caller.
+  let batching = !!input.force;
+  if (batching) queueMicrotask(() => { batching = false; });
+  let pending: HistoryWarmupInput | undefined;
+  const refresh = (next: HistoryWarmupInput) => {
+    if (!batching) pending = next;
+  };
+
+  const run = async () => {
+    try {
+      let conversations: AgentChatConversation[];
+      for (;;) {
+        try {
+          conversations = await listAgentChatConversations({
+            userId: input.userId,
+            vaultOwnerToken: input.vaultOwnerToken,
+            vaultKey: input.vaultKey,
+            limit: CONVERSATION_LIMIT,
+          });
+          await hydrationPromise;
+          assertCurrentGeneration(input.userId, generation);
+          if (!pending) break;
+        } catch (error) {
+          if (!pending) throw error;
+          assertCurrentGeneration(input.userId, generation);
+        }
+        input = pending;
+        pending = undefined;
+      }
       const previous = entriesByUser.get(input.userId);
       const messagesByConversation = new Map(previous?.messagesByConversation || []);
       const validIds = new Set(conversations.map((conversation) => conversation.id));
@@ -408,11 +445,7 @@ export function warmAgentChatHistoryCache(input: {
       // Force-refreshes (for example after a settled turn) must never fire
       // parallel GET /history storms against a single-worker personal pod.
       const primaryConversation =
-        conversations.find(
-          (item) =>
-            typeof item?.title === "string" &&
-            item.title.trim().toLowerCase() === "one",
-        ) ??
+        conversations.find((item) => item?.is_main_chat === true) ??
         conversations[0];
       if (primaryConversation && !messagesByConversation.has(primaryConversation.id)) {
         // The list is usable as soon as it arrives. Slow transcripts must not
@@ -426,8 +459,7 @@ export function warmAgentChatHistoryCache(input: {
         }).catch(() => undefined);
       }
       return snapshot(next, input.userId);
-    })
-    .catch((error) => {
+    } catch (error) {
       trackWarmupCompleted({
         result: "error",
         resourceClass: "realtime_stream",
@@ -437,15 +469,16 @@ export function warmAgentChatHistoryCache(input: {
         footprintBucket: "none",
       });
       throw error;
-    })
-    .finally(() => {
-      if (warmupsByUser.get(input.userId) === warmup) {
+    } finally {
+      if (warmupsByUser.get(input.userId)?.refresh === refresh) {
         warmupsByUser.delete(input.userId);
       }
-    });
+    }
+  };
 
-  warmupsByUser.set(input.userId, warmup);
-  return warmup;
+  const promise = run();
+  warmupsByUser.set(input.userId, { promise, refresh });
+  return promise;
 }
 
 // Local approvals have no server message ID. Retain a bounded, encrypted

@@ -33,7 +33,7 @@ export const AuthService = {
   linkGoogleIdentity: async () => { throw new Error("No identity mutation in the layout fixture"); },
 };
 export function useVault() {
-  return { vaultOwnerToken: "synthetic-owner", isVaultUnlocked: true, getVaultOwnerToken: () => "synthetic-owner" };
+  return { vaultKey: privateConnectors() ? "synthetic-vault" : undefined, vaultOwnerToken: "synthetic-owner", isVaultUnlocked: true, getVaultOwnerToken: () => "synthetic-owner" };
 }
 // Same synthetic vault as `useVault`, for components that read the context.
 export const VaultContext = createContext<{ vaultOwnerToken: string } | null>({
@@ -142,9 +142,24 @@ export const HushhVault = unavailableNativeBridge("HushhVault");
 export const HushhConsent = unavailableNativeBridge("HushhConsent");
 export const HushhNotifications = unavailableNativeBridge("HushhNotifications");
 export const HushhLocation = unavailableNativeBridge("HushhLocation");
+const privateConnectors = () => document.documentElement.dataset.privateConnectors === "true";
+const ownerStatus = async () => privateConnectors()
+  ? { hostingMode: "hussh_pods", state: "active" }
+  : { hostingMode: "shared" };
 export const ApiService = {
-  // This fixture explicitly rehearses a recorded Shared owner.
-  getPersonalAgentStatus: async () => ({ hostingMode: "shared" as const }),
+  getPersonalAgentStatus: ownerStatus,
+  getPersonalAgentStatusForRouting: ownerStatus,
+  ownerPodRequest: async (path: string, init?: RequestInit) => {
+    if (!privateConnectors() || (init?.method ?? "GET") !== "GET") {
+      throw new Error("Unexpected private connector request");
+    }
+    const connectorId = /^connectors\/(gmail|calendar|drive|contacts)$/.exec(path)?.[1];
+    if (!connectorId) return new Response(null, { status: 404 });
+    return Response.json({
+      connectorId, status: connectorId === "gmail" ? "connected" : "absent",
+      capabilities: { read: connectorId === "gmail" },
+    });
+  },
   getAuthHeaders: (token: string) => ({ Authorization: `Bearer ${token}` }),
   // eslint-disable-next-line no-restricted-syntax -- Synthetic ApiService transport intercepted by the browser harness; never a product component.
   apiFetch: (path: string, options: RequestInit) => fetch(path, options),

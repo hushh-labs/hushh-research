@@ -1,6 +1,7 @@
 "use client";
 
 import { useNativeWorkspaceEvent } from "@/lib/capacitor/use-native-workspace-handoff";
+import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 
 
 /**
@@ -718,7 +719,7 @@ export type LocationHubViewModel = {
   onInviteNamedCircleConnections: (
     circleId: string,
     inviteeUserIds: string[],
-  ) => Promise<void>;
+  ) => Promise<string[]>;
   onAcceptNamedCircleMemberInvite: (inviteId: string) => Promise<void>;
   onDeclineNamedCircleMemberInvite: (inviteId: string) => Promise<void>;
   onCancelNamedCircleMemberInvite: (inviteId: string) => Promise<void>;
@@ -2975,6 +2976,13 @@ function LocationDetailFlow({
                     isSmsTriggered={Boolean(group.smsGrant)}
                     name={ownerName}
                     photoUrl={grant.ownerPhotoUrl}
+                    grantStatus={
+                      group.grants.some((row) => row.status === "active")
+                        ? "active"
+                        : grant.status === "expired"
+                          ? "expired"
+                          : "revoked"
+                    }
                     statusLine={
                       multiLane ? (
                         `${group.grants.length} ${group.grants.some((row) => row.shareKind === "pin") ? "shares" : "live shares"}`
@@ -5387,24 +5395,9 @@ function ShareFlow({
   // Ticks the "access ends" line so a screen left open for a while does not
   // quote a time that has already slipped past.
   //
-  // Resynced on ENTERING the step, not only every 30 seconds after it. The
-  // clock started at flow mount, so somebody who spent ten minutes choosing
-  // people on step 1 arrived here with a ten-minute-old "now" for up to
-  // another thirty seconds -- long enough to read a wrong end time, and long
-  // enough for the replacement warning below to compare against a share that
-  // has less left than it thinks.
-  // Main scoped this tick to the details step and resyncs it on entry, which
-  // is tighter than a clock that runs on every step: somebody who spent ten
-  // minutes picking people arrives with a fresh "now" to compare against.
-  // Its contract test pins that shape, so this component keeps its own clock
-  // rather than the shared coarse one.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    if (step !== "details") return;
-    setNowMs(Date.now());
-    const intervalId = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(intervalId);
-  }, [step]);
+  // Scoped to the details step and resynced on entry via useCoarseClock so
+  // somebody who spent ten minutes picking people arrives with a fresh "now".
+  const nowMs = useCoarseClock(30_000, { enabled: step === "details" });
 
   const setShareReviewOpen = vm.setShareReviewOpen;
   const backToPeople = useCallback(() => {
@@ -6107,13 +6100,8 @@ function LiveShareDurationEditor({
   saving: boolean;
   surface?: boolean;
 }) {
-  // Same 30-second tick as the share confirm step: an editor left open must
-  // not keep quoting an end time that has already gone past.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const intervalId = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    return () => window.clearInterval(intervalId);
-  }, []);
+  // Shared 30-second coarse clock so an open editor refreshes end times on one wake.
+  const nowMs = useCoarseClock(30_000);
 
   const presetOptions = useMemo(
     () => [
