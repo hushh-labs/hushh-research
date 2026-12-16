@@ -24,6 +24,8 @@ import {
 } from "@/lib/services/pod-chat-tasks";
 
 const editable = (t: ChatTask) => ["proposed", "running", "pending_review"].includes(t.state);
+const canRepairReceipts = (t: ChatTask) =>
+  t.attempt > 0 && ["completed", "failed", "cancelled"].includes(t.state);
 
 const labels: Record<ChatTask["state"], string> = {
   proposed: "Ready for review",
@@ -76,6 +78,7 @@ export default function ChatTasksDialog({
   const [scope, setScope] = useState<ChatTask["scope"]>("read_chat");
   const [atCapacity, setAtCapacity] = useState(false);
   const [busy, setBusy] = useState<string[]>([]);
+  const [checked, setChecked] = useState<Record<string, number>>({});
   const [edit, setEdit] = useState<{ id: string; text: string } | null>(null);
   const [reload, setReload] = useState(0);
   const inFlight = useRef(new Map<string, AbortController>());
@@ -179,6 +182,11 @@ export default function ChatTasksDialog({
       const rows = await sendTaskCommand(session, command, controller.signal);
       if (controller.signal.aborted) return;
       setTasks((previous) => mergeUpdates(previous, rows));
+      const [task] = rows;
+      if (command.operation === "reconcile" && task && canRepairReceipts(task)) {
+        setChecked((previous) => ({ ...previous, [task.task_id]: task.revision }));
+        refreshHistory();
+      }
       if (command.operation === "propose") {
         setRequest("");
         setTarget("");
@@ -420,6 +428,19 @@ export default function ChatTasksDialog({
                       Check result
                     </Button>
                   )}
+                  {canRepairReceipts(t) &&
+                    (checked[t.task_id] === t.revision ? (
+                      <span className="text-muted-foreground">Receipts checked</span>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={disabled}
+                        onClick={() => void act({ ...ref, operation: "reconcile" })}
+                      >
+                        Restore chat receipts
+                      </Button>
+                    ))}
                 </div>
               </section>
             );
