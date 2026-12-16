@@ -210,6 +210,15 @@ a list?** Enumerated inclusion hides in manifests, allow-lists, `include:` globs
 `paths:` filters, suite indexes, and route registries. Every one of them fails the same
 silent way — by succeeding.
 
+For environment-sensitive checks, compare the local command with the actual
+runner before handoff. Match the selected tests, working directory and relevant
+non-secret defaults. Record any differences. For example, the Protocol runner
+sets `GOOGLE_CLOUD_PROJECT` to `hushh-ci-test` by default. A replay fixture
+that inherited the project passed locally and returned 404 under CI. Reproduce
+that condition with the offline test runner. Pin the synthetic environment
+inside the fixture and prove a conflicting project is still refused. Never
+copy credentials or relax the serving guard to make the fixture pass.
+
 ## 2e. A guard that has never failed proves nothing
 
 A green assertion has two explanations and they are indistinguishable from the exit code:
