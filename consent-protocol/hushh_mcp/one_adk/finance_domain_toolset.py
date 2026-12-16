@@ -479,7 +479,7 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
         if gl is not None:
             total_gain_loss += gl
             gain_loss_present = True
-        if sym in _CASH_EQUIVALENT_SYMBOLS:
+        if bool(row.get("is_cash_equivalent")) or sym in _CASH_EQUIVALENT_SYMBOLS:
             continue
 
         weight = (mv / total_value * 100.0) if total_value > 0 else 0.0
@@ -558,6 +558,7 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
     return {
         "single_stock_pct": pct(single_stock_val),
         "etf_pct": pct(etf_val),
+        "bond_pct": pct(bond_val),
         "cash_pct": pct(cash_value),
         "has_bonds": bond_val > 0,
         "has_international": intl_val > 0,
@@ -732,17 +733,23 @@ def _compute_portfolio_optimizer_payload(
         }
 
     weights: list[tuple[str, float]] = []
+    all_position_count = 0
     losers: list[dict[str, Any]] = []
     for row in holdings:
         sym = str(row.get("symbol") or row.get("ticker") or "").strip().upper()
         if not sym:
             continue
+        all_position_count += 1
+        is_cash_row = bool(row.get("is_cash_equivalent")) or sym in cash_symbols
         mv = _safe_float(row.get("market_value")) or 0.0
-        weight = (mv / total_value * 100.0) if (total_value and total_value > 0) else 0.0
-        weights.append((sym, weight))
+        if not is_cash_row:
+            weight = (mv / total_value * 100.0) if (total_value and total_value > 0) else 0.0
+            weights.append((sym, weight))
         gain_loss = _safe_float(row.get("unrealized_gain_loss"))
         gain_pct = _safe_float(row.get("unrealized_gain_loss_pct"))
-        if (gain_loss is not None and gain_loss < 0) or (gain_pct is not None and gain_pct < 0):
+        if not is_cash_row and (
+            (gain_loss is not None and gain_loss < 0) or (gain_pct is not None and gain_pct < 0)
+        ):
             losers.append(
                 {
                     "symbol": sym,
@@ -766,7 +773,7 @@ def _compute_portfolio_optimizer_payload(
     top_weight = weights[0][1] if weights else 0.0
     top3_weight = sum(w for _, w in weights[:3])
     cash_pct = (cash_value / total_value * 100.0) if (total_value and total_value > 0) else 0.0
-    position_count = max(len(weights), int(mirror.get("holding_count") or 0))
+    position_count = max(all_position_count, int(mirror.get("holding_count") or 0))
     analytics = compute_portfolio_analytics(
         {
             **mirror,
@@ -936,10 +943,27 @@ def _compute_portfolio_optimizer_payload(
     }
 
 
+def _infer_observed_risk_profile(
+    mirror: dict[str, Any],
+) -> Literal["conservative", "balanced", "growth"]:
+    """Infer portfolio risk posture from observed holdings when caller omits risk_profile."""
+    analytics = compute_portfolio_analytics(mirror)
+    cash_pct = float(analytics.get("cash_pct") or 0.0)
+    bond_pct = float(analytics.get("bond_pct") or 0.0)
+    equity_pct = float(analytics.get("single_stock_pct") or 0.0) + max(
+        0.0, float(analytics.get("etf_pct") or 0.0) - bond_pct
+    )
+    if cash_pct + bond_pct >= 55.0 or equity_pct <= 35.0:
+        return "conservative"
+    if equity_pct >= 75.0 and cash_pct <= 15.0:
+        return "growth"
+    return "balanced"
+
+
 async def run_portfolio_optimizer(
     tool_context: ToolContext,
     portfolio_id: str | None = None,
-    risk_profile: Literal["conservative", "balanced", "growth"] = "balanced",
+    risk_profile: Literal["conservative", "balanced", "growth"] | None = None,
 ) -> dict[str, Any]:
     """Run portfolio health radar, concentration check, losers review, and 1-tap advisor brief.
 
@@ -968,7 +992,12 @@ async def run_portfolio_optimizer(
             "message": "No encrypted portfolio mirror is available yet. Read or import a portfolio first.",
         }
 
-    return _compute_portfolio_optimizer_payload(mirror, risk_profile=risk_profile)
+    resolved_profile = (
+        risk_profile
+        if risk_profile in {"conservative", "balanced", "growth"}
+        else _infer_observed_risk_profile(mirror)
+    )
+    return _compute_portfolio_optimizer_payload(mirror, risk_profile=resolved_profile)
 
 
 def _resolve_artifact_service(
