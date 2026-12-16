@@ -993,13 +993,20 @@ jobs:
           fi
 
       - name: Verify prompt UAT Drive worker wake grant
+        id: drive-wake
         if: steps.scope.outputs.deploy_backend == 'true' && inputs.preserve_paused_drive_worker != true
         shell: bash
+        env:
+          WORKERS_RETIRED: ${{ steps.detect-drive-workers.outputs.retired }}
         run: |
           set -euo pipefail
-          # The API only runs the two fixed Drive drain jobs; their scheduled
-          # runs remain the durable recovery path. Project IAM is provisioned
-          # by an operator; the deployer verifies it before the new API serves.
+          # This controls only prompt wakes. Hosted readers and shared scheduler
+          # identities remain independent of standalone worker retirement.
+          case "$WORKERS_RETIRED" in
+            true) echo "enabled=false" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            false) ;;
+            *) echo "Missing UAT Drive worker inventory." >&2; exit 1 ;;
+          esac
           gcloud projects get-iam-policy "${{ env.GCP_PROJECT_ID }}" --format=json \
             | RUNTIME_SERVICE_ACCOUNT="${{ env.RUNTIME_SERVICE_ACCOUNT }}" python3 -c '
           import json, os, sys
@@ -1010,6 +1017,7 @@ jobs:
                      for binding in policy.get("bindings", [])):
               raise SystemExit("Drive work wake Cloud Scheduler run grant is missing")
           '
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
 
       # A manually paused Drive queue is an operator maintenance state. Capture
       # it before any release mutation; the opt-in path never deploys the worker,
@@ -2207,7 +2215,7 @@ jobs:
             esac
             SUBSTITUTIONS="${SUBSTITUTIONS}##_DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER=${DRIVE_REQUEST_SEMANTIC_MODEL_PROVIDER_UAT}"
           fi
-          SUBSTITUTIONS="${SUBSTITUTIONS}##_DRIVE_WORK_DRAIN_ENABLED=${{ inputs.preserve_paused_drive_worker && 'false' || 'true' }}##_DRIVE_WORK_DRAIN_SCHEDULER_PROJECT_ID=${{ env.GCP_PROJECT_ID }}##_DRIVE_WORK_DRAIN_SCHEDULER_SERVICE_ACCOUNT_EMAIL=drive-work-drain-sched@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com##_DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE=${{ env.CONSENT_API_PUBLIC_ORIGIN }}"
+          SUBSTITUTIONS="${SUBSTITUTIONS}##_DRIVE_WORK_DRAIN_ENABLED=${{ steps.drive-wake.outputs.enabled || 'false' }}##_DRIVE_WORK_DRAIN_SCHEDULER_PROJECT_ID=${{ env.GCP_PROJECT_ID }}##_DRIVE_WORK_DRAIN_SCHEDULER_SERVICE_ACCOUNT_EMAIL=drive-work-drain-sched@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com##_DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE=${{ env.CONSENT_API_PUBLIC_ORIGIN }}"
           # The serving two-worker runtime held 86.9–87.85% of 4Gi during the
           # 2026-10-13 read-only 5 RPS stage. Keep CPU/pools/instances unchanged;
           # 6Gi gives that measured steady working set its required headroom.
@@ -4529,7 +4537,7 @@ jobs:
                   "drive_v1_paused_unchanged": "${{ steps.deploy-drive-v1-worker.outputs.paused_drive_v1_unchanged }}" == "true",
                   "drive_v1_scheduler_http_200": "${{ steps.deploy-drive-v1-worker.outputs.scheduler_http_200 }}" == "true",
                   "drive_v1_worker_rollback": "${{ steps.verify-drive-v1-worker-rollback.outcome }}",
-                  "drive_processing_enabled": "${{ inputs.preserve_paused_drive_worker && 'false' || 'true' }}",
+                  "drive_processing_enabled": "${{ steps.drive-wake.outputs.enabled || 'false' }}",
                   "drive_worker_gate_success": os.environ["DRIVE_WORKER_GATE_SUCCESS"] == "true",
                   "paused_drive_maintenance_requested": "${{ inputs.preserve_paused_drive_worker }}" == "true",
                   "paused_drive_baseline": "${{ steps.capture-paused-drive-maintenance.outcome }}",
