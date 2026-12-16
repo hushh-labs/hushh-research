@@ -2,9 +2,19 @@
 
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
-/** Existing consent revocation confirmation, including paid calendar-time consequences. */
-export function ConsentSharingRevokeDialog({ open, onOpenChange, counterpartLabel, onConfirm }: {
-  open: boolean; onOpenChange: (open: boolean) => void; counterpartLabel: string; onConfirm: () => void;
+/** Consent revocation confirmation; shows refund and processing-cost details only for paid access. */
+export function ConsentSharingRevokeDialog({
+  open,
+  onOpenChange,
+  counterpartLabel,
+  isPaid = false,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  counterpartLabel: string;
+  isPaid?: boolean;
+  onConfirm: () => void;
 }) {
   return (
           <AlertDialog
@@ -18,10 +28,16 @@ export function ConsentSharingRevokeDialog({ open, onOpenChange, counterpartLabe
                 </AlertDialogTitle>
                 <AlertDialogDescription>
                   They lose this access right away. The change stays visible in
-                  History. For paid access, unused calendar time is refunded.
-                  You bear processing costs that are not returned; a refund can
-                  reduce your earnings below zero. Revocation remains available
-                  while settlement is being reconciled.
+                  History.
+                  {isPaid ? (
+                    <>
+                      {" "}
+                      For paid access, unused calendar time is refunded. You
+                      bear processing costs that are not returned; a refund can
+                      reduce your earnings below zero. Revocation remains
+                      available while settlement is being reconciled.
+                    </>
+                  ) : null}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
