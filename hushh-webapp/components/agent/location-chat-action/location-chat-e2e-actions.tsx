@@ -221,8 +221,9 @@ function LocationControlReview({
     const review = authority.current;
     if (!review) return;
     let active = true;
-    void OneLocationService.getState(token)
-      .then((state) => {
+    void (async () => {
+      try {
+        const state = await OneLocationService.getState(token);
         if (!active || authority.current !== review || available.current !== "confirm") return;
         if (!state || !Array.isArray(state.ownerGrants)) return;
         const nowMs = Date.now();
@@ -239,10 +240,10 @@ function LocationControlReview({
           setReceipt({ title: "Save My Soul", text: msg });
           onConversationTextRef.current?.(msg);
         }
-      })
-      .catch(() => {
+      } catch {
         // Fail-safe: keep Stop Save My Soul review card available on status read error.
-      });
+      }
+    })();
     return () => {
       active = false;
     };
