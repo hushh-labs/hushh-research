@@ -5,7 +5,7 @@ export const MAIN_CHAT_LOCATION_ENABLED = process.env.NEXT_PUBLIC_ONE_MAIN_CHAT_
 
 export const locationRecoveryActions = ["setup_location", "enable_location", "enable_device_location", "resume_updates", "pause_updates"] as const;
 export const locationSafetyActions = ["sos_review", "sos_stop", "sos_test", "sms_contacts", "emergency_share"] as const;
-export const locationWorkspaceActions = ["manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer", "refer_location_share", "stop_viewing"] as const;
+export const locationWorkspaceActions = ["withdraw_request", "manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer", "refer_location_share", "stop_viewing"] as const;
 export type LocationRecoveryAction = typeof locationRecoveryActions[number];
 export type LocationSafetyAction = typeof locationSafetyActions[number];
 export type LocationWorkspaceAction = typeof locationWorkspaceActions[number];
@@ -39,8 +39,13 @@ export type MainLocationProposal = {
   geofencePlaceKind?: "public_place" | "saved_home";
   stopAll?: boolean;
   historyDays?: number;
-  circleMemberOp?: "add" | "remove" | "create" | "rename";
+  circleMemberOp?: "add" | "remove" | "create" | "rename" | "delete";
   newCircleName?: string;
+  smsContactOp?: "add" | "remove" | "priority";
+  sharingState?: "off";
+  placeLabel?: string;
+  placeLatitude?: number;
+  placeLongitude?: number;
   neverShareHistory?: boolean;
   checkInPlace?: string;
   checkInMessage?: string;
@@ -245,10 +250,24 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     input.circleMemberOp === "add" ||
     input.circleMemberOp === "remove" ||
     input.circleMemberOp === "create" ||
-    input.circleMemberOp === "rename"
+    input.circleMemberOp === "rename" ||
+    input.circleMemberOp === "delete"
       ? input.circleMemberOp : undefined;
   const newCircleName = typeof input.newCircleName === "string" && input.newCircleName.trim()
     ? input.newCircleName.trim().slice(0, 120) : undefined;
+  const smsContactOp =
+    input.smsContactOp === "add" ||
+    input.smsContactOp === "remove" ||
+    input.smsContactOp === "priority"
+      ? input.smsContactOp : undefined;
+  const sharingState = input.sharingState === "off" ? "off" as const : undefined;
+  const placeLabel = typeof input.placeLabel === "string" && input.placeLabel.trim()
+    ? input.placeLabel.trim().slice(0, 120) : undefined;
+  const rawPlaceLat = typeof input.placeLatitude === "number" && Number.isFinite(input.placeLatitude) &&
+    input.placeLatitude >= -90 && input.placeLatitude <= 90 ? input.placeLatitude : undefined;
+  const rawPlaceLng = typeof input.placeLongitude === "number" && Number.isFinite(input.placeLongitude) &&
+    input.placeLongitude >= -180 && input.placeLongitude <= 180 ? input.placeLongitude : undefined;
+  const hasPlaceCoords = rawPlaceLat !== undefined && rawPlaceLng !== undefined;
   const checkInPlace = typeof input.checkInPlace === "string" && input.checkInPlace.trim()
     ? input.checkInPlace.trim().slice(0, 140) : undefined;
   const checkInMessage = typeof input.checkInMessage === "string" && input.checkInMessage.trim()
@@ -276,6 +295,10 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     ...(historyDays ? { historyDays } : {}),
     ...(circleMemberOp ? { circleMemberOp } : {}),
     ...(newCircleName ? { newCircleName } : {}),
+    ...(smsContactOp ? { smsContactOp } : {}),
+    ...(sharingState ? { sharingState } : {}),
+    ...(placeLabel ? { placeLabel } : {}),
+    ...(hasPlaceCoords ? { placeLatitude: rawPlaceLat, placeLongitude: rawPlaceLng } : {}),
     ...(input.neverShareHistory === true ? { neverShareHistory: true } : {}),
     ...(checkInPlace ? { checkInPlace } : {}),
     ...(checkInMessage ? { checkInMessage } : {}),

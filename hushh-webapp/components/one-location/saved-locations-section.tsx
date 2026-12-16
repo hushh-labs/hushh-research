@@ -66,7 +66,31 @@ type SavedLocationsSession = {
 };
 const EMPTY_SAVED_LOCATIONS: SavedLocation[] = [];
 
-export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { nativeActive?: boolean; onNativeBack?: () => void } = {}) {
+export type SavedLocationInitialDraft = {
+  label?: string;
+  latitude?: number;
+  longitude?: number;
+};
+
+function draftCategoryForLabel(label?: string): { category: SavedLocationCategory; label: string } {
+  const trimmed = (label ?? "").trim();
+  const normalized = trimmed.toLowerCase();
+  if (normalized === "home" || normalized === "my home") return { category: "home", label: "Home" };
+  if (normalized === "work" || normalized === "office" || normalized === "my work") {
+    return { category: "work", label: "Work" };
+  }
+  return { category: "other", label: trimmed };
+}
+
+export function SavedLocationsSection({
+  nativeActive = false,
+  onNativeBack,
+  initialPlaceDraft,
+}: {
+  nativeActive?: boolean;
+  onNativeBack?: () => void;
+  initialPlaceDraft?: SavedLocationInitialDraft;
+} = {}) {
   const [nativePage, setNativePage] = useState(0);
   const { userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
@@ -137,6 +161,7 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
   const addressResolutionIdRef = useRef(0);
   const reloadRequestIdRef = useRef(0);
   const pkmRevisionMountedRef = useRef(false);
+  const consumedPlaceDraftRef = useRef<string | null>(null);
   const reconcileTaskRef = useRef<Promise<void> | null>(null);
   const reconcileQueuedRef = useRef(false);
 
@@ -524,6 +549,79 @@ export function SavedLocationsSection({ nativeActive = false, onNativeBack }: { 
     setOfferPrefill({ category: staged.category, label: staged.label });
     void handleAdd();
   }, [capturing, handleAdd, hasVaultAccess, saveLocationModalOpen, userId]);
+
+  useEffect(() => {
+    if (!userId || !hasVaultAccess || !vaultOwnerToken || !initialPlaceDraft) return;
+    const hasCoords =
+      typeof initialPlaceDraft.latitude === "number" &&
+      Number.isFinite(initialPlaceDraft.latitude) &&
+      typeof initialPlaceDraft.longitude === "number" &&
+      Number.isFinite(initialPlaceDraft.longitude);
+    const hasLabel = Boolean(initialPlaceDraft.label?.trim());
+    if (!hasCoords && !hasLabel) return;
+    const draftKey = JSON.stringify([
+      userId,
+      initialPlaceDraft.label ?? "",
+      hasCoords ? initialPlaceDraft.latitude : null,
+      hasCoords ? initialPlaceDraft.longitude : null,
+    ]);
+    if (consumedPlaceDraftRef.current === draftKey) return;
+    consumedPlaceDraftRef.current = draftKey;
+    const prefill = draftCategoryForLabel(initialPlaceDraft.label);
+    setEditingLocation(null);
+    if (hasLabel) {
+      setOfferPrefill(prefill);
+    }
+    if (!hasCoords) {
+      void handleAdd();
+      return;
+    }
+    const point: PlainLocationPoint = {
+      latitude: initialPlaceDraft.latitude!,
+      longitude: initialPlaceDraft.longitude!,
+      accuracyM: 10,
+      capturedAt: new Date().toISOString(),
+      sourcePlatform: "web",
+    };
+    const session = { userId, vaultKey, vaultOwnerToken };
+    const addressResolutionId = addressResolutionIdRef.current + 1;
+    addressResolutionIdRef.current = addressResolutionId;
+    setSaveLocationPoint(point);
+    setSaveLocationAddress(null);
+    setSaveLocationAddressLoading(true);
+    setSaveLocationModalOpen(true);
+    void OneLocationService.reverseGeocode({
+      vaultOwnerToken,
+      lat: point.latitude,
+      lng: point.longitude,
+    })
+      .then((place) => {
+        if (
+          addressResolutionIdRef.current !== addressResolutionId ||
+          !isCurrentVaultSession(session)
+        ) {
+          return;
+        }
+        setSaveLocationAddress((place.formattedAddress || place.name || "").trim() || null);
+      })
+      .catch(() => {
+        if (
+          addressResolutionIdRef.current !== addressResolutionId ||
+          !isCurrentVaultSession(session)
+        ) {
+          return;
+        }
+        setSaveLocationAddress(null);
+      })
+      .finally(() => {
+        if (
+          addressResolutionIdRef.current === addressResolutionId &&
+          isCurrentVaultSession(session)
+        ) {
+          setSaveLocationAddressLoading(false);
+        }
+      });
+  }, [handleAdd, hasVaultAccess, initialPlaceDraft, isCurrentVaultSession, userId, vaultKey, vaultOwnerToken]);
 
   const handleSave = useCallback(
     async (
