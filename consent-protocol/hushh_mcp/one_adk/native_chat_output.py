@@ -19,6 +19,7 @@ from hushh_mcp.one_adk.file_schedule_proposal import (
     FILE_SCHEDULE_TOOL,
     file_schedule_proposal_from_result,
 )
+from hushh_mcp.one_adk.follow_up_suggestions import FOLLOW_UP_TOOL_NAME
 from hushh_mcp.one_adk.goal_plan_proposal import (
     GOAL_PLAN_TOOL,
     SAVED_GOALS_TOOL,
@@ -26,6 +27,7 @@ from hushh_mcp.one_adk.goal_plan_proposal import (
 )
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, location_chat_proposal_from_result
 from hushh_mcp.one_adk.morphy_a2ui import (
+    build_advisor_review_brief_surface,
     build_browser_live_preview_surface,
     build_calendar_proposal_surface,
     build_calendar_schedule_surface,
@@ -1052,6 +1054,158 @@ def _format_change_pct(raw_change: Any) -> str | None:
     return None
 
 
+_INTERNAL_CARD_TIERS = frozenset({"ACE", "KING", "QUEEN", "JACK", "CORE"})
+
+
+def deterministic_finance_follow_ups(
+    tool_name: str, payload: dict[str, Any], status: str
+) -> list[str]:
+    """Return 2 concise, Muse-grade English follow-up actions for Finance & RIA tool turns.
+
+    Embedded inside the projected A2UI surface's ``dataModel.suggestedFollowUps`` so
+    native-adk-v1 turns always have a 0ms fallback pair without altering the single-part
+    SSE frame structure; model-emitted ``suggest_follow_ups`` still take precedence.
+    """
+    if tool_name in _FINANCE_PORTFOLIO_TOOLS and status in {"ok", "read_complete", "ready"}:
+        section = str(payload.get("section") or "holdings").strip().lower()
+        raw_analytics = payload.get("analytics")
+        analytics: dict[str, Any] = raw_analytics if isinstance(raw_analytics, dict) else {}
+        losing_count = int(analytics.get("losing_count") or 0)
+        if section == "allocation":
+            return [
+                "Show my true exposure including ETF overlap",
+                "Optimize my portfolio for concentration risk",
+            ]
+        if section == "performance":
+            return [
+                "Which holdings are currently in loss?",
+                "Prepare my advisor review brief",
+            ]
+        if losing_count > 0:
+            return [
+                "Which holdings are currently in loss?",
+                "Prepare my advisor review brief",
+            ]
+        return [
+            "Show my true exposure including ETF overlap",
+            "Check which holdings are in loss or lagging",
+        ]
+
+    if tool_name == "get_market_quotes" and status == "ok":
+        raw_quotes = payload.get("quotes")
+        valid = (
+            [q for q in raw_quotes if isinstance(q, dict) and str(q.get("ticker") or "").strip()]
+            if isinstance(raw_quotes, list)
+            else []
+        )
+        if len(valid) == 1:
+            sym = str(valid[0]["ticker"]).strip().upper()
+            return [
+                f"Run a 3-specialist buy/hold/reduce debate on {sym}",
+                f"Show recent news and catalysts moving {sym}",
+            ]
+        if len(valid) > 1:
+            first_sym = str(valid[0]["ticker"]).strip().upper()
+            return [
+                "Show today's top U.S. market gainers and losers",
+                f"Run a deep stock analysis on {first_sym}",
+            ]
+
+    if tool_name == "get_market_movers" and status == "ok":
+        gainers = payload.get("gainers") if isinstance(payload.get("gainers"), list) else []
+        top_sym = (
+            str(gainers[0].get("ticker") or gainers[0].get("symbol") or "").strip().upper()
+            if gainers and isinstance(gainers[0], dict)
+            else ""
+        )
+        return [
+            f"Run a quick stock check on {top_sym}"
+            if top_sym
+            else "Check S&P 500 and Nasdaq today",
+            "Compare today's market movers with my portfolio",
+        ]
+
+    if tool_name == "run_portfolio_optimizer" and status == "ok":
+        losers = payload.get("losers") if isinstance(payload.get("losers"), list) else []
+        top_loser = (
+            str(losers[0].get("symbol") or "").strip().upper()
+            if losers and isinstance(losers[0], dict)
+            else ""
+        )
+        return [
+            f"Prepare my advisor review brief for {top_loser}"
+            if top_loser
+            else "Prepare my advisor review brief",
+            "Find a verified financial advisor for my portfolio",
+        ]
+
+    if tool_name == "run_stock_debate" and status == "ok":
+        sym = str(payload.get("ticker") or "").strip().upper()
+        if sym:
+            return [
+                f"Prepare an advisor review brief with this {sym} case",
+                f"Show recent news catalysts for {sym}",
+            ]
+
+    if tool_name in _FINANCE_VERDICT_TOOLS and status == "ok":
+        sym = str(payload.get("ticker") or "").strip().upper()
+        if sym:
+            return [
+                f"Run a full 3-specialist stock debate on {sym}",
+                f"Check if I own {sym} in my portfolio",
+            ]
+
+    if tool_name in _FINANCE_UPLOAD_TOOLS and status in {
+        "ok",
+        "upload_ready",
+        "staged",
+        "confirmation_required",
+        "review_required",
+    }:
+        return [
+            "Analyze my portfolio once saved",
+            "Link my brokerage or bank via Plaid instead",
+        ]
+
+    if tool_name == "prepare_advisor_review_brief" and status in {"ok", "draft_ready"}:
+        return [
+            "Help me find a verified RIA advisor",
+            "Choose scopes and share with my advisor",
+        ]
+
+    if tool_name in _FINANCE_ADVISOR_TOOLS and status in {"ok", "draft_ready"}:
+        raw_advisors = payload.get("advisors")
+        top_adv = (
+            str(raw_advisors[0].get("name") or "").strip()
+            if isinstance(raw_advisors, list) and raw_advisors and isinstance(raw_advisors[0], dict)
+            else ""
+        )
+        return [
+            f"Prepare an advisor review brief for {top_adv}"
+            if top_adv
+            else "Prepare my advisor review brief",
+            f"Check Form ADV fees for {top_adv}" if top_adv else "Compare verified advisor fees",
+        ]
+
+    if tool_name == "read_plaid_financial_posture" and status in {
+        "ok",
+        "synced",
+        "ready",
+        "not_connected",
+    }:
+        if payload.get("connected") is False or status == "not_connected":
+            return [
+                "Connect my bank account via Plaid",
+                "Show cash in my saved brokerage portfolio",
+            ]
+        return [
+            "Show my Net Worth Score breakdown",
+            "Summarize my recurring bills and 30-day cash flow",
+        ]
+
+    return []
+
+
 def _finance_tool_a2ui_surfaces(
     tool_name: str, payload: dict[str, Any], status: str
 ) -> list[dict[str, Any]]:
@@ -1136,7 +1290,17 @@ def _finance_tool_a2ui_surfaces(
     elif tool_name == "get_market_movers" and status == "ok":
         raw_view = str(payload.get("view") or "movers").strip().lower()
         view: Any = raw_view if raw_view in _VALID_MARKET_VIEWS else "movers"
-        surfaces.append(build_market_movers_surface(view=view))
+        surfaces.append(
+            build_market_movers_surface(
+                view=view,
+                gainers=payload.get("gainers")
+                if isinstance(payload.get("gainers"), list)
+                else None,
+                losers=payload.get("losers") if isinstance(payload.get("losers"), list) else None,
+                active=payload.get("active") if isinstance(payload.get("active"), list) else None,
+                session_label=str(payload.get("session_label") or "") or None,
+            )
+        )
 
     elif tool_name == "run_portfolio_optimizer" and status == "ok":
         surfaces.append(
@@ -1194,13 +1358,25 @@ def _finance_tool_a2ui_surfaces(
             screening: dict[str, Any] = raw_screening if isinstance(raw_screening, dict) else {}
             quality_badge: str | None = None
             tier = screening.get("tier")
+            rec_bias = str(screening.get("recommendation_bias") or "").strip().upper()
             verdict = str(
                 screening.get("quality_verdict")
                 or payload.get("decision")
                 or payload.get("verdict")
                 or ""
             ).strip()
-            if tier:
+            if isinstance(tier, str) and tier.strip().upper() in _INTERNAL_CARD_TIERS:
+                if rec_bias in {"BUY", "STRONG_BUY"}:
+                    quality_badge = "Buy"
+                elif rec_bias == "HOLD":
+                    quality_badge = "Hold"
+                elif rec_bias in {"REDUCE", "SELL"}:
+                    quality_badge = "Reduce"
+                elif rec_bias == "AVOID":
+                    quality_badge = "Avoid"
+                elif verdict:
+                    quality_badge = verdict.replace("_", " ").title()
+            elif tier:
                 quality_badge = f"Tier {tier}"
             elif verdict:
                 quality_badge = verdict.replace("_", " ").title()
@@ -1252,7 +1428,27 @@ def _finance_tool_a2ui_surfaces(
             if isinstance(raw_advisors, list)
             else []
         )
-        if tool_name in {"search_verified_advisors", "list_verified_advisors"} and named_advisors:
+        if tool_name == "prepare_advisor_review_brief" and isinstance(payload.get("brief"), dict):
+            brief = payload["brief"]
+            raw_adv = payload.get("advisor")
+            adv: dict[str, Any] = raw_adv if isinstance(raw_adv, dict) else {}
+            surfaces.append(
+                build_advisor_review_brief_surface(
+                    advisor_name=str(adv.get("name") or "Verified RIA (to be selected)"),
+                    advisor_crd=str(adv.get("crd") or "") or None,
+                    focus_topics=brief.get("focus_topics") or (),
+                    portfolio_snapshot=brief.get("portfolio_snapshot")
+                    if isinstance(brief.get("portfolio_snapshot"), dict)
+                    else None,
+                    consent_will_share=brief.get("consent_will_share") or (),
+                    consent_will_not_share=brief.get("consent_will_not_share") or (),
+                    access_terms=str(brief.get("access_terms") or ""),
+                    fee_terms=str(brief.get("fee_confirmation_terms") or ""),
+                    questions=brief.get("questions_to_confirm") or (),
+                    call_script=str(brief.get("call_script") or "") or None,
+                )
+            )
+        elif tool_name in {"search_verified_advisors", "list_verified_advisors"} and named_advisors:
             surfaces.append(
                 build_verified_advisors_surface(
                     advisors=named_advisors,
@@ -1274,6 +1470,14 @@ def _finance_tool_a2ui_surfaces(
         )
 
     if surfaces:
+        follow_ups = deterministic_finance_follow_ups(tool_name, payload, status)
+        if follow_ups:
+            first_surface = surfaces[0]
+            create_surface = first_surface.get("createSurface")
+            if isinstance(create_surface, dict):
+                dm = create_surface.get("dataModel")
+                if isinstance(dm, dict) and not dm.get("suggestedFollowUps"):
+                    dm["suggestedFollowUps"] = follow_ups
         record_finance_stage("a2ui_emit", (time.perf_counter() - started) * 1000.0)
     return surfaces
 
@@ -1360,6 +1564,32 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
             parts.append({"text": part.text})
         response = part.function_response
         if event.partial or response is None:
+            continue
+        if response.name == FOLLOW_UP_TOOL_NAME:
+            raw_follow = response.response if isinstance(response.response, dict) else {}
+            if raw_follow.get("status") == "shown":
+                raw_items = raw_follow.get("suggestions")
+                clean_items = (
+                    [
+                        str(item).strip()[:160]
+                        for item in raw_items
+                        if isinstance(item, str) and str(item).strip()
+                    ][:2]
+                    if isinstance(raw_items, list)
+                    else []
+                )
+                if clean_items:
+                    parts.append(
+                        {
+                            "functionResponse": {
+                                "name": FOLLOW_UP_TOOL_NAME,
+                                "response": {
+                                    "status": "shown",
+                                    "suggestions": clean_items,
+                                },
+                            }
+                        }
+                    )
             continue
         if response.name == "start_browser_task":
             if receipt := _browser_task_receipt(event, response):

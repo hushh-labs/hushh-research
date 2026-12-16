@@ -43,6 +43,7 @@ export type PodChatMirrorHandlers = {
   onThinkingSummary?: (chunk: string) => void;
   onNativeOutput?: (output: NativeAdkTurnOutput) => void;
   onLocationProposal?: (proposal: MainLocationProposal) => void;
+  onFollowUpSuggestions?: (suggestions: string[]) => void;
   onComplete?: () => void;
   onError?: (code?: string) => void;
 };
@@ -410,6 +411,7 @@ export async function attachPodChatLiveStream(input: {
   }
 
   let lastLocationProposalId: string | undefined;
+  let lastFollowUpsKey = "";
   try {
     const result = await readNativeAdkTurn(
       visualResponse,
@@ -425,6 +427,16 @@ export async function attachPodChatLiveStream(input: {
         ) {
           lastLocationProposalId = output.locationChatProposal.id;
           handlers.onLocationProposal?.(output.locationChatProposal);
+        }
+        const resolvedFollowUps =
+          output.followUps ??
+          (output.status === "complete" ? output.surfaceFollowUps : undefined);
+        if (resolvedFollowUps?.length) {
+          const nextKey = JSON.stringify(resolvedFollowUps);
+          if (nextKey !== lastFollowUpsKey) {
+            lastFollowUpsKey = nextKey;
+            handlers.onFollowUpSuggestions?.(resolvedFollowUps);
+          }
         }
         handlers.onNativeOutput?.(output);
         const nextText = output.settledText + output.partialText;

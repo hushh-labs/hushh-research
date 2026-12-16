@@ -542,7 +542,11 @@ import {
   type DelegateResult,
 } from "@/lib/agent/specialist-directive-runtime";
 import { useKaiSession } from "@/lib/stores/kai-session-store";
-import { ROUTES, buildGmailWorkspaceRoute } from "@/lib/navigation/routes";
+import {
+  ROUTES,
+  buildGmailWorkspaceRoute,
+  buildMarketplaceRiaProfileRoute,
+} from "@/lib/navigation/routes";
 import { MailAttentionStack } from "@/components/agent/mail-attention-stack";
 import {
   OpenEndedOwnerFulfillmentCard,
@@ -1537,6 +1541,10 @@ export function AgentChatWorkspace({
     writeAttachment(value);
   }, [cancelRetryForDraftEdit, writeAttachment]);
   const [textAttachmentEditorOpen, setTextAttachmentEditorOpen] = useState(false);
+  const [selectedFollowUp, setSelectedFollowUp] = useState<{
+    messageId: string;
+    suggestion: string;
+  } | null>(null);
   useEffect(() => { setTextAttachmentEditorOpen(false); }, [composerDraft.context, applicationOwnerId, isVaultUnlocked, isPuppySurface]);
   // A selected search result is session-only; chat receives its opaque reference
   // separately from the human prompt and rechecks it against live Drive.
@@ -8384,9 +8392,18 @@ export function AgentChatWorkspace({
             // Fall through to opening the verified advisor review card in-app if not yet connected.
           }
         }
-        const targetHref = advisorCrd
-          ? `/one/finance/advisors/${encodeURIComponent(advisorCrd)}`
-          : "/one/finance/advisors";
+        const advisorRiaId = String(
+          toolEvent.slots?.advisorRiaId ??
+            toolEvent.slots?.advisor_ria_id ??
+            toolEvent.slots?.riaProfileId ??
+            toolEvent.slots?.ria_profile_id ??
+            "",
+        ).trim();
+        const targetHref = advisorRiaId
+          ? buildMarketplaceRiaProfileRoute(advisorRiaId)
+          : advisorPersonRef
+            ? `/people/${encodeURIComponent(advisorPersonRef)}`
+            : ROUTES.MARKETPLACE;
         router.push(targetHref);
         return {
           status: "succeeded",
@@ -13020,11 +13037,30 @@ export function AgentChatWorkspace({
     }
   }, [applicationOwnerId, hasChatAccess]);
   const submitSuggestedPrompt = (prompt: string) => {
-    const current = () => latestResponseScope.current === responseScope && isVaultSessionEpochCurrent(vaultSessionEpoch);
-    if (!current() || !prompt.trim() || suggestionsDisabled || latestSuggestionBlocked.current ||
-        submittingResponseScope.current === responseScope) return;
+    const current = () =>
+      latestResponseScope.current === responseScope && isVaultSessionEpochCurrent(vaultSessionEpoch);
+    if (
+      !current() ||
+      !prompt.trim() ||
+      suggestionsDisabled ||
+      latestSuggestionBlocked.current ||
+      submittingResponseScope.current === responseScope
+    ) {
+      return;
+    }
     submittingResponseScope.current = responseScope;
     setPendingSuggestionScope(responseScope);
+    const activeFollowUpMessageId =
+      responseControls === "follow-ups" ? latestVisibleMessage?.id ?? null : null;
+    if (activeFollowUpMessageId) {
+      setSelectedFollowUp({ messageId: activeFollowUpMessageId, suggestion: prompt });
+    }
+    const clearSelectedFollowUp = () => {
+      if (!activeFollowUpMessageId) return;
+      setSelectedFollowUp((prev) =>
+        prev?.messageId === activeFollowUpMessageId && prev.suggestion === prompt ? null : prev,
+      );
+    };
     transcriptUserScrollRef.current = false;
     transcriptStuckToEndRef.current = true;
     submittedBaselineMessageIdRef.current = messages[messages.length - 1]?.id ?? null;
@@ -13036,7 +13072,8 @@ export function AgentChatWorkspace({
     setLongPromptAttachment(null);
     setComposerExpanded(false);
     const restorePrompt = () => {
-      if (current()) setInput(draft => draft || prompt);
+      clearSelectedFollowUp();
+      if (current()) setInput((draft) => draft || prompt);
     };
     void enqueueGuardedTurn({
       typedText: prompt,
@@ -13044,11 +13081,17 @@ export function AgentChatWorkspace({
       fromPaste: false,
       isSuggestionCurrent: () => current() && !latestSuggestionBlocked.current,
       onRefused: restorePrompt,
-    }).catch(() => {
-      if (!current()) return;
-      restorePrompt();
-      toast.error("Couldn’t send that suggestion. Try again.");
-    }).finally(() => {
+    }).then(
+      (accepted) => {
+        if (!accepted) clearSelectedFollowUp();
+      },
+      () => {
+        clearSelectedFollowUp();
+        if (!current()) return;
+        restorePrompt();
+        toast.error("Couldn’t send that suggestion. Try again.");
+      },
+    ).finally(() => {
       if (submittingResponseScope.current !== responseScope) return;
       submittingResponseScope.current = null;
       setPendingSuggestionScope(null);
@@ -13309,6 +13352,10 @@ export function AgentChatWorkspace({
                   ...message,
                   locationChatProposal: proposal,
                 }));
+              },
+              onFollowUpSuggestions: (followUps) => {
+                if (!isStillMirroring()) return;
+                updateMessage(mirrorMessageId, (message) => ({ ...message, followUps }));
               },
               onThinkingSummary: (chunk) => {
                 if (!isStillMirroring() || !chunk) return;
@@ -15431,14 +15478,31 @@ export function AgentChatWorkspace({
                         liveNativeVisual.complete && message.id === latestTranscriptMessageId}
                       allowFinancePreviewStart={message.id === latestTranscriptMessageId}
                       onConfirmFinanceAnalysis={async (confirmation) => {
-                        if (!applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken ||
-                            message.id !== latestFinanceMessageIdRef.current) return;
+                        if (!applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken) return;
+                        const activeSurfaces =
+                          liveNativeVisual?.assistantMessageId === message.id
+                            ? liveNativeVisual.surfaces
+                            : message.nativeSurfaces;
+                        const hasInlineStockPreview = Boolean(
+                          activeSurfaces &&
+                            [...activeSurfaces.values()].some(
+                              (surface) => surface.dataModel?.surfaceKind === "stock_preview",
+                            ),
+                        );
+                        if (hasInlineStockPreview && message.id === latestVisibleMessage?.id) {
+                          dispatchSuggestedPrompt(confirmation);
+                          return;
+                        }
+                        if (message.id !== latestFinanceMessageIdRef.current) return;
                         const session = peekActiveAgentTurnSession(applicationOwnerId, snapshotVaultSessionEpoch());
                         const visual = session?.nativeVisual;
                         const nativePreview = session?.conversationId === conversationIdRef.current &&
                           visual?.complete && visual.assistantMessageId === message.id &&
-                          [...visual.surfaces.values()].some(surface =>
-                            surface.components.get("root")?.component === "FinanceStockPreview");
+                          [...visual.surfaces.values()].some(
+                            (surface) =>
+                              surface.components.get("root")?.component === "FinanceStockPreview" ||
+                              surface.dataModel?.surfaceKind === "stock_preview",
+                          );
                         if (!message.liveFinancePreview && !nativePreview) return;
                         await executeConfirmedFinanceAnalysis(confirmation, {
                           userId: applicationOwnerId, router, appRuntimeState: appRuntimeStateRef.current,
@@ -15867,6 +15931,9 @@ export function AgentChatWorkspace({
                     suggestions={visibleFollowUps(
                       message, responseControls === "follow-ups" ? latestVisibleMessage?.id : undefined, responseActionBusy,
                     )}
+                    selectedSuggestion={
+                      selectedFollowUp?.messageId === message.id ? selectedFollowUp.suggestion : null
+                    }
                     disabled={suggestionsDisabled}
                     onSelect={submitSuggestedPrompt}
                   />

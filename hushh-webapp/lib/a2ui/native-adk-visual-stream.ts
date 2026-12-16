@@ -3,6 +3,7 @@ import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
 import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/file-schedule-proposal";
 import { readPodScheduleControl, readPodScheduleProposal, type PodScheduleReview } from "../agent/pod-schedule-proposal";
+import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "../agent/follow-up-suggestions";
 import { readGoalChatProposal, type GoalChatProposal } from "../goals/goal-plan-proposal";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
@@ -57,6 +58,8 @@ export type NativeAdkTurnOutput = {
   goalPlanProposal?: GoalChatProposal;
   fileScheduleProposal?: FileScheduleProposal;
   podScheduleProposal?: PodScheduleReview;
+  followUps?: string[];
+  surfaceFollowUps?: string[];
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
 };
@@ -82,6 +85,17 @@ function browserTaskReceipt(value: unknown): NativeBrowserTaskReceipt | null {
     binding: { owner_id: binding.owner_id, task_id: binding.task_id } };
 }
 
+function extractSurfaceSuggestedFollowUps(surfaces: A2uiSurfaces): string[] | undefined {
+  let latest: string[] | undefined;
+  for (const surface of surfaces.values()) {
+    const candidate = surface.dataModel?.suggestedFollowUps;
+    if (!Array.isArray(candidate)) continue;
+    const parsed = parseFollowUpSuggestions({ status: "shown", suggestions: candidate });
+    if (parsed) latest = parsed;
+  }
+  return latest;
+}
+
 /** Consume one public projection from an admitted native ADK stream. */
 function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locationChatReview: boolean): NativeAdkTurnOutput {
   const event = object(value);
@@ -98,8 +112,14 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   let goalPlanProposal = output.goalPlanProposal;
   let fileScheduleProposal = output.fileScheduleProposal;
   let podScheduleProposal = output.podScheduleProposal;
+  let followUps = output.followUps;
+  let surfaceFollowUps = output.surfaceFollowUps;
   for (const part of projected) {
     const response = object(part?.functionResponse);
+    if (response?.name === FOLLOW_UP_TOOL_NAME) {
+      followUps = parseFollowUpSuggestions(response.response) ?? followUps;
+      continue;
+    }
     if (output.sessionId && (response?.name === "propose_goal_plan" || response?.name === "review_saved_goal_workspace")) {
       // The agent can refine a draft after a lookup. Keep the first action's
       // kind fixed and never replace a saved-item review with a different action.
@@ -129,11 +149,23 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     const messages = object(response.response)?.validated_a2ui_json;
     if (!Array.isArray(messages) || messages.length > 24) continue;
     for (const message of messages) surfaces = applyA2uiMessage(surfaces, message);
+    const derived = extractSurfaceSuggestedFollowUps(surfaces);
+    if (derived) surfaceFollowUps = derived;
   }
   if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal &&
       goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal &&
-      podScheduleProposal === output.podScheduleProposal) return output;
-  const next = { ...output, surfaces, locationChatProposal, goalPlanProposal, fileScheduleProposal, podScheduleProposal };
+      podScheduleProposal === output.podScheduleProposal && followUps === output.followUps &&
+      surfaceFollowUps === output.surfaceFollowUps) return output;
+  const next = {
+    ...output,
+    surfaces,
+    locationChatProposal,
+    goalPlanProposal,
+    fileScheduleProposal,
+    podScheduleProposal,
+    followUps,
+    surfaceFollowUps,
+  };
   if (!text) return next;
   // ADK's settled text is the aggregate from the model call. Replace its
   // provisional chunks instead of appending the same answer twice.

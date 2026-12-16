@@ -194,6 +194,15 @@ export function describeDirectiveForOwner(
         ? `Save the reviewed holdings from ${fileName} to your encrypted vault. Nothing saves until you confirm.`
         : "Save the reviewed brokerage statement holdings to your encrypted vault. Nothing saves until you confirm.";
     }
+    case "advisor_reviews.create": {
+      const advisorName = text(resolved.advisorName ?? resolved.advisor_name) || "this verified advisor";
+      const advisorCrd = text(resolved.advisorCrd ?? resolved.advisor_crd);
+      const rawKind = text(resolved.actionKind ?? resolved.action_kind);
+      const actionPhrase =
+        rawKind === "consultation_booking" ? "consultation booking request" : "advisor enquiry";
+      const crdPart = advisorCrd ? ` (CRD ${advisorCrd})` : "";
+      return `Send your ${actionPhrase} to ${advisorName}${crdPart}. Nothing is shared outside your approved scope and fees are confirmed in writing before any payment.`;
+    }
     default: {
       const ready = `One is ready to ${midSentence(cleanLabel)}.`;
       return options?.requiresConfirmation === true
@@ -287,6 +296,36 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
       summary: fileName
         ? `Save the reviewed holdings from ${fileName} to your encrypted vault?`
         : "Save the reviewed statement holdings to your encrypted vault?",
+      details,
+    };
+  }
+  if (actionId === "advisor_reviews.create") {
+    const advisorCrd = text(slots.advisorCrd ?? slots.advisor_crd);
+    const messageText = text(slots.message ?? slots.messageText ?? slots.message_text);
+    if (!advisorCrd || !messageText) {
+      return null;
+    }
+    const advisorName =
+      text(slots.advisorName ?? slots.advisor_name) || `Advisor CRD ${advisorCrd}`;
+    const rawKind = text(slots.actionKind ?? slots.action_kind);
+    const isBooking = rawKind === "consultation_booking";
+    const preferredSlot = text(slots.preferredSlot ?? slots.preferred_slot);
+    const details: Array<{ label: string; value: string }> = [
+      { label: "Advisor", value: `${advisorName} (CRD ${advisorCrd})` },
+      { label: "Request type", value: isBooking ? "Consultation booking" : "Advisor enquiry" },
+    ];
+    if (preferredSlot) {
+      details.push({ label: "Preferred time", value: preferredSlot });
+    }
+    details.push({ label: "Message", value: messageText });
+    details.push({
+      label: "Terms",
+      value: "Nothing shared outside approved scope; fee confirmed in writing before any payment.",
+    });
+    return {
+      summary: isBooking
+        ? `Request a consultation with ${advisorName}?`
+        : `Send your enquiry to ${advisorName}?`,
       details,
     };
   }

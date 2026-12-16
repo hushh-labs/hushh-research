@@ -596,6 +596,118 @@ def _one_dynamic_turn_context(context: Any) -> str:
     return (legacy_draft_instruction + dynamic_tail + str(turn_clock(context))).strip()
 
 
+def heal_unanswered_function_calls(contents: list[Any]) -> int:
+    """Repair historical unanswered function_call turns so aborted calls never poison a thread.
+
+    When a prior turn aborts or times out mid-tool-call, ADK may have sealed the
+    model's ``function_call`` event without a matching ``function_response``.
+    Vertex/Gemini rejects any subsequent user prompt with HTTP 400 unless every
+    preceding ``function_call`` turn is immediately followed by matching
+    ``function_response`` parts and strict role alternation.
+    """
+    if not isinstance(contents, list) or len(contents) < 2:
+        return 0
+
+    repaired = 0
+    healed: list[Any] = []
+    idx = 0
+    total = len(contents)
+    while idx < total:
+        current = contents[idx]
+        parts = getattr(current, "parts", None) or []
+        calls = [
+            getattr(part, "function_call", None)
+            for part in parts
+            if getattr(part, "function_call", None) is not None
+        ]
+        if calls and idx + 1 < total:
+            nxt = contents[idx + 1]
+            nxt_parts = getattr(nxt, "parts", None) or []
+            nxt_responses = [
+                getattr(part, "function_response", None)
+                for part in nxt_parts
+                if getattr(part, "function_response", None) is not None
+            ]
+            answered_ids = {
+                str(getattr(resp, "id", "") or "")
+                for resp in nxt_responses
+                if getattr(resp, "id", None)
+            }
+            answered_names = {
+                str(getattr(resp, "name", "") or "")
+                for resp in nxt_responses
+                if getattr(resp, "name", None)
+            }
+            missing_calls: list[Any] = []
+            for call in calls:
+                if call is None:
+                    continue
+                cid = getattr(call, "id", None)
+                if cid and str(cid) in answered_ids:
+                    continue
+                if not cid and str(getattr(call, "name", "")) in answered_names:
+                    continue
+                missing_calls.append(call)
+            if missing_calls:
+                healed.append(current)
+                synthetic_parts: list[Any] = []
+                for call in missing_calls:
+                    call_name = str(getattr(call, "name", "") or "unknown_tool")
+                    resp_part = genai_types.Part.from_function_response(
+                        name=call_name,
+                        response={
+                            "status": "aborted_in_prior_turn",
+                            "note": (
+                                "The prior turn ended before this tool completed. "
+                                "Answer the current user request fresh."
+                            ),
+                        },
+                    )
+                    call_id = getattr(call, "id", None)
+                    resp_fr = resp_part.function_response
+                    if call_id and resp_fr is not None:
+                        resp_fr.id = str(call_id)
+                    synthetic_parts.append(resp_part)
+                if nxt_responses:
+                    # Merge missing responses into the existing function_response turn.
+                    nxt.parts = list(nxt_parts) + synthetic_parts
+                    repaired += len(missing_calls)
+                    idx += 1
+                    continue
+                # Insert synthetic function_response + brief model boundary before next user turn.
+                healed.append(genai_types.Content(role="user", parts=synthetic_parts))
+                healed.append(
+                    genai_types.Content(
+                        role="model",
+                        parts=[
+                            genai_types.Part.from_text(
+                                text="The previous step was interrupted before completion."
+                            )
+                        ],
+                    )
+                )
+                repaired += len(missing_calls)
+                idx += 1
+                continue
+        healed.append(current)
+        idx += 1
+
+    if repaired:
+        contents[:] = healed
+    return repaired
+
+
+def heal_unanswered_function_calls_before_model(callback_context: Any, llm_request: Any) -> None:
+    """Before-model self-healer preventing orphaned tool calls from poisoning threads."""
+    del callback_context
+    contents = getattr(llm_request, "contents", None)
+    if isinstance(contents, list) and contents:
+        repaired = heal_unanswered_function_calls(contents)
+        if repaired:
+            logger.warning("one.session_self_heal repaired_unanswered_calls=%d", repaired)
+    return None
+
+
 def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request: Any) -> None:
     """Append dynamic turn context to the tail user turn so Gemini prefix caches hold."""
     state = getattr(callback_context, "state", None)
@@ -2788,6 +2900,7 @@ def build_one_text_agent(
             deduplicate_llm_request_tools,
             compact_horizon_before_model,
             timed_one_before_model,
+            heal_unanswered_function_calls_before_model,
             inject_dynamic_turn_context_before_model,
             club_queued_input,
             chat_memory_before_model,

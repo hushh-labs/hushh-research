@@ -3,6 +3,7 @@
 import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 
 import { isValidElement, memo, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import {
   ChevronDown,
   Loader2,
@@ -76,6 +77,9 @@ import {
   type A2uiProgressiveEditorSubmission,
 } from "@/components/a2ui/a2ui-progressive-editor-sheet";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import type { FinanceSource } from "@/lib/finance-sharing/contract";
+import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { AuthService } from "@/lib/services/auth-service";
 import {
   EmailDeliveryService,
@@ -92,6 +96,13 @@ import {
   getPendingConsentRequestPayload,
   type AgentMessage,
 } from "./agent-message-transforms";
+
+const InlineAdvisorRequestFlow = dynamic(() =>
+  import("@/components/kai/advisor/advisor-request-flow").then((module) => module.AdvisorRequestFlow),
+);
+const InlineAdvisorWorkspace = dynamic(() =>
+  import("@/components/kai/advisor/advisor-workspace").then((module) => module.AdvisorWorkspace),
+);
 
 function useAnimatedAssistantText(targetText: string, active: boolean) {
   return useAnimatedStreamText(targetText, active, AGENT_STREAM_RENDER_FRAME_MS);
@@ -428,6 +439,14 @@ export const AgentBubble = memo(function AgentBubble({
   const backgroundCard = ephemeralCard ?? businessProfileCard;
   const [thoughtExpandedInline, setThoughtExpandedInline] = useState(false);
   const [thoughtOpen, setThoughtOpen] = useState(false);
+  const [advisorPickerState, setAdvisorPickerState] = useState<{
+    context: FinanceShareContext;
+    source: FinanceSource;
+  } | null>(null);
+  const [activeAdvisorRequest, setActiveAdvisorRequest] = useState<{
+    id: string;
+    context: FinanceShareContext;
+  } | null>(null);
   const thoughtTriggerRef = useRef<HTMLButtonElement | null>(null);
   // The rating is owned by the workspace so it survives a reload; the bubble
   // only reflects it. It used to be local state that died with the tab, which
@@ -840,6 +859,42 @@ export const AgentBubble = memo(function AgentBubble({
           }
         : undefined,
       onConfirmFinanceAnalysis,
+      onOpenVerifiedAdvisorPicker: async () => {
+        if (!activeOwnerId || !vaultKey || !vaultOwnerToken) return false;
+        try {
+          const epoch = snapshotVaultSessionEpoch();
+          const isCurrent = () =>
+            isVaultSessionEpochCurrent(epoch) &&
+            snapshotValidatedAuthSessionOwner()?.userId === activeOwnerId;
+          const shareContext: FinanceShareContext = {
+            userId: activeOwnerId,
+            vaultKey,
+            vaultOwnerToken,
+            getIdToken: async () => {
+              const token = await AuthService.getIdToken();
+              if (!token) throw new Error("Sign in to continue with advisor discovery.");
+              return token;
+            },
+            isCurrent,
+          };
+          const { KaiFinancialResourceService } = await import("@/lib/kai/kai-financial-resource");
+          const saved = await KaiFinancialResourceService.readForAnswer(shareContext, isCurrent);
+          if (!isCurrent() || !saved?.isCurrent() || !saved.resource?.activePortfolio) {
+            return false;
+          }
+          const kind = saved.resource.activeSource;
+          setAdvisorPickerState({
+            context: shareContext,
+            source: {
+              kind,
+              snapshotId: kind === "statement" ? saved.resource.activeStatementSnapshotId : null,
+            },
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      },
       onOpenConnections,
       onOpenProgressiveEditor: setProgressiveEditorReq,
       onPreviewDeliverable: async ({ fileId, fileName, mimeType }) => {
@@ -1199,6 +1254,25 @@ export const AgentBubble = memo(function AgentBubble({
               : undefined
           }
         />
+        {advisorPickerState ? (
+          <InlineAdvisorRequestFlow
+            context={advisorPickerState.context}
+            source={advisorPickerState.source}
+            onClose={() => setAdvisorPickerState(null)}
+            onSent={(requestId) => {
+              const ctx = advisorPickerState.context;
+              setAdvisorPickerState(null);
+              setActiveAdvisorRequest({ id: requestId, context: ctx });
+            }}
+          />
+        ) : null}
+        {activeAdvisorRequest ? (
+          <InlineAdvisorWorkspace
+            id={activeAdvisorRequest.id}
+            context={activeAdvisorRequest.context}
+            onClose={() => setActiveAdvisorRequest(null)}
+          />
+        ) : null}
       </div>
     </div>
   );

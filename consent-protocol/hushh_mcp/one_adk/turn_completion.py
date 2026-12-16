@@ -24,7 +24,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from hushh_mcp.branding import PRODUCT_NAME
-from hushh_mcp.one_adk.follow_up_suggestions import FOLLOW_UP_TOOL_NAME
+from hushh_mcp.one_adk.follow_up_suggestions import A2UI_SIDECAR_TOOL_NAME, FOLLOW_UP_TOOL_NAME
 from hushh_mcp.one_adk.message_reactions import REACTION_TOOL_NAME
 from hushh_mcp.one_adk.output_privacy import public_text
 from hushh_mcp.services.chat_key import MAX_BINDING_SECONDS
@@ -91,13 +91,24 @@ def newest_turn_settled(events: Sequence[Any]) -> bool:
     return any(_is_final(event) for event in _newest_turn(events))
 
 
+def _is_shown_sidecar_response(response: Any) -> bool:
+    payload = response.response if isinstance(getattr(response, "response", None), dict) else {}
+    if response.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME}:
+        return payload.get("status") == "shown"
+    if response.name == A2UI_SIDECAR_TOOL_NAME:
+        return payload.get("status") in {"ok", "shown", "rendered"} or bool(
+            payload.get("validated_a2ui_json")
+        )
+    return False
+
+
 def _ends_on_answer_sidecar(event: Any) -> bool:
     """A presentation tool closed the turn after an answer in its model step."""
     responses = event.get_function_responses() if hasattr(event, "get_function_responses") else []
-    return bool(responses) and all(
-        response.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME}
-        and (response.response or {}).get("status") == "shown"
-        for response in responses
+    return (
+        bool(responses)
+        and any(r.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME} for r in responses)
+        and all(_is_shown_sidecar_response(response) for response in responses)
     )
 
 

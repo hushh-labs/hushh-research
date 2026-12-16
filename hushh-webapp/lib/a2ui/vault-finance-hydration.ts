@@ -339,8 +339,9 @@ export function useA2uiVaultFinanceHydration(
   );
   const [marketData, setMarketData] = useState<KaiHomeInsightsV2 | null>(null);
 
+  const isVaultFlagUnlocked = Boolean(vault?.isVaultUnlocked);
   const isUnlocked = Boolean(
-    userId && vault?.isVaultUnlocked && vault.vaultKey && vault.vaultOwnerToken,
+    userId && isVaultFlagUnlocked && vault?.vaultKey && vault?.vaultOwnerToken,
   );
   const vaultKey = vault?.vaultKey ?? null;
   const vaultOwnerToken = vault?.vaultOwnerToken ?? null;
@@ -404,11 +405,20 @@ export function useA2uiVaultFinanceHydration(
     const nextDataModel: A2uiJsonObject = { ...surface.dataModel };
     let mutated = false;
 
-    if (needsVault && (financialData !== undefined || !isUnlocked)) {
+    if (needsVault && (financialData !== undefined || (!isUnlocked && !isVaultFlagUnlocked))) {
       nextDataModel.portfolio = buildPortfolioDataModel(financialData ?? null, isUnlocked);
       if (surfaceKind === "plaid_cashflow") {
         nextDataModel.plaid = buildPlaidDataModel(financialData ?? null, isUnlocked);
       }
+      mutated = true;
+    } else if (needsVault && isVaultFlagUnlocked && financialData === undefined) {
+      nextDataModel.portfolio = {
+        ...(typeof nextDataModel.portfolio === "object" && nextDataModel.portfolio !== null
+          ? (nextDataModel.portfolio as A2uiJsonObject)
+          : {}),
+        asOfLabel: "Loading active vault portfolio...",
+        sourceLabel: "Reading active vault record...",
+      };
       mutated = true;
     }
 
@@ -474,5 +484,5 @@ export function useA2uiVaultFinanceHydration(
     }
 
     return mutated ? { ...surface, dataModel: nextDataModel } : surface;
-  }, [financialData, isUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind]);
+  }, [financialData, isUnlocked, isVaultFlagUnlocked, marketData, needsHydration, needsMarket, needsVault, surface, surfaceKind]);
 }
