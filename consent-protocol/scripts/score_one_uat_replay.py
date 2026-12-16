@@ -8,18 +8,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
-import socket
 import sys
 from collections.abc import Iterable, Sequence
-from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 
-if __name__ == "__main__":
+if __name__ == "__main__" and str(Path(__file__).resolve().parents[1]) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from scripts import eval_one_first_tool as original  # noqa: E402
@@ -69,42 +64,27 @@ def _receipt(line: str) -> dict[str, Any]:
     return row
 
 
-def _allowed_labels() -> set[str]:
-    # A gateway name alone is not a graded action. Only null denotes no call.
-    # As in the original offline context audit, isolate declaration imports from
-    # operator configuration and refuse network access even during initialization.
-    with (
-        patch.dict(
-            os.environ,
-            {
-                "TESTING": "1",
-                "PYTHON_DOTENV_DISABLED": "1",
-                "OTEL_SDK_DISABLED": "true",
-                "APP_SIGNING_KEY": "x" * 32,
-                "VAULT_DATA_KEY": "0" * 64,
-            },
-            clear=True,
-        ),
-        patch.object(socket.socket, "connect", side_effect=AssertionError("offline")),
-        patch.object(socket, "getaddrinfo", side_effect=AssertionError("offline")),
-        redirect_stdout(StringIO()),
-        redirect_stderr(StringIO()),
-    ):
-        names = set(original.roster_tool_names()) - {original.RUN_APP_ACTION, original.NO_TOOL}
-        return names | {f"{original.RUN_APP_ACTION}:{a}" for a in original.gateway_action_ids()}
-
-
 def score(lines: Iterable[str], image_tag: str) -> dict[str, Any]:
     if not _TAG.fullmatch(image_tag):
         raise InvalidEvidence("invalid_image_pin")
-    cases = original.load_cases()
-    if len(cases) != 76:
+    from hushh_mcp.one_adk import uat_replay_cases
+
+    try:
+        digest = uat_replay_cases.case_inputs_sha256()
+        cases = original.load_cases()
+    except (OSError, ValueError):
+        raise InvalidEvidence("invalid_fixture") from None
+    if len(cases) != 76 or original._case_inputs_sha256(cases) != digest:
         raise InvalidEvidence("invalid_fixture")
-    digest = original._case_inputs_sha256(cases)
+    # The Pod emits a fixed miss sentinel for calls outside the fixture vocabulary.
+    # Only JSON null represents a response without a call.
+    labels = {label for case in cases for label in case.expected} - {original.NO_TOOL}
+    labels.add("unknown_tool")
     ids = {case.id for case in cases}
     requests: set[str] = set()
     observations: dict[tuple[str, int], str | None] = {}
-    identity = None
+    revision = None
+    rosters: dict[str, str] = {}
     for line in lines:
         row = _receipt(line)
         if row["image_tag"] != image_tag or row["case_inputs_sha256"] != digest:
@@ -114,12 +94,14 @@ def score(lines: Iterable[str], image_tag: str) -> dict[str, Any]:
             raise InvalidEvidence("unknown_case")
         if pair in observations or row["request_id"] in requests:
             raise InvalidEvidence("duplicate_receipt")
-        current = (row["revision"], row["roster_sha256"])
-        if identity is not None and identity != current:
+        if revision is not None and revision != row["revision"]:
             raise InvalidEvidence("mixed_batch")
-        identity = current
+        revision = row["revision"]
+        roster = row["roster_sha256"]
+        if rosters.setdefault(pair[0], roster) != roster:
+            raise InvalidEvidence("mixed_case_roster")
         tool = row["first_tool"]
-        if tool is not None and not isinstance(tool, str):
+        if tool is not None and (not isinstance(tool, str) or tool not in labels):
             raise InvalidEvidence("invalid_tool")
         observations[pair] = tool
         requests.add(row["request_id"])
@@ -127,9 +109,6 @@ def score(lines: Iterable[str], image_tag: str) -> dict[str, Any]:
     # Unique known pairs with two valid attempt numbers imply complete coverage.
     if len(observations) != 2 * len(cases):
         raise InvalidEvidence("incomplete_batch")
-    labels = _allowed_labels()
-    if any(tool is not None and tool not in labels for tool in observations.values()):
-        raise InvalidEvidence("unknown_tool")
     results = [
         original.CaseResult(
             case.id,

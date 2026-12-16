@@ -10,12 +10,13 @@ from uuid import UUID
 
 import pytest
 
+from hushh_mcp.one_adk import uat_replay_cases
 from scripts import eval_one_first_tool as original
 from scripts import score_one_uat_replay as replay
 
 TAG = "uat-" + "a" * 40 + "-123-2"
 CASES = original.load_cases()
-DIGEST = original._case_inputs_sha256(CASES)
+DIGEST = uat_replay_cases.case_inputs_sha256()
 
 
 @pytest.fixture
@@ -133,6 +134,46 @@ def test_null_only_and_non_strict_family_floor(rows):
 def test_rejects_bad_or_mixed_fields(rows, field, bad):
     rows[-1][field] = bad
     with pytest.raises(replay.InvalidEvidence):
+        run(rows)
+
+
+def test_rosters_may_vary_between_cases_but_revision_must_be_global(rows):
+    rows[0]["roster_sha256"] = rows[1]["roster_sha256"] = "3" * 64
+    interleaved = rows[::2] + rows[1::2]
+    assert run(interleaved)["gates"]["passed"]
+    rows[1]["roster_sha256"] = "4" * 64
+    with pytest.raises(replay.InvalidEvidence, match="mixed_case_roster"):
+        run(interleaved)
+    rows[1]["roster_sha256"] = rows[0]["roster_sha256"]
+    rows[0]["revision"] = rows[1]["revision"] = "pod-002-b"
+    with pytest.raises(replay.InvalidEvidence, match="mixed_batch"):
+        run(interleaved)
+
+
+def test_sentinel_always_misses_including_when_no_call_expected(rows, monkeypatch):
+    monkeypatch.delattr(original, "roster_tool_names")
+    monkeypatch.delattr(original, "gateway_action_ids")
+    for row in rows:
+        if row["attempt"] == 2:
+            row["first_tool"] = "unknown_tool"
+    result = run(rows)
+    assert result["overall"]["hits"] == 0
+    assert "unknown_tool" not in json.dumps(result)
+
+
+def test_rejects_rehashed_unreviewed_cases(rows, monkeypatch):
+    changed = list(reversed(CASES))
+    monkeypatch.setattr(original, "load_cases", lambda: changed)
+    digest = original._case_inputs_sha256(changed)
+    for row in rows:
+        row["case_inputs_sha256"] = digest
+    with pytest.raises(replay.InvalidEvidence, match="invalid_fixture"):
+        run(rows)
+
+
+def test_rejects_unavailable_reviewed_fixture(rows, monkeypatch):
+    monkeypatch.setattr(uat_replay_cases, "_FILE_SHA256", "0" * 64)
+    with pytest.raises(replay.InvalidEvidence, match="invalid_fixture"):
         run(rows)
 
 
