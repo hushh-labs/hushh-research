@@ -85,6 +85,8 @@ import {
   type SpecialistDirectiveEvent,
   type AgentChatStreamHandlers,
 } from "@/lib/services/agent-chat-client";
+import { OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
+import { ChatEnrollmentRefusal } from "@/lib/agent/owner-pod-turn-errors";
 import { ApiService } from "@/lib/services/api-service";
 import type { ApiFetchOptions } from "@/lib/services/api-service";
 import * as turnLocation from "@/lib/agent/turn-location";
@@ -261,6 +263,30 @@ describe("native Cloud chat", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    ["AUTH_INDEPENDENT_SIGN_IN_REQUIRED", "Sign in to this account with Google or Apple, then try again."],
+    ["TRUSTED_DEVICE_BROWSER_APPROVAL_REQUIRED", "This session cannot register this device. Open One in a browser and sign in directly to this account."],
+    ["TRUSTED_DEVICE_REVIEW_SESSION_REFUSED", "A review session cannot register this device. Use your regular account sign-in to continue."],
+    ["private transport detail", "This device could not be registered. Check your sign-in, then try again."],
+  ])("stops after an enrollment refusal during capability discovery (%s)", async (code, message) => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockReset().mockRejectedValueOnce(new OwnerPodEnrollmentError(code));
+    const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
+    await expect(turn).rejects.toBeInstanceOf(ChatEnrollmentRefusal);
+    await expect(turn).rejects.toMatchObject({ message });
+    expect(pod).toHaveBeenCalledTimes(1);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("preserves an enrollment refusal during native send without retry", async () => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockRejectedValueOnce(
+      new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED"),
+    );
+    await expect(streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } }))
+      .rejects.toThrow("Sign in to this account with Google or Apple, then try again.");
+    expect(pod).toHaveBeenCalledTimes(2);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
   it("does not interpret service failure as an older compatible pod", async () => {
@@ -2427,6 +2453,21 @@ describe("AG-UI Agent One client", () => {
     );
   });
 
+
+  it("passes safe enrollment refusal guidance to the AG-UI transcript once", async () => {
+    const onError = vi.fn();
+    mockTransport.failWith = new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED");
+    try {
+      await expect(streamAgentChat({
+        vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Hello",
+        vaultOwnerToken: "owner-token", handlers: { onError },
+      })).rejects.toBeInstanceOf(ChatEnrollmentRefusal);
+    } finally {
+      mockTransport.failWith = null;
+    }
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith("Sign in to this account with Google or Apple, then try again.");
+  });
 
   it("explains a refused pod endpoint before dispatch without exposing transport details", async () => {
     const onError = vi.fn();

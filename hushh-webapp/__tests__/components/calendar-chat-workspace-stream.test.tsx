@@ -12,6 +12,7 @@ import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
 import { ApiService } from "@/lib/services/api-service";
 import { GoogleCalendarService, GoogleCalendarError } from "@/lib/services/google-calendar-service";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
@@ -83,6 +84,73 @@ it.each(["Create new chat", "Start new chat"])("allows %s to reset a locked-vaul
     Object.assign(fixture.vault, { vaultKey: "12".repeat(32), vaultOwnerToken: "test-owner-token" });
   }
 }, 15_000);
+
+it.each(["native", "AG-UI"])("shows enrollment recovery without repeating admission through history on %s", async mode => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", mode === "native" ? "1" : "0");
+  const refusal = new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED");
+  const pod = vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async path => {
+    if (path === "agent-chat/capabilities" || path === "agent-chat") throw refusal;
+    return Response.json({});
+  });
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockRejectedValue(refusal);
+  try {
+    workspace();
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Hello" } });
+    const historyCalls = vi.mocked(ApiService.listAgentChatConversations).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await screen.findByRole("button", { name: "Try again" });
+    expect(screen.getByText("Sign in to this account with Google or Apple, then try again.")).toBeVisible();
+    expect(screen.queryByText(/SELF_ENROLL_FAILED|AUTH_INDEPENDENT_SIGN_IN_REQUIRED/)).toBeNull();
+    expect(pod.mock.calls.map(([path]) => path).filter(path => path === "agent-chat" || path === "agent-chat/capabilities"))
+      .toEqual(mode === "native" ? ["agent-chat/capabilities"] : []);
+    expect(stream).toHaveBeenCalledTimes(mode === "native" ? 0 : 1);
+    expect(ApiService.listAgentChatConversations).toHaveBeenCalledTimes(historyCalls);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it.each(["enrollment", "conflict"])("handles %s during a consent follow-up", async failure => {
+  const { AgentConsentContinuationContext } = await import("@/components/agent/agent-structured-experience");
+  const drawer = await import("@/components/agent/agent-connections-drawer");
+  const { rememberInAppChat } = await import("@/lib/agent/in-app-chat-selection");
+  const { informationRequestPhase, setInformationRequestPhase } = await import("@/lib/agent/consent-continuation");
+  const bundleId = crypto.randomUUID();
+  const conversationId = "consent-chat";
+  rememberInAppChat("owner", conversationId);
+  vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({
+    conversations: [{ id: conversationId, title: "Consent", status: "active", message_count: 1 }],
+  }));
+  vi.spyOn(drawer, "AgentChatHistoryDrawer").mockImplementation(() => (
+    <AgentConsentContinuationContext.Consumer>
+      {chat => chat?.conversationId === conversationId ? <button onClick={() => void chat.continueWithOutcome({
+        bundleId, subjectRef: "subject", outcome: "denied", domainFor: () => undefined,
+      })}>Continue declined request</button> : null}
+    </AgentConsentContinuationContext.Consumer>
+  ));
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockRejectedValue(failure === "enrollment"
+    ? new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED")
+    : Object.assign(new Error("Unable to continue."), { status: 409 }));
+  try {
+    workspace();
+    const button = await screen.findByRole("button", { name: "Continue declined request" });
+    vi.mocked(ApiService.getAgentChatHistory).mockClear();
+    vi.mocked(ApiService.listAgentChatConversations).mockClear();
+    fireEvent.click(button);
+    await waitFor(() => expect(stream).toHaveBeenCalledOnce());
+    await waitFor(() => expect(informationRequestPhase("owner", bundleId)).toBe(failure === "enrollment" ? null : "answered"));
+    if (failure === "enrollment") {
+      expect(screen.getByText("Sign in to this account with Google or Apple, then try again.")).toBeVisible();
+      expect(ApiService.getAgentChatHistory).not.toHaveBeenCalled();
+      expect(ApiService.listAgentChatConversations).not.toHaveBeenCalled();
+    } else {
+      expect(ApiService.getAgentChatHistory).toHaveBeenCalledOnce();
+    }
+  } finally {
+    setInformationRequestPhase("owner", bundleId, null);
+  }
+});
 
 it.each(["done", "error"])("ends Stop only on native settlement and waits for %s", async terminal => {
   vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
