@@ -398,7 +398,8 @@ def _phase_checks(root: Path) -> list[str]:
         "waiting": ("waiting for CI", "continue authorized independent work", "dependencies"),
     }
     errors = []
-    for prompt, evidence in (("", False), ("git push", False), ("deploy production", True)):
+    solo = "show the current branch"
+    for prompt, evidence in ((solo, False), ("git push", False), ("deploy production", True)):
         args = command + ["--prompt", prompt]
         baseline = json.loads(subprocess.check_output(args + ["--json"], text=True))
         if baseline["phase"] != "start":
@@ -409,7 +410,7 @@ def _phase_checks(root: Path) -> list[str]:
             checkpoint = result["checkpoint"]
             if result["phase"] != phase or not all(term in checkpoint for term in required):
                 errors.append(f"missing {phase} checkpoint guidance")
-            if not prompt:
+            if prompt == solo:
                 text = subprocess.check_output(cli + ["--text"], text=True)
                 if f"Checkpoint: {checkpoint}" not in text.splitlines():
                     errors.append(f"{phase} JSON and text checkpoints differ")
@@ -420,8 +421,30 @@ def _phase_checks(root: Path) -> list[str]:
                     or bool(result["lanes"]) != evidence
                     or any(lane["sandbox_mode"] != "read-only" for lane in result["lanes"])):
                 errors.append(f"{phase} changed evidence-only routing for {prompt!r}")
-            if prompt and not any("parent-only action" in reason for reason in result["reasons"]):
+            if prompt != solo and not any("parent-only action" in reason for reason in result["reasons"]):
                 errors.append(f"{phase} lost parent-only warning for {prompt!r}")
+
+    for phase in ("start", "mid"):
+        result = json.loads(subprocess.check_output(command + ["--phase", phase, "--json"], text=True))
+        if result["should_delegate"] is not False or result.get("scope_required"):
+            errors.append(f"bare {phase} changed its default decision")
+
+    for phase in ("resume", "handoff", "waiting"):
+        cli = command + ["--phase", phase]
+        for missing in ([], ["--workflow", "unknown-workflow"], ["--prompt", "  ", "--paths", " , "]):
+            response = subprocess.run(cli + missing + ["--json"], capture_output=True, text=True)
+            result = json.loads(response.stdout)
+            if (response.returncode != 2 or result.get("scope_required") is not True
+                    or result["should_delegate"] is not None or result["auto_spawn_authorized"] is not False
+                    or result["lanes"] or "Restore scope" not in result["checkpoint"]):
+                errors.append(f"{phase} accepted missing scope: {missing}")
+        text = subprocess.run(cli + ["--text"], capture_output=True, text=True)
+        if text.returncode != 2 or "Restore scope" not in text.stdout or "Should delegate:" in text.stdout:
+            errors.append(f"bare {phase} text did not block routing")
+        for scope in (["--workflow", "api-contract-change"], ["--paths", "hushh-webapp/app/example.tsx"]):
+            result = json.loads(subprocess.check_output(cli + scope + ["--json"], text=True))
+            if result.get("scope_required") or result["should_delegate"] is None:
+                errors.append(f"{phase} rejected restored scope: {scope}")
     return errors
 
 

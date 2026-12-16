@@ -18,6 +18,10 @@ AGENTS_DIR = Path(".agents/subagents")
 WORKFLOWS_DIR = Path(".agents/workflows")
 REPO_GLOBAL_AUTO_SPAWN_MARKER = "repo_global_auto_spawn"
 REPO_INTENT_LANE_MATCH_MARKER = "repo_intent_lane_match"
+PARENT_AUTHORITY = (
+    "branch operations, approval, merge, deploy, secrets and final decision remain parent-only. "
+    "Routed specialists are read-only. Only explicitly authorized isolated workers may edit disjoint files."
+)
 
 # Guidance only. Phase text must never participate in intent or permission matching.
 PHASE_CHECKPOINTS = {
@@ -429,8 +433,28 @@ def route_delegation(
     workflow_id: str | None,
     phase: str,
 ) -> OrderedDict[str, Any]:
-    agents = _load_agents(root)
     workflow = _load_workflow(root, workflow_id)
+    if phase in ("resume", "handoff", "waiting") and not (
+        workflow or prompt.strip() or any(path.strip() for path in paths)
+    ):
+        # Missing context cannot justify a solo decision or permission to delegate.
+        return OrderedDict(
+            schema_version="agent-delegation-router.v1",
+            phase=phase,
+            workflow=workflow_id or "",
+            scope_required=True,
+            auto_spawn_authorized=False,
+            auto_spawn_source="missing scope",
+            should_delegate=None,
+            parent_authority=PARENT_AUTHORITY,
+            reasons=["No recognized workflow, prompt or implicated paths were supplied."],
+            lanes=[],
+            checkpoint=(
+                "Restore scope from the latest request or assignment before deciding whether to work solo "
+                f"or delegate. Rerun --phase {phase} with a known --workflow, --prompt or --paths."
+            ),
+        )
+    agents = _load_agents(root)
     text = prompt.lower()
     parent_only_hits = sorted(term for term in PARENT_ONLY_TERMS if term in text)
     auto_allowed, auto_source = _workflow_allows_auto_spawn(workflow, workflow_id)
@@ -521,8 +545,7 @@ def route_delegation(
         auto_spawn_authorized=effective_auto_allowed,
         auto_spawn_source=auto_source,
         should_delegate=should_delegate,
-        parent_authority="branch operations, approval, merge, deploy, secrets and final decision remain parent-only. "
-                         "Routed specialists are read-only. Only explicitly authorized isolated workers may edit disjoint files.",
+        parent_authority=PARENT_AUTHORITY,
         reasons=reasons,
         lanes=lanes,
         checkpoint=PHASE_CHECKPOINTS[phase],
@@ -530,6 +553,8 @@ def route_delegation(
 
 
 def _text(payload: dict[str, Any]) -> str:
+    if payload.get("scope_required"):
+        return f"Routing blocked ({payload['phase']}). {payload['checkpoint']}"
     lines = [
         "Delegation router",
         f"Phase: {payload['phase']}",
@@ -576,7 +601,7 @@ def main() -> int:
         print(json.dumps(payload, indent=2))
     else:
         print(_text(payload))
-    return 0
+    return 2 if payload.get("scope_required") else 0
 
 
 if __name__ == "__main__":
