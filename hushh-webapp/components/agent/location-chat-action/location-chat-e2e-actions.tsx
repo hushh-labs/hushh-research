@@ -477,7 +477,6 @@ export function LocationChatE2eActions({
                   circles.find((c) => c.systemKind !== "trusted") ??
                   null);
             setMatchedCircle(fallback);
-            onConversationText?.("Review this Location Circle change below.");
             return;
           }
 
