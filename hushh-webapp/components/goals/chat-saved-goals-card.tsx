@@ -4,7 +4,7 @@ import { differenceInCalendarDays, parseISO } from "date-fns";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/lib/morphy-ux/button";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import type { Goal } from "@/lib/goals/goal-model";
+import { goalInput, goalStepTitles, type Goal } from "@/lib/goals/goal-model";
 import type { GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
 import { beginGoalTaskReview, type GoalTaskReview } from "@/lib/goals/goal-task-review";
 import { useBackLayer } from "@/lib/navigation/back-layers";
@@ -20,6 +20,29 @@ type SavedItem = Goal | TodoItem;
 
 function isGoal(item: SavedItem): item is Goal {
   return "taskIds" in item;
+}
+
+function matchesReviewedChange(workspace: Workspace, item: SavedItem, plan?: GoalPlanInput) {
+  const revision = (item.revision ?? 0) + 1;
+  if (!isGoal(item)) {
+    const task = workspace.tasks.find(row => row.id === item.id);
+    return task?.revision === revision && task.status === "done" && task.title === item.title;
+  }
+  const goal = workspace.goals.find(row => row.id === item.id);
+  if (!goal || goal.revision !== revision) return false;
+  if (!plan) return goal.status === "completed" && goal.title === item.title;
+
+  const expected = { ...item, ...goalInput(plan) };
+  const steps = goalStepTitles(plan.steps ?? []);
+  if (goal.status !== item.status || goal.title !== expected.title || goal.outcome !== expected.outcome ||
+    goal.category !== expected.category || (goal.targetDate ?? null) !== (expected.targetDate ?? null) ||
+    goal.taskIds.length !== plan.taskIds.length + steps.length ||
+    !plan.taskIds.every((id, index) => goal.taskIds[index] === id)) return false;
+  // The writer allocates step IDs. Follow the ordered links on the saved goal.
+  return steps.every((title, index) => {
+    const task = workspace.tasks.find(row => row.id === goal.taskIds[plan.taskIds.length + index]);
+    return task?.revision === 1 && task.status === "pending" && task.title === title;
+  });
 }
 
 function itemDetail(item: SavedItem): string | null {
@@ -135,7 +158,7 @@ export function ChatSavedGoalsCard({
   useBackLayer(ROUTES.HOME, active && editor ? 3 : 0, closeEditor);
 
   async function confirm(
-    change: () => Promise<{ success: boolean; conflict?: boolean }>, receipt: string, itemId: string, updatedTitle?: string,
+    change: () => Promise<{ success: boolean; conflict?: boolean }>, receipt: string, item: SavedItem, plan?: GoalPlanInput,
   ) {
     if (!isCurrent() || busy || inFlight.current || status !== "ready") return;
     inFlight.current = true;
@@ -145,21 +168,25 @@ export function ChatSavedGoalsCard({
       const result = await change();
       if (!isCurrent()) return;
       setEditor(null);
-      if (result.success) {
-        if (updatedTitle !== undefined) {
-          setUpdatesApplied(true);
-          setQuery(updatedTitle);
-        }
-        setSelectedId(itemId);
-        setMessage(receipt);
-        await reload();
-      } else {
+      if (!result.success) {
         setSelectedId("");
         setMessage(result.conflict
           ? "This item changed before it could be saved. Refresh to review the latest version."
           : "The save couldn’t be confirmed. Refresh to check the current item before trying again.");
         setStatus("reload");
+        return;
       }
+      // An acknowledged edit may already have appended steps even if the read fails.
+      if (plan) setUpdatesApplied(true);
+      setStatus("loading");
+      const next = await GoalsPkmService.loadWorkspace(credentials, { fresh: true });
+      if (!isCurrent()) return;
+      if (!matchesReviewedChange(next, item, plan)) throw new Error("Unconfirmed saved item");
+      setWorkspace(next);
+      setStatus("ready");
+      if (plan) setQuery(plan.title.trim());
+      setSelectedId(item.id);
+      setMessage(receipt);
     } catch {
       if (isCurrent()) {
         setEditor(null);
@@ -175,10 +202,11 @@ export function ChatSavedGoalsCard({
 
   function saveEdit(plan: GoalPlanInput) {
     if (!editor) return;
+    const reviewed = { ...plan, category: plan.category?.trim() || null };
     void confirm(() => GoalsPkmService.savePlan({
       ...credentials, isCurrent, confirmedByUser: true, goalId: editor.goal.id,
-      expectedRevision: editor.goal.revision, plan: { ...plan, category: plan.category?.trim() || null },
-    }), "Goal updated.", editor.goal.id, plan.title.trim());
+      expectedRevision: editor.goal.revision, plan: reviewed,
+    }), "Goal updated.", editor.goal, reviewed);
   }
 
   function complete(item: SavedItem) {
@@ -190,7 +218,7 @@ export function ChatSavedGoalsCard({
       : TodoListPkmService.setStatus({
           ...credentials, isCurrent, task: item, expectedRevision: item.revision, status: "done",
         }),
-    isGoal(item) ? "Goal marked complete." : "Task marked complete.", item.id);
+    isGoal(item) ? "Goal marked complete." : "Task marked complete.", item);
   }
 
   const items = offer.target === "goal" ? workspace?.goals : workspace?.tasks;
@@ -272,7 +300,7 @@ export function ChatSavedGoalsCard({
                 )}
                 {!receiptGoalId && (matches.length > 1 || (!searching && items?.some(item => item.status !== "deleted" && item.id !== selected.id))) && (
                   <Button className="min-h-11" type="button" variant="plain" disabled={saving}
-                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); }}>Choose another item</Button>
+                    onClick={() => { setSelectedId(""); setQuery(""); setSearching(true); setMessage(""); }}>Choose another item</Button>
                 )}
               </div>
             </div>
