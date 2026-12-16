@@ -28,13 +28,20 @@ from hushh_mcp.services.pod_sync_proof import body_digest
 GRANT_KIND = "calendar_booking_grant_v1"
 CLAIM_KIND = "calendar_booking_claim_v1"
 MACHINE_PATH = "/api/one/pod/calendar/booking"
-OPERATIONS = frozenset({"inventory", "check", "slots", "redeem"})
+OPERATIONS = frozenset({"check", "slots", "redeem"})
 
 
 def proof_audience(pod_id: str, operation: str, body: dict) -> str:
     if not pod_id or operation not in OPERATIONS:
         raise ValueError("Unknown private booking operation")
     return f"hussh-pod-booking:{pod_id}:{operation}:{body_digest(body)}"
+
+
+class AccountProjection(Model):
+    google_email: str | None = Field(default=None, max_length=254)
+    access_level: Literal["read", "manage"]
+    calendar_list_access: bool
+    grant_generation: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 class Approval(Model):
@@ -99,7 +106,13 @@ class PrivateCalendarProvider(GoogleLinkProvider):
         if not await credentials.ensure_loaded(force=True):
             raise incomplete()
         rows = {}
-        for held in credentials.connector_account_credentials("calendar", include_hub_bridge=False):
+        try:
+            held_credentials = credentials.connector_account_credentials(
+                "calendar", include_hub_bridge=False
+            )
+        except credentials.ConnectorCredentialsUnavailable:
+            raise incomplete() from None
+        for held in held_credentials:
             access = credentials.connector_permissions(held, connector_id="calendar")
             if held.status != credentials.STATUS_CONNECTED or not access["capabilities"]["read"]:
                 continue
@@ -277,7 +290,9 @@ class PodBookingGrants:
             raise refusal()
         return result
 
-    async def redeem(self, request: Redemption) -> dict:
+    async def redeem(
+        self, request: Redemption, *, authorize: Callable[[], Awaitable[None]] | None = None
+    ) -> dict:
         grants, claims, _ = await self.snapshot()
         approval = self._grant(request, grants)
         await self.provider.verify(self.owner, approval.link())
@@ -295,7 +310,9 @@ class PodBookingGrants:
                 raise refusal()
             result = await self.provider.recover_create(self.owner, record)
             return {"meet": result.get("meet")}
-        if request.operation != "create" or request.until <= datetime.now(UTC):
+        if request.until <= datetime.now(UTC):
+            return {"expired_unclaimed": True}
+        if request.operation != "create":
             raise refusal()
         if request.end_at != request.start_at + timedelta(minutes=approval.event.duration_minutes):
             raise refusal()
@@ -305,6 +322,8 @@ class PodBookingGrants:
             raise refusal()
         latest, fresh_claims, sequence = await self.snapshot()
         self._grant(request, latest)
+        if request.until <= datetime.now(UTC) and request.reservation_id not in fresh_claims:
+            return {"expired_unclaimed": True}
         if fresh_claims != claims:
             raise refusal()
         try:
@@ -327,7 +346,10 @@ class PodBookingGrants:
         async def still_authorized() -> None:
             from hushh_mcp.services.pod_role import require_serving_role
 
-            await require_serving_role()
+            if authorize is not None:
+                await authorize()
+            else:
+                await require_serving_role()
             current, _, _ = await self.snapshot()
             self._grant(request, current)
 

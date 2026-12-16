@@ -140,30 +140,57 @@ async function request<T>(
     }
     throw new Error(message);
   }
+  if (!owner && data.status === "expired") {
+    throw new Error("This time is no longer held. Refresh and choose another time.");
+  }
   return data;
 }
+type PrivateReview = {
+  private_review_required: { pod_id: string };
+};
 type PrivateApproval = {
   private_approval: { pod_id: string; grant: Record<string, unknown> };
 };
 
-export async function ownerRequest<T>(token: string, options: { action: string; [key: string]: unknown }) {
-  const authorization = "Bearer " + token;
-  const body = { time_zone: localZone(), ...options };
-  if (options.action !== "confirm") return request<T>("owner", authorization, body);
-  const result = await request<T | PrivateApproval>("owner", authorization, body);
-  if (!result || typeof result !== "object" || !("private_approval" in result)) return result as T;
-  const { pod_id, grant } = result.private_approval;
-  const response = await ApiService.ownerPodRequest("calendar/booking/owner-grant", {
+async function privateOwnerRequest<T>(
+  route: "owner-review" | "owner-grant",
+  podId: string,
+  body: object,
+): Promise<T> {
+  const response = await ApiService.ownerPodRequest("calendar/booking/" + route, {
     method: "POST",
     cache: "no-store",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(grant),
-  }, false, undefined, pod_id);
+    body: JSON.stringify(body),
+  }, false, undefined, podId);
   const data = await response.json().catch(() => null);
-  if (!response.ok || typeof data?.capability !== "string") {
+  if (!response.ok || data == null) {
+    throw new Error("Your private agent could not complete this booking link request. Try again.");
+  }
+  return data as T;
+}
+
+export async function ownerRequest<T>(token: string, options: { action: string; [key: string]: unknown }) {
+  const authorization = "Bearer " + token;
+  const body = { time_zone: localZone(), ...options };
+  const result = await request<T | PrivateReview | PrivateApproval>("owner", authorization, body);
+  if (!result || typeof result !== "object") return result as T;
+  if ("private_review_required" in result) {
+    if (options.action !== "workspace" && options.action !== "review") {
+      throw new Error("The booking review changed. Review it and try again.");
+    }
+    return privateOwnerRequest<T>("owner-review", result.private_review_required.pod_id, body);
+  }
+  if (!("private_approval" in result)) return result as T;
+  if (options.action !== "confirm") {
+    throw new Error("Confirm the booking review before approving the link.");
+  }
+  const { pod_id, grant } = result.private_approval;
+  const approval = await privateOwnerRequest<{ capability: string }>("owner-grant", pod_id, grant);
+  if (typeof approval.capability !== "string") {
     throw new Error("Your private agent could not approve this booking link. Review it and try again.");
   }
-  return request<T>("owner", authorization, { ...body, private_capability: data.capability });
+  return request<T>("owner", authorization, { ...body, private_capability: approval.capability });
 }
 export function loadMonth(
   token: string,

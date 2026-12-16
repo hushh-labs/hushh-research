@@ -150,14 +150,40 @@ class BookingLinks:
     def link_provider(self, link):
         return self.private_relay() if link.get("private_booking") else self.provider
 
-    async def owner(self, owner, q: OwnerRequest):
+    async def owner(self, owner, q: OwnerRequest, *, private_inventory=None):
         await self.provider.admit(owner)
         if q.action in {"approve", "decline"}:
             return await self.decide(owner, q.id, approve=q.action == "approve")
         async with self.store.session(owner, write=True) as db:
-            return await self._owner(db, owner, q)
+            return await self._owner(db, owner, q, private_inventory)
 
-    async def _owner(self, db, owner, q):
+    def _needs_private_review(self, q, old, accounts, pod_id):
+        if pod_id:
+            return True
+        if (
+            not self._discover_private
+            or old
+            or q.action not in {"workspace", "review"}
+            or q.schedule
+        ):
+            return False
+        if (
+            q.event
+            and q.event.destination_account_id
+            and q.event.destination_account_id not in accounts
+        ):
+            return True
+        return not any(
+            row["access_level"] == "manage"
+            and (
+                q.expected_destination_email is None
+                or (row.get("google_email") or "").casefold()
+                == q.expected_destination_email.casefold()
+            )
+            for row in accounts.values()
+        )
+
+    async def _owner(self, db, owner, q, private_inventory):
         previous_review = (
             await db.get("review", q.id) if q.action in {"preview", "confirm"} else None
         )
@@ -165,7 +191,15 @@ class BookingLinks:
             return {
                 k: v
                 for k, v in previous_review.items()
-                if k not in {"previous", "grants", "private_pod", "target_link", "target_revision"}
+                if k
+                not in {
+                    "previous",
+                    "grants",
+                    "private_pod",
+                    "target_link",
+                    "target_revision",
+                    "private_accounts",
+                }
             }
 
         old = await db.get("link", q.id) if q.action == "review" and q.id else None
@@ -181,38 +215,21 @@ class BookingLinks:
         )
         if pausing:
             accounts = {}
-        elif pod_id:
-            actual, accounts = await self.private_relay().inventory(owner)
-            if actual != pod_id:
+        elif pod_id and previous_review:
+            accounts = previous_review["private_accounts"]
+        elif private_inventory is not None:
+            actual, accounts = private_inventory
+            if (pod_id and actual != pod_id) or (old and not pod_id):
                 raise refusal()
+            pod_id = actual
         else:
             accounts = await self.provider.inventory(owner)
-            if (
-                self._discover_private
-                and old is None
-                and previous_review is None
-                and q.action in {"workspace", "review"}
-                and not q.schedule
-                and (
-                    not any(v["access_level"] == "manage" for v in accounts.values())
-                    or (
-                        q.expected_destination_email is not None
-                        and not any(
-                            (v.get("google_email") or "").casefold()
-                            == q.expected_destination_email.casefold()
-                            for v in accounts.values()
-                        )
-                    )
-                )
-            ):
-                try:
-                    actual, available = await self.private_relay().inventory(owner)
-                except GoogleConnectionError:
-                    if q.action != "workspace":
-                        raise
-                else:
-                    if available:
-                        pod_id, accounts = actual, available
+            if self._needs_private_review(q, old, accounts, pod_id):
+                target = await self.private_relay().target(owner)
+                if target and (not pod_id or pod_id == target[0]):
+                    return {"private_review_required": {"pod_id": target[0]}}
+                if pod_id:
+                    raise refusal()
         choices = [
             {
                 "id": k,
@@ -261,6 +278,7 @@ class BookingLinks:
                 "link_id": q.id,
                 "revision": old and old["revision"],
                 "private_pod": pod_id,
+                "private_accounts": accounts if pod_id else None,
                 "target_link": q.id or identifier(),
                 "target_revision": identifier(),
             }
@@ -304,7 +322,15 @@ class BookingLinks:
             return {
                 k: v
                 for k, v in review.items()
-                if k not in {"previous", "grants", "private_pod", "target_link", "target_revision"}
+                if k
+                not in {
+                    "previous",
+                    "grants",
+                    "private_pod",
+                    "target_link",
+                    "target_revision",
+                    "private_accounts",
+                }
             }
         review = previous_review
         if "schedule" in review:
@@ -367,7 +393,11 @@ class BookingLinks:
                     }
                 }
             await self.private_relay().check(owner, pod_id, approval, q.private_capability)
-            private_booking = {"pod_id": pod_id, "capability": q.private_capability}
+            private_booking = {
+                "pod_id": pod_id,
+                "capability": q.private_capability,
+                "schedule": review["schedule_preview"],
+            }
         elif event.is_active:
             await self.provider.check_booking_access(owner, settings, grants)
         link = {
@@ -421,13 +451,24 @@ class BookingLinks:
             and r["status"] in {"held", "pending", "creating", "confirmed"}
         ]
         if link.get("private_booking"):
+            if not await self.private_schedule_current(db, link):
+                raise refusal(
+                    "booking_unavailable", "This booking link is no longer available.", 410
+                )
             return await self.private_relay().openings(
                 db.owner,
                 link,
                 start,
                 end,
                 tz,
-                [(left, right) for left, right in reserved if left < end and right > start],
+                [
+                    span(row)
+                    for row in rows
+                    if row["id"] not in exclude
+                    and row["status"] == "held"
+                    and instant(row["start_at"]) < end
+                    and instant(row["end_at"]) > start
+                ],
             )
         end = min(end, now + timedelta(days=event.booking_window_days))
         start = max(start, now + timedelta(minutes=event.minimum_notice_minutes))
@@ -541,6 +582,16 @@ class BookingLinks:
             raise refusal()
         return results["slots"][0]
 
+    async def private_schedule_current(self, db, link):
+        current = await db.get("schedule", link["event"]["schedule_id"] or "default")
+        return current == link["private_booking"]["schedule"]
+
+    async def expire_unclaimed(self, db, row):
+        link = await db.get("link", row["link"])
+        await self.release_use(db, link, row)
+        await db.remove("reservation", row["id"])
+        return {"status": "expired"}
+
     async def release_use(self, db, link, r):
         if not r.get("original"):
             link["uses"] -= 1
@@ -557,6 +608,8 @@ class BookingLinks:
         row["provider"] = await self.link_provider(link).write(
             db.owner, row["snapshot"], row, "move" if original else "create"
         )
+        if link.get("private_booking") and row["provider"].get("expired_unclaimed"):
+            return await self.expire_unclaimed(db, row)
         row.update(status="confirmed", version=identifier())
         if original:
             await db.put(
@@ -665,9 +718,19 @@ class BookingLinks:
 
     async def reconcile_create(self, db, row):
         try:
-            row["provider"] = await self.link_provider(row["snapshot"]).recover_create(
-                db.owner, row
-            )
+            snapshot = row["snapshot"]
+            if snapshot.get("private_booking"):
+                current = await db.get("link", row["link"])
+                retry = current["revision"] == row[
+                    "revision"
+                ] and await self.private_schedule_current(db, current)
+                row["provider"] = await self.private_relay().recover_create(
+                    db.owner, row, retry_create=retry
+                )
+                if row["provider"].get("expired_unclaimed"):
+                    return await self.expire_unclaimed(db, row)
+            else:
+                row["provider"] = await self.provider.recover_create(db.owner, row)
         except GoogleConnectionError as exc:
             raise confirmation_pending() from exc
         row.update(status="confirmed", version=identifier())
@@ -680,8 +743,12 @@ class BookingLinks:
             if row["status"] == "confirmed":
                 return receipt(row)
             link = await db.get("link", link_id)
-            if link["revision"] == row["revision"] and (
-                approval or instant(row["until"]) > datetime.now(UTC)
+            if (
+                link["revision"] == row["revision"]
+                and (approval or instant(row["until"]) > datetime.now(UTC))
+                and (
+                    not link.get("private_booking") or await self.private_schedule_current(db, link)
+                )
             ):
                 try:
                     return await self.finish(db, link, row)

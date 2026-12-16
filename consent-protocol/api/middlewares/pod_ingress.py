@@ -151,6 +151,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/actions/calendar/holds/release",
         "/api/one/pod/calendar/events",
         "/api/one/pod/calendar/booking/owner-grant",
+        "/api/one/pod/calendar/booking/owner-review",
         "/api/one/pod/calendar/schedule/today",
         "/api/one/pod/calendar/schedule/availability",
         "/api/one/pod/calendar/schedule/event",

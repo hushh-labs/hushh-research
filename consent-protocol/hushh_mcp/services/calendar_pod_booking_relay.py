@@ -66,16 +66,6 @@ class PrivateBookingRelay:
             raise refusal()
         return result
 
-    async def inventory(self, owner):
-        target = await self.target(owner)
-        if target is None:
-            return None, {}
-        result = await self.call(owner, "inventory", {}, target=target)
-        accounts = result.get("accounts")
-        if not isinstance(accounts, dict):
-            raise incomplete()
-        return target[0], accounts
-
     @staticmethod
     def access(link):
         private = link["private_booking"]
@@ -114,8 +104,11 @@ class PrivateBookingRelay:
             raise refusal()
         return await self._redeem(owner, link, row, "create")
 
-    async def recover_create(self, owner, row):
-        return await self._redeem(owner, row["snapshot"], row, "receipt")
+    async def recover_create(self, owner, row, *, retry_create=True):
+        # Retry the original intent if no claim reached the Pod. Once it has
+        # a claim, the exact same request can only perform event readback.
+        operation = "create" if retry_create and row["status"] == "creating" else "receipt"
+        return await self._redeem(owner, row["snapshot"], row, operation)
 
     async def meet(self, owner, row):
         return (await self.recover_create(owner, row))["meet"]
@@ -138,6 +131,8 @@ class PrivateBookingRelay:
             request.model_dump(mode="json"),
             expected_pod=link["private_booking"]["pod_id"],
         )
+        if result.get("expired_unclaimed") is True:
+            return {"expired_unclaimed": True}
         meet = result.get("meet")
         if isinstance(meet, str) and len(meet) <= 2048:
             parsed = urlsplit(meet)

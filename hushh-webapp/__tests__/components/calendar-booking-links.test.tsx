@@ -9,6 +9,8 @@ import {
 import { it, expect, vi, beforeEach, afterEach, onTestFinished } from "vitest";
 import { CalendarBooker } from "@/components/calendar/calendar-booker";
 import { BookingWorkspace } from "@/components/calendar/booking-workspace";
+import { ApiService } from "@/lib/services/api-service";
+import { ownerRequest } from "@/lib/services/calendar-booking-links";
 import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 const fetchMock = vi.fn();
 const writeText = vi.fn();
@@ -201,7 +203,9 @@ it("creates without copying, then shares the centered link with desktop apps and
   }
   expect(decodeURIComponent(tray.getByRole<HTMLAnchorElement>("link", { name: "Email" }).href)).toContain(url);
   fireEvent.click(tray.getByRole("button", { name: "More" }));
-  expect(share).toHaveBeenCalledWith({ title: "Intro call", text: "Book a time for Intro call", url });
+  await waitFor(() => expect(share).toHaveBeenCalledWith({
+    title: "Intro call", text: "Book a time for Intro call", url,
+  }));
   // It books into the account chosen in Calendar; the server checks every healthy account.
   const review = sentBody(1);
   expect(review).toMatchObject({
@@ -513,4 +517,57 @@ it("does not send an owner review to an identically named account slot in anothe
   await screen.findByText(/selected Calendar account is connected but unavailable/);
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Create link" }).disabled).toBe(true);
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it.each(["Calendar dialog", "chat review"])(
+  "%s waits for the owner pod before publishing the reviewed link",
+  async (surface) => {
+    const accounts = [{ id: "default", label: "owner@example.com", writable: true }];
+    const privateGrant = { link_id: "link-1", revision: "revision-a", event };
+    const ownerPod = vi.spyOn(ApiService, "ownerPodRequest")
+      .mockResolvedValue(new Response(JSON.stringify({ capability: "owner-issued" })));
+    onTestFinished(() => { ownerPod.mockRestore(); });
+    if (surface === "Calendar dialog") {
+      fetchMock.mockResolvedValueOnce(response({ accounts, links: [], schedules: [], bookings: [] }));
+    }
+    fetchMock
+      .mockResolvedValueOnce(response({ accounts, id: "review", event }))
+      .mockResolvedValueOnce(response({ private_approval: { pod_id: "serving-pod", grant: privateGrant } }))
+      .mockResolvedValueOnce(response({ event, id: "link-1", public_token: "published", uses: 0 }));
+
+    render(<BookingWorkspace getIdToken={async () => "firebase"}
+      {...(surface === "chat review" ? { reviewId: "review" } : {})} />);
+    if (surface === "Calendar dialog") {
+      fireEvent.click(await screen.findByRole("button", { name: "New link" }));
+      const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create link" });
+      await waitFor(() => expect(create.disabled).toBe(false));
+      fireEvent.click(create);
+      await screen.findByRole("button", { name: "Share" });
+    } else {
+      fireEvent.click(await screen.findByText("Confirm"));
+      await screen.findByText("Copy Link");
+    }
+    expect(ownerPod).toHaveBeenCalledOnce();
+    expect(ownerPod).toHaveBeenCalledWith(
+      "calendar/booking/owner-grant",
+      expect.objectContaining({ method: "POST", body: JSON.stringify(privateGrant) }),
+      false,
+      undefined,
+      "serving-pod",
+    );
+    const lastRequest = JSON.parse(fetchMock.mock.calls.at(-1)![1].body);
+    expect(lastRequest).toMatchObject({ action: "confirm", id: "review", private_capability: "owner-issued" });
+    expect(fetchMock.mock.calls.at(-2)![1].body).not.toContain("owner-issued");
+  },
+);
+
+it("refuses to grant Pod booking authority during a workspace load", async () => {
+  const ownerPod = vi.spyOn(ApiService, "ownerPodRequest");
+  onTestFinished(() => { ownerPod.mockRestore(); });
+  fetchMock.mockResolvedValueOnce(response({
+    private_approval: { pod_id: "serving-pod", grant: { link_id: "unreviewed" } },
+  }));
+  await expect(ownerRequest("firebase", { action: "workspace" }))
+    .rejects.toThrow("Confirm the booking review");
+  expect(ownerPod).not.toHaveBeenCalled();
 });

@@ -124,7 +124,7 @@ async def _has_private_booking_grant(owner: str) -> bool | None:
     )
 
 
-async def calendar_booking_request(owner, query):
+async def calendar_booking_request(owner, query, *, require_private=False):
     """The signed serving pod may inspect or stage. Firebase owns confirmation."""
     import asyncio
 
@@ -151,7 +151,8 @@ async def calendar_booking_request(owner, query):
             "Booking links are unavailable in this Calendar setup.",
             503,
         )
-    try:
+
+    async def relay(inventory=None):
         response = await asyncio.to_thread(
             PodHubClient().post,
             "/api/one/google/pod-access-token",
@@ -159,11 +160,30 @@ async def calendar_booking_request(owner, query):
                 "action": "calendar_review",
                 "service": "calendar",
                 "calendar_review": query.model_dump(mode="json", exclude_unset=True),
+                **({"private_inventory": inventory} if inventory is not None else {}),
             },
         )
-        body = response.json()
+        return response, response.json()
+
+    async def private_inventory():
+        from hushh_mcp.services.calendar_pod_booking import PrivateCalendarProvider
+
+        return await PrivateCalendarProvider(owner).inventory(owner)
+
+    try:
+        response, body = await relay(await private_inventory() if require_private else None)
         if response.status_code == 200 and isinstance(body.get("data"), dict):
-            return body["data"]
+            if "private_review_required" not in body["data"]:
+                return body["data"]
+            if require_private or query.action not in {"workspace", "review"} or query.schedule:
+                raise unavailable
+            # The Hub's discovery response has not staged or published a link.
+            # Only the already-admitted owner Chat turn can supply local inventory.
+            response, body = await relay(await private_inventory())
+            if response.status_code == 200 and isinstance(body.get("data"), dict):
+                if "private_review_required" in body["data"]:
+                    raise unavailable
+                return body["data"]
         detail = body.get("detail")
         code = detail.get("code") if isinstance(detail, dict) else None
     except Exception:
