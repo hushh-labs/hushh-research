@@ -21,10 +21,9 @@ describe("CircleMemberActionsMenu admin role controls", () => {
     );
 
     const trigger = screen.getByRole("button", { name: "Actions for Priya" });
-    fireEvent.pointerDown(trigger);
-    fireEvent.click(trigger);
+    fireEvent.keyDown(trigger, { key: "Enter" });
 
-    const makeAdmin = await screen.findByText("Make admin");
+    const makeAdmin = await screen.findByRole("menuitem", { name: "Make admin" });
     fireEvent.click(makeAdmin);
     expect(onToggleAdmin).toHaveBeenCalledTimes(1);
 
@@ -44,8 +43,9 @@ describe("CircleMemberActionsMenu admin role controls", () => {
     );
 
     const triggerAfter = screen.getByRole("button", { name: "Actions for Priya" });
-    fireEvent.pointerDown(triggerAfter);
-    fireEvent.click(triggerAfter);
-    expect(await screen.findByText("Remove admin")).toBeInTheDocument();
+    fireEvent.keyDown(triggerAfter, { key: "Enter" });
+    expect(
+      await screen.findByRole("menuitem", { name: "Remove admin" }),
+    ).toBeInTheDocument();
   });
 });
