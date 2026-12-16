@@ -37,30 +37,52 @@ def decode(raw):
     return json.loads(raw, object_pairs_hook=guard.phone._unique_object)
 
 
+class DispatchRefused(ValueError):
+    """A fixed reason for the bounded recovery receipt."""
+
+
 def context(env):
-    sha = env["GITHUB_SHA"]
-    run = env["GITHUB_RUN_ID"]
-    attempt = env["GITHUB_RUN_ATTEMPT"]
-    require(
-        env["GITHUB_ACTIONS"] == "true"
-        and env["RECOVERY_OPERATION"] == OPERATION
-        and env["GITHUB_WORKFLOW_REF"]
+    sha = env.get("GITHUB_SHA", "")
+    run = env.get("GITHUB_RUN_ID", "")
+    attempt = env.get("GITHUB_RUN_ATTEMPT", "")
+    if not (
+        env.get("GITHUB_ACTIONS") == "true"
+        and env.get("RECOVERY_OPERATION") == OPERATION
+        and env.get("GITHUB_WORKFLOW_REF")
         == f"{REPO}/.github/workflows/deploy-production.yml@refs/heads/main"
         and re.fullmatch("[0-9a-f]{40}", sha)
-        and sha == env["SECURITY_SHA"]
+        and sha == env.get("SECURITY_SHA")
         and re.fullmatch("[1-9][0-9]*", run)
         and run != str(guard.RUN)
         and re.fullmatch("[1-9][0-9]*", attempt)
-        and attempt == env["SECURITY_ATTEMPT"]
-    )
-    inputs = decode(Path(env["GITHUB_EVENT_PATH"]).read_bytes())["inputs"]
-    require(inputs["operation"] == OPERATION)
-    dispatch.validate_dispatch(
-        inputs,
-        event_name=env["GITHUB_EVENT_NAME"],
-        ref=env["GITHUB_REF"],
-        repository=env["GITHUB_REPOSITORY"],
-    )
+        and attempt == env.get("SECURITY_ATTEMPT")
+    ):
+        raise DispatchRefused("dispatch_binding_invalid")
+    try:
+        raw = decode(Path(env["GITHUB_EVENT_PATH"]).read_bytes())["inputs"]
+    except (KeyError, OSError, TypeError, ValueError):
+        raise DispatchRefused("dispatch_event_invalid") from None
+    if not isinstance(raw, dict) or raw.get("operation") != OPERATION:
+        raise DispatchRefused("dispatch_operation_invalid")
+
+    # The event payload can omit workflow defaults. Keep every supplied key
+    # and value for strict validation, including explicit nulls and unknowns.
+    inputs = {**dispatch.VERIFY_DEFAULTS, "sha": "", **raw}
+    if inputs["frontend_auth_domain_refresh"] is False:
+        inputs["frontend_auth_domain_refresh"] = "false"
+    try:
+        dispatch.validate_dispatch(
+            inputs,
+            event_name=env.get("GITHUB_EVENT_NAME", ""),
+            ref=env.get("GITHUB_REF", ""),
+            repository=env.get("GITHUB_REPOSITORY", ""),
+        )
+    except dispatch.VerificationError as error:
+        raise DispatchRefused(
+            "dispatch_inputs_invalid"
+            if str(error) == "verification_inputs_invalid"
+            else "dispatch_source_invalid"
+        ) from None
     return {"sha": sha, "run_id": run, "attempt": attempt}
 
 
@@ -328,7 +350,9 @@ def execute(env, output):
                 proof["postflight_match"] = True
         proof.update(status="verified", stage="complete")
         return 0
-    except Exception:
+    except Exception as error:
+        if proof["stage"] == "dispatch" and isinstance(error, DispatchRefused):
+            proof["reason"] = str(error)
         print(
             "Recovery blocked or unconfirmed. Inspect the bounded recovery evidence.",
             file=sys.stderr,
