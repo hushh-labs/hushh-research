@@ -29,12 +29,14 @@ export function progressToWire(progress: ChatOnboardingProgress): OneChatOnboard
 }
 
 export function progressFromWire(state: OneChatOnboardingState): ChatOnboardingProgress {
+  const answered = Array.isArray(state.answered) ? state.answered : [];
+  const skipped = Array.isArray(state.skipped) ? state.skipped : [];
   const statusOf = (id: (typeof CHAT_ONBOARDING_QUESTIONS)[number]): ChatOnboardingQuestionStatus =>
-    state.answered.includes(id) ? "answered" : state.skipped.includes(id) ? "skipped" : "pending";
+    answered.includes(id) ? "answered" : skipped.includes(id) ? "skipped" : "pending";
   return {
     version: 1,
     status: state.status,
-    questions: { name: statusOf("name"), focus: statusOf("focus"), tone: statusOf("tone") },
+    questions: { name: statusOf("name"), tone: statusOf("tone") },
     completedOn: state.completedOn,
     tipDismissedOn: state.tipDismissedOn,
   };

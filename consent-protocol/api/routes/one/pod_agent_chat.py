@@ -264,7 +264,10 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "nativeLocationChatReview": location_enabled,
             "nativeLocationChatConversation": location_enabled,
         }
-        if dev_finance_presentation_enabled() and "ONE_MAIN_CHAT_LOCATION_ENABLED" not in os.environ:
+        if (
+            dev_finance_presentation_enabled()
+            and "ONE_MAIN_CHAT_LOCATION_ENABLED" not in os.environ
+        ):
             native.update(
                 nativeLocationChatReview=True,
                 nativeLocationChatConversation=True,
