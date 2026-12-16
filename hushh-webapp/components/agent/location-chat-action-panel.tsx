@@ -220,7 +220,6 @@ export function LocationChatActionPanel(props: PanelProps) {
         // Chat-first: stage setup behind an explicit tap button instead of
         // auto-navigating the owner out of Chat on mount.
         setSetupRequiredProposal(proposal);
-        onConversationText?.(proposal.id, "Set up Location before running this action.");
         return;
       }
       setSetupRequiredProposal((current) => (current === proposal ? null : current));
