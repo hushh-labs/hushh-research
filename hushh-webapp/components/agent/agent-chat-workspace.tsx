@@ -13184,16 +13184,24 @@ export function AgentChatWorkspace({
     drain();
     return subscribePendingChatLaunch(drain);
   }, [applicationOwnerId, isVaultUnlocked, rootChatReady]);
-  const renderChatWelcome = (briefPrompt: string | null) => (
-    <AgentWelcomePanel
-      name={displayName}
-      prompts={responseControls === "starters"
-        ? briefPrompt && !welcomePrompts.includes(briefPrompt) ? [...welcomePrompts, briefPrompt] : welcomePrompts
-        : []}
-      disabled={suggestionsDisabled}
-      onPromptSelect={handleWelcomePromptSelect}
-    />
-  );
+  const renderChatWelcome = (briefPrompt: string | null) => {
+    const baseWelcomePrompts = welcomePrompts;
+    const resolvedWelcomePrompts =
+      responseControls === "starters"
+        ? briefPrompt && !baseWelcomePrompts.includes(briefPrompt)
+          ? [...baseWelcomePrompts, briefPrompt]
+          : baseWelcomePrompts
+        : [];
+    const renderWelcomePanel = (welcomePrompts: readonly string[]) => (
+      <AgentWelcomePanel
+        name={displayName}
+        prompts={welcomePrompts}
+        disabled={suggestionsDisabled}
+        onPromptSelect={handleWelcomePromptSelect}
+      />
+    );
+    return renderWelcomePanel(resolvedWelcomePrompts);
+  };
   const handlePromptDraftSelect = useCallback((prompt: string) => {
     pendingDriveSearchSelectionRef.current = null;
     setPendingDriveSearchSelection(null);
