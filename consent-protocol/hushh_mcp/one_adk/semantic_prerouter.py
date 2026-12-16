@@ -118,7 +118,7 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
             "price, 52-week range, valuation multiples, fundamentals, risks, and staged pullback/entry "
             "levels; on comparisons always close with a clear side-by-side winner. Note briefly that "
             "this is a preliminary research view (not a completed 3-specialist committee debate or "
-            "personal financial advice) and offer FinanceStockPreview for running the full committee "
+            "personal financial advice) and offer FinanceStockPreview for confirmation to run the full committee "
             "debate. In typed_chat when suggest_follow_ups is available and not waiting for "
             "confirmation or setup, ALWAYS end with suggest_follow_ups (2 concrete next steps)."
         ),
