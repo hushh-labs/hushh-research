@@ -6660,7 +6660,7 @@ async def test_every_email_proposal_is_refused_and_never_executed(payload):
     assert not any(key.startswith(_STATE_PENDING_DIRECTIVE) for key in context.state)
 
 
-def test_one_routes_gmail_receipts_live_and_keeps_saved_snapshot_explicit():
+def test_one_routes_receipts_by_requested_source():
     enabled = _one_runtime_instruction(
         SimpleNamespace(
             state={
@@ -6672,8 +6672,9 @@ def test_one_routes_gmail_receipts_live_and_keeps_saved_snapshot_explicit():
     )
     assert "MAIL READ ADMISSION: enabled" in enabled
     assert "ask_email_agent" in enabled
-    assert "Gmail receipts and invoices also use" in enabled
-    assert "unless the person explicitly asks for saved receipts" in enabled
+    assert "explicit searches for receipt or invoice emails" in enabled
+    assert "purchase history or recorded invoice status" in enabled
+    assert "list_recent_receipts on device when offered" in enabled
     assert "#one-mail-read-N" in enabled
     assert "never ask_email_agent, an inbox search or memory arithmetic" not in enabled
     # With Mail chat reads off (voice, signed out), nothing about receipts is promised.
@@ -6682,6 +6683,7 @@ def test_one_routes_gmail_receipts_live_and_keeps_saved_snapshot_explicit():
     )
     assert "MAIL READ ADMISSION: disabled" in disabled
     assert "saved receipt memory" not in disabled
+    assert "list_recent_receipts" not in disabled
     assert "Search receipts, invoices and bills live" in _tree.ask_email_agent.__doc__
 
 
