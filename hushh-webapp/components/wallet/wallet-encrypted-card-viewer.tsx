@@ -52,7 +52,7 @@ export function WalletEncryptedCardViewer() {
     finally { if (revision.current === request) setBusy(false); }
   };
 
-  return <AppPageShell width="reading" className="py-6">
+  return <AppPageShell width="reading" className="py-6" data-one-type-scale="16-14-12">
     <section className={`${styles.reader} ${presentationStyles.walletSurface} mx-auto w-full max-w-[820px] space-y-5 font-[family-name:var(--font-app-body)]`} aria-label="Open encrypted card">
       <header className="space-y-2"><h1 className={presentationStyles.embeddedTitle}>Open encrypted card</h1><p className={presentationStyles.embeddedDescription}>Choose the file and enter its password. No account needed.</p></header>
       {card ? <>
@@ -69,7 +69,7 @@ export function WalletEncryptedCardViewer() {
         <div className="space-y-2"><label htmlFor="encrypted-card-file">Encrypted card file</label><Input id="encrypted-card-file" type="file" accept=".json,application/json" onChange={event => void choose(event.target.files?.[0])} /></div>
         <div className="space-y-2"><label htmlFor="encrypted-card-password">Password</label><Input id="encrypted-card-password" type="password" autoComplete="off" value={password} disabled={reading} onChange={event => { invalidate(); setPassword(event.target.value); }} /></div>
         <Button type="submit" size="compact" disabled={!envelope || !password || reading || busy}>{reading ? "Reading file…" : busy ? "Opening…" : "Open card"}</Button>
-        <p className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">The file opens on this device. It is never uploaded.</p>
+        <p className="text-one-caption text-[color:var(--app-secondary-label)]">The file opens on this device. It is never uploaded.</p>
       </form>}
     </section>
   </AppPageShell>;

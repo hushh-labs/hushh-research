@@ -43,7 +43,7 @@ export function HostedDocumentsPage() {
       ? `/one/documents/open?exchange=${encodeURIComponent(exchangeId)}`
       : `/one/documents/open?ref=${requestId}${background ? "&delivery=background" : ""}`;
 
-  return <AppPageShell width="reading">
+  return <AppPageShell width="reading" data-one-type-scale="16-14-12">
     <AppPageHeaderRegion><PageHeader title={title} /></AppPageHeaderRegion>
     <AppPageContentRegion>
       {!valid ? <HelperText>This protected link is unavailable.</HelperText> : validSecret ? (

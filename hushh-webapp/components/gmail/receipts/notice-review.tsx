@@ -84,7 +84,7 @@ export function NoticeFacts({ finding }: { finding: NoticeFinding }) {
   const facts = noticeFacts(finding);
   if (!facts.length) return null;
   return (
-    <dl className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4 text-[13px]" data-testid="notice-facts">
+    <dl className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4 text-one-caption" data-testid="notice-facts">
       {facts.map((fact) => (
         <div key={fact.label} className="flex justify-between gap-3 py-2">
           <dt className="text-muted-foreground">{fact.label}</dt>

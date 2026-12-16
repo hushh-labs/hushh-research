@@ -28,6 +28,7 @@ export function KaiPortfolioDetailPage({
       as="div"
       width="agent"
       className={`relative ${financeStyles.workspace}`}
+      data-one-type-scale="16-14-12"
       nativeTest={{
         routeId: buildKaiPortfolioSectionRoute(section),
         marker: `native-route-kai-portfolio-${section}`,

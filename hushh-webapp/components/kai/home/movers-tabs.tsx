@@ -36,7 +36,7 @@ function MoversList({ rows }: { rows: KaiHomeMover[] }) {
           <div key={`${row.symbol}-${row.volume || 0}`} className="flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-background/60 px-3 py-2">
             <div className="min-w-0">
               <p className="truncate text-sm font-bold">{row.symbol}</p>
-              <p className="truncate text-[11px] text-muted-foreground">{row.company_name}</p>
+              <p className="truncate text-one-caption text-muted-foreground">{row.company_name}</p>
             </div>
             <div className="text-right">
               <p className="text-sm font-semibold">{typeof row.price === "number" ? row.price.toFixed(2) : "--"}</p>

@@ -85,7 +85,7 @@ export function WalletReferralCardDetails(props: WalletReferralDetailsProps) {
   const { busy, confirmRevoke, setConfirmRevoke, addToWallet, revokeAccess, copyLink } = useWalletReferralOwner(props);
   if (!summary) {
     return <div className="space-y-3 py-6">
-      <p role={failed ? "alert" : "status"} className="text-[13px] leading-[18px] font-semibold text-muted-foreground">{failed ? "Your referral card could not be loaded." : "Your referral card is loading."}</p>
+      <p role={failed ? "alert" : "status"} className="text-one-action font-semibold text-muted-foreground">{failed ? "Your referral card could not be loaded." : "Your referral card is loading."}</p>
       {failed && onRetry ? <Button type="button" variant="none" effect="fade" size="compact" className={presentationStyles.quietAction} onClick={onRetry}>Try again</Button> : null}
     </div>;
   }
@@ -95,15 +95,15 @@ export function WalletReferralCardDetails(props: WalletReferralDetailsProps) {
     <section aria-label="Referral card details" className={`${profileStyles.walletContent} ${presentationStyles.walletSurface} space-y-4`}>
       <SettingsGroup title="Your referral QR">
         <WalletCardQrActions qr={<WalletCardQr value={summary.link} label="Your referral QR code" />}>
-            <Button type="button" size="sm" className="text-[13px]" loading={busy === "wallet"} disabled={!shareToken || Boolean(busy)} onClick={() => void addToWallet()}>
+            <Button type="button" size="sm" data-one-type-role="action" className="text-one-action" loading={busy === "wallet"} disabled={!shareToken || Boolean(busy)} onClick={() => void addToWallet()}>
               <AppleWalletIcon />Add to Apple Wallet
             </Button>
             <WalletCardImageShareButton cardId="agent-one-referral" profile={{ ...profile, displayName: profile?.displayName ?? null, shareUrl: profile?.shareUrl ?? null, referralUrl: summary.link }} disabled={!profile || Boolean(busy)} />
             <Button type="button" size="compact" className={presentationStyles.quietAction} variant="none" effect="fade" onClick={() => void copyLink()}>
               <ProfilePaneCopyIcon className="mr-2 h-4 w-4" aria-hidden />Copy link
             </Button>
-            <Button type="button" size="sm" className="text-[13px]" variant="destructive" effect="fade" disabled={!onRevoke || Boolean(busy)} onClick={() => setConfirmRevoke(true)}>Revoke access</Button>
-          <a href={summary.link} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center text-[13px] text-primary underline-offset-4 hover:underline">Preview referral page</a>
+            <Button type="button" size="sm" data-one-type-role="action" className="text-one-action" variant="destructive" effect="fade" disabled={!onRevoke || Boolean(busy)} onClick={() => setConfirmRevoke(true)}>Revoke access</Button>
+          <a href={summary.link} target="_blank" rel="noopener noreferrer" data-one-type-role="action" className="inline-flex min-h-11 items-center text-one-action text-primary underline-offset-4 hover:underline">Preview referral page</a>
         </WalletCardQrActions>
       </SettingsGroup>
       <SettingsGroup title="Referral activity">

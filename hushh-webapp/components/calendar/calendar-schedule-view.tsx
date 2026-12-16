@@ -87,7 +87,7 @@ function ScopeMenu({ accounts, scope, onScope, manage, disabled, status }: Pick<
   const label = connected.length < 2 ? (connected[0]?.google_email || "Calendar") : selected ? (selected.google_email || "Google account") : `All ${connected.length} calendars`;
   return <DropdownMenu>
     <DropdownMenuTrigger asChild><button type="button" className={styles.scopeTrigger} disabled={disabled} aria-label={`Show schedule for ${label}`}><span>{label}</span><ChevronDown aria-hidden /></button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end" className={styles.scopeMenu}>
+    <DropdownMenuContent align="end" className={styles.scopeMenu} data-one-type-scale="16-14-12">
       {connected.length > 1 ? <DropdownMenuRadioGroup value={scope} onValueChange={onScope}>
         <DropdownMenuRadioItem value="all" className={styles.scopeOption}><span><strong>All connected calendars</strong><small>{connected.length} accounts</small></span></DropdownMenuRadioItem>
         {connected.map(account => <DropdownMenuRadioItem key={account.account_id} value={account.account_id} className={styles.scopeOption}><span><strong>{account.google_email || "Google account"}</strong><small>Google Calendar</small></span></DropdownMenuRadioItem>)}

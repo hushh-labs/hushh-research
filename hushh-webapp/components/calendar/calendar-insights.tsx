@@ -470,7 +470,7 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
   const errorCard = error ? <SectionCard><p role="alert" className={styles.muted}>{error}</p><CalendarCompactAction onClick={refresh}>Try again</CalendarCompactAction></SectionCard> : null;
 
   const renderPresentation = (followups: ReactNode, followupSection?: CalendarNativeSection, followupCovered = false) => {
-  const content = <div className={styles.insights} data-connect-type-scale="page" data-view={view} aria-busy={loading}>
+  const content = <div className={styles.insights} data-one-type-scale="16-14-12" data-connect-type-scale="page" data-view={view} aria-busy={loading}>
     {refreshControl === "inline" ? <div className="flex justify-end"><Button variant="ghost" size="compact" className={presentationStyles.utility}
       disabled={loading || !canRefresh} onClick={() => { refreshBudget.current = 5; autoAdvance.current = 0; refresh(); }}>Refresh</Button></div> : null}
     {!canRefresh ? <p role="status" className={styles.muted}>Updates paused while this page is hidden or offline.</p> : null}

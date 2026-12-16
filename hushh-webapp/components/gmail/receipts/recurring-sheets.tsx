@@ -79,7 +79,7 @@ function Field({
   }
   return (
     <label className="block space-y-1.5">
-      <span className="text-[13px] leading-[18px] font-semibold text-foreground">{label}</span>
+      <span className="text-one-label font-medium text-foreground">{label}</span>
       {children}
       {hint ? <span className="block text-[12px] leading-[18px] text-muted-foreground">{hint}</span> : null}
     </label>
@@ -175,7 +175,7 @@ export function AddBillSheet({
       footer={<div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={onClose} className={styles.secondaryPill}>Cancel</button><button type="button" onClick={() => void save()} disabled={busy || !valid || !canSave} className={styles.primaryPill}>Add bill</button></div>}
     >
       <div className="space-y-4" data-testid="add-bill-sheet">
-        {!canSave ? <p className="rounded-xl bg-muted/60 px-3 py-2.5 text-[13px] leading-[19px] text-muted-foreground" role="status">{tracking?.error ?? "Open your private vault to track bills."}</p> : null}
+        {!canSave ? <p className="rounded-xl bg-muted/60 px-3 py-2.5 text-one-caption text-muted-foreground" role="status">{tracking?.error ?? "Open your private vault to track bills."}</p> : null}
         <Field label="Bill name"><Input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="Electricity bill" className="h-10 text-[16px] sm:text-[14px]" /></Field>
         <Field label="Kind of bill" htmlFor={`${baseId}-kind`}>
           <MorphyCombobox
@@ -220,7 +220,7 @@ export function AddBillSheet({
           />
         </Field>
         <Field label="Next date"><Input type="date" value={nextOn} onChange={(event) => setNextOn(event.target.value)} className="h-10 text-[16px] sm:text-[14px]" /></Field>
-        {error ? <p className="text-[13px] text-destructive" role="alert">{error}</p> : null}
+        {error ? <p className="text-one-caption text-destructive" role="alert">{error}</p> : null}
       </div>
     </AdaptiveDetailSurface>
   );
@@ -249,7 +249,7 @@ export function DateSheet({ bill, onClose }: { bill: BillCard | null; onClose: (
     >
       <div className="space-y-3">
         <Field label="Next bill date"><Input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="h-10 text-[16px] sm:text-[14px]" /></Field>
-        {error ? <p className="text-[13px] text-destructive" role="alert">{error}</p> : null}
+        {error ? <p className="text-one-caption text-destructive" role="alert">{error}</p> : null}
       </div>
     </AdaptiveDetailSurface>
   );
@@ -275,7 +275,7 @@ export function StopSheet({ bill, onClose }: { bill: BillCard | null; onClose: (
       surfaceClassName={surface} mobilePresentation="sheet" desktopMaxWidthClassName="sm:!max-w-[420px]"
       footer={<div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={onClose} className={styles.secondaryPill}>Keep tracking</button><button type="button" onClick={() => void stop()} disabled={busy} className={cn(styles.primaryPill, "!bg-destructive")}>Stop tracking</button></div>}
     >
-      {error ? <p className="text-[13px] text-destructive" role="alert">{error}</p> : <span />}
+      {error ? <p className="text-one-caption text-destructive" role="alert">{error}</p> : <span />}
     </AdaptiveDetailSurface>
   );
 }
@@ -310,23 +310,23 @@ export function BillDetailSheet({
           {rise ? (
             <div className="space-y-2" data-testid="price-rise">
               <p className="text-[14px] leading-[21px] text-foreground">{priceRiseSentence(bill.name, rise)}</p>
-              <dl className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4 text-[13px]">
+              <dl className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4 text-one-caption">
                 {riseFacts(rise).map((fact) => <div key={fact.label} className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">{fact.label}</dt><dd className="font-medium tabular-nums">{fact.value}</dd></div>)}
               </dl>
             </div>
           ) : null}
           {bill.evidence.length ? (
             <div className="space-y-2">
-              <p className="text-[13px] font-semibold text-foreground">Receipts behind this</p>
+              <p className="text-one-heading font-semibold text-foreground">Receipts behind this</p>
               <ul className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]">
                 {bill.evidence.map((item) => (
                   <li key={item.ref}>
-                    <button type="button" onClick={() => onOpenReceipt(item.ref)} className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2 text-left text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"><span>{item.label} · {shortDate(item.on)}</span><span className="tabular-nums text-muted-foreground">{item.amountMinor ? formatMinor(item.amountMinor, bill.currency) : "—"}</span></button>
+                    <button type="button" onClick={() => onOpenReceipt(item.ref)} className="flex min-h-11 w-full items-center justify-between gap-3 px-4 py-2 text-left text-one-action focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]"><span>{item.label} · {shortDate(item.on)}</span><span className="tabular-nums text-muted-foreground">{item.amountMinor ? formatMinor(item.amountMinor, bill.currency) : "—"}</span></button>
                   </li>
                 ))}
               </ul>
             </div>
-          ) : <p className="text-[13px] text-muted-foreground">Added by you. There are no receipts behind it yet.</p>}
+          ) : <p className="text-one-caption text-muted-foreground">Added by you. There are no receipts behind it yet.</p>}
         </div>
       ) : null}
     </AdaptiveDetailSurface>

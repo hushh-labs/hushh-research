@@ -102,7 +102,7 @@ export function YtdSummaryCard({ data, className }: YtdSummaryCardProps) {
   return (
     <Card variant="muted" effect="glass" className={className}>
       <CardHeader className="pb-2">
-        <CardTitle className="text-base flex items-center gap-2">
+        <CardTitle data-one-type-role="heading" className="text-one-heading flex items-center gap-2">
           <Icon icon={Calendar} size="md" className="text-primary" />
           Year-to-Date Summary
         </CardTitle>

@@ -85,12 +85,12 @@ export function LoserReportView({
           <Icon icon={AlertTriangle} size="md" />
           <span className="font-semibold">{losers.length} Positions Need Attention</span>
         </div>
-        <h1 className="text-3xl font-semibold tracking-tight">Portfolio Losers</h1>
+        <h1 data-one-type-role="title" className="text-one-title font-semibold tracking-tight">Portfolio Losers</h1>
         <p className="text-muted-foreground">
           These positions are underperforming. Let's analyze them.
         </p>
         {calculatedTotalLoss < 0 && (
-          <p className="text-lg font-semibold text-red-600 dark:text-red-400">
+          <p className="text-one-heading font-semibold text-red-600 dark:text-red-400">
             Total Loss: ${Math.abs(calculatedTotalLoss).toLocaleString()}
           </p>
         )}
@@ -152,7 +152,7 @@ export function LoserReportView({
                     <Icon icon={TrendingDown} size="lg" className="text-red-500" />
                   </div>
                   <div>
-                    <h3 className="text-lg font-normal">{loser.symbol}</h3>
+                    <h3 className="text-one-heading font-semibold">{loser.symbol}</h3>
                     <p className="text-sm text-muted-foreground line-clamp-1">
                       {loser.name}
                     </p>
@@ -164,7 +164,7 @@ export function LoserReportView({
                   {/* Loss Percentage */}
                   <div className="text-right">
                     <p className="text-xs text-muted-foreground">Loss</p>
-                    <p className="text-xl font-bold text-red-600 dark:text-red-400">
+                    <p className="text-one-title font-semibold text-red-600 dark:text-red-400">
                       {loser.gain_loss_pct.toFixed(1)}%
                     </p>
                   </div>
@@ -172,7 +172,7 @@ export function LoserReportView({
                   {/* Loss Amount */}
                   <div className="text-right">
                     <p className="text-xs text-muted-foreground">Amount</p>
-                    <p className="text-lg font-semibold text-red-600 dark:text-red-400">
+                    <p className="text-one-heading font-semibold text-red-600 dark:text-red-400">
                       ${Math.abs(loser.gain_loss).toLocaleString()}
                     </p>
                   </div>
@@ -180,7 +180,7 @@ export function LoserReportView({
                   {/* Current Value */}
                   <div className="text-right">
                     <p className="text-xs text-muted-foreground">Value</p>
-                    <p className="text-lg font-semibold">
+                    <p className="text-one-heading font-semibold">
                       ${loser.current_value.toLocaleString()}
                     </p>
                   </div>
@@ -226,7 +226,7 @@ export function LoserReportView({
       {/* Info Card */}
       <Card variant="muted" effect="glass" showRipple={false}>
         <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
+          <CardTitle data-one-type-role="heading" className="text-one-heading flex items-center gap-2">
             <Icon icon={AlertTriangle} size="md" className="text-amber-500" />
             What This Means
           </CardTitle>

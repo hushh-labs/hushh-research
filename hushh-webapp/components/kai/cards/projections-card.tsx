@@ -91,7 +91,7 @@ export function ProjectionsCard({ projections, className, isLoading }: Projectio
       <CardHeader className="pb-2 flex flex-row items-center justify-between">
         <div className="flex items-center gap-2">
           <Icon icon={TrendingUp} size="md" className="text-primary" />
-          <CardTitle className="text-base">Projections & RMD</CardTitle>
+          <CardTitle data-one-type-role="heading" className="text-one-heading">Projections & RMD</CardTitle>
         </div>
         {stats.trend !== 0 && (
           <Badge variant={stats.trend > 0 ? "default" : "destructive"}>
@@ -106,7 +106,7 @@ export function ProjectionsCard({ projections, className, isLoading }: Projectio
             <div className="flex justify-between items-end">
               <div>
                 <p className="text-xs text-muted-foreground uppercase tracking-wider">Total Forecast</p>
-                <p className="text-2xl font-bold">{formatCurrency(stats.total)}</p>
+                <p className="text-one-title font-semibold">{formatCurrency(stats.total)}</p>
               </div>
               <p className="text-sm text-emerald-600 font-medium">Avg: {formatCompact(stats.avg)}/mo</p>
             </div>

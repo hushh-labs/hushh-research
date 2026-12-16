@@ -287,7 +287,7 @@ export function HostedDocumentPanelBody({ session, requestId, getIdToken, onChan
       </> : null}
     </div> : null}
     <AlertDialog open={confirmation !== null} onOpenChange={open => { if (!open) setConfirmation(null); }}>
-      <AlertDialogContent>
+      <AlertDialogContent data-one-type-scale="16-14-12">
         <AlertDialogHeader>
           <AlertDialogTitle>{confirmation === "decline" ? "Decline this request?" : confirmation === "repair" ? "Repair recipient access?" : confirmation === "both" ? "Stop both channels?" : confirmation === "drive" ? "Stop Drive access?" : "Stop One access?"}</AlertDialogTitle>
           <AlertDialogDescription>{confirmation === "decline" ? "This ends this document delivery request and stops future One access. Downloaded copies cannot be recalled." : confirmation === "repair" ? "Authorize these unchanged encrypted copies for the recipient’s proven replacement key. Files, price and access deadline stay the same, with no new charge." : confirmation === "one" ? "This stops future One access and leaves Google Drive access unchanged. Downloaded copies cannot be recalled." : confirmation === "drive" ? "Request removal of Drive access created by this app. Existing or independently granted access remains. Removal may stay pending; One access is unchanged." : "This stops future One access and requests removal of Drive access created by this app. Existing or independently granted Drive access remains. Removal may stay pending. Downloaded copies cannot be recalled."}</AlertDialogDescription>

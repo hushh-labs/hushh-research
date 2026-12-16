@@ -464,8 +464,8 @@ function AgentMetric({
   compact?: boolean;
   /**
    * `left`/`right` are the list-view alignments. `grid` is the dashboard card:
-   * one centered line — value + label together at a smaller size — that never
-   * wraps or clips (labels shrink to fit; see the 11px label class below).
+   * one centered line — value + label together at 12px — that never wraps or
+   * clips.
    */
   align?: "right" | "left" | "grid";
 }) {
@@ -498,8 +498,7 @@ function AgentMetric({
         data-ui-role="body-strong"
         data-profile-role="description"
         className={cn(
-          "shrink-0 tabular-nums font-semibold tracking-normal",
-          isGrid ? "text-[11px] leading-4" : "text-[15px] leading-5",
+          "shrink-0 tabular-nums font-semibold tracking-normal text-one-action leading-4",
           metricValueClassName(valueTone),
         )}
       >
@@ -509,8 +508,8 @@ function AgentMetric({
         data-ui-role="trailing-value"
         data-profile-role="description"
         className={cn(
-          "min-w-0 font-normal tracking-normal",
-          isGrid ? "truncate text-[11px] leading-4" : "text-[15px] leading-5",
+          "min-w-0 font-normal tracking-normal text-one-caption leading-4",
+          isGrid ? "truncate" : undefined,
           !isGrid &&
             (compact
               ? "whitespace-normal text-center [overflow-wrap:anywhere]"
@@ -767,8 +766,8 @@ export function OneAgentRosterBody({ model }: {
     <section
       aria-labelledby="one-agents-heading"
       data-testid="one-agents-section"
-      // Opts this roster in to the Profile type scale (app/globals.css).
-      data-profile-type-scale=""
+      // Opts this roster in to the One Agents 16/14/12 type scale (app/globals.css).
+      data-profile-type-scale="one-agents"
       // No pb- here. The scroll root already reserves the bottom bars
       // (app/providers.tsx pads it by --app-scroll-bottom-pad, the measured
       // --app-bottom-shell-height), and .app-page-shell adds the 24px reading

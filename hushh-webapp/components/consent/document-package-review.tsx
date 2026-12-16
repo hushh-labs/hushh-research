@@ -83,8 +83,8 @@ export function DocumentPackageActions({ review, agentPackage, undecided, locked
 }) {
   return <>
         {undecided && agentPackage.status !== "allowed" ? <FlowActionGroup
-          primary={<Button data-consent-role="primary-action" size="prominent" variant="none" className={ALLOW_CLASS} disabled={locked || !ownerDecision} onClick={() => onAllow(review.paymentRequired ? agentPackage.suggestedPriceCents ?? review.priceCents ?? null : null)}>Allow</Button>}
-          secondary={<Button data-consent-role="primary-action" size="prominent" variant={denyConfirm.armed ? "destructive" : "none"}
+          primary={<Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" variant="none" className={ALLOW_CLASS} disabled={locked || !ownerDecision} onClick={() => onAllow(review.paymentRequired ? agentPackage.suggestedPriceCents ?? review.priceCents ?? null : null)}>Allow</Button>}
+          secondary={<Button data-consent-role="primary-action" data-one-type-role="action" size="prominent" variant={denyConfirm.armed ? "destructive" : "none"}
             className={denyConfirm.armed ? undefined : "text-destructive hover:text-destructive"}
             disabled={locked} aria-label={denyConfirm.ariaLabel("Deny")}
             onClick={() => denyConfirm.activate(onDecline)}>{denyConfirm.label("Deny")}</Button>}

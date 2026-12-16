@@ -190,7 +190,7 @@ export function PortfolioSourceSwitcher({
                 >
                   <SelectValue placeholder="Select statement" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent data-one-type-scale="16-14-12">
                   {statementSnapshots.map((snapshot) => (
                     <SelectItem key={snapshot.id} value={snapshot.id}>
                       {snapshot.label}
