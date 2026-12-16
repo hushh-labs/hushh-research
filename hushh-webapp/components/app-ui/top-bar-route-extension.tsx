@@ -17,7 +17,6 @@ export type TopBarRouteExtensionWidth =
   | "reading"
   | "agent"
   | "connect"
-  | "wallet"
   | "wide";
 
 const WIDTH_CLASS_BY_PRESET: Record<TopBarRouteExtensionWidth, string> = {
@@ -25,7 +24,6 @@ const WIDTH_CLASS_BY_PRESET: Record<TopBarRouteExtensionWidth, string> = {
   reading: "mx-auto w-full max-w-[54rem]",
   agent: "mx-auto w-full max-w-[var(--app-shell-agent)]",
   connect: "mx-auto w-full max-w-[calc(47.5rem-2*var(--page-inline-gutter-standard))]",
-  wallet: "mx-auto w-full max-w-[1080px]",
   wide: "mx-auto w-full",
 };
 

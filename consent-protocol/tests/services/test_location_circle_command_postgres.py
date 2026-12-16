@@ -669,3 +669,57 @@ def test_adding_all_connections_is_exact_and_all_or_nothing_in_real_sql(db, monk
     assert set(again["skippedReasons"]) == set(friends)
     assert set(again["skippedReasons"].values()) == {"already_member"}
     assert len(submitted) == 1
+
+
+def test_member_batch_adds_eligible_people_and_names_the_rest_in_real_sql(db, monkeypatch):
+    service, circle_id, _ = _all_connections_fixture(db, monkeypatch)
+    for user_id in ("friend", "cooling", "no-origin", "member"):
+        _connect_to_owner(db, user_id)
+    db.execute_raw("INSERT INTO actor_profiles(user_id) VALUES('stranger')")
+    db.execute_raw(
+        """DELETE FROM connection_origins USING connections
+           WHERE connection_origins.connection_id=connections.id
+             AND 'no-origin' IN (connections.user_a_id,connections.user_b_id)"""
+    )
+    db.execute_raw(
+        """INSERT INTO one_location_circle_memberships(circle_id,user_id,role,status)
+           VALUES(CAST(:circle AS UUID),'member','member','active')""",
+        {"circle": circle_id},
+    )
+    db.execute_raw(
+        """INSERT INTO one_location_circle_member_invites(
+             circle_id,inviter_user_id,invitee_user_id,status,expires_at,updated_at,responded_at)
+           VALUES(CAST(:circle AS UUID),'owner','cooling','declined',
+                  NOW()+INTERVAL '1 day',NOW(),NOW())""",
+        {"circle": circle_id},
+    )
+
+    notified: list[tuple[str, ...]] = []
+    monkeypatch.setattr(
+        service,
+        "_notify_members_added",
+        lambda **kwargs: notified.append(kwargs["added_user_ids"]),
+    )
+    blocked = ["cooling", "no-origin", "stranger"]
+    for nobody_addable in (["stranger"], blocked):
+        with pytest.raises(OneLocationCircleError):
+            service.create_member_invites(
+                actor_user_id="owner", circle_id=circle_id, invitee_user_ids=nobody_addable
+            )
+    assert _active_members(db, circle_id) == {"owner", "member"}
+
+    result = service.create_member_invites(
+        actor_user_id="owner",
+        circle_id=circle_id,
+        invitee_user_ids=["friend", "member", *blocked],
+    )
+
+    assert result["addedUserIds"] == ["friend"]
+    assert result["skippedReasons"] == {
+        "member": "already_member",
+        "cooling": "invite_cooldown",
+        "no-origin": "direct_connection_required",
+        "stranger": "direct_connection_required",
+    }
+    assert _active_members(db, circle_id) == {"owner", "member", "friend"}
+    assert notified == [("friend",)]

@@ -301,6 +301,135 @@ def _ort_symmetric_merge_blobs(
     return _tree_blobs(repo_root, tree_sha), conflicted
 
 
+_GRAPH_MIRRORS = tuple(
+    prefix + "contracts/kai/one-capability-graph.v1.json"
+    for prefix in ("", "hushh-webapp/", "consent-protocol/")
+)
+
+
+def _graph_blob(repo: Path, ref: str) -> str:
+    rows = _git(repo, ["ls-tree", "-l", ref, "--", *_GRAPH_MIRRORS]).splitlines()
+    if len(rows) != len(_GRAPH_MIRRORS):
+        raise ValueError("missing graph mirror")
+    blobs = set()
+    for row in rows:
+        mode, kind, blob, size, path = row.split()
+        if (mode, kind) != ("100644", "blob") or path not in _GRAPH_MIRRORS or int(size) > 4 << 20:
+            raise ValueError("invalid graph mirror")
+        blobs.add(blob)
+    (blob,) = blobs
+    return blob
+
+
+def _graph_nodes(graph: dict[str, Any]) -> dict[str, str]:
+    # Strict subset of generate_capability_graph._semantic_index. Parity runs
+    # with stdlib Python, without importing the backend or hydrating settings.
+    revision = graph["revision"]
+    history = graph["workflow_revision_compatibility"]
+    if (
+        graph["schema_version"] != "one.capability_graph.v1"
+        or graph["generator"] != "consent-protocol/scripts/generate_capability_graph.py"
+        or not isinstance(graph["compiler_version"], str)
+        or not graph["compiler_version"]
+        or graph["mcp_compatible"] is not True
+        or not re.fullmatch("[0-9a-f]{16}", revision)
+        or graph["source_revision"] != revision
+        or history["current_graph_revision"] != revision
+        or history["schema_version"] != "one.workflow_revision_compatibility.v1"
+        or not isinstance(history["workflows"], list)
+        or not isinstance(graph["platform_projections"], dict)
+        or not isinstance(graph["model_projections"], dict)
+        or not isinstance(graph["source_digests"], dict)
+        or not graph["source_digests"]
+        or not all(
+            re.fullmatch("[0-9a-f]{64}", value) for value in graph["source_digests"].values()
+        )
+    ):
+        raise ValueError("invalid graph envelope")
+    nodes: dict[str, str] = {}
+    for collection, kind in (
+        ("actions", "action"),
+        ("workflows", "service_onboarding"),
+        ("services", "service"),
+        ("screens", "screen"),
+        ("entities", "entity"),
+        ("render_surfaces", "render_surface"),
+    ):
+        if not isinstance(graph[collection], list) or not graph[collection]:
+            raise ValueError("invalid graph collection")
+        for node in graph[collection]:
+            key = node["capability_id"]
+            name = f"{collection}:{key}"
+            if (
+                node["kind"] != kind
+                or not isinstance(key, str)
+                or not key
+                or key.strip() != key
+                or name in nodes
+            ):
+                raise ValueError("ambiguous capability")
+            nodes[name] = json.dumps(node, sort_keys=True)
+    for key, brain in graph["model_projections"].items():
+        if not key.strip() or not isinstance(brain, dict):
+            raise ValueError("invalid service projection")
+        nodes[f"brains:{key}"] = json.dumps(brain, sort_keys=True)
+    return nodes
+
+
+def _proven_train_comparison(repo: Path, base: str, dev: str, upstream: str, merge: str) -> bool:
+    """Prove an additions-only train comparison against its actual first parent."""
+    try:
+        # A train integrates the common Dev commit onto the prior lane tip,
+        # then lands unchanged via a two-parent PR merge on that same tip.
+        prior, train = _git(repo, ["show", "-s", "--format=%P", upstream]).split()
+        if _git(repo, ["show", "-s", "--format=%P", train]).split() != [prior, base]:
+            return False
+        if _git(repo, ["show", "-s", "--format=%P", merge]).split() != [dev, upstream]:
+            return False
+        retained = _graph_blob(repo, base)
+        incoming = _graph_blob(repo, train)
+        if (
+            retained != _graph_blob(repo, dev)
+            or retained != _graph_blob(repo, merge)
+            or incoming != _graph_blob(repo, upstream)
+        ):
+            return False
+
+        def contents(blob: str) -> bytes:
+            return subprocess.check_output(  # noqa: S603 - bounded Git blob from ls-tree
+                ["git", "-C", str(repo), "cat-file", "blob", blob], stderr=subprocess.PIPE
+            )
+
+        def read(blob: str) -> dict[str, Any]:
+            raw = contents(blob)
+            graph = json.loads(raw)
+            canonical = json.dumps(graph, sort_keys=True, indent=2, allow_nan=False) + "\n"
+            if not isinstance(graph, dict) or canonical.encode() != raw:
+                raise ValueError("non-canonical graph")
+            return graph
+
+        previous = read(_graph_blob(repo, prior))
+        current = read(retained)
+        before, after = _graph_nodes(previous), _graph_nodes(current)
+        if previous["revision"] == current["revision"] or not before.items() < after.items():
+            return False
+        zero = dict.fromkeys(
+            ("added", "removed", "changed", "breaking", "compatible", "deprecated", "migrated"), []
+        )
+        if any(g["semantic_diff"] != {**zero, "from_revision": None} for g in (previous, current)):
+            return False
+        # Reconstruct the complete upstream artifact. No other byte, including
+        # workflow compatibility and source digests, may differ from Dev.
+        current["semantic_diff"] = {
+            **zero,
+            "from_revision": previous["revision"],
+            "added": sorted(after.keys() - before.keys()),
+        }
+        return (json.dumps(current, indent=2, sort_keys=True) + "\n").encode() == contents(incoming)
+    except (KeyError, TypeError, ValueError, RuntimeError, subprocess.CalledProcessError):
+        return False
+
+
 def compute_merge_fidelity(
     repo_root: Path,
     *,
@@ -315,6 +444,7 @@ def compute_merge_fidelity(
         check=False,
     )
     violations: list[dict[str, Any]] = []
+    verified_comparisons: list[str] = []
     checked = 0
     for line in merges_raw.splitlines():
         parts = line.strip().split(" ", 3)
@@ -363,6 +493,12 @@ def compute_merge_fidelity(
                 if bm == bp1:
                     dual_runtime_kept_ours += 1
 
+        if (
+            set(only_upstream_dropped) == set(_GRAPH_MIRRORS)
+            and _proven_train_comparison(repo_root, mb, p1, p2, merge_sha)
+        ):
+            verified_comparisons.append(merge_sha)
+            only_upstream_dropped.clear()
         if only_upstream_dropped or (
             dual_runtime_touched >= 3 and dual_runtime_kept_ours == dual_runtime_touched
         ):
@@ -377,6 +513,7 @@ def compute_merge_fidelity(
             )
     return {
         "checked_backsync_merges": checked,
+        "verified_train_graph_comparisons": verified_comparisons,
         "violation_count": len(violations),
         "violations": violations,
     }
@@ -1126,6 +1263,9 @@ def format_text_report(report: dict[str, Any]) -> str:
     lines.append(
         f"   Dev ahead of UAT (pending promotion): {code['dev_ahead_of_uat']['count']}"
     )
+
+    for merge in report["merge_fidelity"]["verified_train_graph_comparisons"]:
+        lines.append(f"   Verified additions-only graph comparison at {merge[:10]}")
 
     schema = report["schema_parity"]
     lines.append("")

@@ -1,6 +1,6 @@
 "use client";
 
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { puppyConnectCommand } from "@/lib/services/puppy-one-service";
 import { deadlineSignal, whileNotAborted } from "@/lib/agent/puppy-abort";
 import { isPuppyLiveOnBuild, supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useState } from "react";
@@ -30,8 +30,7 @@ export interface TrustedDevice extends DeviceSyncFields {
 const UNLINK_WARNING = "Stops new account access. Pod access and device sealing still need confirmation. Reconnecting requires approving this device again.";
 export { UNLINK_WARNING };
 let nextReadScope = 0;
-const environment = resolveAppEnvironment();
-export const PUPPY_SETUP = `On your Mac, run /hussh-one connect ${environment === "development" ? "dev" : environment} in Hermes. Approve this account and start the local Puppy relay. Refresh devices, then enable Puppy to send model requests to your Mac.`;
+export const PUPPY_SETUP = `On your Mac, run ${puppyConnectCommand()} in Hermes. Approve this account and start the local Puppy relay. Refresh devices, then enable Puppy to send model requests to your Mac.`;
 
 function createReadScope(ownerId: string | null, epoch: number, enabled: boolean, authGeneration: number | undefined,
   ..._credentials: unknown[]) {

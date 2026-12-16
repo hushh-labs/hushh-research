@@ -1,6 +1,7 @@
 """Isolated Calendar link contracts. No live grants or provider traffic."""
 
 import asyncio
+import json
 import os
 import re
 from datetime import UTC, datetime, timedelta
@@ -8,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import asyncpg
 import httpx
@@ -71,7 +73,7 @@ def test_split_override_buffers_notice():
         weekly={0: [{"start": "09:00", "end": "12:00"}, {"start": "14:00", "end": "17:00"}]},
         overrides={"2026-03-10": [], "2026-03-11": [{"start": "10:00", "end": "10:30"}]},
     )
-    e = EventType(before_buffer_minutes=30, after_buffer_minutes=30)
+    e = EventType(before_buffer_minutes=30, after_buffer_minutes=30, minimum_notice_minutes=60)
     start = clock("2026-03-09T08:30")
     result = candidate_slots(
         s,
@@ -213,9 +215,11 @@ async def test_adk_booking_link_review_and_confirmation(engine, monkeypatch, max
     assert event["duration_minutes"] == 30 and event["location_config"]["kind"] == "google_meet"
     assert event["requires_owner_confirmation"] is False
     assert event["max_uses"] == max_uses
-    assert review["schedule_preview"] == AvailabilitySchedule.standard("Asia/Kolkata").model_dump(
-        mode="json"
-    )
+    assert (event["minimum_notice_minutes"], event["booking_window_days"]) == (15, 30)
+    assert (event["before_buffer_minutes"], event["after_buffer_minutes"]) == (0, 0)
+    assert review["schedule_preview"] == AvailabilitySchedule.booking_default(
+        "Asia/Kolkata"
+    ).model_dump(mode="json")
     assert not (await engine.owner(owner, OwnerRequest()))["links"]
     confirmed = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
     assert confirmed["event"]["max_uses"] == max_uses
@@ -231,6 +235,83 @@ def test_booking_link_requires_manage_and_selects_writable_account():
     resolved = google.resolve(EventType(max_uses=1), accounts)
     assert resolved.destination_account_id == "other"
     assert resolved.max_uses == 1
+
+
+def test_guests_can_book_evenings_and_weekends_by_default():
+    """Unconfigured owners are bookable every day from 08:00 to 22:00, with 15 minutes notice."""
+    tz = "Asia/Kolkata"
+    schedule = AvailabilitySchedule.booking_default(tz)
+    assert sorted(schedule.weekly) == list(range(7))
+    now = clock("2026-03-14T04:00")  # Saturday 09:30 local
+    result = candidate_slots(schedule, EventType(), now, now + timedelta(days=2), now, [], [], tz)
+    local = [
+        datetime.fromisoformat(x["start_at"]).astimezone(ZoneInfo(tz)) for x in result["slots"]
+    ]
+    saturday = [t for t in local if t.date().isoformat() == "2026-03-14"]
+    sunday = [t for t in local if t.date().isoformat() == "2026-03-15"]
+    assert saturday[0].strftime("%H:%M") == "10:00" and saturday[-1].strftime("%H:%M") == "21:30"
+    assert sunday[0].strftime("%H:%M") == "08:00" and sunday[-1].strftime("%H:%M") == "21:30"
+    assert not any(t.hour < 8 or t.hour >= 22 for t in local)
+
+
+@pytest.mark.parametrize(
+    "saved,expected",
+    [
+        (AvailabilitySchedule.standard("Asia/Kolkata"), True),
+        (AvailabilitySchedule.booking_default("Asia/Kolkata"), False),
+        (
+            AvailabilitySchedule(
+                time_zone="Asia/Kolkata",
+                weekly={d: [{"start": "08:00", "end": "18:00"}] for d in range(5)},
+            ),
+            False,
+        ),
+        (
+            AvailabilitySchedule.standard("Asia/Kolkata").model_copy(update={"name": "Clinic"}),
+            False,
+        ),
+        (
+            AvailabilitySchedule.standard("Asia/Kolkata").model_copy(
+                update={"overrides": {datetime(2026, 3, 10).date(): []}}
+            ),
+            False,
+        ),
+    ],
+)
+def test_only_the_first_provisioned_hours_count_as_never_chosen(saved, expected):
+    # Stored rows are JSON: weekday keys come back as strings.
+    row = json.loads(json.dumps(saved.model_dump(mode="json")))
+    assert AvailabilitySchedule.is_first_provisioned(row) is expected
+    assert AvailabilitySchedule.is_first_provisioned({"id": "default"}) is False
+
+
+@pytest.mark.asyncio
+async def test_hours_never_chosen_widen_but_chosen_hours_stay(engine):
+    kolkata = OwnerRequest(action="schedules", time_zone="Asia/Kolkata")
+    first = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert (
+        first["weekly"]
+        == AvailabilitySchedule.booking_default("Asia/Kolkata").model_dump(mode="json")["weekly"]
+    )
+
+    async def store(schedule):
+        async with engine.store.session(owner, write=True) as db:
+            await db.put("schedule", schedule.model_dump(mode="json"))
+
+    # Weekday office hours stored on the owner's behalf before this default existed.
+    await store(AvailabilitySchedule.standard("Europe/Berlin"))
+    widened = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert widened["time_zone"] == "Europe/Berlin"
+    assert sorted(map(int, widened["weekly"])) == list(range(7))
+    assert widened["weekly"]["0"] == [{"start": "08:00", "end": "22:00"}]
+
+    # Negative control: hours the owner chose are never rewritten.
+    chosen = AvailabilitySchedule(
+        time_zone="Europe/Berlin", weekly={0: [{"start": "10:00", "end": "12:00"}]}
+    )
+    await store(chosen)
+    kept = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert kept["weekly"] == chosen.model_dump(mode="json")["weekly"]
 
 
 @pytest.mark.asyncio
