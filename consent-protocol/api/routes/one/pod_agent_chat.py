@@ -1134,7 +1134,10 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
     """End the running turn at its next step; queued messages come back unsent."""
     settlement = queued_input_registry.request_stop(owner.owner, conversation_id)
     if settlement is None:
-        return {"stopped": stop_preparing_turn(owner.owner, conversation_id), "returned": []}
+        stopped = stop_preparing_turn(
+            owner.owner, conversation_id
+        ) or queued_input_registry.has_settled_conversation(owner.owner, conversation_id)
+        return {"stopped": stopped, "returned": []}
     mark_turn_stopping(owner.owner, conversation_id)
     return {"stopped": True, "returned": list(settlement.returned)}
 

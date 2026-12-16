@@ -49,13 +49,14 @@ async def account_inventory(
     rows = []
     for item in accounts:
         bridged = item.client_profile == store.HUB_BRIDGED_PROFILE
+        effective_status = store.effective_credential_status(item)
         permissions = store.connector_permissions(item, connector_id=checked)
         row = {
             "accountId": public_account_id(item),
             "credentialId": None if bridged else item.credential_id,
             "email": item.account_email or None,
             "provider": "google",
-            "status": item.status,
+            "status": effective_status,
             "isDefault": not bool(item.account_id),
             **permissions,
         }

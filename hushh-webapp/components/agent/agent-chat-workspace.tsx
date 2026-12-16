@@ -9301,6 +9301,8 @@ export function AgentChatWorkspace({
 
       // Disable Stop immediately. Only the server receipt can confirm a live
       // turn stopped. The queue also owns the IDs returned by that receipt.
+      let turnStreamSettlingOrComplete = false;
+      const STOP_CONFIRMATION_TIMEOUT_MS = 5_000;
       const requestStop = async () => {
         const liveQueue = turnQueue?.hasActiveTurn ? turnQueue : null;
         turnQueue?.stopAccepting();
@@ -9314,19 +9316,49 @@ export function AgentChatWorkspace({
           // final transcript state, and the operation queue waits for it.
           patchTurnSessionState({ isChatLoading: false, isStreaming: false, stoppableTurn: false, stop: null });
         }
-        const outcome = liveQueue
+        const stopPromise = liveQueue ? liveQueue.stop() : null;
+        const outcome = stopPromise
           ? await Promise.race([
-              liveQueue.stop(),
+              stopPromise,
               new Promise<{ stopped: false; waiting: string[] }>((resolve) =>
-                window.setTimeout(() => resolve({ stopped: false, waiting: [] }), 1500),
+                window.setTimeout(
+                  () => resolve({ stopped: false, waiting: [] }),
+                  STOP_CONFIRMATION_TIMEOUT_MS,
+                ),
               ),
             ])
           : null;
+        const confirmedStopped = Boolean(!liveQueue || outcome?.stopped || turnStreamSettlingOrComplete);
+        if (stopPromise && !confirmedStopped) {
+          void stopPromise
+            .then((late) => {
+              if (!late.stopped || !isTurnSessionActive()) return;
+              if (isWorkspaceMountedRef.current && late.waiting.length) {
+                setQueuedPlacement(late.waiting, "waiting");
+              }
+              updateMessage(assistantMessageId, (message) => {
+                if (!message.stopUnconfirmed) return message;
+                const unconfirmedNotice =
+                  "Could not confirm that One stopped. Reopen this chat to check.";
+                const retainedText =
+                  message.text === unconfirmedNotice ? "" : message.text;
+                return {
+                  ...message,
+                  stopUnconfirmed: false,
+                  errorNotice: undefined,
+                  status: "done",
+                  text: retainedText || (replacingReply ? "" : TURN_STOPPED_TEXT),
+                  streamEvents: settleVisibleStreamEvents(message.streamEvents, "blocked"),
+                };
+              });
+            })
+            .catch(() => undefined);
+        }
         if (isTurnSessionActive()) {
           if (isWorkspaceMountedRef.current && outcome?.waiting.length) {
             setQueuedPlacement(outcome.waiting, "waiting");
           }
-          if (replacingReply && (!liveQueue || outcome?.stopped)) removeReplacedPlaceholder();
+          if (replacingReply && confirmedStopped) removeReplacedPlaceholder();
           updateMessage(assistantMessageId, (message) => {
             const settled = {
               ...message,
@@ -9334,7 +9366,7 @@ export function AgentChatWorkspace({
               structuredExperiences: withoutSyncingReceiptCard(message.structuredExperiences),
               streamEvents: settleVisibleStreamEvents(message.streamEvents, "blocked"),
             };
-            if (outcome && !outcome.stopped) {
+            if (outcome && !confirmedStopped) {
               return {
                 ...settleAssistantMessageError(
                   settled, "Could not confirm that One stopped. Reopen this chat to check.",
@@ -9353,7 +9385,7 @@ export function AgentChatWorkspace({
             streamAbortController.abort(liveQueue ? AGENT_TURN_STOP_SENT_REASON : undefined);
           }
         };
-        if (outcome?.stopped && !replacingReply) window.setTimeout(closeReader, 1500);
+        if (confirmedStopped && !replacingReply) window.setTimeout(closeReader, 1500);
         else closeReader();
       };
       const stopThisTurn = async (intent?: "replace") => {
@@ -9451,6 +9483,9 @@ export function AgentChatWorkspace({
         signal: streamAbortController.signal,
         handlers: {
           onNativeOutput: (output) => {
+            if (output.settling || output.status === "complete") {
+              turnStreamSettlingOrComplete = true;
+            }
             if (streamAbortController.signal.aborted || turnStopped || !isTurnSessionActive()) return;
             nativeHasSurfaces = output.surfaces.size > 0;
             const outputText = output.settledText + output.partialText;

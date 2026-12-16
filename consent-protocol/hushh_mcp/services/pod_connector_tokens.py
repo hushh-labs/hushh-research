@@ -224,7 +224,10 @@ class PodGoogleTokenSource:
                     current = store.active_connector_credential(
                         service, account_id=credential.account_id
                     )
-                    if current is not None and current.status == store.STATUS_CONNECTED:
+                    if (
+                        current is not None
+                        and store.effective_credential_status(current) == store.STATUS_CONNECTED
+                    ):
                         if current.credential_id != credential.credential_id:
                             return  # The refusal was for the old login only.
                         raise ConnectorTokenError(CREDENTIALS_UNAVAILABLE) from None
@@ -257,11 +260,22 @@ class PodGoogleTokenSource:
             return token_val
 
         try:
+            client_secret = self._client_secret(credential)
+        except ConnectorTokenError as exc:
+            if exc.code == NEEDS_REAUTH:
+                self.forget(service, account_id=credential.account_id)
+                logger.info(
+                    "pod_connector_tokens.needs_reauth connector=%s reason=client_mismatch",
+                    service,
+                )
+            raise
+
+        try:
             grant = await google.refresh(
                 client_id=credential.client_id,
                 refresh_token=credential.refresh_token,
                 scopes=scopes,
-                client_secret=self._client_secret(credential),
+                client_secret=client_secret,
                 post=google.hosted_web_oauth_exchange
                 if credential.client_profile in {"hussh_web", "hussh_uat_mail_web"}
                 else (post if post is not None else self._post),
