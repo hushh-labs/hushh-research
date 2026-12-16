@@ -56,7 +56,7 @@ const user = { getIdToken: vi.fn(async () => "token") };
 const current = () => auth.current;
 function show(overrides: Partial<React.ComponentProps<typeof DirectMessageForwardDialog>> = {}) {
   const props = { message, ownerId: "owner", user, vaultKey: "a".repeat(64), isCurrent: current,
-    onClose: vi.fn(), onBusyChange: vi.fn(), onSent: vi.fn(), onOpenConversation: vi.fn(), ...overrides };
+    onClose: vi.fn(), onBusyChange: vi.fn(), onSent: vi.fn(), ...overrides };
   return { ...render(<DirectMessageForwardDialog {...props} />), props };
 }
 async function choose() {
@@ -74,19 +74,19 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("forward a People message", () => {
-  it("reviews the recipient and sends only after an explicit press", async () => {
+  it("selects a recipient on the forwarding screen and sends only after an explicit press", async () => {
     const { props } = show();
     await choose();
     expect(DirectMessagesService.sendMessage).not.toHaveBeenCalled();
-    expect(screen.getByText("Send to Alex?")).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Choose Alex" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
-    await screen.findByText("Sent to Alex.");
+    await waitFor(() => expect(DirectMessagesService.sendMessage).toHaveBeenCalledTimes(1));
     expect(DirectMessagesService.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
       content: "Hello there", recipientPersonRef: "person-ref", clientMessageId: expect.any(String),
     }));
     expect(props.onSent).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Open chat" }));
-    expect(props.onOpenConversation).toHaveBeenCalledWith("target-thread");
+    await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1));
   });
 
   it("keeps the retry ID after an uncertain send and reopening the dialog", async () => {
@@ -100,7 +100,7 @@ describe("forward a People message", () => {
     show();
     await choose();
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
-    await screen.findByText("Sent to Alex.");
+    await waitFor(() => expect(DirectMessagesService.sendMessage).toHaveBeenCalledTimes(1));
     expect(vi.mocked(DirectMessagesService.sendMessage).mock.calls[1][0].clientMessageId).toBe(first);
     expect([...receipts.values()][0].value).toEqual(expect.objectContaining({ state: "sent", id: first }));
   });
@@ -133,9 +133,8 @@ describe("forward a People message", () => {
     vi.mocked(DirectMessagesService.getAttachment).mockResolvedValue(new Blob(["file"], { type: "text/plain" }));
     show({ message: { ...message, content: "", kind: "document", attachment: { kind: "document", name: "notes.txt", mimeType: "text/plain", size: 4 } } });
     await choose();
-    expect(screen.getByText("File: notes.txt")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
-    await screen.findByText("Sent to Alex.");
+    await waitFor(() => expect(DirectMessagesService.sendMessage).toHaveBeenCalledTimes(1));
     expect(DirectMessagesService.getAttachment).toHaveBeenCalledWith(expect.objectContaining({ conversationId: "thread-1", messageId: "message-1" }));
     expect(vi.mocked(DirectMessagesService.sendMessage).mock.calls[0][0].attachment?.name).toBe("notes.txt");
   });
@@ -183,13 +182,13 @@ describe("forward a People message", () => {
     const view = show();
     await choose();
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
-    await screen.findByText("Sent to Alex.");
+    await waitFor(() => expect(DirectMessagesService.sendMessage).toHaveBeenCalledTimes(1));
     const first = vi.mocked(DirectMessagesService.sendMessage).mock.calls[0][0].clientMessageId;
     view.unmount();
     show();
     await choose();
     fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
-    await screen.findByText("Sent to Alex.");
+    await waitFor(() => expect(DirectMessagesService.sendMessage).toHaveBeenCalledTimes(1));
     expect(vi.mocked(DirectMessagesService.sendMessage).mock.calls[1][0].clientMessageId).not.toBe(first);
   });
 
