@@ -213,6 +213,31 @@ describe("CalendarAgentPage", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it.each([true, false])("verifies private reconnect against the reviewed slot (primary=%s)", async primary => {
+    mocks.vaultOwnerToken = "synthetic-owner-capability";
+    const id = (primary ? "a" : "b").repeat(32);
+    const slot = primary ? "default" : id;
+    const credentialId = "11111111-1111-4111-8111-111111111111";
+    const accounts = ["default", "b".repeat(32)].map(account_id => ({ ...verifiedPrimary, account_id }));
+    const verified = { ...verifiedPrimary, private_agent_required: true, accounts };
+    mocks.status.mockResolvedValueOnce({ ...verified, accounts: accounts.map(row => row.account_id === slot
+      ? { ...row, connected: false, status: "needs_reauth" } : row) }).mockResolvedValue(verified);
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: "connected", accountId: id });
+    const inventory = vi.spyOn(connections, "privateGoogleAccounts").mockResolvedValue([{
+      accountId: id, isDefault: primary, connectorId: "calendar", provider: "google",
+      status: "connected", credentialId, email: null, accessLevel: "manage",
+      capabilities: { read: true, manage: true, calendarList: true },
+    }]);
+    render(<CalendarAgentPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Reconnect " + slot }));
+    await waitFor(() => expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith("returned"));
+    expect(inventory).toHaveBeenCalledTimes(primary ? 1 : 2);
+    expect(mocks.privateConnect).toHaveBeenCalledOnce();
+    const options = mocks.privateConnect.mock.calls[0][1];
+    if (primary) expect(options).not.toHaveProperty("mailAccount");
+    else expect(options.mailAccount).toEqual({ mode: "reconnect", accountId: id, credentialId });
+  });
+
   it("ignores private readback after the owner changes", async () => {
     mocks.vaultOwnerToken = "synthetic-owner-capability";
     mocks.privateConnect.mockResolvedValue({ ok: true, status: "connected" });
