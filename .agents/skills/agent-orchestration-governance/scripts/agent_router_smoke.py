@@ -264,9 +264,9 @@ def _budget_checks(root: Path) -> list[str]:
     with TemporaryDirectory() as directory:
         roster = Path(directory) / "roster.json"
 
-        def check(value, extra=()):
+        def check(value, extra=(), requested=0):
             roster.write_text(value, encoding="utf-8")
-            args = command + host + ["--roster", str(roster), "--requested-lanes", "0", *extra]
+            args = command + host + ["--roster", str(roster), "--requested-lanes", str(requested), *extra]
             result = subprocess.run(args, capture_output=True, text=True)
             return result.returncode, json.loads(result.stdout)
 
@@ -279,7 +279,68 @@ def _budget_checks(root: Path) -> list[str]:
             if (code or payload["errors"] or payload["overdue_owners"] != overdue
                     or payload["idle_candidates"] != reusable or payload["effective_available_slots"] != 0):
                 errors.append(f"incorrect checkpoint or capacity for {children}")
+        sidebar = [
+            dict(worker(f"side-{i}", 1, [f"new/file-{i}"]), owner_type="sidebar")
+            for i in range(11)
+        ]
+        native = [dict(current, owner_type="native"), idle]
+        for occupied in range(3):
+            code, payload = check(json.dumps(sidebar + native[:occupied]), requested=2)
+            if (code != int(occupied > 0) or payload["errors"]
+                    or payload["open_agents"] != occupied
+                    or payload["observed_sidebar_sessions"] != len(sidebar)
+                    or payload["idle_candidates"] != int(occupied == 2)
+                    or payload["recommended_new_lanes"] != 2 - occupied
+                    or payload["safe_to_spawn_requested_lanes"] != (occupied == 0)):
+                errors.append(f"wrong native budget with {occupied} native owners and sidebar roster")
+
+        side_late = dict(late, owner_type="sidebar")
+        retained = [dict(owner=state, owner_type="sidebar", state=state, paths=[state])
+                    for state in ("idle", "stalled", "cleanup-failed", "unclosed")]
+        mixed = sidebar + retained + [side_late, cleanup]
+        code, payload = check(json.dumps(mixed), requested=1)
+        if (code or payload["overdue_owners"] != ["late"] or payload["idle_candidates"]
+                or payload["effective_available_slots"] != 1
+                or payload["observed_sidebar_sessions"] != len(mixed) - 1):
+            errors.append("mixed roster lost checkpoint, cleanup occupancy or idle isolation")
+        code, payload = check(json.dumps(mixed), ("--close-hung",))
+        if code != 1 or payload["effective_available_slots"]:
+            errors.append("close freeze did not block mixed roster")
+
+        # Respect the checkout filesystem: different spellings may be distinct files.
+        alias = root / "agents.md"
+        same_file = alias.exists() and alias.samefile(root / "AGENTS.md")
+        code, payload = check(json.dumps([dict(side_late, paths=["AGENTS.md"])]),
+                              ("--write-path", "agents.md"))
+        if code != int(same_file) or bool(payload["errors"]) != same_file:
+            errors.append("case alias handling disagrees with checkout identity")
+        for first, second in (
+            ("future/File", "future/file"),
+            ("Future/sub/item", "future/sub/item"),
+            ("future/File", "future/file/child"),
+        ):
+            code, payload = check(json.dumps([dict(side_late, paths=[first])]),
+                                  ("--write-path", second))
+            if code != int(same_file) or bool(payload["errors"]) != same_file:
+                errors.append(f"proposed case handling disagrees with checkout: {first}, {second}")
+        code, _ = check(json.dumps(sidebar), ("--write-path", "new/file-other"))
+        if code:
+            errors.append("distinct proposed files in a missing directory collided")
+
         invalid = [
+            (json.dumps([dict(current, owner_type=kind)]), ()) for kind in ("unknown", None, [])
+        ] + [
+            (json.dumps([dict(current, paths=[".agents"])]), ()),
+            (json.dumps([dict(side_late, paths=[".agents"])]), ("--write-path", ".agents/config.json")),
+            (json.dumps([dict(side_late, paths=["future/file"])]), ("--write-path", "future")),
+            (json.dumps([dict(side_late, paths=["future"]), dict(current, paths=["future/sub/file"])]), ()),
+            (json.dumps([dict(current, paths=[".agents/config.json/child"])]), ()),
+            (json.dumps([dict(idle, owner_type="sidebar", state="running")]), ()),
+            (json.dumps([dict(side_late, checkpoint="bad")]), ()),
+            (json.dumps([late, side_late]), ()),
+            (json.dumps([dict(current, paths=["one"]), side_late]), ()),
+            (json.dumps(sidebar), ("--write-path", "./new/file-0")),
+            (json.dumps([side_late]), ("--write-path", "one")),
             ("[", ()), ("{}", ()), ('[{"owner":"one","owner":"two","state":"idle","paths":[]}]', ()),
             (json.dumps([dict(idle, state="running")]), ()),
             (json.dumps([dict(current, checkpoint="not UTC")]), ()),
@@ -292,6 +353,7 @@ def _budget_checks(root: Path) -> list[str]:
             (json.dumps([late]), ("--write-path", "one")),
             (json.dumps([dict(current, paths=["../other"])]), ()),
         ]
+        invalid.extend((json.dumps(retained), ("--write-path", item["paths"][0])) for item in retained)
         for value, extra in invalid:
             code, payload = check(value, extra)
             if (code != 1 or not payload["errors"] or payload["safe_to_spawn_requested_lanes"]

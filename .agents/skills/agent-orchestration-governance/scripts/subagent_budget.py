@@ -13,6 +13,7 @@ import runpy
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from stat import S_ISDIR
 
 
 DEFAULT_ROOT = Path(__file__).resolve().parents[4]
@@ -42,6 +43,7 @@ class SubagentBudget:
     live_state_source: str
     guidance: list[str]
     errors: list[str]
+    observed_sidebar_sessions: int | None = None
 
 
 def _load_agent_config(root: Path) -> tuple[int | None, int | None, list[str]]:
@@ -74,15 +76,15 @@ def _unique_fields(pairs):
     return fields
 
 
-def _read_roster(path: Path) -> tuple[int, int, list[str], list[tuple[str, str]]]:
+def _read_roster(path: Path) -> tuple[int, int, int, list[str], list[tuple[str, str]]]:
     children = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(children, list):
         raise ValueError("expected a JSON array of child sessions")
     now = datetime.now(timezone.utc)
     owners, overdue, claims = set(), [], []
-    idle = 0
+    idle = sidebar = 0
     for index, item in enumerate(children):
-        if not isinstance(item, dict) or item.keys() - {"owner", "state", "checkpoint", "paths"}:
+        if not isinstance(item, dict) or item.keys() - {"owner", "owner_type", "state", "checkpoint", "paths"}:
             raise ValueError(f"invalid child record at index {index}")
         owner, state, paths = item.get("owner"), item.get("state"), item.get("paths")
         if not isinstance(owner, str) or not owner.strip() or owner.strip() != owner or not owner.isprintable():
@@ -95,7 +97,11 @@ def _read_roster(path: Path) -> tuple[int, int, list[str], list[tuple[str, str]]
         if not isinstance(paths, list) or not all(isinstance(name, str) for name in paths):
             raise ValueError(f"expected paths array for {owner}")
         claims.extend((owner, name) for name in paths)
-        idle += state == "idle"
+        owner_type = item.get("owner_type", "native")
+        if owner_type not in ("native", "sidebar"):
+            raise ValueError(f"invalid owner_type for {owner}")
+        sidebar += owner_type == "sidebar"
+        idle += owner_type == "native" and state == "idle"
         if state == "running" or "checkpoint" in item:
             stamp = item.get("checkpoint")
             try:
@@ -108,7 +114,26 @@ def _read_roster(path: Path) -> tuple[int, int, list[str], list[tuple[str, str]]
                 raise ValueError(f"future checkpoint for {owner}")
             if state == "running" and now - checkpoint >= timedelta(minutes=10):
                 overdue.append(owner)
-    return len(children), idle, overdue, claims
+    return len(children) - sidebar, idle, sidebar, overdue, claims
+
+
+ClaimKey = tuple[int, int, tuple[str, ...]]
+
+
+def _claim_key(root: Path, path: Path, fold_case: bool) -> ClaimKey:
+    """Anchor proposed components to the nearest existing filesystem identity."""
+    for prefix in (path, *path.parents):
+        try:
+            info = (root / prefix).stat()
+        except FileNotFoundError:
+            continue
+        suffix = path.relative_to(prefix).parts
+        if not suffix and S_ISDIR(info.st_mode):
+            raise IsADirectoryError(f"directory claim: {path}")
+        if fold_case:
+            suffix = tuple(part.casefold() for part in suffix)
+        return info.st_dev, info.st_ino, suffix
+    raise FileNotFoundError(root)
 
 
 def compute_budget(
@@ -128,21 +153,51 @@ def compute_budget(
     if host_slots is not None and host_slots < 1:
         errors.append("host_slots must include at least the parent")
     overdue, claims = [], []
+    sidebar = None
     if roster is not None:
         try:
-            open_agents, idle_agents, overdue, claims = _read_roster(roster)
+            open_agents, idle_agents, sidebar, overdue, claims = _read_roster(roster)
         except (OSError, ValueError) as exc:
             errors.append(f"invalid roster: {exc}")
     claims.extend(("parent/proposed", name) for name in write_paths)
-    claimed: dict[Path, str] = {}
+    # Probe an existing checkout entry without creating a case-test file.
+    fold_case = False
+    if claims:
+        try:
+            fold_case = (root / ".AGENTS").samefile(root / ".agents")
+        except FileNotFoundError:
+            pass
+        except OSError as exc:
+            errors.append(f"cannot verify checkout case behavior: {exc.strerror}")
+    claimed: dict[ClaimKey, str] = {}
+    required_dirs: dict[ClaimKey, str] = {}
     for owner, name in claims:
         path = Path(name)
         if (path.is_absolute() or ".." in path.parts or not path.parts or not name.strip()
                 or name.endswith("/") or "\x00" in name or "*" in name):
             errors.append(f"expected a repository-relative file for {owner}: {name}")
-        elif path in claimed:
-            errors.append(f"duplicate write claim: {path} ({claimed[path]}, {owner})")
-        claimed[path] = owner
+            continue
+        try:
+            key = _claim_key(root, path, fold_case)
+        except IsADirectoryError:
+            errors.append(f"expected a file, found a directory for {owner}: {path}")
+            continue
+        except OSError as exc:
+            errors.append(f"cannot verify write claim for {owner}: {path} ({exc.strerror})")
+            continue
+        if key in claimed:
+            errors.append(f"duplicate write claim: {path} ({claimed[key]}, {owner})")
+            continue
+        # A missing component cannot be both a file and a parent, in either order.
+        device, inode, parts = key
+        conflict = required_dirs.get(key)
+        for depth in range(1, len(parts)):
+            parent = (device, inode, parts[:depth])
+            conflict = conflict or claimed.get(parent)
+            required_dirs.setdefault(parent, owner)
+        if conflict:
+            errors.append(f"overlapping file and directory claims: {path} ({conflict}, {owner})")
+        claimed[key] = owner
     if open_agents is not None and open_agents < 0:
         errors.append("open_agents must be >= 0")
     if idle_agents is not None and not 0 <= idle_agents <= (open_agents or 0):
@@ -177,6 +232,8 @@ def compute_budget(
         "If a child returns too much output, ask it for a compact handoff instead of re-waiting.",
     ]
     idle_candidates = idle_agents
+    if sidebar:
+        guidance.insert(0, "Sidebar sessions share ownership and checkpoints. Verify sidebar capacity separately.")
     if close_hung or errors:
         idle_candidates = 0
     elif idle_agents:
@@ -192,6 +249,7 @@ def compute_budget(
         max_threads=configured_threads,
         max_depth=max_depth if isinstance(max_depth, int) else 0,
         open_agents=open_agents,
+        observed_sidebar_sessions=sidebar,
         recovery_slot=recovery_slot,
         requested_lanes=max(requested_lanes, 0),
         default_max_new_lanes=max_new_lanes,
@@ -210,7 +268,8 @@ def _text(payload: SubagentBudget) -> str:
         "Subagent Budget",
         f"Configured cap: max_threads={payload.max_threads}, max_depth={payload.max_depth}",
         f"Host slots including parent: {payload.host_slots if payload.host_slots is not None else 'unknown'}",
-        f"Open agents supplied: {payload.open_agents}",
+        f"Open native agents supplied: {payload.open_agents}",
+        f"Observed sidebar sessions: {payload.observed_sidebar_sessions if payload.observed_sidebar_sessions is not None else 'unknown'}",
         f"Idle candidates for reuse: {payload.idle_candidates if payload.idle_candidates is not None else 'unknown'}",
         f"Overdue checkpoints: {', '.join(payload.overdue_owners) or 'none reported'}",
         f"Reserved recovery slot: {payload.recovery_slot}",
@@ -235,12 +294,12 @@ def _text(payload: SubagentBudget) -> str:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Compute safe subagent fan-out budget.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
-    parser.add_argument("--host-slots", type=int, help="Verified total host slots including parent.")
+    parser.add_argument("--host-slots", type=int, help="Verified native host slots including parent.")
     children = parser.add_mutually_exclusive_group()
-    children.add_argument("--open-agents", type=int)
-    children.add_argument("--roster", type=Path, help="Local JSON array of retained owners, states, UTC checkpoints and paths.")
+    children.add_argument("--open-agents", type=int, help="Retained native children.")
+    children.add_argument("--roster", type=Path, help="All retained owners with owner_type native (default) or sidebar, state, UTC checkpoint and paths.")
     children.add_argument("--child-state", action="append", choices=CHILD_STATES,
-                          help="Repeat for every retained child. All consume a slot.")
+                          help="Repeat for every retained native child. All consume a slot.")
     parser.add_argument("--write-path", action="append", default=[], help="Repeat per file per owner to detect duplicate claims.")
     parser.add_argument("--requested-lanes", type=int, default=DEFAULT_MAX_NEW_LANES)
     parser.add_argument("--recovery-slot", type=int, default=DEFAULT_RECOVERY_SLOT)
