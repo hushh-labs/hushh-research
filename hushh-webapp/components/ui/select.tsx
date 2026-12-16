@@ -2,7 +2,7 @@
 
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import * as React from "react"
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "@/components/icons"
+import { CheckIcon, ChevronDownIcon, ChevronUpIcon, Search, X } from "@/components/icons"
 import { Select as SelectPrimitive } from "radix-ui"
 
 import { useTypographyScope } from "@/lib/morphy-ux/ui/typography-scope"
@@ -124,7 +124,7 @@ function SelectTrigger({
       data-slot="select-trigger"
       data-size={size}
       className={cn(
-        "border-input data-[placeholder]:text-muted-foreground [&_svg:not([class*='text-'])]:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 dark:hover:bg-input/50 flex w-fit items-center justify-between gap-2 rounded-[var(--app-input-radius)] border bg-transparent px-3 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-9 data-[size=default]:min-h-11 data-[size=sm]:h-8 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+        "border-input data-[placeholder]:text-muted-foreground [&_svg:not([class*='text-'])]:text-muted-foreground focus-visible:border-ring focus-visible:ring-ring/50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 aria-invalid:border-destructive dark:bg-input/30 dark:hover:bg-input/50 flex w-fit items-center justify-between gap-2 rounded-[var(--app-input-radius)] border bg-transparent px-3 py-2 text-sm whitespace-nowrap shadow-xs transition-[color,box-shadow] outline-none focus-visible:ring-[3px] disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-9 data-[size=default]:min-h-9 data-[size=sm]:h-8 data-[size=sm]:min-h-8 *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
         className
       )}
       {...props}
@@ -142,6 +142,66 @@ function SelectTrigger({
   )
 }
 
+const SelectSearchContext = React.createContext<{
+  normalizedQuery: string
+}>({
+  normalizedQuery: "",
+})
+
+function extractSelectNodeText(node: React.ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node)
+  if (Array.isArray(node)) return node.map(extractSelectNodeText).join(" ")
+  if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
+    if (typeof node.type === "string" && node.type === "svg") return ""
+    return extractSelectNodeText(node.props.children)
+  }
+  return ""
+}
+
+function analyzeSelectItems(
+  children: React.ReactNode,
+  normalizedQuery: string,
+  maxIdleCount = 5,
+): { total: number; matching: number } {
+  let total = 0
+  let matching = 0
+  const stopOnceThresholdMet = normalizedQuery.length === 0 && Number.isFinite(maxIdleCount)
+  const walk = (nodes: React.ReactNode) => {
+    React.Children.forEach(nodes, (child) => {
+      if (stopOnceThresholdMet && total >= maxIdleCount) return
+      if (!React.isValidElement<Record<string, unknown>>(child)) return
+      if (child.type === SelectItem) {
+        total += 1
+        if (!normalizedQuery) {
+          matching += 1
+        } else {
+          const text = String(
+            (child.props.textValue as string | undefined) ??
+              extractSelectNodeText(child.props.children as React.ReactNode) ??
+              (child.props.value as string | undefined) ??
+              "",
+          ).toLowerCase()
+          if (text.includes(normalizedQuery)) matching += 1
+        }
+        return
+      }
+      if (child.props && "children" in child.props) {
+        walk(child.props.children as React.ReactNode)
+      }
+    })
+  }
+  walk(children)
+  return { total, matching }
+}
+
+function isCoarseTouchPointer(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(pointer: coarse)").matches
+  )
+}
+
 function SelectContent({
   ref,
   className,
@@ -149,20 +209,51 @@ function SelectContent({
   position = "popper",
   align = "center",
   collisionPadding,
+  searchable = "auto",
+  searchPlaceholder = "Search...",
   ...props
-}: React.ComponentProps<typeof SelectPrimitive.Content>) {
+}: React.ComponentProps<typeof SelectPrimitive.Content> & {
+  /** `"auto"` (default) shows the concentric inline search bar whenever >= 5 items exist. */
+  searchable?: boolean | "auto"
+  searchPlaceholder?: string
+}) {
   const typographyScope = useTypographyScope()
   const overlayRef = useNativeNavigationOverlayRef<HTMLDivElement>(ref)
-  const nativePadding = useNativeOverlayCollisionPadding(collisionPadding)
+  const nativePadding = useNativeOverlayCollisionPadding(collisionPadding ?? 16)
+  const [query, setQuery] = React.useState("")
+  const searchInputRef = React.useRef<HTMLInputElement | null>(null)
+  const normalizedQuery = query.trim().toLowerCase()
+  const { total, matching } = React.useMemo(() => {
+    if (!normalizedQuery) {
+      if (searchable === true) return { total: 5, matching: 5 }
+      if (searchable === false) return { total: 0, matching: 0 }
+    }
+    return analyzeSelectItems(children, normalizedQuery, 5)
+  }, [children, normalizedQuery, searchable])
+  const showSearch = searchable === true || (searchable !== false && total >= 5)
+  const searchContextValue = React.useMemo(
+    () => ({ normalizedQuery: showSearch ? normalizedQuery : "" }),
+    [showSearch, normalizedQuery],
+  )
+  React.useEffect(() => {
+    if (!showSearch || isCoarseTouchPointer() || typeof window === "undefined") {
+      return
+    }
+    const raf = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus({ preventScroll: true })
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [showSearch])
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
         ref={overlayRef}
         data-slot="select-content"
         data-typography-scope={typographyScope}
+        data-searchable={showSearch ? "true" : undefined}
         className={cn(
           typographyScope,
-          "bg-popover text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[side=bottom]:data-[state=closed]:slide-out-to-top-2 data-[side=left]:data-[state=closed]:slide-out-to-right-2 data-[side=right]:data-[state=closed]:slide-out-to-left-2 data-[side=top]:data-[state=closed]:slide-out-to-bottom-2 relative z-(--z-transient) max-h-(--radix-select-content-available-height) min-w-[8rem] origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-md border shadow-md",
+          "bg-popover text-popover-foreground transform-gpu data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-[0.97] data-[state=open]:zoom-in-[0.97] data-[side=bottom]:slide-in-from-top-1 data-[side=left]:slide-in-from-right-1 data-[side=right]:slide-in-from-left-1 data-[side=top]:slide-in-from-bottom-1 data-[side=bottom]:data-[state=closed]:slide-out-to-top-1 data-[side=left]:data-[state=closed]:slide-out-to-right-1 data-[side=right]:data-[state=closed]:slide-out-to-left-1 data-[side=top]:data-[state=closed]:slide-out-to-bottom-1 data-[state=open]:duration-(--motion-popover-enter-duration) data-[state=closed]:duration-(--motion-popover-exit-duration) data-[state=open]:ease-[cubic-bezier(0.22,1,0.36,1)] data-[state=closed]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none relative z-(--z-transient) flex max-h-[min(19.5rem,calc(var(--radix-select-content-available-height,19.5rem)-12px))] min-w-[8.75rem] origin-(--radix-select-content-transform-origin) flex-col overflow-hidden rounded-[14px] border border-[color:var(--app-separator)] shadow-md",
           position === "popper" &&
             "data-[side=bottom]:translate-y-1 data-[side=left]:-translate-x-1 data-[side=right]:translate-x-1 data-[side=top]:-translate-y-1",
           className
@@ -172,17 +263,79 @@ function SelectContent({
         collisionPadding={nativePadding}
         {...props}
       >
-        <SelectScrollUpButton />
+        {showSearch ? (
+          <div
+            data-slot="select-search"
+            className="px-1.5 pt-1.5 pb-0.5"
+          >
+            <div className="flex h-8.5 items-center gap-2 rounded-[8px] border border-[color:var(--app-separator)] bg-black/[0.035] px-2.5 dark:bg-white/[0.055]">
+              <Search
+                className="text-muted-foreground pointer-events-none size-3.5 shrink-0"
+                aria-hidden="true"
+              />
+              <input
+                ref={searchInputRef}
+                type="text"
+                role="searchbox"
+                aria-label={searchPlaceholder}
+                value={query}
+                placeholder={searchPlaceholder}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (
+                    event.key !== "Escape" &&
+                    event.key !== "ArrowDown" &&
+                    event.key !== "ArrowUp" &&
+                    event.key !== "Enter" &&
+                    event.key !== "Tab"
+                  ) {
+                    event.stopPropagation()
+                  }
+                }}
+                className="text-foreground placeholder:text-muted-foreground h-full w-full min-w-0 bg-transparent text-[16px] outline-none sm:text-[13px]"
+              />
+              {query.length > 0 ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setQuery("")
+                    if (!isCoarseTouchPointer()) {
+                      searchInputRef.current?.focus({ preventScroll: true })
+                    }
+                  }}
+                  className="text-muted-foreground hover:text-foreground flex size-5 shrink-0 items-center justify-center rounded-[5px] transition-colors"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        {!showSearch ? <SelectScrollUpButton /> : null}
         <SelectPrimitive.Viewport
+          onWheel={(event) => event.stopPropagation()}
+          onTouchMove={(event) => event.stopPropagation()}
           className={cn(
-            "p-1",
+            "flex min-h-0 flex-1 flex-col gap-0.5 overflow-x-hidden overflow-y-auto overscroll-contain p-1.5",
+            showSearch && "max-h-60 pt-1",
             position === "popper" &&
-              "h-[var(--radix-select-trigger-height)] w-full min-w-[var(--radix-select-trigger-width)] scroll-my-1"
+              "w-full min-w-[var(--radix-select-trigger-width)] scroll-my-1.5"
           )}
         >
-          {children}
+          <SelectSearchContext.Provider value={searchContextValue}>
+            {children}
+          </SelectSearchContext.Provider>
+          {showSearch && normalizedQuery.length > 0 && matching === 0 ? (
+            <div
+              data-slot="select-empty"
+              className="text-muted-foreground px-2.5 py-3 text-center text-xs select-none"
+            >
+              No matches found
+            </div>
+          ) : null}
         </SelectPrimitive.Viewport>
-        <SelectScrollDownButton />
+        {!showSearch ? <SelectScrollDownButton /> : null}
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   )
@@ -206,18 +359,31 @@ function SelectItem({
   children,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Item>) {
+  const { normalizedQuery } = React.useContext(SelectSearchContext)
+  const searchableText = React.useMemo(() => {
+    if (!normalizedQuery) return ""
+    return String(
+      props.textValue ?? extractSelectNodeText(children) ?? props.value ?? "",
+    ).toLowerCase()
+  }, [normalizedQuery, props.textValue, children, props.value])
+  const hiddenBySearch =
+    normalizedQuery.length > 0 && !searchableText.includes(normalizedQuery)
   return (
     <SelectPrimitive.Item
       data-slot="select-item"
+      data-search-hidden={hiddenBySearch ? "true" : undefined}
+      hidden={hiddenBySearch || undefined}
+      aria-hidden={hiddenBySearch || undefined}
       className={cn(
-        "focus:bg-[color-mix(in_srgb,var(--app-accent)_12%,transparent)] focus:text-foreground [&_svg:not([class*='text-'])]:text-muted-foreground relative flex w-full cursor-pointer items-center gap-2 rounded-sm py-1.5 pr-8 pl-2 text-sm outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2",
+        "focus:bg-[color-mix(in_srgb,var(--app-accent)_12%,transparent)] focus:text-foreground [&_svg:not([class*='text-'])]:text-muted-foreground relative flex min-h-9 w-full cursor-pointer items-center gap-2.5 rounded-[8px] py-1.5 pr-8 pl-2.5 text-sm transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none outline-hidden select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4 *:[span]:last:flex *:[span]:last:items-center *:[span]:last:gap-2.5",
+        hiddenBySearch && "hidden",
         className
       )}
       {...props}
     >
       <span
         data-slot="select-item-indicator"
-        className="absolute right-2 flex size-3.5 items-center justify-center"
+        className="absolute right-2.5 flex size-4 items-center justify-center"
       >
         <SelectPrimitive.ItemIndicator>
           {/* `text-current` opts the tick out of the item's

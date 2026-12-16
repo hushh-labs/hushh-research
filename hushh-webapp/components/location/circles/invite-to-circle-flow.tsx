@@ -31,7 +31,10 @@ import {
   StatusPill,
   TaskFlowHeader,
 } from "@/lib/morphy-ux/ui/surface-primitives";
-import { circleInviteSelectionLimit } from "@/lib/one-location/circle-invite-contract";
+import {
+  circleInviteSelectionLimit,
+  formatCircleSkipReason,
+} from "@/lib/one-location/circle-invite-contract";
 import { OneLocationService } from "@/lib/one-location/service";
 import type {
   OneLocationCircleEligibleConnection,
@@ -332,7 +335,7 @@ export function InviteToCircleFlow({
         invited: result.invited,
         skipped: result.skipped.map((skippedId) => ({
           userId: skippedId,
-          reason: result.skippedReasons[skippedId] ?? "Couldn't be added",
+          reason: formatCircleSkipReason(result.skippedReasons[skippedId]),
         })),
       });
       setSelected([]);

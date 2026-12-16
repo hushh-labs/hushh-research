@@ -447,6 +447,116 @@ def test_first_tool_from_response_scores_run_app_action_with_action_id():
         harness.first_tool_from_response(SimpleNamespace(candidates=[]))
 
 
+def _reply(*parts):
+    return SimpleNamespace(candidates=[SimpleNamespace(content=SimpleNamespace(parts=parts))])
+
+
+def _call_part(name, **args):
+    return SimpleNamespace(function_call=SimpleNamespace(name=name, args=args))
+
+
+def test_ordered_first_response_evidence_keeps_v1_score_and_only_known_names(roster_names):
+    clock, mail = "get_current_time", "gmail_mailbox_insights"
+    roster = roster_names
+    multi = _reply(
+        SimpleNamespace(thought=True, text="private-thought"),
+        _call_part(clock, timezone="private-zone"),
+        SimpleNamespace(text="private-answer"),
+        _call_part(mail, query="private-query"),
+        _call_part(clock),
+        _call_part("private-unknown"),
+        _call_part("run_app_action", action_id="private-action"),
+    )
+    multi.candidates.append(_reply(_call_part(mail)).candidates[0])
+    responses = iter([multi, _reply(SimpleNamespace(text="private-answer"))])
+
+    def probe(*_):
+        return harness._first_response(next(responses), roster, set())
+
+    (result,) = harness.score_cases(
+        [harness.Case("paused", "email", "synthetic", (clock, "no_tool"))], probe, "", reps=2
+    )
+    row = result.as_dict()
+    assert row["hit"] is True
+    assert row["got_by_rep"] == [clock, None]
+    assert row["tool_names_by_rep"] == [
+        [clock, mail, clock, "unknown_tool", "run_app_action"],
+        [],
+    ]
+    assert "private-" not in json.dumps(row)
+
+
+def test_vertex_report_records_one_ordered_sequence_per_request(monkeypatch, tmp_path, capsys):
+    from hushh_mcp.runtime_providers.factory import ManagedGeminiRuntimeBinding
+
+    calls = []
+
+    def generate_content(**_):
+        calls.append(1)
+        return _reply(
+            _call_part("list_information_shared_with_me"),
+            _call_part("gmail_mailbox_insights", query="private-query"),
+        )
+
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=generate_content))
+    binding = SimpleNamespace(build_direct_client=lambda **_: client)
+    monkeypatch.setattr(ManagedGeminiRuntimeBinding, "from_environment", lambda: binding)
+    monkeypatch.setenv("GENAI_GOOGLE_CLOUD_PROJECT", "synthetic")
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
+    monkeypatch.setattr(harness, "CALL_GAP_SECONDS", 0)
+    options = dict(case_ids=["consent.granted_readback"], report_dir=tmp_path, reps=2)
+    assert harness.run_eval(**options) == 0
+    assert len(calls) == 2
+    report = (tmp_path / harness.LATEST_REPORT_NAME).read_text()
+    row = json.loads(report)["cases"][0]
+    assert (
+        row["tool_names_by_rep"]
+        == [["list_information_shared_with_me", "gmail_mailbox_insights"]] * 2
+    )
+    assert row["got_by_rep"] == ["list_information_shared_with_me"] * 2
+    assert harness.run_eval(**options, first_tool=lambda *_: "private-unknown") == 1
+    legacy = (tmp_path / harness.LATEST_REPORT_NAME).read_text()
+    assert json.loads(legacy)["cases"][0]["got_by_rep"] == ["unknown_tool"] * 2
+    assert "private-" not in report + legacy + capsys.readouterr().out
+
+
+def test_action_grade_is_separate_from_name_and_unknown_labels_are_redacted():
+    def parse(part):
+        return harness._first_response(_reply(part), {"run_app_action"}, {"consent.revoke"})
+
+    known = parse(_call_part("run_app_action", action_id="consent.revoke", query="private-query"))
+    assert known.grade == "run_app_action:consent.revoke"
+    assert known.names == ("run_app_action",)
+    assert parse(_call_part("run_app_action", action_id="private-id")).grade == "run_app_action:?"
+    unknown = parse(_call_part("private-name"))
+    assert unknown.grade == "unknown_tool"
+    assert unknown.names == ("unknown_tool",)
+
+
+def test_incomplete_responses_add_no_evidence_or_no_tool_hit():
+    answers = iter(
+        [
+            _reply(_call_part("get_current_time")),
+            _reply(SimpleNamespace(thought=True, text="private")),
+        ]
+    )
+
+    def probe(*_):
+        return harness._first_response(next(answers), {"get_current_time"}, set())
+
+    failed, skipped = harness.score_cases(
+        [harness.Case(str(i), "general", "p", ("no_tool",)) for i in range(2)],
+        probe,
+        "",
+        reps=2,
+    )
+    assert failed.status == "infrastructure_error"
+    assert failed.as_dict()["tool_names_by_rep"] == [["get_current_time"]]
+    assert failed.as_dict()["hit"] is None
+    assert skipped.status == "unattempted"
+    assert skipped.as_dict()["tool_names_by_rep"] == []
+
+
 def test_first_tool_rejects_blocked_and_thought_only_model_responses():
     from types import SimpleNamespace
 
@@ -636,6 +746,8 @@ def test_infrastructure_failure_preserves_partial_reps_and_stops_run(cases, tmp_
     assert len(report["cases"]) == len(selected)
     first, failed, *remaining = report["cases"]
     assert first["hit"] is True and len(first["got_by_rep"]) == 2
+    assert first["tool_names_by_rep"] == [None, None]
+    assert failed["tool_names_by_rep"] == [None]
     assert failed["status"] == "infrastructure_error" and failed["hit"] is None
     assert len(failed["got_by_rep"]) == len(failed["latency_ms_by_rep"]) == 1
     assert failed["infrastructure_failure"]["http_status"] == 499

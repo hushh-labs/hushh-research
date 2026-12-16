@@ -17,6 +17,7 @@ import { writeLastMessagesSelection, type LastMessagesSelection } from "@/lib/di
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { commitThemeTransition } from "@/lib/theme/theme-preference";
 import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
 import { captureNativePhotos, pickNativeIosFiles, NativeAttachmentReadError } from "@/lib/services/native-attachment-picker";
@@ -2147,25 +2148,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const peopleCountLabel = !hasPeopleCount ? "People count unavailable" : nextInboxCursor
     ? `People ${inboxItems.length} loaded, more available` : `People ${inboxItems.length}`;
   const laneSwitcher = (
-    <SegmentedTabs
-      value={lane}
-      onValueChange={(next) => chooseLane(next as "people" | "circles")}
-      ariaLabel="Message lanes"
-      options={[
-        {
-          value: "people",
-          label: "People",
-          accessibleLabel: peopleCountLabel,
-          badge: peopleBadge,
-        },
-        {
-          value: "circles",
-          label: "Circles",
-          accessibleLabel: circleCount === null ? "Circles count unavailable" : `Circles ${circleCount}`,
-          badge: circleCount ?? "—",
-        },
-      ]}
-    />
+    <div className={styles.inboxLaneSwitcher}>
+      <SegmentedTabs
+        value={lane}
+        onValueChange={(next) => chooseLane(next as "people" | "circles")}
+        ariaLabel="Message lanes"
+        options={[
+          {
+            value: "people",
+            label: "People",
+            accessibleLabel: peopleCountLabel,
+            badge: peopleBadge,
+          },
+          {
+            value: "circles",
+            label: "Circles",
+            accessibleLabel: circleCount === null ? "Circles count unavailable" : `Circles ${circleCount}`,
+            badge: circleCount ?? "—",
+          },
+        ]}
+      />
+    </div>
   );
   const normalizedThemeMode: "light" | "system" | "dark" =
     theme === "light" || theme === "dark" ? theme : "system";
@@ -2180,7 +2183,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       type="button"
       className={styles.refreshButton}
       aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
-      onClick={() => setTheme(nextThemeMode)}
+      onClick={() => commitThemeTransition(nextThemeMode, () => setTheme(nextThemeMode))}
     >
       {normalizedThemeMode === "light" ? (
         <SunIcon className="h-5 w-5" aria-hidden="true" />
