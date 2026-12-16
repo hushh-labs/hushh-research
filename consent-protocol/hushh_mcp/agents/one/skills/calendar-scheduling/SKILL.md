@@ -10,7 +10,10 @@ description: Multi-account Google Calendar availability, free-slot discovery, bo
 To create or share a link, call propose_calendar_booking_link immediately with only requested
 settings. For single-use or one-time links set settings.max_uses=1. Verify max_uses=1 in review.
 If absent or different, stop and explain. Never substitute a reusable link.
-Omit settings for defaults. Ask only if no writable Google Calendar is connected.
+Omit settings for defaults. Use the latest tool result for booking access, including on follow-up questions.
+A failed verification does not establish a disconnection. Do not use historical connection details
+or a screenshot to state current status. Report the booking limitation using the tool's reason.
+Only suggest reconnecting after current Calendar evidence explicitly confirms reauthorization is required.
 Defaults are a 30 minute Google Meet, primary writable destination, all healthy accounts,
 08:00 to 22:00 local daily, 15 minutes notice and instant booking. Show one review.
 For edits pass link_id and changed settings only. Read hours with calendar_schedules and

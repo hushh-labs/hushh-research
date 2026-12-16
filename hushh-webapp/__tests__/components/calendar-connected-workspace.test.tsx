@@ -1,6 +1,6 @@
 import { notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
-import { bookingInstant } from "@/lib/calendar/calendar-booking-time";
+import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useLayoutEffect } from "react";
@@ -269,9 +269,12 @@ describe("CalendarConnectedWorkspace", () => {
 
   it("discards an old account's pending availability while retaining the device date", async () => {
     vi.setSystemTime(new Date("2026-10-14T00:15:00Z"));
+    const deviceZone = calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
     mocks.today.mockImplementation(async ({ date, timeZone }) => ({ ...dailyResponse([], date, timeZone), calendars: [{ id: "primary", primary: true, time_zone: "America/Los_Angeles" }] }));
     const view = render(workspace());
-    await waitFor(() => expect(screen.getByLabelText("Selected date")).toHaveValue("2026-10-14"));
+    await waitFor(() => expect(mocks.today).toHaveBeenCalled());
+    const deviceDate = screen.getByLabelText<HTMLInputElement>("Selected date").value;
+    expect(deviceDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     let resolveOld!: (value: ReturnType<typeof freeResponse>) => void;
     mocks.availability.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }));
     fireEvent.click(control("Free time"));
@@ -279,10 +282,10 @@ describe("CalendarConnectedWorkspace", () => {
     const oldRequest = mocks.availability.mock.calls[0][0];
     mocks.availability.mockImplementation(async ({ date, durationMinutes }) => ({ ...freeResponse(date, durationMinutes), calendars: [{ id: "replacement", primary: true, time_zone: "Europe/London" }] }));
     view.rerender(workspace("owner", { ...status, google_email: "replacement@example.com" }));
-    await waitFor(() => expect(mocks.availability).toHaveBeenLastCalledWith(expect.objectContaining({ date: "2026-10-14", timeZone: calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone) })));
+    await waitFor(() => expect(mocks.availability).toHaveBeenLastCalledWith(expect.objectContaining({ date: deviceDate, timeZone: deviceZone })));
     expect(oldRequest.signal.aborted).toBe(true);
     expect(oldRequest.isEffectCurrent()).toBe(false);
-    await act(async () => resolveOld({ ...freeResponse("2026-10-13"), full_count: 99 }));
+    await act(async () => resolveOld({ ...freeResponse(deviceDate), full_count: 99 }));
     expect(screen.queryByText(/99 available slots/)).toBeNull();
     expect(screen.getByLabelText("Selected date")).toHaveValue("2026-10-14");
     expect(mocks.onChat).not.toHaveBeenCalled();
@@ -842,6 +845,8 @@ describe("CalendarConnectedWorkspace", () => {
   });
 
   it("keeps an editable organizer draft and selected window across same-owner token renewal", async () => {
+    const deviceZone = calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const deviceDate = bookingLocalFields(new Date().toISOString(), deviceZone).date;
     mocks.today.mockResolvedValue(dailyResponse(dailyEvents));
     const view = render(workspace());
     await screen.findByRole("button", { name: /^Current partner meeting/i });
@@ -873,8 +878,8 @@ describe("CalendarConnectedWorkspace", () => {
     expect(screen.getByLabelText("Alternative date")).toHaveValue("2026-10-16");
     expect(screen.getByLabelText("Alternative window start")).toHaveValue("10:00");
     expect(screen.getByLabelText("Alternative window end")).toHaveValue("16:00");
-    expect(screen.getByLabelText("Selected date")).toHaveValue("2026-10-14");
-    expect(mocks.today).toHaveBeenLastCalledWith(expect.objectContaining({ timeZone: calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone) }));
+    expect(screen.getByLabelText("Selected date")).toHaveValue(deviceDate);
+    expect(mocks.today).toHaveBeenLastCalledWith(expect.objectContaining({ timeZone: deviceZone }));
   });
 
   it("reloads after a verified reconnect even when the visible scope flags stay the same", async () => {
@@ -904,6 +909,7 @@ describe("CalendarConnectedWorkspace", () => {
   });
 
   it("changes the selected day and opens that exact day in the connected provider account", async () => {
+    vi.setSystemTime(new Date(2026, 9, 14, 6));
     render(workspace());
     await waitFor(() => expect(mocks.today).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Next day", exact: true }));
@@ -965,6 +971,7 @@ describe("CalendarConnectedWorkspace", () => {
   });
 
   it.each([15, 30, 60] as const)("hands a real whole-row window to chat with %s minutes", async duration => {
+    vi.setSystemTime(new Date(2026, 9, 14, 6));
     mocks.availability.mockImplementation(async ({ date }) => ({ ...freeResponse(date, duration), full_count: 1,
       windows: [{ start_at: "2026-10-14T18:00:00Z", end_at: "2026-10-14T20:00:00Z", duration_minutes: 120 }] }));
     render(workspace());
@@ -1007,6 +1014,7 @@ describe("CalendarConnectedWorkspace", () => {
   });
 
   it("labels the exclusive next midnight only in Free time and retains booking UTC bounds", async () => {
+    vi.setSystemTime(new Date(2026, 9, 14, 6));
     const deviceZone = calendarTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
     const windowStart = bookingInstant("2026-10-14", "23:30", deviceZone);
     const windowEnd = bookingInstant("2026-10-15", "00:00", deviceZone);

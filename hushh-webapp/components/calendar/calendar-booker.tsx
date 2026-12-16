@@ -4,7 +4,9 @@ import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import {
   bookingUrl,
+  BookingConfirmationPending,
   guestRequest,
+  loadBookingReceipt,
   loadMonth,
   localZone,
   type Page,
@@ -47,8 +49,10 @@ export function CalendarBooker() {
   const [page, setPage] = useState<Page>();
   const [day, setDay] = useState("");
   const [hold, setHold] = useState<Hold>();
+  const [confirmationPending, setConfirmationPending] = useState(false);
   const [slot, setSlot] = useState<Slot>();
   const [receipt, setReceipt] = useState<Receipt>();
+  const [meetRetry, setMeetRetry] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [changeZone, setChangeZone] = useState(false);
@@ -88,7 +92,7 @@ export function CalendarBooker() {
     return () => controller.abort();
   }, [token, month, zone, moving, reload]);
   useEffect(() => {
-    if (!hold) return;
+    if (!hold || confirmationPending || busy) return;
     const id = setTimeout(
       () => {
         setHold(undefined);
@@ -99,7 +103,32 @@ export function CalendarBooker() {
       Math.max(0, Date.parse(hold.expires_at) - Date.now()),
     );
     return () => clearTimeout(id);
-  }, [hold]);
+  }, [hold, confirmationPending, busy]);
+  const pendingMeetToken = receipt?.status === "confirmed"
+    && receipt.location?.kind === "google_meet"
+    && !receipt.meet ? receipt.manage_token : undefined;
+  useEffect(() => {
+    if (!pendingMeetToken) return;
+    const manageToken = pendingMeetToken;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const updated = await loadBookingReceipt(manageToken, zone, controller.signal);
+        if (controller.signal.aborted) return;
+        if (updated.meet) {
+          setReceipt(current => current?.manage_token === updated.manage_token
+            && current.start_at === updated.start_at && current.end_at === updated.end_at
+            ? { ...current, meet: updated.meet } : current);
+          return;
+        }
+      } catch {
+        if (controller.signal.aborted) return;
+      }
+    }
+    timer = setTimeout(() => void refresh(), meetRetry ? 0 : 1200);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [pendingMeetToken, zone, meetRetry]);
   function change() {
     setError("");
     setPage(undefined);
@@ -150,7 +179,7 @@ export function CalendarBooker() {
         {error && (
           <p role="alert" className="text-destructive">
             {error}{" "}
-            {token && !busy && (
+            {token && !busy && !confirmationPending && (
               <button
                 className="underline"
                 onClick={() => {
@@ -185,6 +214,11 @@ export function CalendarBooker() {
                     <a className={primary} rel="noreferrer" href={meet}>
                       Join Google Meet
                     </a>
+                  )}
+                  {pendingMeetToken && (
+                    <button className={pill} onClick={() => setMeetRetry(value => value + 1)}>
+                      Check for Google Meet link
+                    </button>
                   )}
                   {receipt.status === "confirmed" && (
                     <a
@@ -294,7 +328,7 @@ export function CalendarBooker() {
             ) : (
               <button
                 className={pill}
-                disabled={busy}
+                disabled={busy || confirmationPending}
                 onClick={() => setChangeZone(true)}
               >
                 {zone} ▾
@@ -309,7 +343,7 @@ export function CalendarBooker() {
                         key={n}
                         className={pill}
                         aria-label={n < 0 ? "Previous month" : "Next month"}
-                        disabled={busy}
+                        disabled={busy || confirmationPending}
                         onClick={() => {
                           change();
                           setMonth(
@@ -347,7 +381,7 @@ export function CalendarBooker() {
                     return (
                       <button
                         key={date}
-                        disabled={busy || !page.day_counts[date]}
+                        disabled={busy || confirmationPending || !page.day_counts[date]}
                         style={
                           i === 0
                             ? { gridColumnStart: first.getDay() + 1 }
@@ -377,7 +411,7 @@ export function CalendarBooker() {
                           pill +
                           " aria-pressed:bg-primary aria-pressed:text-primary-foreground"
                         }
-                        disabled={busy}
+                        disabled={busy || confirmationPending}
                         key={s.start_at}
                         aria-pressed={s.start_at === slot?.start_at}
                         onClick={() => reserve(s)}
@@ -400,27 +434,33 @@ export function CalendarBooker() {
                   if (!hold || busy) return;
                   const data = new FormData(e.currentTarget);
                   void run(async () => {
-                    const result = await guestRequest<Receipt>(token, {
-                      action: "submit",
-                      hold_id: hold.hold_id,
-                      guest: page.booking
-                        ? undefined
-                        : {
-                            guest_name: data.get("name"),
-                            guest_email: data.get("email"),
-                            guest_notes: data.get("notes") || "",
-                            custom_answers: data.getAll("answer"),
-                          },
-                    });
-                    setReceipt(result);
-                    setHold(undefined);
-                    setCopied(false);
+                    try {
+                      const result = await guestRequest<Receipt>(token, {
+                        action: "submit",
+                        hold_id: hold.hold_id,
+                        guest: page.booking
+                          ? undefined
+                          : {
+                              guest_name: data.get("name"),
+                              guest_email: data.get("email"),
+                              guest_notes: data.get("notes") || "",
+                              custom_answers: data.getAll("answer"),
+                            },
+                      });
+                      setReceipt(result);
+                      setHold(undefined);
+                      setConfirmationPending(false);
+                      setCopied(false);
+                    } catch (failure) {
+                      if (failure instanceof BookingConfirmationPending) setConfirmationPending(true);
+                      throw failure;
+                    }
                   });
                 }}
               >
                 <p aria-live="polite">
                   {local(slot.start_at, true)} ·{" "}
-                  {hold ? "Held for 10 minutes" : "Reserving…"}
+                  {confirmationPending ? "Checking confirmation" : hold ? "Held for 10 minutes" : "Reserving…"}
                 </p>
                 {!page.booking && (
                   <>
@@ -429,6 +469,7 @@ export function CalendarBooker() {
                       <input
                         className={field}
                         name="name"
+                        readOnly={confirmationPending}
                         required
                         maxLength={120}
                         autoComplete="name"
@@ -439,6 +480,7 @@ export function CalendarBooker() {
                       <input
                         className={field}
                         name="email"
+                        readOnly={confirmationPending}
                         type="email"
                         required
                         maxLength={254}
@@ -451,6 +493,7 @@ export function CalendarBooker() {
                         <input
                           className={field}
                           name="answer"
+                          readOnly={confirmationPending}
                           maxLength={500}
                         />
                       </label>
@@ -460,13 +503,14 @@ export function CalendarBooker() {
                       <textarea
                         className={field}
                         name="notes"
+                        readOnly={confirmationPending}
                         maxLength={1500}
                       />
                     </details>
                   </>
                 )}
                 <button className={primary} disabled={busy || !hold}>
-                  {page.event.requires_owner_confirmation
+                  {confirmationPending ? "Check booking" : page.event.requires_owner_confirmation
                     ? "Request meeting"
                     : page.booking
                       ? "Confirm new time"

@@ -24,6 +24,7 @@ from hushh_mcp.services.calendar_booking_store import (
     refusal,
 )
 from hushh_mcp.services.calendar_link_provider import GoogleLinkProvider, resolve
+from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
 
 class Guest(Model):
@@ -54,6 +55,7 @@ class OwnerRequest(Model):
     schedule: AvailabilitySchedule | None = None
     event: EventType | None = None
     destination_account_id: Key | None = None
+    expected_destination_email: str | None = Field(default=None, max_length=254)
     conflict_account_ids: list[Key] | None = Field(
         default=None, max_length=MAX_CALENDAR_ACCOUNTS, min_length=1
     )
@@ -86,7 +88,6 @@ def span(r):
 def project(link):
     from hushh_mcp.runtime_settings import get_app_runtime_settings
     from hushh_mcp.services.calendar_schedule_service import _recipient_origin
-    from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
     try:
         origin = _recipient_origin(get_app_runtime_settings().app_frontend_origin)
@@ -96,6 +97,14 @@ def project(link):
         **{k: link[k] for k in ("id", "event", "public_token", "uses")},
         "url": origin + "/calendar/book#" + link["public_token"],
     }
+
+
+def confirmation_pending():
+    return refusal(
+        "calendar_booking_confirmation_pending",
+        "Google Calendar has not confirmed the meeting yet. Check this booking again.",
+        503,
+    )
 
 
 def active(link, manage=False):
@@ -133,10 +142,13 @@ class BookingLinks:
             {
                 "id": k,
                 "label": v.get("google_email") or k,
+                "email": v.get("google_email"),
                 "writable": v["access_level"] == "manage",
             }
             for k, v in accounts.items()
         ]
+        if q.action in {"approve", "decline"}:
+            return await self.decide(owner, q.id, approve=q.action == "approve")
         async with self.store.session(owner, write=True) as db:
             saved = await db.list("schedule", "default")
             if not saved:
@@ -167,7 +179,7 @@ class BookingLinks:
                         "untrusted_external_content": r["guest"],
                     }
                     for r in await db.list("reservation")
-                    if r["status"] in {"confirmed", "pending"}
+                    if r["status"] in {"confirmed", "pending", "creating"}
                 ]
                 return {
                     "accounts": choices,
@@ -175,17 +187,6 @@ class BookingLinks:
                     "schedules": await db.list("schedule"),
                     "bookings": bookings,
                 }
-            if q.action in {"approve", "decline"}:
-                r = await db.get("reservation", q.id)
-                if r["status"] != "pending":
-                    raise refusal()
-                link = await db.get("link", r["link"])
-                if q.action == "decline":
-                    await self.release_use(db, link, r)
-                    await db.remove("reservation", r["id"])
-                    return {"status": "declined"}
-                await self.validate_slot(db, link, instant(r["start_at"]), r, approval=True)
-                return await self.finish(db, link, r)
             if q.action == "review":
                 old = await db.get("link", q.id) if q.id else None
                 review = {
@@ -204,8 +205,26 @@ class BookingLinks:
                             {**old["event"], **draft.model_dump(exclude_unset=True, mode="json")}
                         )
                     event = resolve(draft, accounts)
+                    current_email = accounts[event.destination_account_id].get("google_email") or ""
+                    if q.expected_destination_email is not None and (
+                        current_email.casefold() != q.expected_destination_email.casefold()
+                    ):
+                        raise refusal(
+                            "calendar_destination_unavailable",
+                            "The selected Calendar account changed.",
+                        )
+                    settings = event.model_dump(mode="json")
+                    if event.is_active:
+                        await self.provider.check_booking_access(
+                            owner,
+                            settings,
+                            {
+                                k: accounts[k]["grant_generation"]
+                                for k in event.conflict_account_ids
+                            },
+                        )
                     review.update(
-                        event=event.model_dump(mode="json"),
+                        event=settings,
                         schedule_preview=await db.get("schedule", event.schedule_id or "default"),
                     )
                 review["grants"] = {k: v["grant_generation"] for k, v in accounts.items()}
@@ -231,13 +250,16 @@ class BookingLinks:
             grants = {k: accounts[k]["grant_generation"] for k in event.conflict_account_ids}
             if any(review["grants"].get(k) != v for k, v in grants.items()):
                 raise refusal()
+            settings = event.model_dump(mode="json")
+            if event.is_active:
+                await self.provider.check_booking_access(owner, settings, grants)
             key = review["link_id"] or identifier()
             old = await db.get("link", key) if review["link_id"] else None
             if old and old["revision"] != review["revision"]:
                 raise refusal()
             link = {
                 "id": key,
-                "event": event.model_dump(mode="json"),
+                "event": settings,
                 "revision": identifier(),
                 "grants": grants,
                 "uses": old["uses"] if old else 0,
@@ -245,6 +267,26 @@ class BookingLinks:
             }
             await db.put("link", link)
             return project(link)
+
+    async def decide(self, owner, reservation_id, *, approve):
+        async with self.store.session(owner, write=True) as db:
+            row = await db.get("reservation", reservation_id)
+            link = await db.get("link", row["link"])
+            if approve and row["status"] == "creating":
+                return await self.reconcile_create(db, row)
+            if row["status"] != "pending":
+                raise refusal()
+            if not approve:
+                await self.release_use(db, link, row)
+                await db.remove("reservation", row["id"])
+                return {"status": "declined"}
+            await self.validate_slot(db, link, instant(row["start_at"]), row, approval=True)
+            if row.get("original") or link["event"].get("max_uses") != 1:
+                return await self.finish(db, link, row)
+            row["status"] = "creating"
+            await db.put("reservation", row)
+
+        return await self.dispatch_first_create(owner, link["id"], row["id"], approval=True)
 
     async def openings(self, db, link, start, end, tz, exclude=(), manage=False, approval=False):
         event = active(link, manage)
@@ -264,11 +306,27 @@ class BookingLinks:
         reserved = [
             span(r)
             for r in rows
-            if r["id"] not in exclude and r["status"] in {"held", "pending", "confirmed"}
+            if r["id"] not in exclude
+            and r["status"] in {"held", "pending", "creating", "confirmed"}
         ]
         return candidate_slots(schedule, event, start, end, datetime.now(UTC), busy, reserved, tz)
 
-    async def page(self, token, tz, month=None):
+    async def managed_receipt(self, owner, row):
+        result = receipt(row)
+        if (
+            result["status"] == "confirmed"
+            and result["location"]["kind"] == "google_meet"
+            and not result["meet"]
+        ):
+            # Conference creation can finish after the event insert. A read failure
+            # must not make an already confirmed reservation look unconfirmed.
+            try:
+                result["meet"] = await self.provider.meet(owner, row)
+            except GoogleConnectionError:
+                pass
+        return result
+
+    async def page(self, token, tz, month=None, *, receipt_only=False):
         claims = open_capability(token)
         owner = claims["owner"]
         await self.provider.admit(owner)
@@ -285,6 +343,10 @@ class BookingLinks:
             link = await db.get("link", claims["link"])
             booking = claims["booking"]
             row = await self.managed(db, link, booking) if booking else None
+            if receipt_only:
+                if not row:
+                    raise refusal()
+                return await self.managed_receipt(owner, row)
             if row:
                 booking = row["id"]
             event = link["event"]
@@ -301,7 +363,7 @@ class BookingLinks:
                     )
                 },
                 "location_kind": event["location_config"]["kind"],
-                "booking": receipt(row) if row else None,
+                "booking": await self.managed_receipt(owner, row) if row else None,
             }
             if row and (
                 row["status"] != "confirmed"
@@ -409,6 +471,8 @@ class BookingLinks:
                     return receipt(source)
                 if not booking and (not q.guest or q.guest.model_dump() != r["guest"]):
                     raise refusal()
+                if r["status"] == "creating":
+                    return await self.reconcile_create(db, r)
                 return receipt(r)
             if q.action == "release":
                 await db.remove("reservation", r["id"])
@@ -461,4 +525,43 @@ class BookingLinks:
                 r["status"] = "pending"
                 await db.put("reservation", r)
                 return receipt(r)
-            return await self.finish(db, link, r)
+            if booking or link["event"].get("max_uses") != 1:
+                return await self.finish(db, link, r)
+            # Commit the last use before crossing into Google. An uncertain
+            # dispatch cannot reopen the link or authorize a second guest.
+            r["status"] = "creating"
+            await db.put("reservation", r)
+
+        return await self.dispatch_first_create(owner, ctx["link"], q.hold_id)
+
+    async def reconcile_create(self, db, row):
+        try:
+            row["provider"] = await self.provider.recover_create(db.owner, row)
+        except GoogleConnectionError as exc:
+            raise confirmation_pending() from exc
+        row.update(status="confirmed", version=identifier())
+        await db.put("reservation", row)
+        return receipt(row)
+
+    async def dispatch_first_create(self, owner, link_id, hold_id, *, approval=False):
+        async with self.store.session(owner, write=True) as db:
+            row = await db.get("reservation", hold_id)
+            if row["status"] == "confirmed":
+                return receipt(row)
+            link = await db.get("link", link_id)
+            if link["revision"] == row["revision"] and (
+                approval or instant(row["until"]) > datetime.now(UTC)
+            ):
+                try:
+                    return await self.finish(db, link, row)
+                except GoogleConnectionError as exc:
+                    raise confirmation_pending() from exc
+
+            # This request owns the first dispatch and has not sent it yet.
+            if approval:
+                row["status"] = "pending"
+                await db.put("reservation", row)
+            else:
+                await self.release_use(db, link, row)
+                await db.remove("reservation", row["id"])
+        raise refusal()
