@@ -73,7 +73,7 @@ import sys
 import time
 import warnings
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
@@ -616,6 +616,13 @@ def make_live_first_tool(
 # ---------------------------------------------------------------------------
 
 
+def _case_inputs_sha256(cases: Sequence[Case]) -> str:
+    """Hash selected, parsed cases in probe order, including the screen-prefixed prompt."""
+    inputs = [{**asdict(case), "probe_prompt": _prompt_with_screen(case)} for case in cases]
+    canonical = json.dumps(inputs, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _git_sha() -> str:
     try:
         completed = subprocess.run(  # noqa: S603
@@ -833,6 +840,12 @@ def run_eval(
             family_gates=family_gates,
             roster_tools=roster_tools,
         )
+        # The source SHA identifies the checkout, never the Pod serving a request.
+        report["measurement_scope"] = (
+            "direct_model_only" if first_tool is None else "injected_probe"
+        )
+        report["serving_execution_verified"] = False
+        report["case_inputs_sha256"] = _case_inputs_sha256(cases)
         report["stopped_after_infrastructure_failure"] = stop_reason
         report["case_instructions"] = instruction_fingerprints(
             cases, instruction, overrides, custom=bool(instruction_files)

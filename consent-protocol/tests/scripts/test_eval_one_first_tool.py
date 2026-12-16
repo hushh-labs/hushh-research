@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -340,6 +341,25 @@ def test_case_id_filter_limits_probe_calls(cases, tmp_path):
     assert len(calls) == 2
     report = json.loads((tmp_path / harness.LATEST_REPORT_NAME).read_text())
     assert [row["id"] for row in report["cases"]] == [selected_id]
+    selected = [case for case in cases if case.id == selected_id]
+    assert report["case_inputs_sha256"] == harness._case_inputs_sha256(selected)
+
+
+def test_case_digest_binds_order_and_all_inputs():
+    case = harness.Case("a", "general", "café", ("no_tool",), screen="/one")
+    other = replace(case, id="b")
+    digest = harness._case_inputs_sha256
+    assert digest([case]) == "7dbe14a1cdf4be7ef46a58b76b9877e03fa1d39431fa43c0156a298eaf4e71b1"
+    assert digest([case, other]) != digest([other, case])
+    for change in (
+        other,
+        replace(case, family="calendar"),
+        replace(case, prompt="café "),
+        replace(case, expected=("get_current_time",)),
+        replace(case, screen=None),
+        replace(case, runtime_context="typed_chat"),
+    ):
+        assert digest([case]) != digest([change])
 
 
 def test_case_id_cli_is_repeatable():
@@ -509,7 +529,10 @@ def test_vertex_report_records_one_ordered_sequence_per_request(monkeypatch, tmp
     assert harness.run_eval(**options) == 0
     assert len(calls) == 2
     report = (tmp_path / harness.LATEST_REPORT_NAME).read_text()
-    row = json.loads(report)["cases"][0]
+    direct = json.loads(report)
+    assert direct["measurement_scope"] == "direct_model_only"
+    assert direct["serving_execution_verified"] is False
+    row = direct["cases"][0]
     assert (
         row["tool_names_by_rep"]
         == [["list_information_shared_with_me", "gmail_mailbox_insights"]] * 2
@@ -517,7 +540,11 @@ def test_vertex_report_records_one_ordered_sequence_per_request(monkeypatch, tmp
     assert row["got_by_rep"] == ["list_information_shared_with_me"] * 2
     assert harness.run_eval(**options, first_tool=lambda *_: "private-unknown") == 1
     legacy = (tmp_path / harness.LATEST_REPORT_NAME).read_text()
-    assert json.loads(legacy)["cases"][0]["got_by_rep"] == ["unknown_tool"] * 2
+    injected = json.loads(legacy)
+    assert injected["measurement_scope"] == "injected_probe"
+    assert injected["serving_execution_verified"] is False
+    assert injected["case_inputs_sha256"] == direct["case_inputs_sha256"]
+    assert injected["cases"][0]["got_by_rep"] == ["unknown_tool"] * 2
     assert "private-" not in report + legacy + capsys.readouterr().out
 
 
