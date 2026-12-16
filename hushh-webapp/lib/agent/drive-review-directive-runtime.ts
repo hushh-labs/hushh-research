@@ -145,11 +145,36 @@ async function errorMessage(
   return (typeof detail === "string" ? detail : detail?.message) || fallback;
 }
 
-/**
- * Execute exactly the Drive call the owner reviewed. The server rebuilds the
- * terms from these arguments and its current Drive connection and matches them
- * against the one-use review it issued; anything changed is refused.
- */
+const UNCERTAIN_DRIVE_CHANGE =
+  "I couldn’t confirm the change. Check Google Drive before trying again.";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function matchesPodReceipt(receipt: unknown, reviewed: DriveReviewPayload): boolean {
+  if (!isRecord(receipt) || receipt.proposalId !== reviewed.directiveId || receipt.kind !== "drive") {
+    return false;
+  }
+  return matchesDriveEffect(receipt.result, reviewed);
+}
+
+function matchesDriveEffect(result: unknown, reviewed: DriveReviewPayload): boolean {
+  if (!isRecord(result) || result.status !== "ok" || result.action !== reviewed.action) {
+    return false;
+  }
+  // Both transports project the permission role for shares and the updated file for trash.
+  if (reviewed.action === "share") {
+    const role = reviewed.arguments.role;
+    return typeof role === "string" && Object.hasOwn(ROLE_LABELS, role) &&
+      isRecord(result.shared) && result.shared.role === role;
+  }
+  const id = reviewed.arguments.fileId;
+  return typeof id === "string" && /^[A-Za-z0-9_-]{1,200}$/.test(id) &&
+    isRecord(result.file) && result.file.id === id;
+}
+
+/** The Pod owns the one-use terms. Hub reviews submit the exact arguments for comparison. */
 export async function runDriveReviewDirective(
   directive: SpecialistDirective,
   vaultOwnerToken: string,
@@ -157,37 +182,48 @@ export async function runDriveReviewDirective(
 ): Promise<{ detail: string }> {
   const payload = reviewPayload(directive.payload);
   if (!payload) throw new Error("Drive confirmation is invalid.");
-  const response = POD_DRIVE_PROPOSAL_ID.test(payload.directiveId)
-    ? await ApiService.ownerPodRequest(
-        `actions/${encodeURIComponent(payload.directiveId)}/confirm`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({}),
-        },
-      )
-    : await ApiService.apiFetch(
-        "/api/one/drive/reviewed-actions/execute",
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${vaultOwnerToken}`,
-            "Content-Type": "application/json",
+  const pod = POD_DRIVE_PROPOSAL_ID.test(payload.directiveId);
+  let response: Response;
+  try {
+    response = pod
+      ? await ApiService.ownerPodRequest(
+          `actions/${encodeURIComponent(payload.directiveId)}/confirm`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: "{}",
           },
-          body: JSON.stringify({
-            user_id: userId,
-            conversation_id: payload.conversationId,
-            directive_id: payload.directiveId,
-            action: payload.action,
-            arguments: payload.arguments,
-            confirmed: true,
-          }),
-        },
-      );
-  if (!response.ok) {
-    throw new Error(
-      await errorMessage(response, "Unable to apply the Drive change."),
-    );
+        )
+      : await ApiService.apiFetch(
+          "/api/one/drive/reviewed-actions/execute",
+          {
+            method: "POST",
+            authRefreshRetry: "never",
+            headers: {
+              Authorization: `Bearer ${vaultOwnerToken}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+              user_id: userId,
+              conversation_id: payload.conversationId,
+              directive_id: payload.directiveId,
+              action: payload.action,
+              arguments: payload.arguments,
+              confirmed: true,
+            }),
+          },
+        );
+  } catch {
+    throw new Error(UNCERTAIN_DRIVE_CHANGE);
+  }
+  if ([400, 401, 403, 404, 409, 422].includes(response.status)) {
+    const fallback = "Unable to apply the Drive change.";
+    throw new Error(pod ? fallback : await errorMessage(response, fallback));
+  }
+  if (response.status !== 200) throw new Error(UNCERTAIN_DRIVE_CHANGE);
+  const receipt: unknown = await response.json().catch(() => null);
+  if (!(pod ? matchesPodReceipt(receipt, payload) : matchesDriveEffect(receipt, payload))) {
+    throw new Error(UNCERTAIN_DRIVE_CHANGE);
   }
   return {
     detail:

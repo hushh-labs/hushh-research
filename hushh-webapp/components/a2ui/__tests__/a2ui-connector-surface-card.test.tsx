@@ -284,6 +284,29 @@ describe("A2uiConnectorSurfaceCard", () => {
       expect(trigger).not.toHaveBeenCalled();
     });
 
+    it.each(["reauth", "missing-read", "persistent", "missing-secondary"])(
+      "refreshes a stale Calendar delivery only once for the verified owner (%s)", async mode => {
+        const other = { ...linked, accountId: "second", email: "second@example.test", isDefault: false };
+        const stale = mode === "missing-secondary" ? [linked] : [linked, mode === "missing-read"
+          ? { ...other, capabilities: { read: false, manage: true } }
+          : { ...other, status: "needs_reauth" }];
+        mocks.privateGoogleAccounts.mockResolvedValueOnce([calendar]).mockResolvedValueOnce(stale)
+          .mockResolvedValue(mode === "persistent" ? stale : [linked, other]);
+        const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "permission_required" });
+        const trigger = vi.fn();
+        render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={trigger} />);
+        await screen.findByText("Read only");
+        await act(async () => { notifyPrivateGoogleConnectorChanged("calendar", "changed"); });
+        await act(async () => { notifyCalendarConnectionChanged("other"); });
+        expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(2);
+        await act(async () => { notifyCalendarConnectionChanged("owner"); });
+        await act(async () => { notifyCalendarConnectionChanged("owner"); });
+        expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
+        expect(screen.getByText(mode === "persistent" ? "Reconnect needed" : "2 connected")).toBeVisible();
+        expect(trigger).not.toHaveBeenCalled();
+      },
+    );
+
     it("keeps a confirmed read-only grant and bounds repeated completion notifications", async () => {
       mocks.privateGoogleAccounts.mockResolvedValue([calendar]);
       const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "permission_required" });
