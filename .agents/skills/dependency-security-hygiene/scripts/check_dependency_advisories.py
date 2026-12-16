@@ -10,12 +10,14 @@ import operator
 import os
 import re
 import subprocess
+import time
 import tomllib
 from functools import cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
+CHECK_BUDGET_SECONDS = 30
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_REPO = "hushh-labs/hushh-research"
 UAT_SIGNING_LOCKFILES = frozenset(
@@ -27,7 +29,7 @@ UAT_SIGNING_LOCKFILES = frozenset(
 )
 
 
-def _run_capture(argv: list[str], *, timeout: int = 8) -> tuple[int, str, str]:
+def _run_capture(argv: list[str], *, timeout: float = 8) -> tuple[int, str, str]:
     env = os.environ.copy()
     for key in ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"):
         env.pop(key, None)
@@ -114,10 +116,13 @@ def _resolved_pin(manifest: str, package: str):
     return path, package
 
 
-def _version_lookup(base_sha: str):
+def _version_lookup(base_sha: str, capture=None):
+    if capture is None:
+        capture = _run_capture
+
     @cache
     def read(path: str):
-        code, stdout, _ = _run_capture(["git", "show", f"{base_sha}:{path}"], timeout=5)
+        code, stdout, _ = capture(["git", "show", f"{base_sha}:{path}"], timeout=5)
         if code or not stdout:
             raise ValueError("manifest unavailable at selected commit")
         return _manifest_index(path, stdout)
@@ -199,9 +204,9 @@ def _required_text(value):
     return value.strip()
 
 
-def _pr_inventory(repo, base_ref, sha):
+def _pr_inventory(repo, base_ref, sha, capture):
     inventory = {}
-    for pr in _pages(repo, f"pulls?state=open&base={quote(base_ref, safe='')}"):
+    for pr in _pages(repo, capture, f"pulls?state=open&base={quote(base_ref, safe='')}"):
         number, head = pr["number"], pr["head"]["sha"]
         if (type(number) is not int or number <= 0 or number in inventory
                 or pr["state"] != "open" or pr["base"]["ref"] != base_ref
@@ -211,15 +216,15 @@ def _pr_inventory(repo, base_ref, sha):
     return inventory
 
 
-def _claim_lookup(repo, base_ref, sha):
+def _claim_lookup(repo, base_ref, sha, capture):
     # Only a compatible outstanding fix needs a PR inventory. Titles are not evidence.
     @cache
     def inventory():
-        return _pr_inventory(repo, base_ref, sha)
+        return _pr_inventory(repo, base_ref, sha, capture)
 
     @cache
     def files(number):
-        rows = _pages(repo, f"pulls/{number}/files")
+        rows = _pages(repo, capture, f"pulls/{number}/files")
         paths = {_required_text(row["filename"]): row for row in rows}
         if len(paths) != len(rows) or len(rows) >= 3000:  # GitHub caps the files endpoint.
             raise ValueError("incomplete PR file inventory")
@@ -230,7 +235,7 @@ def _claim_lookup(repo, base_ref, sha):
         if not re.fullmatch("[a-f0-9]{40}", blob):
             raise ValueError("invalid PR blob")
         endpoint = f"repos/{repo}/contents/{quote(path)}?ref={head}"
-        code, out, _ = _run_capture(["gh", "api", "-H", "Accept: application/vnd.github.raw+json", endpoint])
+        code, out, _ = capture(["gh", "api", "-H", "Accept: application/vnd.github.raw+json", endpoint])
         data = out.encode()
         if code or not data or hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest() != blob:
             raise ValueError("PR file does not match pinned head")
@@ -257,7 +262,7 @@ def _claim_lookup(repo, base_ref, sha):
         return None
 
     def verify():
-        if inventory.cache_info().currsize and inventory() != _pr_inventory(repo, base_ref, sha):
+        if inventory.cache_info().currsize and inventory() != _pr_inventory(repo, base_ref, sha, capture):
             raise ValueError("PR inventory changed during verification")
 
     return find, verify
@@ -336,9 +341,9 @@ def evaluate_alerts(
     return report
 
 
-def _pages(repo: str, endpoint: str):
+def _pages(repo: str, capture, endpoint: str):
     separator = "&" if "?" in endpoint else "?"
-    code, stdout, _ = _run_capture(
+    code, stdout, _ = capture(
         ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{endpoint}{separator}per_page=100"], timeout=30
     )
     if code:
@@ -351,27 +356,45 @@ def _pages(repo: str, endpoint: str):
 
 def run_check(*, repo: str, base_ref: str, base_sha: str | None = None) -> dict[str, Any]:
     clean_ref = base_ref.removeprefix("refs/heads/").removeprefix("origin/")
+    # Bound the whole snapshot, including all PRs and the final freshness check.
+    deadline = time.monotonic() + CHECK_BUDGET_SECONDS
+
+    def remaining():
+        seconds = deadline - time.monotonic()
+        if seconds <= 0:
+            raise TimeoutError
+        return seconds
+
+    def capture(argv, *, timeout=8):
+        result = _run_capture(argv, timeout=min(timeout, remaining()))
+        remaining()  # Discard a late response even if the command succeeded.
+        return result
+
     try:
         if base_sha and not re.fullmatch("[a-f0-9]{40}", base_sha):
             raise ValueError("expected full SHA")
         ref = base_sha or f"origin/{clean_ref}"
-        code, out, _ = _run_capture(["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"])
+        code, out, _ = capture(["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"])
         sha = out.strip()
         if code or not re.fullmatch("[a-f0-9]{40}", sha) or (base_sha and sha != base_sha):
             raise ValueError("unresolved target")
-        alerts = _pages(repo, "dependabot/alerts?state=open")
-        find, verify = _claim_lookup(repo, clean_ref, sha)
-        report = evaluate_alerts(alerts, base_ref=clean_ref, version_lookup=_version_lookup(sha), claim_lookup=find)
+        alerts = _pages(repo, capture, "dependabot/alerts?state=open")
+        find, verify = _claim_lookup(repo, clean_ref, sha, capture)
+        report = evaluate_alerts(alerts, base_ref=clean_ref, version_lookup=_version_lookup(sha, capture), claim_lookup=find)
         verify()
+        remaining()
         return {**report, "base_sha": sha}
+    except TimeoutError:
+        reason = f"Advisory check exceeded its {CHECK_BUDGET_SECONDS}s total time budget."
     except (ValueError, TypeError, KeyError, AttributeError):
-        return {
-            "status": "unavailable",
-            "base_ref": clean_ref,
-            "reason": "Target commit, advisory pages, PR inventory or dependency manifest unavailable or malformed.",
-            "non_breaking_companion_pr": [],
-            "breaking_project_79_issue": [],
-        }
+        reason = "Target commit, advisory pages, PR inventory or dependency manifest unavailable or malformed."
+    return {
+        "status": "unavailable",
+        "base_ref": clean_ref,
+        "reason": reason,
+        "non_breaking_companion_pr": [],
+        "breaking_project_79_issue": [],
+    }
 
 
 def _format_text(report: dict[str, Any]) -> str:

@@ -165,7 +165,7 @@ class DependencyAdvisoryHygieneTests(unittest.TestCase):
 
     def scan_pr(self, *, title="dependency maintenance", version="3.5.1", nested=None,
                 filename="web/package-lock.json", base="1" * 40, final_head="2" * 40,
-                wrong_blob=False, unavailable=False, target="3.5.0", fix="3.5.1"):
+                wrong_blob=False, unavailable=False, target="3.5.0", fix="3.5.1", on_call=None):
         sha, head = "1" * 40, "2" * 40
 
         def lock(pin, extra=None):
@@ -181,6 +181,8 @@ class DependencyAdvisoryHygieneTests(unittest.TestCase):
 
         def capture(cmd, **kwargs):
             calls.append(cmd[-1])
+            if on_call:
+                on_call(kwargs["timeout"])
             if cmd[:2] == ["git", "rev-parse"]:
                 return 0, sha, ""
             if cmd[:2] == ["git", "show"]:
@@ -255,6 +257,42 @@ class DependencyAdvisoryHygieneTests(unittest.TestCase):
         revert, _ = self.scan_pr(title="Revert dompurify 3.5.1", version="3.5.0")
         worker.reconcile("1" * 40, revert, dispatch)
         dispatch.assert_called_once_with("1" * 40, "npm", revert["non_breaking_companion_pr"])
+
+    def test_shared_budget_includes_final_inventory_and_discards_late_claims(self):
+        # Git, alerts, lock, PR list, files, blob and final PR list share one deadline.
+        for cost, limits, status in (
+            (4, [8, 26, 5, 18, 14, 8, 6], "clean"),
+            (5, [8, 25, 5, 15, 10, 5], "unavailable"),
+            (4.5, [8, 25.5, 5, 16.5, 12, 7.5, 3], "unavailable"),
+        ):
+            with self.subTest(cost=cost), patch.object(advisories.time, "monotonic", return_value=100) as clock:
+                timeouts = []
+
+                def advance(timeout):
+                    timeouts.append(timeout)
+                    clock.return_value += cost
+
+                report, calls = self.scan_pr(on_call=advance)
+                self.assertEqual(timeouts, limits)
+                self.assertEqual(report["status"], status)
+                if status == "clean":
+                    self.assertEqual(calls.count(calls[3]), 2)
+                    self.assertEqual(report["claimed_by_open_pr"][0]["claimed_head"], "2" * 40)
+                    continue
+                self.assertIn("total time budget", report["reason"])
+                self.assertFalse(report.get("claimed_by_open_pr"))
+                self.assertEqual(report["non_breaking_companion_pr"], [])
+                dispatch = Mock()
+                with self.assertRaises(ValueError):
+                    worker.reconcile("1" * 40, report, dispatch)
+                dispatch.assert_not_called()
+
+    def test_expired_budget_starts_no_command(self):
+        with patch.object(advisories.time, "monotonic", side_effect=[0, 30]), \
+                patch.object(advisories, "_run_capture") as run:
+            result = advisories.run_check(repo="o/r", base_ref="dev")
+        self.assertEqual(result["status"], "unavailable")
+        run.assert_not_called()
 
     def test_no_alerts_need_only_the_alert_inventory(self):
         with patch.object(advisories, "_run_capture", side_effect=[(0, "1" * 40, ""), (0, "[[]]", "")]) as run:
