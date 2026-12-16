@@ -9,12 +9,14 @@ from typing import Any, Literal
 from google.adk.agents import LlmAgent
 from pydantic import BaseModel, ConfigDict, Field
 
+from hushh_mcp.services.pod_chat_task_journal import ChatId
+
 
 class Answer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     outcome: Literal["answer", "unsupported"]
     text: str = Field(min_length=1, max_length=2000)
-    source_message_ids: list[str] = Field(max_length=6)
+    source_message_ids: list[ChatId] = Field(max_length=6)
 
 
 async def run_chat_task(
@@ -68,8 +70,14 @@ async def run_chat_task(
     )
     await check()
     answer = Answer.model_validate(turn.structured_output)
-    ids = {m["message_id"] for m in excerpts["messages"]}
-    if not answer.text.strip() or set(answer.source_message_ids) - ids:
+    ids = [m["message_id"] for m in excerpts["messages"]]
+    cited = answer.source_message_ids
+    if (
+        not answer.text.strip()
+        or (answer.outcome == "answer" and ids and not cited)
+        or len(set(cited)) != len(cited)
+        or any(ids.count(mid) != 1 for mid in cited)
+    ):
         raise ValueError("Unverified task result")
     return answer
 

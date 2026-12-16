@@ -2,7 +2,7 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
 
 import pytest
@@ -152,7 +152,7 @@ async def test_confirm_owner_task_and_recover_receipts(owner, monkeypatch, scope
 async def test_repair_interrupted_receipts_without_repeating_effect(
     owner, monkeypatch, interrupted_chat, restart
 ):
-    model = fixture_model(monkeypatch, [])
+    model = fixture_model(monkeypatch, ["first-user"])
     service = tasks.ChatTasks(owner, "A")
     key = dict(task_id=uuid4(), conversation_id="A")
     await service.execute(
@@ -202,7 +202,7 @@ async def test_repair_interrupted_receipts_without_repeating_effect(
     with pytest.raises(Refused):
         await service.execute(Control(**key, operation="reconcile", revision=review.revision))
     create = AsyncMock()
-    monkeypatch.setattr(service.personal, "create_task", create)
+    monkeypatch.setattr(tasks.PodCommitLogTasksStore, "create_task", create)
     repair = Control(**key, operation="reconcile", revision=done.revision)
     assert await service.execute(repair) == [done]
     assert await service.execute(repair) == [done]
@@ -318,7 +318,7 @@ async def test_gateway_lost_response_reconciles_without_dispatch(owner, monkeypa
     port, method = (
         (service.proposals, "save_checkpoint_note")
         if scope == "save_note"
-        else (service.personal, "create_task")
+        else (tasks.PodCommitLogTasksStore, "create_task")
     )
     save = getattr(port, method)
 
@@ -469,7 +469,7 @@ async def test_worker_loss_and_rollout_gate(owner, monkeypatch):
 async def test_two_concurrent_approvals_have_one_effect(owner, monkeypatch):
     import asyncio
 
-    fixture_model(monkeypatch, [])
+    fixture_model(monkeypatch, ["first-user"])
     service = tasks.ChatTasks(owner, "A")
     key = dict(conversation_id="A", task_id=uuid4())
     await service.execute(
@@ -633,7 +633,7 @@ async def test_terminal_receipt_before_child_creation(owner, operation):
 
 
 async def test_cancel_after_child_was_deleted(owner, monkeypatch):
-    fixture_model(monkeypatch, [])
+    fixture_model(monkeypatch, ["first-user"])
     service = tasks.ChatTasks(owner, "A")
     key = dict(task_id=uuid4(), conversation_id="A")
     await service.execute(
@@ -672,3 +672,302 @@ def test_history_omits_malformed_or_unknown_completion_scope(scope):
         },
     )
     assert receipt_text(event, "parent") == ""
+
+
+async def _review_personal(owner, monkeypatch):
+    fixture_model(monkeypatch, ["first-user"])
+    service = tasks.ChatTasks(owner, "A")
+    key = dict(conversation_id="A", task_id=uuid4())
+    await service.execute(
+        Propose(
+            **key,
+            operation="propose",
+            request="Plan",
+            child_conversation_id="B",
+            scope="create_task",
+        )
+    )
+    [review] = await service.execute(Confirm(**key, operation="confirm", revision=1))
+    return service, Approve(
+        **key,
+        operation="approve",
+        revision=review.revision,
+        proposal_id=review.pending_review.proposal_id,
+    )
+
+
+async def _expired_approval(owner, monkeypatch):
+    from hushh_mcp.services import pod_chat_task_journal as journal
+
+    later = journal.now_ms() + 31000
+    monkeypatch.setattr(journal, "now_ms", lambda: later)
+    restarted = SimpleNamespace(**vars(owner))
+    restarted.projection = PodAdkSessionProjection(owner_id="owner", hushh_id="pod", log=owner.log)
+    recovery = tasks.ChatTasks(restarted, "A")
+    [unknown] = await recovery.execute(Status(operation="status", conversation_id="A"))
+    assert unknown.state == "unknown" and not unknown.verified
+    return recovery, Control(
+        conversation_id="A",
+        task_id=unknown.task_id,
+        operation="reconcile",
+        revision=unknown.revision,
+    )
+
+
+@pytest.mark.parametrize("boundary", ["before_claim", "after_claim", "after_effect", "removed"])
+async def test_personal_crash_boundaries(owner, monkeypatch, boundary):
+    import asyncio
+
+    service, approval = await _review_personal(owner, monkeypatch)
+    append = owner.log.append
+
+    async def interrupt(kind, payload, **kwargs):
+        claim = kind == "pod_action_proposal_settled_v1" and payload["status"] == "executing"
+        if claim and boundary == "before_claim":
+            raise asyncio.CancelledError
+        result = await append(kind, payload, **kwargs)
+        if (claim and boundary == "after_claim") or (
+            kind == "pod_tasks_v1" and boundary in {"after_effect", "removed"}
+        ):
+            raise asyncio.CancelledError
+        return result
+
+    with monkeypatch.context() as ctx:
+        ctx.setattr(owner.log, "append", interrupt)
+        with pytest.raises(asyncio.CancelledError):
+            await service.execute(approval)
+    recovery, command = await _expired_approval(owner, monkeypatch)
+    if boundary == "removed":
+        effect_id = tasks.reviewed_task_id(approval.proposal_id)
+        assert await recovery.personal.remove_task("owner", effect_id)
+        [unresolved] = await recovery.execute(command)
+        assert unresolved.state == "unknown" and not unresolved.verified
+        assert await recovery.personal.get_task("owner", effect_id) is None
+        return
+
+    [result] = await recovery.execute(command)
+    created = boundary == "after_effect"
+    assert result.state == ("completed" if created else "failed")
+    assert result.verified is created and result.pending_review is None
+    assert bool(result.effect_id) is created
+    with pytest.raises(Refused):
+        await recovery.execute(approval)
+    assert sum(r["kind"] == "pod_tasks_v1" for r in await owner.log.replay()) == int(created)
+
+
+@pytest.mark.parametrize("writer_wins", [True, False])
+async def test_personal_recovery_fences_delayed_append(owner, monkeypatch, writer_wins):
+    import asyncio
+
+    service, approval = await _review_personal(owner, monkeypatch)
+    append = owner.log.append
+    waiting, resume = asyncio.Event(), asyncio.Event()
+
+    async def delay(kind, payload, **kwargs):
+        if kind == "pod_tasks_v1":
+            waiting.set()
+            await resume.wait()
+        return await append(kind, payload, **kwargs)
+
+    monkeypatch.setattr(owner.log, "append", delay)
+    writer = asyncio.create_task(service.execute(approval))
+    try:
+        await asyncio.wait_for(waiting.wait(), timeout=5)
+        recovery, command = await _expired_approval(owner, monkeypatch)
+        if writer_wins:
+            # Pause recovery after it observed absence but before it can publish failure.
+            put = recovery.log.put
+
+            async def race(*args, **kwargs):
+                resume.set()
+                await asyncio.gather(writer, return_exceptions=True)
+                return await put(*args, **kwargs)
+
+            with monkeypatch.context() as ctx:
+                ctx.setattr(recovery.log, "put", race)
+                with pytest.raises(Refused):
+                    await recovery.execute(command)
+        [result] = await recovery.execute(command)
+    finally:
+        resume.set()
+        outcome = await asyncio.gather(writer, return_exceptions=True)
+    assert sum(r["kind"] == "pod_tasks_v1" for r in await owner.log.replay()) == int(writer_wins)
+    assert result.state == ("completed" if writer_wins else "failed")
+    assert result.verified is writer_wins
+    assert isinstance(outcome[0], Refused)
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_personal_recovery_requires_authoritative_absence(owner, monkeypatch, legacy):
+    service, _ = await _review_personal(owner, monkeypatch)
+    status = Status(operation="status", conversation_id="A")
+    [review] = await service.execute(status)
+    await service.log.advance(review, state="saving", lease_until_ms=1, fenced_create=not legacy)
+    recovery, command = await _expired_approval(owner, monkeypatch)
+    if legacy:
+        [outcome] = await recovery.execute(command)
+        assert outcome.state == "unknown"
+    else:
+        with monkeypatch.context() as ctx:
+            ctx.setattr(recovery.personal, "get_task", AsyncMock(return_value=None))
+            ctx.setattr(owner.log, "replay_since", AsyncMock(side_effect=TimeoutError))
+            with pytest.raises(TimeoutError):
+                await recovery.execute(command)
+    [unresolved] = await recovery.execute(status)
+    assert unresolved.state == "unknown" and not unresolved.verified
+    assert unresolved.revision == command.revision
+    assert "fenced_create" not in unresolved.public()
+    assert not any(row["kind"] == "pod_tasks_v1" for row in await owner.log.replay())
+
+
+@pytest.mark.parametrize("recover", [False, True])
+async def test_personal_removal_after_read(owner, monkeypatch, recover):
+    import asyncio
+
+    service, command = await _review_personal(owner, monkeypatch)
+    effect_id = tasks.reviewed_task_id(command.proposal_id)
+    if recover:
+        with monkeypatch.context() as ctx:
+            ctx.setattr(service.personal, "get_task", AsyncMock(side_effect=asyncio.CancelledError))
+            with pytest.raises(asyncio.CancelledError):
+                await service.execute(command)
+        service, command = await _expired_approval(owner, monkeypatch)
+
+    get = service.personal.get_task
+
+    async def remove_after_read(owner_id, task_id):
+        row = await get(owner_id, task_id)
+        assert row and task_id == effect_id
+        assert await service.personal.remove_task(owner_id, task_id)
+        return row
+
+    monkeypatch.setattr(service.personal, "get_task", remove_after_read)
+    if recover:
+        with pytest.raises(Refused):
+            await service.execute(command)
+    else:
+        [result] = await service.execute(command)
+        assert result.state == "unknown"
+    [current] = await service.execute(Status(operation="status", conversation_id="A"))
+    assert current.state == "unknown" and not current.verified and not current.effect_id
+    assert await get("owner", effect_id) is None
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+async def test_existing_confirm_requires_visible_history(owner, monkeypatch, hidden):
+    child = Session(
+        app_name=APP,
+        user_id="owner",
+        id="empty",
+        state={"hussh:consent_invocations:bundle": ["shared"]},
+        events=[_message("shared", "one", "private")] if hidden else [],
+    )
+    assert await owner.sessions.commit_complete_snapshot(child, create=True)
+    service = tasks.ChatTasks(owner, "A")
+    key = dict(conversation_id="A", task_id=uuid4())
+    model = fixture_model(monkeypatch, [])
+    await service.execute(
+        Propose(**key, operation="propose", request="Read", child_conversation_id="empty")
+    )
+    [result] = await service.execute(Confirm(**key, operation="confirm", revision=1))
+    assert not model._user_texts
+    assert result.state == "failed" and not result.verified and not result.pending_review
+
+
+async def _review_note(service, monkeypatch, new_chat):
+    fixture_model(monkeypatch, [] if new_chat else ["first-user"])
+    key = dict(conversation_id="A", task_id=uuid4())
+    await service.execute(
+        Propose(
+            **key,
+            operation="propose",
+            request="Plan",
+            child_conversation_id=None if new_chat else "B",
+            scope="save_note",
+        )
+    )
+    [review] = await service.execute(Confirm(**key, operation="confirm", revision=1))
+    return key, review
+
+
+@pytest.mark.parametrize(
+    ("new_chat", "sources"),
+    [
+        (False, []),
+        (False, ["first-user", "first-user"]),
+        (False, ["shared-one"]),
+        (False, ["parent-only-user"]),
+        (True, ["first-user"]),
+    ],
+)
+async def test_approval_rejects_invalid_sources(owner, monkeypatch, new_chat, sources):
+    service = tasks.ChatTasks(owner, "A")
+    parent = await service.session("A")
+    await owner.sessions.append_event(parent, _message("parent-only", "user", "Parent"))
+    key, review = await _review_note(service, monkeypatch, new_chat)
+    invalid = await service.log.advance(review, source_message_ids=sources)
+    with pytest.raises(Refused):
+        await service.execute(
+            Approve(
+                **key,
+                operation="approve",
+                revision=invalid.revision,
+                proposal_id=invalid.pending_review.proposal_id,
+            )
+        )
+    assert await service.execute(Status(operation="status", conversation_id="A")) == [invalid]
+
+
+@pytest.mark.parametrize("new_chat", [True, False])
+async def test_approval_preserves_reviewed_sources_after_later_turns(owner, monkeypatch, new_chat):
+    service = tasks.ChatTasks(owner, "A")
+    sources = [] if new_chat else ["first-user"]
+    key, review = await _review_note(service, monkeypatch, new_chat)
+    child = await service.session(review.child_conversation_id)
+    for i in range(7):
+        await owner.sessions.append_event(child, _message(f"later{i}", "user", "Later"))
+    current = await service.session(review.child_conversation_id)
+    assert "first-user" not in str(tasks._excerpts(current))
+    [saved] = await service.execute(
+        Approve(
+            **key,
+            operation="approve",
+            revision=review.revision,
+            proposal_id=review.pending_review.proposal_id,
+        )
+    )
+    assert saved.state == "completed" and saved.verified and saved.source_message_ids == sources
+
+
+async def test_exact_task_lookup_reads_only_requested_owner_row_after_history_limit(
+    owner, monkeypatch
+):
+    service = tasks.ChatTasks(owner, "A")
+    ids = [uuid4() for _ in range(51)]
+    for key in ids:
+        row = tasks.Task(
+            operation="propose",
+            conversation_id="A",
+            task_id=key,
+            request="Plan",
+            owner_id=owner.owner,
+            pod_id=owner.hushh_id,
+            child_conversation_id="B",
+            new_chat=False,
+            expires_at_ms=0,
+            state="cancelled",
+        )
+        await service.log.put(row)
+    status = Status(operation="status", conversation_id="A")
+    recent = await service.execute(status)
+    assert len(recent) == 50 and ids[0] not in {row.task_id for row in recent}
+    read = Mock(wraps=service.log.open)
+    monkeypatch.setattr(service.log, "open", read)
+    [earlier] = await service.execute(status.model_copy(update={"task_id": ids[0]}))
+    assert earlier.task_id == ids[0] and read.call_count == 1
+    with pytest.raises(Refused):
+        await service.execute(status.model_copy(update={"task_id": uuid4()}))
+    with pytest.raises(Refused):
+        await tasks.ChatTasks(owner, "B").execute(
+            Status(operation="status", conversation_id="B", task_id=ids[0])
+        )

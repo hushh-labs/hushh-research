@@ -18,6 +18,7 @@ import {
   ChatTaskBusy,
   ChatTasksUnavailable,
   sendTaskCommand,
+  validTaskSources,
   type ChatTask,
   type TaskCommand,
   type TaskSession,
@@ -179,7 +180,10 @@ export default function ChatTasksDialog({
     setBusy((keys) => [...keys, key]);
     try {
       setAtCapacity(false);
-      const rows = await sendTaskCommand(session, command, controller.signal);
+      const rows = await sendTaskCommand(
+        session, command, controller.signal,
+        command.operation === "approve" ? tasks.find((t) => t.task_id === command.task_id) : undefined
+      );
       if (controller.signal.aborted) return;
       setTasks((previous) => mergeUpdates(previous, rows));
       const [task] = rows;
@@ -316,7 +320,12 @@ export default function ChatTasksDialog({
                   k.endsWith("/" + t.task_id) &&
                   !(k.startsWith("confirm/") && t.state === "running")
               );
-            const review = t.state === "pending_review" ? t.pending_review : null;
+            const sources = t.source_message_ids;
+            const validSources = validTaskSources(t);
+            const review = t.state === "pending_review" && validSources ? t.pending_review : null;
+            const completed = t.state === "completed" && t.verified;
+            const needsSources = t.state === "pending_review" || completed;
+            const invalidSources = needsSources && !validSources;
             return (
               <section
                 key={t.task_id}
@@ -327,7 +336,9 @@ export default function ChatTasksDialog({
                     {title ?? "Chat unavailable"}
                   </strong>
                   <span className="shrink-0 text-muted-foreground">
-                    {t.state === "pending_review" && t.scope === "create_task"
+                    {invalidSources
+                      ? "Sources unavailable"
+                      : t.state === "pending_review" && t.scope === "create_task"
                       ? "Review personal task"
                       : labels[t.state]}
                   </span>
@@ -345,12 +356,26 @@ export default function ChatTasksDialog({
                       : " Answer only."}
                   </p>
                 )}
+                {invalidSources && (
+                  <p role="alert">I couldn’t verify the source messages for this task.</p>
+                )}
+                {needsSources && validSources && !t.new_chat && (
+                  <details className="text-muted-foreground [overflow-wrap:anywhere]">
+                    <summary className="cursor-pointer">Source messages ({sources.length})</summary>
+                    <p>Chat ID: {t.child_conversation_id}</p>
+                    <ul>
+                      {sources.map((id) => (
+                        <li key={id}>{id}</li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
                 {review && (
                   <blockquote className="whitespace-pre-wrap [overflow-wrap:anywhere] border-l-2 pl-3">
                     {review.note}
                   </blockquote>
                 )}
-                {t.state === "completed" && t.verified && (
+                {completed && validSources && (
                   <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{t.result}</p>
                 )}
                 {editable(t) && edit?.id === t.task_id && (

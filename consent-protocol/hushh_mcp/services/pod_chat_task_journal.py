@@ -65,6 +65,7 @@ class Propose(Command):
 
 class Status(Command):
     operation: Literal["status"]
+    task_id: UUID | None = None
 
 
 class Revision(Command):
@@ -108,6 +109,8 @@ class Task(Propose):
     attempt: int = 0
     expires_at_ms: int
     lease_until_ms: int = 0
+    # Older workers could append without comparing the approval's log head.
+    fenced_create: bool = False
     state: Literal[
         "proposed",
         "running",
@@ -136,7 +139,8 @@ class Task(Propose):
 
     def public(self) -> dict:
         return self.model_dump(
-            mode="json", exclude={"operation", "owner_id", "pod_id", "lease_until_ms"}
+            mode="json",
+            exclude={"operation", "owner_id", "pod_id", "lease_until_ms", "fenced_create"},
         )
 
     def current(self) -> Task:
@@ -226,11 +230,13 @@ class Journal:
     def open(self, row: dict, key: str) -> str:
         return self.cipher.open(row, "task", owner_id=self.owner.owner, aad=self.aad(key))
 
-    async def snapshot(self) -> tuple[dict[UUID, Task], int]:
+    async def snapshot(self, *, task_id: UUID | None = None) -> tuple[dict[UUID, Task], int]:
         await self.owner.require_access()
         rows, seq = await self.owner.projection.chat_tasks.snapshot(
             self.owner.log, self.conversation_id
         )
+        if task_id is not None:
+            rows = {task_id: rows[task_id]} if task_id in rows else {}
         tasks = {}
         for key, data in rows.items():
             t = Task.model_validate_json(self.open(data, str(key)))
@@ -244,9 +250,15 @@ class Journal:
             tasks[key] = t.current()
         return tasks, seq
 
-    async def put(self, task: Task, previous: Task | None = None) -> Task:
+    async def put(
+        self, task: Task, previous: Task | None = None, *, observed_seq: int | None = None
+    ) -> Task:
         for _ in range(4):
             tasks, seq = await self.snapshot()
+            # Absence is evidence only at the exact head the recovery read.
+            # Never rebase a negative finding over a competing task creation.
+            if observed_seq is not None and seq != observed_seq:
+                raise Refused()
             held = tasks.get(task.task_id)
             if held != previous:
                 if (
@@ -260,7 +272,10 @@ class Journal:
             payload = dict(
                 task_id=key,
                 conversation_id=task.conversation_id,
-                **self.seal(task.model_dump_json(), key),
+                **self.seal(
+                    task.model_dump_json(exclude=None if task.fenced_create else {"fenced_create"}),
+                    key,
+                ),
             )
             await self.owner.require_access()
             try:
