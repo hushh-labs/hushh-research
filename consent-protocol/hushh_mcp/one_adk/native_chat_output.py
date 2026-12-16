@@ -44,6 +44,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_portfolio_picker_surface,
     build_portfolio_upload_surface,
     build_sensitive_code_surface,
+    build_stock_decision_surface,
     build_stock_preview_surface,
     build_vault_blob_release_surface,
     build_verified_advisors_surface,
@@ -100,6 +101,14 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "drive.connect",
         "contacts.connect",
         "consent.cancel_request",
+        "finance.review_portfolio_import",
+        "finance.commit_portfolio_artifact",
+    }
+)
+_STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
+    {
+        "finance.review_portfolio_import",
+        "finance.commit_portfolio_artifact",
     }
 )
 _CLIENT_DIRECTIVE_ACTION_ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,127}$")
@@ -205,6 +214,7 @@ def _validate_client_directive(
     # Mail metadata belongs only to the private review staged by the tool. Never
     # accept this capability from an inline model result or a generic action.
     mail_review = payload.get("type") == "gmail.create_todos"
+    action_key: str | None = None
     if mail_review:
         if (
             state_key != STATE_GMAIL_TODO_REVIEW
@@ -213,8 +223,17 @@ def _validate_client_directive(
             or "actionId" in payload
         ):
             return None
-    elif _extract_directive_action_key(payload) is None:
-        return None
+    else:
+        action_key = _extract_directive_action_key(payload)
+        if action_key is None:
+            return None
+        # Finance statement review and commit directives must originate strictly
+        # from server-authored session state_delta keys, never from inline MCP
+        # or tool function_response payloads.
+        if action_key in _STATE_PROVENANCE_DIRECTIVE_ACTIONS:
+            expected_state_key = f"{STATE_PENDING_DIRECTIVE}:{action_key}"
+            if state_key != expected_state_key or kind != "action":
+                return None
     try:
         sanitized = _sanitize_directive_value(payload)
     except ValueError:
@@ -1134,6 +1153,33 @@ def _finance_tool_a2ui_surfaces(
                 else None,
             )
         )
+
+    elif (
+        tool_name == "run_stock_debate"
+        and status == "ok"
+        and isinstance(payload.get("artifact_version"), int)
+        and str(payload.get("artifact_id") or "").startswith("kai_committee_")
+        and str(payload.get("decision") or "").upper() in {"BUY", "HOLD", "REDUCE"}
+    ):
+        # Promote only real persisted Wave 2 AlphaAgents ADK committee receipts;
+        # legacy synthetic payloads (e.g. kai_decision_*) stay refused.
+        ticker = str(payload.get("ticker") or "").strip().upper()
+        if ticker:
+            as_of = str(payload.get("as_of") or "").strip()[:19]
+            surfaces.append(
+                build_stock_decision_surface(
+                    ticker=ticker,
+                    decision=str(payload.get("decision") or "HOLD").upper(),
+                    conviction=float(payload.get("conviction") or 0.65),
+                    company_name=str(payload.get("company_name") or ticker),
+                    price_label=_format_spot_price(payload.get("price")),
+                    change_label=_format_change_pct(payload.get("change_percent_today")),
+                    as_of_label=f"As of {as_of}" if as_of else None,
+                    summary=str(payload.get("summary") or ""),
+                    pillars=payload.get("pillars") or (),
+                    artifact_id=str(payload.get("artifact_id") or "") or None,
+                )
+            )
 
     elif (tool_name in _FINANCE_VERDICT_TOOLS and status == "ok") or (
         tool_name == "run_stock_debate" and status in {"preview_only", "partial"}
