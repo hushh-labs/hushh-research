@@ -2,6 +2,10 @@
 
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import {
+  MorphyCombobox,
+  type MorphyComboboxOption,
+} from "@/lib/morphy-ux/ui/searchable-combobox";
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON, type MailDraft } from "@/lib/calendar/calendar-invitation-replies";
@@ -140,6 +144,13 @@ export function WithdrawSheet({ organizerFirst, label, busy, onWithdraw, onClose
   </Sheet>;
 }
 
+const EMAIL_MEETING_LENGTH_OPTIONS: readonly MorphyComboboxOption[] = [
+  { value: "15", label: "15 minutes" },
+  { value: "30", label: "30 minutes" },
+  { value: "45", label: "45 minutes" },
+  { value: "60", label: "60 minutes" },
+];
+
 /** A meeting an email suggested: the original words, and a reviewed way to add it or let it go. */
 export function EmailMeetingSheet({ meeting, zone, busy, notice, onAdd, onDismiss, onClose }: {
   meeting: EmailMeeting; zone: string; busy: boolean; notice: string | null;
@@ -148,6 +159,14 @@ export function EmailMeetingSheet({ meeting, zone, busy, notice, onAdd, onDismis
   const field = useId();
   const start = Date.parse(meeting.startAt);
   const [minutes, setMinutes] = useState(meeting.durationMinutes ? String(meeting.durationMinutes) : "");
+  const lengthOptions =
+    meeting.durationMinutes &&
+    !EMAIL_MEETING_LENGTH_OPTIONS.some((opt) => opt.value === String(meeting.durationMinutes))
+      ? [
+          { value: String(meeting.durationMinutes), label: `${meeting.durationMinutes} minutes` },
+          ...EMAIL_MEETING_LENGTH_OPTIONS,
+        ]
+      : EMAIL_MEETING_LENGTH_OPTIONS;
   return <Sheet title="Meeting from email" onClose={onClose} busy={busy}
     footer={<>
       <button type="submit" form={`${field}-form`} className={styles.primary} disabled={busy || !minutes}>Add to Schedule</button>
@@ -161,10 +180,14 @@ export function EmailMeetingSheet({ meeting, zone, busy, notice, onAdd, onDismis
     {meeting.request.source_excerpt ? <blockquote className={styles.quote}>{meeting.request.source_excerpt}</blockquote> : null}
     <form id={`${field}-form`} className={styles.form} onSubmit={event => { event.preventDefault(); if (minutes) onAdd(Number(minutes)); }}>
       <label htmlFor={field}>Length</label>
-      <select id={field} required disabled={busy} value={minutes} onChange={event => setMinutes(event.target.value)}>
-        {meeting.durationMinutes ? null : <option value="">Choose</option>}
-        <option value="15">15 minutes</option><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option>
-      </select>
+      <MorphyCombobox
+        id={field}
+        disabled={busy}
+        placeholder="Choose"
+        value={String(minutes)}
+        onValueChange={(val) => setMinutes(String(Number(val)))}
+        options={lengthOptions}
+      />
       <p className={styles.hint}>{`${zone === meeting.timeZone ? "" : `The email says ${meeting.timeZone}. `}Adding it opens a review that checks every connected calendar before anything is booked.`}</p>
     </form>
     <Notice text={notice} />

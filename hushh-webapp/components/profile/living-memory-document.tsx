@@ -181,10 +181,10 @@ function LiveMirrorPanel({ view, title }: { view: LiveMirrorView; title: ReactNo
       {title}
       <StatusLine status={liveMirrorStatus(view.overall, view)} />
       <Tabs defaultValue="facts" className="min-w-0 gap-3">
-        <TabsList className="w-full">
-          <TabsTrigger value="facts" className="min-h-11">Facts</TabsTrigger>
-          <TabsTrigger value="history" className="min-h-11">History</TabsTrigger>
-          <TabsTrigger value="preview" className="min-h-11">Preview</TabsTrigger>
+        <TabsList className="grid w-full grid-cols-3">
+          <TabsTrigger value="facts">Facts</TabsTrigger>
+          <TabsTrigger value="history">History</TabsTrigger>
+          <TabsTrigger value="preview">Preview</TabsTrigger>
         </TabsList>
         <TabsContent value="facts" className="min-w-0">
           {conflicts.length > 0 ? (

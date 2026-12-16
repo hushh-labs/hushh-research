@@ -775,6 +775,7 @@ async def test_finance_semantic_prerouter_baking_principle9_and_prefetch_cancell
     debate_decision = await router.classify("run a full debate on AAPL")
     assert debate_decision.route_id == "finance.stock_verdict_debate"
     assert debate_decision.thinking_level == "MEDIUM"
+    assert "FinanceStockPreview for confirmation" in debate_decision.layer3_slice
 
     wallet_decision = await router.classify("can I sync Apple Pay?")
     assert wallet_decision.route_id == "finance.wallet_cards"
@@ -1180,7 +1181,7 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
         == "PortfolioOptimizerSurface"
     )
 
-    # Stock debate returns DecisionCard + artifact_id and auto-projects FinanceStockDecision.
+    # Public research can prepare a preview. Only the confirmed workflow runs a debate.
     monkeypatch.setattr(
         fdt,
         "get_cached_stock_verdict",
@@ -1193,6 +1194,7 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
                     "price": 127.95,
                     "pe_ratio": 42.5,
                     "market_cap": 3_150_000_000_000.0,
+                    "source": "fixture",
                     "change_percent_today": 1.9,
                     "as_of": "2026-12-11T20:55:24Z",
                 },

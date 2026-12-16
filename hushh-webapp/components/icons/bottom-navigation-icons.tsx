@@ -3,14 +3,14 @@
 import { type ComponentType } from "react";
 import definitions from "./bottom-navigation-icons.json";
 import {
-  MessageCircle, Grid2x2, Compass, Newspaper, Search, Sparkle,
+  MessageCircle, Grid2x2, Compass, Newspaper, Search,
   type CanonicalIconProps,
 } from "./legacy-ui-icons";
 
 // Presentation only. Routes, order and actions remain in app-bottom-nav.ts.
 export type BottomNavigationIconKey = keyof typeof definitions;
 const glyphs: Record<string, ComponentType<CanonicalIconProps>> = {
-  ChatCircle: MessageCircle, Sparkle, SquaresFour: Grid2x2, Compass, Newspaper,
+  ChatCircle: MessageCircle, SquaresFour: Grid2x2, Compass, Newspaper,
   MagnifyingGlass: Search,
 };
 

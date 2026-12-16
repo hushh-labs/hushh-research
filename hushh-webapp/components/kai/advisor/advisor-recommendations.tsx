@@ -6,6 +6,7 @@ import { KaiControlSurface } from "@/components/app-ui/kai-control-surface";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { Input } from "@/components/ui/input";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { BarChart3, Landmark, FileText, Map as MapPinIcon, ScrollText } from "@/components/icons";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { KaiProfileService } from "@/lib/services/kai-profile-service";
@@ -42,6 +43,11 @@ export const ADVISOR_LOCATION_COUNTRIES = [
 ] as const;
 
 export type AdvisorCountryCode = (typeof ADVISOR_LOCATION_COUNTRIES)[number]["code"];
+
+export const ADVISOR_LOCATION_COUNTRY_OPTIONS = ADVISOR_LOCATION_COUNTRIES.map((option) => ({
+  value: option.code,
+  label: option.label,
+}));
 
 export type AppliedAdvisorLocation =
   | { kind: "postal"; country: AdvisorCountryCode; postalCode: string; radiusMiles: number }
@@ -914,19 +920,15 @@ export function AdvisorRecommendations({
             </ShellActionSurface>
           </div>
           <div className={styles.recommendLocationGrid}>
-            <select
+            <MorphyCombobox
               aria-label="Advisor country"
+              searchPlaceholder="Search country..."
               value={controller.country}
-              onChange={(event) =>
-                controller.setCountry(event.target.value as AdvisorCountryCode)
+              onValueChange={(next) =>
+                controller.setCountry(next as AdvisorCountryCode)
               }
-            >
-              {ADVISOR_LOCATION_COUNTRIES.map((option) => (
-                <option key={option.code} value={option.code}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              options={ADVISOR_LOCATION_COUNTRY_OPTIONS}
+            />
             <Input
               aria-label="Recommendation postal code"
               placeholder={controller.countryMeta.placeholder}

@@ -58,7 +58,9 @@ export default function PuppyOnePage() {
         {isPuppyLiveOnBuild() ? (
           <PuppyOneSurface className="px-0 pt-0 sm:px-0" />
         ) : (
-          <p role="status" className="py-6 text-center text-muted-foreground">Puppy One is coming soon</p>
+          <p role="status" className="py-6 text-center text-sm text-muted-foreground">
+            Available soon for your Mac.
+          </p>
         )}
       </AppPageContentRegion>
     </AppPageShell>
