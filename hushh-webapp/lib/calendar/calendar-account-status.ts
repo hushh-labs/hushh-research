@@ -1,4 +1,4 @@
-import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
+import type { CalendarDisconnectReview, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 
 /** Ceiling any runtime may advertise. A runtime that admits fewer reports a smaller `account_limit`. */
 export const MAX_CALENDAR_ACCOUNTS = 3;
@@ -28,4 +28,10 @@ export function calendarDirectiveAccountId(payload: Record<string, unknown>): st
   const value = payload.accountId;
   if (value === undefined) return "default";
   return typeof value === "string" && value.trim().length > 0 && value.length <= 128 ? value : null;
+}
+
+/** What the owner reviews before removing a Calendar account, taken from the status they are looking at. */
+export function calendarDisconnectReview(status: GoogleCalendarStatus | null | undefined, accountId: string): CalendarDisconnectReview {
+  const account = status?.accounts?.find(item => item.account_id === accountId);
+  return { credentialId: account?.credential_id ?? null, email: account?.google_email ?? (accountId === "default" ? status?.google_email ?? null : null), legacy: status?.account_list === "legacy" };
 }
