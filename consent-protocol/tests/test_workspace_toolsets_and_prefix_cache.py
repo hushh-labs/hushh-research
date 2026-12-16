@@ -144,7 +144,8 @@ async def test_provider_cues_follow_explicit_workspace_toolsets(monkeypatch, run
     assert ("gmail_search_mail" in blocks.context) is gmail
     assert ("call get_current_time first" in blocks.volatile) is gmail
     assert ("inspect_selected_drive_files" in blocks.context) is drive
-    assert "ask_documents_agent" in blocks.context
+    assert ("call ask_documents_agent" in blocks.context) is (not pod)
+    assert ("read_google_drive" in blocks.context) is (pod and drive)
     assert "ask_email_agent" in blocks.context
     assert ("EMAIL ADDRESSING" in blocks.legacy_draft) is gmail
     assert ("OWNER-SELECTED DRIVE RESULT" in blocks.volatile) is (drive and not pod)
@@ -213,7 +214,7 @@ async def test_calendar_only_pod_preserves_turn_clock_and_specialists(
     agent_tree.inject_dynamic_turn_context_before_model(ctx, request)
     prompt += "".join(part.text for content in request.contents for part in content.parts)
     assert lookup.await_count == (0 if explicit else 3)
-    assert "ask_email_agent" in prompt and "ask_documents_agent" in prompt
+    assert "ask_email_agent" in prompt and "call ask_documents_agent" not in prompt
     assert "Calendar and Contacts tools are active" not in prompt
     if explicit:
         assert "mail_sender_ordinal" not in prompt and "gmail_search_mail" not in prompt
