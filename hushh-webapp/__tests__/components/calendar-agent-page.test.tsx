@@ -247,6 +247,8 @@ describe("CalendarAgentPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
 
     await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledOnce());
+    // The removal names the account the owner reviewed, not whichever login the agent lists first.
+    expect(mocks.disconnect).toHaveBeenCalledWith("firebase-token", "calendar-user", "default", { credentialId: null, email: "default@example.com", legacy: false });
     expect(mocks.captureAttempt).toHaveBeenCalledExactlyOnceWith("calendar.connection.disconnect", "calendar-user");
     expect(mocks.attemptStarted).toHaveBeenCalledOnce();
     expect(mocks.attemptSettled).not.toHaveBeenCalled();
@@ -258,6 +260,35 @@ describe("CalendarAgentPage", () => {
     expect(screen.getByRole("button", { name: "Add Calendar account" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try Calendar Agent with One" })).toBeTruthy();
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
+  });
+
+  it("keeps the dialog open and asks again when the reviewed account changed before the owner confirmed", async () => {
+    const login = (id: string, email: string, credential: string) => ({
+      account_id: id, google_email: email, status: "connected" as const, connected: true, access_level: "manage" as const,
+      calendar_list_access: true, credential_id: credential,
+    });
+    const statusOf = (accounts: ReturnType<typeof login>[]) => ({
+      configured: true, connected: true, status: "connected", google_email: accounts[0].google_email, access_level: "manage", scope_csv: "", accounts,
+    });
+    const other = login("b".repeat(32), "second@example.com", "c2");
+    let current = statusOf([login("default", "first@example.com", "c1"), other]);
+    mocks.status.mockImplementation(async () => current);
+
+    render(<CalendarAgentPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Calendar" }));
+    expect(await screen.findByText(/first@example\.com will be disconnected/)).toBeTruthy();
+    // Before the owner confirms, the agent's primary becomes the second login. Nothing is removed.
+    current = statusOf([login("default", "second@example.com", "c2"), login("a".repeat(32), "first@example.com", "c1")]);
+    mocks.disconnect.mockRejectedValueOnce(new GoogleCalendarError("This Calendar account changed. Review it again before disconnecting.", "calendar_connection_changed", 409));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledWith("firebase-token", "calendar-user", "default", { credentialId: "c1", email: "first@example.com", legacy: false }));
+    // The dialog now names the account as it is, and the owner has to confirm it again.
+    expect(await screen.findByText(/second@example\.com will be disconnected/)).toBeTruthy();
+    expect(mocks.disconnect).toHaveBeenCalledOnce();
+    mocks.disconnect.mockResolvedValueOnce(statusOf([login("default", "first@example.com", "c1")]));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+    await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledTimes(2));
+    expect(mocks.disconnect).toHaveBeenLastCalledWith("firebase-token", "calendar-user", "default", { credentialId: "c2", email: "second@example.com", legacy: false });
   });
 
   it("opens One chat for a connected read-only Calendar", async () => {
@@ -547,7 +578,7 @@ describe("CalendarAgentPage", () => {
     render(<CalendarAgentPage journeyVariant={journeyVariant} />);
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect Calendar" }));
     fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
-    await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledWith("firebase-token", "calendar-user"));
+    await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledWith("firebase-token", "calendar-user", "default", { credentialId: null, email: "owner@example.com", legacy: false }));
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
     await act(async () => settleDisconnect({ configured: true, connected: false, status: "disconnected", scope_csv: "" }));
     const connect = await waitForConnectButton();
