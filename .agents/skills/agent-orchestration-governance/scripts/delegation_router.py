@@ -503,7 +503,8 @@ def route_delegation(
         auto_spawn_authorized=effective_auto_allowed,
         auto_spawn_source=auto_source,
         should_delegate=should_delegate,
-        parent_authority="branch, patch, approval, merge, deploy, secrets, and final decision remain parent-only",
+        parent_authority="branch operations, approval, merge, deploy, secrets and final decision remain parent-only. "
+                         "Routed specialists are read-only. Only explicitly authorized isolated workers may edit disjoint files.",
         reasons=reasons,
         lanes=lanes,
     )
