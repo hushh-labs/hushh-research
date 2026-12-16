@@ -111,6 +111,8 @@ interface VaultFlowProps {
   onCreateBusyChange?: (busy: boolean) => void;
   /** Setup-only visual layout; vault creation and recovery remain unchanged. */
   setupPresentation?: boolean;
+  /** Inline step presentation inside the 4-step onboarding card; avoids dialog scroll clamping. */
+  inlinePresentation?: boolean;
   enableGeneratedDefault?: boolean;
   /** Hard gates own the automatic passkey ceremony when surfaces overlap. */
   isHardGate?: boolean;
@@ -135,7 +137,7 @@ const VAULT_ESCAPE_LINK_CLASS =
 const VAULT_INPUT_SHELL_CLASS =
   "flex h-14 items-center gap-3 rounded-[var(--app-input-radius)] border-[1.5px] bg-black/[0.02] px-4 dark:bg-white/[0.04]";
 const VAULT_INPUT_CONTROL_CLASS =
-  "h-full min-h-11 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-[16px] text-foreground caret-[color:var(--app-accent)] outline-none shadow-none focus-visible:border-transparent focus-visible:ring-0 placeholder:text-foreground/35";
+  "h-full min-h-11 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0 text-[16px] text-foreground caret-[color:var(--app-accent)] outline-none shadow-none focus-visible:border-transparent focus-visible:ring-0 placeholder:text-foreground/35 [&::-ms-clear]:hidden [&::-ms-reveal]:hidden";
 const VAULT_INPUT_VISIBILITY_CLASS =
   "inline-flex size-11 shrink-0 items-center justify-center text-foreground/50 transition-colors hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--app-accent)]";
 const VAULT_FIELD_STACK_CLASS = "space-y-[var(--app-form-field-gap)]";
@@ -306,6 +308,7 @@ function OwnerVaultFlow({
   onRecoveryKeyDisclosureChange,
   onCreateBusyChange,
   setupPresentation = false,
+  inlinePresentation = false,
   enableGeneratedDefault = false,
   isHardGate = false,
   allowVaultCreation = true,
@@ -1987,7 +1990,7 @@ function OwnerVaultFlow({
       step: nativeStep as NativeVaultGateFields["step"],
       title: step === "create" ? "Set a lock" : step === "unlock" ? "Unlock One" :
         step === "recovery" && recoveryKey ? "Save your recovery key" : step === "recovery" ? "Enter recovery key" : "Enable quicker unlock?",
-      description: step === "create" ? "Only you can open what you save." : step === "unlock"
+      description: step === "create" ? "Encrypts your vault and approves live requests. Not even hussh can read it." : step === "unlock"
         ? shouldShowPassphraseUnlock ? "Enter your password." : "Confirm with your device."
         : step === "recovery" && recoveryKey ? "Keep it somewhere only you can reach."
         : step === "recovery" ? "Use this if your password is unavailable." : "Your password and recovery key still work.",
@@ -2098,9 +2101,9 @@ function OwnerVaultFlow({
         data-vault-flow-step={step}
         className={cn(
           "space-y-4 overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
-          setupPresentation
+          setupPresentation || inlinePresentation
             ? "w-full overflow-visible px-0 py-0"
-            : "max-h-[var(--vault-available-height,min(640px,calc(90svh-3rem-var(--kb-height,0px))))] overflow-y-auto px-5 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] pt-1 sm:px-7",
+            : "max-h-[var(--vault-available-height,min(640px,calc(90svh-3rem-var(--kb-height,0px))))] overflow-y-auto px-5 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))] pt-2 sm:px-7",
         )}
       >
           {step === "setup_required" && (
@@ -2120,7 +2123,14 @@ function OwnerVaultFlow({
           {step === "create" && (
             <form
               data-vault-create-form
-              className={cn("space-y-3", setupPresentation ? "w-full max-w-none" : "mx-auto max-w-[21rem]")}
+              className={cn(
+                "space-y-4",
+                setupPresentation
+                  ? "w-full max-w-none"
+                  : inlinePresentation
+                    ? "mx-auto w-full max-w-[24rem]"
+                    : "mx-auto max-w-[21rem]",
+              )}
               onSubmit={handleCreatePassphraseSubmit}
               onKeyDown={(event) => {
                 if (event.key !== "Enter" || !(passphraseComposingRef.current || confirmPassphraseComposingRef.current ||
@@ -2147,9 +2157,7 @@ function OwnerVaultFlow({
                    is merely how. The fields below still say "Password",
                    which is where that word belongs. */
                 title="Set a lock"
-                // Carries the promise the removed "private place" invitation
-                // screen used to make, on the step that actually needs it.
-                description="Only you can open what you save."
+                description="Encrypts your vault and approves live requests. Not even hussh can read it."
                 setupPresentation={setupPresentation}
               />
               <div className={VAULT_FIELD_STACK_CLASS}>
@@ -2265,19 +2273,19 @@ function OwnerVaultFlow({
                 <label
                   data-vault-quick-unlock-option
                   htmlFor="vault-quick-unlock"
-                  className="flex items-center gap-3 rounded-2xl border border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-tint)] px-4 py-3 text-left"
+                  className="flex items-center gap-3 rounded-2xl border border-black/[0.08] bg-black/[0.025] px-4 py-3.5 text-left dark:border-white/[0.10] dark:bg-white/[0.04]"
                 >
                   <Icon
-                    icon={isPasskeyQuickUnlock ? Key : Fingerprint}
-                    size={18}
-                    className="shrink-0 text-[color:var(--app-accent-deep)]"
+                    icon={Fingerprint}
+                    size={20}
+                    className="shrink-0 text-[color:var(--app-accent)]"
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block type-subhead font-medium text-foreground">
                       Also unlock with {setupPresentation && isPasskeyQuickUnlock ? "a passkey" : createQuickUnlockLabel}
                     </span>
                     <span className="block type-footnote leading-snug text-muted-foreground">
-                      Your password and recovery key still work.
+                      Your password still works anytime.
                     </span>
                   </span>
                   <Switch
@@ -2578,7 +2586,13 @@ function OwnerVaultFlow({
           {step === "recovery" && recoveryKey ? (
             <div
               data-vault-recovery-key
-              className={cn(setupPresentation ? "w-full max-w-none" : "mx-auto max-w-[21rem] space-y-4")}
+              className={cn(
+                setupPresentation
+                  ? "w-full max-w-none"
+                  : inlinePresentation
+                    ? "mx-auto w-full max-w-[24rem] space-y-4"
+                    : "mx-auto max-w-[21rem] space-y-4",
+              )}
             >
               <VaultFlowHeader
                 user={user}

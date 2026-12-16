@@ -54,7 +54,7 @@ export const CORE_AGENT_MARKDOWN_META: Record<
   "memory.md": {
     id: "memory.md",
     title: "memory.md",
-    subtitle: "Facts, preferences, and durable commitments.",
+    subtitle: "Auto-saved facts, preferences, and commitments (editable anytime).",
   },
   "identity.md": {
     id: "identity.md",
@@ -159,14 +159,16 @@ export function defaultCoreAgentMarkdown(
   if (id === "memory.md") {
     return `# Memory
 
+> Auto-save is ON by default. ${resolvedAgentName} automatically captures and encrypts durable facts, preferences, and commitments from your conversations, and you can inspect or edit anything here anytime.
+
 ## Facts
-- Keep durable facts and background context you want ${resolvedAgentName} to remember across sessions.
+- Durable facts and background context ${resolvedAgentName} remembers across sessions.
 
 ## Preferences
-- Note lasting personal or workflow preferences.
+- Lasting personal or workflow preferences captured automatically or added by you.
 
 ## Commitments
-- Track ongoing goals, schedules, or standing instructions.
+- Ongoing goals, schedules, and standing instructions.
 `;
   }
 

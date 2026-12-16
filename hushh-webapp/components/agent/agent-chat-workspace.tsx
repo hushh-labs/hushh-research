@@ -99,9 +99,12 @@ import {
   type NativeAttachRequest,
 } from "@/components/agent/agent-attachment-composer";
 import {
+  dismissVirtualKeyboardOnSubmit,
   downloadChatAttachment,
   fetchChatAttachmentBytes,
   humanizeAttachmentError,
+  isHusshReferenceAttachment,
+  resolveHusshReferenceHref,
   type AgentMediaAttachment,
   type PendingChatAttachment,
 } from "@/lib/agent/chat-attachments";
@@ -339,6 +342,7 @@ import { saveOneName } from "@/lib/agent/one-name-preference-writer";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import {
   ChatOnboardingDailyTip,
+  ChatOnboardingNotificationCard,
   ChatOnboardingTurns,
   turnsForSlot,
   type ChatOnboardingBubbleMessage,
@@ -2909,10 +2913,17 @@ export function AgentChatWorkspace({
   const [chatFilePreview, setChatFilePreview] =
     useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>(null);
   const handlePreviewDraftAttachment = useCallback(async (item: PendingChatAttachment) => {
+    const referenceHref = resolveHusshReferenceHref(item);
+    if (referenceHref) {
+      router.push(referenceHref);
+      return;
+    }
     try {
       let bytes: Uint8Array;
       let resolvedMime = item.mimeType;
-      if (item.file) {
+      if (item.inlineText !== undefined) {
+        bytes = new TextEncoder().encode(item.inlineText);
+      } else if (item.file) {
         bytes = new Uint8Array(await item.file.arrayBuffer());
       } else if (item.fileId) {
         const fetched = await fetchChatAttachmentBytes({ fileId: item.fileId });
@@ -2940,7 +2951,7 @@ export function AgentChatWorkspace({
     } catch (error) {
       toast.error(humanizeAttachmentError(error));
     }
-  }, []);
+  }, [router]);
   const directStatementImport = useSyncExternalStore(
     subscribeChatStatementImport,
     readChatStatementImport,
@@ -3650,7 +3661,8 @@ export function AgentChatWorkspace({
   useEffect(() => {
     if (welcomePromptSetInitializedRef.current) return;
     welcomePromptSetInitializedRef.current = true;
-    setWelcomePromptSetIndex(getWelcomePromptSetIndex(null));
+    // Start on Set 0 (Default First-Run Curiosity + Everyday Mix); subsequent New chat actions rotate sets.
+    setWelcomePromptSetIndex(0);
   }, []);
 
   const applyCachedHistorySnapshot = useCallback(
@@ -5418,23 +5430,23 @@ export function AgentChatWorkspace({
                   : null;
             const feedBody = humanizeConsentDescription(rawFeedBody);
             const isPersonalAgentStanding = Boolean(
-              rawScopeLabel && /personal agent standing read|nav-governed/i.test(rawScopeLabel),
+              (rawScopeLabel && /personal agent standing read|nav-governed/i.test(rawScopeLabel)) ||
+                (rawFeedBody && /personal agent standing read|nav-governed/i.test(rawFeedBody)) ||
+                (feedTitle && /personal agent standing read|nav-governed/i.test(feedTitle)),
             );
-            const headline = isPersonalAgentStanding
-              ? "Information shared with One"
-              : actor && scopeLabel
+            if (isPersonalAgentStanding) continue;
+            const headline =
+              actor && scopeLabel
                 ? `${actor} shared ${scopeLabel}`
                 : actor
                   ? `${actor} approved your request`
                   : feedTitle || "Information shared with you";
-            const detailParts = isPersonalAgentStanding
-              ? [scopeLabel || "One can read your private memory when you ask."]
-              : [
-                  !headline.includes(scopeLabel ?? "\u0000") ? scopeLabel : null,
-                  durationLabel,
-                  feedBody && feedBody !== headline ? feedBody : null,
-                  "Available to view on this device",
-                ].filter(Boolean);
+            const detailParts = [
+              !headline.includes(scopeLabel ?? "\u0000") ? scopeLabel : null,
+              durationLabel,
+              feedBody && feedBody !== headline ? feedBody : null,
+              "Available to view on this device",
+            ].filter(Boolean);
             appendStreamItem(
               {
                 id: `feed:${item.id}`,
@@ -7604,10 +7616,15 @@ export function AgentChatWorkspace({
     const mediaAttachments = options.mediaAttachments ?? [];
     if ((!text && attachments.length === 0 && mediaAttachments.length === 0) || !hasChatAccess || !applicationOwnerId) return;
     // The whole turn as the person supplied it (typed text, then any pasted
-    // attachment). On-device lanes that read the turn whole -- private-memory
-    // lookup and memory capture -- use this. The wire and the transcript keep
-    // the attachment separate from the typed text.
-    const turnSourceText = composeTurnSourceText(text, attachments);
+    // attachment or inline reference snapshot). On-device lanes that read the
+    // turn whole -- private-memory lookup and secret-span guard -- use this.
+    const inlineReferenceCheckAttachments = mediaAttachments
+      .filter((item) => Boolean(item.inlineText))
+      .map((item) => createAgentTextAttachment(item.inlineText ?? "", item.name));
+    const turnSourceText = composeTurnSourceText(text, [
+      ...attachments,
+      ...inlineReferenceCheckAttachments,
+    ]);
     // Last line before the model: a composer turn arrives here with protected
     // values already handled locally and replaced by placeholders
     // (keepSecretsFromTurn). Any other path that still carries a raw value
@@ -11905,7 +11922,10 @@ export function AgentChatWorkspace({
           connectorContinueBusyRef.current.size === 0 && !responseActionBusy) {
         const taken = chatOnboarding.answerNameFromText(typedText);
         if (taken !== "ignored") {
-          if (taken === "answered") setInput("");
+          if (taken === "answered") {
+            setInput("");
+            dismissVirtualKeyboardOnSubmit(composerTextareaRef.current);
+          }
           submitOptions?.onSettled?.(taken === "answered");
           return;
         }
@@ -11913,11 +11933,13 @@ export function AgentChatWorkspace({
       const renamed = parseOneRenameRequest(typedText);
       if (renamed && isVaultUnlocked && applicationOwnerId && !isChatLoading && !isStreaming) {
         setInput("");
+        dismissVirtualKeyboardOnSubmit(composerTextareaRef.current);
         void renamePrivateAgentFromChat(renamed);
         submitOptions?.onSettled?.(true);
         return;
       }
     }
+    dismissVirtualKeyboardOnSubmit(composerTextareaRef.current);
     const locationShareSubmission = Symbol("location-composer");
     // Enter (form submit) and the Send button both land here, so both bring
     // One's pending turn into view. The button used to call this directly
@@ -12035,13 +12057,24 @@ export function AgentChatWorkspace({
     onRefused?: () => void;
   }) => {
     const chatEpoch = chatSessionRef.current.value;
-    const kept = await keepSecretsFromTurn([typedText, ...attachments.map((item) => item.text)]);
+    const kept = await keepSecretsFromTurn([
+      typedText,
+      ...attachments.map((item) => item.text),
+      ...mediaAttachments.map((item) => item.inlineText ?? ""),
+    ]);
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
     if (!kept || isSuggestionCurrent?.() === false) {
       onRefused?.();
       return false;
     }
-    const [submittedText = "", ...attachmentTexts] = kept;
+    const [submittedText = "", ...restTexts] = kept;
+    const attachmentTexts = restTexts.slice(0, attachments.length);
+    const mediaInlineTexts = restTexts.slice(attachments.length);
+    const sanitizedMediaAttachments = mediaAttachments.map((item, index) =>
+      item.inlineText !== undefined && mediaInlineTexts[index] !== item.inlineText
+        ? { ...item, inlineText: mediaInlineTexts[index] ?? "" }
+        : item,
+    );
     const activeLocation = locationReply.current;
     const lastLocationAnswer = messagesRef.current.findLast(message => message.role === "assistant");
     if (directLocationComposer && submittedText === typedText && !attachments.length && locationChatScreenActive.current &&
@@ -12110,7 +12143,7 @@ export function AgentChatWorkspace({
       deferPkmContext: fromPaste,
       driveSearchSelection,
       attachments: submittedAttachments,
-      mediaAttachments,
+      mediaAttachments: sanitizedMediaAttachments,
       offerToLiveTurn,
     });
     return true;
@@ -12576,9 +12609,14 @@ export function AgentChatWorkspace({
       slot={slot}
       onCompletionShown={revealOnboardingStarters}
       completion={responseControls === "starters" && !voiceActive && !isPuppySurface && hasChatAccess && isVaultUnlocked ? (
-        <AgentPromptSuggestions prompts={welcomePrompts}
-          disabled={suggestionsDisabled}
-          onPromptSelect={handleWelcomePromptSelect} />
+        <div className="space-y-3">
+          <ChatOnboardingNotificationCard userId={applicationOwnerId} />
+          <AgentPromptSuggestions
+            prompts={getWelcomePrompts(0)}
+            disabled={suggestionsDisabled}
+            onPromptSelect={handleWelcomePromptSelect}
+          />
+        </div>
       ) : undefined}
       gmailConnected={Boolean(onboardingGmail.status?.connected &&
         !onboardingGmail.status.revoked && !onboardingGmail.status.needs_reauth)}
@@ -15067,6 +15105,25 @@ export function AgentChatWorkspace({
                     conversations={puppyConversations}
                     activeConversationId={puppyConversationId}
                     onCreateConversation={handleCreateNewPuppyChat}
+                    vaultUnlocked={isVaultUnlocked}
+                    vaultKey={vaultKey}
+                    vaultOwnerToken={vaultOwnerToken}
+                    pendingReferenceAttachments={pendingMediaAttachments.filter((item) =>
+                      isHusshReferenceAttachment(item),
+                    )}
+                    readyReferenceAttachments={readyMediaAttachments.filter((item) =>
+                      isHusshReferenceAttachment(item),
+                    )}
+                    onSelectReferenceFile={handleSelectOneFile}
+                    onRemoveReferenceAttachment={handleRemoveMediaAttachment}
+                    onClearReferenceAttachments={() => {
+                      for (const item of pendingMediaAttachments) {
+                        if (isHusshReferenceAttachment(item)) {
+                          handleRemoveMediaAttachment(item.localId);
+                        }
+                      }
+                    }}
+                    onRequireVault={() => setVaultDialogOpen(true)}
                   />
                 ) : isPuppySurface ? (
                   <section
@@ -17257,17 +17314,13 @@ export function AgentChatWorkspace({
                           event.preventDefault();
                           if ((event.metaKey || event.ctrlKey) && canInterruptAndSend && canSend) {
                             void sendImmediately(undefined, event.nativeEvent.isTrusted);
-                            if (Capacitor.isNativePlatform()) event.currentTarget.blur();
+                            dismissVirtualKeyboardOnSubmit(event.currentTarget);
                             return;
                           }
                           if (canSend) {
                             const composer = event.currentTarget;
                             composer.form?.requestSubmit();
-                            // On a phone, sending puts the keyboard away so
-                            // the reply has the screen (founder report,
-                            // 2026-09-22: Enter left it up). The desktop
-                            // keeps focus for the next message.
-                            if (Capacitor.isNativePlatform()) composer.blur();
+                            dismissVirtualKeyboardOnSubmit(composer);
                           }
                         }}
                         disabled={

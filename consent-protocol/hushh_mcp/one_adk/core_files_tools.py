@@ -370,6 +370,10 @@ def _default_core_file_markdown(
     if doc_id == "memory.md":
         return (
             "# Memory\n\n"
+            f"Saved facts, standing preferences, and commitments. Automatic memory capture is on by default: "
+            f"{agent_name} automatically extracts and encrypts durable details from your conversations into "
+            "memory.md and Personal Wiki unless turned off in Memory settings, and you can also view, edit, "
+            f"or ask {agent_name} to remember or forget anything directly.\n\n"
             "## Facts\n"
             f"- Keep durable facts and background context you want {agent_name} to remember.\n\n"
             "## Preferences\n"

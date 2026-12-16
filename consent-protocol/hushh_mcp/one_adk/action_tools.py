@@ -2070,6 +2070,7 @@ async def get_location_sharing_history(
             "incomingExpiredShares": incoming_expired,
         }
     try:
+
         def _load_history() -> dict[str, Any]:
             svc = OneLocationAgentService()
             outgoing = svc.get_owner_sharing_history_summary(
