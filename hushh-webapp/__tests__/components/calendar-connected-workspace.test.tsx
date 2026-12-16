@@ -362,7 +362,7 @@ describe("CalendarConnectedWorkspace", () => {
     expect(invitations).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("region", { name: "Invitations" })).toBeInTheDocument();
     expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Schedule", "Invitations", "Insights"]);
-    const links = screen.getByText("Booking Links & Availability");
+    const links = screen.getByRole("heading", { name: "Booking Links" });
     expect(links.closest('[role="tabpanel"]')).toHaveAttribute("id", "top-shell-calendar-panel-invitations");
     expect(links.closest('[data-slot="card"]')).toHaveClass("mx-auto", "max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))]");
     expect(screen.queryByRole("tablist", { name: "Invitation filters" })).not.toBeInTheDocument();

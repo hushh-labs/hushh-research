@@ -13,6 +13,7 @@ from hushh_mcp.one_adk.account_context_contract import (
     STATE_ACCOUNT_CONTEXT_ENABLED,
     STATE_ACCOUNT_CONTEXT_PRIVATE,
 )
+from hushh_mcp.one_adk.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.one_adk.external_read_boundary import (
     READ_TOOLS,
     STATE_CHAINED_READ_COUNT,
@@ -58,7 +59,6 @@ from hushh_mcp.one_adk.wiki_recall_tools import (
     STATE_WIKI_RESULT,
     WIKI_TOOL_NAMES,
 )
-from hushh_mcp.pod_connectors.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.services.pod_browser.contracts import BrowserBinding
 
 _EPHEMERAL = frozenset(

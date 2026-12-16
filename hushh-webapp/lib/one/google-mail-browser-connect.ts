@@ -58,12 +58,13 @@ export async function requestHostedBrowserGoogleCode(
       if (code && current()) resolve(code);
       else reject(new Error(errorCode));
     }
-    const timeout = setTimeout(() => finish(), 5 * 60_000);
+    const timeout = setTimeout(() => finish(undefined, "SIGN_IN_INCOMPLETE"), 5 * 60_000);
     const sessionCheck = setInterval(() => {
       if (!current()) finish();
     }, 500);
-    // `blocked` runs only when the browser would not open the window.
-    function open(blocked?: () => void) {
+    function open(offerRetry: boolean) {
+      // A blocked attempt must never settle a later consent window.
+      let retired = false;
       try {
         init({
           client_id: clientId,
@@ -71,12 +72,22 @@ export async function requestHostedBrowserGoogleCode(
           ux_mode: "popup",
           select_account: true,
           include_granted_scopes: false,
-          callback: (result) => finish(result.error ? undefined : result.code),
-          error_callback: (error) => (blocked && error?.type === "popup_failed_to_open" ? blocked() : finish()),
+          callback: (result) => {
+            if (retired || settled) return;
+            if (result.error === "access_denied") return finish();
+            finish(result.error ? undefined : result.code, "SIGN_IN_INCOMPLETE");
+          },
+          error_callback: (error) => {
+            if (retired || settled) return;
+            if (error?.type === "popup_closed") return finish();
+            if (error?.type !== "popup_failed_to_open") return finish(undefined, "SIGN_IN_INCOMPLETE");
+            retired = true;
+            if (offerRetry && current()) askToContinue();
+            else finish(undefined, "GOOGLE_POPUP_BLOCKED");
+          },
         }).requestCode();
       } catch {
-        if (blocked) blocked();
-        else finish();
+        if (!retired) finish(undefined, "SIGN_IN_INCOMPLETE");
       }
     }
     function askToContinue() {
@@ -96,19 +107,20 @@ export async function requestHostedBrowserGoogleCode(
       cancel.onclick = () => finish();
       box.oncancel = () => finish();
       allow.onclick = () => {
+        if (settled || allow.disabled) return;
         if (!current()) return finish();
         allow.disabled = true;
-        open();
+        open(false);
       };
       box.append(heading, allow, cancel);
       document.body.append(box);
       try {
         box.showModal();
       } catch {
-        finish();
+        finish(undefined, "SIGN_IN_INCOMPLETE");
       }
     }
-    open(connector === "gmail" ? () => finish(undefined, "GOOGLE_POPUP_BLOCKED") : askToContinue);
+    open(connector !== "gmail");
   });
 }
 

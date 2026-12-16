@@ -145,7 +145,7 @@ export function CalendarBooker() {
   const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
   const meet = receipt?.meet && safeMeetingUrl(receipt.meet);
   return (
-    <AppPageShell width="reading" fitContent className="py-6">
+    <AppPageShell width="reading" fitContent className="py-6" data-one-type-scale="16-14-12">
       <SurfaceCard className="mx-auto w-full max-w-2xl space-y-5 p-5 sm:p-7">
         {error && (
           <p role="alert" className="text-destructive">
@@ -166,7 +166,7 @@ export function CalendarBooker() {
         )}
         {receipt ? (
           <section className="space-y-4" aria-live="polite">
-            <h1 className="text-2xl font-semibold">
+            <h1 className="text-one-title font-semibold">
               {receipt.status === "confirmed"
                 ? "Meeting confirmed"
                 : receipt.status === "pending"
@@ -258,7 +258,7 @@ export function CalendarBooker() {
                   ? "Google Meet"
                   : page.location_kind.replace("_", " ")}
               </p>
-              <h1 className="text-2xl font-semibold">{page.event.title}</h1>
+              <h1 className="text-one-title font-semibold">{page.event.title}</h1>
               {page.event.description && <p>{page.event.description}</p>}
               {page.event.requires_owner_confirmation && (
                 <p>Each request needs host approval.</p>

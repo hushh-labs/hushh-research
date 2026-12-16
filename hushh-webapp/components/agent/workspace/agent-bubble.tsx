@@ -2,7 +2,8 @@
 
 import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 
-import { isValidElement, memo, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { isValidElement, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import {
   ChevronDown,
   Loader2,
@@ -75,7 +76,20 @@ import {
   type A2uiProgressiveEditorRequest,
   type A2uiProgressiveEditorSubmission,
 } from "@/components/a2ui/a2ui-progressive-editor-sheet";
-import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import {
+  getAuthSessionGeneration,
+  isValidatedAuthSessionOwnerCurrent,
+  snapshotValidatedAuthSessionOwner,
+  subscribeAuthSessionGeneration,
+  type AuthSessionOwnerSnapshot,
+} from "@/lib/auth/session-owner";
+import type { FinanceSource } from "@/lib/finance-sharing/contract";
+import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
+import {
+  isVaultSessionEpochCurrent,
+  snapshotVaultSessionEpoch,
+  subscribeVaultSessionEpoch,
+} from "@/lib/vault/session-epoch";
 import { AuthService } from "@/lib/services/auth-service";
 import {
   EmailDeliveryService,
@@ -92,6 +106,13 @@ import {
   getPendingConsentRequestPayload,
   type AgentMessage,
 } from "./agent-message-transforms";
+
+const InlineAdvisorRequestFlow = dynamic(() =>
+  import("@/components/kai/advisor/advisor-request-flow").then((module) => module.AdvisorRequestFlow),
+);
+const InlineAdvisorWorkspace = dynamic(() =>
+  import("@/components/kai/advisor/advisor-workspace").then((module) => module.AdvisorWorkspace),
+);
 
 function useAnimatedAssistantText(targetText: string, active: boolean) {
   return useAnimatedStreamText(targetText, active, AGENT_STREAM_RENDER_FRAME_MS);
@@ -428,6 +449,61 @@ export const AgentBubble = memo(function AgentBubble({
   const backgroundCard = ephemeralCard ?? businessProfileCard;
   const [thoughtExpandedInline, setThoughtExpandedInline] = useState(false);
   const [thoughtOpen, setThoughtOpen] = useState(false);
+  const vaultSessionEpoch = useSyncExternalStore(
+    subscribeVaultSessionEpoch,
+    snapshotVaultSessionEpoch,
+    () => 0,
+  );
+  const authSessionGeneration = useSyncExternalStore(
+    subscribeAuthSessionGeneration,
+    getAuthSessionGeneration,
+    () => null,
+  );
+  const latestVaultCredentialsRef = useRef({ vaultKey, vaultOwnerToken });
+  useLayoutEffect(() => {
+    latestVaultCredentialsRef.current = { vaultKey, vaultOwnerToken };
+  }, [vaultKey, vaultOwnerToken]);
+  const [advisorPickerState, setAdvisorPickerState] = useState<{
+    context: FinanceShareContext;
+    source: FinanceSource;
+    openedEpoch: number;
+    owner: AuthSessionOwnerSnapshot;
+    vaultKey: string;
+    vaultOwnerToken: string;
+  } | null>(null);
+  const [activeAdvisorRequest, setActiveAdvisorRequest] = useState<{
+    id: string;
+    context: FinanceShareContext;
+    openedEpoch: number;
+    owner: AuthSessionOwnerSnapshot;
+    vaultKey: string;
+    vaultOwnerToken: string;
+  } | null>(null);
+  const isAdvisorSessionCurrent = useCallback(
+    (
+      entry: {
+        openedEpoch: number;
+        owner: AuthSessionOwnerSnapshot;
+        vaultKey: string;
+        vaultOwnerToken: string;
+      } | null,
+    ) =>
+      Boolean(
+        entry &&
+          vaultKey &&
+          vaultOwnerToken &&
+          entry.vaultKey === vaultKey &&
+          entry.vaultOwnerToken === vaultOwnerToken &&
+          entry.openedEpoch === vaultSessionEpoch &&
+          isVaultSessionEpochCurrent(entry.openedEpoch) &&
+          isValidatedAuthSessionOwnerCurrent(entry.owner),
+      ),
+    [vaultKey, vaultOwnerToken, vaultSessionEpoch],
+  );
+  useEffect(() => {
+    setAdvisorPickerState((prev) => (isAdvisorSessionCurrent(prev) ? prev : null));
+    setActiveAdvisorRequest((prev) => (isAdvisorSessionCurrent(prev) ? prev : null));
+  }, [isAdvisorSessionCurrent, authSessionGeneration]);
   const thoughtTriggerRef = useRef<HTMLButtonElement | null>(null);
   // The rating is owned by the workspace so it survives a reload; the bubble
   // only reflects it. It used to be local state that died with the tab, which
@@ -654,7 +730,7 @@ export const AgentBubble = memo(function AgentBubble({
               aria-expanded={thoughtExpandedInline || thoughtOpen}
               title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
               className={cn(
-                "group relative -ml-2 inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg bg-transparent px-2 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
+                "group relative inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-[8px] bg-transparent px-2.5 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
               )}
             >
               {isThinkingStreaming ? (
@@ -730,7 +806,9 @@ export const AgentBubble = memo(function AgentBubble({
     );
     return compactActivityReceipts(message.compactActivityReceipts).filter((receipt) => {
       const label = compactActivityLabel(receipt);
-      if (hasBrowserToolStep && receipt.kind !== "browser_sign_in") return false;
+      if ((hasBrowserToolStep || Boolean(backgroundCard)) && receipt.kind !== "browser_sign_in") {
+        return false;
+      }
       if (seen.has(label)) return false;
       seen.add(label);
       return true;
@@ -838,6 +916,54 @@ export const AgentBubble = memo(function AgentBubble({
           }
         : undefined,
       onConfirmFinanceAnalysis,
+      onOpenVerifiedAdvisorPicker: async () => {
+        const owner = snapshotValidatedAuthSessionOwner();
+        const key = latestVaultCredentialsRef.current.vaultKey;
+        const token = latestVaultCredentialsRef.current.vaultOwnerToken;
+        if (!owner || !key || !token) return false;
+        try {
+          const epoch = snapshotVaultSessionEpoch();
+          const isSessionCurrent = () =>
+            isVaultSessionEpochCurrent(epoch) &&
+            isValidatedAuthSessionOwnerCurrent(owner) &&
+            latestVaultCredentialsRef.current.vaultKey === key &&
+            latestVaultCredentialsRef.current.vaultOwnerToken === token;
+          const isCurrent = () =>
+            isSessionCurrent() && (typeof document === "undefined" || !document.hidden);
+          const shareContext: FinanceShareContext = {
+            userId: owner.userId,
+            vaultKey: key,
+            vaultOwnerToken: token,
+            getIdToken: async () => {
+              const idToken = await AuthService.getIdToken();
+              if (!idToken) throw new Error("Sign in to continue with advisor discovery.");
+              return idToken;
+            },
+            isCurrent,
+            isSessionCurrent,
+          };
+          const { KaiFinancialResourceService } = await import("@/lib/kai/kai-financial-resource");
+          const saved = await KaiFinancialResourceService.readForAnswer(shareContext, isCurrent);
+          if (!isCurrent() || !saved?.isCurrent() || !saved.resource?.activePortfolio) {
+            return false;
+          }
+          const kind = saved.resource.activeSource;
+          setAdvisorPickerState({
+            context: shareContext,
+            source: {
+              kind,
+              snapshotId: kind === "statement" ? saved.resource.activeStatementSnapshotId : null,
+            },
+            openedEpoch: epoch,
+            owner,
+            vaultKey: key,
+            vaultOwnerToken: token,
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      },
       onOpenConnections,
       onOpenProgressiveEditor: setProgressiveEditorReq,
       onPreviewDeliverable: async ({ fileId, fileName, mimeType }) => {
@@ -1197,6 +1323,36 @@ export const AgentBubble = memo(function AgentBubble({
               : undefined
           }
         />
+        {advisorPickerState && isAdvisorSessionCurrent(advisorPickerState) ? (
+          <InlineAdvisorRequestFlow
+            key={`${advisorPickerState.owner.userId}:${advisorPickerState.openedEpoch}`}
+            context={advisorPickerState.context}
+            source={advisorPickerState.source}
+            onClose={() => setAdvisorPickerState(null)}
+            onSent={(requestId) => {
+              const currentEntry = advisorPickerState;
+              setAdvisorPickerState(null);
+              if (isAdvisorSessionCurrent(currentEntry)) {
+                setActiveAdvisorRequest({
+                  id: requestId,
+                  context: currentEntry.context,
+                  openedEpoch: currentEntry.openedEpoch,
+                  owner: currentEntry.owner,
+                  vaultKey: currentEntry.vaultKey,
+                  vaultOwnerToken: currentEntry.vaultOwnerToken,
+                });
+              }
+            }}
+          />
+        ) : null}
+        {activeAdvisorRequest && isAdvisorSessionCurrent(activeAdvisorRequest) ? (
+          <InlineAdvisorWorkspace
+            key={`${activeAdvisorRequest.owner.userId}:${activeAdvisorRequest.openedEpoch}`}
+            id={activeAdvisorRequest.id}
+            context={activeAdvisorRequest.context}
+            onClose={() => setActiveAdvisorRequest(null)}
+          />
+        ) : null}
       </div>
     </div>
   );

@@ -1,0 +1,69 @@
+{
+  "schema_version": "kai.local_action_contract.v1",
+  "surface_id": "one_vault",
+  "surface_title": "Vault & Secrets",
+  "docs_references": [
+    "docs/architecture/one/one-agent-hierarchy.md"
+  ],
+  "defaults": {
+    "reachability": {
+      "routes": [
+        "/one/vault"
+      ],
+      "screens": [
+        "one_vault"
+      ],
+      "hidden_navigable": false,
+      "navigation_prerequisites": [
+        "signed-in vault owner; saved logins, cards, keys, and IDs decrypt only after vault unlock"
+      ]
+    }
+  },
+  "actions": [
+    {
+      "action_id": "route.one_vault",
+      "label": "Open Vault & Secrets",
+      "meaning": "Navigates to the owner's dedicated Vault & Secrets workspace. Navigation does not reveal, use, or share any encrypted secret.",
+      "aliases": [
+        "open vault",
+        "open vault and secrets",
+        "go to secrets",
+        "show my saved keys and logins"
+      ],
+      "search_keywords": [
+        "vault",
+        "secrets",
+        "logins",
+        "passwords",
+        "api keys",
+        "ids"
+      ],
+      "guard_ids": [
+        "auth_signed_in"
+      ],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/one/vault"
+      },
+      "control_ids": [],
+      "state_exposure": [],
+      "goal": {
+        "workflow_steps": [
+          {
+            "type": "navigate",
+            "label": "Open the Vault & Secrets workspace",
+            "failure_behavior": "stop",
+            "settlement_target": {
+              "route": "/one/vault",
+              "screen": "one_vault"
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "search": {}
+}

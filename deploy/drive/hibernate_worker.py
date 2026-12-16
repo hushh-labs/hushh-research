@@ -194,7 +194,7 @@ def execute_worker_lifecycle(
             scode, spayload = api("GET", svc_url, None)
             if scode == 404:
                 summary.append(
-                    f"- Cloud Run service `{svc}`: absent (re-creatable on demand via deploy enable switch)"
+                    f"- Cloud Run service `{svc}`: absent (release automation will not recreate it)"
                 )
                 continue
             if scode != 200:
@@ -258,10 +258,10 @@ def execute_worker_lifecycle(
             if apply:
                 raise RuntimeError(
                     "Cannot resume Drive schedulers while consent-protocol-drive-worker is absent; "
-                    "stage the worker first via the governed deploy workflow enable switch."
+                    "verify the retired service inventory."
                 )
             summary.append(
-                "- Cloud Run service `consent-protocol-drive-worker`: absent (stage via governed deploy workflow before applying resume)"
+                "- Cloud Run service `consent-protocol-drive-worker`: absent (resume unavailable)"
             )
         elif scode != 200 or not _service_ready(spayload):
             raise RuntimeError(
@@ -277,7 +277,7 @@ def execute_worker_lifecycle(
             if apply:
                 raise RuntimeError(
                     "No drive-work-* Cloud Scheduler jobs exist to resume; "
-                    "provision them via the governed deploy workflow enable switch."
+                    "verify the retired job inventory."
                 )
             summary.append("- Cloud Scheduler `drive-work-*`: 0 jobs present")
         for job in drive_jobs:

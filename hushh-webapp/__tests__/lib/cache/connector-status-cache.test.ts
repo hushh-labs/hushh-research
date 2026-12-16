@@ -5,6 +5,7 @@ import {
   fetchPrivateGoogleConnectorStatuses,
   peekPrivateGoogleConnectorStatuses,
   purgePrivateGoogleConnectorStatuses,
+  prewarmPrivateGoogleConnectorStatuses,
 } from "@/lib/cache/connector-status-cache";
 import { privateGoogleStatus } from "@/lib/services/private-google-connections";
 import {
@@ -126,6 +127,54 @@ describe("connector-status-cache vault-epoch SWR", () => {
     // Explicit force bypasses fresh TTL for manual "Check connection".
     await fetchPrivateGoogleConnectorStatuses("owner-1", epoch, { force: true });
     expect(privateGoogleStatus).toHaveBeenCalledTimes(8);
+  });
+
+  it("shares a pending prewarm and keeps an early Calendar recheck when Drive settles late", async () => {
+    const epoch = snapshotVaultSessionEpoch();
+    let finish!: () => void;
+    const pending = new Promise<void>(resolve => { finish = resolve; });
+    let calendars = 0;
+    vi.mocked(privateGoogleStatus).mockImplementation(async connector => {
+      if (connector === "drive") await pending;
+      return { status: "connected", connectorId: connector, accessLevel: "read",
+        capabilities: { read: true, manage: connector === "calendar" && ++calendars === 1 } };
+    });
+    const prewarm = prewarmPrivateGoogleConnectorStatuses("owner-1", epoch);
+    const calendar = (force = false) =>
+      fetchPrivateGoogleConnectorStatuses("owner-1", epoch, { connector: "calendar", force });
+    const first = await calendar();
+    expect(first?.managed.calendar).toBe(true);
+    expect(peekPrivateGoogleConnectorStatuses("owner-1", epoch)?.isFresh).toBe(false);
+    await calendar();
+    expect(privateGoogleStatus).toHaveBeenCalledTimes(4);
+    await Promise.all([calendar(true), calendar(true)]);
+    expect(privateGoogleStatus).toHaveBeenCalledTimes(5);
+    finish();
+    await prewarm;
+    const warm = peekPrivateGoogleConnectorStatuses("owner-1", epoch);
+    expect(warm?.isFresh).toBe(true);
+    expect(warm?.data.managed.calendar).toBe(false);
+  });
+
+  it("isolates a pending read from a different owner's purge", async () => {
+    const epoch = snapshotVaultSessionEpoch();
+    const read = fetchPrivateGoogleConnectorStatuses("owner-2", epoch, { connector: "calendar" });
+    purgePrivateGoogleConnectorStatuses("owner-1");
+    expect((await read)?.statuses.calendar).toBe("connected");
+    expect(peekPrivateGoogleConnectorStatuses("owner-1", epoch)).toBeNull();
+  });
+
+  it.each(["lock", "purge", "owner"])("drops late row results after %s", async reason => {
+    const epoch = snapshotVaultSessionEpoch();
+    let current = true;
+    const read = fetchPrivateGoogleConnectorStatuses("owner-1", epoch, {
+      connector: "calendar", isCurrent: () => current,
+    });
+    if (reason === "lock") advanceVaultSessionEpoch();
+    if (reason === "purge") purgePrivateGoogleConnectorStatuses("owner-1");
+    if (reason === "owner") current = false;
+    await expect(read).resolves.toBeNull();
+    expect(peekPrivateGoogleConnectorStatuses("owner-1", epoch)).toBeNull();
   });
 
   it("retains stale snapshot inside 10m SWR window and auto-purges immediately on vault lock", async () => {

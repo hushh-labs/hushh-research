@@ -125,7 +125,7 @@ export function VaultWalletCardsSection({
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
             {trimmed
               ? "Try a different card nickname, brand, or last 4 digits."
-              : "Store payment cards in your encrypted Wallet. Cards marked Blind Broker can fill checkout fields with your Allow tap, without sharing numbers with One or clicking Pay."}
+              : "Store payment cards in your encrypted Wallet. Cards marked Protected checkout can fill checkout fields with your Allow tap, without sharing numbers with One or clicking Pay."}
           </p>
         </div>
       ) : (
@@ -133,7 +133,7 @@ export function VaultWalletCardsSection({
           const gov = normalizeVaultGovernance(card.governance, "card");
           const exp = `${String(card.expiryMonth).padStart(2, "0")}/${card.expiryYear}`;
           const accessLabel =
-            gov.agentAccess === "blind_broker_only" ? "Blind Broker checkout" : "Vault-only";
+            gov.agentAccess === "blind_broker_only" ? "Protected checkout" : "Vault-only";
           const sharingLabel = gov.shareable ? "Sharing opt-in" : "Private";
           return (
             <SettingsRow
@@ -169,7 +169,7 @@ export function VaultWalletCardsSection({
                     >
                       {gov.agentAccess === "blind_broker_only"
                         ? "Set to Vault-only (disable agent fill)"
-                        : "Allow Blind Broker checkout fill"}
+                        : "Allow protected checkout fill"}
                     </DropdownMenuItem>
                     <DropdownMenuItem
                       onSelect={() => {

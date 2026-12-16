@@ -17,15 +17,16 @@ from __future__ import annotations
 
 import hashlib
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from api.routes.one.pod_calendar_schedule import (
+    _ACCOUNT,
     _HEADERS,
-    EventDetail,
+    ScheduleEvent,
     _event,
     _failure,
     _schedule,
@@ -42,19 +43,23 @@ _FILE_KINDS = {"recording", "notes"}
 
 class _Day(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
     date: str = Field(min_length=10, max_length=10)
     time_zone: str = Field(min_length=1, max_length=128)
 
 
 class MeetingLibraryRead(_Day):
     cursor: str | None = Field(default=None, min_length=40, max_length=40000)
+    mode: Literal["files", "overview", "history"] = "files"
+    query: str = Field(default="", max_length=120)
+    history_offset: int = Field(default=0, ge=0, le=1199)
 
 
-class MeetingFilesRead(EventDetail):
+class MeetingFilesRead(ScheduleEvent):
     pass
 
 
-class MeetingFileLink(EventDetail):
+class MeetingFileLink(ScheduleEvent):
     artifact_ref: str = Field(pattern=r"^[a-f0-9]{16}$")
     download: bool = False
 
@@ -71,7 +76,7 @@ class _Known(BaseModel):
     text: str = Field(min_length=1, max_length=300)
 
 
-class MeetingWorkspaceRead(EventDetail):
+class MeetingWorkspaceRead(ScheduleEvent):
     earlier: list[_Earlier] = Field(default_factory=list, max_length=2)
     known: list[_Known] = Field(default_factory=list, max_length=20)
 
@@ -81,16 +86,16 @@ def _require_enabled() -> None:
         raise _refuse(404, "CALENDAR_MEETING_FILES_NOT_ENABLED")
 
 
-def _artifacts() -> tuple[Any, Any, Any, str]:
+def _artifacts(account_id: str = "default") -> tuple[Any, Any, Any, str]:
     """The shared resolver on the pod's own Google login."""
     from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
     from hushh_mcp.services.calendar_meeting_artifacts import CalendarMeetingArtifacts
 
-    calendar, schedule = _schedule()
-    insights = CalendarInsightsService(schedule=schedule, account_id="default")
+    calendar, schedule = _schedule(account_id)
+    insights = CalendarInsightsService(schedule=schedule, account_id=account_id)
     # The Drive-connector lifecycle fence only serves hub chat; a pod has no second Drive grant.
     resolver = CalendarMeetingArtifacts(insights=insights, oauth=SimpleNamespace(lifecycle=None))
-    return calendar, schedule, resolver, "default"
+    return calendar, schedule, resolver, account_id
 
 
 async def _find(
@@ -137,10 +142,73 @@ def _files(detail: dict[str, Any], account: str) -> dict[str, Any]:
     }
 
 
+async def _read_calendar_insights(read: MeetingLibraryRead, **door: Any) -> dict[str, Any]:
+    """Calendar-only Insights on the bound account, independent of meeting-file access."""
+    from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
+
+    owner = await _admit(door)
+    calendar, schedule = _schedule(read.account_id)
+    try:
+        from hushh_mcp.services.pod_connector_credentials import ensure_loaded
+
+        await ensure_loaded()
+        held = calendar.connections.require_current()
+        binding = await schedule._read_binding(owner)
+        if read.mode == "overview":
+            response = await CalendarInsightsService(
+                schedule=schedule, account_id=read.account_id
+            ).overview(user_id=owner, date=read.date, time_zone=read.time_zone)
+        else:
+            response = await _history(read, owner, schedule, binding, held.account_subject)
+        await _admit(door)
+        await calendar._check_read_binding(owner, binding)
+        calendar.connections.require_current()
+        return {**response, "account_id": read.account_id}
+    except HTTPException:
+        raise
+    except ValueError:
+        raise _refuse(422, "CALENDAR_WINDOW_INVALID") from None
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
+async def _history(
+    read: MeetingLibraryRead, owner: str, schedule: Any, binding: tuple[str, ...], subject: str
+) -> dict[str, Any]:
+    from hushh_mcp.services.calendar_meeting_history import calendar_history
+    from hushh_mcp.services.pod_action_proposals import (
+        ProposalStoreUnavailable,
+        pod_action_proposals,
+    )
+
+    try:
+        receipts = await pod_action_proposals().calendar_cancellations(
+            owner_id=owner, account_id=read.account_id, account_subject=subject
+        )
+        history_ready = True
+    except ProposalStoreUnavailable:
+        receipts, history_ready = [], False
+    result: dict[str, Any] = await calendar_history(
+        schedule,
+        owner=owner,
+        binding=binding,
+        day=read.date,
+        zone=read.time_zone,
+        query=read.query,
+        offset=read.history_offset,
+        receipts=receipts,
+        history_ready=history_ready,
+        present=lambda event: _event(event, owner, subject),
+    )
+    return result
+
+
 async def run_meeting_library(read: MeetingLibraryRead, **door: Any) -> dict[str, Any]:
+    if read.mode != "files":
+        return await _read_calendar_insights(read, **door)
     _require_enabled()
     owner = await _admit(door)
-    calendar, schedule, _, account = _artifacts()
+    calendar, schedule, _, account = _artifacts(read.account_id)
     try:
         from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
 
@@ -199,7 +267,7 @@ async def run_meeting_library(read: MeetingLibraryRead, **door: Any) -> dict[str
 async def run_meeting_files(read: MeetingFilesRead, **door: Any) -> dict[str, Any]:
     _require_enabled()
     owner = await _admit(door)
-    calendar, schedule, resolver, account = _artifacts()
+    calendar, schedule, resolver, account = _artifacts(read.account_id)
     try:
         item, shaped = await _find(schedule, calendar, owner, read.id, read.date, read.time_zone)
         detail = await resolver.detail(
@@ -223,7 +291,7 @@ async def run_meeting_file_link(read: MeetingFileLink, **door: Any) -> dict[str,
     """The Google link for one file the account can still read right now, re-checked live."""
     _require_enabled()
     owner = await _admit(door)
-    calendar, schedule, resolver, account = _artifacts()
+    calendar, schedule, resolver, account = _artifacts(read.account_id)
     try:
         item, _ = await _find(schedule, calendar, owner, read.id, read.date, read.time_zone)
         detail = await resolver.detail(
@@ -269,7 +337,7 @@ async def run_meeting_workspace(read: MeetingWorkspaceRead, **door: Any) -> dict
 
     _require_enabled()
     owner = await _admit(door)
-    calendar, schedule, resolver, account = _artifacts()
+    calendar, schedule, resolver, account = _artifacts(read.account_id)
     try:
         item, _ = await _find(schedule, calendar, owner, read.id, read.date, read.time_zone)
         earlier = []

@@ -32,6 +32,7 @@ async def close_owned_model_client(client: Any) -> None:
 async def _close_client(client: Any) -> None:
     from google.genai import Client
 
+    from hushh_mcp.runtime_providers.anthropic_transport import AnthropicTransport
     from hushh_mcp.runtime_providers.openai_responses_transport import OpenAIResponsesTransport
     from hushh_mcp.runtime_providers.vertex_failover import VertexRegionalClient
 
@@ -40,13 +41,23 @@ async def _close_client(client: Any) -> None:
             await client.aio.aclose()
         finally:
             client.close()
-    elif isinstance(client, (OpenAIResponsesTransport, VertexRegionalClient)):
+    elif isinstance(client, (AnthropicTransport, OpenAIResponsesTransport, VertexRegionalClient)):
         await client.aclose()
 
 
 async def close_owned_adk_model(model: Any) -> None:
     from google.adk.models import Gemini
+    from google.adk.models.anthropic_llm import AnthropicLlm
 
+    if isinstance(model, AnthropicLlm):
+        cached = model.__dict__.pop("_anthropic_client", None)
+        if cached is not None and getattr(model, "client", None) is None:
+            close_fn = getattr(cached, "close", None)
+            if callable(close_fn):
+                res = close_fn()
+                if hasattr(res, "__await__"):
+                    await finish_owned_cleanup(res)
+        return
     if not isinstance(model, Gemini):
         return
     # Read only existing storage: evaluating api_client would open an unused

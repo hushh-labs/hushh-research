@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
   WalletCardAccessService,
@@ -39,6 +40,12 @@ const STATUS_COPY = {
   cancelled: "Request withdrawn",
   expired: "Request expired",
 };
+
+const CARD_REQUEST_DURATION_OPTIONS = [
+  { value: "15", label: "15 minutes" },
+  { value: "60", label: "1 hour" },
+  { value: "120", label: "2 hours" },
+] as const;
 
 export function WalletCardRequestReview({
   requestId,
@@ -270,6 +277,7 @@ export function WalletCardRequestReview({
       }}
     >
       <DialogContent
+        data-one-type-scale="16-14-12"
         className={`${presentationStyles.walletDialog} max-h-[85dvh] overflow-y-auto sm:max-w-lg`}
         onInteractOutside={(event) => {
           if (busy) event.preventDefault();
@@ -307,14 +315,14 @@ export function WalletCardRequestReview({
           <p role="status">{STATUS_COPY[request.status]}</p>
         ) : null}
         {request?.role === "requester" && request.status === "pending" ? (
-          <p role="status" className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+          <p role="status" className="text-one-caption text-[color:var(--app-secondary-label)]">
             Waiting for them to choose a card.
           </p>
         ) : null}
         {pendingOwner ? (
           <>
             <fieldset disabled={busy} className="space-y-3">
-              <legend className="mb-2 text-[15px] leading-[22px] font-[550]">Card</legend>
+              <legend className="mb-2 text-one-label font-[550]" data-one-type-role="label">Card</legend>
               {profileId ? (
                 <label className="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border p-3 text-sm leading-[21px] font-[550]">
                   <input
@@ -346,7 +354,7 @@ export function WalletCardRequestReview({
                 </label>
               ))}
               {profileState === "loading" ? (
-                <p role="status" className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                <p role="status" className="text-one-caption text-[color:var(--app-secondary-label)]">
                   Checking your Profile Card…
                 </p>
               ) : null}
@@ -364,32 +372,33 @@ export function WalletCardRequestReview({
                 </div>
               ) : null}
               {profileState === "ready" && !profileId && !cards.length ? (
-                <p className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+                <p className="text-one-caption text-[color:var(--app-secondary-label)]">
                   Add a card to Wallet, then reopen this request to share it.
                 </p>
               ) : null}
-              <label className="flex flex-col gap-2 text-[15px] leading-[22px] font-[550]">
-                Access duration
-                <select
-                  className="min-h-11 rounded-[var(--app-input-radius)] border bg-background px-3 text-base leading-[22px] sm:text-sm"
-                  value={duration}
-                  onChange={(event) =>
-                    setDuration(Number(event.target.value) as 15 | 60 | 120)
+              <div className="flex flex-col gap-2 text-one-label font-[550]">
+                <label htmlFor="wallet-card-request-duration" data-one-type-role="label">
+                  Access duration
+                </label>
+                <MorphyCombobox
+                  id="wallet-card-request-duration"
+                  disabled={busy}
+                  value={String(duration)}
+                  onValueChange={(next) =>
+                    setDuration(Number(next) as 15 | 60 | 120)
                   }
-                >
-                  <option value={15}>15 minutes</option>
-                  <option value={60}>1 hour</option>
-                  <option value={120}>2 hours</option>
-                </select>
-              </label>
+                  options={CARD_REQUEST_DURATION_OPTIONS}
+                  className="font-normal"
+                />
+              </div>
             </fieldset>
-            <p className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
+            <p className="text-one-caption text-[color:var(--app-secondary-label)]">
               Only {request.requesterName} will receive this card.
             </p>
           </>
         ) : null}
         {error ? (
-          <p role="alert" className="text-[13px] leading-[18px] text-destructive">
+          <p role="alert" className="text-one-caption text-destructive">
             {error}
           </p>
         ) : null}

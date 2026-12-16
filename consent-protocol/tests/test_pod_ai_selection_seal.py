@@ -145,7 +145,7 @@ def test_a_replay_or_rollback_against_the_stored_selection_is_stale():
 
 
 def test_an_unsupported_provider_is_named_as_such():
-    for unsupported in ("anthropic", "azure_openai", "azure"):
+    for unsupported in ("grok", "azure_openai", "azure"):
         _refused(
             _sealed(plaintext={**VECTOR["plaintext"], "provider": unsupported}),
             seal.PROVIDER_UNSUPPORTED,
@@ -170,9 +170,23 @@ def test_an_unsupported_provider_is_named_as_such():
         ),
         seal.BAD_ENVELOPE,
     )
+    _refused(
+        _sealed(
+            plaintext={
+                **VECTOR["plaintext"],
+                "provider": "anthropic",
+                "transport": "vertex_api_key",
+                "vertexProject": "proj-1",
+                "vertexLocation": "us-central1",
+            }
+        ),
+        seal.BAD_ENVELOPE,
+    )
     gemini = {**VECTOR["plaintext"], "provider": "gemini", "transport": "developer_api"}
+    anthropic_sel = {**VECTOR["plaintext"], "provider": "anthropic", "model": "claude-sonnet-4-6"}
     assert _open(_sealed(plaintext=gemini)).provider == "gemini"
     assert _open(_sealed(plaintext=VECTOR["plaintext"])).provider == "openai"
+    assert _open(_sealed(plaintext=anthropic_sel)).provider == "anthropic"
 
 
 @pytest.mark.parametrize(

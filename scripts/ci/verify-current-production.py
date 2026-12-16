@@ -86,7 +86,7 @@ def validate_dispatch(
 ) -> str:
     """Fail closed before credentials; preserve deploy as the legacy default."""
     operation = inputs.get("operation") or "deploy"
-    if operation not in {"deploy", "verify_current"}:
+    if operation not in {"deploy", "verify_current", "reconcile_fence_49081022416"}:
         raise VerificationError("dispatch_operation_invalid")
     if event_name != "workflow_dispatch":
         raise VerificationError("dispatch_event_invalid")

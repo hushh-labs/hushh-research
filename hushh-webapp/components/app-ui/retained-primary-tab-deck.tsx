@@ -33,6 +33,7 @@ import {
 } from "@/components/observability/location-funnel-observer";
 import { RouteSuspenseFallback } from "@/components/system/route-suspense-fallback";
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
+import { requestInfinityScrollScan } from "@/lib/morphy-ux/infinity-scroll-edge";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { VoiceSurfaceActivityBoundary } from "@/lib/kai/actions/voice-surface-activity";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -411,6 +412,11 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
       }
     };
   }, [effectiveWarmed, enabled]);
+
+  useEffect(() => {
+    if (!enabled || activeSlot === null) return;
+    requestInfinityScrollScan();
+  }, [activeSlot, enabled]);
 
   if (!enabled) return null;
 

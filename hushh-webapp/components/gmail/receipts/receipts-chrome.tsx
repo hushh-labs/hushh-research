@@ -2,6 +2,7 @@
 
 import type { ComponentType, ReactNode } from "react";
 
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { Clock, CreditCard, FileText, Home, Landmark, Phone, Receipt, Wifi, Zap } from "@/components/icons";
 import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
@@ -40,7 +41,7 @@ export function BillIcon({ icon, className }: { icon: string; className?: string
 }
 
 export function ReceiptsHeader({
-  view, onViewChange, trailingLabel, onTrailing, headingId, children,
+  view, onViewChange, trailingLabel, onTrailing, headingId, dockTabsInTopBar = true, children,
 }: {
   view: ReceiptsView;
   onViewChange: (view: ReceiptsView) => void;
@@ -48,8 +49,23 @@ export function ReceiptsHeader({
   trailingLabel: string;
   onTrailing: () => void;
   headingId: string;
+  /** Dock the Receipts view tabs in `AppTopShell` when no outer workspace tab bar owns the slot. */
+  dockTabsInTopBar?: boolean;
   children?: ReactNode;
 }) {
+  const tabs = (
+    <SegmentedTabs
+      variant="agent-top"
+      value={view}
+      onValueChange={(next) => onViewChange(next as typeof view)}
+      ariaLabel="Receipts view"
+      options={[
+        { value: "all", label: "All receipts" },
+        { value: "recurring", label: "Recurring" },
+      ]}
+    />
+  );
+
   return (
     <div className="space-y-4" data-testid="receipts-header">
       <div className="flex items-center justify-between gap-3">
@@ -57,21 +73,21 @@ export function ReceiptsHeader({
         <button
           type="button"
           onClick={onTrailing}
-          className={cn(mailStyles.utilityAction, "inline-flex min-h-11 items-center gap-1.5 rounded-full px-1 text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]")}
+          className={cn(mailStyles.utilityAction, "inline-flex min-h-9 items-center gap-1.5 rounded-full px-1 text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]")}
         >
           <Clock aria-hidden="true" className="size-[18px]" />
           {trailingLabel}
         </button>
       </div>
-      <SegmentedTabs
-        value={view}
-        onValueChange={(next) => onViewChange(next as typeof view)}
-        ariaLabel="Receipts view"
-        options={[
-          { value: "all", label: "All receipts" },
-          { value: "recurring", label: "Recurring" },
-        ]}
-      />
+      {dockTabsInTopBar ? (
+        <TopBarRouteExtension width="reading">
+          <div data-top-chrome-collapse-consumer="">
+            {tabs}
+          </div>
+        </TopBarRouteExtension>
+      ) : (
+        tabs
+      )}
       {children}
     </div>
   );

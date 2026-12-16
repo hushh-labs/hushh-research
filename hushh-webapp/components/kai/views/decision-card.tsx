@@ -19,10 +19,6 @@ import {
   FileText,
   Link2,
   Target,
-  Crown,
-  Star,
-  Trophy,
-  Medal,
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -57,10 +53,21 @@ import { toStockAnalysisDecisionLabel } from "@/lib/copy/investor-language";
 
 const COMMITTEE_BOILERPLATE_RE = /^after\s+\d+\s+rounds?\s+of\s+analysis\b/i;
 
+const INTERNAL_TIER_JARGON_RE = /\b(?:Renaissance(?:\s+(?:Ace|King|Queen|Jack|screening|screen|investable\s+universe))?|(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier(?:\s+STRONG[_ ]BUY)?|STRONG[_ ]BUY)\b/gi;
+
+function scrubInternalTierJargon(text: string): string {
+  return text
+    .replace(INTERNAL_TIER_JARGON_RE, (match) =>
+      /strong[_ ]buy/i.test(match) ? "Strong Buy" : "quantitative screen",
+    )
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function pickVerdictRationale(...candidates: Array<string | null | undefined>): string {
   let fallback = "";
   for (const candidate of candidates) {
-    const trimmed = typeof candidate === "string" ? candidate.trim() : "";
+    const trimmed = typeof candidate === "string" ? scrubInternalTierJargon(candidate) : "";
     if (!trimmed) continue;
     if (!fallback) fallback = trimmed;
     if (!COMMITTEE_BOILERPLATE_RE.test(trimmed)) return trimmed;
@@ -287,7 +294,7 @@ function SourceLink({ source }: { source: StructuredSource }) {
       href={url!}
       target="_blank"
       rel="noopener noreferrer"
-      className="flex items-center gap-1 truncate border-l-2 border-primary/20 pl-2 text-[10px] text-primary/80 transition-colors hover:text-primary"
+      className="flex items-center gap-1 truncate border-l-2 border-primary/20 pl-2 text-one-caption text-primary/80 transition-colors hover:text-primary"
     >
       <Icon icon={Link2} size={10} className="shrink-0" />
       <span className="truncate">{text || url}</span>
@@ -298,10 +305,10 @@ function SourceLink({ source }: { source: StructuredSource }) {
 function renderCompactTooltip(label: string, value: string, context?: string) {
   return (
     <div className="flex min-w-[9rem] flex-col gap-1">
-      <span className="text-[11px] font-semibold text-foreground">{label}</span>
+      <span className="text-one-action font-semibold text-foreground">{label}</span>
       <span className="text-sm font-semibold tracking-tight text-foreground">{value}</span>
       {context ? (
-        <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+        <span className="text-one-caption uppercase tracking-wide text-muted-foreground">
           {context}
         </span>
       ) : null}
@@ -324,7 +331,7 @@ function ChartPanel({
     <div className="rounded-[1.35rem] border border-border/60 bg-[color:var(--app-card-surface-default-solid)] p-4 text-foreground md:p-5">
       <div className="mb-4 flex items-center gap-2">
         <Icon icon={icon} size="xs" className={cn("text-accent-strong", accentClassName)} />
-        <span className="text-[11px] font-semibold uppercase tracking-[0.22em] text-foreground/80 dark:text-foreground/78">
+        <span className="text-one-action font-semibold uppercase tracking-[0.22em] text-foreground/80 dark:text-foreground/78">
           {title}
         </span>
       </div>
@@ -463,7 +470,7 @@ function AgentVoteBar({ entries }: { entries: [string, string][] }) {
             tick={{ fontSize: 11, fill: "hsl(var(--foreground))" }}
           />
           <ChartTooltip trigger={CHART_TOOLTIP_TRIGGER} cursor={false} content={renderVoteTooltip} />
-          <ChartLegend content={<ChartLegendContent className="text-[11px] font-medium text-foreground/80 dark:text-foreground/80" />} />
+          <ChartLegend content={<ChartLegendContent className="text-one-action font-medium text-foreground/80 dark:text-foreground/80" />} />
           <Bar isAnimationActive={CHART_ANIMATION_ACTIVE} dataKey="bullish" stackId="vote" fill="var(--color-bullish)" radius={[4, 0, 0, 4]} barSize={14} />
           <Bar isAnimationActive={CHART_ANIMATION_ACTIVE} dataKey="neutral" stackId="vote" fill="var(--color-neutral)" barSize={14} />
           <Bar isAnimationActive={CHART_ANIMATION_ACTIVE} dataKey="bearish" stackId="vote" fill="var(--color-bearish)" radius={[0, 4, 4, 0]} barSize={14} />
@@ -508,7 +515,7 @@ function ConsensusDonut({ decision, entries }: { decision: string; entries: [str
             <p className="text-xs text-muted-foreground">Available votes align with the final call</p>
           </div>
           <div className="rounded-xl border border-amber-500/15 bg-amber-500/[0.08] px-3 py-2 text-right">
-            <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-amber-700 dark:text-amber-300">
+            <p className="text-one-caption font-bold uppercase tracking-[0.18em] text-amber-700 dark:text-amber-300">
               Vote breakdown
             </p>
             <p className="whitespace-nowrap text-sm font-semibold tabular-nums text-foreground">
@@ -528,7 +535,7 @@ function ConsensusDonut({ decision, entries }: { decision: string; entries: [str
             />
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-3 text-[10px] text-muted-foreground">
+        <div className="flex flex-wrap items-center gap-3 text-one-caption text-muted-foreground">
           {data.map((d) => (
             <div key={d.name} className="flex items-center gap-1.5">
               <span
@@ -711,42 +718,6 @@ function PriceTargetsChart({ targets }: { targets: Record<string, number> }) {
   );
 }
 
-// NEW: Renaissance Badge
-function RenaissanceBadge({ tier, score }: { tier: "ACE" | "KING" | "QUEEN" | "JACK"; score?: number }) {
-  const badgeConfig = {
-    ACE: {
-      color: "bg-fuchsia-100 text-fuchsia-700 border-fuchsia-200 dark:bg-fuchsia-950/30 dark:text-fuchsia-400 dark:border-fuchsia-800",
-      icon: <Icon icon={Crown} size="xs" className="fill-current" aria-hidden="true" />,
-      label: "Renaissance Ace",
-    },
-    KING: {
-      color: "bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/30 dark:text-amber-400 dark:border-amber-800",
-      icon: <Icon icon={Trophy} size="xs" className="fill-current" aria-hidden="true" />,
-      label: "Renaissance King",
-    },
-    QUEEN: {
-      color: "bg-violet-100 text-violet-700 border-violet-200 dark:bg-violet-950/30 dark:text-violet-400 dark:border-violet-800",
-      icon: <Icon icon={Star} size="xs" className="fill-current" aria-hidden="true" />,
-      label: "Renaissance Queen",
-    },
-    JACK: {
-      color: "bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950/30 dark:text-blue-400 dark:border-blue-800",
-      icon: <Icon icon={Medal} size="xs" className="fill-current" aria-hidden="true" />,
-      label: "Renaissance Jack",
-    },
-  };
-
-  const config = badgeConfig[tier];
-
-  return (
-    <div className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-bold uppercase tracking-wider shadow-sm", config.color)}>
-      {config.icon}
-      {config.label}
-      {score && <span className="ml-1 opacity-70">| {score.toFixed(0)}</span>}
-    </div>
-  );
-}
-
 // ============================================================================
 // Main Component
 // ============================================================================
@@ -842,16 +813,8 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
         </p> : null}
         <div className="space-y-4">
         
-        {/* HERO SECTION: Decision + Badges */}
+        {/* HERO SECTION: Decision */}
         <div className="flex flex-wrap items-center gap-3">
-            
-            {/* Renaissance Badge - Positioned prominently if exists */}
-            {rawCard?.renaissance_tier && (
-                <div className="animate-in fade-in slide-in-from-top-2">
-                    <RenaissanceBadge tier={rawCard.renaissance_tier} score={rawCard.renaissance_score} />
-                </div>
-            )}
-
             {/* Main Decision Pill */}
             <div
                 className={cn(
@@ -959,15 +922,15 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
                 <div className="flex items-center justify-between mb-3">
                     <div className="flex items-center gap-2">
                         <Icon icon={BarChart3} size="xs" className="text-accent-strong" />
-                        <span className="text-[10px] font-semibold uppercase tracking-widest text-foreground/80 dark:text-foreground/80">Sentiment</span>
+                        <span className="text-one-action font-semibold uppercase tracking-widest text-foreground/80 dark:text-foreground/80">Sentiment</span>
                     </div>
-                    <Badge variant="outline" className="border-border/40 bg-muted/30 text-[10px] text-foreground/85 dark:text-foreground/85">
+                    <Badge variant="outline" className="border-border/40 bg-muted/30 text-one-caption text-foreground/85 dark:text-foreground/85">
                         {sentimentPct >= 0 ? "+" : ""}
                         {sentimentPct.toFixed(0)}%
                     </Badge>
                 </div>
                 <Progress value={progressPct} className="h-1.5 mb-2" />
-                <p className="text-[10px] text-muted-foreground text-center font-medium">
+                <p className="text-one-action text-muted-foreground text-center font-medium">
                 {sentimentPct > 30 ? "Bullish" : sentimentPct < -30 ? "Bearish" : "Neutral"}
                 </p>
                     </>
@@ -984,7 +947,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
                 <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4">
                 <div className="flex items-center gap-2 mb-2">
                     <Icon icon={TrendingUp} size="xs" className="text-emerald-600 dark:text-emerald-400" />
-                    <span className="text-[10px] font-semibold uppercase tracking-widest text-emerald-700 dark:text-emerald-300">Bull Case</span>
+                    <span className="text-one-action font-semibold uppercase tracking-widest text-emerald-700 dark:text-emerald-300">Bull Case</span>
                 </div>
                 <p className="text-xs text-muted-foreground leading-relaxed">{rawCard.fundamental_insight.bull_case}</p>
                 </div>
@@ -993,7 +956,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
                 <div className="rounded-2xl border border-rose-500/20 bg-rose-500/5 p-4">
                 <div className="flex items-center gap-2 mb-2">
                     <Icon icon={TrendingDown} size="xs" className="text-rose-600 dark:text-rose-400" />
-                    <span className="text-[10px] font-semibold uppercase tracking-widest text-rose-700 dark:text-rose-300">Bear Case</span>
+                    <span className="text-one-action font-semibold uppercase tracking-widest text-rose-700 dark:text-rose-300">Bear Case</span>
                 </div>
                 <p className="text-xs text-muted-foreground leading-relaxed">{rawCard.fundamental_insight.bear_case}</p>
                 </div>
@@ -1006,13 +969,13 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
           <div className="grid grid-cols-2 gap-3">
             {rawCard.fundamental_insight.financial_resilience && (
               <div className={DETAIL_PANEL_COMPACT_CLASSNAME}>
-                <p className="mb-1 text-[9px] font-semibold uppercase tracking-widest text-foreground/68 dark:text-foreground/72">Resilience</p>
+                <p className="mb-1 text-one-action font-semibold uppercase tracking-widest text-foreground/68 dark:text-foreground/72">Resilience</p>
                 <p className="text-xs font-medium">{rawCard.fundamental_insight.financial_resilience}</p>
               </div>
             )}
             {rawCard.fundamental_insight.growth_efficiency && (
               <div className={DETAIL_PANEL_COMPACT_CLASSNAME}>
-                <p className="mb-1 text-[9px] font-semibold uppercase tracking-widest text-foreground/68 dark:text-foreground/72">Growth Eff.</p>
+                <p className="mb-1 text-one-action font-semibold uppercase tracking-widest text-foreground/68 dark:text-foreground/72">Growth Eff.</p>
                 <p className="text-xs font-medium">{rawCard.fundamental_insight.growth_efficiency}</p>
               </div>
             )}
@@ -1050,7 +1013,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
                 Chief Strategist Synthesis
               </p>
               {llmSynthesis?.fallback && (
-                <Badge variant="outline" className="text-[10px] uppercase tracking-wide">
+                <Badge variant="outline" className="text-one-caption uppercase tracking-wide">
                   Simplified
                 </Badge>
               )}
@@ -1060,7 +1023,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
             )}
             {llmSynthesis?.horizon_fit && (
               <div className="rounded-xl border border-border/50 bg-background/60 p-3">
-                <p className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-foreground/68 dark:text-foreground/72">
+                <p className="mb-1 text-one-action font-semibold uppercase tracking-widest text-foreground/68 dark:text-foreground/72">
                   Horizon Fit
                 </p>
                 <p className="text-xs text-foreground/80">{llmSynthesis.horizon_fit}</p>
@@ -1173,11 +1136,11 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
               {debateHighlights.map((entry, idx) => (
                 <div key={`${entry.agent}-${idx}`} className="p-2 rounded-lg border border-border/40 bg-background/40">
                   <div className="flex items-center justify-between gap-2 mb-1">
-                    <Badge variant="outline" className="text-[10px] uppercase">
+                    <Badge variant="outline" className="text-one-caption uppercase">
                       {entry.agent || "agent"}
                     </Badge>
                     {entry.type && (
-                      <span className="text-[10px] uppercase tracking-wide text-muted-foreground">
+                      <span className="text-one-caption uppercase tracking-wide text-muted-foreground">
                         {entry.type.replace(/_/g, " ")}
                       </span>
                     )}
@@ -1239,7 +1202,7 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
         </Accordion>
         {/* DISCLAIMER */}
         <div className="pt-4">
-          <p className="text-[10px] text-muted-foreground/50 text-center leading-relaxed max-w-xs mx-auto">
+          <p className="text-one-caption text-muted-foreground/50 text-center leading-relaxed max-w-xs mx-auto">
             Agent One is an educational tool and does not constitute investment advice. Always consult a qualified
             financial advisor.
           </p>

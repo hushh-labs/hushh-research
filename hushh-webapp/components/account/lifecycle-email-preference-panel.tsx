@@ -2,7 +2,7 @@
 
 import { useCallback, useId, useMemo, useState } from "react";
 import { SettingsRow } from "@/components/app-ui/settings-ui";
-import { Bell, BellOff, Globe, Sparkle } from "@/components/icons";
+import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -64,7 +64,7 @@ function QuietHoursTimeZoneSelect({ model }: { model: LifecycleEmailModel }) {
 
   return (
     <SettingsRow
-      icon={Globe}
+      icon={PROFILE_ICONS.globe}
       iconTone="capability"
       title={
         <Select
@@ -76,13 +76,13 @@ function QuietHoursTimeZoneSelect({ model }: { model: LifecycleEmailModel }) {
         >
           <SelectTrigger
             aria-label="Quiet hours time zone"
-            className="min-h-11 w-full border-0 bg-transparent px-0 text-inherit shadow-none dark:bg-transparent"
+            className="h-9 min-h-9 w-full border-0 bg-transparent px-0 text-inherit shadow-none dark:bg-transparent"
           >
             <SelectValue placeholder="Choose your local time zone" />
           </SelectTrigger>
           <SelectContent align="end" position="popper">
             {options.map((item) => (
-              <SelectItem key={item.value} value={item.value} className="min-h-11 py-2.5">
+              <SelectItem key={item.value} value={item.value} className="min-h-9 py-1.5">
                 {item.label}
               </SelectItem>
             ))}
@@ -103,7 +103,7 @@ export function LifecycleEmailPreferencePanel({ model }: { model: LifecycleEmail
     return (
       <div className="min-h-[216px]">
         <SettingsRow
-          icon={Bell}
+          icon={PROFILE_ICONS.bell}
           iconTone="capability"
           title={ACTION_REMINDERS_TITLE}
           description={
@@ -148,7 +148,7 @@ export function LifecycleEmailPreferencePanel({ model }: { model: LifecycleEmail
       }}
     >
       <SettingsRow
-        icon={Bell}
+        icon={PROFILE_ICONS.bell}
         iconTone="capability"
         title={ACTION_REMINDERS_TITLE}
         description={
@@ -168,14 +168,13 @@ export function LifecycleEmailPreferencePanel({ model }: { model: LifecycleEmail
             aria-label={ACTION_REMINDERS_TITLE}
             aria-describedby={actionDescId}
             checked={model.actionRemindersDraft}
-            disabled={model.busy}
             onCheckedChange={(value) => model.edit({ actionRemindersEnabled: value })}
           />
         }
       />
 
       <SettingsRow
-        icon={Sparkle}
+        icon={PROFILE_ICONS.guide}
         iconTone="capability"
         title={NUDGES_AND_GUIDES_TITLE}
         description={<span id={nudgesDescId}>{NUDGES_AND_GUIDES_DESCRIPTION}</span>}
@@ -186,14 +185,13 @@ export function LifecycleEmailPreferencePanel({ model }: { model: LifecycleEmail
             aria-label={NUDGES_AND_GUIDES_TITLE}
             aria-describedby={nudgesDescId}
             checked={model.nudgesAndGuidesDraft}
-            disabled={model.busy}
             onCheckedChange={(value) => model.edit({ nudgesAndGuidesEnabled: value })}
           />
         }
       />
 
       <SettingsRow
-        icon={BellOff}
+        icon={PROFILE_ICONS.bellOff}
         iconTone="capability"
         title={QUIET_HOURS_TITLE}
         description={<span id={quietDescId}>{QUIET_HOURS_DESCRIPTION}</span>}
@@ -204,7 +202,6 @@ export function LifecycleEmailPreferencePanel({ model }: { model: LifecycleEmail
             aria-label={QUIET_HOURS_TITLE}
             aria-describedby={quietDescId}
             checked={model.quietHoursDraft}
-            disabled={model.busy}
             onCheckedChange={(value) => model.edit({ quietHoursEnabled: value })}
           />
         }

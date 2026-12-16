@@ -3,6 +3,7 @@
 import { SettingsRow } from "@/components/profile/settings-ui";
 import { HelperText } from "@/components/app-ui/typography";
 import { Badge } from "@/components/ui/badge";
+import { Check, X } from "@/components/icons";
 import { Button } from "@/lib/morphy-ux/button";
 
 /** One short Personal World Model statement with its owner decision controls. */
@@ -62,7 +63,7 @@ export function WorldModelFactRow({
               data-pwm-fact-yes={factKey}
               onClick={onYes}
             >
-              <span aria-hidden="true">✓</span>
+              <Check className="size-4" aria-hidden="true" />
             </Button>
             <Button
               size="compact"
@@ -72,7 +73,7 @@ export function WorldModelFactRow({
               data-voice-control-id="pwm_fact_no"
               onClick={onNo}
             >
-              <span aria-hidden="true">✕</span>
+              <X className="size-4" aria-hidden="true" />
             </Button>
             {saving ? <HelperText role="status">Saving…</HelperText> : null}
             {failed && !saving ? (

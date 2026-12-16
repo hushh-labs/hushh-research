@@ -1,10 +1,14 @@
-import { Code2 } from "./legacy-ui-icons";
+import { ConnectorsShortcutIcon } from "./ui/weave-connector-icon";
 import {
   ProfilePaneAccountIcon, ProfilePaneAppearanceIcon, ProfilePaneSecurityIcon,
-  ProfilePaneDevicesIcon, ProfilePaneConnectorsIcon, ProfilePaneHostingIcon, ProfilePaneInviteIcon,
+  ProfilePaneDevicesIcon, ProfilePaneHostingIcon, ProfilePaneInviteIcon,
   ProfilePaneHelpIcon, ProfilePrivacyPolicyIcon, ProfilePaneTermsIcon,
   ProfilePaneSignOutIcon, ProfilePaneWalletIcon, ProfilePaneWorldModelIcon,
+  ProfilePaneDeveloperToolsIcon, ProfilePaneMessageIcon, ProfilePaneGlobeIcon,
   ProfilePreferenceAppearanceIcon, ProfilePreferenceAccentIcon, ProfilePreferenceVoiceIcon,
+  ProfilePreferenceReasoningIcon, ProfilePreferenceAiConnectionIcon,
+  ProfilePreferenceBellIcon, ProfilePreferenceBellOffIcon,
+  ProfilePreferenceGuideBookIcon, ProfilePreferenceTimerIcon,
 } from "../profile/profile-pane-icons";
 import {
   ProfileAccountNameIcon, ProfileAccountMailIcon, ProfileAccountPhoneIcon,
@@ -27,12 +31,12 @@ import {
 export const PROFILE_ICONS = {
   account: ProfilePaneAccountIcon, preferences: ProfilePaneAppearanceIcon,
   security: ProfilePaneSecurityIcon, devices: ProfilePaneDevicesIcon,
-  connectors: ProfilePaneConnectorsIcon, hosting: ProfilePaneHostingIcon, invite: ProfilePaneInviteIcon,
+  connectors: ConnectorsShortcutIcon, hosting: ProfilePaneHostingIcon, invite: ProfilePaneInviteIcon,
   support: ProfilePaneHelpIcon, privacy: ProfilePrivacyPolicyIcon,
   terms: ProfilePaneTermsIcon, signOut: ProfilePaneSignOutIcon,
   memory: ProfilePaneWalletIcon, worldModel: ProfilePaneWorldModelIcon,
   payouts: ProfileAccountBankIcon, pricing: ProfileAccountPriceIcon,
-  developerTools: Code2, name: ProfileAccountNameIcon, mail: ProfileAccountMailIcon,
+  developerTools: ProfilePaneDeveloperToolsIcon, name: ProfileAccountNameIcon, mail: ProfileAccountMailIcon,
   phone: ProfileAccountPhoneIcon, provider: ProfileAccountProviderIcon,
   wallet: ProfileAccountWalletIcon, reset: ProfileAccountResetIcon,
   delete: ProfileAccountDeleteIcon, vault: ProfileSecondaryFingerprintIcon,
@@ -42,6 +46,14 @@ export const PROFILE_ICONS = {
   review: ProfileInnerReviewIcon,
   appearance: ProfilePreferenceAppearanceIcon, accent: ProfilePreferenceAccentIcon,
   voice: ProfilePreferenceVoiceIcon,
+  reasoning: ProfilePreferenceReasoningIcon,
+  aiConnection: ProfilePreferenceAiConnectionIcon,
+  bell: ProfilePreferenceBellIcon,
+  bellOff: ProfilePreferenceBellOffIcon,
+  guide: ProfilePreferenceGuideBookIcon,
+  timer: ProfilePreferenceTimerIcon,
+  message: ProfilePaneMessageIcon,
+  globe: ProfilePaneGlobeIcon,
   referralLink: ProfileInnerLinkIcon, referralJoin: ProfileInnerJoinIcon,
   referralAgent: ProfileInnerAgentIcon, referralQualified: ProfileInnerQualifiedIcon,
   referralSuccess: ProfileInnerSuccessIcon, referralProgress: ProfileInnerProgressIcon,

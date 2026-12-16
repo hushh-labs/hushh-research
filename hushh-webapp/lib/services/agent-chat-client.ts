@@ -202,6 +202,8 @@ export function buildAgentUserMessageContent(
 }
 
 export type AgentChatConversation = {
+  title_revision?: string | null;
+  undoable?: boolean;
   /** Missing or null means the pod could not establish a role. */
   is_main_chat?: boolean | null;
   id: string;
@@ -529,10 +531,12 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "tasks.complete": "Complete task",
   "tasks.remove": "Remove task",
   "feed.dismiss_item": "Dismiss Feed item",
-  "messages.send_direct": "Send direct message",
+  "messages.send_direct": "Send message",
   "circle_chat.send": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",
+  "finance.review_portfolio_import": "Review imported portfolio holdings",
+  "finance.commit_portfolio_artifact": "Save imported portfolio to vault",
 };
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
@@ -548,6 +552,7 @@ const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
   "circle_chat.send",
   "advisor_reviews.create",
   "earnings.update_request_pricing",
+  "finance.commit_portfolio_artifact",
 ]);
 
 export function parseNativeClientDirectiveToToolEvent(
@@ -602,7 +607,7 @@ export function parseNativeClientDirectiveToToolEvent(
   };
 }
 
-function parseStateActionDirective(
+export function parseStateActionDirective(
   path: string,
   value: unknown,
   threadId: string,
@@ -866,6 +871,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking live market prices.",
     activity: "Checking market prices",
   },
+  get_market_movers: {
+    label: "Market movers",
+    message: "Checking today's top market gainers and losers.",
+    activity: "Checking market movers",
+  },
   get_ticker_news: {
     label: "Stock news",
     message: "Reading recent stock headlines.",
@@ -897,9 +907,9 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Optimizing portfolio",
   },
   run_stock_debate: {
-    label: "Stock committee",
-    message: "Running the multi-specialist stock committee review.",
-    activity: "Running stock committee",
+    label: "Stock research",
+    message: "Checking the public quote and available stock research.",
+    activity: "Checking stock research",
   },
   read_advisor_brochure_fees: {
     label: "Advisor fees",
@@ -4968,6 +4978,7 @@ export async function setAgentChatFeedback(input: {
 }
 
 export async function updateAgentChatConversation(input: {
+  undoTitleRevision?: string;
   conversationId: string;
   title?: string;
   category?: string | null;
@@ -4978,7 +4989,14 @@ export async function updateAgentChatConversation(input: {
   if (!response.ok) {
     throw new Error(await readError(response));
   }
-  return (await response.json()) as AgentChatConversation;
+  const row = await response.json() as AgentChatConversation;
+  if (!row || row.id !== input.conversationId || typeof row.title !== "string" ||
+    (input.title !== undefined && row.title !== input.title.trim()) ||
+    (input.undoTitleRevision !== undefined &&
+      (row.title_revision !== null || row.undoable !== false || row.is_main_chat !== false))) {
+    throw new Error("CHAT_TITLE_UNVERIFIED");
+  }
+  return row;
 }
 
 export async function renameAgentChatConversation(input: {

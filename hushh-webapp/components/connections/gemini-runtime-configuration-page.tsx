@@ -37,6 +37,7 @@ import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-
 type GeminiRuntimeConfigurationPageProps = {
   setupMode?: boolean;
   embeddedInCloudSetup?: boolean;
+  hideEmbeddedHeading?: boolean;
   onSetupReadyChange?: (ready: boolean) => void;
 };
 
@@ -57,6 +58,7 @@ export function GeminiRuntimeConfigurationPage(
 function OwnerRuntimeConfigurationPage({
   setupMode = false,
   embeddedInCloudSetup = false,
+  hideEmbeddedHeading = false,
   onSetupReadyChange,
   auth,
 }: GeminiRuntimeConfigurationPageProps & { auth: ReturnType<typeof useAuth> }) {
@@ -318,7 +320,9 @@ function OwnerRuntimeConfigurationPage({
   if (embedded) {
     return (
       <section aria-label="AI access" className="space-y-4">
-        <h2 className="text-base font-semibold">AI access</h2>
+        {hideEmbeddedHeading ? null : (
+          <h2 className="text-base font-semibold">AI access</h2>
+        )}
         {runtimeSettings}
         {vaultDialog}
       </section>

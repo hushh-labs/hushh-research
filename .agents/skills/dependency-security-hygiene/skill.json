@@ -26,7 +26,7 @@
     ".agents/skills/dependency-security-hygiene/references/anti-rationalization.md"
   ],
   "required_commands": [
-    "python3 .agents/skills/dependency-security-hygiene/scripts/test_check_dependency_advisories.py",
+    "python3 -m unittest discover -s .agents/skills/dependency-security-hygiene/scripts -p 'test_*.py'",
     "python3 .agents/skills/dependency-security-hygiene/scripts/check_dependency_advisories.py --base-ref dev",
     "python3 .agents/skills/skill-authoring/scripts/skill_lint.py",
     "./bin/hushh docs verify"
@@ -35,13 +35,13 @@
     {
       "id": "dependency-security-hygiene",
       "commands": [
-        "python3 .agents/skills/dependency-security-hygiene/scripts/test_check_dependency_advisories.py",
+        "python3 -m unittest discover -s .agents/skills/dependency-security-hygiene/scripts -p 'test_*.py'",
         "python3 .agents/skills/dependency-security-hygiene/scripts/check_dependency_advisories.py --base-ref dev",
         "python3 .agents/skills/skill-authoring/scripts/skill_lint.py",
         "./bin/hushh docs verify"
       ],
       "tests": [
-        "python3 .agents/skills/dependency-security-hygiene/scripts/test_check_dependency_advisories.py",
+        "python3 -m unittest discover -s .agents/skills/dependency-security-hygiene/scripts -p 'test_*.py'",
         "python3 .agents/skills/skill-authoring/scripts/skill_lint.py"
       ]
     }

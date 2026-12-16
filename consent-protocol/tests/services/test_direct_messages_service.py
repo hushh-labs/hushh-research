@@ -55,6 +55,29 @@ def test_legacy_tombstone_projection_hides_retained_reactions():
     assert _service()._message_projection(row, "alice")["reactions"] == []
 
 
+def test_filtered_inbox_cursor_cannot_be_replayed_for_another_filter_or_owner(monkeypatch):
+    row = {"id": _CONVERSATION_ID, "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}
+    service = _service()
+    monkeypatch.setattr(
+        service, "_execute_many", lambda *_a: pytest.fail("Invalid filter cursor read DB")
+    )
+    for selected in ("all", "unread", "favorites"):
+        cursor = _encode_inbox_cursor("alice", row, inbox_filter=selected)
+        assert _decode_inbox_cursor("alice", cursor, inbox_filter=selected) == (
+            row["created_at"],
+            _CONVERSATION_ID,
+        )
+        for changed in {"all", "unread", "favorites"} - {selected}:
+            with pytest.raises(DirectMessagesError) as caught:
+                service.list_conversations("alice", cursor=cursor, inbox_filter=changed)
+            assert caught.value.code == "DIRECT_MESSAGE_CURSOR_INVALID"
+        with pytest.raises(DirectMessagesError):
+            service.list_conversations("bob", cursor=cursor, inbox_filter=selected)
+    with pytest.raises(DirectMessagesError) as caught:
+        service.list_conversations("alice", inbox_filter="forged")
+    assert caught.value.code == "DIRECT_MESSAGE_FILTER_INVALID"
+
+
 def _voice_wav(duration_ms=1000):
     output = io.BytesIO()
     with wave.open(output, "wb") as audio:

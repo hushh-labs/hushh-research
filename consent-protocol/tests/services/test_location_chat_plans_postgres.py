@@ -811,3 +811,386 @@ def test_circle_review_rechecks_each_member_at_confirmation(location_plans):
     assert db.execute_raw(
         "SELECT recipient_user_id, source_circle_id::text FROM one_location_share_grants"
     ).data == [{"recipient_user_id": "third", "source_circle_id": circle_id}]
+
+
+def test_same_lane_replacement_emits_revoked_event_allows_new_recipient_read_and_preserves_sos(
+    location_plans,
+):
+    service, db = location_plans
+    origin_id = str(uuid4())
+    db.execute_raw(
+        "INSERT INTO one_location_sms_contacts(owner_user_id, contact_user_id) VALUES('owner', 'other')"
+    )
+    first_live = offer(service, origin_id=origin_id)
+    first_live_id = first_live["receipt"]["grantId"]
+
+    sos_created = service().create_grant_with_initial_envelope(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=8,
+        client_operation_id=str(uuid4()),
+        confirmed_at=datetime.now(UTC),
+        envelope=envelope(),
+        share_kind="sos",
+        reason="sos_panic",
+        enforce_connection=False,
+    )
+    sos_id = sos_created["grant"]["id"]
+
+    replacement = service().create_grant_with_initial_envelope(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=2,
+        client_operation_id=str(uuid4()),
+        confirmed_at=datetime.now(UTC),
+        envelope=envelope(),
+        share_kind="share",
+        enforce_connection=True,
+    )
+    new_live_id = replacement["grant"]["id"]
+    assert new_live_id != first_live_id
+
+    # Recipient can read the replacement envelope via view_latest_envelope without SQL errors.
+    latest = service().view_latest_envelope(recipient_user_id="other", grant_id=new_live_id)
+    assert latest["grant"]["id"] == new_live_id
+    assert latest["envelope"]["id"] == replacement["envelope"]["id"]
+
+    # Replaced grant returns 410 inactive; revoke event references it; SOS stays active.
+    with pytest.raises(location.OneLocationAgentError) as inactive:
+        service().view_latest_envelope(recipient_user_id="other", grant_id=first_live_id)
+    assert inactive.value.status_code == 410
+
+    revoked_events = db.execute_raw(
+        """SELECT grant_id::text, event_type, metadata
+           FROM one_location_events
+           WHERE grant_id = CAST(:gid AS UUID) AND event_type = 'location_share_revoked'""",
+        {"gid": first_live_id},
+    ).data
+    assert len(revoked_events) == 1
+    assert revoked_events[0]["metadata"]["reason"] == "replaced"
+    assert revoked_events[0]["metadata"]["replaced_by_grant_id"] == new_live_id
+    assert revoked_events[0]["metadata"]["share_kind"] == "standard"
+    assert revoked_events[0]["metadata"]["counterpart_label"]
+
+    sos_row = db.execute_raw(
+        "SELECT status FROM one_location_share_grants WHERE id = CAST(:gid AS UUID)",
+        {"gid": sos_id},
+    ).data[0]
+    assert sos_row["status"] == "active"
+
+    # An elapsed-but-unswept active row in the same lane is cleanly replaced
+    # without uniqueness conflicts while leaving the independent SOS grant active.
+    db.execute_raw(
+        """UPDATE one_location_share_grants
+           SET expires_at = NOW() - INTERVAL '5 minutes'
+           WHERE id = CAST(:gid AS UUID)""",
+        {"gid": new_live_id},
+    )
+    after_elapsed = service().create_grant_with_initial_envelope(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=1,
+        client_operation_id=str(uuid4()),
+        confirmed_at=datetime.now(UTC),
+        envelope=envelope(),
+        share_kind="share",
+        enforce_connection=True,
+    )
+    after_elapsed_id = after_elapsed["grant"]["id"]
+    assert after_elapsed_id != new_live_id
+    assert (
+        service().view_latest_envelope(recipient_user_id="other", grant_id=after_elapsed_id)[
+            "grant"
+        ]["id"]
+        == after_elapsed_id
+    )
+    elapsed_status = db.execute_raw(
+        "SELECT status FROM one_location_share_grants WHERE id = CAST(:gid AS UUID)",
+        {"gid": new_live_id},
+    ).data[0]["status"]
+    assert elapsed_status == "revoked"
+    sos_after = db.execute_raw(
+        "SELECT status FROM one_location_share_grants WHERE id = CAST(:gid AS UUID)",
+        {"gid": sos_id},
+    ).data[0]["status"]
+    assert sos_after == "active"
+
+
+def test_same_lane_replacement_rollback_emits_no_push_and_preserves_existing_grant(
+    location_plans, monkeypatch
+):
+    service, db = location_plans
+    origin_id = str(uuid4())
+    initial = offer(service, origin_id=origin_id)
+    initial_grant_id = initial["receipt"]["grantId"]
+
+    svc = service()
+    pushes: list[dict] = []
+    monkeypatch.setattr(
+        svc,
+        "_send_metadata_notification",
+        lambda **kwargs: pushes.append(kwargs) or True,
+    )
+
+    # Auto-approve refusing to shorten an existing longer share rolls back the
+    # lane revoke in the same transaction and must emit zero notifications.
+    with pytest.raises(location.OneLocationAgentError) as exc:
+        svc.create_grant(
+            owner_user_id="owner",
+            recipient_user_id="other",
+            recipient_key_id="key",
+            duration_hours=0.25,
+            enforce_connection=True,
+            _auto_approve_until=datetime.now(UTC) + timedelta(minutes=15),
+        )
+    assert exc.value.code == "LOCATION_AUTO_APPROVE_EXISTING_SHARE"
+    assert pushes == []
+    still_active = db.execute_raw(
+        "SELECT status FROM one_location_share_grants WHERE id = CAST(:gid AS UUID)",
+        {"gid": initial_grant_id},
+    ).data[0]["status"]
+    assert still_active == "active"
+
+
+@pytest.fixture
+def circle_trip(location_plans):
+    service, db = location_plans
+    circle = str(uuid4())
+    db.execute_raw(
+        """INSERT INTO one_location_circles(id, owner_user_id, name)
+           VALUES (CAST(:circle AS UUID), 'owner', 'Family');
+           INSERT INTO one_location_circle_memberships(circle_id, user_id, role)
+           VALUES (CAST(:circle AS UUID), 'owner', 'owner'),
+                  (CAST(:circle AS UUID), 'other', 'member');""",
+        {"circle": circle},
+    )
+    return (
+        LocationChatPlanService(service()),
+        db,
+        dict(
+            user_id="owner",
+            action="share_live",
+            person_user_id="other",
+            origin_id=str(uuid4()),
+            circle_id=circle,
+        ),
+    )
+
+
+def _install_trip_contract(db, *, rollback=False):
+    migrations = Path(__file__).resolve().parents[2] / "db/migrations"
+    path = "489_one_location_circle_trip_duration_720h.sql"
+    if rollback:
+        path = "rollback/" + path.replace(".sql", ".rollback.sql")
+    db.execute_raw((migrations / path).read_text())
+
+
+@pytest.mark.parametrize("timing", ["relative", "scheduled", "fixed", "fractional"])
+def test_circle_trip_before_489_requires_new_shorter_review(circle_trip, timing):
+    plans, db, terms = circle_trip
+    start = datetime.now(UTC) + timedelta(hours=1)
+    request = {"duration_hours": 72}
+    if timing == "scheduled":
+        request["starts_at"] = start.isoformat()
+    if timing in {"fixed", "fractional"}:
+        span = timedelta(hours=72) if timing == "fixed" else timedelta(hours=24, seconds=1)
+        request = {"starts_at": start.isoformat(), "ends_at": (start + span).isoformat()}
+    with pytest.raises(location.OneLocationAgentError, match="24 hours") as refused:
+        plans.prepare(**terms, **request)
+    assert refused.value.status_code == 409
+    assert refused.value.code == "LOCATION_CIRCLE_TRIP_UNAVAILABLE"
+    for table in ("one_location_chat_plans", "one_location_share_grants", "one_location_envelopes"):
+        assert not db.execute_raw(f"SELECT id FROM {table}").data
+    assert plans.prepare(**terms, duration_hours=24)["status"] == "pending"
+
+
+@pytest.mark.parametrize("scheduled", [True, False])
+def test_circle_trip_recheck_preserves_receipts_and_siblings(circle_trip, scheduled):
+    plans, db, terms = circle_trip
+    _install_trip_contract(db)
+    start = datetime.now(UTC) + timedelta(hours=1)
+    request = (
+        {"starts_at": start.isoformat(), "ends_at": (start + timedelta(hours=720)).isoformat()}
+        if scheduled
+        else {"duration_hours": 72}
+    )
+    reviewed = plans.prepare(**terms, **request)
+    delivered = plans.execute(
+        user_id="owner", plan_id=reviewed["planId"], envelope=None if scheduled else envelope()
+    )
+    assert delivered["status"] == "executed"
+    assert delivered["durationHours"] == (720 if scheduled else 72)
+    pending = plans.prepare(**terms, duration_hours=48)
+    short = plans.prepare(**terms, duration_hours=1)
+    _install_trip_contract(db, rollback=True)
+    assert plans.prepare(**terms, **request) == delivered
+    assert plans.execute(user_id="owner", plan_id=reviewed["planId"]) == delivered
+    assert plans.inspect(user_id="owner", plan_id=reviewed["planId"]) == delivered
+    for operation in (
+        lambda: plans.prepare(**terms, duration_hours=48),
+        lambda: plans.inspect(user_id="owner", plan_id=pending["planId"]),
+        lambda: plans.execute(user_id="owner", plan_id=pending["planId"], envelope=envelope()),
+    ):
+        with pytest.raises(location.OneLocationAgentError, match="24 hours"):
+            operation()
+    restored = plans.for_origin(user_id="owner", origin_id=terms["origin_id"])
+    assert {p["planId"] for p in restored} == {delivered["planId"], short["planId"]}
+    assert len(db.execute_raw("SELECT id FROM one_location_share_grants").data) == 1
+    assert len(db.execute_raw("SELECT id FROM one_location_envelopes").data) == int(not scheduled)
+
+
+@pytest.mark.parametrize("atomic", [True, False])
+def test_circle_trip_direct_writers_refuse_before_489(circle_trip, atomic):
+    plans, db, terms = circle_trip
+    kwargs = dict(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=48,
+        source_circle_id=terms["circle_id"],
+        enforce_connection=True,
+    )
+    with pytest.raises(location.OneLocationAgentError, match="24 hours"):
+        if atomic:
+            plans.location.create_grant_with_initial_envelope(
+                **kwargs,
+                client_operation_id=str(uuid4()),
+                confirmed_at=datetime.now(UTC),
+                envelope=envelope(),
+                share_kind="share",
+            )
+        else:
+            plans.location.create_grant(**kwargs)
+    assert not db.execute_raw("SELECT id FROM one_location_share_grants").data
+    assert not db.execute_raw("SELECT id FROM one_location_envelopes").data
+
+
+@pytest.mark.parametrize(
+    "variant", ["missing", "similar", "unvalidated", "additional", "unreadable"]
+)
+def test_circle_trip_refuses_unknown_constraint(circle_trip, variant, monkeypatch):
+    plans, db, terms = circle_trip
+    _install_trip_contract(db)
+    if variant == "additional":
+        db.execute_raw("ALTER TABLE one_location_share_grants ADD CHECK (duration_hours <= 24)")
+    elif variant == "unreadable":
+
+        def denied():
+            raise ProgrammingError("private database detail", None, Exception())
+
+        original = plans.location._execute_one
+        monkeypatch.setattr(
+            plans.location,
+            "_execute_one",
+            lambda sql, *args, **kwargs: (
+                denied() if "pg_catalog.pg_constraint" in sql else original(sql, *args, **kwargs)
+            ),
+        )
+    else:
+        name = "one_location_share_grants_duration_contract"
+        statement = "ALTER TABLE one_location_share_grants"
+        definition = db.execute_raw(
+            """SELECT pg_get_constraintdef(oid) AS predicate FROM pg_constraint
+            WHERE conrelid='one_location_share_grants'::regclass AND conname=:name""",
+            {"name": name},
+        ).data[0]["predicate"]
+        db.execute_raw(f"{statement} DROP CONSTRAINT {name}")
+        if variant == "similar":
+            db.execute_raw(f"{statement} ADD CONSTRAINT {name} CHECK (duration_hours <= 720)")
+        if variant == "unvalidated":
+            db.execute_raw(f"{statement} ADD CONSTRAINT {name} {definition} NOT VALID")
+    with pytest.raises(location.OneLocationAgentError, match="24 hours") as refused:
+        plans.prepare(**terms, duration_hours=72)
+    assert "private database detail" not in str(refused.value)
+    assert db.execute_raw("SELECT id FROM one_location_chat_plans").data == []
+
+
+def test_circle_trip_no_probe_for_ordinary_or_open_ended_shares(circle_trip, monkeypatch):
+    plans, db, terms = circle_trip
+
+    def unexpected():
+        pytest.fail("No catalog reads for ordinary durations")
+
+    monkeypatch.setattr(plans.location, "_extended_trips_supported", unexpected)
+    start = datetime.now(UTC) + timedelta(days=4)
+    live = plans.prepare(
+        **terms, starts_at=start.isoformat(), ends_at=(start + timedelta(hours=24)).isoformat()
+    )
+    assert plans.execute(user_id="owner", plan_id=live["planId"])["status"] == "executed"
+    ongoing = plans.prepare(**terms, duration_mode="until_stopped")
+    assert (
+        plans.execute(user_id="owner", plan_id=ongoing["planId"], envelope=envelope())["status"]
+        == "executed"
+    )
+    assert len(plans.for_origin(user_id="owner", origin_id=terms["origin_id"])) == 2
+
+
+def test_circle_trip_route_returns_reviewable_conflict(circle_trip, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from api.routes.one import location_chat_plans as routes
+
+    plans, db, terms = circle_trip
+    monkeypatch.setattr(routes, "_service", lambda: plans.location)
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.require_vault_owner_token] = lambda: {"user_id": "owner"}
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/one/location/chat-plans/prepare",
+            json={
+                "action": "share_live",
+                "personUserId": "other",
+                "circleId": terms["circle_id"],
+                "durationHours": 72,
+            },
+        )
+    assert response.status_code == 409
+    detail = response.json()["detail"]
+    assert detail["code"] == "LOCATION_CIRCLE_TRIP_UNAVAILABLE"
+    assert "24 hours" in detail["message"]
+
+
+def test_circle_trip_catalog_reads_are_bounded_to_one_prepare_or_history_page(
+    circle_trip, monkeypatch
+):
+    plans, db, terms = circle_trip
+    _install_trip_contract(db)
+    check = plans.location._extended_trips_supported
+    probes = []
+
+    def read():
+        probes.append(True)
+        return check()
+
+    monkeypatch.setattr(plans.location, "_extended_trips_supported", read)
+    for hours in (25, 72, 720):
+        plans.prepare(**terms, duration_hours=hours)
+    assert len(probes) == 3
+    query = dict(user_id="owner", origin_id=terms["origin_id"])
+    assert len(plans.for_origin(**query)) == 3
+    assert len(probes) == 4
+    _install_trip_contract(db, rollback=True)
+    assert plans.for_origin(**query) == []
+    assert len(probes) == 5
+
+
+@pytest.mark.parametrize("installed", [False, True])
+def test_circle_trip_does_not_extend_requests_or_non_circle_shares(circle_trip, installed):
+    plans, db, terms = circle_trip
+    if installed:
+        _install_trip_contract(db)
+    start = datetime.now(UTC) + timedelta(hours=2)
+    with pytest.raises(location.OneLocationAgentError):
+        plans.prepare(
+            **{**terms, "action": "ask"},
+            starts_at=start.isoformat(),
+            ends_at=(start + timedelta(hours=48)).isoformat(),
+        )
+    with pytest.raises(location.OneLocationAgentError):
+        plans.prepare(**{**terms, "circle_id": None}, duration_hours=48)
+    assert db.execute_raw("SELECT id FROM one_location_chat_plans").data == []

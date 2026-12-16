@@ -24,10 +24,10 @@ export function PortfolioReviewHoldingsFilter({ value, onChange }: {
   return (
     <>
       <Select value={value} onValueChange={select}>
-        <SelectTrigger aria-label="Filter holdings" className="min-h-11 w-full ui-text-row-label md:hidden">
+        <SelectTrigger aria-label="Filter holdings" className="h-9 min-h-9 w-full ui-text-row-label md:hidden">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent className="app-type-compact rounded-[var(--app-card-radius-compact)]">
+        <SelectContent data-one-type-scale="16-14-12" className="app-type-compact rounded-[var(--app-card-radius-compact)]">
           {options.map(({ value, label }) => <SelectItem key={value} value={value} className="ui-text-row-label">{label}</SelectItem>)}
         </SelectContent>
       </Select>

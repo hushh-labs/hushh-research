@@ -54,6 +54,7 @@ from db.migration_authority import (  # noqa: E402
     build_manifest_entries,
     establish_baseline,
     load_preservation_evidence,
+    observe_ledger_rows,
 )
 from hushh_mcp.services.hushh_tech_uat_database_attestation import (  # noqa: E402
     UAT_DATABASE_ATTESTATION_SQL,
@@ -1354,18 +1355,21 @@ async def run_dev_extra_migration(
 
     applied: list[str] = []
     async with pool.acquire() as conn:
-        await conn.execute(LEDGER_SCHEMA_PATH.read_text(encoding="utf-8"))
-        recorded = {
-            str(row["migration_id"]): dict(row)
-            for row in await conn.fetch(
-                """
-                SELECT migration_id, checksum_sha256, status
-                FROM schema_migrations
-                WHERE migration_id = ANY($1::TEXT[])
-                """,
-                [entry.migration_id for entry in entries],
-            )
-        }
+        if mode is MigrationMode.OBSERVE:
+            recorded = await observe_ledger_rows(conn)
+        else:
+            await conn.execute(LEDGER_SCHEMA_PATH.read_text(encoding="utf-8"))
+            recorded = {
+                str(row["migration_id"]): dict(row)
+                for row in await conn.fetch(
+                    """
+                    SELECT migration_id, checksum_sha256, status
+                    FROM schema_migrations
+                    WHERE migration_id = ANY($1::TEXT[])
+                    """,
+                    [entry.migration_id for entry in entries],
+                )
+            }
 
         pending: list[MigrationManifestEntryV2] = []
         for entry in entries:

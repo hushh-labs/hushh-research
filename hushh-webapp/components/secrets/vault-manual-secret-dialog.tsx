@@ -152,7 +152,7 @@ export function VaultManualSecretDialog({
               value={label}
               onChange={(event) => setLabel(event.target.value)}
               placeholder={preset === "api_key" ? "e.g. OpenAI Production Key" : "e.g. Passport number or recovery note"}
-              className="h-10 w-full rounded-xl border border-border bg-background px-3 text-sm"
+              className="h-10 w-full rounded-xl border border-border bg-background px-3 text-base sm:text-sm"
               data-testid="vault-secret-label-input"
             />
           </label>
@@ -167,7 +167,7 @@ export function VaultManualSecretDialog({
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
                 placeholder="Paste key, ID number, or private value"
-                className="h-10 w-full rounded-xl border border-border bg-background pl-3 pr-10 font-mono text-sm"
+                className="h-10 w-full rounded-xl border border-border bg-background pl-3 pr-10 font-mono text-base sm:text-sm"
                 data-testid="vault-secret-value-input"
               />
               <button
@@ -188,8 +188,8 @@ export function VaultManualSecretDialog({
               maxLength={2048}
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
-              placeholder="Account, scope, or rotation reminder"
-              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+              placeholder="Account, category, or rotation reminder"
+              className="w-full rounded-xl border border-border bg-background px-3 py-2 text-base sm:text-sm"
               data-testid="vault-secret-notes-input"
             />
           </label>
@@ -200,8 +200,8 @@ export function VaultManualSecretDialog({
                 <p className="font-medium text-foreground">Agent access</p>
                 <p className="text-muted-foreground">
                   {agentAccess === "blind_broker_only"
-                    ? "Blind Broker only (requires your approval; value hidden from model)"
-                    : "Vault-only (never accessible to One or browser adapters)"}
+                    ? "Protected fill only (requires your approval; value stays hidden from model)"
+                    : "Vault-only (never accessible to One or browser tools)"}
                 </p>
               </div>
               <Button
@@ -215,7 +215,7 @@ export function VaultManualSecretDialog({
                   )
                 }
               >
-                {agentAccess === "blind_broker_only" ? "Blind Broker" : "Vault-only"}
+                {agentAccess === "blind_broker_only" ? "Protected fill" : "Vault-only"}
               </Button>
             </div>
             <div className="flex items-center justify-between gap-2 border-t border-border/50 pt-2">
@@ -223,7 +223,7 @@ export function VaultManualSecretDialog({
                 <p className="font-medium text-foreground">Consent sharing</p>
                 <p className="text-muted-foreground">
                   {shareable
-                    ? "Eligible for explicit, time-bounded, revocable PKM sharing"
+                    ? "Eligible for explicit, time-bounded, revocable sharing"
                     : "Private only (cannot be requested or shared)"}
                 </p>
               </div>

@@ -505,10 +505,10 @@ describe("NearbyCheckInSheet", () => {
     // Default stay is an hour, shown on the closed trigger.
     expect(trigger).toHaveValue("60");
 
-    // A native select stays in the sheet's interaction tree, so the mobile
-    // picker cannot be dismissed as an outside portal before it opens.
-    expect(within(trigger).getAllByRole("option")).toHaveLength(3);
-    fireEvent.change(trigger, { target: { value: "120" } });
+    // MorphyCombobox trigger opens the three duration options and updates value cleanly.
+    fireEvent.click(trigger);
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("option", { name: "2 hours" }));
     expect(trigger).toHaveValue("120");
 
     // Section headings use the semantic H2 role. The old local text utility

@@ -47,9 +47,12 @@ what it drops without a database.
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Literal, Optional
+from urllib.parse import quote, unquote
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -59,6 +62,8 @@ from hushh_mcp.services.pod_marketplace_read import (
     project_marketplace_read,
     read_marketplace_metadata,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class CalendarReadOptions(BaseModel):
@@ -120,6 +125,11 @@ _LOCATION_GRANT_KEEP = (
     "consentScope",
     "capabilityScopes",
     "durationHours",
+    "durationMode",
+    "precision",
+    "shareMode",
+    "startsAt",
+    "taskLabel",
     "expiresAt",
     "createdAt",
     "updatedAt",
@@ -172,11 +182,15 @@ _LOCATION_PUBLIC_INVITE_KEEP = (
 _LOCATION_REQUEST_KEEP = (
     "id",
     "ownerUserId",
+    "ownerDisplayName",
     "requesterUserId",
     "requesterDisplayName",
     "referredByUserId",
     "status",
     "message",
+    "requestedDurationHours",
+    "requestedDurationMode",
+    "extendsGrantId",
     "requestedAt",
     "resolvedAt",
     "approvedGrantId",
@@ -1064,6 +1078,10 @@ def project_messages_state(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_CIRCLE_ROSTER_LIMIT = 40
+_CIRCLE_MEMBER_LIMIT = 100
+
+
 def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
     """Fail-closed allowlist projection for Circles, full member display rosters, and chat metadata.
 
@@ -1076,7 +1094,12 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
     if not isinstance(raw_circles, list):
         raise ValueError("circle chat circles unavailable")
     circles: list[dict[str, Any]] = []
-    for circle in raw_circles[:40]:
+    # Preserve negative evidence across signed feed re-projection. Never
+    # represent a bounded prefix as proof that a name is unique.
+    incomplete = (
+        raw.get("rosterIncomplete", False) is not False or len(raw_circles) > _CIRCLE_ROSTER_LIMIT
+    )
+    for circle in raw_circles[:_CIRCLE_ROSTER_LIMIT]:
         if not isinstance(circle, dict):
             raise ValueError("circle chat circle invalid")
         circle_id = _bounded_str(
@@ -1090,8 +1113,10 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
         raw_members = circle.get("members") or []
         if not isinstance(raw_members, list):
             raise ValueError("circle members invalid")
+        if not raw_members or len(raw_members) > _CIRCLE_MEMBER_LIMIT:
+            incomplete = True
         members: list[dict[str, Any]] = []
-        for member in raw_members[:100]:
+        for member in raw_members[:_CIRCLE_MEMBER_LIMIT]:
             if not isinstance(member, dict):
                 raise ValueError("circle member invalid")
             role = (
@@ -1163,6 +1188,8 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
         member_count = _bounded_int(
             circle.get("memberCount", len(members)), field="circle.memberCount"
         )
+        if member_count != len(members):
+            incomplete = True
         circles.append(
             {
                 "circleId": circle_id,
@@ -1189,7 +1216,7 @@ def project_circle_chat_state(raw: dict[str, Any]) -> dict[str, Any]:
                 "recentMessages": recent_messages,
             }
         )
-    return {"circles": circles}
+    return {"circles": circles, **({"rosterIncomplete": True} if incomplete else {})}
 
 
 def _normalize_fee_structure(
@@ -1209,6 +1236,41 @@ def _normalize_fee_structure(
     if isinstance(fallback, str) and fallback.strip():
         return fallback.strip()[:limit]
     return default[:limit]
+
+
+_SAFE_ADVISOR_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_SAFE_ADVISOR_PROFILE_URL_RE = re.compile(
+    r"^/(?:marketplace(?:/ria\?riaId=[A-Za-z0-9_.%:-]{1,128})?|people/[A-Za-z0-9_.%:-]{1,128})$"
+)
+
+
+def _safe_advisor_identifier(raw: Any) -> str | None:
+    text = str(raw or "").strip()
+    if not text or text in {".", ".."} or not _SAFE_ADVISOR_ID_RE.fullmatch(text):
+        return None
+    return text
+
+
+def _safe_advisor_profile_url(
+    raw_url: Any, *, ria_profile_id: str | None, person_ref: str | None
+) -> str:
+    candidate = str(raw_url or "").strip()
+    if candidate and _SAFE_ADVISOR_PROFILE_URL_RE.fullmatch(candidate):
+        if candidate == "/marketplace":
+            return candidate
+        if candidate.startswith("/marketplace/ria?riaId="):
+            decoded = unquote(candidate[len("/marketplace/ria?riaId=") :])
+            if _safe_advisor_identifier(decoded) is not None:
+                return candidate
+        elif candidate.startswith("/people/"):
+            decoded = unquote(candidate[len("/people/") :])
+            if _safe_advisor_identifier(decoded) is not None:
+                return candidate
+    if ria_profile_id:
+        return f"/marketplace/ria?riaId={quote(ria_profile_id, safe='')}"
+    if person_ref:
+        return f"/people/{quote(person_ref, safe='')}"
+    return "/marketplace"
 
 
 def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
@@ -1234,17 +1296,28 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
     for adv in raw_advisors[:50]:
         if not isinstance(adv, dict):
             raise ValueError("advisor entry invalid")
+        safe_person_ref = _safe_advisor_identifier(
+            _bounded_str(adv.get("personRef"), limit=64, field="advisor.personRef")
+        )
+        safe_ria_profile_id = _safe_advisor_identifier(
+            _bounded_str(
+                adv.get("riaProfileId") or adv.get("ria_profile_id"),
+                limit=64,
+                field="advisor.riaProfileId",
+            )
+        )
+        raw_profile_url = _bounded_str(adv.get("profileUrl"), limit=256, field="advisor.profileUrl")
         advisors.append(
             {
-                "personRef": _bounded_str(
-                    adv.get("personRef"), limit=64, field="advisor.personRef"
-                ),
+                "personRef": safe_person_ref,
+                "riaProfileId": safe_ria_profile_id,
                 "name": _safe_display_label(adv.get("name"), fallback="Verified advisor"),
                 "firm": _bounded_str(adv.get("firm"), limit=160, field="advisor.firm"),
                 "crd": _bounded_str(adv.get("crd"), limit=32, field="advisor.crd"),
                 "secNumber": _bounded_str(
                     adv.get("secNumber"), limit=32, field="advisor.secNumber"
                 ),
+                "locality": _bounded_str(adv.get("locality"), limit=120, field="advisor.locality"),
                 "verified": _bounded_bool(
                     adv.get("verified"), field="advisor.verified", default=True
                 ),
@@ -1265,8 +1338,10 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                     field="advisor.commissionDisclosure",
                 ),
                 "bio": _bounded_str(adv.get("bio"), limit=300, field="advisor.bio"),
-                "profileUrl": _bounded_str(
-                    adv.get("profileUrl"), limit=256, field="advisor.profileUrl"
+                "profileUrl": _safe_advisor_profile_url(
+                    raw_profile_url,
+                    ria_profile_id=safe_ria_profile_id,
+                    person_ref=safe_person_ref,
                 ),
                 "ready": _bounded_bool(adv.get("ready"), field="advisor.ready", default=True),
                 "connected": _bounded_bool(
@@ -1720,70 +1795,130 @@ def _compute_public_links_from_state(state: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _read_location_summary(owner_id: str) -> dict[str, Any]:
-    """Read all 7 Location diagnostic/history surfaces on the Hub (read-only)."""
+    """Read all 7 Location diagnostic/history surfaces on the Hub (read-only, fault-isolated)."""
     from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
     from hushh_mcp.services.one_location_circle_service import OneLocationCircleService
 
     def _collect() -> dict[str, Any]:
         svc = OneLocationAgentService()
         circle_svc = OneLocationCircleService()
-        state = svc.list_state(user_id=owner_id, read_only=True)
-        eligible = svc.list_eligible_location_recipients(owner_user_id=owner_id)
-        # Enrich eligible people with actual circle memberships using get_circle
-        member_circles: dict[str, list[str]] = {}
+        state: dict[str, Any] | None = None
+        errors: dict[str, str] = {}
         try:
-            for circle in circle_svc.list_circles(user_id=owner_id) or []:
-                cid = str(circle.get("id") or "").strip()
-                cname = str(circle.get("name") or "").strip()
-                if not cid or not cname:
-                    continue
-                try:
-                    detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
-                except Exception:  # noqa: BLE001
-                    continue
-                for member in detail.get("members") or []:
-                    mname = str(member.get("displayName") or "").strip().lower()
-                    if mname:
-                        member_circles.setdefault(mname, [])
-                        if cname not in member_circles[mname]:
-                            member_circles[mname].append(cname)
-        except Exception:  # noqa: BLE001
-            pass
-        if isinstance(eligible, dict) and isinstance(eligible.get("people"), list):
-            enriched_people: list[dict[str, Any]] = []
-            for person in eligible["people"]:
-                if not isinstance(person, dict):
-                    continue
-                pname = str(person.get("name") or "").strip()
-                circles_for_person = list(person.get("circles") or [])
-                if not circles_for_person and pname.lower() in member_circles:
-                    circles_for_person = list(member_circles[pname.lower()])
-                enriched_people.append(
-                    {
-                        **person,
-                        "circles": circles_for_person,
-                        "isTrusted": bool(person.get("isTrusted")) or bool(circles_for_person),
-                    }
-                )
-            eligible = {**eligible, "people": enriched_people, "peopleCount": len(enriched_people)}
+            state = svc.list_state(user_id=owner_id, read_only=True)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "pod_data_door.location_summary.list_state_failed: %s", type(exc).__name__
+            )
+            errors["state"] = type(exc).__name__
 
-        sharing_history = svc.get_owner_sharing_history_summary(owner_user_id=owner_id, days=30)
-        checkin_history = svc.get_owner_checkin_history_summary(owner_user_id=owner_id, days=90)
-        last_sos = svc.get_last_sos_summary(owner_user_id=owner_id)
-        public_links = _compute_public_links_from_state(state)
-        setup_status = svc.get_location_setup_status(owner_user_id=owner_id)
-        incoming_shares = svc.list_incoming_shares_summary(
-            recipient_user_id=owner_id, include_expired=True, days=30
+        def _read_eligible() -> dict[str, Any]:
+            eligible = svc.list_eligible_location_recipients(owner_user_id=owner_id)
+            if not isinstance(eligible, dict):
+                return {"people": [], "peopleCount": 0, "circles": [], "circlesCount": 0}
+            people = eligible.get("people")
+            needs_enrichment = (
+                isinstance(people, list)
+                and bool(people)
+                and all(not (isinstance(p, dict) and p.get("circles")) for p in people)
+                and bool(eligible.get("circles"))
+            )
+            if needs_enrichment:
+                # Fallback for unit stubs where SQL batching is unavailable.
+                member_circles: dict[str, list[str]] = {}
+                try:
+                    for circle in circle_svc.list_circles(user_id=owner_id) or []:
+                        cid = str(circle.get("id") or "").strip()
+                        cname = str(circle.get("name") or "").strip()
+                        if not cid or not cname:
+                            continue
+                        try:
+                            detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
+                        except Exception:  # noqa: BLE001
+                            continue
+                        for member in (detail or {}).get("members") or []:
+                            mname = str(member.get("displayName") or "").strip().lower()
+                            if mname:
+                                member_circles.setdefault(mname, [])
+                                if cname not in member_circles[mname]:
+                                    member_circles[mname].append(cname)
+                except Exception:  # noqa: BLE001
+                    pass
+                if member_circles:
+                    enriched_people: list[dict[str, Any]] = []
+                    for person in people:
+                        if not isinstance(person, dict):
+                            continue
+                        pname = str(person.get("name") or "").strip()
+                        circles_for_person = list(person.get("circles") or [])
+                        if not circles_for_person and pname.lower() in member_circles:
+                            circles_for_person = list(member_circles[pname.lower()])
+                        enriched_people.append(
+                            {
+                                **person,
+                                "circles": circles_for_person,
+                                "isTrusted": bool(person.get("isTrusted"))
+                                or bool(circles_for_person),
+                            }
+                        )
+                    eligible = {
+                        **eligible,
+                        "people": enriched_people,
+                        "peopleCount": len(enriched_people),
+                    }
+            return eligible
+
+        sections: dict[str, Any] = {}
+        readers = (
+            ("eligible", _read_eligible),
+            (
+                "sharingHistory",
+                lambda: svc.get_owner_sharing_history_summary(owner_user_id=owner_id, days=30),
+            ),
+            (
+                "checkinHistory",
+                lambda: svc.get_owner_checkin_history_summary(owner_user_id=owner_id, days=90),
+            ),
+            ("lastSos", lambda: svc.get_last_sos_summary(owner_user_id=owner_id)),
+            (
+                "publicLinks",
+                lambda: (
+                    _compute_public_links_from_state(state)
+                    if isinstance(state, dict)
+                    else svc.list_owner_public_links_summary(owner_user_id=owner_id)
+                ),
+            ),
+            ("setupStatus", lambda: svc.get_location_setup_status(owner_user_id=owner_id)),
+            (
+                "incomingShares",
+                lambda: svc.list_incoming_shares_summary(
+                    recipient_user_id=owner_id,
+                    include_expired=True,
+                    days=30,
+                    state=state,
+                    read_only=True,
+                ),
+            ),
         )
-        return {
-            "eligible": eligible,
-            "sharingHistory": sharing_history,
-            "checkinHistory": checkin_history,
-            "lastSos": last_sos,
-            "publicLinks": public_links,
-            "setupStatus": setup_status,
-            "incomingShares": incoming_shares,
-        }
+        succeeded = 0
+        last_exc: Exception | None = None
+        for key, reader in readers:
+            try:
+                sections[key] = reader()
+                succeeded += 1
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "pod_data_door.location_summary.section_failed section=%s err=%s",
+                    key,
+                    type(exc).__name__,
+                )
+                errors[key] = type(exc).__name__
+                last_exc = exc
+        if succeeded == 0 and last_exc is not None:
+            raise last_exc
+        if errors:
+            sections["degradedSections"] = sorted(errors.keys())
+        return sections
 
     return await asyncio.to_thread(_collect)
 
@@ -1864,19 +1999,30 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
     def _collect() -> dict[str, Any]:
         circle_svc = OneLocationCircleService()
         chat_svc = CircleChatService()
-        circles_raw = circle_svc.list_circles(user_id=owner_id) or []
+        circles_raw = circle_svc.list_circles(user_id=owner_id)
+        if not isinstance(circles_raw, list):
+            raise ValueError("circle roster unavailable")
+        incomplete = len(circles_raw) > _CIRCLE_ROSTER_LIMIT
         projected_circles: list[dict[str, Any]] = []
-        for circle in circles_raw[:40]:
+        for circle in circles_raw[:_CIRCLE_ROSTER_LIMIT]:
             if not isinstance(circle, dict):
+                incomplete = True
                 continue
             cid = str(circle.get("id") or "").strip()
             if not cid:
+                incomplete = True
                 continue
             members: list[dict[str, Any]] = []
             try:
                 detail = circle_svc.get_circle(user_id=owner_id, circle_id=cid)
-                for member in detail.get("members") or []:
+                roster = detail.get("members")
+                if not isinstance(roster, list) or not roster:
+                    raise ValueError("circle roster unavailable")
+                if detail.get("memberCount", len(roster)) != len(roster):
+                    incomplete = True
+                for member in roster:
                     if not isinstance(member, dict):
+                        incomplete = True
                         continue
                     role = str(member.get("role") or "member")
                     relationship = str(member.get("relationship") or "none")
@@ -1893,7 +2039,7 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
                         }
                     )
             except Exception:  # noqa: BLE001
-                pass
+                incomplete = True
 
             unread_count = 0
             latest_sequence = 0
@@ -1961,7 +2107,7 @@ async def _read_circle_chat(owner_id: str) -> dict[str, Any]:
                     "recentMessages": recent_messages,
                 }
             )
-        return {"circles": projected_circles}
+        return {"circles": projected_circles, **({"rosterIncomplete": True} if incomplete else {})}
 
     return await asyncio.to_thread(_collect)
 
@@ -1985,24 +2131,29 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
             for item in source_items:
                 if not isinstance(item, dict):
                     continue
-                person_ref = str(item.get("personRef") or "").strip() or None
+                person_ref = _safe_advisor_identifier(item.get("personRef"))
+                ria_profile_id = _safe_advisor_identifier(
+                    item.get("riaProfileId") or item.get("ria_profile_id")
+                )
                 crd = str(item.get("crd") or "").strip() or None
                 dedupe_key = (crd or person_ref or str(item.get("name") or "")).lower()
                 if not dedupe_key or dedupe_key in seen_keys:
                     continue
                 seen_keys.add(dedupe_key)
-                profile_url = (
-                    f"/one/finance/advisors/{crd}"
-                    if crd
-                    else (f"/one/connect/person/{person_ref}" if person_ref else None)
+                profile_url = _safe_advisor_profile_url(
+                    None,
+                    ria_profile_id=ria_profile_id,
+                    person_ref=person_ref,
                 )
                 advisors.append(
                     {
                         "personRef": person_ref,
+                        "riaProfileId": ria_profile_id,
                         "name": str(item.get("name") or "Verified advisor"),
                         "firm": item.get("firmName") or item.get("firm") or None,
                         "crd": crd,
                         "secNumber": item.get("secNumber") or None,
+                        "locality": str(item.get("locality") or "").strip()[:120] or None,
                         "verified": bool(item.get("verified", True)),
                         "specialties": list(item.get("servicesOffered") or []),
                         "feeStructure": _normalize_fee_structure(

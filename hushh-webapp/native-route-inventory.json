@@ -1,7 +1,7 @@
 {
   "generated_at": "2026-11-26",
-  "total_routes": 165,
-  "native_required_routes": 134,
+  "total_routes": 166,
+  "native_required_routes": 135,
   "excluded_routes": 31,
   "routes": [
     {
@@ -1602,6 +1602,20 @@
       "expectedAuth": "authenticated",
       "allowedDataStates": [
         "loading",
+        "loaded",
+        "empty-valid",
+        "unavailable-valid"
+      ]
+    },
+    {
+      "route": "/one/vault",
+      "classification": "native-required-functional",
+      "initialRoute": "/login?redirect=%2Fone%2Fvault",
+      "expectedMarker": "native-route-one-vault",
+      "expectedRoute": "/one/vault",
+      "autoReviewerLogin": true,
+      "expectedAuth": "authenticated",
+      "allowedDataStates": [
         "loaded",
         "empty-valid",
         "unavailable-valid"

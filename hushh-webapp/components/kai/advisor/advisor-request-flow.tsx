@@ -15,9 +15,10 @@ import {
   AdvisorReviewError,
   type PreparedAdvisorReview,
 } from "@/lib/advisor-review/service";
-import type {
-  AdvisorCandidate,
-  AdvisorSnapshot,
+import {
+  advisorSnapshotSchema,
+  type AdvisorCandidate,
+  type AdvisorSnapshot,
 } from "@/lib/advisor-review/contract";
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
@@ -25,6 +26,33 @@ import { AdvisorDiscovery } from "./advisor-discovery";
 import { AdvisorSnapshotView } from "./advisor-snapshot";
 import finance from "@/components/kai/shared/finance-workspace.module.css";
 import styles from "./advisor-review.module.css";
+
+export type AdvisorSnapshotSelection = {
+  includeHoldings: boolean;
+  includeCostBasis: boolean;
+  includeAllocation: boolean;
+  includeHistory: boolean;
+};
+
+/** Enforces the owner's selected snapshot sections before E2EE sealing and preview. */
+export function applyAdvisorSnapshotSelection(
+  snapshot: AdvisorSnapshot,
+  selection: AdvisorSnapshotSelection,
+): AdvisorSnapshot {
+  const holdings = selection.includeHoldings
+    ? snapshot.holdings.map((holding) =>
+        selection.includeCostBasis ? holding : { ...holding, costBasis: null },
+      )
+    : [];
+  const allocation = selection.includeAllocation ? snapshot.allocation : [];
+  const history = selection.includeHistory ? snapshot.history : [];
+  return advisorSnapshotSchema.parse({
+    ...snapshot,
+    holdings,
+    allocation,
+    history,
+  });
+}
 
 export function AdvisorRequestFlow({
   context,
@@ -40,12 +68,24 @@ export function AdvisorRequestFlow({
   const [advisor, setAdvisor] = useState<AdvisorCandidate | null>(null);
   const [snapshot, setSnapshot] = useState<AdvisorSnapshot | null>(null);
   const [introduction, setIntroduction] = useState("");
+  const [includeHoldings, setIncludeHoldings] = useState(true);
+  const [includeCostBasis, setIncludeCostBasis] = useState(true);
+  const [includeAllocation, setIncludeAllocation] = useState(true);
+  const [includeHistory, setIncludeHistory] = useState(true);
   const [approved, setApproved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const pending = useRef<PreparedAdvisorReview | null>(null);
   const pathname = usePathname();
+  const effectiveSnapshot = snapshot
+    ? applyAdvisorSnapshotSelection(snapshot, {
+        includeHoldings,
+        includeCostBasis,
+        includeAllocation,
+        includeHistory,
+      })
+    : null;
   const returnToDiscovery = () => {
     setAdvisor(null);
     setSnapshot(null);
@@ -97,10 +137,16 @@ export function AdvisorRequestFlow({
           throw new Error(
             "Your Finance source or preferences changed. Go back and review a fresh snapshot.",
           );
+        const redactedSnapshot = applyAdvisorSnapshotSelection(snapshot, {
+          includeHoldings,
+          includeCostBasis,
+          includeAllocation,
+          includeHistory,
+        });
         pending.current = await AdvisorReviewService.prepare(
           context,
           advisor,
-          snapshot,
+          redactedSnapshot,
           introduction.trim(),
         );
       }
@@ -180,15 +226,68 @@ export function AdvisorRequestFlow({
             : "Preparing secure access…"}
         </p>
       ) : null}
-      {advisor && snapshot ? (
+      {advisor && effectiveSnapshot ? (
         <div className={styles.stack}>
-          <div className="space-y-1">
-            <h3 className="ui-text-section-label">What will the advisor see?</h3>
-            <p>A copy of your available holdings, values, balances, allocation, history and investing preferences.</p>
+          <div className="space-y-2 rounded-xl border border-border/70 bg-foreground/[0.02] p-3 text-sm">
+            <h3 className="ui-text-section-label">Before you share (nothing shared yet)</h3>
+            <div className="space-y-1">
+              <p className="font-medium text-foreground">What the advisor will see</p>
+              <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+                <li>Portfolio total, cash balance, investing preferences, and the sections checked below</li>
+                <li>Read-only access for 7 days, revocable at any time</li>
+                <li>Advisor fee confirmed in writing before any payment</li>
+              </ul>
+            </div>
+            <div className="space-y-1 pt-1">
+              <p className="font-medium text-foreground">What stays private (never shared)</p>
+              <ul className="list-disc space-y-0.5 pl-4 text-muted-foreground">
+                <li>Email, messages, personal files, or calendar</li>
+                <li>Location history, Wallet cards, or brokerage credentials</li>
+                <li>Trade execution authority</li>
+              </ul>
+            </div>
           </div>
+          <fieldset className="space-y-1.5" disabled={busy || !!pending.current}>
+            <legend className="ui-text-section-label mb-1">Optional sections to include</legend>
+            <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={includeHoldings}
+                onChange={(e) => setIncludeHoldings(e.target.checked)}
+              />
+              <span>Itemized holdings</span>
+            </label>
+            <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={includeHoldings && includeCostBasis}
+                disabled={!includeHoldings}
+                onChange={(e) => setIncludeCostBasis(e.target.checked)}
+              />
+              <span className={!includeHoldings ? "text-muted-foreground" : undefined}>
+                Cost basis per holding
+              </span>
+            </label>
+            <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={includeAllocation}
+                onChange={(e) => setIncludeAllocation(e.target.checked)}
+              />
+              <span>Sector &amp; asset allocation</span>
+            </label>
+            <label className="flex min-h-10 cursor-pointer items-center gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                checked={includeHistory}
+                onChange={(e) => setIncludeHistory(e.target.checked)}
+              />
+              <span>Historical balance observations</span>
+            </label>
+          </fieldset>
           <details>
             <summary className="ui-text-button-label min-h-11 cursor-pointer py-3">Preview shared portfolio</summary>
-            <AdvisorSnapshotView snapshot={snapshot} />
+            <AdvisorSnapshotView snapshot={effectiveSnapshot} />
           </details>
           <label className={styles.field}>
             Add a note (optional)
@@ -206,7 +305,7 @@ export function AdvisorRequestFlow({
               onChange={(e) => setApproved(e.target.checked)}
               disabled={busy || !!pending.current}
             />
-            <span>I agree to connect and share this snapshot for 7 days.</span>
+            <span>I agree to connect and share this 7-day read-only portfolio snapshot (revocable anytime; fee confirmed before payment).</span>
           </label>
         </div>
       ) : (

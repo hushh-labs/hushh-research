@@ -245,7 +245,7 @@ export function WalletCheckoutBlindBrokerCard({
         </p>
       ) : cards.length === 0 ? (
         <p role="status" className="text-xs text-muted-foreground">
-          No Blind Broker cards are enabled in Wallet. Choose Type myself or enable Blind Broker in Vault &amp; Secrets.
+          No autofill cards are enabled in Wallet. Choose Type myself or allow checkout autofill in Wallet.
         </p>
       ) : (
         <div className="space-y-2">

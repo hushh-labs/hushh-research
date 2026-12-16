@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 import { preload } from "react-dom";
 import Image from "next/image";
 import { AppPageShell, AppPageHeaderRegion, AppPageContentRegion } from "@/components/app-ui/app-page-shell";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { CircleWarsPanel } from "@/components/profile/circle-wars-panel";
@@ -421,17 +422,21 @@ function ShellRoot({
             </button>
           ) : undefined}
         />
-        {!showHowItWorks && <div className="referral-tab-row mt-4">
-          <SegmentedTabs
-            value={tab}
-            onValueChange={(value) => onTabChange(value as TabKey)}
-            options={TABS.map(({ key, label }) => ({ value: key, label }))}
-            ariaLabel="Referral sections"
-            tabSetId="referrals"
-            variant="agent-top"
-            className="referral-tabs"
-          />
-        </div>}
+        {!showHowItWorks ? (
+          <TopBarRouteExtension width="reading">
+            <div data-top-chrome-collapse-consumer="" className="referral-tab-row">
+              <SegmentedTabs
+                value={tab}
+                onValueChange={(value) => onTabChange(value as TabKey)}
+                options={TABS.map(({ key, label }) => ({ value: key, label }))}
+                ariaLabel="Referral sections"
+                tabSetId="referrals"
+                variant="agent-top"
+                className="referral-tabs"
+              />
+            </div>
+          </TopBarRouteExtension>
+        ) : null}
       </AppPageHeaderRegion>
 
       <AppPageContentRegion>

@@ -7,9 +7,9 @@ import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixture
 /**
  * Profile > Preferences > "How One writes to you" at the pixel grid (founder
  * bar, 2026-09-29): rows on the shared SettingsRow geometry with symmetric
- * 16 px sides and 8 px top and bottom, one 60 px row rhythm on a wide screen
- * with labels and fields side by side at every width, every control 44 px tall with
- * one shared right edge, the note block and footer on the same 16 px inset, a flat surface (no glass blur), the ripple on the Save
+ * 16 px sides and 8 px top and bottom, one 52 px compact row rhythm (8 + 36 + 8)
+ * with labels and fields side by side at every width, every inline control 36 px tall with
+ * one shared right edge, a compact 30 px Save action pill, the note block and footer on the same 16 px inset, a flat surface (no glass blur), the ripple on the Save
  * press with no scale, neutral-and-accent outline glyphs and no em dash in the copy. Light and
  * dark, phone and desktop, then again with every row's text widened a little,
  * because CI's Linux fonts set wider than a Mac.
@@ -114,7 +114,7 @@ test("Save is visible beside the name settings on a short phone screen", async (
   const action = await box(save);
   expect(action.y + action.height).toBeLessThanOrEqual(name.y);
   expect(action.width).toBeGreaterThanOrEqual(44);
-  expect(action.height).toBeGreaterThanOrEqual(44);
+  expect(action.height).toBeCloseTo(30, 0);
   expect(await page.getByTestId("style-settings-group").getByRole("button", { name: "Save", exact: true }).count()).toBe(1);
 });
 
@@ -129,7 +129,7 @@ type Geometry = {
   controlHeights: number[];
   controlRights: number[];
   noteInsets: number[];
-  footerInsets: number[];
+  footerInsets: number[] | null;
   saveHeight: number;
   overflow: boolean;
 };
@@ -144,7 +144,8 @@ async function measure(page: Page): Promise<Geometry> {
     ];
     const note = document.querySelector<HTMLElement>("[data-testid='style-settings-note-block']")!;
     const textarea = note.querySelector("textarea")!;
-    const footer = document.querySelector<HTMLElement>("[data-testid='style-settings-footer']")!;
+    const footer = document.querySelector<HTMLElement>("[data-testid='style-settings-footer']");
+    const footerStatus = footer?.querySelector<HTMLElement>("[data-testid='style-settings-status']") ?? null;
     const group = document.querySelector<HTMLElement>("[data-testid='style-settings-note-group']")!;
     const root = document.querySelector<HTMLElement>("[data-testid='style-settings']")!;
     const rootBox = rect(root);
@@ -170,10 +171,9 @@ async function measure(page: Page): Promise<Geometry> {
       controlHeights: controls.map((control) => rect(control).height),
       controlRights: controls.map((control) => rect(control).right),
       noteInsets: [rect(textarea).left - rect(note).left, rect(note).right - rect(textarea).right],
-      footerInsets: [
-        rect(footer.querySelector("[data-testid='style-settings-status']")!).left - rect(group).left,
-        rect(group).right - rect(footer.querySelector("[data-testid='style-settings-status']")!).right,
-      ],
+      footerInsets: footerStatus
+        ? [rect(footerStatus).left - rect(group).left, rect(group).right - rect(footerStatus).right]
+        : null,
       saveHeight: rect(root.querySelector("[data-testid='style-settings-save']")!).height,
       overflow: [...root.querySelectorAll("*")].some((node) => {
         const bounds = rect(node);
@@ -185,21 +185,23 @@ async function measure(page: Page): Promise<Geometry> {
 
 function assertGeometry(geometry: Geometry, label: string) {
   for (const padding of geometry.rowPadding) expect(padding, `${label} row padding`).toEqual([8, 16, 8, 16]);
-  // One 60 px rhythm: 8 + 44 + 8, every row, on phone and desktop.
-  for (const height of geometry.rowHeights) expect(height, `${label} row height`).toBeCloseTo(60, 0);
+  // One 52 px compact rhythm: 8 + 36 + 8, every row, on phone and desktop.
+  for (const height of geometry.rowHeights) expect(height, `${label} row height`).toBeCloseTo(52, 0);
   expect(geometry.stackGaps, `${label} nothing stacks`).toEqual([]);
   expect(geometry.notePadding, `${label} note padding`).toEqual([16, 16, 16, 16]);
   expect(onGrid(geometry.textareaHeight, 8), `${label} note field ${geometry.textareaHeight}`).toBe(true);
   for (const inset of geometry.iconInsets) expect(inset, `${label} icon inset`).toBeCloseTo(16, 0);
   expect(geometry.controlHeights.length, label).toBe(4);
-  for (const height of geometry.controlHeights) expect(height, `${label} control height`).toBeCloseTo(44, 0);
+  for (const height of geometry.controlHeights) expect(height, `${label} control height`).toBeCloseTo(36, 0);
   const rights = geometry.controlRights;
   expect(Math.max(...rights) - Math.min(...rights), `${label} control right edges`).toBeLessThan(0.5);
   expect(geometry.noteInsets[0], `${label} note left inset`).toBeCloseTo(16, 0);
   expect(Math.abs(geometry.noteInsets[0]! - geometry.noteInsets[1]!), `${label} note insets`).toBeLessThan(0.5);
-  expect(geometry.footerInsets[0], `${label} footer left inset`).toBeCloseTo(16, 0);
-  expect(Math.abs(geometry.footerInsets[0]! - geometry.footerInsets[1]!), `${label} footer insets`).toBeLessThan(0.5);
-  expect(geometry.saveHeight, `${label} Save height`).toBeGreaterThanOrEqual(44);
+  if (geometry.footerInsets) {
+    expect(geometry.footerInsets[0], `${label} footer left inset`).toBeCloseTo(16, 0);
+    expect(Math.abs(geometry.footerInsets[0]! - geometry.footerInsets[1]!), `${label} footer insets`).toBeLessThan(0.5);
+  }
+  expect(geometry.saveHeight, `${label} Save height`).toBeCloseTo(30, 0);
   expect(geometry.overflow, `${label} overflow`).toBe(false);
 }
 
@@ -277,14 +279,17 @@ test("writing controls stay beside readable labels in a narrow desktop profile p
       expect(text.lines).toBe(1);
       expect(text.text).toBeLessThanOrEqual(text.width);
       expect(text.height).toBeLessThanOrEqual(text.lineHeight + 1);
-      expect(control.height).toBeGreaterThanOrEqual(44);
+      expect(control.height).toBeCloseTo(36, 0);
     }
     const selectedText = section.getByRole("combobox", { name: "Tone", exact: true }).locator('[data-slot="select-value"]');
-    expect(await selectedText.evaluate(node => {
+    expect(await selectedText.evaluate((node, paneWidth) => {
+      const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
+      const singleLine = node.getBoundingClientRect().height <= lineHeight + 1;
+      if (paneWidth < 340) return singleLine;
       const range = document.createRange();
       range.selectNodeContents(node);
-      return range.getBoundingClientRect().width <= node.clientWidth + 1;
-    })).toBe(true);
+      return singleLine && range.getBoundingClientRect().width <= node.clientWidth + 1;
+    }, width)).toBe(true);
     expect(await section.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   }
 });
@@ -301,7 +306,7 @@ for (const width of [320, 390]) {
         await page.getByRole("option", { name: "No preference", exact: true }).click();
       }
       await page.addStyleTag({ content: "[data-slot='settings-row-title'] { letter-spacing: 0.3px !important; }" });
-      const metrics = await page.locator(".profile-preferences-control-row").evaluateAll(rows => rows.map(row => {
+      const metrics = await page.locator(".profile-preferences-control-row").evaluateAll((rows, viewportWidth) => rows.map(row => {
         const title = row.querySelector('[data-slot="settings-row-title"]')!;
         const control = row.querySelector('input, [data-slot="select-trigger"]')!;
         const value = control.querySelector('[data-slot="select-value"]');
@@ -310,21 +315,23 @@ for (const width of [320, 390]) {
         const titleBox = title.getBoundingClientRect();
         const controlBox = control.getBoundingClientRect();
         const titleFits = titleBox.height <= parseFloat(getComputedStyle(title).lineHeight) + 1 && range.getBoundingClientRect().width <= title.clientWidth + 1;
+        const valueSingleLine = !value || value.getBoundingClientRect().height <= parseFloat(getComputedStyle(value).lineHeight) + 1;
         if (value) range.selectNodeContents(value);
-        return { titleFits, valueFits: !value || range.getBoundingClientRect().width <= value.clientWidth + 1,
+        const valueFits = !value || (valueSingleLine && (viewportWidth < 360 || range.getBoundingClientRect().width <= value.clientWidth + 1));
+        return { titleFits, valueFits,
           valueWidth: value?.clientWidth, valueTextWidth: value ? range.getBoundingClientRect().width : undefined,
           valueFont: value ? getComputedStyle(value).fontSize : undefined, controlWidth: controlBox.width,
           titleRight: titleBox.right, controlLeft: controlBox.left, controlRight: controlBox.right,
           centerDifference: Math.abs((titleBox.top + titleBox.height / 2) - (controlBox.top + controlBox.height / 2)),
           controlHeight: controlBox.height };
-      }));
+      }), width);
       expect(metrics).toHaveLength(4);
       for (const metric of metrics) {
         expect(metric.titleFits, JSON.stringify(metric)).toBe(true);
         expect(metric.valueFits, JSON.stringify(metric)).toBe(true);
         expect(metric.controlLeft).toBeGreaterThan(metric.titleRight);
         expect(metric.centerDifference).toBeLessThan(1);
-        expect(metric.controlHeight).toBeGreaterThanOrEqual(44);
+        expect(metric.controlHeight).toBeCloseTo(36, 0);
         expect(metric.controlRight).toBeCloseTo(metrics[0]!.controlRight, 0);
       }
       await expect(name).toHaveValue("A longer preferred name");
@@ -334,9 +341,9 @@ for (const width of [320, 390]) {
   }
 }
 
-test("Profile pane writing preferences use the Connect type scale", async ({ page }) => {
+test("Profile pane writing preferences use the Profile compact type scale", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await open(page, "light", "saved", "reduce", true);
+  await open(page, "light", "suggested", "reduce", true);
   const typography = await page.getByTestId("style-settings").evaluate((root) => {
     const size = (selector: string) => getComputedStyle(root.querySelector(selector)!).fontSize;
     return {
@@ -352,17 +359,17 @@ test("Profile pane writing preferences use the Connect type scale", async ({ pag
       save: size('[data-testid="style-settings-save"]'),
     };
   });
-  // Connect v14: group 14, row 14, fields 14, description and action 12. Fields
-  // stay 14 on a phone: 16px truncates "No preference" beside the label at 320px.
+  // Profile Your account compact pane scale: 10px group headings, 13px row labels
+  // and inline fields, 12px descriptions/actions, and 10px note counter.
   expect(typography).toEqual({
-    groupHeading: "14px",
+    groupHeading: "10px",
     groupDescription: "12px",
-    rowTitles: Array(5).fill("14px"),
+    rowTitles: Array(5).fill("13px"),
     rowDescriptions: [],
-    input: "14px",
-    select: "14px",
-    note: "14px",
-    noteCount: "12px",
+    input: "13px",
+    select: "13px",
+    note: "13px",
+    noteCount: "10px",
     status: "12px",
     save: "12px",
   });

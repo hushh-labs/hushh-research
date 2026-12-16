@@ -9,10 +9,16 @@ import { createPointerVelocityTracker } from "@/lib/motion/closed-form-spring";
 import { renderedDrawerOffset } from "./drawer-motion";
 
 const EDGE_BACK_LANE = 28;
-const AXIS_LOCK = 8;
-const DIRECTION_RATIO = 1.12;
+const AXIS_LOCK_OPEN = 16;
+const AXIS_LOCK_CLOSE = 10;
+const VERTICAL_ABORT_OPEN = 7;
+const DIRECTION_RATIO_OPEN = 2.2;
+const DIRECTION_RATIO_CLOSE = 1.5;
 const COMMIT_DISTANCE = 72;
-const COMMIT_VELOCITY = 0.48;
+const MIN_VELOCITY_COMMIT_OPEN = 40;
+const COMMIT_VELOCITY = 0.52;
+const SCROLL_MOMENTUM_LOCKOUT_MS = 180;
+const WHEEL_MIN_OPEN_DELTA_X = 14;
 const SETTLE_MS = 200;
 const TRACKPAD_IDLE_MS = 90;
 type Gesture = {
@@ -85,6 +91,10 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
     let lastDistance = 0;
     let generation = 0;
     let suppressClickUntil = 0;
+    let lastScrollAt = -Infinity;
+    const onSurfaceScroll = () => {
+      lastScrollAt = performance.now();
+    };
     // Read the drawer's authored pixel clearance even if access freshness
     // re-enables this listener while it is open. Measuring an open frame
     // would lose that clearance and leave an inset-wide sliver during close.
@@ -183,6 +193,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
     const begin = (event: TouchEvent | WheelEvent, identifier: number | null, x: number, y: number) => {
       const initialOpen = wasOpen.current;
       const origin = event.currentTarget as HTMLElement;
+      if (!initialOpen && performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS) return;
       if ((initialOpen ? origin === surface : origin !== surface) ||
           semantic.getAttribute("aria-hidden") !== String(!initialOpen) || x <= EDGE_BACK_LANE ||
           (!initialOpen && nativeShellOverlayBlocked(settling ? "history-drag" : undefined)) || domBlocked() || excludedTarget(event.target, origin)) return;
@@ -219,8 +230,14 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       if (event.ctrlKey || event.shiftKey || event.deltaMode !== 0 || !event.cancelable ||
           event.defaultPrevented || (gesture && gesture.identifier !== null)) return;
       if (!gesture) {
-        if (Math.abs(event.deltaX) <= Math.max(1, Math.abs(event.deltaY) * DIRECTION_RATIO) ||
-            (wasOpen.current ? event.deltaX < 0 : event.deltaX > 0)) return;
+        const ratio = wasOpen.current ? DIRECTION_RATIO_CLOSE : DIRECTION_RATIO_OPEN;
+        if (
+          (!wasOpen.current &&
+            (Math.abs(event.deltaX) < WHEEL_MIN_OPEN_DELTA_X ||
+              performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS)) ||
+          Math.abs(event.deltaX) <= Math.max(1, Math.abs(event.deltaY) * ratio) ||
+          (wasOpen.current ? event.deltaX < 0 : event.deltaX > 0)
+        ) return;
         begin(event, null, event.clientX, event.clientY);
         wheelTravel = 0;
       }
@@ -249,11 +266,21 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
           domBlocked()) { cancel(); return; }
       const dx = touch.clientX - gesture.x;
       const dy = touch.clientY - gesture.y;
-      if (Math.abs(dx) >= AXIS_LOCK) gesture.moved = true;
+      const axisLock = gesture.initialOpen ? AXIS_LOCK_CLOSE : AXIS_LOCK_OPEN;
+      const ratio = gesture.initialOpen ? DIRECTION_RATIO_CLOSE : DIRECTION_RATIO_OPEN;
+      if (Math.abs(dx) >= axisLock) gesture.moved = true;
       if (gesture.axis === "undecided") {
-        if (Math.max(Math.abs(dx), Math.abs(dy)) < AXIS_LOCK) return;
+        if (!gesture.initialOpen && performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS) {
+          gesture = null;
+          return;
+        }
+        if (!gesture.initialOpen && Math.abs(dy) >= VERTICAL_ABORT_OPEN && Math.abs(dx) < axisLock) {
+          gesture = null;
+          return;
+        }
+        if (Math.max(Math.abs(dx), Math.abs(dy)) < axisLock) return;
         const directed = gesture.initialOpen ? -dx : dx;
-        if (directed <= 0 || Math.abs(dx) <= Math.abs(dy) * DIRECTION_RATIO || (!gesture.initialOpen && nativeShellOverlayBlocked())) { gesture = null; return; }
+        if (directed <= 0 || Math.abs(dx) < Math.abs(dy) * ratio || (!gesture.initialOpen && nativeShellOverlayBlocked())) { gesture = null; return; }
         gesture.axis = "horizontal";
         panel.style.willChange = "transform";
         scrim.style.willChange = "opacity";
@@ -281,9 +308,11 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       const avgVelocity = directed / Math.max(1, event.timeStamp - gesture.time);
       const directedVelocity = Math.max(avgVelocity, directedVx / 1000);
       const projectedTravel = directed + ((Math.max(0, directedVx) / 1000) * 0.992) / (1 - 0.992);
+      const ratio = gesture.initialOpen ? DIRECTION_RATIO_CLOSE : DIRECTION_RATIO_OPEN;
+      const minVelocityDist = gesture.initialOpen ? AXIS_LOCK_CLOSE * 2 : MIN_VELOCITY_COMMIT_OPEN;
       const committed = !domBlocked() && semantic.getAttribute("aria-hidden") === String(!gesture.initialOpen) &&
-        directed > Math.abs(dy) * DIRECTION_RATIO &&
-        (directed >= COMMIT_DISTANCE || projectedTravel >= gesture.width * 0.45 || (directed >= AXIS_LOCK * 2 && directedVelocity >= COMMIT_VELOCITY));
+        directed >= Math.abs(dy) * ratio &&
+        (directed >= COMMIT_DISTANCE || projectedTravel >= gesture.width * 0.45 || (directed >= minVelocityDist && directedVelocity >= COMMIT_VELOCITY));
       settle(gesture, committed ? !gesture.initialOpen : gesture.initialOpen, true, instantVx);
     };
     const click = (event: MouseEvent) => {
@@ -306,6 +335,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       gesture = null; settling = null; setDragging(false);
     };
     const options = { passive: true } as const;
+    surface.addEventListener("scroll", onSurfaceScroll, { capture: true, passive: true });
     const surfaces = [surface, semantic, scrim];
     for (const node of surfaces) {
       node.addEventListener("wheel", wheel, { passive: false });
@@ -326,6 +356,7 @@ export function AppChatHistoryEdgeGesture({ enabled, open = false, presentationK
       if (settling) clear(settling);
       reconcile.current = null;
       setDragging(false);
+      surface.removeEventListener("scroll", onSurfaceScroll, true);
       for (const node of surfaces) {
         node.removeEventListener("wheel", wheel);
         node.removeEventListener("touchstart", start);

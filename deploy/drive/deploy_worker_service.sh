@@ -117,9 +117,7 @@ _DRIVE_REQUEST_HASHCOINS_ENABLED="${DRIVE_REQUEST_HASHCOINS_UAT_ENABLED:-false}"
 _DRIVE_REQUEST_HASHCOINS_LIVE_ENABLED="${DRIVE_REQUEST_HASHCOINS_LIVE_UAT_ENABLED}"
 source deploy/drive/verify_hashcoin_config.sh "${PROJECT_ID}"
 
-# An existing service needs a known rollback revision before deploying an
-# unserved candidate. Cloud Run does not accept --no-traffic on first creation;
-# that first revision is private and the scheduler still points at the API.
+# An existing service and a known rollback revision are required for every release.
 service_exists="$(gcloud run services list \
   --project="${PROJECT_ID}" --region="${REGION}" --format=json \
   | SERVICE_NAME="${SERVICE}" python3 -c 'import json,os,sys; rows=json.load(sys.stdin); assert isinstance(rows,list); print("true" if any((row.get("metadata") or {}).get("name")==os.environ["SERVICE_NAME"] for row in rows) else "false")')"
@@ -168,15 +166,14 @@ if [[ "${service_exists}" == true ]]; then
       previous_revision="${serving_state#serving:}"
       traffic_flags=(--no-traffic "${traffic_flags[@]}")
       ;;
-    empty)
-      # A failed first creation leaves an IAM-private service but no serving
-      # revision. The next verified candidate is still a first real release.
-      ;;
     *)
       echo "Existing Drive worker has no unambiguous serving revision; refusing release" >&2
       exit 1
       ;;
   esac
+else
+  echo "Drive worker is absent; refusing implicit provisioning" >&2
+  exit 1
 fi
 scheduler_snapshot="$(mktemp)"
 capture_args=(capture --snapshot "${scheduler_snapshot}")
@@ -221,10 +218,6 @@ rollback() {
       echo "Drive worker traffic restoration could not be verified" >&2
       restore_failed=1
     fi
-  elif [[ "${promoted}" == true ]]; then
-    # A first-ever service has no prior serving revision to restore. It remains
-    # IAM-private and unreachable by the scheduler after target restoration.
-    echo "First Drive worker release has no previous revision; leave the idle private candidate for investigation" >&2
   fi
   if [[ "${scaling_attempted}" == true && -n "${previous_service_scale}" ]]; then
     local previous_min previous_max restored_scale

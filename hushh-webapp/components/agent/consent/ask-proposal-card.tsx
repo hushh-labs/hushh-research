@@ -425,19 +425,6 @@ export function AskProposalCard({ personName, personRef, proposal, ready, sendin
             mobileColumns={2}
             className="w-full"
           />
-          <select
-            aria-hidden="true"
-            tabIndex={-1}
-            value={durationHours}
-            disabled={sending}
-            data-testid="ask-proposal-duration"
-            onChange={(event) => setDurationHours(Number(event.target.value))}
-            className="sr-only"
-          >
-            {REQUEST_DURATION_OPTIONS.map((option) => (
-              <option key={option.hours} value={option.hours}>{proposalDurationLabel(option.hours)}</option>
-            ))}
-          </select>
         </fieldset>
         {changing || reason.trim().length < MIN_REASON ? (
           <label data-consent-role="form-label" className="block space-y-1.5 text-xs font-medium text-muted-foreground">

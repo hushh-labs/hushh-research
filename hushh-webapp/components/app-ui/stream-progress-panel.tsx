@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState, type ReactNode } from "react";
+import { memo, useRef, useState, type ReactNode } from "react";
 import {
   Activity,
   Brain,
@@ -217,6 +217,7 @@ function StreamStepRow({
 function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
   const [open, setOpen] = useState(true);
   const [showAllSubsteps, setShowAllSubsteps] = useState(false);
+  const pointerCommittedAtRef = useRef(0);
   const visibleItems =
     showAllSubsteps || group.items.length <= PHASE_VISIBLE_SUBSTEP_CAP
       ? group.items
@@ -228,8 +229,24 @@ function StreamPhaseGroupItem({ group }: { group: StreamPhaseGroup }) {
       <button
         type="button"
         aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-        className="group/phase flex w-full items-center justify-between gap-2 rounded-md py-0.5 text-left text-[12.5px] font-medium text-foreground/90 transition-colors duration-[120ms] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        onPointerDown={(event) => {
+          if (event.button !== 0 || (event.pointerType && !event.isPrimary)) return;
+          pointerCommittedAtRef.current =
+            typeof performance !== "undefined" ? performance.now() : Date.now();
+          setOpen((current) => !current);
+        }}
+        onClick={(event) => {
+          const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+          if (
+            event.detail > 0 &&
+            pointerCommittedAtRef.current > 0 &&
+            now - pointerCommittedAtRef.current < 450
+          ) {
+            return;
+          }
+          setOpen((current) => !current);
+        }}
+        className="group/phase flex w-full items-center justify-between gap-2 rounded-[8px] py-0.5 text-left text-[12.5px] font-medium text-foreground/90 transition-colors duration-[120ms] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
       >
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <span className="shrink-0" aria-hidden="true">
@@ -382,8 +399,8 @@ export function AppStreamSection({
         className={cn(
           "group relative inline-flex max-w-full cursor-pointer items-center gap-1.5 overflow-hidden text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
           isPlain
-            ? "-ml-2 min-h-7 rounded-lg bg-transparent px-2 py-1 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
-            : "w-full justify-between rounded-xl px-3 py-2",
+            ? "min-h-7 rounded-[8px] bg-transparent px-2.5 py-1 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05]"
+            : "w-full justify-between rounded-[12px] px-3 py-2",
           headerTrailing && !isPlain && "min-w-0 flex-1",
         )}
       >
@@ -421,7 +438,7 @@ export function AppStreamSection({
             </span>
           ) : null}
           <ChevronDown
-            className="h-3 w-3 -rotate-90 opacity-50 transition-[transform,opacity] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-hover:opacity-85 group-data-[state=open]:rotate-0"
+            className="h-3 w-3 -rotate-90 opacity-50 transition-[transform,opacity] duration-[170ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-hover:opacity-85 group-data-[state=open]:rotate-0"
             aria-hidden="true"
           />
         </span>
@@ -437,7 +454,7 @@ export function AppStreamSection({
           "group/trace",
           appearance === "plain"
             ? "bg-transparent"
-            : "rounded-2xl border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)]/85 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] dark:border-white/[0.1] dark:bg-[#0A0A0C]/90 dark:shadow-none",
+            : "rounded-[16px] border border-[color:var(--app-separator)]/80 bg-[color:var(--app-card-surface-default-solid)]/85 p-1 shadow-[0_2px_10px_-6px_rgba(15,23,42,0.08)] dark:border-white/[0.1] dark:bg-[color-mix(in_oklab,var(--background)_92%,white_8%)] dark:shadow-none",
           className,
         )}
       >

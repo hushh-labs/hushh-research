@@ -58,7 +58,7 @@ describe("full-page Drive authorization from a meeting-file request", () => {
     driveHandoff();
     markMeetingReviewOAuthReturn("owner-a", REQUEST);
     render(<Callback />);
-    await screen.findByText("Connected. Taking you back…");
+    await screen.findByText("Google Drive sign-in complete. Taking you back…");
     expect(mocks.completeWeb).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ attemptId: ATTEMPT, code: "secret-code", state: "signed-state" }));
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledExactlyOnceWith(meetingReviewReturnHref(REQUEST)), { timeout: 4000 });
     expect(mocks.replace).not.toHaveBeenCalledWith(buildConnectorSignInReturnHref("connector_settings"));

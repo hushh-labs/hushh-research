@@ -1,11 +1,31 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { groupByDate, TodoRows, type DueReceiptItem } from "@/components/todos/todo-list-presentation";
+import { groupByDate, groupTasksForWorkspace, TodoRows, type DueReceiptItem } from "@/components/todos/todo-list-presentation";
 import { TodoCompactRow } from "@/components/todos/todo-compact-row";
 import { TodoTaskDetail } from "@/components/todos/todo-task-detail";
+import { todoDueDateError } from "@/lib/todos/todo-due-date";
 import type { TodoItem } from "@/lib/services/todo-list-pkm-service";
 
 describe("TodoRows presentation", () => {
+  it("keeps overdue and undated tasks visible Today, future tasks Upcoming and completed tasks Done", () => {
+    const row = { id: "base", title: "Task", type: "manual", status: "pending", date: null } as TodoItem;
+    const groups = groupTasksForWorkspace([row, { ...row, id: "late", date: "2000-01-01" },
+      { ...row, id: "future", date: "2099-01-01" }, { ...row, id: "done", status: "done" }]);
+    expect(groups.map(group => ({ label: group.label, ids: group.tasks.map(task => task.id).sort() }))).toEqual([
+      { label: "Today", ids: ["base", "late"] }, { label: "Upcoming", ids: ["future"] }, { label: "Done", ids: ["done"] },
+    ]);
+  });
+
+  it("refuses past or invalid manual deadlines while allowing future and date-only tasks", () => {
+    const now = new Date("2026-12-15T12:00:00");
+    expect(todoDueDateError("2026-12-15", "11:00", now)).toContain("already passed");
+    expect(todoDueDateError("2026-12-14", null, now)).toContain("already passed");
+    expect(todoDueDateError("2026-12-15", "13:00", now)).toBeNull();
+    expect(todoDueDateError("2026-12-15", null, now)).toBeNull();
+    expect(todoDueDateError(null, "13:00", now)).toContain("Choose a date");
+    expect(todoDueDateError("2027-02-30", "13:00", now)).toContain("valid date");
+  });
+
   it("keeps malformed calendar dates undated without hiding valid rows or throwing in detail", () => {
     const task = { id: "malformed-date", title: "Malformed date task", type: "manual", status: "pending", date: "2026-13-01", time: "99:99" } as TodoItem;
     const valid = { ...task, id: "valid-date", title: "Valid task", date: "2099-01-01", time: "09:30" };

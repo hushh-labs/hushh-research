@@ -34,7 +34,8 @@ describe("Profile pane touch navigation", () => {
       fireEvent.touchStart(document, { touches: [point(320)] });
       fireEvent.touchEnd(document, { changedTouches: [point(320)] });
       fireEvent.touchStart(document, { touches: [point(320)] });
-      fireEvent.touchMove(document, { touches: [point(319, 220)] });
+      fireEvent.touchMove(document, { touches: [point(311, 161)] });
+      fireEvent.touchEnd(document, { changedTouches: [point(311, 161)] });
       expect(events).toEqual([]);
       fireEvent.touchStart(document, { touches: [point(320)] });
       fireEvent.touchMove(document, { touches: [point(284)] });

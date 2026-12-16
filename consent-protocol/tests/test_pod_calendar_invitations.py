@@ -133,7 +133,7 @@ class _Schedule:
                 "complete": False,
                 "accounts": [
                     {
-                        "account_id": "second",
+                        "account_id": "ab" * 16,
                         "account_email": "second@example.com",
                         "status": "incomplete",
                         "reason_code": "calendar_unreadable",
@@ -206,7 +206,7 @@ def served(monkeypatch, tmp_path):
             require_current=lambda: SimpleNamespace(account_subject=ACCOUNT)
         )
     )
-    monkeypatch.setattr(doors, "_schedule", lambda: (calendar, schedule))
+    monkeypatch.setattr(doors, "_schedule", lambda _account_id: (calendar, schedule))
     served.schedule = schedule
     try:
         with served.client:
@@ -334,7 +334,7 @@ async def test_a_reply_changes_only_the_owners_answer_on_the_invitation_the_dige
             require_current=lambda: SimpleNamespace(account_subject=ACCOUNT)
         )
     )
-    monkeypatch.setattr(doors, "_schedule", lambda: (calendar, schedule))
+    monkeypatch.setattr(doors, "_schedule", lambda _account_id: (calendar, schedule))
 
     async def admitted(_door):
         return OWNER
@@ -413,7 +413,7 @@ def test_the_day_view_is_read_for_the_invitation_the_list_named_and_carries_only
     # Which of the owner's accounts was not read, why, and which calendar, with nothing invented.
     named, odd = body["you"]["accounts"]
     assert named == {
-        "account_id": "second",
+        "account_id": "ab" * 16,
         "account_email": "second@example.com",
         "status": "incomplete",
         "reason_code": "calendar_unreadable",
@@ -460,7 +460,7 @@ def test_a_chosen_days_openings_carry_the_accounts_and_never_a_provider_id():
             "openings_complete": False,
             "openings_accounts": [
                 {
-                    "account_id": "second",
+                    "account_id": "ab" * 16,
                     "account_email": "second@example.com",
                     "status": "unavailable",
                     "reason_code": "calendar_reauthorization_required",
@@ -472,7 +472,7 @@ def test_a_chosen_days_openings_carry_the_accounts_and_never_a_provider_id():
     )
     assert day["openings_accounts"] == [
         {
-            "account_id": "second",
+            "account_id": "ab" * 16,
             "account_email": "second@example.com",
             "status": "unavailable",
             "reason_code": "calendar_reauthorization_required",

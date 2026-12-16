@@ -141,7 +141,7 @@ export function EmailOptInBanner() {
       role="region"
       aria-label="Optional email preferences"
       data-testid="one-email-optin-banner"
-      className="fixed inset-x-3 bottom-[calc(var(--app-safe-area-bottom-effective,0px)+5.25rem)] z-40 mx-auto max-w-md rounded-2xl border border-border/80 bg-background/95 p-4 shadow-lg backdrop-blur-md md:inset-x-auto md:bottom-6 md:right-6 md:mx-0 md:w-[400px]"
+      className="fixed inset-x-3 bottom-[calc(var(--app-bottom-shell-height,7.25rem)+0.75rem)] z-[calc(var(--z-chrome)+2)] mx-auto max-w-md rounded-[18px] border border-[color:var(--app-separator)] bg-popover/96 p-4 text-popover-foreground shadow-lg backdrop-blur-md md:inset-x-auto md:bottom-[calc(var(--app-bottom-shell-height,7.25rem)+0.75rem)] md:right-6 md:mx-0 md:w-[392px]"
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2.5">
@@ -168,14 +168,13 @@ export function EmailOptInBanner() {
         </button>
       </div>
 
-      <div className="mt-3 space-y-2 rounded-xl border border-border/60 bg-muted/30 p-3">
+      <div className="mt-3 space-y-2.5 border-t border-[color:var(--app-separator)] pt-3">
         <label className="flex cursor-pointer items-center justify-between gap-3 text-xs font-medium text-foreground">
           <span>{ACTION_REMINDERS_TITLE}</span>
           <Switch
             size="ios"
             aria-label={ACTION_REMINDERS_TITLE}
             checked={actionSelected}
-            disabled={busy}
             onCheckedChange={(checked) => {
               setActionSelected(checked);
               setSubmitError(null);
@@ -188,7 +187,6 @@ export function EmailOptInBanner() {
             size="ios"
             aria-label={NUDGES_AND_GUIDES_TITLE}
             checked={nudgesSelected}
-            disabled={busy}
             onCheckedChange={(checked) => {
               setNudgesSelected(checked);
               setSubmitError(null);
@@ -201,7 +199,6 @@ export function EmailOptInBanner() {
             size="ios"
             aria-label={PRODUCT_UPDATES_TITLE}
             checked={productSelected}
-            disabled={busy}
             onCheckedChange={(checked) => {
               setProductSelected(checked);
               setSubmitError(null);

@@ -4509,8 +4509,448 @@
     },
     {
       "schema_version": "one.capability_deprecation.v1",
-      "semantic_id": "actions:analysis.back_to_history",
+      "semantic_id": "actions:credentials.add",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.cancel",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.edit",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.forget_browser",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.refresh",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.remove",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.save",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_cancel",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_confirm",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.one_pkm_logins",
+      "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.add",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.cancel",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.edit",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.forget_browser",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.refresh",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.remove",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.save",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_cancel",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_confirm",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.one_pkm_logins",
+      "from_revision": "261252671e5b66b1",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.add",
       "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.cancel",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.edit",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.forget_browser",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.refresh",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.remove",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.save",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_cancel",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_confirm",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.one_pkm_logins",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.add",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.cancel",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.edit",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.forget_browser",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.refresh",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.remove",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.save",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_cancel",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_confirm",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.one_pkm_logins",
+      "from_revision": "a32cbafb440d4169",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.add",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.cancel",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.edit",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.forget_browser",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.refresh",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.remove",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.save",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_cancel",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_confirm",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.one_pkm_logins",
+      "from_revision": "7e2413a7fe7d7b27",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:analysis.back_to_history",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4518,7 +4958,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:analysis.cancel_active",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4526,7 +4966,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:analysis.confirm_preview",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4534,7 +4974,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:analysis.open_debate_tab",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4542,7 +4982,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:analysis.open_detailed_tab",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4550,7 +4990,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:analysis.open_summary_tab",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4558,7 +4998,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:analysis.resume_active",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4566,7 +5006,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:analysis.start",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4574,7 +5014,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:finance.advisor.recommend",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4582,7 +5022,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:market.sectors.show_all",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4590,7 +5030,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:market.sectors.show_day",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4598,7 +5038,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:market.sectors.show_highlights",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4606,7 +5046,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:market.sectors.show_week",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4614,7 +5054,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:market.stock.quote.retry",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4622,7 +5062,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:market.stocks.retry",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4630,7 +5070,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.analysis_history",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4638,7 +5078,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.back",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4646,7 +5086,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_analysis",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4654,7 +5094,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_dashboard",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4662,7 +5102,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_home",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4670,7 +5110,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_import",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4678,7 +5118,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_news",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4686,7 +5126,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_portfolio_allocation",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4694,7 +5134,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_portfolio_analysis",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4702,7 +5142,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_portfolio_holdings",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4710,7 +5150,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_portfolio_performance",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -4718,7 +5158,7 @@
     {
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_portfolio_sources",
-      "from_revision": "9a4ee16f96510735",
+      "from_revision": "0c4e7a27e805533b",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -5151,6 +5591,94 @@
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:route.kai_portfolio_sources",
       "from_revision": "36ee41b7c57493f7",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.add",
+      "from_revision": "c5215bac5dc04e17",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.cancel",
+      "from_revision": "c5215bac5dc04e17",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.edit",
+      "from_revision": "c5215bac5dc04e17",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.forget_browser",
+      "from_revision": "c5215bac5dc04e17",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.refresh",
+      "from_revision": "c5215bac5dc04e17",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.remove",
+      "from_revision": "c5215bac5dc04e17",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.save",
+      "from_revision": "c5215bac5dc04e17",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share",
+      "from_revision": "c5215bac5dc04e17",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_cancel",
+      "from_revision": "c5215bac5dc04e17",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:credentials.share_confirm",
+      "from_revision": "c5215bac5dc04e17",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.one_pkm_logins",
+      "from_revision": "c5215bac5dc04e17",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"
@@ -7551,6 +8079,222 @@
       "schema_version": "one.capability_deprecation.v1",
       "semantic_id": "actions:setup.open_cloud",
       "from_revision": "9c1f8b9bcf9e2d4b",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:analysis.back_to_history",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:analysis.cancel_active",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:analysis.confirm_preview",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:analysis.open_debate_tab",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:analysis.open_detailed_tab",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:analysis.open_summary_tab",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:analysis.resume_active",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:analysis.start",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:finance.advisor.recommend",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:market.sectors.show_all",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:market.sectors.show_day",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:market.sectors.show_highlights",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:market.sectors.show_week",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:market.stock.quote.retry",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:market.stocks.retry",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.analysis_history",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.back",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.kai_analysis",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.kai_dashboard",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.kai_home",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.kai_import",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.kai_news",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.kai_portfolio_allocation",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.kai_portfolio_analysis",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.kai_portfolio_holdings",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.kai_portfolio_performance",
+      "from_revision": "9a4ee16f96510735",
+      "from_version": 1,
+      "to_version": 1,
+      "active_run_policy": "reject"
+    },
+    {
+      "schema_version": "one.capability_deprecation.v1",
+      "semantic_id": "actions:route.kai_portfolio_sources",
+      "from_revision": "9a4ee16f96510735",
       "from_version": 1,
       "to_version": 1,
       "active_run_policy": "reject"

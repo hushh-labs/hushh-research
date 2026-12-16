@@ -2199,6 +2199,7 @@ function MailPageContent({
           onViewChange={setReceiptsView}
           trailingLabel={receiptsView === "all" ? "Activity" : "History"}
           onTrailing={() => setActivityOpen(true)}
+          dockTabsInTopBar={journeyVariant !== "workspace" || standaloneKyc}
         />
       ) : null}
       {isConnected && hasSealedReceiptAccess && receiptsView === "all" ? (
@@ -2452,11 +2453,6 @@ function MailPageContent({
     onRetry: mailBrief.refresh,
     onReconnect: () => void handleConnectGmail(),
     onUnlock: () => setShowVaultUnlock(true),
-    // How far back to look is asked once per mailbox, here as on the private path.
-    scanWindow: {
-      onChoose: mailBrief.chooseScanWindow,
-      updating: mailBrief.brief.status === "loading" || mailBrief.brief.refreshing,
-    },
   };
   // The KYC screen: the existing request-and-review flow, unchanged. The panel
   // is keyed by owner and vault state so another person's drafts never carry over.
@@ -2494,8 +2490,11 @@ function MailPageContent({
   const content = (
     <AppPageShell ref={nativeFrame}
       as="div"
-      width="reading"
+      // The workspace shares Location's agent column with the top bar and the
+      // tab strip; setup and KYC keep the narrower reading measure.
+      width={journeyVariant === "workspace" && !standaloneKyc ? "agent" : "reading"}
       headerContentSpacing="compact"
+      data-one-type-scale="16-14-12"
       className={`${mailStyles.typography} ${journeyVariant === "workspace" && !standaloneKyc ? "" : mailStyles.fullPageTitle} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.5rem)]`}
       nativeTest={{
         routeId: standaloneKyc
@@ -2701,7 +2700,6 @@ function MailPageContent({
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
-                        scanWindow={briefProps.scanWindow}
                       />} /> :
                         <MailFollowups
                         brief={mailBrief.brief}
@@ -2716,7 +2714,6 @@ function MailPageContent({
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
-                        scanWindow={briefProps.scanWindow}
                       />
                     ) : null}
                   </>
@@ -2768,7 +2765,7 @@ function MailPageContent({
         open={showDisconnectConfirm}
         onOpenChange={setShowDisconnectConfirm}
       >
-        <AlertDialogContent className={`${mailStyles.typography} ${mailStyles.portal} w-[calc(100%-1rem)] sm:max-w-md`}>
+        <AlertDialogContent data-one-type-scale="16-14-12" className={`${mailStyles.typography} ${mailStyles.portal} w-[calc(100%-1rem)] sm:max-w-md`}>
           <AlertDialogHeader>
             <AlertDialogTitle>Disconnect Mail?</AlertDialogTitle>
             <AlertDialogDescription>

@@ -703,7 +703,6 @@ async def test_a_starred_request_comes_before_an_unstarred_one_due_the_same_day(
 
 from hushh_mcp.services.pod_mail_sync_state import (  # noqa: E402
     MailboxLedger,
-    is_window_choice,
     thread_marks,
     thread_signature,
 )
@@ -742,39 +741,44 @@ async def test_a_star_that_moves_to_another_message_changes_the_conversation():
     assert thread_signature("t", ids, "") == thread_signature("t", ids)
 
 
-@pytest.mark.parametrize("value", [True, False, 0, 2, 14, 21, 365, "7", None, 7.0])
-async def test_only_the_four_offered_windows_are_choices(value):
-    assert not is_window_choice(value)
+async def test_a_newly_connected_mailbox_starts_with_7_days_once_and_nobody_is_asked():
     ledger = MailboxLedger("grant", "subject", "fp")
-    assert ledger.choose_window(value, T0) is False and ledger.needs_window()
+    assert ledger.window_days() == 7  # unset reads as the default, even before it is saved
+    assert ledger.start_window(T0) and ledger.dirty
+    assert ledger.window == {"days": 7, "at": T0}
+    assert ledger.start_window(T0 + 1) is False  # it has its window now and keeps it
 
 
-async def test_the_window_can_be_chosen_once_and_only_before_reading_begins():
-    ledger = MailboxLedger("grant", "subject", "fp")
-    assert ledger.needs_window() and ledger.choose_window(30, T0)
-    assert ledger.window_days() == 30 and not ledger.needs_window()
-    assert ledger.choose_window(90, T0) is False and ledger.window_days() == 30
+async def test_a_mailbox_that_has_a_window_or_began_reading_is_never_given_the_default():
+    picked = MailboxLedger("grant", "subject", "fp")
+    picked.window = {"days": 30, "at": T0}  # an owner's pick from when the choice existed
+    assert picked.start_window(T0) is False and picked.window_days() == 30
 
     begun = MailboxLedger("grant", "subject", "fp")
     begun.settle_scan(started=T0)
-    assert not begun.needs_window() and begun.choose_window(7, T0) is False
+    assert begun.start_window(T0) is False and begun.window["days"] is None
 
 
-async def test_a_saved_mailbox_comes_back_with_its_window_and_a_pre_choice_one_keeps_21():
-    chosen = MailboxLedger("grant", "subject", "fp")
-    chosen.choose_window(7, T0)
-    back = MailboxLedger.restore(chosen.dump(), "grant", "subject", "fp", T0)
-    assert back.window_days() == 7 and not back.needs_window()
+@pytest.mark.parametrize("stored", [1, 7, 30, 90, 21])
+async def test_a_saved_window_comes_back_unchanged_and_the_default_never_replaces_it(stored):
+    picked = MailboxLedger("grant", "subject", "fp")
+    picked.window = {"days": stored, "at": T0}
+    back = MailboxLedger.restore(picked.dump(), "grant", "subject", "fp", T0)
+    assert back.window_days() == stored and back.start_window(T0) is False
 
-    old = chosen.dump()
+
+async def test_a_mailbox_read_before_it_had_a_window_keeps_21_and_an_empty_one_starts_at_7():
+    seen = MailboxLedger("grant", "subject", "fp")
+    seen.start_window(T0)
+    old = seen.dump()
     old.pop("window")
     old["threads"] = {"t": ["sig", T0, [], [], None]}  # five fields: saved before reminders existed
     legacy = MailboxLedger.restore(old, "grant", "subject", "fp", T0)
-    assert legacy.window_days() == 21 and not legacy.needs_window()
+    assert legacy.window_days() == 21 and legacy.start_window(T0) is False
     assert legacy.reminders_view(T0) == [] and "t" in legacy.threads
 
     empty = MailboxLedger.restore(None, "grant", "subject", "fp", T0)
-    assert empty.needs_window()
+    assert empty.start_window(T0) and empty.window_days() == 7
 
 
 def _saved_reminder(on, *, ident="rem_1"):

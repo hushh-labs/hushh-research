@@ -68,10 +68,32 @@ def context_budget(model: str) -> ContextBudget:
             ("gpt-5", "gpt-5-mini", "gpt-5.1", "gpt-5.4-mini"), ContextBudget(400000, 128000)
         ),
         **dict.fromkeys(("gpt-5.6-luna", "gpt-6-luna"), ContextBudget(1050000, 128000)),
-        **dict.fromkeys(("claude-sonnet-4-5", "claude-haiku-4-5"), ContextBudget(200000, 64000)),
+        **dict.fromkeys(
+            (
+                "claude-sonnet-4-5",
+                "claude-sonnet-4-6",
+                "claude-opus-4-5",
+                "claude-opus-4-6",
+                "claude-haiku-4-5",
+            ),
+            ContextBudget(200000, 64000),
+        ),
+        "claude-opus-4-1": ContextBudget(200000, 32000),
     }
     if name in budgets:
         return budgets[name]
+    if name.startswith(
+        (
+            "claude-sonnet-4-5-",
+            "claude-sonnet-4-6-",
+            "claude-opus-4-5-",
+            "claude-opus-4-6-",
+            "claude-haiku-4-5-",
+        )
+    ):
+        return ContextBudget(200000, 64000)
+    if name.startswith("claude-opus-4-1-"):
+        return ContextBudget(200000, 32000)
     from hushh_mcp.managed_ai_config import load_managed_runtime_policy
 
     # Azure deployment IDs are arbitrary. Resolve only descriptors in the

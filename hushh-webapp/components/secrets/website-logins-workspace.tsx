@@ -268,7 +268,7 @@ export function WebsiteLoginsWorkspace({ searchQuery = "" }: { searchQuery?: str
             .map((item) => {
               const gov = normalizeVaultGovernance(item.governance, "login");
               const accessTag =
-                gov.agentAccess === "never" ? "Vault-only" : "Blind Broker";
+                gov.agentAccess === "never" ? "Vault-only" : "Protected sign-in";
               const sharingTag = gov.shareable ? "Sharing opt-in" : null;
               const updateLoginGovernance = async (patch: Partial<VaultItemGovernance>) => {
                 if (!userId || !vaultKey || !vaultOwnerToken) return;
@@ -349,7 +349,7 @@ export function WebsiteLoginsWorkspace({ searchQuery = "" }: { searchQuery?: str
                             }}
                           >
                             {gov.agentAccess === "never"
-                              ? "Allow Blind Broker sign-in"
+                              ? "Allow protected sign-in"
                               : "Set to Vault-only (block agent sign-in)"}
                           </DropdownMenuItem>
                           <DropdownMenuItem

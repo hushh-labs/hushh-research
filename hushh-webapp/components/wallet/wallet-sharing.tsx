@@ -13,6 +13,7 @@ import { consentEntryToPendingConsent, isInlineDecidableConsentEntry } from "@/l
 import { useVault } from "@/lib/vault/vault-context";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
 import styles from "./wallet-sharing.module.css";
 import presentationStyles from "./wallet-connect-presentation.module.css";
@@ -23,6 +24,12 @@ import { loadWalletSharing, walletSharingKind } from "@/lib/services/wallet-shar
 import type { ConsentCenterEntry } from "@/lib/services/consent-center-service";
 import type { CardShareContext } from "@/lib/services/wallet-card-share-service";
 import { WalletSharingHistory } from "./wallet-sharing-history";
+
+const WALLET_ACCESS_DURATION_OPTIONS = [
+  { value: "1", label: "1 hour" },
+  { value: "24", label: "24 hours" },
+  { value: "168", label: "7 days" },
+] as const;
 
 export function expiryLabel(value: ConsentCenterEntry["expires_at"]): string {
   if (value == null) return "Check access duration in Manage";
@@ -157,7 +164,7 @@ export function WalletSharing({ cardDetails = false, active = true, getHistoryCo
     </section>
   );
 
-  return <div className={`${styles.content} ${presentationStyles.walletSurface} mx-auto w-full max-w-[820px] space-y-6 pb-4`} data-testid="wallet-sharing-content">
+  return <div className={`${styles.content} ${presentationStyles.walletSurface} w-full space-y-6 pb-4`} data-testid="wallet-sharing-content">
     {cardDetails ? <p className="text-xs text-muted-foreground">These recipients have Wallet-wide access, including this card.</p> : null}
     {!current ? <p role="status" className="text-sm text-muted-foreground">Loading shared access…</p> : current.error ? <div role="alert" className="space-y-3 rounded-2xl border border-border p-5"><p className="text-sm">Couldn&apos;t load shared access.</p><Button variant="secondary" size="compact" className={presentationStyles.quietAction} onClick={() => setRevision(value => value + 1)}>Try again</Button></div> : renderGroup(cardDetails ? "Wallet access" : "Wallet-wide access", current.grants, true)}
     {!cardDetails && owner && getHistoryContext ? <>
@@ -165,7 +172,7 @@ export function WalletSharing({ cardDetails = false, active = true, getHistoryCo
       {receivedHistory ? <WalletSharingHistory ownerId={owner} active={active} getContext={getHistoryContext} direction="received" /> : null}
     </> : null}
     <Dialog modal open={Boolean(selection && current && !current.error)} onOpenChange={value => { if (!value && !busy) setSelection(null); }}>
-      <DialogContent className={`${presentationStyles.walletDialog} max-h-[85dvh] overflow-y-auto sm:max-w-[420px]`} onCloseAutoFocus={event => { event.preventDefault(); reviewTrigger.current?.focus({ preventScroll: true }); }}>
+      <DialogContent data-one-type-scale="16-14-12" className={`${presentationStyles.walletDialog} max-h-[85dvh] overflow-y-auto sm:max-w-[420px]`} onCloseAutoFocus={event => { event.preventDefault(); reviewTrigger.current?.focus({ preventScroll: true }); }}>
         <DialogHeader><DialogTitle>{selection?.active ? "Manage access" : "Review request"}</DialogTitle><DialogDescription>{selection?.active ? "See what is shared and stay in control." : "Check every detail before sharing."}</DialogDescription></DialogHeader>
         {selection ? <div className="space-y-5">
           <div className={styles.accessCard}><ShieldCheck aria-hidden="true" className="size-6" /><p>{walletSharingKind(selection.entry) === "details" ? "Full card details" : "Card summary"}</p><span>WALLET ACCESS</span></div>
@@ -176,14 +183,28 @@ export function WalletSharing({ cardDetails = false, active = true, getHistoryCo
             {selection.entry.reason ? <div><dt>Reason</dt><dd>{selection.entry.reason}</dd></div> : null}
             {selection.active ? <><div><dt>Status</dt><dd>{selection.entry.status}</dd></div><div><dt>Access expires</dt><dd>{expiryLabel(selection.entry.expires_at)}</dd></div></> : null}
           </dl>
-          {!selection.active ? <label className="block space-y-2 text-[15px] leading-[22px] font-[550]">Access duration<select className={styles.duration} value={duration} disabled={busy} onChange={event => setDuration(Number(event.target.value))}><option value={1}>1 hour</option><option value={24}>24 hours</option><option value={168}>7 days</option></select></label> : null}
+          {!selection.active ? (
+            <div className="space-y-2 text-one-label font-[550]">
+              <label htmlFor="wallet-sharing-access-duration" data-one-type-role="label" className="block">
+                Access duration
+              </label>
+              <MorphyCombobox
+                id="wallet-sharing-access-duration"
+                value={String(duration)}
+                disabled={busy}
+                onValueChange={(next) => setDuration(Number(next))}
+                options={WALLET_ACCESS_DURATION_OPTIONS}
+                className="rounded-xl border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] font-normal text-[color:var(--app-primary-label)]"
+              />
+            </div>
+          ) : null}
           {walletSharingKind(selection.entry) === "details" ? <p className={styles.warning}><Lock aria-hidden="true" className="size-4 shrink-0" />Full card details are sensitive. Approve only if you trust this requester.</p> : null}
-          {!vaultKey ? <p role="status" className="text-[13px] leading-[18px]">Unlock your Wallet before changing access.</p> : null}
-          {actionError ? <p role="alert" className="text-[13px] leading-[18px] text-destructive">{actionError}</p> : null}
+          {!vaultKey ? <p role="status" className="text-one-caption">Unlock your Wallet before changing access.</p> : null}
+          {actionError ? <p role="alert" className="text-one-action text-destructive">{actionError}</p> : null}
           {selection.active ? <Button variant="destructive" size="compact" className={`w-full ${presentationStyles.modalAction}`} disabled={busy || !vaultKey || !selection.entry.request_id || !selection.entry.scope} onClick={() => setConfirmRevoke(true)}>Revoke access</Button> : <div className="grid grid-cols-2 gap-3"><Button variant="secondary" size="compact" className={presentationStyles.modalAction} disabled={busy || !vaultKey || !isInlineDecidableConsentEntry(selection.entry)} onClick={() => void mutate("decline")}>Decline</Button><Button size="compact" className={presentationStyles.modalAction} disabled={busy || !vaultKey || !isInlineDecidableConsentEntry(selection.entry)} onClick={() => void mutate("approve")}>{busy ? "Updating…" : "Approve"}</Button></div>}
         </div> : null}
       </DialogContent>
     </Dialog>
-    <AlertDialog open={confirmRevoke && Boolean(selection)} onOpenChange={value => { if (!busy) setConfirmRevoke(value); }}><AlertDialogContent className={presentationStyles.walletDialog}><AlertDialogHeader><AlertDialogTitle>Stop sharing Wallet access?</AlertDialogTitle><AlertDialogDescription>This revokes this recipient’s selected permission. Information they previously received cannot be taken back.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={busy}>Keep sharing</AlertDialogCancel><AlertDialogAction disabled={busy} onClick={event => { event.preventDefault(); void mutate("revoke"); }}>Revoke access</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    <AlertDialog open={confirmRevoke && Boolean(selection)} onOpenChange={value => { if (!busy) setConfirmRevoke(value); }}><AlertDialogContent data-one-type-scale="16-14-12" className={presentationStyles.walletDialog}><AlertDialogHeader><AlertDialogTitle>Stop sharing Wallet access?</AlertDialogTitle><AlertDialogDescription>This revokes this recipient’s selected permission. Information they previously received cannot be taken back.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={busy}>Keep sharing</AlertDialogCancel><AlertDialogAction disabled={busy} onClick={event => { event.preventDefault(); void mutate("revoke"); }}>Revoke access</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
   </div>;
 }

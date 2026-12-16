@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager, nullcontext
 from functools import cached_property
@@ -18,6 +19,7 @@ from hushh_mcp.one_adk.pod_adk_session_repository import (
     PodAdkSessionRepository,
 )
 from hushh_mcp.services.chat_key import bind_request_chat_key_owner, request_has_chat_key
+from hushh_mcp.services.sandbox_timing import pod_phase
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -33,17 +35,28 @@ _TERMINAL_MANAGERS: dict[tuple[str, str, str], Any] = {}
 
 
 class PodChatContext:
+    async def _propose_task(self, **fields):
+        from hushh_mcp.services.pod_chat_task_journal import Propose
+        from hushh_mcp.services.pod_chat_tasks import ChatTasks
+
+        proposal = Propose(**fields)
+        task = await ChatTasks(self, proposal.conversation_id).propose(proposal)
+        await self.require_access()
+        return {"status": task.state, "task_id": str(task.task_id), "confirmation_required": True}
+
     async def _finish_snapshot(self, _input: Any) -> None:
         await self.require_access()
-        # Catch up the in-memory session projection before RUN_FINISHED; the
-        # durable checkpoint upload runs in detached post-turn settlement so the
-        # SSE stream closes immediately without delaying the next turn.
+        # Native chat awaits both phases. AG-UI detaches its post-turn hook.
+        started = time.monotonic()
         await self.projection.snapshot(force_save=False)
+        pod_phase("chat_snapshot", started)
         await self.require_access()
 
     async def _finish_post_turn(self, memory: Any, input: Any) -> None:
         await self.require_access()
+        started = time.monotonic()
         await self.projection.snapshot(force_save=True)
+        pod_phase("chat_checkpoint", started)
         wrote = False
         if memory is not None:
             wrote = bool(await memory.commit(input))
@@ -315,6 +328,7 @@ class PodChatContext:
                     owner_id=self.owner,
                     sessions=self.sessions,
                     require_access=self.require_access,
+                    propose_task=self._propose_task,
                 )
             ),
             pod_tasks_feed_scope(

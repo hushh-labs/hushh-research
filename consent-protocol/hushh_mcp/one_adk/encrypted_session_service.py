@@ -147,6 +147,70 @@ def _prepare_deferred_model_serializers(value: Any) -> None:
             pending.extend(item)
 
 
+_TITLE = "hussh:thread_title"
+_RENAME = "hussh:rename_receipt"
+
+
+class ConversationTitleConflict(RuntimeError):
+    """The current title or secondary chat identity could not be verified."""
+
+
+def title_revision(session: Session) -> str | None:
+    receipt = session.state.get(_RENAME)
+    if (
+        not isinstance(receipt, dict)
+        or main_chat_role(session) is not False
+        or not isinstance(receipt.get("title"), str)
+        or receipt.get("title") != session.state.get(_TITLE)
+        or "previous" not in receipt
+        or (receipt["previous"] is not None and not isinstance(receipt["previous"], str))
+    ):
+        return None
+    revision = receipt.get("revision")
+    if not isinstance(revision, str):
+        return None
+    try:
+        return str(uuid.UUID(revision))
+    except ValueError:
+        return None
+
+
+def prior_title_state(session: Session) -> dict:
+    """Resolve previous title from the verified write, never an earlier read."""
+    if title_revision(session) is None:
+        raise ConversationTitleConflict()
+    state = dict(session.state)
+    previous = state.pop(_RENAME)["previous"]
+    if previous is None:
+        state.pop(_TITLE, None)
+    else:
+        state[_TITLE] = previous
+    return state
+
+
+def _change_title(session: Session, title: str | None, undo_revision: str | None) -> None:
+    """Store a single reversible manual change. Restoring absence preserves automatic titles."""
+    if main_chat_role(session) is not False:
+        raise ConversationTitleConflict()
+    if undo_revision is not None:
+        if title is not None or title_revision(session) != undo_revision:
+            raise ConversationTitleConflict()
+        session.state = prior_title_state(session)
+    else:
+        clean = (title or "").strip()
+        if not clean or len(clean) > 160 or not clean.isprintable():
+            raise ConversationTitleConflict()
+        previous = session.state.get(_TITLE)
+        if previous != clean:
+            session.state[_RENAME] = {
+                "revision": str(uuid.uuid4()),
+                "previous": previous,
+                "title": clean,
+            }
+            session.state[_TITLE] = clean
+    session.last_update_time = time.time()
+
+
 class EncryptedAdkSessionUnavailableError(RuntimeError):
     """Stable value-free failure for the public AG-UI boundary."""
 
@@ -881,6 +945,16 @@ class EncryptedAdkSessionService(BaseSessionService):
         title: str,
         generated: bool = False,
     ) -> Session | None:
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+
+        if (
+            not generated
+            and app_name == "hussh_one"
+            and isinstance(self._repository, PodAdkSessionRepository)
+        ):
+            return await self.update_conversation_metadata(
+                app_name=app_name, user_id=user_id, session_id=session_id, title=title
+            )
         session = await self.get_session(app_name=app_name, user_id=user_id, session_id=session_id)
         if session is None:
             return None
@@ -927,13 +1001,19 @@ class EncryptedAdkSessionService(BaseSessionService):
         title: str | None = None,
         category: str | None = None,
         update_category: bool = False,
+        undo_title_revision: str | None = None,
     ) -> Session | None:
         """Atomically update encrypted conversation title and/or category inside session.state."""
         from hushh_mcp.one_adk.history_descriptors import (
             STATE_THREAD_CATEGORY,
             normalize_thread_category,
         )
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
 
+        pod = app_name == "hussh_one" and isinstance(self._repository, PodAdkSessionRepository)
+        if undo_title_revision is not None and (not pod or update_category):
+            raise ConversationTitleConflict()
+        change = title is not None or undo_title_revision is not None
         for _attempt in range(3):
             session = await self.get_session(
                 app_name=app_name, user_id=user_id, session_id=session_id
@@ -941,7 +1021,9 @@ class EncryptedAdkSessionService(BaseSessionService):
             if session is None:
                 return None
             revision = self._revision(session)
-            if title is not None:
+            if pod and change:
+                _change_title(session, title, undo_title_revision)
+            elif title is not None:
                 session.state["hussh:thread_title"] = title.strip()[:160]
                 session.last_update_time = time.time()
             if update_category:
@@ -959,13 +1041,27 @@ class EncryptedAdkSessionService(BaseSessionService):
                         "user": user_id,
                         "session": session_id,
                         "revision": revision,
-                        "generated": title is None,
+                        "generated": not change,
                         "chat_marker": CHAT_CIPHERTEXT_LIKE,
                         **encoded,
                     }
                 )
             finally:
                 self._record_phase("persistence", persistence_started_at)
+            if pod and change:
+                if not result.data:
+                    raise ConversationTitleConflict()
+                verified = await self.get_session(
+                    app_name=app_name, user_id=user_id, session_id=session_id
+                )
+                if (
+                    verified is None
+                    or main_chat_role(verified) is not False
+                    or verified.state.get(_TITLE) != session.state.get(_TITLE)
+                    or verified.state.get(_RENAME) != session.state.get(_RENAME)
+                ):
+                    raise ConversationTitleConflict()
+                return verified
             if result.data:
                 self._set_revision(session, int(result.data[0]["revision"]))
                 return session
@@ -976,10 +1072,11 @@ class EncryptedAdkSessionService(BaseSessionService):
             self._revision(session)
         if event.partial:
             return event
-        # Only creation sets a role. Turn deltas may neither promote a
-        # secondary nor demote a protected Main, including on CAS retries.
-        if session.app_name == "hussh_one" and MAIN_CHAT in event.actions.state_delta:
-            event.actions.state_delta.pop(MAIN_CHAT)
+        # Only creation sets a role. Manual titles and their receipts belong
+        # to the encrypted metadata writer, including on event CAS retries.
+        if session.app_name == "hussh_one":
+            for protected in (MAIN_CHAT, _TITLE, _RENAME):
+                event.actions.state_delta.pop(protected, None)
         if getattr(session, "_hushh_partial_history", False):
             latest = await self.get_session(
                 app_name=session.app_name,
@@ -1099,8 +1196,15 @@ class EncryptedAdkSessionService(BaseSessionService):
         return False
 
     async def append_event_once(
-        self, *, app_name: str, user_id: str, session_id: str, event: Event
-    ) -> Event:
+        self,
+        *,
+        app_name: str,
+        user_id: str,
+        session_id: str,
+        event: Event,
+        skip_missing: bool = False,
+        expected_chat_task_id: str | None = None,
+    ) -> Event | None:
         """CAS-append a deterministic presentation event once across concurrent requests."""
         if not event.id or event.content is not None:
             raise ValueError("Presentation receipt requires an id and no model content.")
@@ -1109,7 +1213,14 @@ class EncryptedAdkSessionService(BaseSessionService):
                 app_name=app_name, user_id=user_id, session_id=session_id
             )
             if session is None:
+                if skip_missing:
+                    return None
                 raise RuntimeError("Encrypted ADK session disappeared.")
+            if (
+                expected_chat_task_id is not None
+                and session.state.get("hussh:chat_task_id") != expected_chat_task_id
+            ):
+                raise RuntimeError("Chat task session mismatch.")
             existing = next((item for item in session.events if item.id == event.id), None)
             if existing is not None:
                 return existing

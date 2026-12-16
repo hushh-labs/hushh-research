@@ -67,7 +67,7 @@ describe("curated connector OAuth return", () => {
 
   it("completes through the owner-token route, never the Drive-only popup route", async () => {
     render(<Callback />);
-    await screen.findByText("Connected. Taking you back…");
+    await screen.findByText("Sign-in complete. Taking you back…");
     expect(mocks.completeOAuth).toHaveBeenCalledExactlyOnceWith({
       vaultOwnerToken: "synthetic-owner-token",
       state: "signed-state",
@@ -83,14 +83,32 @@ describe("curated connector OAuth return", () => {
   it("does not claim success when the connection is still unverified", async () => {
     mocks.completeOAuth.mockResolvedValue({ connectorId: "hubspot", status: "verifying" });
     render(<Callback />);
-    await screen.findByText(/could not be verified yet/);
+    await screen.findByText(/still being verified/);
+  });
+
+  it.each([
+    { connectorId: "notion", status: "connected" },
+    { connectorId: "hubspot", status: "needs_reauth" },
+    undefined,
+  ])("requires a matching, verified result for success", async (result) => {
+    mocks.completeOAuth.mockResolvedValue(result);
+    render(<Callback />);
+    await screen.findByText(/Sign-in was not completed/);
+    expect(document.body.textContent).not.toMatch(/complete\.|saved|connected\./i);
+  });
+
+  it("keeps rejected provider details out of the full-page return", async () => {
+    mocks.completeOAuth.mockRejectedValue(new Error("private_provider_error: secret-code"));
+    render(<Callback />);
+    await screen.findByText(/Sign-in was not completed/);
+    expect(document.body.textContent).not.toMatch(/private_provider_error|secret-code/);
   });
 
   it("refuses another account's handoff without exchanging the code", async () => {
     mocks.auth.user = { uid: "owner-b", getIdToken: async () => "firebase-token" };
     mocks.auth.userId = "owner-b";
     render(<Callback />);
-    await screen.findByText("Missing authorization details. Please try again.");
+    await screen.findByText("Sign-in was not completed. Try signing in again when you return.");
     expect(mocks.completeOAuth).not.toHaveBeenCalled();
     expect(mocks.completeWeb).not.toHaveBeenCalled();
   });

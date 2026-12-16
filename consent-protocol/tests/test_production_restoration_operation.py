@@ -392,6 +392,55 @@ def test_recovery_health_failure_rolls_back_the_pair_and_preserves_normal_scope(
 def test_recovery_reserves_only_its_real_candidate(
     tmp_path, restoration, fallback, scope, phase, loaded, reservation
 ):
+    assert (
+        _capacity_args(
+            tmp_path,
+            RESTORATION_RUN=restoration,
+            REQUESTED_SCOPE=scope,
+            PHONE_DEPLOY_PHASE=phase,
+            STAGED_WORKER_LOADED=loaded,
+            PHONE_ROLLBACK_SHA=fallback,
+            TRAFFIC_POSTURE="live",
+        )
+        == reservation
+    )
+
+
+_API = ["--candidate-service", "consent-protocol"]
+_FALLBACK = ["--additional-candidate-service", "consent-protocol"]
+_DARK_PAIR = [*_API, *_FALLBACK, "--dark-api-pair"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "expected"),
+    [
+        ({}, _DARK_PAIR),
+        ({"STAGED_WORKER_LOADED": "false"}, _DARK_PAIR),
+        ({"STAGED_WORKER_LOADED": "true"}, _DARK_PAIR),
+        ({"TRAFFIC_POSTURE": "live"}, _FALLBACK),
+        ({"PHONE_DEPLOY_PHASE": "cold"}, _API),
+        ({"RESTORATION_RUN": "42"}, _API + _FALLBACK),
+        ({"REQUESTED_SCOPE": "auto"}, _FALLBACK),
+        ({"DRIVE_MODE": "enable"}, _FALLBACK),
+        ({"PHONE_ROLLBACK_SHA": ""}, []),
+        ({"PHONE_ROLLBACK_SHA": "b" * 40}, _FALLBACK),
+    ],
+)
+def test_dark_capacity_reserves_only_deployed_revisions(tmp_path, changes, expected):
+    inputs = {
+        "RESTORATION_RUN": "",
+        "REQUESTED_SCOPE": "all",
+        "PHONE_DEPLOY_PHASE": "standard",
+        "STAGED_WORKER_LOADED": "",
+        "PHONE_ROLLBACK_SHA": "a" * 40,
+        "TARGET_SHA": "b" * 40,
+        "TRAFFIC_POSTURE": "stage_dark",
+        "DRIVE_MODE": "preserve",
+    }
+    assert _capacity_args(tmp_path, **(inputs | changes)) == expected
+
+
+def _capacity_args(tmp_path, **inputs):
     import os
     import subprocess
 
@@ -415,15 +464,12 @@ def test_recovery_reserves_only_its_real_candidate(
             **os.environ,
             "PATH": f"{tmp_path}:{os.environ['PATH']}",
             "AUTH_DOMAIN_REPAIR": "false",
-            "RESTORATION_RUN": restoration,
-            "REQUESTED_SCOPE": scope,
-            "PHONE_DEPLOY_PHASE": phase,
-            "STAGED_WORKER_LOADED": loaded,
-            "PHONE_ROLLBACK_SHA": fallback,
+            **inputs,
             "CAPTURE": str(capture),
         },
     )
-    assert capture.read_text().splitlines() == [
+    args = capture.read_text().splitlines()
+    assert args[:7] == [
         "--signal=TERM",
         "--kill-after=2s",
         "295s",
@@ -431,8 +477,8 @@ def test_recovery_reserves_only_its_real_candidate(
         "scripts/ci/runtime-capacity-budget.py",
         "--environment",
         "production",
-        *reservation,
     ]
+    return args[7:]
 
 
 @pytest.mark.parametrize(

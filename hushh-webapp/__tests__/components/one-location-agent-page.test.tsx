@@ -103,7 +103,7 @@ const {
   mockEnsureSmsSystemCircle,
   mockGetSmsContacts,
   mockGetSmsRecipientRoster,
-  mockCreateNamedCircleMemberInvites,
+  mockAddNamedCircleMembers,
   mockListNamedCircleEligibleConnections,
   mockListNamedCircleEligibleConnectionsPage,
   mockListCircles,
@@ -175,7 +175,7 @@ const {
   mockEnsureSmsSystemCircle: vi.fn(),
   mockGetSmsContacts: vi.fn(),
   mockGetSmsRecipientRoster: vi.fn(),
-  mockCreateNamedCircleMemberInvites: vi.fn(),
+  mockAddNamedCircleMembers: vi.fn(),
   mockListNamedCircleEligibleConnections: vi.fn(),
   mockListNamedCircleEligibleConnectionsPage: vi.fn(),
   mockListCircles: vi.fn(),
@@ -526,7 +526,7 @@ vi.mock("@/lib/one-location/service", () => ({
     listNamedCircleEligibleConnections: mockListNamedCircleEligibleConnections,
     listNamedCircleEligibleConnectionsPage:
       mockListNamedCircleEligibleConnectionsPage,
-    createNamedCircleMemberInvites: mockCreateNamedCircleMemberInvites,
+    addNamedCircleMembers: mockAddNamedCircleMembers,
     listNamedCircleMemberInvites: vi.fn().mockResolvedValue([]),
     acceptNamedCircleMemberInvite: vi.fn(),
     declineNamedCircleMemberInvite: vi.fn(),
@@ -1371,7 +1371,7 @@ describe("OneLocationAgentPage", () => {
       const smsContactUserIds = await mockGetSmsContacts(token);
       return { smsContactUserIds, recipients: locationState().recipients.filter((recipient) => smsContactUserIds.includes(recipient.userId)) };
     });
-    mockCreateNamedCircleMemberInvites.mockResolvedValue([]);
+    mockAddNamedCircleMembers.mockResolvedValue({ added: [] });
     mockListNamedCircleEligibleConnections.mockResolvedValue({
       eligibleConnections: [],
       pendingInvites: [],
@@ -4794,7 +4794,7 @@ describe("OneLocationAgentPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add 1 person" }));
 
     await waitFor(() =>
-      expect(mockCreateNamedCircleMemberInvites).toHaveBeenCalledWith({
+      expect(mockAddNamedCircleMembers).toHaveBeenCalledWith({
         vaultOwnerToken: "vault-token",
         circleId: "circle-sms",
         inviteeUserIds: ["user_b"],
@@ -7261,6 +7261,66 @@ describe("OneLocationAgentPage", () => {
     expect(playSound).not.toHaveBeenCalled();
     playSound.mockRestore();
     expect(screen.queryByText("Location Request sent")).toBeNull();
+  });
+
+  it("shows a newly confirmed ask while an older expired row awaits refresh", async () => {
+    const initial = {
+      ...locationState(),
+      ownerGrants: [],
+      requests: [{
+        id: "old-expired", ownerUserId: "user_b", requesterUserId: "user_a",
+        status: "expired", requestedAt: "2026-01-01T00:00:00Z",
+        expiresAt: "2026-01-02T00:00:00Z",
+      }],
+    };
+    mockGetState.mockResolvedValue(initial);
+    mockRequestAccess.mockResolvedValueOnce({
+      id: "new-request", ownerUserId: "user_b", requesterUserId: "user_a",
+      status: "pending", requestedAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 24 * 3_600_000).toISOString(),
+    });
+    render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    await waitFor(() => expect(mockGetState).toHaveBeenCalled());
+    await openAskFlow();
+    await selectAskRecipient(/Select Trusted B for location request/i);
+    await continueAskFlow();
+    // Leave the later refresh pending: the confirmed POST must be sufficient
+    // to replace the stale Expired presentation in the meantime.
+    mockGetState.mockImplementation(() => new Promise(() => undefined));
+    fireEvent.click(screen.getByRole("button", { name: /Send request/i }));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Location Request sent"));
+    await openAskFlow();
+    expect(await screen.findByTestId("one-location-ask-waiting-summary")).toHaveTextContent("Waiting for 1 response");
+    expect(screen.queryByText("Request expired · Ask again")).toBeNull();
+  });
+
+  it.each(["vault", "account", "unmount"])("does not publish a late request after %s", async (boundary) => {
+    const { OneLocationStateResource } = await import("@/lib/one-location/one-location-state-resource");
+    const { advanceVaultSessionEpoch } = await import("@/lib/vault/session-epoch");
+    const { publishValidatedAuthSessionOwner } = await import("@/lib/auth/session-owner");
+    const publish = vi.spyOn(OneLocationStateResource, "mergeCreatedRequest");
+    mockGetState.mockResolvedValue({ ...locationState(), ownerGrants: [] });
+    let finish!: (request: object) => void;
+    mockRequestAccess.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const view = render(<OneLocationAgentPage />);
+    await skipLocationEntryFlow();
+    await openAskFlow();
+    await selectAskRecipient(/Select Trusted B for location request/i);
+    await continueAskFlow();
+    fireEvent.click(screen.getByRole("button", { name: /Send request/i }));
+    await waitFor(() => expect(mockRequestAccess).toHaveBeenCalledTimes(1));
+    if (boundary === "vault") act(() => advanceVaultSessionEpoch());
+    else if (boundary === "account") act(() => publishValidatedAuthSessionOwner("another-owner"));
+    else view.unmount();
+    await act(async () => finish({
+      id: "new-request", ownerUserId: "user_b", requesterUserId: "user_a", status: "pending",
+      requestedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    }));
+    expect(publish).not.toHaveBeenCalled();
+    if (boundary !== "unmount") {
+      await waitFor(() => expect(screen.getByRole("button", { name: /Send request/i })).toBeEnabled());
+    }
   });
 
   it("returns to My Location after a complete request and reopens cleanly", async () => {

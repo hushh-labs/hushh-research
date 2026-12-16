@@ -154,16 +154,36 @@ describe("SwipeViews", () => {
     expect(clampSwipePosition(2.31, 3)).toBe(2);
   });
 
-  it("lets form controls own pointer presses while keeping body swipes enabled", () => {
+  it("lets form inputs own pointer presses while allowing body swipes across clickable buttons and cards", () => {
+    const clicked = vi.fn();
     render(<SwipeViews options={OPTIONS} tabSetId="controls" activeValue="first">
-      <div><button><span>Show PIN</span></button><input aria-label="Card number" /><div>Swipe body</div></div>
+      <div><button onClick={clicked}><span>Nifty 50</span></button><input aria-label="Card number" /><div>Swipe body</div></div>
       <div>Sharing</div>
     </SwipeViews>);
     const watchDrag = embla.options!.watchDrag as (api: unknown, event: { target: Element }) => boolean;
     const api = { rootNode: () => screen.getByText("Swipe body").closest<HTMLElement>("[data-swipe-views-root='true']")! };
-    expect(watchDrag(api, { target: screen.getByText("Show PIN") })).toBe(false);
+    expect(watchDrag(api, { target: screen.getByText("Nifty 50") })).toBe(true);
     expect(watchDrag(api, { target: screen.getByRole("textbox") })).toBe(false);
     expect(watchDrag(api, { target: screen.getByText("Swipe body") })).toBe(true);
+
+    // After a horizontal drag move, trailing synthetic click on the clickable button is suppressed.
+    act(() => {
+      embla.listeners.get("pointerDown")?.();
+      embla.scrollProgress = 0.25;
+      embla.listeners.get("scroll")?.();
+      embla.listeners.get("pointerUp")?.();
+    });
+    const btn = screen.getByText("Nifty 50").closest("button")!;
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    expect(clicked).not.toHaveBeenCalled();
+
+    // A stationary tap without drag still activates the button normally.
+    act(() => {
+      embla.listeners.get("pointerDown")?.();
+      embla.listeners.get("pointerUp")?.();
+    });
+    btn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    expect(clicked).toHaveBeenCalledTimes(1);
   });
 
   beforeEach(() => {

@@ -6,6 +6,7 @@ import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { useAuth } from "@/hooks/use-auth";
 import { usePortfolioSources, type StatementDeletionReview } from "@/lib/kai/brokerage/use-portfolio-sources";
 import { Button } from "@/lib/morphy-ux/button";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
@@ -156,12 +157,18 @@ function PortfolioPicker({ userId, vaultKey, vaultOwnerToken, epoch, deleting }:
       ) : choices.length > 0 ? (
         <div className="flex flex-wrap items-center gap-2">
           <label className="sr-only" htmlFor={selectId}>Portfolio</label>
-          <select id={selectId} value={choice?.value ?? ""} disabled={saving}
-            onChange={event => { setSelection(event.target.value); setNotice(null); }}
-            className="min-h-10 min-w-0 flex-1 rounded-xl border border-input bg-background px-3 text-sm">
-            <option value="" disabled>{deleting ? "Choose a statement" : "Choose a portfolio"}</option>
-            {choices.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-          </select>
+          <MorphyCombobox
+            id={selectId}
+            aria-label="Portfolio"
+            value={choice?.value ?? ""}
+            placeholder={deleting ? "Choose a statement" : "Choose a portfolio"}
+            options={choices.map(option => ({ value: option.value, label: option.label }))}
+            onValueChange={val => {
+              setSelection(val);
+              setNotice(null);
+            }}
+            className="min-h-10 min-w-0 flex-1 rounded-xl"
+          />
           <Button type="button" size="standard" variant="blue" onClick={() => void applySelection()}
             disabled={saving || !choice || !sources.canChangePortfolioSource}>
             {deleting ? (saving ? "Opening review…" : "Review deletion") : (saving ? "Switching…" : "Use portfolio")}

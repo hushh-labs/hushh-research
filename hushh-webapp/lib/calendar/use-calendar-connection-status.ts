@@ -17,6 +17,11 @@ const MAX_SETTLED_CALENDAR_SNAPSHOTS = 8;
 const settledCalendarStatuses = new Map<string, GoogleCalendarStatus>();
 const calendarStatusListeners = new Set<(userId: string | null) => void>();
 
+export function subscribeCalendarConnectionChanged(listener: (userId: string | null) => void) {
+  calendarStatusListeners.add(listener);
+  return () => { calendarStatusListeners.delete(listener); };
+}
+
 export function notifyCalendarConnectionChanged(userId: string | null = null): void {
   if (userId) {
     const key = calendarCacheKey(userId);
@@ -148,12 +153,12 @@ export function useCalendarConnectionStatus({
       if (key) settledCalendarStatuses.delete(key);
       void load();
     };
-    calendarStatusListeners.add(handleChange);
+    const unsubscribe = subscribeCalendarConnectionChanged(handleChange);
     if (typeof window !== "undefined") {
       window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, handlePrivateConnectorEvent);
     }
     return () => {
-      calendarStatusListeners.delete(handleChange);
+      unsubscribe();
       if (typeof window !== "undefined") {
         window.removeEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, handlePrivateConnectorEvent);
       }

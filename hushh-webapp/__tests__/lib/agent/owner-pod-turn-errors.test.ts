@@ -19,7 +19,7 @@ const GENERIC = "One couldn't complete that response. Please try again.";
 describe("direct-path turn errors", () => {
   it("names a moved agent, a wake that timed out, and an agent that could not be reached", () => {
     expect(formatAgentChatErrorMessage("POD_ASSIGNMENT_CHANGED")).toMatch(/^Agent One moved/);
-    expect(formatAgentChatErrorMessage("x", "POD_ASSIGNMENT_CHANGED")).toMatch(/Open Hosting in Settings/);
+    expect(formatAgentChatErrorMessage("x", "POD_ASSIGNMENT_CHANGED")).toMatch(/Open Hosting in Profile/);
     expect(formatAgentChatErrorMessage("POD_CHAT_AUTHORITY_UNAVAILABLE:409:POD_ASSIGNMENT_CHANGED")).toMatch(/^Agent One moved/);
     expect(formatAgentChatErrorMessage("POD_WAKE_TIMEOUT", "POD_WAKE_TIMEOUT"))
       .toBe("Agent One did not wake up in time, so your message was not sent. Try again in a minute.");
@@ -32,7 +32,7 @@ describe("direct-path turn errors", () => {
   it("never calls a hub 409 a move unless the hub said the agent moved", () => {
     const code = (hubCode: string) => `POD_CHAT_AUTHORITY_UNAVAILABLE:409:${hubCode}`;
     expect(formatAgentChatErrorMessage(code("AGENT_NOT_READY"), code("AGENT_NOT_READY")))
-      .toBe("Agent One isn't ready to chat yet. Try again in a moment. If this keeps happening, open Hosting in Settings.");
+      .toBe("Agent One isn't ready to chat yet. Try again in a moment. If this keeps happening, open Hosting in Profile.");
     const hubSentence = "Your agent is moving to your cloud. This takes a minute or two.";
     expect(formatAgentChatErrorMessage(hubSentence, code("AGENT_MIGRATING"))).toBe(hubSentence);
     expect(formatAgentChatErrorMessage("Moving \u2014 see https://x.example", code("AGENT_MIGRATING"))).toBe(hubSentence);
@@ -53,9 +53,9 @@ describe("direct-path turn errors", () => {
     expect(formatAgentChatErrorMessage("ENDPOINT_VERSION_REGRESSION")).toMatch(/could not be established/);
     expect(formatAgentChatErrorMessage("x", "POD_CHAT_BUSY")).toMatch(/finishing active work/);
     expect(formatAgentChatErrorMessage("private provider details", "POD_CHAT_UPDATING"))
-      .toBe("Agent One is updating. Check Agent updates in Settings before trying again.");
+      .toBe("Agent One is updating. Check Agent updates in Profile before trying again.");
     expect(formatAgentChatErrorMessage("private provider details", "POD_RECEIPT_UPDATE_REQUIRED"))
-      .toBe("Update Agent One in Settings before resuming this receipt request.");
+      .toBe("Open Agent updates in Profile before resuming this receipt request.");
     expect(formatAgentChatErrorMessage("private provider details", "POD_CHAT_CAPABILITIES_INVALID"))
       .toMatch(/supported features could not be verified/);
     // Negative controls: a marker inside other text, or unknown text, stays generic.
@@ -64,6 +64,13 @@ describe("direct-path turn errors", () => {
     for (const text of ["POD_ASSIGNMENT_CHANGED", "POD_WAKE_TIMEOUT", "Failed to fetch"]) {
       expect(formatAgentChatErrorMessage(text)).not.toContain(text);
     }
+  });
+
+  it.each(["", ":hussh_pods", ":unplaced"])("routes private placement %s to Profile", suffix => {
+    const message = formatAgentChatErrorMessage("AGENT_PRIVATE_RUNTIME_REQUIRED" + suffix);
+    expect(message).toContain("Open Hosting in Profile");
+    expect(message).not.toMatch(/Settings|Shared/);
+    expect(ownerPodTurnRecoveryPanel(message)).toBe("hosting");
   });
 
   it("uses calm copy without dashes", () => {

@@ -216,7 +216,7 @@ export function DurationSelector({
             aria-label={label || "Duration"}
             aria-labelledby={label ? labelId : undefined}
             className={cn(
-              "h-11 w-full rounded-[14px] border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-none",
+              "h-10 min-h-10 w-full rounded-[12px] border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] shadow-none",
               selectClassName,
             )}
           >

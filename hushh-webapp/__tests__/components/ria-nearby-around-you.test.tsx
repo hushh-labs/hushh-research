@@ -684,7 +684,7 @@ describe("national index", () => {
       "sm:flex-row",
     );
     expect(country).toHaveAttribute("role", "combobox");
-    expect(country).toHaveClass("h-11", "w-full", "uppercase");
+    expect(country).toHaveClass("h-10", "w-full", "uppercase");
     fireEvent.change(country, { target: { value: "IN" } });
     expect(screen.getByRole("option", { name: "IN - India" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "US - United States" })).not.toBeInTheDocument();

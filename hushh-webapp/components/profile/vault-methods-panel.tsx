@@ -33,7 +33,7 @@ export function VaultMethodsPanel({ wrappers, primaryMethod, primaryWrapperId, b
           const option = options.find((candidate) => candidate.id === id);
           if (option && !disabled && !isPrimary(option.wrapper)) onSelect(option.wrapper);
         }}>
-          <SelectTrigger aria-label="Default unlock" className="h-11 max-w-full border-0 bg-transparent shadow-none">
+          <SelectTrigger aria-label="Default unlock" className="h-9 min-h-9 max-w-full border-0 bg-transparent shadow-none">
             <SelectValue placeholder={needsRefresh ? "Refresh to confirm" : "Choose a method"} />
           </SelectTrigger>
           <SelectContent>{options.map(({ id, label }) => <SelectItem key={id} value={id}>{label}</SelectItem>)}</SelectContent>

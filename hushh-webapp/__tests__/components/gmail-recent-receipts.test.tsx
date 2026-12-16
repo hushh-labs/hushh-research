@@ -162,10 +162,13 @@ describe("receipt merchant logo", () => {
     );
 
     expect(screen.queryByTestId("receipt-summary")).not.toBeInTheDocument();
-    const typeFilter = screen.getByTestId("receipt-type-filter") as HTMLSelectElement;
+    const typeFilter = screen.getByTestId("receipt-type-filter") as HTMLButtonElement;
     const chooseType = (value: string) => fireEvent.change(typeFilter, { target: { value } });
     expect(typeFilter.value).toBe("all");
-    expect(within(typeFilter).queryByRole("option", { name: "Due" })).toBeNull();
+    fireEvent.click(typeFilter);
+    const typeListbox = screen.getByRole("listbox");
+    expect(within(typeListbox).queryByRole("option", { name: "Due" })).toBeNull();
+    fireEvent.keyDown(typeListbox, { key: "Escape" });
     expect(
       screen.getAllByTestId("receipt-month-group").map(group => group.querySelector("h3")?.textContent),
     ).toEqual(["October 2026", "September 2026"]);
@@ -289,7 +292,7 @@ describe("receipt merchant logo", () => {
     ).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Close detail panel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect((screen.getByTestId("receipt-type-filter") as HTMLSelectElement).value).toBe("paid");
+    expect((screen.getByTestId("receipt-type-filter") as HTMLButtonElement).value).toBe("paid");
     expect(screen.getByText("2 / 2")).toBeVisible();
     await waitFor(() => expect(selectedRow).toHaveFocus());
 
@@ -887,10 +890,21 @@ describe("receipt merchant logo", () => {
     expect(document.querySelector("img")).toBeNull();
 
     // Dynamic category filter includes Healthcare & Software & Subscriptions.
-    const categorySelect = screen.getByTestId("receipt-category-filter") as HTMLSelectElement;
-    expect(Array.from(categorySelect.options).map((o) => o.value)).toEqual(
-      expect.arrayContaining(["all", "Healthcare", "Software & Subscriptions"]),
+    const categorySelect = screen.getByTestId("receipt-category-filter") as HTMLButtonElement;
+    fireEvent.click(categorySelect);
+    const categoryListbox = await screen.findByRole("listbox");
+    expect(
+      within(categoryListbox)
+        .getAllByRole("option")
+        .map((o) => o.textContent ?? ""),
+    ).toEqual(
+      expect.arrayContaining([
+        "All categories",
+        expect.stringContaining("Healthcare"),
+        expect.stringContaining("Software & Subscriptions"),
+      ]),
     );
+    fireEvent.keyDown(categoryListbox, { key: "Escape" });
     fireEvent.change(categorySelect, { target: { value: "Healthcare" } });
     expect(screen.getAllByTestId("receipt-row")).toHaveLength(1);
     expect(screen.getByText("Apollo Clinic")).toBeVisible();

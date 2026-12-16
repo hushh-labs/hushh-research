@@ -3,8 +3,8 @@
 Unit tests for One's `get_current_time` root-agent tool
 (hushh_mcp/one_adk/action_tools.py).
 
-Contract under test: the tool is the only grounding One's Live/text heads
-have for "now" (#voice-current-time). It must
+The tool grounds clock questions and supplements the fresh turn date when
+a tool requires a live clock receipt (#voice-current-time). It must
 - default to UTC when the session has no declared timezone,
 - honor a valid IANA timezone from session state,
 - never raise on a garbage timezone string -- falling back to UTC instead,
@@ -18,6 +18,29 @@ import re
 from types import SimpleNamespace
 
 from hushh_mcp.one_adk import action_tools
+
+
+def test_public_read_declarations_distinguish_clock_and_timezone_requirements() -> None:
+    from google.adk.tools import FunctionTool
+
+    from hushh_mcp.agents.calendar import tools
+
+    def description(tool):
+        return " ".join(FunctionTool(tool)._get_declaration().description.split())
+
+    for tool in (tools.calendar_events, tools.calendar_availability):
+        guidance = description(tool)
+        assert "An exact date needs no clock lookup" in guidance
+        assert "Times without offsets use the turn zone" in guidance
+        assert "Without either zone, ask for one" in guidance
+    assert "calendar week, use calendar_events" in description(tools.calendar_summary)
+    clock = description(action_tools.get_current_time)
+    assert "current turn date" in clock and "utc_fallback" in clock
+    assert "UTC fallback cannot establish the owner's zone" in clock
+    outgoing = description(action_tools.list_my_outgoing_information_requests)
+    assert "Listing needs no clock lookup" in outgoing
+    assert "sentAt" in outgoing and "unique requestId" in outgoing
+    assert "A date alone never authorizes cancellation" in outgoing
 
 
 def _context(timezone: str | None = None) -> SimpleNamespace:
