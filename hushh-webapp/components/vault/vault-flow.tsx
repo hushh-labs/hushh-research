@@ -1990,7 +1990,7 @@ function OwnerVaultFlow({
       step: nativeStep as NativeVaultGateFields["step"],
       title: step === "create" ? "Set a lock" : step === "unlock" ? "Unlock One" :
         step === "recovery" && recoveryKey ? "Save your recovery key" : step === "recovery" ? "Enter recovery key" : "Enable quicker unlock?",
-      description: step === "create" ? "Encrypts your vault and approves live requests. Not even hussh can read it." : step === "unlock"
+      description: step === "create" ? "Only you can open what you save." : step === "unlock"
         ? shouldShowPassphraseUnlock ? "Enter your password." : "Confirm with your device."
         : step === "recovery" && recoveryKey ? "Keep it somewhere only you can reach."
         : step === "recovery" ? "Use this if your password is unavailable." : "Your password and recovery key still work.",
@@ -2157,7 +2157,7 @@ function OwnerVaultFlow({
                    is merely how. The fields below still say "Password",
                    which is where that word belongs. */
                 title="Set a lock"
-                description="Encrypts your vault and approves live requests. Not even hussh can read it."
+                description="Only you can open what you save."
                 setupPresentation={setupPresentation}
               />
               <div className={VAULT_FIELD_STACK_CLASS}>
