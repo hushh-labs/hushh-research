@@ -338,7 +338,7 @@ function UsMarketNewsPage() {
               onChange={(event) => setSearchQuery(event.target.value)}
               placeholder="Filter headlines..."
               aria-label="Filter headlines"
-              className="h-8 w-full rounded-full border border-border/70 bg-card px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary sm:w-48"
+              className="h-9 sm:h-8 w-full rounded-full border border-border/70 bg-card px-3 text-base sm:text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary sm:w-48"
             />
           </div>
         ) : null}

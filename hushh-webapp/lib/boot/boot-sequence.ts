@@ -33,8 +33,8 @@ export const BOOT_STAGES = [
 
 export type BootStage = (typeof BOOT_STAGES)[number];
 
-/** Primary waking title shared across the boot surface and Chat header capsule. */
-export const BOOT_TITLE = "Your agent is waking up";
+/** App guards run before Chat knows whether an agent needs to start. */
+export const BOOT_TITLE = "Opening Hussh…";
 export const BOOT_STUCK_TEXT = "This is taking longer than usual.";
 export const BOOT_RETRY_LABEL = "Try again";
 

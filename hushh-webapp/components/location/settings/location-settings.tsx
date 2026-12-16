@@ -16,8 +16,7 @@
  */
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2 } from "@/components/icons";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { SectionLabel, TrailingValue } from "@/components/app-ui/typography";
@@ -31,6 +30,13 @@ import {
   useLocationVoiceReconcile,
   useLocationWorkspaceState,
 } from "@/components/location/location-home";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useLocationAccountSettings } from "@/lib/location/account-settings";
 import {
@@ -122,7 +128,6 @@ export function LocationSettings() {
     userId: workspace.userId,
     vaultOwnerToken,
   });
-  const [mapBusy, setMapBusy] = useState(false);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -139,29 +144,29 @@ export function LocationSettings() {
   });
 
   const setHidden = useCallback(
-    async (hidden: boolean) => {
+    async (nextHidden: boolean) => {
       if (!vaultOwnerToken) return;
-      setMapBusy(true);
+      const previousMode =
+        mapPreferences?.presenceMode === "ghost" ? "ghost" : "foreground_private";
+      commitMapPreferences({
+        presenceMode: nextHidden ? "ghost" : "foreground_private",
+      });
       try {
         const next = await OneLocationService.updateMapPreferences({
           vaultOwnerToken,
-          presenceMode: hidden ? "ghost" : "foreground_private",
+          presenceMode: nextHidden ? "ghost" : "foreground_private",
         });
         commitMapPreferences(next);
-        morphyToast.success(
-          hidden ? "You're hidden on the map." : "You're visible on the map.",
-        );
       } catch (error) {
+        commitMapPreferences({ presenceMode: previousMode });
         morphyToast.error(
           error instanceof Error && error.message
             ? error.message
             : "Map visibility could not be saved.",
         );
-      } finally {
-        if (mountedRef.current) setMapBusy(false);
       }
     },
-    [commitMapPreferences, vaultOwnerToken],
+    [commitMapPreferences, mapPreferences?.presenceMode, vaultOwnerToken],
   );
 
   /* ---- auto-approve ---- */
@@ -170,18 +175,29 @@ export function LocationSettings() {
     [workspace.state?.circles],
   );
   const autoApprove = workspace.state?.autoApprovePreference ?? null;
-  const [autoBusy, setAutoBusy] = useState(false);
 
   const setAutoApprove = useCallback(
     async (enabled: boolean, scope: AutoApproveScope | null) => {
       if (!vaultOwnerToken || !workspace.userId) return;
-      setAutoBusy(true);
+      const previous = workspace.state?.autoApprovePreference ?? null;
+      const resolvedScope = enabled ? (scope ?? { kind: "all_contacts" as const }) : null;
+      if (workspace.state) {
+        workspace.commitState((current) => ({
+          ...current,
+          autoApprovePreference: {
+            enabled,
+            scope: resolvedScope,
+            enabledAt: current.autoApprovePreference?.enabledAt ?? null,
+            ruleVersion: current.autoApprovePreference?.ruleVersion ?? 1,
+          },
+        }));
+      }
       try {
         const preference = await OneLocationService.updateAutoApprovePreference(
           {
             vaultOwnerToken,
             enabled,
-            scope: enabled ? (scope ?? { kind: "all_contacts" }) : null,
+            scope: resolvedScope,
           },
         );
         let eventId: string | null = null;
@@ -199,17 +215,18 @@ export function LocationSettings() {
             ...(eventId ? { eventId } : null),
           },
         );
-        morphyToast.success(
-          enabled ? "Automatic approval is on." : "Automatic approval is off.",
-        );
       } catch (error) {
+        if (workspace.state && previous) {
+          workspace.commitState((current) => ({
+            ...current,
+            autoApprovePreference: previous,
+          }));
+        }
         morphyToast.error(
           error instanceof Error && error.message
             ? error.message
             : "Automatic approval could not be saved.",
         );
-      } finally {
-        if (mountedRef.current) setAutoBusy(false);
       }
     },
     [vaultOwnerToken, workspace],
@@ -217,21 +234,29 @@ export function LocationSettings() {
 
   /* ---- nearby check-in defaults ---- */
   const nearby = workspace.state?.nearbyCheckInPreferences ?? null;
-  const [nearbyBusy, setNearbyBusy] = useState(false);
 
   const setNearby = useCallback(
     async (patch: { visible?: boolean; allowConnectionRequests?: boolean }) => {
       if (!vaultOwnerToken || !workspace.userId) return;
-      setNearbyBusy(true);
+      const previous = workspace.state?.nearbyCheckInPreferences ?? null;
+      const optimistic = {
+        visible: patch.visible ?? nearby?.visible ?? false,
+        allowConnectionRequests:
+          patch.allowConnectionRequests ??
+          nearby?.allowConnectionRequests ??
+          false,
+      };
+      if (workspace.state) {
+        workspace.commitState((current) => ({
+          ...current,
+          nearbyCheckInPreferences: optimistic,
+        }));
+      }
       try {
         const preferences =
           await OneLocationService.updateNearbyCheckInPreferences({
             vaultOwnerToken,
-            visible: patch.visible ?? nearby?.visible ?? false,
-            allowConnectionRequests:
-              patch.allowConnectionRequests ??
-              nearby?.allowConnectionRequests ??
-              false,
+            ...optimistic,
           });
         let eventId: string | null = null;
         if (workspace.state) {
@@ -249,13 +274,17 @@ export function LocationSettings() {
           },
         );
       } catch (error) {
+        if (workspace.state && previous) {
+          workspace.commitState((current) => ({
+            ...current,
+            nearbyCheckInPreferences: previous,
+          }));
+        }
         morphyToast.error(
           error instanceof Error && error.message
             ? error.message
             : "Nearby check-in defaults could not be saved.",
         );
-      } finally {
-        if (mountedRef.current) setNearbyBusy(false);
       }
     },
     [
@@ -387,21 +416,14 @@ export function LocationSettings() {
                   : "Visible. Connections can see you on the map while you share."
             }
             trailing={
-              mapBusy ? (
-                <Loader2
-                  className="h-5 w-5 animate-spin text-muted-foreground"
-                  aria-hidden="true"
-                />
-              ) : (
-                <Switch
-                  size="ios"
-                  checked={hidden === true}
-                  disabled={hidden === null || !vaultOwnerToken}
-                  aria-label="Hidden on the map"
-                  onCheckedChange={(next) => void setHidden(next)}
-                  data-testid="location-settings-ghost-switch"
-                />
-              )
+              <Switch
+                size="ios"
+                checked={hidden === true}
+                disabled={hidden === null || !vaultOwnerToken}
+                aria-label="Hidden on the map"
+                onCheckedChange={(next) => void setHidden(next)}
+                data-testid="location-settings-ghost-switch"
+              />
             }
             trailingInteractive
             className={ROW_CLASS}
@@ -422,28 +444,21 @@ export function LocationSettings() {
                   : "Off. Every request waits for your answer."
             }
             trailing={
-              autoBusy ? (
-                <Loader2
-                  className="h-5 w-5 animate-spin text-muted-foreground"
-                  aria-hidden="true"
-                />
-              ) : (
-                <Switch
-                  size="ios"
-                  checked={Boolean(autoApprove?.enabled)}
-                  disabled={!workspace.state || !vaultOwnerToken}
-                  aria-label="Auto-approve requests"
-                  onCheckedChange={(next) =>
-                    void setAutoApprove(
-                      next,
-                      next
-                        ? (autoApprove?.scope ?? { kind: "all_contacts" })
-                        : null,
-                    )
-                  }
-                  data-testid="location-settings-auto-approve-switch"
-                />
-              )
+              <Switch
+                size="ios"
+                checked={Boolean(autoApprove?.enabled)}
+                disabled={!workspace.state || !vaultOwnerToken}
+                aria-label="Auto-approve requests"
+                onCheckedChange={(next) =>
+                  void setAutoApprove(
+                    next,
+                    next
+                      ? (autoApprove?.scope ?? { kind: "all_contacts" })
+                      : null,
+                  )
+                }
+                data-testid="location-settings-auto-approve-switch"
+              />
             }
             trailingInteractive
             className={ROW_CLASS}
@@ -454,17 +469,15 @@ export function LocationSettings() {
               title="Who gets approved"
               description="All contacts, or one of the circles you own."
               trailing={
-                <select
-                  aria-label="Auto-approve scope"
-                  className="min-h-11 rounded-[12px] border border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] px-3 text-[15px] text-[color:var(--app-label)]"
-                  disabled={autoBusy || !vaultOwnerToken}
+                <Select
+                  preferMorphyPopover
+                  disabled={!vaultOwnerToken}
                   value={
                     autoApprove.scope?.kind === "circle"
                       ? `circle:${autoApprove.scope.circleId}`
                       : "all_contacts"
                   }
-                  onChange={(event) => {
-                    const value = event.target.value;
+                  onValueChange={(value) => {
                     const scope: AutoApproveScope = value.startsWith("circle:")
                       ? {
                           kind: "circle",
@@ -473,15 +486,23 @@ export function LocationSettings() {
                       : { kind: "all_contacts" };
                     void setAutoApprove(true, scope);
                   }}
-                  data-testid="location-settings-auto-approve-scope"
                 >
-                  <option value="all_contacts">All contacts</option>
-                  {circles.map((circle) => (
-                    <option key={circle.id} value={`circle:${circle.id}`}>
-                      {circle.name}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger
+                    aria-label="Auto-approve group"
+                    className="h-9 min-h-9 min-w-[10.5rem]"
+                    data-testid="location-settings-auto-approve-scope"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="end">
+                    <SelectItem value="all_contacts">All contacts</SelectItem>
+                    {circles.map((circle) => (
+                      <SelectItem key={circle.id} value={`circle:${circle.id}`}>
+                        {circle.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               }
               trailingInteractive
               stackTrailingOnMobile
@@ -501,7 +522,7 @@ export function LocationSettings() {
               <Switch
                 size="ios"
                 checked={Boolean(nearby?.visible)}
-                disabled={!workspace.state || nearbyBusy || !vaultOwnerToken}
+                disabled={!workspace.state || !vaultOwnerToken}
                 aria-label="Visible to people at the same place"
                 onCheckedChange={(next) => void setNearby({ visible: next })}
                 data-testid="location-settings-nearby-visible-switch"
@@ -518,7 +539,7 @@ export function LocationSettings() {
               <Switch
                 size="ios"
                 checked={Boolean(nearby?.allowConnectionRequests)}
-                disabled={!workspace.state || nearbyBusy || !vaultOwnerToken}
+                disabled={!workspace.state || !vaultOwnerToken}
                 aria-label="Allow connection requests"
                 onCheckedChange={(next) =>
                   void setNearby({ allowConnectionRequests: next })

@@ -18,8 +18,12 @@ export const AccentedKeyIcon = forwardRef<SVGSVGElement, CanonicalIconProps>(fun
       ref={ref}
       weight={weight === "duotone" ? "regular" : weight}
       data-canonical-icon="true"
+      data-profile-motion="key"
       className={cn("text-[color:var(--ios-account-label)]", className)}
-      style={{ ...style, color: "var(--ios-account-label)" }}
+      style={{
+        ...style,
+        color: "var(--ios-account-label)",
+      }}
       fill={`url(#${toneId})`}
     >
       <defs>

@@ -5,7 +5,12 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 
@@ -215,9 +220,89 @@ def _agent_names(payload: dict[str, Any]) -> set[str]:
     return {str(lane["agent"]) for lane in payload.get("lanes", [])}
 
 
+def _budget_checks(root: Path) -> list[str]:
+    command = [sys.executable, str(ROUTER_PATH.with_name("subagent_budget.py")), "--root", str(root), "--json"]
+    host = ["--host-slots", "3"]
+    empty = host + ["--open-agents", "0"]
+    cases = [
+        ([], 2, False),
+        (host, 2, False),
+        (empty, 2, True),
+        (host + ["--open-agents", "1"], 1, False),
+        (host + ["--open-agents", "2"], 0, False),
+        (host + ["--child-state", "stalled", "--child-state", "running"], 0, False),
+        (host + ["--child-state", "cleanup-failed", "--requested-lanes", "1"], 1, True),
+        (host + ["--child-state", "idle", "--child-state", "idle"], 0, False),
+        (host + ["--child-state", "idle", "--child-state", "stalled"], 0, False),
+        (host + ["--child-state", "idle", "--close-hung"], 0, False),
+        (empty + ["--close-hung"], 0, False),
+        (empty + ["--write-path", "a", "--write-path", "./a"], 0, False),
+        (empty + ["--write-path", "a", "--write-path", "b"], 2, True),
+        (["--open-agents", "0", "--host-slots", "9", "--requested-lanes", "8", "--max-new-lanes", "8"], 5, False),
+    ]
+    errors = []
+    for args, expected, safe in cases:
+        result = subprocess.run(command + args, capture_output=True, text=True)
+        payload = json.loads(result.stdout)
+        if "--child-state" in args:
+            available = 0 if "--close-hung" in args else args.count("idle")
+            if payload["idle_candidates"] != available:
+                errors.append(f"budget {args}: expected {available} idle candidates")
+        actual = (payload["recommended_new_lanes"], payload["safe_to_spawn_requested_lanes"], result.returncode)
+        if actual != (expected, safe, 0 if safe else 1):
+            errors.append(f"budget {args}: expected {expected} lanes, safe={safe}, got {actual}")
+    now = datetime.now(timezone.utc)
+
+    def worker(owner, age, paths):
+        timestamp = (now - timedelta(minutes=age)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return dict(owner=owner, state="running", checkpoint=timestamp, paths=paths)
+
+    late = worker("late", 10, ["one"])
+    current = worker("current", 1, ["two"])
+    cleanup = dict(owner="cleanup", state="cleanup-failed", paths=["two"])
+    idle = dict(owner="idle", state="idle", paths=[])
+    with TemporaryDirectory() as directory:
+        roster = Path(directory) / "roster.json"
+
+        def check(value, extra=()):
+            roster.write_text(value, encoding="utf-8")
+            args = command + host + ["--roster", str(roster), "--requested-lanes", "0", *extra]
+            result = subprocess.run(args, capture_output=True, text=True)
+            return result.returncode, json.loads(result.stdout)
+
+        for children, overdue, reusable in (
+            ([late, current], ["late"], 0),
+            ([current, idle], [], 1),
+            ([late, cleanup], ["late"], 0),
+        ):
+            code, payload = check(json.dumps(children))
+            if (code or payload["errors"] or payload["overdue_owners"] != overdue
+                    or payload["idle_candidates"] != reusable or payload["effective_available_slots"] != 0):
+                errors.append(f"incorrect checkpoint or capacity for {children}")
+        invalid = [
+            ("[", ()), ("{}", ()), ('[{"owner":"one","owner":"two","state":"idle","paths":[]}]', ()),
+            (json.dumps([dict(idle, state="running")]), ()),
+            (json.dumps([dict(current, checkpoint="not UTC")]), ()),
+            (json.dumps([dict(current, checkpoint="2026-1-1T1:2:3Z")]), ()),
+            (json.dumps([dict(current, state="closed")]), ()),
+            (json.dumps([worker("future", -60, [])]), ()),
+            (json.dumps([current, dict(idle, owner="current")]), ()),
+            (json.dumps([current, cleanup]), ()),
+            (json.dumps([cleanup]), ("--write-path", "./two")),
+            (json.dumps([late]), ("--write-path", "one")),
+            (json.dumps([dict(current, paths=["../other"])]), ()),
+        ]
+        for value, extra in invalid:
+            code, payload = check(value, extra)
+            if (code != 1 or not payload["errors"] or payload["safe_to_spawn_requested_lanes"]
+                    or payload["effective_available_slots"] or payload["idle_candidates"]):
+                errors.append(f"unsafe roster accepted: {value} {extra}")
+    return errors
+
+
 def run(root: Path) -> list[str]:
     router = _load_router()
-    errors: list[str] = []
+    errors = _budget_checks(root)
     for scenario in SCENARIOS:
         payload = router.route_delegation(
             root=root,
@@ -259,7 +344,7 @@ def main() -> int:
         for error in errors:
             print(f"ERROR: {error}")
         return 1
-    print(f"Agent router smoke passed: {len(SCENARIOS)} scenarios")
+    print(f"Agent router smoke passed: {len(SCENARIOS)} routing scenarios and budget checks")
     return 0
 
 

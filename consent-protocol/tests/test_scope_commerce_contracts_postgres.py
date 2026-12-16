@@ -671,6 +671,121 @@ async def _upfront_person(ctx, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("reviewed_price", [True, False])
+async def test_distinct_information_operations_do_not_duplicate_requests_or_coin_holds(
+    paid_contract, monkeypatch, reviewed_price
+):
+    import asyncio
+    from uuid import uuid4
+
+    from hushh_mcp.services.information_request_service import InformationRequestError
+
+    ctx = paid_contract
+    service, selection = await _upfront_person(ctx, monkeypatch)
+    selection = {**selection, "prevent_pending_duplicate": True}
+    if not reviewed_price:
+        await ctx.tariff(0)
+    if reviewed_price:
+        await ctx.fund()
+    preview = await service.price_preview(
+        **{
+            key: selection[key]
+            for key in ("requester_user_id", "person_ref", "scope_refs", "duration_seconds")
+        }
+    )
+    price = {"price_binding": preview["binding"]} if reviewed_price else {}
+    operations = [selection, {**selection, "idempotency_key": str(uuid4())}]
+    results = await asyncio.gather(
+        *(service.create(**operation, **price) for operation in operations),
+        return_exceptions=True,
+    )
+    accepted = [result for result in results if isinstance(result, dict)]
+    refused = [result for result in results if isinstance(result, InformationRequestError)]
+    assert len(accepted) == len(refused) == 1
+    assert refused[0].status_code == 409
+    assert refused[0].code == "INFORMATION_REQUEST_ALREADY_PENDING"
+    accepted_operation = operations[
+        next(i for i, result in enumerate(results) if isinstance(result, dict))
+    ]
+    balance = await ctx.service.balance(payer_user_id="payer")
+    assert balance["reservedCents"] == (1 if reviewed_price else 0)
+    async with ctx.pool.acquire() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM one_information_request_bundles WHERE idempotency_hash IS NOT NULL"
+            )
+            == 1
+        )
+    async with ctx.pool.acquire() as connection:
+        assert await connection.fetchval("SELECT count(*) FROM scope_commerce_reservations") == (
+            1 if reviewed_price else 0
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM one_information_request_items i JOIN one_information_request_bundles b USING(bundle_id) WHERE b.idempotency_hash IS NOT NULL"
+            )
+            == 1
+        )
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM consent_audit a JOIN one_information_request_items i ON i.request_id=a.request_id JOIN one_information_request_bundles b USING(bundle_id) WHERE b.idempotency_hash IS NOT NULL AND a.action='REQUESTED'"
+            )
+            == 1
+        )
+    await ctx.tariff(2)
+    replay = await service.create(**accepted_operation, **price)
+    assert replay["bundleId"] == accepted[0]["bundleId"]
+    await service.cancel(requester_user_id="payer", bundle_id=replay["bundleId"])
+    replay = await service.create(**accepted_operation, **price)
+    assert replay["bundleId"] == accepted[0]["bundleId"]
+    assert all(item["status"] == "cancelled" for item in replay["items"])
+    assert (await ctx.service.balance(payer_user_id="payer"))["reservedCents"] == 0
+    await ctx.tariff(1 if reviewed_price else 0)
+    fresh_preview = await service.price_preview(
+        **{
+            key: selection[key]
+            for key in ("requester_user_id", "person_ref", "scope_refs", "duration_seconds")
+        }
+    )
+    fresh = await service.create(
+        **{**selection, "idempotency_key": str(uuid4())},
+        **({"price_binding": fresh_preview["binding"]} if reviewed_price else {}),
+    )
+    assert fresh["bundleId"] != replay["bundleId"]
+
+
+@pytest.mark.parametrize("reviewed_price", [True, False])
+async def test_omitted_messages_duplicate_option_preserves_legacy_creation(
+    paid_contract, monkeypatch, reviewed_price
+):
+    ctx = paid_contract
+    service, selection = await _upfront_person(ctx, monkeypatch)
+    if reviewed_price:
+        await ctx.fund()
+    else:
+        assert (await ctx.tariff(0)).status_code == 200
+    preview = await service.price_preview(
+        **{
+            k: selection[k]
+            for k in ("requester_user_id", "person_ref", "scope_refs", "duration_seconds")
+        }
+    )
+    price = {"price_binding": preview["binding"]} if reviewed_price else {}
+    first = await service.create(**selection, **price)
+    second = await service.create(**{**selection, "idempotency_key": str(uuid4())}, **price)
+    assert first["bundleId"] != second["bundleId"]
+    async with ctx.pool.acquire() as connection:
+        assert (
+            await connection.fetchval(
+                "SELECT count(*) FROM one_information_request_bundles WHERE idempotency_hash IS NOT NULL"
+            )
+            == 2
+        )
+        assert await connection.fetchval("SELECT count(*) FROM scope_commerce_reservations") == (
+            2 if reviewed_price else 0
+        )
+
+
 async def test_upfront_send_is_atomic_idempotent_and_requires_owner_consent(
     paid_contract, monkeypatch
 ):

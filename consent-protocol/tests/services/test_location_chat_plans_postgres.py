@@ -811,3 +811,145 @@ def test_circle_review_rechecks_each_member_at_confirmation(location_plans):
     assert db.execute_raw(
         "SELECT recipient_user_id, source_circle_id::text FROM one_location_share_grants"
     ).data == [{"recipient_user_id": "third", "source_circle_id": circle_id}]
+
+
+def test_same_lane_replacement_emits_revoked_event_allows_new_recipient_read_and_preserves_sos(
+    location_plans,
+):
+    service, db = location_plans
+    origin_id = str(uuid4())
+    db.execute_raw(
+        "INSERT INTO one_location_sms_contacts(owner_user_id, contact_user_id) VALUES('owner', 'other')"
+    )
+    first_live = offer(service, origin_id=origin_id)
+    first_live_id = first_live["receipt"]["grantId"]
+
+    sos_created = service().create_grant_with_initial_envelope(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=8,
+        client_operation_id=str(uuid4()),
+        confirmed_at=datetime.now(UTC),
+        envelope=envelope(),
+        share_kind="sos",
+        reason="sos_panic",
+        enforce_connection=False,
+    )
+    sos_id = sos_created["grant"]["id"]
+
+    replacement = service().create_grant_with_initial_envelope(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=2,
+        client_operation_id=str(uuid4()),
+        confirmed_at=datetime.now(UTC),
+        envelope=envelope(),
+        share_kind="share",
+        enforce_connection=True,
+    )
+    new_live_id = replacement["grant"]["id"]
+    assert new_live_id != first_live_id
+
+    # Recipient can read the replacement envelope via view_latest_envelope without SQL errors.
+    latest = service().view_latest_envelope(recipient_user_id="other", grant_id=new_live_id)
+    assert latest["grant"]["id"] == new_live_id
+    assert latest["envelope"]["id"] == replacement["envelope"]["id"]
+
+    # Replaced grant returns 410 inactive; revoke event references it; SOS stays active.
+    with pytest.raises(location.OneLocationAgentError) as inactive:
+        service().view_latest_envelope(recipient_user_id="other", grant_id=first_live_id)
+    assert inactive.value.status_code == 410
+
+    revoked_events = db.execute_raw(
+        """SELECT grant_id::text, event_type, metadata
+           FROM one_location_events
+           WHERE grant_id = CAST(:gid AS UUID) AND event_type = 'location_share_revoked'""",
+        {"gid": first_live_id},
+    ).data
+    assert len(revoked_events) == 1
+    assert revoked_events[0]["metadata"]["reason"] == "replaced"
+    assert revoked_events[0]["metadata"]["replaced_by_grant_id"] == new_live_id
+    assert revoked_events[0]["metadata"]["share_kind"] == "standard"
+    assert revoked_events[0]["metadata"]["counterpart_label"]
+
+    sos_row = db.execute_raw(
+        "SELECT status FROM one_location_share_grants WHERE id = CAST(:gid AS UUID)",
+        {"gid": sos_id},
+    ).data[0]
+    assert sos_row["status"] == "active"
+
+    # An elapsed-but-unswept active row in the same lane is cleanly replaced
+    # without uniqueness conflicts while leaving the independent SOS grant active.
+    db.execute_raw(
+        """UPDATE one_location_share_grants
+           SET expires_at = NOW() - INTERVAL '5 minutes'
+           WHERE id = CAST(:gid AS UUID)""",
+        {"gid": new_live_id},
+    )
+    after_elapsed = service().create_grant_with_initial_envelope(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=1,
+        client_operation_id=str(uuid4()),
+        confirmed_at=datetime.now(UTC),
+        envelope=envelope(),
+        share_kind="share",
+        enforce_connection=True,
+    )
+    after_elapsed_id = after_elapsed["grant"]["id"]
+    assert after_elapsed_id != new_live_id
+    assert (
+        service().view_latest_envelope(recipient_user_id="other", grant_id=after_elapsed_id)[
+            "grant"
+        ]["id"]
+        == after_elapsed_id
+    )
+    elapsed_status = db.execute_raw(
+        "SELECT status FROM one_location_share_grants WHERE id = CAST(:gid AS UUID)",
+        {"gid": new_live_id},
+    ).data[0]["status"]
+    assert elapsed_status == "revoked"
+    sos_after = db.execute_raw(
+        "SELECT status FROM one_location_share_grants WHERE id = CAST(:gid AS UUID)",
+        {"gid": sos_id},
+    ).data[0]["status"]
+    assert sos_after == "active"
+
+
+def test_same_lane_replacement_rollback_emits_no_push_and_preserves_existing_grant(
+    location_plans, monkeypatch
+):
+    service, db = location_plans
+    origin_id = str(uuid4())
+    initial = offer(service, origin_id=origin_id)
+    initial_grant_id = initial["receipt"]["grantId"]
+
+    svc = service()
+    pushes: list[dict] = []
+    monkeypatch.setattr(
+        svc,
+        "_send_metadata_notification",
+        lambda **kwargs: pushes.append(kwargs) or True,
+    )
+
+    # Auto-approve refusing to shorten an existing longer share rolls back the
+    # lane revoke in the same transaction and must emit zero notifications.
+    with pytest.raises(location.OneLocationAgentError) as exc:
+        svc.create_grant(
+            owner_user_id="owner",
+            recipient_user_id="other",
+            recipient_key_id="key",
+            duration_hours=0.25,
+            enforce_connection=True,
+            _auto_approve_until=datetime.now(UTC) + timedelta(minutes=15),
+        )
+    assert exc.value.code == "LOCATION_AUTO_APPROVE_EXISTING_SHARE"
+    assert pushes == []
+    still_active = db.execute_raw(
+        "SELECT status FROM one_location_share_grants WHERE id = CAST(:gid AS UUID)",
+        {"gid": initial_grant_id},
+    ).data[0]["status"]
+    assert still_active == "active"

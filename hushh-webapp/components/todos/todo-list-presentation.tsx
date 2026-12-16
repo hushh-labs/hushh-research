@@ -133,10 +133,17 @@ function CircularCheckbox({
         "h-11 w-11 disabled:cursor-wait",
         checked
           ? "!bg-[color:var(--app-accent)] !text-[color:var(--app-accent-fg)]"
-          : "!text-[color:var(--app-accent)]",
+          : "!text-muted-foreground",
       )}
     >
-      <Check className="size-4" aria-hidden="true" />
+      {checked ? (
+        <Check className="size-4" aria-hidden="true" />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="size-[18px] rounded-full border-[1.75px] border-foreground/30 transition-colors group-hover:border-foreground/55 dark:border-white/35"
+        />
+      )}
     </ShellActionSurface>
   );
 }
