@@ -620,6 +620,13 @@ def build_one_instruction_blocks(
     )
 
     user_id = str(_get(STATE_USER_ID) or "")
+    raw_pkm_context = _get(_STATE_PKM_CONTEXT)
+    pkm_context = resolve_request_secret(raw_pkm_context, preserve_whitespace=True)
+    has_pkm_context = bool(isinstance(pkm_context, str) and pkm_context.strip())
+    pkm_declared = (
+        bool(isinstance(state, dict) and _STATE_PKM_CONTEXT in state) or raw_pkm_context is not None
+    )
+
     typed_finance_chat = bool(is_typed_chat and user_id)
     finance_cue = _build_finance_cue(state_getter, typed_finance_chat=typed_finance_chat)
     # Inline finance cards require authenticated typed Chat. Keep generic text
@@ -629,10 +636,13 @@ def build_one_instruction_blocks(
             "\n\nFINANCE OUTSIDE CHAT: Inline stock cards are unavailable. For stock analysis "
             "or debate use start_app_goal (analysis.start) for a preview if offered. "
             "Clarify ambiguous symbols. Wait for confirmation before any debate. "
-            "For remembered portfolio information use read_my_pkm_domain_summary "
-            "only with owner authorization. It provides redacted metadata, not live balances. "
-            "Use market quotes for prices and finance for broader market analysis."
         )
+        if not pkm_declared:
+            finance_cue += (
+                "For remembered portfolio information use read_my_pkm_domain_summary "
+                "only with owner authorization. It provides redacted metadata, not live balances. "
+            )
+        finance_cue += "Use market quotes for prices and finance for broader market analysis."
 
     providers = workspace_provider_override(state)
     mail_admitted = bool(is_typed_chat and connector_feature_enabled("gmail_chat_reads", user_id))
@@ -656,13 +666,6 @@ def build_one_instruction_blocks(
         drive_admitted=drive_admitted,
         providers=providers,
         is_pod_mode=is_pod_mode,
-    )
-
-    raw_pkm_context = _get(_STATE_PKM_CONTEXT)
-    pkm_context = resolve_request_secret(raw_pkm_context, preserve_whitespace=True)
-    has_pkm_context = bool(isinstance(pkm_context, str) and pkm_context.strip())
-    pkm_declared = (
-        bool(isinstance(state, dict) and _STATE_PKM_CONTEXT in state) or raw_pkm_context is not None
     )
 
     wiki_tools_enabled = bool(is_typed_chat and _wiki_tools_ready(state_getter))
