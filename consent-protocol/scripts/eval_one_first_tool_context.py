@@ -156,6 +156,7 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
     from hushh_mcp.one_adk import agent_tree as tree
     from hushh_mcp.one_adk.chat_adk_app import build_native_visual_chat_app
     from hushh_mcp.one_adk.finance_accelerator_plugin import FinanceSemanticAcceleratorPlugin
+    from hushh_mcp.one_adk.location_chat_proposal import legacy_location_chat_action
     from hushh_mcp.one_adk.mcp_turn_scope import mcp_turn_scope
     from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
     from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
@@ -178,6 +179,7 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
         ("connected_local_clock", "gemini", model_name, workspace, "America/Los_Angeles"),
         ("alternative_head", "openai", "gpt-5", workspace, "America/Los_Angeles"),
         ("calendar_only", "gemini", model_name, ("calendar",), "America/Los_Angeles"),
+        ("location_inline_review", "gemini", model_name, workspace, "America/Los_Angeles"),
     ]
 
     class OfflineHead(ProviderAdkModel):
@@ -243,11 +245,18 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
         async with Runner(app=app, session_service=sessions) as runner:
             for index, case in enumerate(cases):
                 thread = f"audit-{index}"
+                screen: dict[str, Any] = {"screen": case.screen} if case.screen else {}
+                inline = label == "location_inline_review"
+                if inline:
+                    screen["route"] = {"pathname": "/one/chat"}
                 state, _ = _trusted_turn_state(
                     thread,
                     dict(
                         timezone=zone,
-                        screenContext={"screen": case.screen} if case.screen else {},
+                        screenContext=screen,
+                        locationChatReview=inline,
+                        locationChatConversation=inline,
+                        locationChatTimedApproval=inline,
                         emailDraftContract=2,
                         calendarReviewContract=1,
                         emailReadReceiptContract=2,
@@ -286,6 +295,20 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
                 capture = captured.pop()
                 names = rosters[capture["roster"]]
                 expected = {item.partition(":")[0] for item in case.expected} - {"no_tool"}
+                # A declared gateway can redirect an exact action. Preserve the
+                # frozen labels and report the redirect without crediting it.
+                redirected = {}
+                available = []
+                for item in case.expected:
+                    name, _, action = item.partition(":")
+                    if name != "no_tool" and name not in names:
+                        continue
+                    if name == "run_app_action" and (
+                        redirect := legacy_location_chat_action(state, action)
+                    ):
+                        redirected[item] = redirect["next_tool"]
+                    else:
+                        available.append(item)
                 prior = previous.get(case.id)
                 changes = None
                 if prior:
@@ -307,13 +330,19 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
                         clock="local" if zone else "unknown",
                         connected=list(connected),
                         timezone=zone,
+                        location_review=state.get(tree.STATE_LOCATION_CHAT_REVIEW) is True,
+                        expected=list(case.expected),
+                        available_routes=available,
+                        redirected_expected=redirected,
+                        routing_disagreement=not available,
                         missing_expected=sorted(expected - set(names)),
                         any_expected_available="no_tool" in case.expected
                         or bool(expected.intersection(names)),
                         **capture,
                     )
                 )
-                if label != "alternative_head":
+                # Provider, Calendar and location variants share the local-clock baseline.
+                if label in {"disconnected", "connected_unknown_clock", "connected_local_clock"}:
                     previous[case.id] = rows[-1]
                 await sessions.delete_session(
                     app_name=tree.ONE_APP_NAME, user_id=identity, session_id=thread
