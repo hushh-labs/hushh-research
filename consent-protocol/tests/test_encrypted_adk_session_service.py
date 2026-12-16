@@ -1860,3 +1860,47 @@ async def test_puppy_completed_pairs_reopen_on_another_device_and_never_rebase(t
         "cloud": "private",
         "hussh:is_main_chat": False,
     }
+
+
+async def test_pod_rename_refuses_unverified_replace_and_stale_undo(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk.encrypted_session_service import (
+        ConversationTitleConflict,
+        title_revision,
+    )
+    from hushh_mcp.one_adk.pod_adk_session_repository import (
+        PodAdkSessionProjection,
+        PodAdkSessionRepository,
+        SessionRows,
+    )
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+
+    log = PodCommitLog(LocalObjectStore(str(tmp_path)), b"x" * 32, owner_id="pod")
+    projection = PodAdkSessionProjection(owner_id="owner", hushh_id="pod", log=log)
+    repository = PodAdkSessionRepository(projection=projection, require_access=AsyncMock())
+    service = EncryptedAdkSessionService(static_chat_cipher(), repository=repository)
+    scope = dict(app_name="hussh_one", user_id="owner", session_id="other")
+    await service.create_session(**scope, state={"hussh:thread_title": "Old name"})
+    with monkeypatch.context() as patch:
+        # A success-shaped write response alone cannot establish a new title.
+        patch.setattr(repository, "replace", AsyncMock(return_value=SessionRows([{"revision": 2}])))
+        with pytest.raises(ConversationTitleConflict):
+            await service.set_title(**scope, title="Unverified")
+    renamed = await service.set_title(**scope, title="Current")
+    revision = title_revision(renamed)
+    assert revision
+    replace = repository.replace
+    with monkeypatch.context() as patch:
+
+        async def race(**fields):
+            patch.setattr(repository, "replace", replace)
+            await service.set_title(**scope, title="Newer")
+            return await replace(**fields)
+
+        patch.setattr(repository, "replace", race)
+        with pytest.raises(ConversationTitleConflict):
+            await service.update_conversation_metadata(**scope, undo_title_revision=revision)
+    latest = await service.get_session(**scope)
+    assert latest.state["hussh:thread_title"] == "Newer"
+    assert title_revision(latest) != revision

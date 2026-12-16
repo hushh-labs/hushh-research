@@ -2,7 +2,7 @@
 
 Collapses Finance market quotes, cached stock verdicts, in-pod portfolio &
 Plaid/NWS mirrors, Portfolio Optimizer (with 1-tap losing-holding-to-Advisor
-brief), Stock Committee debate, verified Advisor search + Form ADV Part 2A
+brief), stock research previews, verified Advisor search + Form ADV Part 2A
 brochure fees, statement artifact import (with ADK ``ToolConfirmation``),
 inline Wallet directives (zero PAN/CVV in LLM), and Earnings summary into
 one flat ADK ``BaseToolset`` mounted on Root One behind
@@ -18,9 +18,7 @@ import logging
 import math
 import os
 import re
-from datetime import datetime, timezone
 from typing import Any, Literal
-from uuid import uuid4
 
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import BaseTool, FunctionTool, ToolContext
@@ -668,10 +666,10 @@ async def run_stock_debate(
     ticker: str,
     depth: Literal["quick", "standard", "deep"] = "standard",
 ) -> dict[str, Any]:
-    """Run a 3-specialist stock committee assessment (Fundamental, Sentiment, Valuation).
+    """Prepare a stock research preview from a public quote and cached screening.
 
-    Returns a structured ``DecisionCard`` + ``artifact_id`` that auto-projects a
-    ``FinanceStockDecision`` A2UI surface inline in chat without tab redirects.
+    No committee runs here, regardless of depth. For a fresh debate, offer the
+    stock preview for explicit confirmation. Never infer a decision or confidence.
     """
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
@@ -682,74 +680,50 @@ async def run_stock_debate(
         return {"status": "invalid_request", "message": "Pass a valid ticker symbol such as NVDA."}
     symbol = symbols[0]
 
-    verdict_bundle = await get_cached_stock_verdict(symbol)
-    quote = verdict_bundle.get("quote") if isinstance(verdict_bundle, dict) else None
-    screening = verdict_bundle.get("screening") if isinstance(verdict_bundle, dict) else None
+    # This compatibility tool only has public research. The confirmed Kai
+    # workflow owns the actual debate and its decision artifact.
+    bundle = await get_stock_verdict(symbol)
+    quote = screening = None
+    if bundle.get("status") == "ok" and bundle.get("ticker") == symbol:
+        raw_quote = bundle.get("quote")
+        if isinstance(raw_quote, dict) and raw_quote.get("ticker", symbol) == symbol:
+            price = _safe_float(raw_quote.get("price"))
+            if price is not None and price > 0:
+                quote = raw_quote
+        raw_screening = bundle.get("screening")
+        if isinstance(raw_screening, dict) and (
+            raw_screening.get("is_avoid") is True
+            or raw_screening.get("is_investable") is True
+            or str(raw_screening.get("investment_thesis") or "").strip()
+        ):
+            screening = raw_screening
 
-    decision = "HOLD"
-    conviction = 0.62
-    if isinstance(screening, dict):
-        if screening.get("is_avoid"):
-            decision = "REDUCE"
-            conviction = 0.78
-        elif screening.get("is_investable"):
-            bias = str(screening.get("recommendation_bias") or "").upper()
-            decision = "BUY" if bias in {"BUY", "STRONG_BUY", "ACCUMULATE", ""} else "HOLD"
-            conviction = 0.76 if screening.get("tier") in {1, "1", "KING", "ACE"} else 0.68
-
-    price = _safe_float((quote or {}).get("price"))
-    change_pct = _safe_float((quote or {}).get("change_percent_today"))
-    as_of = str((quote or {}).get("as_of") or datetime.now(timezone.utc).isoformat())[:32]
-    company_name = str((quote or {}).get("name") or symbol)[:100]
-
-    thesis = (
-        str((screening or {}).get("investment_thesis") or "").strip()
-        or f"Committee review grounded on observed public market data for {symbol}."
-    )
-    pillars = [
-        {
-            "specialist": "Fundamental",
-            "stance": decision,
-            "summary": (
-                f"Quality tier: {screening.get('tier')}"
-                if isinstance(screening, dict) and screening.get("tier")
-                else "Public fundamentals reviewed; no fabricated balance-sheet ratios."
-            ),
-        },
-        {
-            "specialist": "Sentiment",
-            "stance": "NEUTRAL" if change_pct is None else ("BUY" if change_pct > 0 else "HOLD"),
-            "summary": (
-                f"Latest observed session change: {'+' if change_pct > 0 else ''}{change_pct:.2f}%."
-                if change_pct is not None
-                else "Observed price-change sentiment unavailable for the latest session."
-            ),
-        },
-        {
-            "specialist": "Valuation",
-            "stance": decision,
-            "summary": (
-                f"Observed quote ${price:,.2f} (P/E {(quote or {}).get('pe_ratio') or 'N/A'})."
-                if price is not None
-                else "Live quote unavailable; valuation awaits observed price."
-            ),
-        },
-    ]
-
-    artifact_id = f"kai_decision_{symbol.lower()}_{uuid4().hex[:10]}"
+    missing = []
+    if quote is None:
+        missing.append("quote")
+    else:
+        if quote.get("is_stale"):
+            missing.append("fresh_quote")
+        if not quote.get("as_of"):
+            missing.append("quote_time")
+        if not quote.get("source") or quote["source"] == "unknown":
+            missing.append("quote_source")
+    if screening is None:
+        missing.append("screening")
+    status = "partial" if missing else "preview_only"
+    if quote is None and screening is None:
+        status = "unavailable"
     return {
-        "status": "ok",
+        "status": status,
         "ticker": symbol,
-        "company_name": company_name,
-        "depth": depth,
-        "decision": decision,
-        "conviction": conviction,
-        "price": price,
-        "change_percent_today": change_pct,
-        "as_of": as_of,
-        "summary": thesis[:320],
-        "pillars": pillars,
-        "artifact_id": artifact_id,
+        "quote": quote,
+        "screening": screening,
+        "missing": missing,
+        "debate_started": False,
+        "message": (
+            "No stock debate ran. Report only the available public evidence and its gaps. "
+            "A fresh debate requires confirmation from the stock preview."
+        ),
         "untrusted_data": True,
     }
 
