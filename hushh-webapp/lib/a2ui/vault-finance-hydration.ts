@@ -154,7 +154,9 @@ export function buildPortfolioDataModel(data: KaiFinancialResource | null, unloc
       .filter((code): code is string => typeof code === "string" && code.length > 0),
   );
   const isMixedCurrency = explicitCurrencies.size > 1;
-  const currency = view.currency ?? (isMixedCurrency ? null : "USD");
+  const singleExplicitCurrency =
+    explicitCurrencies.size === 1 ? Array.from(explicitCurrencies)[0] : null;
+  const currency = view.currency ?? (isMixedCurrency ? null : (singleExplicitCurrency ?? "USD"));
   const fallbackModel =
     !isMixedCurrency && view.performance?.value == null && data.activePortfolio
       ? mapPortfolioToDashboardViewModel(data.activePortfolio)

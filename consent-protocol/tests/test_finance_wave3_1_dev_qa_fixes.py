@@ -153,5 +153,22 @@ def test_finance_skill_and_prerouter_ground_upload_and_stock_holding_checks() ->
     assert "read_portfolio_context" in content
 
     specs_by_id: dict[str, Any] = {spec.route_id: spec for spec in FINANCE_ROUTE_SPECS}
-    assert "FinancePortfolioUpload" in specs_by_id["finance.statement_import"].layer3_slice
-    assert "read_portfolio_context" in specs_by_id["finance.stock_verdict_debate"].layer3_slice
+    statement_slice = specs_by_id["finance.statement_import"].layer3_slice
+    verdict_slice = specs_by_id["finance.stock_verdict_debate"].layer3_slice
+    assert "FinancePortfolioUpload" in statement_slice
+    assert "show_portfolio_upload" not in statement_slice
+    assert "read_portfolio_context" in verdict_slice
+    assert "detail='expanded'" in verdict_slice
+    assert 'detail="expanded"' in content
+
+    from hushh_mcp.one_adk.portfolio_context_contract import (
+        portfolio_context_parameters,
+        validate_portfolio_context_request,
+    )
+
+    assert "detail" in portfolio_context_parameters(2)["required"]
+    validated = validate_portfolio_context_request(
+        {"section": "holdings", "source": "active", "detail": "expanded", "ticker": "META"}
+    )
+    assert validated["detail"] == "expanded"
+    assert validated["ticker"] == "META"
