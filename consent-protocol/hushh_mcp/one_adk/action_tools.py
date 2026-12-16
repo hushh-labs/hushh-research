@@ -3594,9 +3594,10 @@ async def _list_outgoing_information_requests_only(
 async def list_my_outgoing_information_requests(tool_context: ToolContext) -> dict[str, Any]:
     """List sent information bundles, Drive file requests and Drive questions.
 
-    Start here when a person identifies a sent request by recipient, topic or
-    date. Read its sentAt and identity before resolving a relative time. A date
-    alone never authorizes cancellation. Only information bundles have cancel handles. Drive
+    List first when identifying a sent request by recipient, topic or date,
+    including for cancellation. Listing needs no clock lookup. Compare sentAt
+    and identity before selecting a unique requestId. A date alone never
+    authorizes cancellation. Only information bundles have cancel handles. Drive
     rows are read from their own requester-scoped projection and remain status
     only; they cannot become targets of ``consent.cancel_request``.
     """
@@ -6899,11 +6900,12 @@ def _resolve_timezone(tool_context: ToolContext) -> str:
 
 
 async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> dict[str, Any]:
-    """Get the current date and time in the owner's declared timezone.
+    """Get the current date and time for a clock question or a required time anchor.
 
-    Use this whenever the person asks what day, date, or time it is -- the
-    model has no other grounding for "now" and must not guess from training data.
-    time_zone_source identifies owner, explicit request, or UTC fallback. For a
+    For relative Calendar dates use the current turn date when available.
+    Exact dated reads and listing sent requests need no clock lookup.
+    time_zone_source identifies owner, explicit request, or utc_fallback.
+    UTC fallback cannot establish the owner's zone. Ask if local time matters. For a
     timezone clarification reply, pass the exact user-written IANA time_zone,
     such as Asia/Kolkata. It affects this read only, never saved preferences.
     Relative document periods need owner/request timezone, never UTC fallback.
