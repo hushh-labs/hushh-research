@@ -884,6 +884,60 @@ for (const scenario of ["cancel", "confirm", "expired", "unverified", "multiple"
   });
 }
 
+test("signed-in history restores only the selected chat's unsent draft after New and failed switches", async ({ page }) => {
+  await page.route("**/*", route => route.abort());
+  const { turns } = await openNativeChat(page, () => frame("done", {}), 390);
+  const chats = ["Travel plans", "Reading list", "Unavailable chat"].map((title, index) => ({
+    id: "saved-" + index, title, status: "active", is_main_chat: false,
+    message_count: 1, updated_at: new Date().toISOString(),
+  }));
+  const draft = "Private draft مرحبا";
+  const exposed: string[] = [];
+  page.on("request", request => {
+    if (request.url().includes(encodeURIComponent(draft)) || request.postData()?.includes(draft)) {
+      exposed.push(request.method());
+    }
+  });
+  await page.route("**/api/one/agent-chat/**", route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.includes("/conversations/")) return route.fulfill({ json: { conversations: chats } });
+    const chat = chats.find(row => path.endsWith("/history/" + row.id));
+    if (!chat) return route.fallback();
+    const id = chat === chats[2] ? "wrong-chat" : chat.id;
+    return route.fulfill({ json: { conversation_id: id, messages: [
+      { id: "answer-" + id, role: "assistant", conversation_id: id, status: "complete", content: "Answer for " + chat.title },
+    ] } });
+  });
+  await page.reload();
+  const composer = page.getByRole("textbox", { name: "Message One" });
+  const history = page.getByRole("button", { name: "Open chat history", exact: true });
+  const select = async (title: string) => {
+    await history.click();
+    await page.getByRole("button", { name: new RegExp("^" + title) }).click();
+  };
+  await select("Travel plans");
+  await expect(page.getByText("Answer for Travel plans", { exact: true })).toBeVisible();
+  await composer.fill(draft);
+  await history.click();
+  await page.getByRole("button", { name: "Create new chat", exact: true }).click();
+  await expect(composer).toHaveValue("");
+  await select("Travel plans");
+  await expect(composer).toHaveValue(draft);
+  await select("Unavailable chat");
+  await expect(page.getByText("Could not load Agent chat.")).toBeVisible();
+  await expect(composer).toHaveValue(draft);
+  await select("Reading list");
+  await expect(page.getByText("Answer for Reading list", { exact: true })).toBeVisible();
+  await expect(composer).toHaveValue("");
+  await composer.fill("Only for reading");
+  await select("Travel plans");
+  await expect(composer).toHaveValue(draft);
+  expect(exposed).toEqual([]);
+  expect(turns).toEqual([]);
+  expect(await page.evaluate(value => [localStorage, sessionStorage].some(store =>
+    Object.values(store).some(text => String(text).includes(value))), draft)).toBe(false);
+});
+
 for (const scenario of ["open", "wrong-thread", "draft", "preserve-input", "rename"] as const) {
   test(`native history review: ${scenario}`, async ({ page }) => {
     const target = "trip-2026";
