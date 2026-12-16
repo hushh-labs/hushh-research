@@ -22,6 +22,7 @@ from hushh_mcp.services.calendar_pod_booking import (
     Approval,
     GrantAccess,
     PodBookingGrants,
+    PrivateCalendarProvider,
     Redemption,
     SlotQuery,
     proof_audience,
@@ -110,6 +111,20 @@ def redeem_request(access, start, **overrides):
             **overrides,
         }
     )
+
+
+def test_private_provider_uses_an_account_bound_pod_calendar_without_hub_sql(monkeypatch):
+    from hushh_mcp.services import google_calendar_service
+    from hushh_mcp.services.pod_google_connections import PodCalendarService
+
+    def forbidden():
+        pytest.fail("private Calendar booking tried to resolve a Hub database")
+
+    monkeypatch.setattr(google_calendar_service, "get_db", forbidden)
+    service = PrivateCalendarProvider(OWNER).schedule("second").calendar
+    assert isinstance(service, PodCalendarService)
+    assert service.connections.account_id == "second"
+    assert service.db is None
 
 
 @pytest.mark.asyncio
@@ -421,3 +436,76 @@ async def test_public_booking_from_confirmed_owner_review(engine, booking, monke
         closed = await client.get("/booking/public", params={"time_zone": "UTC"}, headers=auth)
         assert closed.status_code == 410
         calendar.insert.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_real_private_provider_checks_two_local_accounts_without_hub_sql(
+    monkeypatch, tmp_path
+):
+    from hushh_mcp.services import (
+        google_calendar_service,
+        pod_connector_credentials,
+        pod_connector_tokens,
+    )
+    from tests import pod_connector_harness as harness
+
+    scopes = (*harness.SCOPES["calendar"], harness.G + "calendar.calendarlist.readonly")
+    primary = harness.credential("calendar", scopes)
+    secondary = harness.credential(
+        "calendar",
+        scopes,
+        account_id="second",
+        subject="second-subject",
+        credential_id="22222222-3333-4444-8555-666666666666",
+    )
+    _, tokens, google = harness.install(
+        monkeypatch, tmp_path, connectors={"calendar": primary, "calendar:second": secondary}
+    )
+    monkeypatch.setattr(pod_connector_credentials, "ensure_loaded", AsyncMock(return_value=True))
+
+    def forbidden():
+        pytest.fail("private Calendar booking tried to resolve Hub SQL")
+
+    class StrictTokens:
+        async def access_token(self, service, level, *, account_id, local_only):
+            assert local_only
+            return await tokens.access_token(service, level, account_id=account_id)
+
+    monkeypatch.setattr(google_calendar_service, "get_db", forbidden)
+    monkeypatch.setattr(pod_connector_tokens, "_SOURCE", StrictTokens())
+    google.on("GET", f"{harness.CALENDAR}/calendars/primary/events", {"timeZone": "UTC"})
+    google.on(
+        "GET",
+        f"{harness.CALENDAR}/users/me/calendarList",
+        {
+            "items": [
+                {
+                    "id": "private@example.com",
+                    "summary": "Private calendar",
+                    "primary": True,
+                    "accessRole": "owner",
+                }
+            ]
+        },
+    )
+    google.on(
+        "POST",
+        f"{harness.CALENDAR}/freeBusy",
+        {"calendars": {"primary": {"busy": [], "attendees": ["private@example.com"]}}},
+    )
+    try:
+        provider = PrivateCalendarProvider(harness.OWNER_UID)
+        inventory = await provider.inventory(harness.OWNER_UID)
+        assert len(inventory) == 2
+        grants = {key: entry["grant_generation"] for key, entry in inventory.items()}
+        await provider.check_booking_access(
+            harness.OWNER_UID,
+            EventType(
+                destination_account_id="default", conflict_account_ids=list(grants)
+            ).model_dump(mode="json"),
+            grants,
+        )
+        assert len(google.calls("POST", f"{harness.CALENDAR}/freeBusy")) == 2
+        assert set(tokens.account_asks) == {"", "second"}
+    finally:
+        harness.uninstall()
