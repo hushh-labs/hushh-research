@@ -102,7 +102,16 @@ breakpoint or be used to halve these CSS values.
 One component set serves a shared owner and a private agent. `readScheduleDay`
 and `readScheduleRange` (`lib/calendar/calendar-schedule-reads.ts`) return the
 same shapes from either cloud, using the routing the status read already
-settled, so Schedule adds no hosting request before a read.
+settled, so Schedule adds no hosting request before a read. A private agent
+reads every Calendar account it lists (up to three) on its own login, one read
+each. An account that cannot be read is returned as its own incomplete entry
+that names it, so the others stay on the board, and the read fails only when no
+account could be read. Shared free time is the overlap of every account's free
+time, and a private board does not claim the cross-account overlap check, which
+stays with the shared hub. Booking, Invitations, Insights, meeting files and the
+brief's focus-block check use the private agent's primary account until their
+doors take an account; the board says so instead of showing the primary's data
+under another account's name.
 
 | Region | Behavior |
 | --- | --- |
@@ -128,6 +137,16 @@ contract. The UI presents one account per independent column on desktop and
 stacked cards on narrow screens. Add, targeted reconnect, permission upgrade
 and disconnect act on one account. A disconnected slot can be reused. Google
 Mail authority remains separate from Calendar authority.
+
+On a private agent, removing an account is held to what the owner reviewed. The
+dialog names the account by its address, and the removal carries that account
+and its login (`credential_id`). If the agent now holds a different login under
+that name, for example the primary moved, nothing is removed, the dialog shows
+the account as it is now, and the owner confirms again. A failed account list
+read is never taken to mean one login, so nothing is removed on a guess. Only an
+agent that says it has no account list (404, 405 or 501), reports no other login
+it cannot list, and still shows the reviewed address may remove its single login
+as a whole.
 
 The web OAuth completion for an Add account attempt identifies the saved grant
 with `completed_account_id`, including `default` when the primary account is
@@ -231,7 +250,10 @@ which apparent requests are not mounted.
 
 Request mapping remains branch-specific: shared status is `GET
 /api/one/calendar/status/{userId}`, private status uses owner pod
-`connectors/calendar`; shared web start is `POST /api/one/calendar/connect/start`
+`connectors/calendar` for the primary login's state and `connectors/calendar/accounts`
+for every login (the primary is `default`, each other is its public id, and
+`account_limit` is three). An agent that cannot list its accounts reports the
+primary alone with `account_limit:1` and `unsupported_account_count` for the rest; shared web start is `POST /api/one/calendar/connect/start`
 with `{user_id,access_level,additional?,account_id?,login_hint?,redirect_uri}`;
 native start/complete are `/connect/native/start` and `/connect/native/complete`
 with signed state/server auth code. Shared disconnect posts

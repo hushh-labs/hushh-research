@@ -214,8 +214,15 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const coverageWarning = status.over_limit
     ? "Calendar supports up to three accounts. Disconnect extra accounts to check availability."
     : unsupportedAccountCount ? "Only the default account is available on this board. Other accounts were not checked." : null;
-  const onlyAccount = status.accounts?.length === 1 ? status.accounts[0] : undefined;
-  const onlyId = onlyAccount?.account_id, onlyEmail = onlyAccount?.google_email;
+  // A private agent reads every connected account on its own login; the accounts it names are read, never guessed.
+  const readAccounts = useRef(status.accounts); readAccounts.current = status.accounts;
+  const privateOwner = knownConnectorCustody(userId) === true;
+  // Booking, Invitations and Insights run on the private agent's primary login until its doors name an account.
+  // A second account is never shown the primary's data or booked into by mistake.
+  const primaryOnly = (accountId: string) => privateOwner && accountId !== "default";
+  const primaryEmail = status.accounts?.find(account => account.account_id === "default")?.google_email;
+  const primaryOnlyNotice = (what: string) => <p role="status">{what} are available for {primaryEmail ? `your primary calendar, ${primaryEmail}` : "your primary calendar"} for now. Choose it in the account menu.</p>;
+  const bookingAccounts = privateOwner ? (status.accounts || []).filter(account => !primaryOnly(account.account_id)) : status.accounts || [];
   const key = `${userId}:${unsupportedAccountCount}:${date}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
   const requestKey = `${key}:${revision}`;
   const currentKey = useRef(requestKey); currentKey.current = requestKey;
@@ -265,14 +272,14 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       try {
         const firebaseIdToken = await tokenGetter.current();
         if (!isCurrent()) return;
-        const value = await readScheduleDay({ firebaseIdToken, date, timeZone: zone, durationMinutes: BOARD_MIN_OPENING_MINUTES, accountId: onlyId, accountEmail: onlyEmail, unsupportedAccountCount, signal: controller.signal, isEffectCurrent: isCurrent });
+        const value = await readScheduleDay({ firebaseIdToken, date, timeZone: zone, durationMinutes: BOARD_MIN_OPENING_MINUTES, accounts: readAccounts.current, unsupportedAccountCount, signal: controller.signal, isEffectCurrent: isCurrent });
         if (isCurrent()) { setSnapshot({ key, value, error: null }); if (value.complete) storeScheduleDay(key, value); }
       } catch (failure) {
         if (isCurrent()) setSnapshot(previous => ({ key, value: previous.key === key ? previous.value : scheduleDaySnapshot(key), error: failure instanceof Error ? failure.message : "Calendar could not be checked." }));
       }
     })();
     return () => { controller.abort(); request.current += 1; };
-  }, [requestKey, key, date, zone, onlyId, onlyEmail, unsupportedAccountCount]);
+  }, [requestKey, key, date, zone, unsupportedAccountCount]);
   // Week and Month need the days around the selected one. Re-read only when the visible
   // window, the owner or an account changes, not when another day in it is picked.
   const rangeFrom = period === "month" ? monthGrid(date)[0]! : weekStart(date);
@@ -290,7 +297,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       try {
         const firebaseIdToken = await tokenGetter.current();
         if (!isCurrent()) return;
-        const value = await readScheduleRange({ firebaseIdToken, startDate: rangeFrom, endDate: rangeTo, timeZone: zone, accountId: onlyId, accountEmail: onlyEmail, unsupportedAccountCount, signal: controller.signal, isEffectCurrent: isCurrent });
+        const value = await readScheduleRange({ firebaseIdToken, startDate: rangeFrom, endDate: rangeTo, timeZone: zone, accounts: readAccounts.current, unsupportedAccountCount, signal: controller.signal, isEffectCurrent: isCurrent });
         if (isCurrent()) { setRangeSnapshot({ key: rangeKey, value, error: null }); if (value.complete) storeScheduleRange(rangeBase, value); }
       } catch (failure) {
         if (isCurrent()) setRangeSnapshot(previous => ({ key: rangeKey, value: previous.key === rangeKey ? previous.value : scheduleRangeSnapshot(rangeBase), error: failure instanceof Error ? failure.message : "Booked days could not be checked." }));
@@ -352,6 +359,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   }, [loading, actionBusy, selected, selectedEvent, close, occasionAccountId, occasionEvents.length]);
   const checkedAt = board?.checked_at ? new Date(board.checked_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : null;
   const openBooking = (window: { start_at: string; end_at: string }, accountId: string | null, button: HTMLButtonElement | null, titleHint?: string) => {
+    if (accountId && primaryOnly(accountId)) { morphyToast.error("Scheduling is available on your primary calendar for now."); return; }
     const openings = accountId ? board?.accounts.find(account => account.account_id === accountId)?.free_windows : board?.shared_free_windows;
     // A slot is bookable only inside an opening every checked account still shows as free.
     if (busy || !board?.complete || error || board.date !== date || board.time_zone !== zone ||
@@ -377,7 +385,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const focusTask = useRef<{ id: string; title: string } | null>(null);
   const [detailFile, setDetailFile] = useState<"notes" | "recording" | null>(null);
   const scheduleEvents = useMemo(() => scopedDayEvents(board, scope), [board, scope]);
-  const privateOwner = knownConnectorCustody(userId) === true;
   const briefOn = tab === "board" && period === "day" && date >= today && Boolean(board);
   const prep = usePrepSourcesState({ enabled: briefOn && !board?.accounts.some(account => account.status !== "complete"), date, zone, candidates: useMemo(() => briefOn ? prepCandidates(scheduleEvents, now) : [], [briefOn, scheduleEvents, now]), getIdToken });
   const focus = useFocusBlockState({ enabled: tab === "board", tasks: scheduleTasks.tasks, today, zone, getIdToken, revision });
@@ -411,7 +418,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const detailEvent = extras?.event ?? selectedEvent;
   // Files exist only for meetings that have ended; ask Drive nothing about the future.
   const fileScopeKey = `${userId}:${date}:${zone}:${scope}:${revision}:${ownerKey}:${accountGeneration}`;
-  const fileKinds = useScheduleFiles({ enabled: tab === "board" && date <= today && period !== "free", userId, board, accounts: scopeAccounts(board, scope), date, zone, scopeKey: fileScopeKey, privateOwner, now, getIdToken });
+  const fileKinds = useScheduleFiles({ enabled: tab === "board" && date <= today && period !== "free", userId, board, accounts: scopeAccounts(board, scope).filter(account => !primaryOnly(account.account_id)), date, zone, scopeKey: fileScopeKey, privateOwner, now, getIdToken });
   const scheduleView = <CalendarScheduleView date={date} today={today} zone={zone} now={now} period={period} disabled={busy || actionBusy}
     onPeriod={next => { setPeriod(next); if (next === "free" && date < today) setDate(today); }} onDate={setDate}
     scope={scope} onScope={setScope} status={status} accounts={status.accounts || []}
@@ -448,14 +455,14 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} />
 
         {/* The account is chosen in the top bar beside the profile, the one selector for this tab. */}
-        {status.accounts?.find(account => account.account_id === invitationAccount)?.connected ? <CalendarInvitationsBoard key={invitationAccount} userId={userId} accountId={invitationAccount} onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} accountEmail={status.accounts.find(account => account.account_id === invitationAccount)?.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={invitationAccount === "default" ? onConnect : () => onReconnectAccount(invitationAccount)} onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({ start_at: startAt, end_at: endAt, accountId: invitationAccount, scope: "account", titleHint: request.title, timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision } })} /> : <p role="alert">Reconnect this account to see its invitations.</p>}
+        {primaryOnly(invitationAccount) ? primaryOnlyNotice("Invitations") : status.accounts?.find(account => account.account_id === invitationAccount)?.connected ? <CalendarInvitationsBoard key={invitationAccount} userId={userId} accountId={invitationAccount} onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} accountEmail={status.accounts.find(account => account.account_id === invitationAccount)?.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={invitationAccount === "default" ? onConnect : () => onReconnectAccount(invitationAccount)} onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({ start_at: startAt, end_at: endAt, accountId: invitationAccount, scope: "account", titleHint: request.title, timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision } })} /> : <p role="alert">Reconnect this account to see its invitations.</p>}
       </section> : <section className={styles.secondary} aria-label="Calendar insights">
         <CalendarAccountPicker accounts={status.accounts || []} value={insightsAccount} onChange={setInsightsAccount} people={people} />
-        {status.accounts?.find(account => account.account_id === insightsAccount)?.connected ? <CalendarInsights key={`${userId}:${insightsAccount}:${zone}`} userId={userId} account={status.accounts.find(account => account.account_id === insightsAccount)!} today={today} zone={zone} connectionRevision={connectionRevision} refreshRevision={insightsRefreshRevision} refreshControl="external" initialLibrary={restored?.accountId === insightsAccount ? restored : null} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} onFollowupMailConnect={onFollowupMailConnect} followupRequestId={followupIntent?.accountId === insightsAccount ? followupIntent.requestId : null} onFollowupIntentHandled={() => setFollowupIntent(null)} onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({ start_at: startAt, end_at: endAt, accountId: insightsAccount, scope: "account", titleHint: request.title, timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision } })} /> : <p role="alert">Reconnect this account to see its insights.</p>}
+        {primaryOnly(insightsAccount) ? primaryOnlyNotice("Insights") : status.accounts?.find(account => account.account_id === insightsAccount)?.connected ? <CalendarInsights key={`${userId}:${insightsAccount}:${zone}`} userId={userId} account={status.accounts.find(account => account.account_id === insightsAccount)!} today={today} zone={zone} connectionRevision={connectionRevision} refreshRevision={insightsRefreshRevision} refreshControl="external" initialLibrary={restored?.accountId === insightsAccount ? restored : null} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} onFollowupMailConnect={onFollowupMailConnect} followupRequestId={followupIntent?.accountId === insightsAccount ? followupIntent.requestId : null} onFollowupIntentHandled={() => setFollowupIntent(null)} onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({ start_at: startAt, end_at: endAt, accountId: insightsAccount, scope: "account", titleHint: request.title, timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision } })} /> : <p role="alert">Reconnect this account to see its insights.</p>}
       </section>}
       </div>
       <div className={styles.footer}><Button onClick={() => onChat()} disabled={busy}>Try Calendar Agent with One</Button></div>
-      {booking ? <CalendarBookingDialog key={`${booking.start_at}:${booking.end_at}:${booking.accountId || "all"}:${booking.followupRequest?.id || ""}`} opening={booking} accounts={status.accounts || []} people={calendarPeople} accountPeople={people} userId={userId} token={token} getIdToken={getIdToken} timeZone={booking.timeZoneHint || zone} alternatives={board?.shared_free_windows || []} onClose={closeBooking} onConflict={() => setRevision(value => value + 1)} onRequireWrite={accountId => accountId === "default" ? onConnect("manage", true) : onReconnectAccount(accountId)} onConfirmed={async (result, startAt, accountId, accountEmail) => {
+      {booking ? <CalendarBookingDialog key={`${booking.start_at}:${booking.end_at}:${booking.accountId || "all"}:${booking.followupRequest?.id || ""}`} opening={booking} accounts={bookingAccounts} people={calendarPeople} accountPeople={people} userId={userId} token={token} getIdToken={getIdToken} timeZone={booking.timeZoneHint || zone} alternatives={board?.shared_free_windows || []} onClose={closeBooking} onConflict={() => setRevision(value => value + 1)} onRequireWrite={accountId => accountId === "default" ? onConnect("manage", true) : onReconnectAccount(accountId)} onConfirmed={async (result, startAt, accountId, accountEmail) => {
         const reservedTask = focusTask.current; focusTask.current = null;
         const created = result.event;
         // Remember which task this block is for, only now that Google has acknowledged the booking.
