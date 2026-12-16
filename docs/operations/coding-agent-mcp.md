@@ -155,11 +155,11 @@ Read the authored `.agents/subagents/` lane through root `AGENTS.md`, then deleg
 2. Do not add uncontrolled fan-out. Every non-trivial task should run the checkpoint before choosing a local-only path.
 3. Use subagents for independent evidence lanes, not for final authority, branch operations, approval, merge, deploy, push, or credential handling.
 4. Most repo custom agents should stay `read-only`.
-5. Repo custom agents follow the 2D `Carbon -> Neon -> Hydrogen` monotonic capability lattice (`Carbon` frontier orchestrator -> `Neon` primary fast worker and sub-orchestrator fleet -> `Hydrogen` fast read-only terminal leaf probes). Repo-scoped `default_reasoning_effort` pins are allowed only for curated high-risk evidence lanes and must stay visible in `.agents/subagents/`. Keep warm domain specialists on byte-stable prompt prefixes (append-only `send_message` tail updates) and sequentially dispose one-shot terminal leaves on handoff.
+5. Repo custom agents follow the 2D `Carbon -> Neon -> Hydrogen` lexicographic monotonic capability lattice (`Carbon: medium, high` frontier orchestrator -> `Neon: medium, high, xhigh` primary fast worker and sub-orchestrator fleet -> `Hydrogen: low, medium, high` fast read-only terminal leaf probes). Repo-scoped `default_reasoning_effort` pins are allowed only for curated high-risk evidence lanes and must stay visible in `.agents/subagents/`. Keep warm domain specialists on byte-stable prompt prefixes (append-only `send_message` tail updates, capped at `<= 2` warm specialists) and sequentially dispose one-shot terminal leaves on handoff.
 6. The parent session or explicitly authorized disjoint-file workers own edits unless a narrower workflow says otherwise.
 7. Repo-level fan-out stays capped in `.agents/config.json`:
    - `max_threads = 6`
-   - `max_depth = 6` (governed by N-level monotonic `Model` and `Thinking` lattice decay, with strict step-down on at least one axis for `depth >= 2`)
+   - `max_depth = 6` (governed by N-level lexicographic monotonic `Model` and `Thinking` lattice decay, with cross-tier step-down or strict same-tier thinking step-down for `depth >= 2`)
 8. The effective-spawn budget is lower than the hard cap: count known open child threads, reserve one thread for recovery or synthesis, and spawn only the remaining safe lanes.
 9. The CLI estimate of two read-only evidence lanes is a fallback. Request independent lanes up to the effective host/repository budget, reserve synthesis capacity, reuse idle sessions and verify owned-process cleanup after each handoff. Close sessions through supported controls; report unavailable closure honestly.
 10. close stale child threads sequentially; do not bulk-close or bulk-wait when the host is already near the cap.
