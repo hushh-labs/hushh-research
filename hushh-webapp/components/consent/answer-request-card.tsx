@@ -220,7 +220,13 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
       setState(requestState);
       setEscrowQuote(quote);
       setLoadedIdentity(`${owner ?? ""}:${requestId}`);
-      if (!messagesLane || requestState.role !== "owner" || !inboxFailed) {
+      // Canonical state wins over stale inbox data, including after a failed refresh.
+      const awaitingOwner = requestState.role === "owner" && [
+        "awaiting_owner_engagement", "pending_resolution", "awaiting_owner",
+      ].includes(requestState.requestStatus);
+      if (!awaitingOwner) {
+        setPending(null);
+      } else if (!messagesLane || !inboxFailed) {
         setPending(inbox.find((entry) => entry.requestId === requestId) ?? null);
       }
       setPayment(paid);
