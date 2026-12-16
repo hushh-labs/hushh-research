@@ -504,6 +504,16 @@ Minimum expectation:
 
 UAT Cloud Run provenance is a release blocker. The deploy workflow stamps each backend/frontend revision with `HUSHH_DEPLOY_ENV`, `HUSHH_DEPLOY_SOURCE`, `HUSHH_DEPLOY_SHA`, and `HUSHH_DEPLOY_RUN_ID`, then verifies live traffic with [scripts/ci/verify-cloudrun-revision-provenance.py](../../../scripts/ci/verify-cloudrun-revision-provenance.py). A revision that is unlabelled, manually deployed, or built from a different SHA is classified as `deploy_authority_drift` and must not keep UAT traffic.
 
+### Local CI window
+
+Keep one foreground observer per checkpoint while the Mac is awake. It uses GitHub read access. It does not dispatch, approve or retry jobs.
+
+```bash
+python3 -B scripts/ci/watch_ci_window.py --repo hushh-labs/hushh-research --state tmp/devops-watch/ci-window.json
+```
+
+Add `--once` for a single observation. The observer checks active runs every 40 seconds, refreshes the rolling 24-hour summary every 15 minutes and catches up after sleep. An incomplete scan retains the previous checkpoint. Check its timestamp before relying on the result. Use the attempt and run ID to open the original logs. The summary reports workflow start delay separately from sampled job wait and current queue age. Check the sampled and eligible counts and the partial flag before comparing runs. These times do not establish billing. Keep release-specific watchers active for the exact candidate. The observer reports a failed job once per attempt when sampled, even if a sibling still runs. Job sampling is less frequent than workflow polling. A failed advisory job and a failed workflow are separate events.
+
 Codex-first PR watcher:
 
 ```bash

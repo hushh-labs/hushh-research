@@ -1,0 +1,340 @@
+"""Exercise companion dispatch and publication without a checkout or GitHub."""
+
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, call, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import push_security as worker  # noqa: E402
+
+BASE = "a" * 40
+HEAD = "b" * 40
+LOCK = "hushh-webapp/package-lock.json"
+NPM = {
+    "ecosystem": "npm",
+    "package": "minimatch",
+    "first_patched_version": "11.0.10",
+    "manifest_path": LOCK,
+    "alert_numbers": [7, 9],
+}
+PIP = {
+    "ecosystem": "pip",
+    "package": "filelock",
+    "first_patched_version": "4.3.0",
+    "manifest_path": "consent-protocol/uv.lock",
+    "alert_numbers": [12],
+}
+
+
+def snapshot(**changes):
+    return {
+        "base_sha": BASE,
+        "base_ref": "dev",
+        "status": "action_recommended",
+        "non_breaking_companion_pr": [NPM, PIP, {"ecosystem": "go", "package": "crypto"}],
+        "breaking_project_79_issue": [{"package": "tar"}],
+        "already_patched_on_target": [{"package": "fixed"}],
+        "claimed_by_open_pr": [],
+        **changes,
+    }
+
+
+class DispatchTests(unittest.TestCase):
+    def test_only_eligible_groups_dispatch_and_failures_are_isolated(self):
+        error = subprocess.CalledProcessError(1, "private command", stderr="private diagnostics")
+        dispatch = Mock(side_effect=[error, {"status": "auto_merge_requested"}])
+        receipt = worker.reconcile(BASE, snapshot(), dispatch)
+        self.assertEqual(dispatch.call_args_list, [call(BASE, "npm", [NPM]), call(BASE, "pip", [PIP])])
+        self.assertEqual(receipt["target"], BASE)
+        self.assertEqual(receipt["manual_review"], ["crypto", "tar"])
+        failure, other = receipt["results"]
+        self.assertEqual(failure["status"], "review_required")
+        self.assertEqual(failure["packages"], ["minimatch"])
+        self.assertNotIn("private", json.dumps(receipt))
+        self.assertEqual(other["status"], "auto_merge_requested")
+
+    def test_rejects_stale_unavailable_or_non_dev_snapshot_before_dispatch(self):
+        dispatch = Mock()
+        for change in ({"base_sha": HEAD}, {"base_ref": "uat"}, {"status": "unavailable"}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                worker.reconcile(BASE, snapshot(**change), dispatch)
+        dispatch.assert_not_called()
+
+    def test_group_claims_without_republishing_or_accepting_untrusted_urls(self):
+        dispatch = Mock()
+        report = snapshot(
+            non_breaking_companion_pr=[],
+            claimed_by_open_pr=[dict(PIP, claimed_by_pr=19), dict(PIP, claimed_by_pr=19)],
+        )
+        (claim,) = worker.reconcile(BASE, report, dispatch)["results"]
+        self.assertEqual(claim["url"], f"https://github.com/{worker.DEFAULT_REPO}/pull/19")
+        self.assertEqual(claim["packages"], ["filelock"])
+        report["claimed_by_open_pr"][0]["claimed_by_pr"] = "https://example.org/pull/19"
+        with self.assertRaises(ValueError):
+            worker.reconcile(BASE, report, dispatch)
+        dispatch.assert_not_called()
+
+    def test_clean_snapshot_never_dispatches(self):
+        dispatch = Mock()
+        report = snapshot(status="clean", non_breaking_companion_pr=[], breaking_project_79_issue=[])
+        self.assertEqual(worker.reconcile(BASE, report, dispatch)["results"], [])
+        dispatch.assert_not_called()
+
+
+class LocalWorkerTests(unittest.TestCase):
+    def test_detached_push_uses_dev_and_companion_branch_with_strict_hooks(self):
+        branch = worker.PREFIX + "npm-123"
+        inherited = {
+            "MAIN_SYNC_REMOTE": "other",
+            "MAIN_SYNC_BRANCH": "main",
+            "MAIN_SYNC_MODE": "block",
+            "GITHUB_BASE_REF": "uat",
+            "GITHUB_HEAD_REF": "caller",
+            "GH_TOKEN": "synthetic",
+        }
+        with patch.object(worker.os, "environ", inherited), patch.object(subprocess, "run") as run:
+            worker.command("git", "push", "origin", "HEAD:refs/heads/" + branch)
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["MAIN_SYNC_REMOTE"], env["MAIN_SYNC_BRANCH"]), ("origin", "dev"))
+        self.assertEqual((env["GITHUB_BASE_REF"], env["GITHUB_HEAD_REF"]), ("dev", branch))
+        self.assertEqual(env["MAIN_SYNC_MODE"], "block")
+        self.assertEqual(env["HUSSH_SECURITY_COMPANION"], "1")
+        self.assertNotIn("GH_TOKEN", env)
+
+    def test_read_only_report_preserves_receipt_and_ignores_busy_worker(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        directory = home / "security"
+        directory.mkdir()
+        receipt = directory / "latest.json"
+        previous = b'{"target":"previous"}'
+        receipt.write_bytes(previous)
+        git = self.enterContext(patch.object(worker, "command", return_value=str(home)))
+        target = self.enterContext(patch.object(worker, "live_dev", side_effect=ValueError("private")))
+        check = self.enterContext(patch.object(worker, "run_check", return_value={"status": "clean"}))
+
+        def run(*flags):
+            with (
+                patch.object(sys, "argv", ["worker", *flags]),
+                patch.object(sys, "stdout", io.StringIO()) as out,
+            ):
+                status = worker.main()
+            self.assertEqual(receipt.read_bytes(), previous)
+            return status, json.loads(out.getvalue())
+
+        self.assertEqual(run(), (1, {"status": "unavailable", "base_ref": "dev"}))
+        git.assert_not_called()
+        check.assert_not_called()
+        with (directory / "worker.lock").open("a") as lock:
+            worker.fcntl.flock(lock, worker.fcntl.LOCK_EX | worker.fcntl.LOCK_NB)
+            self.assertEqual(run("--on-push"), (0, {"status": "already_running"}))
+            target.assert_called_once_with()
+            target.side_effect = None
+            target.return_value = BASE
+            self.assertEqual(run(), (0, {"status": "clean"}))
+        check.assert_called_once_with(repo=worker.DEFAULT_REPO, base_ref="dev", base_sha=BASE)
+
+    def test_stale_dev_persists_fetch_guidance_without_dispatch(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        origin = f"https://github.com/{worker.DEFAULT_REPO}.git"
+        self.enterContext(
+            patch.object(worker, "command", side_effect=[str(home), origin, origin, HEAD, BASE])
+        )
+        check = self.enterContext(patch.object(worker, "run_check"))
+        self.enterContext(patch.object(sys, "argv", ["worker", "--on-push"]))
+        out = self.enterContext(patch.object(sys, "stdout", io.StringIO()))
+        self.assertEqual(worker.main(), 1)
+        receipt = json.loads((home / "security/latest.json").read_text())
+        self.assertEqual(receipt, json.loads(out.getvalue()))
+        self.assertEqual(receipt["status"], "unavailable")
+        self.assertIn("git fetch origin dev", receipt["reason"])
+        check.assert_not_called()
+
+    def test_failed_worktree_removal_requires_review_after_publication(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(Path, "home", return_value=home))
+        publish = self.enterContext(
+            patch.object(worker, "publish", return_value={"status": "auto_merge_requested"})
+        )
+
+        def git(*args, **kwargs):
+            if args[:4] == ("git", "worktree", "add", "--detach"):
+                self.assertEqual(args[-1], BASE)
+                return ""
+            if args == ("git", "rev-parse", "--show-toplevel"):
+                return str(kwargs["root"].resolve())
+            self.assertEqual(args, ("git", "worktree", "remove", "--force", str(publish.call_args.args[0])))
+            raise subprocess.CalledProcessError(1, "remove", stderr="private diagnostics")
+
+        with patch.object(worker, "command", side_effect=git):
+            receipt = worker.reconcile(BASE, snapshot(non_breaking_companion_pr=[NPM]), worker.isolated)
+        publish.assert_called_once()
+        self.assertEqual(receipt["results"][0]["status"], "review_required")
+        self.assertNotIn("private", json.dumps(receipt))
+
+
+class PublishTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path("/synthetic/isolated")
+        self.enterContext(patch.object(Path, "is_dir", return_value=False))
+        self.updater = self.enterContext(patch.object(worker, "apply_patch", return_value=[LOCK]))
+        self.command = self.enterContext(patch.object(worker, "command", side_effect=self.respond))
+        self.remote = ""
+        self.head = HEAD
+        self.origin = f"https://github.com/{worker.DEFAULT_REPO}.git"
+        self.dev = self.local = self.parent = BASE
+        self.diff = self.committed = LOCK
+        self.pr = {
+            "number": 17,
+            "headRefOid": HEAD,
+            "state": "OPEN",
+            "baseRefName": "dev",
+            "baseRefOid": BASE,
+        }
+        self.url = f"https://github.com/{worker.DEFAULT_REPO}/pull/17"
+
+    def respond(self, *args, **kwargs):
+        if args[:3] == ("git", "remote", "get-url"):
+            return self.origin
+        if args[:2] == ("gh", "api"):
+            return self.dev
+        if args[:2] == ("git", "rev-parse"):
+            return {"HEAD": self.head, "HEAD^": self.parent, "origin/dev": self.local}[args[-1]]
+        if args[:3] == ("git", "diff", "--name-only"):
+            return self.committed if HEAD in args else self.diff
+        if args[:2] == ("git", "ls-remote"):
+            return self.remote
+        if args[:3] == ("gh", "pr", "create"):
+            return self.url
+        if args[:3] == ("gh", "pr", "view"):
+            return json.dumps(self.pr)
+        if args[:2] in (("git", "add"), ("git", "commit"), ("git", "push")):
+            self.assertEqual(kwargs.get("root"), self.root)
+            return ""
+        if args[:3] in (("gh", "pr", "merge"), ("git", "diff", "--cached")):
+            return ""
+        self.fail(f"unexpected command {args}")
+
+    def calls(self, *prefix):
+        return [c.args for c in self.command.call_args_list if c.args[: len(prefix)] == prefix]
+
+    def publish(self):
+        return worker.publish(self.root, BASE, "npm", [NPM])
+
+    def test_verified_target_creates_dev_pr_and_pins_merge_to_reviewed_head(self):
+        receipt = self.publish()
+        self.updater.assert_called_once_with(self.root, [NPM])
+        self.assertEqual(receipt["status"], "auto_merge_requested")
+        self.assertEqual(receipt["head"], HEAD)
+        (push,) = self.calls("git", "push")
+        self.assertNotIn("--force", push)
+        (create,) = self.calls("gh", "pr", "create")
+        self.assertEqual(create[create.index("--base") + 1], "dev")
+        ref = "refs/heads/" + create[create.index("--head") + 1]
+        self.assertIn("HEAD:" + ref, push)
+        self.assertIn("--force-with-lease=" + ref + ":", push)
+        body = create[create.index("--body") + 1]
+        for n in NPM["alert_numbers"]:
+            self.assertIn(f"/security/dependabot/{n}", body)
+        (merge,) = self.calls("gh", "pr", "merge")
+        self.assertEqual(merge[3], "17")
+        self.assertIn("--auto", merge)
+        self.assertNotIn("--admin", merge)
+        self.assertEqual(merge[merge.index("--match-head-commit") + 1], HEAD)
+
+    def test_existing_claim_never_commits_pushes_or_merges(self):
+        self.remote = HEAD + "\trefs/heads/existing"
+        self.assertEqual(self.publish()["status"], "review_required")
+        self.assertFalse(self.calls("git", "commit"))
+        self.assertFalse(self.calls("git", "push"))
+        self.assertFalse(self.calls("gh", "pr"))
+
+    def test_unexpected_diff_or_target_drift_never_pushes(self):
+        for changes in (
+            {"diff": LOCK + "\nREADME.md"},
+            {"committed": "README.md"},
+            {"parent": HEAD},
+            {"head": "bad"},
+            {"dev": HEAD},
+            {"dev": HEAD, "local": HEAD},
+            {"dev": "bad", "local": "bad"},
+            {"origin": "unapproved"},
+        ):
+            self.command.reset_mock()
+            with self.subTest(changes=changes), patch.multiple(self, **changes):
+                with self.assertRaises(ValueError):
+                    self.publish()
+                self.assertFalse(self.calls("git", "push"))
+                self.assertFalse(self.calls("gh", "pr"))
+
+    def test_failed_auto_merge_and_repeat_push_keep_pr_visible_without_retrying(self):
+        def fail_merge(*args, **kwargs):
+            if args[:3] == ("gh", "pr", "merge"):
+                raise subprocess.CalledProcessError(1, "private command", stderr="private detail")
+            return self.respond(*args, **kwargs)
+
+        self.command.side_effect = fail_merge
+        dispatch = Mock(side_effect=lambda *args: worker.publish(self.root, *args))
+        first = snapshot(non_breaking_companion_pr=[NPM])
+        repeat = snapshot(
+            status="clean",
+            non_breaking_companion_pr=[],
+            breaking_project_79_issue=[],
+            claimed_by_open_pr=[dict(NPM, claimed_by_pr=self.url)],
+        )
+        for report in (first, repeat, repeat):
+            receipt = worker.reconcile(BASE, report, dispatch)
+            (claim,) = receipt["results"]
+            self.assertEqual(claim["status"], "review_required")
+            self.assertEqual(claim["url"], self.url)
+            self.assertEqual(claim["packages"], ["minimatch"])
+            self.assertIn("queue", claim["reason"])
+            self.assertNotIn("private", json.dumps(receipt))
+        dispatch.assert_called_once()
+        self.assertEqual(len(self.calls("gh", "pr", "merge")), 1)
+
+    def test_failed_pr_creation_cannot_fall_through_to_merge(self):
+        def fail_create(*args, **kwargs):
+            if args[:3] == ("gh", "pr", "create"):
+                raise subprocess.CalledProcessError(1, "create")
+            return self.respond(*args, **kwargs)
+
+        self.command.side_effect = fail_create
+        report = snapshot(non_breaking_companion_pr=[NPM])
+        result = worker.reconcile(BASE, report, lambda *args: worker.publish(self.root, *args))
+        self.assertEqual(result["results"][0]["status"], "review_required")
+        self.assertTrue(self.calls("gh", "pr", "create"))
+        self.assertFalse(self.calls("gh", "pr", "merge"))
+
+    def test_missing_review_fields_never_merge(self):
+        for response in (None, {}, []):
+            self.command.reset_mock()
+            with self.subTest(response=response), patch.object(self, "pr", response):
+                with self.assertRaises(ValueError):
+                    self.publish()
+                self.assertFalse(self.calls("gh", "pr", "merge"))
+
+    def test_wrong_or_malformed_review_identity_never_merges(self):
+        for changes in (
+            {"headRefOid": BASE},
+            {"baseRefOid": HEAD},
+            {"baseRefName": "main"},
+            {"state": "CLOSED"},
+            {"number": 18},
+            {"number": None},
+            {"number": True},
+            {"number": -1},
+        ):
+            self.command.reset_mock()
+            with self.subTest(changes=changes), patch.dict(self.pr, changes):
+                with self.assertRaises(ValueError):
+                    self.publish()
+                self.assertFalse(self.calls("gh", "pr", "merge"))
+
+
+if __name__ == "__main__":
+    unittest.main()
