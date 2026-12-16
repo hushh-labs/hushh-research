@@ -404,8 +404,8 @@ export function DirectMessageInfoRequestCard({
       ) : (
         <p className="text-sm leading-snug text-foreground">
           {senderIsViewer
-            ? "You requested scoped information."
-            : "Scoped information was requested."}
+            ? "You sent an information request."
+            : "Information was requested."}
         </p>
       )}
 
@@ -429,7 +429,7 @@ export function DirectMessageInfoRequestCard({
 
       {senderIsViewer && !isVaultUnlocked && !view ? (
         <p className="text-xs text-muted-foreground">
-          Unlock your vault to view live request details.
+          Unlock to see the latest request details.
         </p>
       ) : null}
 
@@ -470,7 +470,7 @@ export function DirectMessageInfoRequestCard({
             href={reviewHref}
             className="inline-flex min-h-9 items-center rounded-lg border border-border px-3 text-xs font-semibold text-foreground"
           >
-            Open in Consent
+            View request
           </Link>
         ) : null}
 

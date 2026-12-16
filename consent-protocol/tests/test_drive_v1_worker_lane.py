@@ -578,3 +578,63 @@ def test_release_gate_requires_mode_specific_evidence(
         check=True,
     )
     assert result.stdout == expected
+
+
+def test_both_uat_admissions_require_verified_inventory_for_retirement(tmp_path):
+    import os
+    import subprocess
+
+    workflow = yaml.safe_load(
+        (ROOT / ".github/workflows/deploy-uat-implementation.yml").read_text()
+    )
+    checks = [
+        next(
+            step["run"]
+            for step in workflow["jobs"][job]["steps"]
+            if step.get("id") == "detect-drive-workers"
+        )
+        for job in ("wait-capacity", "deploy")
+    ]
+    assert checks[0] == checks[1]
+    cloud = tmp_path / "gcloud"
+    cloud.write_text("""#!/bin/sh
+[ "$*" = "run services list --project=hushh-pda-uat --region=us-central1 --format=json" ] || exit 90
+printf '%s' "$REPLY"
+exit "$CODE"
+""")
+    cloud.chmod(0o700)
+    legacy = {"metadata": {"name": "consent-protocol-drive-worker"}}
+    v1 = {"metadata": {"name": "consent-protocol-drive-v1-worker"}}
+    for index, (code, reply, expected) in enumerate(
+        [
+            (0, "[]", "true"),
+            (0, '[{"metadata":{"name":"consent-protocol"}}]', "true"),
+            (0, json.dumps([legacy]), "false"),
+            (0, json.dumps([v1]), "false"),
+            (0, json.dumps([legacy, v1]), "false"),
+            (1, "403 Permission denied", None),
+            (1, "[]", None),
+            (0, "", None),
+            (0, "{}", None),
+            (0, "[{}]", None),
+            (0, json.dumps([v1, v1]), None),
+        ]
+    ):
+        output = tmp_path / f"output-{index}"
+        result = subprocess.run(  # noqa: S603 - workflow script with a local inventory fixture
+            ["bash", "-c", checks[0]],
+            env={
+                "PATH": f"{tmp_path}:{os.environ['PATH']}",
+                "GCP_PROJECT_ID": "hushh-pda-uat",
+                "GCP_REGION": "us-central1",
+                "GITHUB_OUTPUT": str(output),
+                "CODE": str(code),
+                "REPLY": reply,
+            },
+            capture_output=True,
+            timeout=5,
+        )
+        if expected is None:
+            assert result.returncode != 0 and not output.exists()
+        else:
+            assert result.returncode == 0 and output.read_text() == f"retired={expected}\n"

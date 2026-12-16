@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -7,6 +8,7 @@ import {
   registerPeriodicTask,
   resetIdleSchedulerForTests,
 } from "@/lib/perf/idle-scheduler";
+import { syncCoarseClock, useCoarseClock } from "@/lib/perf/use-periodic-task";
 
 /**
  * One wake for everything that is due, aligned to the interval, after a frame, never
@@ -98,5 +100,68 @@ describe("idle scheduler", () => {
     expect(ran).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(5_100);
     expect(ran).toHaveBeenCalledTimes(2);
+  });
+
+  it("useCoarseClock resyncs immediately on visibilitychange and skips timers while disabled", async () => {
+    const { result, rerender, unmount } = renderHook(
+      ({ enabled }) => useCoarseClock(30_000, { enabled }),
+      { initialProps: { enabled: false } },
+    );
+    expect(idleSchedulerTaskIds()).toEqual([]);
+
+    vi.advanceTimersByTime(10_000);
+    const expectedOnEnable = Date.now();
+    rerender({ enabled: true });
+    expect(idleSchedulerTaskIds()).toEqual(["coarse-clock:30000"]);
+    expect(result.current).toBe(expectedOnEnable);
+
+    // Returning from background before the 30s tick must refresh immediately.
+    visibility = "hidden";
+    vi.advanceTimersByTime(4_000);
+    visibility = "visible";
+    const expectedOnReturn = Date.now();
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(result.current).toBe(expectedOnReturn);
+
+    // Explicit sync pushes an exact timestamp to all subscribers.
+    act(() => {
+      syncCoarseClock(30_000, expectedOnReturn + 1234);
+    });
+    expect(result.current).toBe(expectedOnReturn + 1234);
+
+    unmount();
+    expect(idleSchedulerTaskIds()).toEqual([]);
+  });
+
+  it("resyncs sibling useCoarseClock subscribers on join and avoids duplicate wake on resume", async () => {
+    const first = renderHook(() => useCoarseClock(30_000));
+    const t0 = first.result.current;
+
+    vi.advanceTimersByTime(5_000);
+    const second = renderHook(() => useCoarseClock(30_000));
+    expect(second.result.current).toBe(Date.now());
+    expect(first.result.current).toBe(second.result.current);
+    expect(first.result.current).toBe(t0 + 5_000);
+
+    // After returning from background beyond one interval, visibilitychange must
+    // resync immediately without a duplicate afterFrame tick 16ms later.
+    visibility = "hidden";
+    vi.advanceTimersByTime(35_000);
+    visibility = "visible";
+    const expectedOnReturn = Date.now();
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(first.result.current).toBe(expectedOnReturn);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(first.result.current).toBe(expectedOnReturn);
+
+    first.unmount();
+    second.unmount();
   });
 });
