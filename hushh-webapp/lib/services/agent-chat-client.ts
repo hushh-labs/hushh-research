@@ -899,9 +899,9 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Optimizing portfolio",
   },
   run_stock_debate: {
-    label: "Stock committee",
-    message: "Running the multi-specialist stock committee review.",
-    activity: "Running stock committee",
+    label: "Stock research",
+    message: "Checking the public quote and available stock research.",
+    activity: "Checking stock research",
   },
   read_advisor_brochure_fees: {
     label: "Advisor fees",

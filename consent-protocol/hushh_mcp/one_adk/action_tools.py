@@ -5955,6 +5955,12 @@ async def start_app_goal(
 ) -> dict[str, Any]:
     """Start a generated cross-surface app goal.
 
+    For stock analysis or a debate outside typed Chat, or an explicit request
+    for the Analysis workspace, start here with action_id="analysis.start" and
+    slots={"symbol": ticker}. Ask if the ticker is unclear. After navigation
+    settles, call continue_app_goal. This opens a preview only. The user must
+    confirm the debate there. Keep ordinary typed Chat analysis inline.
+
     Direct actions remain bound to mounted controls.  Explicit generated
     journeys add exactly one safe continuation: execute a current-screen
     action, wait for its authored destination context, then make a named
