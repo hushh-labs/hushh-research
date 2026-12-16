@@ -95,7 +95,8 @@ async def test_personal_sandbox_admits_gmail_calendar_drive_and_refuses_contacts
 
     roster_names = {tool.__name__ for tool in pod_connector_roster()}
     assert "read_google_drive" in roster_names
-    assert "discover_google_drive_tools" in roster_names
+    assert "discover_workspace_tools" in roster_names
+    assert "discover_google_drive_tools" not in roster_names
     assert "propose_gmail_mailbox_change" in roster_names
     assert "propose_gmail_todo" in roster_names
     assert "search_my_contacts" not in roster_names
@@ -505,3 +506,97 @@ async def test_broker_token_is_bound_to_the_observed_grant(monkeypatch, change):
     assert not error.value.reason_code
     assert await connection.calendar_list_access_token(user_id=OWNER_UID) == "owner"
     assert calls == ["default", "default"]
+
+
+@pytest.mark.asyncio
+async def test_pod_drive_discovery_uses_only_connected_authorized_local_schemas(monkeypatch):
+    from google.adk.tools import FunctionTool
+
+    from hushh_mcp.one_adk import external_read_boundary as boundary
+    from hushh_mcp.one_adk import workspace_mcp_tools as workspace
+    from hushh_mcp.one_adk.workspace_toolsets import DriveToolset
+    from hushh_mcp.services import pod_connector_credentials as credentials
+    from hushh_mcp.services import pod_drive
+    from hushh_mcp.services.google_drive_rest_transport import REST_TOOLS
+    from hushh_mcp.services.pod_connector_tokens import NOT_CONNECTED, ConnectorTokenError
+
+    _activate_personal_sandbox(monkeypatch)
+    ctx = _owner_tool_context(monkeypatch)
+    states = {"gmail": credentials.STATUS_CONNECTED}
+    monkeypatch.setattr(credentials, "connector_states", lambda: states)
+    monkeypatch.setattr(credentials, "connector_account_credentials", lambda _: [])
+    monkeypatch.setattr("hushh_mcp.services.pod_hub_client.hub_base_url", lambda: "")
+    token = AsyncMock(return_value="synthetic")
+    monkeypatch.setattr(
+        pod_drive, "google_token_source", lambda: SimpleNamespace(access_token=token)
+    )
+
+    def reject_hub(*args, **kwargs):
+        pytest.fail("Pod discovery must not access Hub data")
+
+    for name in ("_owner", "_grant_binding", "_service", "get_external_connector_oauth_service"):
+        monkeypatch.setattr(workspace, name, reject_hub)
+
+    roster = agent_tree._one_roster_tools(allow_workspace_tools=True)
+    assert agent_tree.ask_documents_agent in roster
+    assert workspace.discover_workspace_tools not in roster
+    assert workspace.READ_WORKSPACE_TOOL not in roster
+    (drive,) = [entry for entry in roster if isinstance(entry, DriveToolset)]
+    assert await drive.get_tools(ctx) == []
+    states["drive"] = credentials.STATUS_CONNECTED
+    offered = await drive.get_tools(ctx)
+    names = [tool.name for tool in offered]
+    assert names.count("discover_workspace_tools") == 1
+    assert "read_google_drive" in names
+    assert {"discover_google_drive_tools", "read_workspace_tool"}.isdisjoint(names)
+    tool = offered[names.index("discover_workspace_tools")]
+    assert tool.func is workspace.discover_workspace_tools
+
+    def providers(entry):
+        declaration = entry._get_declaration()
+        if declaration.parameters_json_schema:
+            return declaration.parameters_json_schema["properties"]["provider"]["enum"]
+        return declaration.parameters.properties["provider"].enum
+
+    assert providers(tool) == ["drive"]
+    assert set(providers(FunctionTool(workspace.discover_workspace_tools))) == {
+        "gmail",
+        "calendar",
+        "drive",
+    }
+
+    async def discover(provider="drive"):
+        return await tool.run_async(args={"provider": provider}, tool_context=ctx)
+
+    for provider in ("gmail", "calendar", "contacts"):
+        assert await discover(provider) == {"status": "blocked", "reason": "unsupported_provider"}
+    ctx.user_id = "different-owner"
+    assert (await discover())["status"] == "blocked"
+    ctx.user_id = OWNER_UID
+    reference = ctx.state.pop("hussh:consent_token")
+    assert (await discover())["status"] == "blocked"
+    ctx.state["hussh:consent_token"] = reference
+    token.assert_not_awaited()
+    ctx.invocation_id = "drive-lookup"
+    args = {"provider": "drive"}
+    assert boundary.before_external_read_tool(tool, args, ctx) is None
+    result = await discover()
+    boundary.after_external_read_tool(tool, args, ctx, result)
+    native = offered[names.index("read_google_drive")]
+    assert (
+        boundary.before_external_read_tool(
+            native, {"tool_name": "search_files", "arguments": {"query": "notes"}}, ctx
+        )
+        is None
+    )
+    assert result["status"] == "ok" and result["provider"] == "drive"
+    assert result["tools"] and {item["name"] for item in result["tools"]} <= set(REST_TOOLS)
+    token.assert_awaited_once_with("drive", "read")
+
+    del states["drive"]
+    assert await drive.get_tools(ctx) == []
+    token.side_effect = ConnectorTokenError(NOT_CONNECTED)
+    assert (await discover())["status"] == "permission_required"
+    token.side_effect = RuntimeError("private details")
+    failed = await discover()
+    assert failed["status"] == "unavailable" and "private details" not in str(failed)
