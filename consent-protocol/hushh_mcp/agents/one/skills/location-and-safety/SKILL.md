@@ -13,7 +13,8 @@ Use this playbook for live or static location sharing, location requests, circle
 - When a share references a calendar event, meeting, or trip (for example an upcoming session or travel dates), ground the dates, venue, or attendees via `calendar_events` or `gmail_search_mail` first, then call `propose_location_action` with the resolved window, destination, or audience.
 - When a named share includes a trust check (for example "only if X is in my trusted circle"), call `list_eligible_location_recipients` or `get_location_circle_members` FIRST to verify trusted circle membership before proposing `share_live`. Never propose a named share for a stranger; use `share_public` for strangers.
 - For multi-person shares (for example "share with Ankit and Jhumma together for 2 hours"), pass every named person together in one `people` list in a single call. Never split into separate calls.
-- On voice or non-review surfaces, use the governed gateway actions (`location.share_selected`, `location.send_request`, `location.create_circle`, `location.add_to_circle`, and `start_app_goal` + `continue_app_goal` for destructive `location.remove_from_circle`) or `ask_location_agent` only for legacy/voice public links, incoming-share viewing, device permission prompts, or share referrals.
+- Outside inline review, call `ask_location_agent` first when offered for public links, help fixing device permissions, incoming-share viewing or share referrals. Use `get_location_setup_status` for status questions. A permission request does not grant permission.
+- On these surfaces keep using the governed gateway for `location.share_selected`, `location.send_request`, `location.create_circle`, `location.add_to_circle`, and `start_app_goal` + `continue_app_goal` for destructive `location.remove_from_circle`.
 
 ## Circles, Links, Check-ins & Status Reads
 - Read state directly without mutating anything using:

@@ -295,7 +295,7 @@ def _validate_snapshot(jobs: dict, *, worker_origin: str | None) -> None:
             raise SchedulerStateError("Drive scheduler snapshot entry changed")
 
 
-def _configuration_flags(prior: dict, *, create: bool) -> list[str]:
+def _configuration_flags(prior: dict) -> list[str]:
     retry = prior["retryConfig"]
     return [
         f"--project={PROJECT}",
@@ -313,8 +313,7 @@ def _configuration_flags(prior: dict, *, create: bool) -> list[str]:
         f"--max-backoff={retry['maxBackoffDuration']}",
         f"--max-doublings={retry['maxDoublings']}",
         f"--max-retry-duration={retry['maxRetryDuration']}",
-        ("--headers=" if create else "--update-headers=")
-        + "Content-Type=application/json",
+        "--update-headers=Content-Type=application/json",
     ]
 
 
@@ -388,23 +387,15 @@ def restore(path: Path, *, worker_origin: str) -> None:
             )
             continue
         if name not in names:
-            _gcloud(
-                "scheduler",
-                "jobs",
-                "create",
-                "http",
-                name,
-                *_configuration_flags(prior, create=True),
-            )
-        else:
-            _gcloud(
-                "scheduler",
-                "jobs",
-                "update",
-                "http",
-                name,
-                *_configuration_flags(prior, create=False),
-            )
+            raise SchedulerStateError("Drive scheduler disappeared before rollback")
+        _gcloud(
+            "scheduler",
+            "jobs",
+            "update",
+            "http",
+            name,
+            *_configuration_flags(prior),
+        )
         current_state = _describe(name).get("state")
         if prior["state"] == "PAUSED" and current_state != "PAUSED":
             _gcloud(

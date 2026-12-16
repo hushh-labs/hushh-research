@@ -54,6 +54,7 @@ import { DirectMessageVoiceRecorder } from "./direct-message-voice-recorder";
 import { DirectMessageVoicePlayer } from "./direct-message-voice-player";
 import { DirectMessageInboxRow } from "./direct-message-inbox-row";
 import { MessageMuteMenuItem } from "./message-mute-menu-item";
+import { DirectMessageForwardDialog } from "./direct-message-forward-dialog";
 import { shareFile } from "@/lib/share/share-file";
 import { isShareCancellationError } from "@/lib/share/share-link";
 import { CircleMessagesPane } from "@/components/connect/circles/circle-messages-pane";
@@ -544,6 +545,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const reactionPending = useRef(new Set<string>());
   const [activeMessageActions, setActiveMessageActions] = useState<string | null>(null);
   const [replyingTo, setReplyingTo] = useState<DirectMessage | null>(null);
+  const [forwardRequest, setForwardRequest] = useState<{ message: DirectMessage; ownerId: string; selection: string; generation: number; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
+  const forwardBusy = useRef(false);
   const [editingMessage, setEditingMessage] = useState<DirectMessage | null>(null);
   const [editingContent, setEditingContent] = useState("");
   const [editLimitError, setEditLimitError] = useState<string | null>(null);
@@ -562,6 +565,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const messageMenuOpening = useRef<MessageMenuOpening | null>(null);
   const replyFocus = useRef<MessageMenuOpening | null>(null);
   const editFocus = useRef<{ opening: MessageMenuOpening; message: DirectMessage } | null>(null);
+  const forwardFocus = useRef<{ opening: MessageMenuOpening; message: DirectMessage; ownerId: string; selection: string; principal: NonNullable<ReturnType<typeof snapshotValidatedAuthSessionOwner>> } | null>(null);
   const inboxLoadGeneration = useRef(0);
   const successfulInboxOwner = useRef<string | null>(null);
   const messageListRef = useRef<HTMLDivElement | null>(null);
@@ -580,6 +584,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     messageMenuOpening.current = null;
     replyFocus.current = null;
     editFocus.current = null;
+    forwardFocus.current = null;
   }, []);
   const pageRef = useRef<HTMLElement | null>(null);
   const bindPage = useCallback((node: HTMLElement | null) => {
@@ -639,6 +644,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setOpenMessageMenu(null);
     setActiveMessageActions(null);
     setReplyingTo(null);
+    setForwardRequest(null);
+    forwardBusy.current = false;
     setEditingMessage(null);
     setEditingContent("");
     setEditLimitError(null);
@@ -746,6 +753,22 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const scrollMetrics = useRef<{ top: number; height: number } | null>(null);
   const prependPosition = useRef<{ top: number; height: number } | null>(null);
   const messagesRef = useRef(messages); messagesRef.current = messages;
+  const forwardRequestRef = useRef(forwardRequest); forwardRequestRef.current = forwardRequest;
+  const forwardIsCurrent = useCallback(() => {
+    const request = forwardRequestRef.current;
+    if (!request || ownerRef.current !== request.ownerId || selectionRef.current !== request.selection ||
+        !isValidatedAuthSessionOwnerCurrent(request.principal) ||
+        operationGeneration.current !== request.generation || !readAdmission.current.admitted ||
+        readAdmission.current.resolvingSelection || readAdmission.current.lane !== "people") return false;
+    const latest = messagesRef.current.find(item => item.id === request.message.id && item.conversationId === request.message.conversationId);
+    return Boolean(latest && !latest.deletedForEveryoneAt && latest.content === request.message.content &&
+      latest.editedAt === request.message.editedAt && JSON.stringify(latest.attachment ?? null) === JSON.stringify(request.message.attachment ?? null));
+  }, []);
+  useEffect(() => subscribeAuthSessionGeneration(() => {
+    forwardFocus.current = null;
+    forwardBusy.current = false;
+    setForwardRequest(null);
+  }), []);
   const reading = useRef(false);
   const readThrough = useRef<string | null>(null);
   const [atBottom, setAtBottom] = useState(true);
@@ -1549,6 +1572,10 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setNewChatOpen(false);
     return true;
   });
+  useBackLayer(ROUTES.ONE_MESSAGES, forwardRequest ? 3 : 0, () => {
+    if (!forwardBusy.current) setForwardRequest(null);
+    return true;
+  });
 
   const chooseAttachment = (file: File | undefined) => {
     if (!file || sendingSelections.current.has(draftScope) || sendAttempts.current.get(draftScope)?.unconfirmed) return;
@@ -1943,10 +1970,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setActiveMessageActions(null);
   };
 
+  const startForwarding = (message: DirectMessage) => {
+    const opening = messageMenuOpening.current;
+    const principal = snapshotValidatedAuthSessionOwner();
+    if (!userId || !isCurrentRead || !opening || opening.generation !== operationGeneration.current ||
+        !principal || principal.userId !== userId || opening.messageId !== message.id || opening.conversationId !== message.conversationId) return;
+    forwardFocus.current = { opening, message, ownerId: userId, selection: routeSelection, principal };
+    setOpenMessageMenu(null);
+    setActiveMessageActions(null);
+  };
+
   const openMessageActions = (message: DirectMessage) => {
     if (!isCurrentRead || message.conversationId !== activeConversationId || pendingSelection || blockingLayer) return;
     replyFocus.current = null;
     editFocus.current = null;
+    forwardFocus.current = null;
     messageMenuOpening.current = {
       generation: operationGeneration.current,
       sequence: ++messageMenuSequence.current,
@@ -2778,6 +2816,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         setEditLimitError(null);
                                         return;
                                       }
+                                      if (forwardFocus.current?.opening === opening) {
+                                        const request = forwardFocus.current;
+                                        forwardFocus.current = null;
+                                        event.preventDefault();
+                                        if (request.ownerId === ownerRef.current && request.selection === selectionRef.current &&
+                                            isValidatedAuthSessionOwnerCurrent(request.principal) && opening.generation === operationGeneration.current) {
+                                          setForwardRequest({ message: request.message, ownerId: request.ownerId,
+                                            selection: request.selection, generation: opening.generation, principal: request.principal });
+                                        }
+                                        return;
+                                      }
                                       if (replyFocus.current !== opening) return;
                                       replyFocus.current = null;
                                       event.preventDefault();
@@ -2800,6 +2849,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-people-copy-text" onSelect={() => { void copyMessageText(message); }}>
                                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                                         Copy text
+                                      </DropdownMenuItem>
+                                    ) : null}
+                                    {!message.deletedForEveryoneAt && directMessagePlainText(message.content) !== null &&
+                                      (Boolean(message.content.trim()) || Boolean(message.attachment)) ? (
+                                      <DropdownMenuItem disabled={!isCurrentRead || pendingSelection || blockingLayer} onSelect={() => startForwarding(message)}>
+                                        <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                        Forward
                                       </DropdownMenuItem>
                                     ) : null}
                                     {message.senderIsViewer && !message.deletedForEveryoneAt && !isWalletCardShare(message.content) ? (
@@ -3195,6 +3251,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           </div>
         </DialogContent>
       </Dialog>
+      {forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent() ? (
+        <DirectMessageForwardDialog message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
+          isCurrent={forwardIsCurrent} onClose={() => setForwardRequest(null)} onBusyChange={busy => {
+            if (forwardRequestRef.current === forwardRequest) forwardBusy.current = busy;
+          }} onSent={result => {
+            if (!forwardIsCurrent()) return;
+            dispatchDirectMessagesUpdated({ userId: forwardRequest.ownerId, conversationId: result.conversation.id,
+              messageId: result.message.id, source: "send" });
+            toast.success("Message forwarded");
+          }} />
+      ) : null}
       {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "answer" ? (
         <DirectMessageAnswerRequestDialog
           open

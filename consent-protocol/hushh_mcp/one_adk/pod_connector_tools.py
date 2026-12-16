@@ -212,7 +212,7 @@ def pod_connector_roster() -> list[Any]:
         propose_gmail_todo,
     ]
     if owner_cloud_agent():
-        from hushh_mcp.pod_connectors.contacts_tool import search_my_contacts
+        from hushh_mcp.one_adk.contacts_tool import search_my_contacts
 
         tools.append(search_my_contacts)
     return tools
