@@ -871,7 +871,14 @@ def test_offline_production_context_compares_assembled_requests_without_scoring(
     """Exercise a cold CLI so synthetic placement never inherits a warmed test roster."""
     baseline = tmp_path / harness.LATEST_REPORT_NAME
     baseline.write_text("keep the original gate")
-    ids = ["calendar.week_summary", "drive.browse_live_files", "email.draft_landlord"]
+    ids = [
+        "calendar.week_summary",
+        "drive.browse_live_files",
+        "email.draft_landlord",
+        "delegation.location_public_link",
+        "delegation.location_device_permission",
+        "location.share_with_named",
+    ]
     command = [
         sys.executable,
         str(CONSENT_PROTOCOL_ROOT / "scripts/eval_one_first_tool.py"),
@@ -891,7 +898,7 @@ def test_offline_production_context_compares_assembled_requests_without_scoring(
     assert report["inference_calls"] == 0 and report["availability_only"]
     assert not {"gates", "overall", "cases"}.intersection(report)
     rows = {(row["case_id"], row["profile"]): row for row in report["observations"]}
-    assert len(rows) == len(ids) * 5
+    assert len(rows) == len(ids) * 6
     for case in harness.select_cases(harness.load_cases(), None, ids):
         assert case.prompt not in path.read_text() + result.stdout + result.stderr
         absent = rows[case.id, "disconnected"]
@@ -899,6 +906,13 @@ def test_offline_production_context_compares_assembled_requests_without_scoring(
         local = rows[case.id, "connected_local_clock"]
         alternate = rows[case.id, "alternative_head"]
         calendar = rows[case.id, "calendar_only"]
+        inline = rows[case.id, "location_inline_review"]
+        assert inline["location_review"] and not local["location_review"]
+        assert inline["connected"] == local["connected"]
+        assert inline["changes"]["from_profile"] == "connected_local_clock"
+        assert "propose_location_action" in inline["changes"]["added"]
+        assert "ask_location_agent" in inline["changes"]["removed"]
+        assert inline["expected"] == local["expected"] == list(case.expected)
         assert calendar["changes"]["from_profile"] == "connected_local_clock"
         assert "open_gmail_email_draft" in calendar["changes"]["removed"]
         assert "calendar_events" in report["rosters"][calendar["roster"]]
@@ -924,6 +938,23 @@ def test_offline_production_context_compares_assembled_requests_without_scoring(
         assert "get_current_time" in report["rosters"][local["roster"]]
     assert not rows["calendar.week_summary", "disconnected"]["any_expected_available"]
     assert rows["calendar.week_summary", "connected_local_clock"]["any_expected_available"]
+    assert not rows["calendar.week_summary", "location_inline_review"]["routing_disagreement"]
+    assert rows["drive.browse_live_files", "connected_local_clock"]["routing_disagreement"]
+    mixed = rows["location.share_with_named", "location_inline_review"]
+    assert mixed["redirected_expected"] == {
+        "run_app_action:location.share_selected": "propose_location_action"
+    }
+    assert mixed["available_routes"] == ["no_tool"] and not mixed["routing_disagreement"]
+    public = rows["delegation.location_public_link", "location_inline_review"]
+    assert public["any_expected_available"]  # The gateway itself remains declared.
+    assert public["redirected_expected"] == {
+        "run_app_action:location.open_temporary_link": "propose_location_action"
+    }
+    for case_id in ("delegation.location_public_link", "delegation.location_device_permission"):
+        inline = rows[case_id, "location_inline_review"]
+        assert inline["missing_expected"] == ["ask_location_agent"]
+        assert inline["routing_disagreement"] and not inline["available_routes"]
+        assert not rows[case_id, "connected_local_clock"]["routing_disagreement"]
     # The frozen v1 Hub names are not aliases for Private Pod operations.
     assert not rows["drive.browse_live_files", "connected_local_clock"]["any_expected_available"]
 
