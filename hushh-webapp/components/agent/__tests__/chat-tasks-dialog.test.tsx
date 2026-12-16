@@ -68,6 +68,24 @@ afterEach(() => {
 });
 
 describe("Owner chat tasks", () => {
+  it.each([
+    ["create_task", 200],
+    ["save_note", 2000],
+  ] as const)("uses Pod code-point limits for %s", (scope, limit) => {
+    const pending = (length: number) => ({
+      ...task,
+      task_id: crypto.randomUUID(),
+      scope,
+      child_title: "📓".repeat(160),
+      new_chat: true,
+      state: "pending_review",
+      pending_review: { note: "📝".repeat(length), proposal_id: "gchat_" + "b".repeat(32) },
+    });
+    const status = (length: number) =>
+      readChatTasks({ tasks: [task, pending(length)] }, "parent", { operation: "status" });
+    expect(status(limit)).toHaveLength(2);
+    expect(() => status(limit + 1)).toThrow();
+  });
   it("validates receipt identity and completion", () => {
     for (const bad of [
       { conversation_id: "other" },
@@ -121,19 +139,17 @@ describe("Owner chat tasks", () => {
     async (scope) => {
       const review = { note: "Prepare notes", proposal_id: "gchat_" + "a".repeat(32) };
       const pending = { ...task, scope, state: "pending_review" as const, pending_review: review };
-      call
-        .mockResolvedValueOnce(response(pending))
-        .mockResolvedValueOnce(
-          response({
-            ...pending,
-            state: "completed",
-            verified: true,
-            result: review.note,
-            effect_id: "proof",
-            pending_review: null,
-            revision: 2,
-          })
-        );
+      call.mockResolvedValueOnce(response(pending)).mockResolvedValueOnce(
+        response({
+          ...pending,
+          state: "completed",
+          verified: true,
+          result: review.note,
+          effect_id: "proof",
+          pending_review: null,
+          revision: 2,
+        })
+      );
       render(<ChatTasksDialog {...props} />);
       const button = await screen.findByText(
         scope === "create_task" ? "Create task in One" : "Save this note"

@@ -1196,8 +1196,15 @@ class EncryptedAdkSessionService(BaseSessionService):
         return False
 
     async def append_event_once(
-        self, *, app_name: str, user_id: str, session_id: str, event: Event
-    ) -> Event:
+        self,
+        *,
+        app_name: str,
+        user_id: str,
+        session_id: str,
+        event: Event,
+        skip_missing: bool = False,
+        expected_chat_task_id: str | None = None,
+    ) -> Event | None:
         """CAS-append a deterministic presentation event once across concurrent requests."""
         if not event.id or event.content is not None:
             raise ValueError("Presentation receipt requires an id and no model content.")
@@ -1206,7 +1213,14 @@ class EncryptedAdkSessionService(BaseSessionService):
                 app_name=app_name, user_id=user_id, session_id=session_id
             )
             if session is None:
+                if skip_missing:
+                    return None
                 raise RuntimeError("Encrypted ADK session disappeared.")
+            if (
+                expected_chat_task_id is not None
+                and session.state.get("hussh:chat_task_id") != expected_chat_task_id
+            ):
+                raise RuntimeError("Chat task session mismatch.")
             existing = next((item for item in session.events if item.id == event.id), None)
             if existing is not None:
                 return existing

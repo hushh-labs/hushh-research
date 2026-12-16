@@ -146,7 +146,11 @@ class ChatTasks:
                 owner_id=task.owner_id,
                 model=model,
                 request=task.request,
-                excerpts=_excerpts(child),
+                # A new-chat review grants instructions only, including on a
+                # steered retry after the owner used the child independently.
+                excerpts={"messages": [], "truncated": False}
+                if task.new_chat
+                else _excerpts(child),
                 scope=task.scope,
                 check=lambda: self.check(task),
             )
@@ -274,9 +278,19 @@ class ChatTasks:
                 id=identity,
                 custom_metadata={"chat_task": metadata},
             )
+            child = chat == task.child_conversation_id
             saved = await self.owner.sessions.append_event_once(
-                app_name=_ONE_APP_NAME, user_id=task.owner_id, session_id=chat, event=event
+                app_name=_ONE_APP_NAME,
+                user_id=task.owner_id,
+                session_id=chat,
+                event=event,
+                skip_missing=child,
+                expected_chat_task_id=str(task.task_id) if child and task.new_chat else None,
             )
+            if child and saved is None:
+                # A stop can win before creation, or the owner can delete the
+                # target. The mandatory parent receipt remains authoritative.
+                continue
             if saved.custom_metadata != event.custom_metadata or saved.content is not None:
                 raise Refused()
 

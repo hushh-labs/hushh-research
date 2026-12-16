@@ -513,3 +513,66 @@ async def test_reviewed_new_chat_title_is_sealed_and_never_reapplied(owner, monk
     await owner.sessions.set_title(**scope, title="Final label")
     assert await restarted.execute(command) == [completed]
     assert (await owner.sessions.get_session(**scope)).state["hussh:thread_title"] == "Final label"
+
+
+async def test_reconfirm_new_chat_never_inherits_later_messages(owner, monkeypatch):
+    service = tasks.ChatTasks(owner, "A")
+    key = dict(task_id=uuid4(), conversation_id="A")
+    fixture_model(monkeypatch, [])
+    [proposal] = await service.execute(
+        Propose(**key, operation="propose", request="Make a note", scope="save_note")
+    )
+    [review] = await service.execute(Confirm(**key, operation="confirm", revision=1))
+    child = await service.session(proposal.child_conversation_id)
+    await owner.sessions.append_event(child, _message("later", "user", "private unrelated answer"))
+    current = await service.session(proposal.child_conversation_id)
+    assert "private unrelated answer" in str(tasks._excerpts(current))
+    [revised] = await service.execute(
+        Steer(**key, operation="steer", revision=review.revision, request="Make a shorter note")
+    )
+    model = fixture_model(monkeypatch, [])
+    [again] = await service.execute(Confirm(**key, operation="confirm", revision=revised.revision))
+    assert again.state == "pending_review"
+    assert "private unrelated answer" not in model._user_texts[0]
+
+
+@pytest.mark.parametrize("operation", ["cancel", "reconcile"])
+async def test_terminal_receipt_before_child_creation(owner, operation):
+    from hushh_mcp.services.pod_chat_task_journal import now_ms
+
+    service = tasks.ChatTasks(owner, "A")
+    key = dict(task_id=uuid4(), conversation_id="A")
+    [task] = await service.execute(Propose(**key, operation="propose", request="Draft"))
+    lease = now_ms() + (60000 if operation == "cancel" else -1000)
+    running = await service.log.advance(task, state="running", attempt=1, lease_until_ms=lease)
+    [terminal] = await service.execute(
+        Control(**key, operation=operation, revision=running.revision)
+    )
+    assert terminal.state == ("cancelled" if operation == "cancel" else "failed")
+    assert await service.execute(
+        Control(**key, operation="reconcile", revision=terminal.revision)
+    ) == [terminal]
+    assert (
+        await owner.sessions.get_session(
+            app_name=APP, user_id="owner", session_id=task.child_conversation_id
+        )
+        is None
+    )
+    events = (await service.session("A")).events
+    assert len([e for e in events if e.id.startswith("task-")]) == 1
+
+
+async def test_cancel_after_child_was_deleted(owner, monkeypatch):
+    fixture_model(monkeypatch, [])
+    service = tasks.ChatTasks(owner, "A")
+    key = dict(task_id=uuid4(), conversation_id="A")
+    await service.execute(
+        Propose(
+            **key, operation="propose", request="Plan", scope="save_note", child_conversation_id="B"
+        )
+    )
+    [review] = await service.execute(Confirm(**key, operation="confirm", revision=1))
+    await owner.sessions.delete_session(app_name=APP, user_id="owner", session_id="B")
+    [stopped] = await service.execute(Control(**key, operation="cancel", revision=review.revision))
+    assert stopped.state == "cancelled"
+    assert await owner.sessions.get_session(app_name=APP, user_id="owner", session_id="B") is None
