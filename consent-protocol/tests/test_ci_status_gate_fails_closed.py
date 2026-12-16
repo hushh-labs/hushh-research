@@ -7,6 +7,7 @@ controls require legitimately green runs to pass.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -350,6 +351,85 @@ def test_abandoned_prerequisite_stops_expensive_work_and_reports_infrastructure(
     assert "GitHub infrastructure interruption" in result.stdout
     passed, output = _verdict(run, tmp_path)
     assert not passed and "GitHub infrastructure interruption" in output
+
+
+def test_changed_dependency_review_compares_all_pages_without_blocking_existing_debt(tmp_path):
+    steps = yaml.safe_load(WORKFLOW_PATH.read_text())["jobs"]["preflight-gate"]["steps"]
+    step = steps[1]
+    assert step["name"] == "Review changed dependencies"
+    assert not step.get("continue-on-error")
+    for event in ("pull_request", "merge_group"):
+        assert f"github.event_name == '{event}'" in step["if"]
+    assert "needs.paths.outputs.dependencies != 'false'" in step["if"]
+    assert step["env"]["DEPENDENCY_BASE"] == (
+        "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}"
+    )
+    assert step["env"]["DEPENDENCY_HEAD"] == "${{ github.sha }}"
+    gh = tmp_path / "gh"
+    gh.write_text(
+        '#!/bin/sh\nprintf "%s\\\\n" "$@" > calls\ncat response\nexit "$GH_STATUS"\n',
+        encoding="utf-8",
+    )
+    gh.chmod(0o700)
+
+    def review(pages, *, ok=False, status=0, base="a" * 40, head=HEAD_SHA):
+        (tmp_path / "response").write_text(
+            pages if isinstance(pages, str) else json.dumps(pages), encoding="utf-8"
+        )
+        (tmp_path / "calls").unlink(missing_ok=True)
+        result = subprocess.run(  # noqa: S603 - actual workflow shell with offline gh fixture
+            ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],  # noqa: S607
+            cwd=tmp_path,
+            env={
+                "PATH": f"{tmp_path}:/usr/bin:/bin",
+                "RUNNER_TEMP": str(tmp_path),
+                "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+                "GITHUB_REPOSITORY": "fixture/repo",
+                "DEPENDENCY_BASE": base,
+                "DEPENDENCY_HEAD": head,
+                "GH_TOKEN": "stub-token",
+                "GH_STATUS": str(status),
+            },
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        args = (tmp_path / "calls").read_text().splitlines()
+        assert args[0] == "api" and {"--paginate", "--slurp"} <= set(args)
+        endpoint = f"repos/fixture/repo/dependency-graph/compare/{base}...{head}"
+        assert [a.split("?")[0] for a in args if "dependency-graph" in a] == [endpoint]
+        assert (result.returncode == 0) == ok, (pages, status, result.stdout, result.stderr)
+
+    added = {
+        "change_type": "added",
+        "ecosystem": "npm",
+        "manifest": "hushh-webapp/package-lock.json",
+        "name": "semver",
+        "version": "7.8.5",
+        "vulnerabilities": [{"advisory_ghsa_id": "GHSA-2345-6789-cfgh", "severity": "low"}],
+    }
+    removed = dict(added, change_type="removed", version="7.8.4")
+    fixed = dict(added, version="7.8.6", vulnerabilities=[])
+    critical = dict(added, vulnerabilities=[dict(added["vulnerabilities"][0], severity="critical")])
+    review([[]], ok=True)
+    review([[removed, fixed]], ok=True, base="b" * 40, head="c" * 40)
+    review([[critical], [removed]], ok=True)
+    review([[critical]])
+    review([[fixed], [added]])
+    for change in (
+        {"manifest": "packages/hushh-mcp/package-lock.json"},
+        {"ecosystem": "pip"},
+        {"name": "other"},
+        {"vulnerabilities": [{"advisory_ghsa_id": "GHSA-2345-6789-cfgj", "severity": "low"}]},
+    ):
+        review([[removed], [dict(added, **change)]])
+    review([[removed, added, dict(added, version="7.8.3")]])
+    review([[added, {k: v for k, v in removed.items() if k != "version"}]])
+    review([[dict(fixed, version="")]])
+    review([[fixed]], status=1)
+    for missing in ("", "{", [], [None], [[dict(added, vulnerabilities=None)]]):
+        review(missing)
 
 
 def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_phase() -> None:
