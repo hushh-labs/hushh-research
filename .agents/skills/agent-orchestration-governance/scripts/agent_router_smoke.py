@@ -220,9 +220,7 @@ def _agent_names(payload: dict[str, Any]) -> set[str]:
     return {str(lane["agent"]) for lane in payload.get("lanes", [])}
 
 
-def _budget_checks(root: Path) -> list[str]:
-    command = [sys.executable, str(ROUTER_PATH.with_name("subagent_budget.py")), "--root", str(root), "--json"]
-    host = ["--host-slots", "3"]
+def _native_budget_checks(command, host) -> list[str]:
     empty = host + ["--open-agents", "0"]
     cases = [
         ([], 2, False),
@@ -253,6 +251,87 @@ def _budget_checks(root: Path) -> list[str]:
         actual = (payload["recommended_new_lanes"], payload["safe_to_spawn_requested_lanes"], result.returncode)
         if actual != (expected, safe, 0 if safe else 1):
             errors.append(f"budget {args}: expected {expected} lanes, safe={safe}, got {actual}")
+    return errors
+
+
+def _sidebar_checks(check, sidebar, current, idle, side_late, cleanup, retained):
+    native = [dict(current, owner_type="native"), idle]
+    running = {item["owner"]: "running" for item in sidebar}
+    for occupied in range(3):
+        check(sidebar + native[:occupied], requested=2, code=int(occupied > 0),
+              errors=False, open_agents=occupied, observed_sidebar_sessions=len(sidebar),
+              sidebar_owner_states=running, idle_candidates=int(occupied == 2),
+              recommended_new_lanes=2 - occupied, safe_to_spawn_requested_lanes=occupied == 0)
+
+    # Idle remains observable and holds its claim until explicit release.
+    after = [dict(sidebar[0], state="idle"), *sidebar[1:]]
+    expected = {**running, "side-0": "idle"}
+    for proposed, blocked in (("new/file-0", True), ("new/independent", False)):
+        check(after, ("--write-path", proposed), requested=2, code=int(blocked),
+              errors=blocked, sidebar_owner_states=expected, observed_sidebar_sessions=len(sidebar),
+              idle_candidates=0, open_agents=0, effective_available_slots=0 if blocked else 2)
+    check([dict(after[0], paths=[]), *after[1:]], ("--write-path", "new/file-0"),
+          sidebar_owner_states=expected)
+    check([sidebar[0], sidebar[0]], code=1, sidebar_owner_states=None)
+
+    mixed = sidebar + retained + [side_late, cleanup]
+    states = {**running, **{item["owner"]: item["state"] for item in retained}, "late": "running"}
+    check(mixed, requested=1, overdue_owners=["late"], idle_candidates=0,
+          sidebar_owner_states=states, effective_available_slots=1, observed_sidebar_sessions=len(mixed) - 1)
+    check(mixed, ("--close-hung",), code=1, effective_available_slots=0, sidebar_owner_states=states)
+
+
+def _path_checks(check, root, side_late, sidebar):
+    alias = root / "agents.md"
+    same_file = alias.exists() and alias.samefile(root / "AGENTS.md")
+    for first, second in (
+        ("AGENTS.md", "agents.md"),
+        ("future/File", "future/file"),
+        ("Future/sub/item", "future/sub/item"),
+        ("future/File", "future/file/child"),
+    ):
+        check([dict(side_late, paths=[first])], ("--write-path", second),
+              code=int(same_file), errors=same_file)
+    check(sidebar, ("--write-path", "new/file-other"))
+
+
+def _invalid_roster_checks(check, current, idle, late, cleanup, sidebar, retained, future):
+    side_late = dict(late, owner_type="sidebar")
+    invalid = [
+        *[[dict(current, owner_type=kind)] for kind in ("unknown", None, [])],
+        [dict(current, paths=[".agents"])],
+        [dict(side_late, paths=["future"]), dict(current, paths=["future/sub/file"])],
+        [dict(current, paths=[".agents/config.json/child"])],
+        [dict(idle, owner_type="sidebar", state="running")],
+        [dict(side_late, checkpoint="bad")],
+        [late, side_late],
+        [dict(current, paths=["one"]), side_late],
+        "[", "{}", '[{"owner":"one","owner":"two","state":"idle","paths":[]}]',
+        [dict(idle, state="running")],
+        [dict(current, checkpoint="not UTC")],
+        [dict(current, checkpoint="2026-1-1T1:2:3Z")],
+        [dict(current, state="closed")], [future],
+        [current, dict(idle, owner="current")], [current, cleanup],
+        [dict(current, paths=["../other"])],
+    ]
+    conflicts = [
+        ([dict(side_late, paths=[".agents"])], ".agents/config.json"),
+        ([dict(side_late, paths=["future/file"])], "future"),
+        (sidebar, "./new/file-0"), ([side_late], "one"), ([cleanup], "./two"), ([late], "one"),
+        *((retained, item["paths"][0]) for item in retained),
+    ]
+    denied = dict(code=1, errors=True, safe_to_spawn_requested_lanes=False,
+                  effective_available_slots=0, idle_candidates=0)
+    for value in invalid:
+        check(value, **denied)
+    for value, path in conflicts:
+        check(value, ("--write-path", path), **denied)
+
+
+def _budget_checks(root: Path) -> list[str]:
+    command = [sys.executable, str(ROUTER_PATH.with_name("subagent_budget.py")), "--root", str(root), "--json"]
+    host = ["--host-slots", "3"]
+    failures = _native_budget_checks(command, host)
     now = datetime.now(timezone.utc)
 
     def worker(owner, age, paths):
@@ -263,129 +342,34 @@ def _budget_checks(root: Path) -> list[str]:
     current = worker("current", 1, ["two"])
     cleanup = dict(owner="cleanup", state="cleanup-failed", paths=["two"])
     idle = dict(owner="idle", state="idle", paths=[])
+    sidebar = [dict(worker(f"side-{i}", 1, [f"new/file-{i}"]), owner_type="sidebar") for i in range(11)]
+    side_late = dict(late, owner_type="sidebar")
+    retained = [dict(owner=state, owner_type="sidebar", state=state, paths=[state])
+                for state in ("idle", "stalled", "cleanup-failed", "unclosed")]
     with TemporaryDirectory() as directory:
         roster = Path(directory) / "roster.json"
 
-        def check(value, extra=(), requested=0):
-            roster.write_text(value, encoding="utf-8")
+        def check(value, extra=(), requested=0, code=0, **expected):
+            roster.write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
             args = command + host + ["--roster", str(roster), "--requested-lanes", str(requested), *extra]
             result = subprocess.run(args, capture_output=True, text=True)
-            return result.returncode, json.loads(result.stdout)
+            payload = json.loads(result.stdout)
+            payload["errors"] = bool(payload["errors"])
+            actual = {key: payload[key] for key in expected}
+            if result.returncode != code or actual != expected:
+                failures.append(f"roster {value} {extra}: expected {code} {expected}, got {result.returncode} {actual}")
 
         for children, overdue, reusable in (
             ([late, current], ["late"], 0),
             ([current, idle], [], 1),
             ([late, cleanup], ["late"], 0),
         ):
-            code, payload = check(json.dumps(children))
-            if (code or payload["errors"] or payload["sidebar_owner_states"] != {}
-                    or payload["overdue_owners"] != overdue
-                    or payload["idle_candidates"] != reusable or payload["effective_available_slots"] != 0):
-                errors.append(f"incorrect checkpoint or capacity for {children}")
-        sidebar = [
-            dict(worker(f"side-{i}", 1, [f"new/file-{i}"]), owner_type="sidebar")
-            for i in range(11)
-        ]
-        native = [dict(current, owner_type="native"), idle]
-        running = {item["owner"]: "running" for item in sidebar}
-        for occupied in range(3):
-            code, payload = check(json.dumps(sidebar + native[:occupied]), requested=2)
-            if (code != int(occupied > 0) or payload["errors"]
-                    or payload["open_agents"] != occupied
-                    or payload["observed_sidebar_sessions"] != len(sidebar)
-                    or payload["sidebar_owner_states"] != running
-                    or payload["idle_candidates"] != int(occupied == 2)
-                    or payload["recommended_new_lanes"] != 2 - occupied
-                    or payload["safe_to_spawn_requested_lanes"] != (occupied == 0)):
-                errors.append(f"wrong native budget with {occupied} native owners and sidebar roster")
-
-        # An idle transition is observable even when counts stay unchanged.
-        after = [dict(sidebar[0], state="idle"), *sidebar[1:]]
-        expected = {**running, "side-0": "idle"}
-        for proposed, blocked in (("new/file-0", True), ("new/independent", False)):
-            code, payload = check(json.dumps(after), ("--write-path", proposed), requested=2)
-            if (code != int(blocked) or bool(payload["errors"]) != blocked
-                    or payload["sidebar_owner_states"] != expected
-                    or payload["observed_sidebar_sessions"] != len(sidebar)
-                    or payload["idle_candidates"] or payload["open_agents"]
-                    or payload["effective_available_slots"] != (0 if blocked else 2)):
-                errors.append(f"sidebar idle transition lost state or ownership for {proposed}")
-        code, payload = check(json.dumps([dict(after[0], paths=[]), *after[1:]]),
-                              ("--write-path", "new/file-0"))
-        if code or payload["sidebar_owner_states"] != expected:
-            errors.append("explicit claim release did not preserve idle owner state")
-        code, payload = check(json.dumps([sidebar[0], sidebar[0]]))
-        if code != 1 or payload["sidebar_owner_states"] is not None:
-            errors.append("malformed roster exposed partial sidebar state")
-
-        side_late = dict(late, owner_type="sidebar")
-        retained = [dict(owner=state, owner_type="sidebar", state=state, paths=[state])
-                    for state in ("idle", "stalled", "cleanup-failed", "unclosed")]
-        mixed = sidebar + retained + [side_late, cleanup]
-        states = {**running, **{item["owner"]: item["state"] for item in retained}, "late": "running"}
-        code, payload = check(json.dumps(mixed), requested=1)
-        if (code or payload["overdue_owners"] != ["late"] or payload["idle_candidates"]
-                or payload["sidebar_owner_states"] != states
-                or payload["effective_available_slots"] != 1
-                or payload["observed_sidebar_sessions"] != len(mixed) - 1):
-            errors.append("mixed roster lost checkpoint, cleanup occupancy or idle isolation")
-        code, payload = check(json.dumps(mixed), ("--close-hung",))
-        if code != 1 or payload["effective_available_slots"] or payload["sidebar_owner_states"] != states:
-            errors.append("close freeze did not block mixed roster")
-
-        # Respect the checkout filesystem: different spellings may be distinct files.
-        alias = root / "agents.md"
-        same_file = alias.exists() and alias.samefile(root / "AGENTS.md")
-        code, payload = check(json.dumps([dict(side_late, paths=["AGENTS.md"])]),
-                              ("--write-path", "agents.md"))
-        if code != int(same_file) or bool(payload["errors"]) != same_file:
-            errors.append("case alias handling disagrees with checkout identity")
-        for first, second in (
-            ("future/File", "future/file"),
-            ("Future/sub/item", "future/sub/item"),
-            ("future/File", "future/file/child"),
-        ):
-            code, payload = check(json.dumps([dict(side_late, paths=[first])]),
-                                  ("--write-path", second))
-            if code != int(same_file) or bool(payload["errors"]) != same_file:
-                errors.append(f"proposed case handling disagrees with checkout: {first}, {second}")
-        code, _ = check(json.dumps(sidebar), ("--write-path", "new/file-other"))
-        if code:
-            errors.append("distinct proposed files in a missing directory collided")
-
-        invalid = [
-            (json.dumps([dict(current, owner_type=kind)]), ()) for kind in ("unknown", None, [])
-        ] + [
-            (json.dumps([dict(current, paths=[".agents"])]), ()),
-            (json.dumps([dict(side_late, paths=[".agents"])]), ("--write-path", ".agents/config.json")),
-            (json.dumps([dict(side_late, paths=["future/file"])]), ("--write-path", "future")),
-            (json.dumps([dict(side_late, paths=["future"]), dict(current, paths=["future/sub/file"])]), ()),
-            (json.dumps([dict(current, paths=[".agents/config.json/child"])]), ()),
-            (json.dumps([dict(idle, owner_type="sidebar", state="running")]), ()),
-            (json.dumps([dict(side_late, checkpoint="bad")]), ()),
-            (json.dumps([late, side_late]), ()),
-            (json.dumps([dict(current, paths=["one"]), side_late]), ()),
-            (json.dumps(sidebar), ("--write-path", "./new/file-0")),
-            (json.dumps([side_late]), ("--write-path", "one")),
-            ("[", ()), ("{}", ()), ('[{"owner":"one","owner":"two","state":"idle","paths":[]}]', ()),
-            (json.dumps([dict(idle, state="running")]), ()),
-            (json.dumps([dict(current, checkpoint="not UTC")]), ()),
-            (json.dumps([dict(current, checkpoint="2026-1-1T1:2:3Z")]), ()),
-            (json.dumps([dict(current, state="closed")]), ()),
-            (json.dumps([worker("future", -60, [])]), ()),
-            (json.dumps([current, dict(idle, owner="current")]), ()),
-            (json.dumps([current, cleanup]), ()),
-            (json.dumps([cleanup]), ("--write-path", "./two")),
-            (json.dumps([late]), ("--write-path", "one")),
-            (json.dumps([dict(current, paths=["../other"])]), ()),
-        ]
-        invalid.extend((json.dumps(retained), ("--write-path", item["paths"][0])) for item in retained)
-        for value, extra in invalid:
-            code, payload = check(value, extra)
-            if (code != 1 or not payload["errors"] or payload["safe_to_spawn_requested_lanes"]
-                    or payload["effective_available_slots"] or payload["idle_candidates"]):
-                errors.append(f"unsafe roster accepted: {value} {extra}")
-    return errors
+            check(children, errors=False, sidebar_owner_states={}, overdue_owners=overdue,
+                  idle_candidates=reusable, effective_available_slots=0)
+        _sidebar_checks(check, sidebar, current, idle, side_late, cleanup, retained)
+        _path_checks(check, root, side_late, sidebar)
+        _invalid_roster_checks(check, current, idle, late, cleanup, sidebar, retained, worker("future", -60, []))
+    return failures
 
 
 def _phase_checks(root: Path) -> list[str]:
