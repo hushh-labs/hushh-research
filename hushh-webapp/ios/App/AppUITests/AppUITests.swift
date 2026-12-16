@@ -6013,11 +6013,11 @@ final class AppUITests: XCTestCase {
         let walletEntry = web.links["Open Wallet"].firstMatch
         let authoredBack = app.buttons["top-shell-back"].firstMatch
         let walletProfileDialogs = web.descendants(matching: .dialog).matching(NSPredicate(
-            format: "label == %@", "Agent One Profile"
+            format: "label == %@", "One Profile"
         ))
         let walletProfileDialog = walletProfileDialogs.firstMatch
         let walletProfileTitles = web.staticTexts.matching(NSPredicate(
-            format: "label == %@", "Agent One Profile"
+            format: "label == %@", "One Profile"
         ))
         let walletProfileEyebrows = walletProfileDialog.staticTexts.matching(NSPredicate(
             format: "label == %@", "Your card"
@@ -6027,7 +6027,7 @@ final class AppUITests: XCTestCase {
         ))
         let webAuthoredBacks = web.buttons.matching(NSPredicate(format: "label == %@", "Back"))
         let walletProfileCollectionCards = web.buttons.matching(NSPredicate(
-            format: "label == %@", "Agent One Profile"
+            format: "label == %@", "One Profile"
         ))
         let walletProfileCollectionCard = walletProfileCollectionCards.firstMatch
         var chatDraft: String?
@@ -6408,7 +6408,7 @@ final class AppUITests: XCTestCase {
             guard collection.waitForExistence(timeout: 15) else { XCTFail("WALLET_SHARE_COLLECTION_UNAVAILABLE"); return }
         }
         if !activity.exists {
-            let card = app.buttons["Agent One Profile"].firstMatch
+            let card = app.buttons["One Profile"].firstMatch
             for _ in 0..<6 { if card.isHittable { break }; if collection.exists { collection.swipeUp() } }
             guard waitForAdmittedControl(card) else { XCTFail("WALLET_SHARE_CARD_UNAVAILABLE"); return }
             card.tap()

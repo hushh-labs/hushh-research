@@ -23,7 +23,7 @@ describe("card image share readiness", () => {
     expect(shareFile).not.toHaveBeenCalled();
     await act(async () => resolveSecond(second));
     fireEvent.click(screen.getByRole("button", { name: "Share card" }));
-    await waitFor(() => expect(shareFile).toHaveBeenCalledWith(expect.objectContaining({ file: second, title: "Agent One Profile", isEffectCurrent: expect.any(Function) })));
+    await waitFor(() => expect(shareFile).toHaveBeenCalledWith(expect.objectContaining({ file: second, title: "One Profile", isEffectCurrent: expect.any(Function) })));
     rerender(<WalletCardImageShareButton cardId="agent-one-profile" profile={profile} disabled />);
     expect(screen.getByRole("button", { name: "Share card" })).toBeDisabled();
   });

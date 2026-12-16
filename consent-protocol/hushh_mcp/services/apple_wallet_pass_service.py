@@ -264,9 +264,7 @@ class WalletPassContent:
 
     @property
     def description(self) -> str:
-        return {"referral": "Agent One Referral", "nws": "Agent One NWS"}.get(
-            self.variant, PASS_DESCRIPTION
-        )
+        return {"referral": "One Referral", "nws": "One NWS"}.get(self.variant, PASS_DESCRIPTION)
 
     @property
     def alt_text(self) -> str:
@@ -381,7 +379,7 @@ def _build_back_fields(content: WalletPassContent) -> list[dict[str, str]]:
         return _present(
             _text_field("referral_link", content.public_card_url, label="Referral link"),
             _text_field(
-                "how_it_works", "Scan to join Agent One with this referral.", label="How this works"
+                "how_it_works", "Scan to join One with this referral.", label="How this works"
             ),
         )
     if content.variant == "nws":

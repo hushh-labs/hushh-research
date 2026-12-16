@@ -324,7 +324,7 @@ export function WalletCardRequestReview({
                     checked={selected === profileId}
                     onChange={() => setSelected(profileId)}
                   />
-                  Agent One Profile
+                  One Profile
                 </label>
               ) : null}
               {cards.map((card) => (

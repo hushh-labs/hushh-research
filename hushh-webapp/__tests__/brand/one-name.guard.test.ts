@@ -52,6 +52,14 @@ export const ALLOWED: Allowance[] = [
     reason: "a third-party calendar event title, used to prove the app shows the provider's title as written",
   },
   { path: "__tests__/brand/one-name.guard.test.ts", reason: "this guard names the words it forbids" },
+  // Published card art is never edited in place (public/wallet/artwork/README.md): older
+  // cached app bundles and public asset URLs still load v1 to v3. New code loads v4, which reads ONE.
+  ...(["nws", "profile", "referral"] as const).flatMap((kind) =>
+    [1, 2, 3].map((version) => ({
+      path: `public/wallet/artwork/${kind}-v${version}.svg`,
+      reason: "published card art kept as it shipped, for cached app bundles and existing asset URLs",
+    })),
+  ),
 ];
 
 // Files that still hold the former name and are swept by a later slice of epic #11095, or

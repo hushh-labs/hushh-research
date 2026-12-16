@@ -46,7 +46,7 @@ describe("Wallet Sharing", () => {
     expect(screen.getByText("These recipients have Wallet-wide access, including this card.")).toBeVisible();
     expect(screen.getByText("Card summary")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Manage" })).toBeNull();
-    expect(screen.queryByRole("img", { name: "Agent One Profile" })).toBeNull();
+    expect(screen.queryByRole("img", { name: "One Profile" })).toBeNull();
   });
   beforeEach(() => { vi.clearAllMocks(); mocks.vaultKey = "test-key"; mocks.approve.mockResolvedValue(undefined); mocks.deny.mockResolvedValue(undefined); mocks.revoke.mockResolvedValue(undefined); });
   it("does not expose projected identity or load another protected profile in Sharing", async () => {

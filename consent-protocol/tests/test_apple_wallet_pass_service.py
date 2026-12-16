@@ -533,7 +533,5 @@ def test_variant_pass_has_distinct_serial_and_no_profile_contact_fields(signing_
     bundle = build_pkpass(content, material=signing_material)
     payload = json.loads(_bundle_members(bundle)["pass.json"])
     assert payload["serialNumber"] == f"{PASS_SERIAL}-{variant}"
-    assert payload["description"] == (
-        "Agent One Referral" if variant == "referral" else "Agent One NWS"
-    )
+    assert payload["description"] == ("One Referral" if variant == "referral" else "One NWS")
     assert not any(row["key"] in {"email", "phone"} for row in payload["generic"]["backFields"])

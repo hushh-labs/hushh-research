@@ -394,7 +394,7 @@ describe("Wallet video browser workspace", () => {
     const owner = { uid: "user_1", getIdToken };
     authMock.user = owner;
     const view = await open();
-    fireEvent.click(screen.getByRole("button", { name: "Open Agent One Referral", hidden: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Open One Referral", hidden: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Revoke access", exact: true }));
     let resolveToken!: (token: string) => void;
     getIdToken.mockImplementationOnce(() => new Promise(resolve => { resolveToken = resolve; }));
@@ -646,7 +646,7 @@ describe("Wallet video browser workspace", () => {
     serviceMock.listCardSummaries.mockResolvedValue([]);
     await open();
     const browser = screen.getByTestId("wallet-card-browser");
-    fireEvent.click(screen.getByRole("button", { name: "Agent One Profile", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "One Profile", exact: true }));
     await waitFor(() => expect(screen.getByTestId("wallet-selected-card")).toBeVisible());
     fireEvent.click(screen.getByRole("tab", { name: "Add", exact: true }));
     fireEvent.click(screen.getByRole("tab", { name: "Cards", hidden: true, exact: true }));

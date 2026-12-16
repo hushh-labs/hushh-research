@@ -5,7 +5,7 @@ import { decodePayload } from "@/components/wallet-card/__tests__/qr-code-test-d
 import { buildWalletCardSvg, createWalletCardImageFile, walletCardImageKey } from "@/lib/wallet/wallet-card-image";
 
 vi.mock("@/lib/services/wallet-card-artwork-service", () => ({
-  loadWalletCardArtwork: vi.fn(async (kind: string) => readFileSync(join(process.cwd(), `public/wallet/artwork/${kind}-v3.svg`), "utf8")),
+  loadWalletCardArtwork: vi.fn(async (kind: string) => readFileSync(join(process.cwd(), `public/wallet/artwork/${kind}-v4.svg`), "utf8")),
 }));
 
 const profile = { ownerId: "owner-a", displayName: "Old display name", cardPayload: { full_name: "Ankit Kumar Singh", username: "ankit.kumar.singh" }, memberSince: "2021-04-14T00:00:00Z", walletId: "wallet-1234abcd", shareUrl: "https://one.hushh.ai/c/profile-test-token", referralUrl: "https://one.hushh.ai/r/referral-test-slug" };

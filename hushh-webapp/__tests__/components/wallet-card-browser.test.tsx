@@ -29,7 +29,7 @@ describe("Wallet card browser", () => {
       root.scrollTop = 0;
     });
     const view = render(<WalletCardBrowser cards={[]} selectedCardId={null} onSelect={() => {}} onOverview={() => {}} onAdd={() => {}} onRemove={() => {}} busyCardId={null} details={null} dockHost={null} />, { container: root });
-    fireEvent.click(screen.getByRole("button", { name: "Agent One Profile" }));
+    fireEvent.click(screen.getByRole("button", { name: "One Profile" }));
     root.scrollTop = 450;
     committedPages.length = 0;
     fireEvent.click(screen.getByRole("button", { name: "Next card" }));
@@ -40,7 +40,7 @@ describe("Wallet card browser", () => {
   });
   it("unwinds the selected card before leaving Wallet and releases the handler when inactive", () => {
     const { dock, host, unmount, rerender, props } = setup();
-    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open Agent One Profile" }));
+    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open One Profile" }));
     const childBack = vi.fn(() => true);
     const releaseChild = registerBackLayer({ pathname: "/one/wallet", depth: 2, back: childBack });
     try {
@@ -53,7 +53,7 @@ describe("Wallet card browser", () => {
     expect(screen.getByTestId("wallet-card-browser")).toHaveAttribute("data-mode", "all");
     expect(screen.queryByText("Live profile controls")).toBeNull();
     expect(unwindBackLayer("/one/wallet")).toBe(false);
-    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open Agent One Profile" }));
+    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open One Profile" }));
     rerender(<WalletCardBrowser {...props} active={false} />);
     expect(unwindBackLayer("/one/wallet")).toBe(false);
     unmount(); host.remove();
@@ -70,16 +70,16 @@ describe("Wallet card browser", () => {
     unmount(); host.remove();
   });
 
-  it("opens actual Agent One controls without selecting payment records or showing fake banking activity", () => {
+  it("opens actual One controls without selecting payment records or showing fake banking activity", () => {
     const { props, dock, host, unmount } = setup();
-    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open Agent One Referral" }));
+    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open One Referral" }));
     expect(screen.getByText("Live referral controls")).toBeVisible();
     expect(screen.queryByRole("region", { name: "Card finances" })).toBeNull();
     expect(props.onSelect).toHaveBeenCalledWith("agent-one-referral");
     expect(props.onRemove).not.toHaveBeenCalled();
     expect(screen.queryByTestId("wallet-demo-activity")).toBeNull();
     expect(screen.queryByText("Payment")).toBeNull();
-    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open Agent One Profile" }));
+    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open One Profile" }));
     expect(screen.getByText("Live profile controls")).toBeVisible();
     fireEvent.click(dock.getByRole("button", { hidden: true, name: "All (3)" }));
     expect(screen.queryByText("Live profile controls")).toBeNull();
@@ -88,16 +88,16 @@ describe("Wallet card browser", () => {
     unmount(); host.remove();
   });
 
-  it("keeps Agent One cards when a payment card is added and keeps payment details protected", () => {
+  it("keeps One cards when a payment card is added and keeps payment details protected", () => {
     const card: WalletCardSummary = { cardId: "saved-card", nickname: "My card", brand: "visa", last4: "9876", expiryMonth: 5, expiryYear: 2030, issuingRegion: "IN", createdAt: "" };
     const { props, dock, host, unmount, rerender } = setup([card], card.cardId);
-    expect(dock.getByRole("button", { hidden: true, name: "Open Agent One Profile" })).toBeInTheDocument();
+    expect(dock.getByRole("button", { hidden: true, name: "Open One Profile" })).toBeInTheDocument();
     fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open My card, ending 9876" }));
     expect(props.onSelect).toHaveBeenCalledWith("saved-card");
     expect(within(screen.getByTestId("wallet-selected-card")).getByTestId("wallet-card-face")).toHaveAttribute("data-revealed", "false");
     expect(screen.getByText("Protected details action")).toBeVisible();
     expect(screen.queryByText("Card recipients")).toBeNull();
-    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open Agent One Profile" }));
+    fireEvent.click(dock.getByRole("button", { hidden: true, name: "Open One Profile" }));
     rerender(<WalletCardBrowser {...props} selectedCardId={null} />);
     expect(screen.getByText("Live profile controls")).toBeVisible();
     fireEvent.click(dock.getByRole("button", { hidden: true, name: "All (4)" }));

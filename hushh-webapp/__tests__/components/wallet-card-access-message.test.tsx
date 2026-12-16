@@ -85,7 +85,7 @@ it("renders the authorized masked card face", async () => {
 });
 it("renders the live permitted Profile Card and removes it on expiry", async () => {
   const monotonic = vi.spyOn(performance, "now").mockReturnValue(1000);
-  vi.spyOn(artwork, "loadWalletCardArtwork").mockImplementation(async kind => readFileSync(join(process.cwd(), `public/wallet/artwork/${kind}-v3.svg`), "utf8"));
+  vi.spyOn(artwork, "loadWalletCardArtwork").mockImplementation(async kind => readFileSync(join(process.cwd(), `public/wallet/artwork/${kind}-v4.svg`), "utf8"));
   const blobs: Blob[] = [];
   vi.stubGlobal("URL", class extends URL {
     static createObjectURL = vi.fn((blob: Blob) => { blobs.push(blob); return "blob:permitted-profile"; });
@@ -102,7 +102,7 @@ it("renders the live permitted Profile Card and removes it on expiry", async () 
   expect(svg).not.toContain("data-wallet-qr");
   expect(svg).not.toContain("MEMBER SINCE");
   await act(async () => { fireEvent.load(face.querySelector("img")!); });
-  expect(screen.getByRole("img", { name: "Agent One Profile", exact: true })).toBeVisible();
+  expect(screen.getByRole("img", { name: "One Profile", exact: true })).toBeVisible();
   expect(screen.getByText("Product designer")).toBeVisible();
   expect(screen.getByText("alice@example.test")).toBeVisible();
   monotonic.mockReturnValue(3000);
