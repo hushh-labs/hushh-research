@@ -2,6 +2,7 @@ import { MAX_CALENDAR_ACCOUNTS, calendarAccountLimit } from "@/lib/calendar/cale
 import { reviewBoardBooking, type CalendarBoardBookingInput, type CalendarBoardBookingReview, type CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 export type { CalendarBoardBookingInput, CalendarBoardBookingReview, CalendarExecution } from "@/lib/calendar/calendar-board-booking";
 import {
+  captureConnectorCustodyScope,
   hasPrivateConnectorCustody,
   ownerUsesPrivateConnectorCustody,
   rememberPrivateConnectorCustody,
@@ -267,6 +268,7 @@ export class GoogleCalendarService {
     idToken: string,
     userId: string,
   ): Promise<GoogleCalendarStatus> {
+    const requireCurrent = captureConnectorCustodyScope();
     if (await ownerUsesPrivateConnectorCustody(userId)) {
       const own = await privateCalendarStatus();
       return hasPrivateConnectorCustody(userId) ? { ...own, private_agent_required: true } : own;
@@ -285,6 +287,7 @@ export class GoogleCalendarService {
       return { ...shared, account_limit: limit, ...((shared.accounts?.length ?? 0) > limit
         ? { over_limit: true, reason_code: "account_cap_exceeded" as const } : {}) };
     }
+    requireCurrent();
     rememberPrivateConnectorCustody(userId);
     return { ...(await privateCalendarStatus()), private_agent_required: true };
   }

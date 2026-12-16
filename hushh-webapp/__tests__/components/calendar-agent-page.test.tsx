@@ -1,6 +1,7 @@
 import { mocks } from "../fixtures/calendar-agent-page";
 import * as connections from "@/lib/services/private-google-connections";
 import { calendarAccountHash } from "@/lib/google/google-oauth-popup";
+import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -140,20 +141,43 @@ describe("CalendarAgentPage", () => {
   });
 
   it("ignores a late custody answer after the vault session changes", async () => {
+    // Pass the fixture's Shared-only seam and defer the actual hosting read.
     let finish!: (value: unknown) => void;
-    mocks.getPersonalAgentStatus.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mocks.getPersonalAgentStatus.mockResolvedValueOnce({ hostingMode: "byoc" })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected" });
     render(<CalendarAgentPage />);
     const connect = await waitForConnectButton();
     fireEvent.click(connect);
-    await waitFor(() => expect(connect).toBeDisabled());
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    expect(connect).toBeDisabled();
     advanceVaultSessionEpoch();
-    await act(async () => finish({ testHubExchangeSeam: true }));
+    await act(async () => finish({ hostingMode: "byoc" }));
     await waitFor(() => expect(connect).toBeEnabled());
+    expect(knownConnectorCustody("calendar-user")).toBeUndefined();
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(window.open).not.toHaveBeenCalled();
     expect(mocks.captureAttempt).not.toHaveBeenCalled();
     expect(mocks.startConnect).not.toHaveBeenCalled();
+  });
+
+  it.each(["vault", "principal"])("discards a Hub refusal from a retired %s session", async change => {
+    let refuse!: (error: Error) => void;
+    mocks.vaultOwnerToken = "synthetic-owner-capability";
+    mocks.startConnect.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected" });
+    render(<CalendarAgentPage />);
+    const connect = await waitForConnectButton();
+    fireEvent.click(connect);
+    await waitFor(() => expect(mocks.startConnect).toHaveBeenCalledOnce());
+    if (change === "vault") advanceVaultSessionEpoch();
+    else publishValidatedAuthSessionPrincipal({ firebaseUid: "calendar-user", ownerId: "calendar-user", accountGeneration: 1 });
+    await act(async () => refuse(new GoogleCalendarError("Private session required", "google_private_agent_required", 409)));
+    await waitFor(() => expect(connect).toBeEnabled());
+    expect(mocks.popup?.close).toHaveBeenCalled();
+    expect(knownConnectorCustody("calendar-user")).toBeUndefined();
+    expect(mocks.privateConnect).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("offers unlock after a late Hub custody refusal without starting the private flow", async () => {
