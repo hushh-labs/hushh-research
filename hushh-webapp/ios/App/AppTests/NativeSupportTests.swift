@@ -2824,11 +2824,37 @@ final class NativeSupportTests: XCTestCase {
         let shield = HushhSessionPrivacyShield.shared
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let host = try XCTUnwrap(scene.windows.compactMap { $0.rootViewController as? MyViewController }.first)
-        let documentDeadline = Date().addingTimeInterval(15)
-        while host.committedNativeDocumentId == nil && Date() < documentDeadline {
-            try await Task.sleep(nanoseconds: 100_000_000)
+        // Exercise the installed bridge and its document-start script without
+        // depending on the timing or navigation state of the app's launch page.
+        let webView = try XCTUnwrap(host.webView)
+        let priorDocument = host.committedNativeDocumentId
+        let marker = UUID().uuidString
+        let localURL = try XCTUnwrap(host.bridge?.config.localURL)
+        _ = try XCTUnwrap(webView.loadHTMLString("<title>\(marker)</title><p>Pane retirement</p>", baseURL: localURL))
+        // Back navigation can resurrect a retired document from WebKit's
+        // page cache. Restore a fresh packaged document even on test failure.
+        addTeardownBlock { @MainActor in
+            let fixture = host.committedNativeDocumentId
+            _ = try XCTUnwrap(webView.load(URLRequest(url: localURL)))
+            let restored = NSPredicate { _, _ in
+                guard let id = host.committedNativeDocumentId else { return false }
+                return id != fixture && id != priorDocument && webView.title != marker &&
+                    host.authorizesNativeDocument(id)
+            }
+            let ready = XCTNSPredicateExpectation(predicate: restored, object: webView)
+            let result = await XCTWaiter.fulfillment(of: [ready], timeout: 15)
+            XCTAssertEqual(result, .completed, "The packaged app must regain document authority")
         }
-        let currentDocument = try XCTUnwrap(host.committedNativeDocumentId, "The native host must commit its current document")
+        let committed = NSPredicate { _, _ in
+            guard let id = host.committedNativeDocumentId else { return false }
+            return id != priorDocument && host.authorizesNativeDocument(id) && webView.title == marker
+        }
+        let admitted = XCTNSPredicateExpectation(predicate: committed, object: webView)
+        await fulfillment(of: [admitted], timeout: 15)
+        let currentDocument = try XCTUnwrap(host.committedNativeDocumentId)
+        guard currentDocument != priorDocument, webView.title == marker else {
+            return XCTFail("The fixture did not acquire the new WebKit document")
+        }
         XCTAssertTrue(host.authorizesNativeDocument(currentDocument))
         let oldDocument = "public-retirement-old-\(UUID().uuidString)"
         shield.observeDocument(oldDocument)
@@ -2870,7 +2896,11 @@ final class NativeSupportTests: XCTestCase {
             }, error: { _ in XCTFail("NATIVE_COVERED_PANE_CANCEL_REFUSED"); cancellation.fulfill() }))
         installedPlugin.cancelContentPane(cancel)
         await fulfillment(of: [cancellation], timeout: 3)
-        let privacy = shield.snapshot().generation
+    }
+
+    @MainActor
+    func testContentPaneFenceRejectsLateReleaseAcrossDocumentReplacement() {
+        let privacy = HushhSessionPrivacyShield.shared.snapshot().generation
         let old = NativeContentPaneIdentity(document: "old-document", ownerEpoch: "owner", generation: 1, privacyGeneration: privacy)
         var firstDocument = NativeContentPaneFence()
         XCTAssertTrue(firstDocument.beginRetirement(old), "Cleanup may precede the first admitted acquisition")
