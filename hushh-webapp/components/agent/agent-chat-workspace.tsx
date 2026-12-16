@@ -40,7 +40,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import type { ChatHistorySearch } from "@/lib/agent/use-chat-history-search";
 import type { AgentChatSearchResult } from "@/lib/services/agent-chat-client";
 import type { HistoryPort } from "@/components/agent/native-history-presentation";
-import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, type AuthSessionOwnerSnapshot } from "@/lib/auth/session-owner";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { agentPkmCaptureJobKey, aggregateAgentPkmCaptures, createAgentPkmCaptureGuard, isAgentPkmCaptureRunning, isAgentPkmProcessingReady, resumedAgentPkmCaptureMessageId, shouldPresentAgentPkmCapture, shouldPublishAgentPkmCapture, type AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
 import {
@@ -1478,7 +1478,11 @@ export function AgentChatWorkspace({
     }
   }, []);
 
-  const draftTitleRef = useRef<string | null>(null);
+  const draftTitleRef = useRef<{
+    owner: AuthSessionOwnerSnapshot;
+    conversationId: string | null;
+    title: string;
+  } | null>(null);
   const chatSessionRef = useRef(new AgentChatSessionEpoch(() => {
     draftTitleRef.current = null;
     // Release only this retired session's local wait. Provider outcomes remain
@@ -6643,7 +6647,7 @@ export function AgentChatWorkspace({
   );
 
   const handleRenameConversation = useCallback(
-    async (targetConversationId: string, title: string) => {
+    async (targetConversationId: string, title: string, refreshHistory = true) => {
       const owner = snapshotValidatedAuthSessionOwner();
       const epoch = snapshotVaultSessionEpoch();
       const token = getVaultOwnerToken();
@@ -6651,6 +6655,8 @@ export function AgentChatWorkspace({
         toast.error("Vault access expired. Unlock again to continue.");
         throw new Error("VAULT_ACCESS_EXPIRED");
       }
+      // An explicit edit supersedes the draft title, even while the write is pending.
+      if (draftTitleRef.current?.conversationId === targetConversationId) draftTitleRef.current = null;
       const request = (historyActionRequest.current.get(targetConversationId) ?? 0) + 1;
       historyActionRequest.current.set(targetConversationId, request);
       const stillCurrent = () => request === historyActionRequest.current.get(targetConversationId) &&
@@ -6670,7 +6676,7 @@ export function AgentChatWorkspace({
             conversation.id === targetConversationId ? renamed : conversation,
           ),
         );
-        void loadConversationList(true).catch(() => undefined);
+        if (refreshHistory) void loadConversationList(true).catch(() => undefined);
         const revision = titleRevision(renamed.title_revision);
         if (revision && renamed.is_main_chat === false && renamed.undoable === true) {
           offerRenameUndo(targetConversationId, revision, stillCurrent);
@@ -8037,7 +8043,9 @@ export function AgentChatWorkspace({
           current: () => conversationIdRef.current,
           newDraft: (title) => {
             chatControlsRef.current.create();
-            draftTitleRef.current = title || null;
+            draftTitleRef.current = title && turnOwner && conversationIdRef.current === null
+              ? { owner: turnOwner, conversationId: null, title }
+              : null;
           },
           select: async (id) => {
             await chatControlsRef.current.select(id);
@@ -8199,24 +8207,31 @@ export function AgentChatWorkspace({
         };
       }
 
-      if (
-        toolEvent.actionId === "tasks.create" ||
-        toolEvent.actionId === "tasks.complete" ||
-        toolEvent.actionId === "tasks.remove"
-      ) {
+      if (toolEvent.actionId === "tasks.remove") {
+        // The Pod only proposed removal. A confirmation tap has no deletion receipt.
+        const summary = "I couldn’t remove this task from Chat.";
+        toast.error(summary);
+        return {
+          status: "failed",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: summary,
+        };
+      }
+
+      if (toolEvent.actionId === "tasks.create" || toolEvent.actionId === "tasks.complete") {
         const title = String(toolEvent.slots?.title ?? "").trim();
         const summary =
           toolEvent.actionId === "tasks.create"
             ? title
               ? `Task saved: ${title}.`
               : "Task saved."
-            : toolEvent.actionId === "tasks.complete"
-              ? title
-                ? `Marked complete: ${title}.`
-                : "Task updated."
-              : title
-                ? `Removed task: ${title}.`
-                : "Task removed.";
+            : title
+              ? toolEvent.slots.completed === false
+                ? `Reopened task: ${title}.`
+                : `Marked complete: ${title}.`
+              : "Task updated.";
         toast.success(summary);
         return {
           status: "succeeded",
@@ -8681,13 +8696,20 @@ export function AgentChatWorkspace({
       isOneStreamDraftRef.current &&
       !pinnedOneConversationIdRef.current;
     const turnConversationId = existingConversationId || crypto.randomUUID();
-    const draftTitle = !existingConversationId && !turnStartedInOneStreamDraft ? draftTitleRef.current : null;
-    draftTitleRef.current = null;
     const isMainChatTurn = Boolean(
       turnStartedInOneStreamDraft ||
         (pinnedOneConversationIdRef.current &&
           turnConversationId === pinnedOneConversationIdRef.current),
     );
+    // A failed first send still assigns an ID. Keep the reviewed title bound
+    // to that exact chat until its first successful reply or a newer rename.
+    const pendingTitle = draftTitleRef.current;
+    const draftTitle = pendingTitle && !isMainChatTurn &&
+      pendingTitle.conversationId === existingConversationId && pendingTitle.owner.userId === userId &&
+      isValidatedAuthSessionOwnerCurrent(pendingTitle.owner)
+      ? { ...pendingTitle, conversationId: turnConversationId }
+      : null;
+    draftTitleRef.current = draftTitle;
     if (turnStartedInOneStreamDraft) {
       pendingMainChatIdRef.current = turnConversationId;
       setPendingMainChatId(turnConversationId);
@@ -9377,7 +9399,12 @@ export function AgentChatWorkspace({
             // authoritative history once when the turn finishes.
             if (toolEvent.actionId === "chat.rename_conversation") {
               const receipt = chatRenameReceipt(toolEvent.slots);
-              if (receipt) renamedChats.set(receipt.id, receipt);
+              if (receipt) {
+                renamedChats.set(receipt.id, receipt);
+                if (draftTitle && draftTitleRef.current === draftTitle && draftTitle.conversationId === receipt.id) {
+                  draftTitleRef.current = null;
+                }
+              }
               return;
             }
             // Chat-first boundary: navigation directives (route.*, path === "route",
@@ -9878,16 +9905,21 @@ export function AgentChatWorkspace({
       // Ongoing turns in the canonical Main chat already updated local state and
       // cache; skip hammering the single-worker pod with a forced conversation
       // list reload on every turn.
-      if (draftTitle && preferredNameTurnCompleted && finalConversationId === turnConversationId &&
-          reviewIsCurrent() && !renamedChats.has(finalConversationId)) {
-        // A new draft has no durable id until the first successful turn.
-        // The existing rename path owns the subsequent history refresh.
-        void handleRenameConversation(finalConversationId, draftTitle).catch(() => undefined);
-      } else if (renamedChats.size || !isMainChatTurn || turnStartedInOneStreamDraft) {
+      // A retry can also rename another chat. Use one authoritative refresh
+      // after both writes so concurrent list requests cannot invalidate Undo.
+      const savingTitle = draftTitle && draftTitleRef.current === draftTitle &&
+        preferredNameTurnCompleted && draftTitle.conversationId === finalConversationId && reviewIsCurrent()
+        ? handleRenameConversation(finalConversationId, draftTitle.title, renamedChats.size === 0)
+            .catch(() => undefined)
+        : null;
+      if (renamedChats.size || (!savingTitle && (!isMainChatTurn || turnStartedInOneStreamDraft))) {
         const reportUnverified = () => {
           if (renamedChats.size && reviewIsCurrent()) toast.error("Could not verify the new title in Chat History.");
         };
-        void loadConversationList(true).then(rows => {
+        const history = savingTitle
+          ? savingTitle.then(() => reviewIsCurrent() ? loadConversationList(true) : [])
+          : loadConversationList(true);
+        void history.then(rows => {
           if (!reviewIsCurrent()) return;
           for (const { id, title, revision } of renamedChats.values()) {
             const chat = rows.find(row => row.id === id && row.title === title);
