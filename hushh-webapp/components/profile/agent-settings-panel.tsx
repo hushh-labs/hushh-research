@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
+import { Capacitor } from "@capacitor/core";
 import { ChevronRight } from "@/components/icons";
 import { CloudHostingHealth } from "./cloud-hosting-health";
 import { SettingsGroup, SettingsRow } from "@/components/profile/settings-ui";
@@ -57,6 +59,11 @@ export {
 export type { AgentSettingsController } from "./use-agent-settings-controller";
 
 export type AgentSettingsDetailView = "hosting-details" | "hosting-own-cloud" | "update-details" | null;
+
+const UatFirstToolReplay =
+  process.env.NEXT_PUBLIC_APP_ENV === "uat" && !process.env.NEXT_PUBLIC_HUSHH_NATIVE_RUNTIME_ATTESTATION
+    ? dynamic(() => import("./uat-first-tool-replay"), { ssr: false })
+    : null;
 
 export function AgentSettingsPanel({
   kind,
@@ -287,6 +294,11 @@ function AgentSettingsBody({
 
           {(mode === "hussh_pods" || mode === "byoc") && status?.state === "active" ? (
             <CircleAutoApprovePanel />
+          ) : null}
+          {UatFirstToolReplay && mode === "hussh_pods" && status?.state === "active" &&
+          typeof window !== "undefined" && window.location.origin === "https://uat.one.hussh.ai" &&
+          !Capacitor.isNativePlatform() ? (
+            <UatFirstToolReplay ownerId={userId} />
           ) : null}
         </div>
       );
