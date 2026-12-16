@@ -11,7 +11,7 @@ function OptionField({ label, value, options, onChange }: {
   label: string; value: string; options: { value: string; label: string }[]; onChange: (value: string) => void;
 }) {
   return <Select value={value} onValueChange={onChange}><SelectTrigger aria-label={label} className="h-9 min-h-9 min-w-0 w-full text-xs"><SelectValue /></SelectTrigger>
-    <SelectContent>{options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent></Select>;
+    <SelectContent data-one-type-scale="16-14-12">{options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent></Select>;
 }
 
 export function StockListToolbar({ query, setQuery, tier, setTier, sector, setSector, sectors, sources, activeSource, onSourceChange, actions }: {

@@ -272,7 +272,8 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
 
   const active = Boolean(review?.activeGrants.length || review?.incident?.grantIds.length);
   const finished = closed || (action === "sos_review" && Boolean(delivery)) ||
-    (action === "sos_stop" && Boolean(review) && !active);
+    (action === "sos_stop" && Boolean(review) && !active) ||
+    (action === "sms_contacts" && Boolean(status));
   useEffect(() => {
     if (allowReview) onFinished?.(finished);
   }, [allowReview, finished, onFinished]);
@@ -336,7 +337,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     }
     return true;
   }
-  const text = status || error || (action === "sms_contacts" ? closed ? "Cancelled." : busyKey ? "Updating emergency contacts…" : contactText : delivery ? [
+  const text = status || (error ? `${error}${action === "sos_review" && ready.length && !paused && !active ? " Reply yes or tap Try again to retry." : ""}` : "") || (action === "sms_contacts" ? closed ? "Cancelled." : busyKey ? "Updating emergency contacts…" : contactText : delivery ? [
     ...deliveryFacts(delivery).map(({ label, value }) => `${label}: ${value}.`),
     checkingEmail ? "Checking email delivery…" : delivery.emailError, delivery.error,
   ].filter(Boolean).join(" ") : closed ? "Cancelled." : !review ? "Checking your Save My Soul alert…"
@@ -350,13 +351,16 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   const showRoster = visibleRoster.length > 5 && !status && !error && !closed && !busyKey && !delivery && !contactEdit && (action === "sms_contacts" || (action === "sos_review" && !active && !paused));
   const displayedText = showRoster ? `${text}\n${rosterPage === null ? "Type “names” to see the contacts." : rosterDetails.text}` : text;
   useLocationConversationTurn({ onConversationReply, onConversationText }, allowReview ? displayedText : null, (reply) => {
-    if (!isCurrent() || !review || busy.current || closed || status || delivery || error) return false;
+    if (!isCurrent() || !review || busy.current || closed || status || delivery) return false;
     if (showRoster) {
       if (reply.trim().toLowerCase() === "names") { setRosterPage(0); return true; }
       const next = rosterPage === null ? null : nextLocationTextPage(reply, rosterDetails);
       if (next !== null) { setRosterPage(next); return true; }
     }
-    if (action === "sms_contacts") return reviewContactReply(reply);
+    if (action === "sms_contacts") {
+      if (error) setError(undefined);
+      return reviewContactReply(reply);
+    }
     if (action === "sos_stop" ? !active : active || !ready.length) return false;
     const decision = locationReviewDecision(reply);
     if (decision === "cancel") { close(); return true; }
@@ -367,6 +371,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       if (alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH) return false;
     }
     if (decision !== "confirm") return false;
+    setError(undefined);
     if (action === "sos_stop") void stop();
     else if (paused) {
       void run("device", async () => {
@@ -383,9 +388,10 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   if (onConversationText) return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
     {!hidden && allowReview && action === "sos_review" && review && !editing && !closed && !active && !paused && ready.length > 0 &&
-      !delivery && !status && !error && alertNote.length <= ONE_LOCATION_SHARE_NOTE_MAX_LENGTH
-      ? <LocationChatSend host={sendHost} label="Send Save My Soul alert" busy={Boolean(busyKey)}
-          onSend={() => { void send(alertNote || null, true); }} /> : null}
+      !delivery && !status && alertNote.length <= ONE_LOCATION_SHARE_NOTE_MAX_LENGTH
+      ? <LocationChatSend host={sendHost} label={error ? "Try again" : "Send Save My Soul alert"} busy={Boolean(busyKey)}
+          onSend={() => { setError(undefined); void send(alertNote || null, true); }}
+          onCancel={close} /> : null}
   </>;
   if (!allowReview || closed) return status || delivery ? <LocationChatActionCard model={{
     phase: "result", title: "Save My Soul", status, facts: delivery ? deliveryFacts(delivery) : undefined,

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import secrets
+import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Protocol
@@ -515,19 +516,33 @@ async def propose_send_message(
         msg_state = await _load_messages_state(owner)
         conversations = [c for c in (msg_state.get("conversations") or []) if isinstance(c, dict)]
         lookup_key = clean_thread or clean_recipient
-        matched, _ = _match_conversation(conversations, lookup_key)
+        matched, candidates = _match_conversation(conversations, lookup_key)
+        if matched is None and candidates:
+            return {
+                "status": "ambiguous",
+                "code": "MESSAGE_RECIPIENT_AMBIGUOUS",
+                "sent": False,
+                "message": "More than one person matches. Please specify the recipient.",
+            }
         if matched is not None:
             resolved_thread_id = str(matched.get("conversationId") or "") or resolved_thread_id
             resolved_person_ref = matched.get("peerPersonRef")
             resolved_name = str(matched.get("peerDisplayName") or resolved_name)
             can_send = bool(matched.get("canSend", True))
-    except Exception:  # noqa: BLE001 - best-effort recipient resolution
-        pass
+    except Exception:  # noqa: BLE001 - don't guess when the owner feed is unavailable
+        return {
+            "status": "unavailable",
+            "code": "MESSAGES_UNAVAILABLE",
+            "sent": False,
+            "message": "Messages are temporarily unavailable. Please try again.",
+        }
 
-    if not resolved_person_ref and clean_recipient:
+    if clean_recipient and not clean_thread:
         try:
             circle_state = await _load_circle_chat_state(owner)
             needle = clean_recipient.lower()
+            matches: dict[str, str] = {}
+            conflicting_refs: set[str] = set()
             for circle in circle_state.get("circles") or []:
                 if not isinstance(circle, dict):
                     continue
@@ -535,14 +550,35 @@ async def propose_send_message(
                     if not isinstance(member, dict) or member.get("isSelf"):
                         continue
                     mname = str(member.get("displayName") or "").strip()
-                    if mname.lower() == needle or needle in mname.lower():
-                        resolved_person_ref = member.get("personRef")
-                        resolved_name = mname
-                        break
-                if resolved_person_ref:
-                    break
+                    person_ref = str(member.get("personRef") or "").strip()
+                    if mname.lower() == needle and person_ref:
+                        matches[person_ref] = mname
+                    if person_ref and (
+                        mname.lower() == needle
+                        or (resolved_name.lower() != needle and needle in mname.lower())
+                    ):
+                        conflicting_refs.add(person_ref)
+            if resolved_person_ref:
+                conflicting_refs.add(str(resolved_person_ref))
+            if len(matches) > 1 or (resolved_person_ref and len(conflicting_refs) > 1):
+                return {
+                    "status": "ambiguous",
+                    "code": "MESSAGE_RECIPIENT_AMBIGUOUS",
+                    "sent": False,
+                    "message": "More than one person matches. Please specify the recipient.",
+                }
+            if not resolved_person_ref and matches:
+                resolved_person_ref, resolved_name = next(iter(matches.items()))
         except Exception:  # noqa: BLE001
             pass
+
+    if not resolved_person_ref:
+        return {
+            "status": "not_found",
+            "code": "MESSAGE_RECIPIENT_NOT_FOUND",
+            "sent": False,
+            "message": "I couldn't identify that person. Please choose a connected recipient.",
+        }
 
     if not can_send:
         return {
@@ -564,6 +600,7 @@ async def propose_send_message(
             "actionId": "messages.send_direct",
             "type": "messages.send_confirm",
             "proposalId": proposal_id,
+            "clientMessageId": str(uuid.uuid4()),
             "channel": "one_direct_message",
             "conversationId": resolved_thread_id,
             "recipientPersonRef": resolved_person_ref,

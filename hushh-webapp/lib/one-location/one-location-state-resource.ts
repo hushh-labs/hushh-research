@@ -255,6 +255,41 @@ export const OneLocationStateResource = {
     return true;
   },
 
+  /**
+   * Publish a confirmed outgoing request before background reconciliation.
+   * A later privacy/state mutation wins over an older in-flight response.
+   */
+  mergeCreatedRequest(
+    userId: string,
+    request: OneLocationAccessRequest,
+    expectedRevision: number,
+    expectedOwnerUserId: string,
+  ): boolean {
+    if (
+      !request || typeof request.id !== "string" || !request.id.trim() ||
+      request.requesterUserId !== userId || typeof request.ownerUserId !== "string" || !request.ownerUserId.trim() ||
+      request.ownerUserId === userId || request.ownerUserId !== expectedOwnerUserId ||
+      !["pending", "approved", "denied", "cancelled", "expired"].includes(request.status) ||
+      revisionFor(userId) !== expectedRevision
+    ) return false;
+    const current = this.readPresentation(userId);
+    if (!current || !Array.isArray(current.requests)) return false;
+    const previous = current.requests.find((row) => row.id === request.id);
+    // A delayed creation response must not resurrect an already resolved ask.
+    if (previous && previous.status !== "pending" && request.status === "pending") return false;
+    if (
+      previous && typeof previous.requestRevision === "number" &&
+      typeof request.requestRevision === "number" &&
+      previous.requestRevision > request.requestRevision
+    ) return false;
+    const requests = previous
+      ? current.requests.map((row) => row.id === request.id ? { ...row, ...request } : row)
+      : [request, ...current.requests];
+    this.invalidate(userId);
+    this.write(userId, { ...current, requests });
+    return true;
+  },
+
   load(
     userId: string,
     loader: () => Promise<OneLocationState>,

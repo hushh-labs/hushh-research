@@ -256,6 +256,18 @@ describe("describeDirectiveForOwner", () => {
 });
 
 describe("native action review", () => {
+  it("reviews the resolved recipient and exact text before sending a message", () => {
+    const clientMessageId = "11111111-1111-4111-8111-111111111111";
+    expect(nativeActionReview("messages.send_direct", {
+      recipientPersonRef: " person-123 ", recipientName: " Alex ", body: " Hello Alex ", clientMessageId,
+    })).toEqual({ summary: "Send a message to Alex?", details: [{ label: "Message", value: "Hello Alex" }] });
+    for (const value of [null, "", "  ", [], {}]) {
+      expect(nativeActionReview("messages.send_direct", { recipientPersonRef: value, recipientName: "Alex", body: "Hello", clientMessageId })).toBeNull();
+      expect(nativeActionReview("messages.send_direct", { recipientPersonRef: "person-123", recipientName: value, body: "Hello", clientMessageId })).toBeNull();
+      expect(nativeActionReview("messages.send_direct", { recipientPersonRef: "person-123", recipientName: "Alex", body: value, clientMessageId })).toBeNull();
+      expect(nativeActionReview("messages.send_direct", { recipientPersonRef: "person-123", recipientName: "Alex", body: "Hello", clientMessageId: value })).toBeNull();
+    }
+  });
   it("uses the exact replacement for both preview and execution", () => {
     const markdown = "One\n  Two  ";
     const slots = { file_name: "style.md", content_or_patch: markdown, summary: "Other text" };

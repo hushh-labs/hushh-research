@@ -127,7 +127,7 @@ export function BookingLinkDialog({
   };
 
   return <Dialog modal open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-connect-type-scale="page"
+    <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page"
       onCloseAutoFocus={event => { event.preventDefault(); onRestoreFocus(); }}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
       {link ? <LinkReady key={link.id} link={link} startSharing={startSharing} onClose={onClose} /> : <>

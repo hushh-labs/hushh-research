@@ -826,7 +826,6 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
     vaultOwnerToken: "token", includeSos: false, includePublicLinks: true,
   }));
   expect(await screen.findByText(/Stopped 2 live shares/)).toBeTruthy();
-
   // Safety negative control: emergency_share (SMS / Save My Soul) must NOT auto-execute on mount.
   render(<LocationChatActionPanel proposal={{ id: "sms-emergency-1", action: "emergency_share", durationHours: 1 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(OneLocationService.startEmergencyOverride).not.toHaveBeenCalled();
@@ -843,6 +842,8 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
     pausedUntil: "2090-01-01T12:00:00.000Z", isPaused: true,
   });
   render(<LocationChatActionPanel proposal={{ id: "pause-2h", action: "pause_updates", durationHours: 2 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  expect(pauseLocationUpdates).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Pause updates" }));
   await waitFor(() => expect(pauseLocationUpdates).toHaveBeenCalledWith("token", 2));
   expect(resumeLocationUpdates).not.toHaveBeenCalled();
 });
@@ -925,10 +926,12 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   expect(parsedDep?.geofenceTrigger).toBe("check_in_on_departure");
   expect(parsedDep?.checkInMessage).toBe("Left office");
 
-  // LOC-056: Safe stop SOS
+  // LOC-056: Safe stop SOS (explicit confirmation required)
   render(<LocationChatActionPanel proposal={{ id: "sos-stop-1", action: "sos_stop" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  expect(OneLocationService.stopEmergencySos).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Stop Save My Soul" }));
   await waitFor(() => expect(OneLocationService.stopEmergencySos).toHaveBeenCalledWith("token"));
-  expect(screen.getByText(/Trusted contacts notified you are safe/)).toBeTruthy();
+  expect(await screen.findByText(/Trusted contacts notified you are safe/)).toBeTruthy();
 
   // LOC-059: Dry-run Save My Soul test requires explicit tap and sends no location
   render(<LocationChatActionPanel proposal={{ id: "sos-test-1", action: "sos_test" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);

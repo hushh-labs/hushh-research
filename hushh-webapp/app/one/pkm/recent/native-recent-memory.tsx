@@ -76,7 +76,7 @@ export function NativeRecentMemory() {
       <NativeTestBeacon routeId={ROUTES.PKM_RECENT} marker="native-route-pkm-recent"
         authState={model.signedIn ? "authenticated" : model.authLoading ? "pending" : "anonymous"}
         dataState={model.nativeDataState} errorCode={model.nativeDataState === "error" ? "pkm_memory_unavailable" : null} />
-      {!presentation.status.held && (phase === "checking" || admissionPending) && <p role="status">Opening Memory…</p>}
+      {!presentation.status.held && (phase === "checking" || admissionPending) && <p role="status" data-one-type-role="caption">Opening Memory…</p>}
     </>}
   </>;
 }

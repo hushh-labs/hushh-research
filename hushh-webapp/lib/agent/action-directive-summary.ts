@@ -204,8 +204,29 @@ export function coreFileReplacement(slots: Record<string, unknown>) {
   return { fileName, markdown } as const;
 }
 
+/** Review and sending must use the same resolved person and message. */
+export function directMessageProposal(slots: Record<string, unknown>) {
+  const personRef = slots.recipientPersonRef ?? slots.recipient_person_ref;
+  const name = slots.recipientName ?? slots.recipient_name;
+  const body = slots.body;
+  const clientMessageId = slots.clientMessageId ?? slots.client_message_id;
+  if (typeof personRef !== "string" || !personRef.trim() ||
+      typeof name !== "string" || !name.trim() ||
+      typeof body !== "string" || !body.trim() ||
+      typeof clientMessageId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientMessageId)) return null;
+  return { personRef: personRef.trim(), name: name.trim(), body: body.trim(), clientMessageId };
+}
+
 /** A label alone cannot authorize a write from a completed native turn. */
 export function nativeActionReview(actionId: string, slots: Record<string, unknown>) {
+  if (actionId === "messages.send_direct") {
+    const message = directMessageProposal(slots);
+    if (message) return {
+      summary: `Send a message to ${message.name}?`,
+      details: [{ label: "Message", value: message.body }],
+    };
+  }
   const navigation = chatNavigation(actionId, slots);
   if (navigation?.kind === "new") {
     return {
