@@ -45,14 +45,31 @@ def test_mail_routing_has_one_owner_per_request_kind():
     assert "Times in message text require no clock or Calendar lookup" in composed
     assert "recipient_names" in composed
     assert "searching across all connected mailboxes by default" in composed
-    assert "unless the person explicitly asks for saved receipts" in composed
+    assert "unless the person explicitly asks for saved receipts" not in composed
+    assert "purchase history or recorded invoice status" in composed
+    assert "Ask before widening to Mail" in composed
     assert "list_recent_receipts on device when offered" in composed
     assert "receipt_spending for totals" in composed
-    assert "Never infer payment or widen to Mail" in composed
+    assert "Never infer payment." in composed
     assert "Bank spending uses Finance" not in composed
     # Regression: "bills due" briefs went to ask_email_agent while bills belonged to the
     # receipt functions, so the same question had two owners.
     assert "bills due" not in composed
+
+
+def test_draft_waits_for_requested_attachment_even_with_a_known_recipient():
+    composed = _typed_chat_instruction()
+    assert "For new mail call open_gmail_email_draft first." not in composed
+    assert "For ordinary mail call open_gmail_email_draft directly" in composed
+    assert "resolve requested attachments with authorized tools or ask the owner" in composed
+
+    # The draft tool can also be offered without direct mailbox reads.
+    draft = FunctionTool(agent_tree.open_gmail_email_draft)._get_declaration()
+    description = " ".join(draft.description.split())
+    assert "Before drafting, even with an address" in description
+    assert "authorized lookup" in description and "ask the owner to choose" in description
+    assert "exact verified Drive file ID in drive_file_id" in description
+    assert "drive_file_id" not in draft.parameters_json_schema["required"]
 
 
 @pytest.mark.parametrize("split_clock", [True, False])
@@ -74,7 +91,9 @@ def test_mail_admission_precedes_provider_and_clock_guidance(monkeypatch, split_
     monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: True)
     direct = mail_cues()
     assert "call ask_email_agent alone first" in direct
-    assert "Only when a direct receipt tool needs a relative date range" in direct
+    assert "For device receipt dates without a turn clock, call get_current_time first" in direct
+    assert "utc_fallback" in direct and "ask for the owner's timezone" in direct
+    assert direct.count("list_recent_receipts") == 1
     assert "Never precompute dates for ask_email_agent" in direct
     assert "gmail_search_mail" in direct
 
@@ -82,15 +101,27 @@ def test_mail_admission_precedes_provider_and_clock_guidance(monkeypatch, split_
     specialist = mail_cues()
     assert "For Mail reads use ask_email_agent if available" in specialist
     assert "gmail_search_mail" not in specialist and "propose_gmail_todo" not in specialist
-    assert "direct receipt tool" not in specialist
+    assert "For device receipt dates" not in specialist
 
     state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = ["gmail"]
     monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: False)
     paused = mail_cues()
     assert MAIL_READ_DISABLED in paused
     assert "without calling any tool" in paused and "connector setup" in paused
-    assert "gmail_search_mail" not in paused and "direct receipt tool" not in paused
+    assert "gmail_search_mail" not in paused and "For device receipt dates" not in paused
     assert "list_recent_receipts" not in paused and "list_recent_receipts" not in specialist
+
+
+def test_finance_skill_preserves_the_typed_receipt_source_boundary():
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    finance = next(s for s in load_one_domain_skills() if s.name == "finance-and-wallet")
+    assert "purchase history or recorded invoice status" in finance.instructions
+    old_rule = "only when the owner explicitly asks about their saved receipt snapshot"
+    assert old_rule not in finance.instructions
+    assert "receipt_functions_required" in finance.instructions
+    assert "Ask before switching to Mail" in finance.instructions
+    assert "utc_fallback" in finance.instructions
 
 
 def test_owner_clock_grounds_receipt_periods_in_the_declared_zone():
@@ -98,6 +129,7 @@ def test_owner_clock_grounds_receipt_periods_in_the_declared_zone():
     line = owner_clock_line("Asia/Kolkata", now=now)
     assert "Today is Thursday 2026-10-29 in Asia/Kolkata" in line
     assert "end at 2026-10-30" in line
+    assert "get_current_time" not in line
     # Negative control: an unusable zone never invents a date.
     assert "get_current_time" in owner_clock_line("Not/AZone", now=now)
     assert "Today is" not in owner_clock_line("", now=now)

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  calendarAccountHash,
   clearGoogleOAuthAttempt,
   consumeStoredGoogleOAuthPopupSettlement,
   openGoogleOAuthPopup,
@@ -103,6 +104,23 @@ describe("openGoogleOAuthPopup", () => {
       isGoogleOAuthPopupSettlement({ ...settlement, service: "drive" }),
     ).toBe(false);
   });
+  it("stores only an attempt-bound hint for an added Calendar account", async () => {
+    const attempt = {
+      version: 1 as const, attemptId: "synthetic-calendar-attempt", ownerId: "owner",
+      service: "calendar" as const, calendarAdditional: true as const, startedAt: Date.now(),
+    };
+    vi.spyOn(window, "close").mockImplementation(() => undefined);
+    const hash = await calendarAccountHash(attempt, "secondary");
+    expect(await calendarAccountHash({ ...attempt, ownerId: "other" }, "secondary")).not.toBe(hash);
+    expect(await calendarAccountHash({ ...attempt, attemptId: "another-attempt" }, "secondary")).not.toBe(hash);
+    settleGoogleOAuthPopup(attempt, "succeeded", undefined, hash);
+    const result = consumeStoredGoogleOAuthPopupSettlement(attempt.attemptId);
+    expect(result?.calendarAccountHash).toBe(hash);
+    expect(JSON.stringify(result)).not.toContain("secondary");
+    expect(isGoogleOAuthPopupSettlement({ ...result, calendarAccountHash: "secondary" })).toBe(false);
+    expect(isGoogleOAuthPopupSettlement({ ...result, service: "gmail_read" })).toBe(false);
+  });
+
   it("persists and consumes one callback-owned terminal marker", () => {
     const attempt = {
       version: 1 as const,

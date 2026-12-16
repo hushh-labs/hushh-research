@@ -97,3 +97,51 @@ async def test_drive_mcp_missing_grant_does_not_misrepresent_selected_file_conne
     assert result["status"] == "permission_required"
     assert "selected-file library in Connectors is separate" in result["message"]
     assert "private provider detail" not in str(result)
+
+
+@pytest.mark.parametrize(
+    "code,expected",
+    [
+        ("PROVIDER_UNREACHABLE", "unavailable"),
+        ("CREDENTIALS_UNAVAILABLE", "unavailable"),
+        ("LEVEL_UNSUPPORTED", "unavailable"),
+        ("NEEDS_REAUTH", "permission_required"),
+        ("NOT_CONNECTED", "permission_required"),
+        ("SCOPE_NOT_GRANTED", "permission_required"),
+    ],
+)
+@pytest.mark.parametrize("operation", ["discover", "read"])
+async def test_pod_drive_token_failure_requires_evidence_before_reconnect(
+    monkeypatch, tmp_path, operation, code, expected
+):
+    from hushh_mcp.one_adk.history_projection import _safe_workspace_connector_setup_descriptor
+    from hushh_mcp.one_adk.workspace_mcp_tools import discover_workspace_tools
+    from tests import pod_connector_harness as h
+
+    _, tokens, google = h.install(
+        monkeypatch, tmp_path, connectors={"drive": h.credential("drive", h.SCOPES["drive"])}
+    )
+    try:
+        # FakeTokens raises the production ConnectorTokenError at the real token boundary.
+        tokens.refuse["drive"] = code
+        if operation == "discover":
+            result = await discover_workspace_tools("drive", h.tool_context())
+            response = SimpleNamespace(name="discover_workspace_tools", response=result)
+            card = _safe_workspace_connector_setup_descriptor(
+                None, selected_parts=[SimpleNamespace(function_response=response)]
+            )
+            if expected == "unavailable":
+                assert card is None
+            else:
+                assert card["content"] == {"provider": "drive", "status": "connect_required"}
+        else:
+            result = await drive_tools.read_google_drive("list_recent_files", {}, h.tool_context())
+        assert result["status"] == expected
+        assert code not in str(result)
+        assert "tools" not in result and "result" not in result
+        if expected == "unavailable":
+            assert "connect" not in result["message"].lower()
+        assert tokens.asks == [("drive", "read")]
+        assert google.requests == []
+    finally:
+        h.uninstall()

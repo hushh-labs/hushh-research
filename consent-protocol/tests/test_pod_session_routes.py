@@ -109,7 +109,12 @@ class Subject:
 
 
 @pytest.fixture
-async def pod(tmp_path, monkeypatch, hub_key):
+def pod_environment():
+    return "dev"
+
+
+@pytest.fixture
+async def pod(tmp_path, monkeypatch, hub_key, pod_environment):
     """A pod app with the session router, the wall and a live local authority."""
     # The shared SlowAPI limiter also serves other route tests in this worker.
     # Keep their TestClient admission traffic from exhausting this fixture's
@@ -128,7 +133,7 @@ async def pod(tmp_path, monkeypatch, hub_key):
         dek=DEK,
         pod_key_id=POD_KEY_ID,
         pod_public_key=POD_PUBLIC_KEY,
-        environment="dev",
+        environment=pod_environment,
     )
     psa.set_active_session_authority(authority)
     pod_config.set_active_pod_config(None)
@@ -150,7 +155,9 @@ async def pod(tmp_path, monkeypatch, hub_key):
     monkeypatch.setenv("HUSSH_POD_TURN_ENABLED", "true")
     monkeypatch.setattr(pod_agui_context, "_projection", None)
     from api.routes.one.pod_chat_tasks import router as tasks_router
+    from api.routes.one.pod_first_tool_replay import router as replay_router
 
+    app.include_router(replay_router)
     app.include_router(tasks_router)
     app.include_router(chat_router)
     app.add_middleware(ChatKeyMiddleware)
@@ -898,6 +905,63 @@ async def test_private_chat_recovers_with_owner_key_and_refuses_device_or_other_
     assert client.get(path, headers=headers).status_code == 200
 
 
+@pytest.mark.parametrize("pod_environment", ["uat", "dev"])
+async def test_signed_first_tool_replay(pod, pod_environment, monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    from api.routes.one import pod_first_tool_replay as replay
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    monkeypatch.setenv("HUSSH_SENTINEL_VERTEX_PROJECT", "hushh-pda-uat")
+    monkeypatch.setenv("HUSSH_POD_IMAGE_TAG", f"uat-{'a' * 40}-12345-1")
+    monkeypatch.setenv("ACE_SANDBOX_ID", "sandbox-fixture")
+    monkeypatch.setenv("ACE_SANDBOX_REVISION", "replay-fixture")
+    monkeypatch.delenv("CONTAINER_APP_NAME", raising=False)
+    managed = Mock(return_value=None)
+    selection = AsyncMock(return_value=("list_active_grants", "b" * 64))
+    monkeypatch.setattr(replay, "_managed_model", managed)
+    monkeypatch.setattr(replay, "_selection", selection)
+    client = pod["client"]
+    path = "/api/one/pod/first-tool-replay"
+    body = {"case_id": "consent.stop_sharing_finances", "attempt": 1}
+    key = {"X-Hussh-Chat-Key": "hck1." + (b"c" * 32).hex()}
+
+    def admit(name, platform="web", scopes=None):
+        subject = Subject(f"tdv_replay_{name}", platform)
+        binding = {**subject.binding(scopes=scopes), "environment": pod_environment}
+        return _auth(_admit(client, subject, binding))
+
+    owner = admit("owner")
+    headers = {**owner, **key}
+    if pod_environment == "dev":
+        # A UAT deployment cannot authorize a different environment's session.
+        assert client.post(path, headers=headers, json=body).status_code == 403
+        managed.assert_not_called()
+        selection.assert_not_awaited()
+        return
+
+    for refused in (
+        owner,
+        {**admit("device", "macos"), **key},
+        {**admit("reader", scopes=[psa.SCOPE_PKM_READ]), **key},
+        {**admit("status", scopes=[psa.SCOPE_POD_STATUS]), **key},
+    ):
+        response = client.post(path, headers=refused, json=body)
+        assert response.status_code == 403, response.text
+    with monkeypatch.context() as changed:
+        changed.setenv("HUSHH_DEPLOY_ENV", "dev")
+        assert client.post(path, headers=headers, json=body).status_code == 404
+    managed.assert_not_called()
+    selection.assert_not_awaited()
+
+    response = client.post(path, headers=headers, json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["first_tool"] == "list_active_grants"
+    assert response.json()["tools_executed"] == 0
+    managed.assert_called_once_with()
+    selection.assert_awaited_once_with(body["case_id"])
+
+
 async def test_direct_chat_task_admission_and_recovery(pod, monkeypatch):
     from uuid import uuid4
 
@@ -1034,6 +1098,11 @@ async def test_rename_and_single_use_undo_bind_current_owner_chat_and_title(pod,
             PodChatSessionAccess(USER, owner.sessions, owner.require_access)
         ):
             result = await rename_chat("secondary", "Plans", ctx)
+            previous_head = len(await pod["log"].replay())
+            repeated = await rename_chat("secondary", "Plans", ctx)
+            assert len(await pod["log"].replay()) == previous_head
+            assert repeated["undoable"] is False
+            assert repeated["directive"]["payload"]["titleRevision"] is None
         assert result["status"] == "ok" and result["undoable"]
         receipt = result["directive"]["payload"]
         assert receipt["previousTitle"] == "Generated title"
@@ -1045,6 +1114,16 @@ async def test_rename_and_single_use_undo_bind_current_owner_chat_and_title(pod,
 
     def change(chat="secondary", **kwargs):
         return client.patch(endpoint + chat, headers=headers, json=kwargs)
+
+    # No-op submissions must not reissue the prior action's Undo.
+    for fields in ({"title": " Plans "}, {"title": "Plans", "category": "work"}):
+        unchanged = change(**fields).json()
+        assert unchanged["title"] == "Plans"
+        if "category" in fields:
+            assert unchanged["category"] == fields["category"]
+        assert unchanged["title_revision"] is None and unchanged["undoable"] is False
+    listed = client.get(endpoint + USER, headers=headers).json()["conversations"]
+    assert next(row for row in listed if row["id"] == "secondary")["title_revision"] == revision
 
     undo = {"undo_title_revision": revision}
     assert change("other", **undo).status_code == 409

@@ -656,6 +656,69 @@ class TestAgentTreeShape:
         assert "Submit Verification Code => phone_mandate.submit_code" not in instruction
         assert "Never claim success until the correlated browser settlement" in instruction
 
+    @pytest.mark.parametrize(
+        ("surface", "expected"),
+        [
+            (None, True),
+            ("text", True),
+            ("voice", False),
+            ("scheduled", False),
+            ("scheduled_task", False),
+            ("typed_chat", False),
+        ],
+    )
+    def test_finance_guidance_respects_the_active_surface(self, surface, expected):
+        state = {} if surface is None else {_tree.STATE_EXECUTION_SURFACE: surface}
+        blocks = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert ("FINANCE OUTSIDE CHAT" in blocks.context) is expected
+        if expected:
+            assert "start_app_goal (analysis.start)" in blocks.context
+            assert "only with owner authorization" in blocks.context
+        state[STATE_USER_ID] = "owner"
+        signed_in = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert ("FINANCE OUTSIDE CHAT" in signed_in.context) is expected
+        assert signed_in.static_instruction == blocks.static_instruction
+
+    @pytest.mark.parametrize("surface", [None, "text"])
+    @pytest.mark.parametrize("packet", ["", "Portfolio: synthetic holdings"])
+    def test_generic_finance_discovery_defers_to_declared_packet(self, surface, packet):
+        state = {STATE_USER_ID: "owner", STATE_PKM_CONTEXT: packet}
+        if surface is not None:
+            state[_tree.STATE_EXECUTION_SURFACE] = surface
+        blocks = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert "start_app_goal (analysis.start)" in blocks.context
+        assert "Use market quotes for prices" in blocks.context
+        assert "read_my_pkm_domain_summary" not in blocks.context
+        if packet:
+            assert "Do not call read_my_pkm_domain_summary" in blocks.instruction
+        else:
+            assert "NO OWNER INFORMATION THIS TURN" in blocks.instruction
+
+    def test_drive_lookup_guidance_is_limited_to_unknown_access(self, monkeypatch):
+        from hushh_mcp.one_adk import prompt_kernel
+        from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
+
+        monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: True)
+        state = {_tree.STATE_EXECUTION_SURFACE: "typed_chat", _tree.STATE_USER_ID: "owner"}
+
+        def cue(*, pod=False):
+            return _tree.build_one_instruction_blocks(
+                SimpleNamespace(state=state), is_pod_mode=pod
+            ).context
+
+        hint = "discover_workspace_tools"
+        assert hint in cue() and "if offered" in cue()
+        assert hint in cue(pod=True) and "if offered" in cue(pod=True)
+        assert "call ask_documents_agent" in cue(pod=True)
+        state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = []
+        assert hint not in cue() and hint not in cue(pod=True)
+        state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = ["drive"]
+        assert hint not in cue() and hint not in cue(pod=True)
+        del state[STATE_CONNECTED_WORKSPACE_PROVIDERS]
+        monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: False)
+        assert hint not in cue()
+        assert "DRIVE READ ADMISSION: disabled" in cue()
+
     def test_runtime_instruction_keeps_exact_provider_actions_intelligence_driven(self):
         instruction = _one_runtime_instruction(
             SimpleNamespace(
@@ -6660,7 +6723,7 @@ async def test_every_email_proposal_is_refused_and_never_executed(payload):
     assert not any(key.startswith(_STATE_PENDING_DIRECTIVE) for key in context.state)
 
 
-def test_one_routes_gmail_receipts_live_and_keeps_saved_snapshot_explicit():
+def test_one_routes_receipts_by_requested_source():
     enabled = _one_runtime_instruction(
         SimpleNamespace(
             state={
@@ -6672,8 +6735,9 @@ def test_one_routes_gmail_receipts_live_and_keeps_saved_snapshot_explicit():
     )
     assert "MAIL READ ADMISSION: enabled" in enabled
     assert "ask_email_agent" in enabled
-    assert "Gmail receipts and invoices also use" in enabled
-    assert "unless the person explicitly asks for saved receipts" in enabled
+    assert "explicit searches for receipt or invoice emails" in enabled
+    assert "purchase history or recorded invoice status" in enabled
+    assert "list_recent_receipts on device when offered" in enabled
     assert "#one-mail-read-N" in enabled
     assert "never ask_email_agent, an inbox search or memory arithmetic" not in enabled
     # With Mail chat reads off (voice, signed out), nothing about receipts is promised.
@@ -6682,6 +6746,7 @@ def test_one_routes_gmail_receipts_live_and_keeps_saved_snapshot_explicit():
     )
     assert "MAIL READ ADMISSION: disabled" in disabled
     assert "saved receipt memory" not in disabled
+    assert "list_recent_receipts" not in disabled
     assert "Search receipts, invoices and bills live" in _tree.ask_email_agent.__doc__
 
 

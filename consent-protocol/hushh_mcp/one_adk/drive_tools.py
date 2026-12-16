@@ -60,6 +60,19 @@ async def _owner(tool_context: ToolContext) -> str | None:
     return user_id if await validate_first_party_owner_token(user_id, token) else None
 
 
+def _pod_access_failure(error: DriveOAuthError) -> dict[str, str]:
+    # Only grant failures should create a Connect card in live or restored chat.
+    if (error.status_code, str(error)) in {
+        (401, "reconnect_required"),
+        (403, "insufficient_scope"),
+    }:
+        return {
+            "status": "permission_required",
+            "message": "Check Google Drive access and reading permission in Connectors.",
+        }
+    return {"status": "unavailable", "message": "Drive access could not be checked right now."}
+
+
 async def discover_google_drive_tools(tool_context: ToolContext) -> dict[str, Any]:
     """Find the currently available official Drive read tools and their input schemas.
 
@@ -80,7 +93,9 @@ async def discover_google_drive_tools(tool_context: ToolContext) -> dict[str, An
                 for tool in await _service().discover_for_owner(user_id=user_id)
                 if tool.get("name") in REST_TOOLS
             ]
-    except DriveOAuthError:
+    except DriveOAuthError as error:
+        if pod_mode():
+            return _pod_access_failure(error)
         return {
             "status": "permission_required",
             "message": "Connect live Drive access to search files.",
@@ -127,6 +142,8 @@ async def read_google_drive(
             "message": "Drive could not complete that read.",
         }
     except DriveOAuthError as error:
+        if pod_mode():
+            return _pod_access_failure(error)
         if error.status_code == 403:
             return {
                 "status": "permission_required",

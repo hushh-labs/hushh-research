@@ -47,7 +47,19 @@ export type GoogleOAuthPopupSettlement = {
   service: GoogleOAuthPopupService;
   outcome: "succeeded" | "cancelled" | "failed";
   message?: string;
+  calendarAccountHash?: string;
 };
+
+// The storage fallback carries no account identifier. This hint selects a row
+// from the opener's fresh owner-scoped status, never a permission.
+export async function calendarAccountHash(
+  attempt: Pick<GoogleOAuthPopupAttempt, "attemptId" | "ownerId">,
+  accountId: string,
+): Promise<string> {
+  const data = JSON.stringify([attempt.attemptId, attempt.ownerId, accountId]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(data));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
 
 function validId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9_-]{8,96}$/.test(value);
@@ -212,6 +224,9 @@ export function isGoogleOAuthPopupSettlement(
     (item.service === "gmail_send" || item.service === "gmail_read" ||
       item.service === "calendar") &&
     validId(item.attemptId) &&
+    (item.calendarAccountHash === undefined ||
+      (item.service === "calendar" && item.outcome === "succeeded" &&
+        typeof item.calendarAccountHash === "string" && /^[a-f0-9]{64}$/.test(item.calendarAccountHash))) &&
     ["succeeded", "cancelled", "failed"].includes(String(item.outcome))
   );
 }
@@ -220,6 +235,7 @@ export function settleGoogleOAuthPopup(
   attempt: GoogleOAuthPopupAttempt,
   outcome: GoogleOAuthPopupSettlement["outcome"],
   message?: string,
+  accountHash?: string,
 ): void {
   const settlement: GoogleOAuthPopupSettlement = {
     schemaVersion: 1,
@@ -228,6 +244,8 @@ export function settleGoogleOAuthPopup(
     service: attempt.service,
     outcome,
     ...(message ? { message } : {}),
+    ...(attempt.service === "calendar" && attempt.calendarAdditional && outcome === "succeeded" &&
+      accountHash && /^[a-f0-9]{64}$/.test(accountHash) ? { calendarAccountHash: accountHash } : {}),
   };
   try {
     window.opener?.postMessage(settlement, window.location.origin);

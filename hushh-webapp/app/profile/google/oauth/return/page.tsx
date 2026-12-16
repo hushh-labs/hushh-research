@@ -15,6 +15,7 @@ import {
 import { consumeCalendarSetupOAuthReturn, markCalendarMeetingOAuthReturn } from "@/lib/calendar/calendar-oauth-journey";
 import {
   clearGoogleOAuthAttempt,
+  calendarAccountHash,
   hasCalendarMeetingFileGrant,
   readGoogleOAuthPopupAttempt,
   settleGoogleOAuthPopup,
@@ -315,7 +316,7 @@ function GoogleOAuthReturnContent() {
           )),
       );
     };
-    const settleSuccess = () => {
+    const settleSuccess = (accountHash?: string) => {
       if (!current || authority.current.generation !== active.generation)
         return;
       if (terminalOutcomeRecorded.current) return;
@@ -330,7 +331,8 @@ function GoogleOAuthReturnContent() {
         route_id: "one_calendar", action: "connected", result: "success",
       });
       if (attempt && !isSameWindowCalendar) {
-        settleGoogleOAuthPopup(attempt, "succeeded");
+        if (accountHash) settleGoogleOAuthPopup(attempt, "succeeded", undefined, accountHash);
+        else settleGoogleOAuthPopup(attempt, "succeeded");
         watchPopupWindow({ attempt, ownerId: active.ownerId, outcome: "succeeded", returnToSetup: active.returnToSetup });
       } else {
         router.replace(
@@ -339,7 +341,7 @@ function GoogleOAuthReturnContent() {
       }
     };
     void active.result
-      .then((completed) => {
+      .then(async (completed) => {
         if (!current || authority.current.generation !== active.generation)
           return;
         const verified = attempt?.service === "gmail_read"
@@ -351,7 +353,19 @@ function GoogleOAuthReturnContent() {
           );
           return;
         }
-        settleSuccess();
+        const id = completed.completed_account_id;
+        if (attempt?.service === "calendar" && attempt.calendarAdditional &&
+            !attempt.targetAccountId && !isSameWindowCalendar && id && id !== "default") {
+          if (attempt.ownerId !== active.ownerId || !/^[A-Za-z0-9_-]{1,128}$/.test(id) ||
+              completed.service !== "calendar" ||
+              completed.accounts?.filter(row => row.account_id === id).length !== 1) {
+            fail("Google connection could not be verified. Please check connections before trying again.");
+            return;
+          }
+          settleSuccess(await calendarAccountHash(attempt, id));
+        } else {
+          settleSuccess();
+        }
       })
       .catch(async (error: unknown) => {
         if (error instanceof CompletionUnknownError) {
