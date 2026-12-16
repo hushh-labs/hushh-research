@@ -348,7 +348,14 @@ export function AgentHistorySidebar({
     (row.is_main_chat === false && row.id !== pinnedOneConversationId);
   const stillEditable = (id: string) => !disabled && chatConversations.some(row => row.id === id && canEdit(row));
   const deleteAllowed = !!deleteTarget && stillEditable(deleteTarget.id);
-  const renameAllowed = !!renamingId && stillEditable(renamingId);
+  const renameTarget = renamingId && !disabled
+    ? chatConversations.find(row => row.id === renamingId && canEdit(row))
+    : undefined;
+  const renameAllowed = !!renameTarget;
+  const nextTitle = normalizeTitle(renameValue);
+  const renameChanged = !!renameTarget && !!nextTitle &&
+    nextTitle !== displayConversationLabel(renameTarget) &&
+    nextTitle !== normalizeTitle(renameTarget.title);
 
   // Retained drawers must not revive a stale edit when access returns.
   useEffect(() => {
@@ -371,9 +378,7 @@ export function AgentHistorySidebar({
 
   const submitRename = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!renamingId || !renameAllowed) return;
-    const nextTitle = normalizeTitle(renameValue);
-    if (!nextTitle) return;
+    if (!renamingId || !renameChanged) return;
     try {
       await onRenameConversation(renamingId, nextTitle);
       cancelRename();
@@ -462,7 +467,7 @@ export function AgentHistorySidebar({
               variant="ghost"
               size="icon-xs"
               className={isMobileMode ? "h-11 w-11 rounded-[8px] text-[color:var(--app-accent)] hover:bg-[color:var(--one-chat-field)]" : "h-7 w-7 rounded-[8px] text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-500 dark:text-emerald-400"}
-              disabled={pending || !normalizeTitle(renameValue)}
+              disabled={pending || !renameChanged}
               aria-label="Save chat name"
             >
               <Check className="h-3.5 w-3.5" aria-hidden="true" />

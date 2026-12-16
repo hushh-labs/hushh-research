@@ -1034,6 +1034,11 @@ async def test_rename_and_single_use_undo_bind_current_owner_chat_and_title(pod,
             PodChatSessionAccess(USER, owner.sessions, owner.require_access)
         ):
             result = await rename_chat("secondary", "Plans", ctx)
+            previous_head = len(await pod["log"].replay())
+            repeated = await rename_chat("secondary", "Plans", ctx)
+            assert len(await pod["log"].replay()) == previous_head
+            assert repeated["undoable"] is False
+            assert repeated["directive"]["payload"]["titleRevision"] is None
         assert result["status"] == "ok" and result["undoable"]
         receipt = result["directive"]["payload"]
         assert receipt["previousTitle"] == "Generated title"
@@ -1045,6 +1050,16 @@ async def test_rename_and_single_use_undo_bind_current_owner_chat_and_title(pod,
 
     def change(chat="secondary", **kwargs):
         return client.patch(endpoint + chat, headers=headers, json=kwargs)
+
+    # No-op submissions must not reissue the prior action's Undo.
+    for fields in ({"title": " Plans "}, {"title": "Plans", "category": "work"}):
+        unchanged = change(**fields).json()
+        assert unchanged["title"] == "Plans"
+        if "category" in fields:
+            assert unchanged["category"] == fields["category"]
+        assert unchanged["title_revision"] is None and unchanged["undoable"] is False
+    listed = client.get(endpoint + USER, headers=headers).json()["conversations"]
+    assert next(row for row in listed if row["id"] == "secondary")["title_revision"] == revision
 
     undo = {"undo_title_revision": revision}
     assert change("other", **undo).status_code == 409
