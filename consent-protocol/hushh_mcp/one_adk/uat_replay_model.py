@@ -41,6 +41,8 @@ async def _close(client: Any) -> None:
 def _grade(response: Any, names: set[str]) -> str | None:
     # Keep the frozen parser's ordering and vocabulary. An arbitrary function
     # name must never impersonate a gateway call by embedding a colon.
+    if not response.candidates or response.candidates[0].finish_reason != types.FinishReason.STOP:
+        raise ValueError("Incomplete first turn")
     parsed = _first_response(response, names, gateway_action_ids())
     for part in response.candidates[0].content.parts:
         call = getattr(part, "function_call", None)
@@ -90,6 +92,13 @@ async def select_first_tool(request: LlmRequest) -> tuple[str | None, str]:
         raise ValueError("Invalid function roster")
     # Same name-set fingerprint as scripts/eval_one_first_tool_context.py.
     digest = hashlib.sha256(json.dumps(sorted(names)).encode()).hexdigest()
+    requested = request.config.thinking_config
+    level = requested.thinking_level if requested else None
+    if level is None or level == types.ThinkingLevel.THINKING_LEVEL_UNSPECIFIED:
+        level = types.ThinkingLevel.LOW
+    thinking = thinking_config_for(MODEL, level, types)
+    if requested is not None:
+        thinking.include_thoughts = requested.include_thoughts
     # Build fresh: never forward native tools, cached content, caller HTTP
     # options, routing settings, or executable callables from the ADK request.
     config = build_generate_content_config(
@@ -99,10 +108,12 @@ async def select_first_tool(request: LlmRequest) -> tuple[str | None, str]:
         tools=[types.Tool(function_declarations=declarations)],
         tool_config=types.ToolConfig(function_calling_config=calling) if calling else None,
         automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        # SDK continuation hops are independent of HTTP retries and tool execution.
+        automatic_continuation=False,
         http_options=types.HttpOptions(
             timeout=_TIMEOUT_SECONDS * 1000, retry_options=types.HttpRetryOptions(attempts=1)
         ),
-        thinking_config=thinking_config_for(MODEL, "low", types),
+        thinking_config=thinking,
         max_output_tokens=16384,
     )
     try:
