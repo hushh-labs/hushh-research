@@ -180,7 +180,7 @@
   margin: 0;
   padding: 1.25rem 0.5rem;
   color: var(--muted-foreground);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
   text-align: center;
 }
@@ -204,4 +204,4 @@
   }
 }
 
-.more { grid-column: 1 / -1; min-height: 44px; color: var(--app-accent); font-size: 0.875rem; }
+.more { grid-column: 1 / -1; min-height: 44px; color: var(--app-accent); font-size: var(--one-type-caption-size); }

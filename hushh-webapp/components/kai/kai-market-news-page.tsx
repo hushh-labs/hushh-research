@@ -272,6 +272,7 @@ function UsMarketNewsPage() {
     <AppPageShell ref={nativeFrame}
       width="reading"
       className="app-type-compact"
+      data-one-type-scale="16-14-12"
       nativeTest={{
         routeId: ROUTES.KAI_NEWS,
         marker: "native-route-kai-news",
@@ -440,6 +441,7 @@ function KaiIndiaMarketNewsPage() {
     <AppPageShell
       width="reading"
       className="app-type-compact"
+      data-one-type-scale="16-14-12"
       nativeTest={{ routeId: ROUTES.KAI_NEWS, marker: "native-route-kai-news", authState: "authenticated", dataState }}
     >
       <KaiWorkspaceHeader

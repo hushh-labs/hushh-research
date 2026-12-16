@@ -31,7 +31,7 @@ export function AdvisorDatePicker({ value, zone, onChange, disabled }: {
           {value ? format(parseISO(value), "d MMM yyyy") : "Choose date"}
         </ShellActionSurface>
       </PopoverTrigger>
-      <PopoverContent align="start" aria-label="Choose meeting date" className="w-80 max-w-[calc(100vw-2rem)] rounded-[var(--app-card-radius-standard)] p-2">
+      <PopoverContent data-one-type-scale="16-14-12" align="start" aria-label="Choose meeting date" className="w-80 max-w-[calc(100vw-2rem)] rounded-[var(--app-card-radius-standard)] p-2">
         <div className="mb-1 flex items-center justify-between">
           <ShellActionSurface type="button" variant="icon" aria-label="Previous month" disabled={month <= minMonth}
             onClick={() => setMonth(addMonths(month, -1))}><ChevronLeft aria-hidden className="size-4" /></ShellActionSurface>
@@ -117,7 +117,7 @@ export function AdvisorTimePicker({ value, onChange, disabled }: {
           {label}
         </ShellActionSurface>
       </PopoverTrigger>
-      <PopoverContent align="end" withBackdrop={false} aria-label="Choose meeting time"
+      <PopoverContent data-one-type-scale="16-14-12" align="end" withBackdrop={false} aria-label="Choose meeting time"
         className="w-62 max-w-[calc(100vw-2rem)] rounded-[var(--app-card-radius-standard)] p-2.5">
         <div className="grid grid-cols-3 gap-1.5">
           <TimePart label="Hour" values={hours} value={draft.hour} scroll
@@ -146,7 +146,7 @@ export function AdvisorDurationPicker({ value, onChange, disabled }: {
 }) {
   return <Select value={value} onValueChange={onChange} disabled={disabled}>
     <SelectTrigger aria-label="Duration" className={`${fieldClass} gap-2`}><SelectValue /></SelectTrigger>
-    <SelectContent className={menuClass}>
+    <SelectContent data-one-type-scale="16-14-12" className={menuClass}>
       {["15", "30", "60"].map((part) => <SelectItem key={part} value={part} className="rounded-lg">{part} minutes</SelectItem>)}
     </SelectContent>
   </Select>;
@@ -179,7 +179,7 @@ export function AdvisorTimeZonePicker({ value, deviceZone, date, time, onChange,
           <ChevronDown aria-hidden className="size-4 shrink-0" />
         </ShellActionSurface>
       </PopoverTrigger>
-      <PopoverContent align="end" withBackdrop={false} aria-label="Choose time zone"
+      <PopoverContent data-one-type-scale="16-14-12" align="end" withBackdrop={false} aria-label="Choose time zone"
         className="w-80 max-w-[calc(100vw-2rem)] rounded-[var(--app-card-radius-compact)] p-1">
         <Command>
           <CommandInput aria-label="Search time zone" placeholder="Search city or time zone" />

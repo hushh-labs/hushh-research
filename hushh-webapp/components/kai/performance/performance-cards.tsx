@@ -64,7 +64,7 @@ export function ConcentrationCard({
                 <PopoverTrigger className={cn(styles.rowLabel, styles.concentrationName)} title={`${row.symbol} · ${row.name}`} aria-label={`Show full name for ${row.symbol}`}>
                   <span>{row.symbol}</span>
                 </PopoverTrigger>
-                <PopoverContent align="start" className="w-auto max-w-[min(20rem,calc(100vw-2rem))] break-words text-sm">
+                <PopoverContent data-one-type-scale="16-14-12" align="start" className="w-auto max-w-[min(20rem,calc(100vw-2rem))] break-words text-sm">
                   <p className="font-semibold">{row.name}</p><p className="text-muted-foreground">{row.symbol}</p>
                 </PopoverContent>
               </Popover>

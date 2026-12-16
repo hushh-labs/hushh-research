@@ -12,29 +12,29 @@
   --type-row-label-compact-weight: 550;
   --type-row-description-compact-size: 12px;
   --type-row-description-compact-line: 18px;
-  --type-form-label-size: 15px;
-  --type-form-label-line: 22px;
+  --type-form-label-size: var(--one-type-label-size);
+  --type-form-label-line: 21px;
   --type-form-label-weight: 550;
-  --type-helper-text-size: 13px;
+  --type-helper-text-size: var(--one-type-caption-size);
   --type-helper-text-line: 18px;
   --type-input-value-size: 14px;
-  --type-input-value-line: 22px;
+  --type-input-value-line: 21px;
   --type-compact-button-label-size: 12px;
   --type-compact-button-label-line: 18px;
   --type-compact-button-label-weight: 550;
 }
 
 .walletSurface :global([data-top-shell-tab-set="wallet"] [data-ui-role="agent-tab-label"]) {
-  font-size: 15px;
-  line-height: 20px;
-  font-weight: 550;
+  font-size: var(--one-type-body-size);
+  line-height: 22px;
+  font-weight: 600;
 }
 
 .walletSurface :global([role="status"]),
 .walletPortal :global([role="status"]),
 .walletDialog :global([role="status"]) {
   font-family: var(--font-app-body);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
   font-weight: 600;
 }
@@ -69,9 +69,9 @@
   .walletDialog.walletDialog :global([data-slot="alert-dialog-title"]),
   .walletDialog.walletDialog :global([data-slot="sheet-title"]),
   .walletDialog.walletDialog :global([data-slot="drawer-title"]) {
-    font-family: var(--font-app-display) !important;
-    font-size: 20px !important;
-    line-height: 28px !important;
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-title-size) !important;
+    line-height: 22px !important;
     font-weight: 600 !important;
   }
   .walletDialog.walletDialog :global([data-slot="dialog-description"]),
@@ -79,49 +79,49 @@
   .walletDialog.walletDialog :global([data-slot="sheet-description"]),
   .walletDialog.walletDialog :global([data-slot="drawer-description"]) {
     font-family: var(--font-app-body) !important;
-    font-size: 14px !important;
-    line-height: 20px !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: 18px !important;
     font-weight: 400 !important;
   }
   .walletDialog.walletDialog :global([data-slot="alert-dialog-footer"] > button),
   .walletDialog.walletDialog :global([data-slot="dialog-footer"] > button) {
     min-height: 44px !important;
     font-family: var(--font-app-body) !important;
-    font-size: 13px !important;
-    line-height: 20px !important;
-    font-weight: 600 !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: 18px !important;
+    font-weight: 550 !important;
   }
 }
 
 .walletDialog,
 .walletPortal {
-  --type-card-title-size: 20px;
-  --type-card-title-line: 28px;
+  --type-card-title-size: var(--one-type-title-size);
+  --type-card-title-line: 22px;
   --type-card-title-weight: 600;
-  --type-row-description-size: 14px;
-  --type-row-description-line: 20px;
+  --type-row-description-size: var(--one-type-caption-size);
+  --type-row-description-line: 18px;
 }
 
 .embeddedTitle {
-  font-family: var(--font-app-display);
-  font-size: 20px;
-  line-height: 28px;
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-title-size);
+  line-height: 22px;
   font-weight: 600;
 }
 
 .embeddedDescription {
   color: var(--app-secondary-label);
   font-family: var(--font-app-body);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
   font-weight: 400;
 }
 
 .profileForm :global(label) {
   color: var(--app-primary-label);
   font-family: var(--font-app-body);
-  font-size: 15px;
-  line-height: 22px;
+  font-size: var(--one-type-body-size);
+  line-height: 21px;
   font-weight: 550;
 }
 
@@ -129,13 +129,13 @@
 .profileForm :global(textarea) {
   font-family: var(--font-app-body);
   font-size: 14px;
-  line-height: 22px;
+  line-height: 21px;
   font-weight: 400;
 }
 
 .profileForm :global([data-wallet-field] > p) {
   font-family: var(--font-app-body);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
 }
 
@@ -143,7 +143,7 @@
 .profileForm :global([data-wallet-grid-item="privacy-assurance"] > p) {
   color: var(--app-secondary-label);
   font-family: var(--font-app-body);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
   font-weight: 400;
 }
@@ -170,20 +170,20 @@
 
 .profileForm .profilePrimary,
 .primaryAction {
-  --type-button-label-size: 17px;
-  --type-button-label-line: 22px;
-  --type-button-label-weight: 650;
+  --type-button-label-size: var(--one-type-action-size);
+  --type-button-label-line: 18px;
+  --type-button-label-weight: 550;
   font-family: var(--font-app-body);
-  font-size: 17px;
-  line-height: 22px;
-  font-weight: 650;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
+  font-weight: 550;
 }
 
 @layer base {
   .walletSurface.walletSurface .embeddedTitle {
-    font-family: var(--font-app-display) !important;
-    font-size: 20px !important;
-    line-height: 28px !important;
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-title-size) !important;
+    line-height: 22px !important;
     font-weight: 600 !important;
   }
 }
@@ -218,18 +218,18 @@
 }
 
 .modalAction.modalAction {
-  --type-button-label-size: 13px;
-  --type-button-label-line: 20px;
-  --type-button-label-weight: 600;
-  --type-compact-button-label-size: 13px;
-  --type-compact-button-label-line: 20px;
-  --type-compact-button-label-weight: 600;
+  --type-button-label-size: var(--one-type-action-size);
+  --type-button-label-line: 18px;
+  --type-button-label-weight: 550;
+  --type-compact-button-label-size: var(--one-type-action-size);
+  --type-compact-button-label-line: 18px;
+  --type-compact-button-label-weight: 550;
   min-height: 44px;
   height: auto;
   font-family: var(--font-app-body);
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 600;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
+  font-weight: 550;
 }
 
 @media (max-width: 620px) {

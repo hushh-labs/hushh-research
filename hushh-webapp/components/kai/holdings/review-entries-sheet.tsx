@@ -50,11 +50,13 @@ export function ReviewEntriesSheet({
         </p>
         <ShellActionSurface variant="pill" className="min-h-11 shrink-0" onClick={() => onOpenChange(false)}>Done</ShellActionSurface>
       </div>}>
+      <div className="contents" data-one-type-scale="16-14-12">
       <div className="px-5 pb-2">
         <p className={financeStyles.value}>{position ? formatReviewMoney(position.marketValue, position.currency) : "—"}</p>
         <p className="ui-text-row-description mt-1 text-muted-foreground">{summary}</p>
       </div>
       <HoldingEntryList entries={entries} editable formatAmount={formatReviewMoney} onEdit={onEditEntry} onToggleDelete={onToggleDeleteEntry} onAdd={onAddEntry} />
+      </div>
     </AdaptiveDetailSurface>
   );
 }

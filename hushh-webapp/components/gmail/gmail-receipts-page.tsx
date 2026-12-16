@@ -2499,6 +2499,7 @@ function MailPageContent({
       // tab strip; setup and KYC keep the narrower reading measure.
       width={journeyVariant === "workspace" && !standaloneKyc ? "agent" : "reading"}
       headerContentSpacing="compact"
+      data-one-type-scale="16-14-12"
       className={`${mailStyles.typography} ${journeyVariant === "workspace" && !standaloneKyc ? "" : mailStyles.fullPageTitle} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.5rem)]`}
       nativeTest={{
         routeId: standaloneKyc
@@ -2771,7 +2772,7 @@ function MailPageContent({
         open={showDisconnectConfirm}
         onOpenChange={setShowDisconnectConfirm}
       >
-        <AlertDialogContent className={`${mailStyles.typography} ${mailStyles.portal} w-[calc(100%-1rem)] sm:max-w-md`}>
+        <AlertDialogContent data-one-type-scale="16-14-12" className={`${mailStyles.typography} ${mailStyles.portal} w-[calc(100%-1rem)] sm:max-w-md`}>
           <AlertDialogHeader>
             <AlertDialogTitle>Disconnect Mail?</AlertDialogTitle>
             <AlertDialogDescription>

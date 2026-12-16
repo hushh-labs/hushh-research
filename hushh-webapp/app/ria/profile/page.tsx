@@ -81,7 +81,7 @@ export default function RiaProfilePage() {
             <p className="text-[16px] font-semibold">
               We couldn&apos;t load your profile
             </p>
-            <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+            <p className="mt-1 text-one-caption text-muted-foreground">
               Check your connection and try again.
             </p>
           </div>

@@ -51,9 +51,9 @@ export function ScopeCommerceRequestPanel({ requestId }: { requestId: string }) 
   return <>
     {focused ? <Link className="inline-flex min-h-11 items-center text-sm text-muted-foreground underline" href={listHref}>See all sharing</Link> : null}
     <SectionCard title={!ended && activeAccess ? request?.role === "owner" ? "You’re sharing" : "Shared with you" : "Sharing details"} action={<ConsentAgentIcon aria-hidden="true" className="h-7 w-7" />} className="consent-presentation-surface">
-    <div className="space-y-4" data-consent-presentation="commerce-review">
-      {!request && !message ? <p data-consent-role="status" role="status" className="text-sm">Loading sharing details…</p> : null}
-      {message ? <p data-consent-role="status" role="status" className="text-sm">{message}</p> : null}
+    <div className="space-y-4" data-consent-presentation="commerce-review" data-one-type-scale="16-14-12">
+      {!request && !message ? <p data-consent-role="status" data-one-type-role="caption" role="status" className="text-one-caption">Loading sharing details…</p> : null}
+      {message ? <p data-consent-role="status" data-one-type-role="caption" role="status" className="text-one-caption">{message}</p> : null}
       {request ? <>
         <dl data-consent-facts className="grid gap-3 text-sm sm:grid-cols-2">
           <div><dt data-consent-role="fact-label" className="text-muted-foreground">Information</dt><dd data-consent-role="fact-value">{request.scope_label || "Approved information"}</dd></div>
@@ -65,8 +65,8 @@ export function ScopeCommerceRequestPanel({ requestId }: { requestId: string }) 
           {request.role === "payer" && purchase && purchase.status !== "awaiting_payment" ? <div><dt data-consent-role="fact-label" className="text-muted-foreground">Price</dt><dd data-consent-role="fact-value">{money(purchase.amount_cents)}</dd></div> : null}
         </dl>
         {!ended ? <ScopeCommerceTimeline request={request} showProgress={!accessPeriodEnded} /> : null}
-        <p data-consent-role="status" role="status" className="text-sm">{ended ? "Sharing ended. Check payment history for any refund." : accessPeriodEnded ? "Access period ended. Check again for current status." : purchase ? scopeCommerceStatusCopy(purchase.status, request.role) : free ? "Free access follows the owner's approval. Check Consent for its status." : "Waiting for owner approval."}</p>
-        {!ended && request.role === "payer" && activeAccess && request.counterpart_person_ref ? <Button data-consent-role="primary-action" className="w-full sm:w-auto" asChild><Link href={`/people/${request.counterpart_person_ref}`}>Open shared information<ArrowRight aria-hidden="true" className="h-4 w-4" /></Link></Button> : null}
+        <p data-consent-role="status" data-one-type-role="caption" role="status" className="text-one-caption">{ended ? "Sharing ended. Check payment history for any refund." : accessPeriodEnded ? "Access period ended. Check again for current status." : purchase ? scopeCommerceStatusCopy(purchase.status, request.role) : free ? "Free access follows the owner's approval. Check Consent for its status." : "Waiting for owner approval."}</p>
+        {!ended && request.role === "payer" && activeAccess && request.counterpart_person_ref ? <Button data-consent-role="primary-action" data-one-type-role="action" className="w-full sm:w-auto" asChild><Link href={`/people/${request.counterpart_person_ref}`}>Open shared information<ArrowRight aria-hidden="true" className="h-4 w-4" /></Link></Button> : null}
         {(!purchase || purchase.status === "awaiting_owner") && request.role === "owner" ? <Link className="inline-flex min-h-11 items-center text-sm underline" href={`/one/consent?requestId=${encodeURIComponent(requestId)}`}>Review request</Link> : null}
         {!free && !enabled ? <div className="space-y-2 text-sm"><p data-consent-role="body">{commerceReadinessCopy(state.readiness)}</p><ProfilePaymentsLink className="inline-flex min-h-11 items-center underline">Payments and earnings</ProfilePaymentsLink></div> : null}
         {request.tariff && !purchase ? <p data-consent-role="helper" className="text-xs text-muted-foreground">Rate: {money(request.tariff.price_cents)} per {formatStandardDurationSeconds(request.tariff.base_duration_seconds)}. Review the total before confirming.</p> : null}
@@ -75,7 +75,7 @@ export function ScopeCommerceRequestPanel({ requestId }: { requestId: string }) 
         {!ended && request.role === "payer" && purchase?.status === "awaiting_payment" ? <ScopeCommerceBuyerReview key={`${user.uid}:${requestId}`} requestId={requestId} refreshRequest={state.refresh} quote={quote} balance={state.availableBalance} expired={quoteExpired} busy={busy} enabled={enabled} reviewPrice={state.reviewPrice} purchase={state.purchase} /> : null}
       </> : null}
       <AlertDialog open={endReview} onOpenChange={setEndReview}>
-        <AlertDialogContent className="consent-presentation-surface"><AlertDialogHeader>
+        <AlertDialogContent data-one-type-scale="16-14-12" className="consent-presentation-surface"><AlertDialogHeader>
           <AlertDialogTitle>{request?.role === "owner" ? "End sharing?" : "Cancel this request?"}</AlertDialogTitle>
           <AlertDialogDescription>{request?.role === "payer" ? "The full reserved amount returns to your balance." : beforeActivation ? "The full reserved amount returns to the buyer's balance. Unrecovered payment fees remain your responsibility and may leave an amount owed." : "The buyer is refunded for unused time. Unrecovered payment fees remain your responsibility and may leave an amount owed. Not using access doesn't create a refund."}</AlertDialogDescription>
         </AlertDialogHeader><AlertDialogFooter>

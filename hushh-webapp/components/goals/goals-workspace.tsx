@@ -48,7 +48,7 @@ function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
   children: React.ReactNode;
 }) {
   return (
-    <AppPageShell ref={frame} width="reading" fitContent nativeTest={{
+    <AppPageShell ref={frame} width="reading" fitContent data-one-type-scale="16-14-12" nativeTest={{
       routeId: ROUTES.ONE_GOALS, marker: "native-route-one-goals", authState: "authenticated", dataState,
     }}>
       <AppPageHeaderRegion>
@@ -444,7 +444,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       dataState={loadError ? "unavailable-valid" : !workspace ? "loading" : goals.length ? "loaded" : "empty-valid"}
       actions={!draft && !selectedId ? (
         <>
-          <Link href={tasksHref} className="inline-flex min-h-11 items-center px-3 text-sm font-medium text-primary hover:underline">Tasks</Link>
+          <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center px-3 text-one-action font-medium text-primary hover:underline">Tasks</Link>
           <Button disabled={!workspace || loadError} onClick={() => openEditor(null)}>{newLabel}</Button>
         </>
       ) : null}>
@@ -465,9 +465,9 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         <SurfaceCard>
           <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
             <div className="grid gap-3">
-              <p className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-                <span className="rounded-full bg-muted px-2.5 py-1 font-medium text-foreground">{statusLabel(selected)}</span>
+              <p data-one-type-role="body" className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p>
+              <div data-one-type-role="caption" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-one-caption text-muted-foreground">
+                <span data-one-type-role="caption" className="rounded-full bg-muted px-2.5 py-1 font-medium text-foreground">{statusLabel(selected)}</span>
                 {selected.category ? <span className="min-w-0 break-words">{selected.category}</span> : null}
                 {selected.targetDate ? <time className="whitespace-nowrap" dateTime={selected.targetDate}>{targetDateLabel(selected.targetDate)}</time> : null}
               </div>
@@ -475,10 +475,10 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             <section aria-label="Linked tasks" className="border-t border-border pt-4">
               <div className="flex flex-wrap items-center justify-between gap-x-3">
                 <div className="flex flex-wrap items-baseline gap-x-2">
-                  <h2 className="font-semibold">Linked tasks</h2>
+                  <h2 data-one-type-role="heading" className="font-semibold">Linked tasks</h2>
                   {selected.taskIds.length ? <HelperText>{completedSteps(selected)} of {selected.taskIds.length} done</HelperText> : null}
                 </div>
-                <Link href={tasksHref} className="inline-flex min-h-11 items-center rounded-md px-1 text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2">
+                <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center rounded-md px-1 text-one-action font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2">
                   Open Tasks
                 </Link>
               </div>
@@ -488,8 +488,8 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
                     const task = tasksById.get(id);
                     return (
                       <li key={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-3 text-sm leading-relaxed">
-                        <span className="min-w-0 break-words">{task?.title ?? "Unavailable task"}</span>
-                        {task ? <span className="whitespace-nowrap text-muted-foreground">{task.status === "done" ? "Done" : "To do"}</span> : null}
+                        <span data-one-type-role="label" className="min-w-0 break-words">{task?.title ?? "Unavailable task"}</span>
+                        {task ? <span data-one-type-role="caption" className="whitespace-nowrap text-muted-foreground">{task.status === "done" ? "Done" : "To do"}</span> : null}
                       </li>
                     );
                   })}
@@ -522,11 +522,11 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               className="w-full rounded-xl text-left outline-offset-2 focus-visible:outline-2">
               <SurfaceCard className="space-y-1 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
-                  <span className="min-w-0 break-words font-medium">{goal.title}</span>
-                  <span className="text-sm text-muted-foreground">{statusLabel(goal)}</span>
+                  <span data-one-type-role="label" className="min-w-0 break-words font-medium">{goal.title}</span>
+                  <span data-one-type-role="caption" className="text-one-caption text-muted-foreground">{statusLabel(goal)}</span>
                 </div>
-                <p className="line-clamp-2 text-sm text-muted-foreground">{goal.outcome}</p>
-                {goal.targetDate ? <time className="text-sm text-muted-foreground"
+                <p data-one-type-role="caption" className="line-clamp-2 text-one-caption text-muted-foreground">{goal.outcome}</p>
+                {goal.targetDate ? <time data-one-type-role="caption" className="text-one-caption text-muted-foreground"
                   dateTime={goal.targetDate}>{targetDateLabel(goal.targetDate)}</time> : null}
               </SurfaceCard>
             </button>
@@ -534,7 +534,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         ))}</ul>
       ) : workspace && !loadError ? (
         <SurfaceCard className="space-y-1 p-4 sm:p-5">
-          <h2 className="font-medium">No goals yet</h2>
+          <h2 data-one-type-role="heading" className="font-medium">No goals yet</h2>
           <HelperText>Describe an outcome you want to reach, then link the tasks that help you get there.</HelperText>
         </SurfaceCard>
       ) : null}

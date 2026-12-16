@@ -81,12 +81,12 @@ export function TemplatePreviewModal({
           {triggerLabel}
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-[min(56rem,calc(100%-1.5rem))] gap-0 p-0">
+      <DialogContent data-one-type-scale="16-14-12" className="max-w-[min(56rem,calc(100%-1.5rem))] gap-0 p-0">
         <DialogHeader className="border-b border-[color:var(--app-card-border-standard)] px-5 py-4 text-left">
-          <DialogTitle className="text-base font-semibold tracking-tight">
+          <DialogTitle className="text-one-title font-semibold tracking-tight">
             CSV Template Preview
           </DialogTitle>
-          <DialogDescription className="text-sm leading-6 text-muted-foreground">
+          <DialogDescription className="text-one-caption text-muted-foreground">
             Match these column headers and formats, then upload your filled file
             to replace the top picks list.
           </DialogDescription>

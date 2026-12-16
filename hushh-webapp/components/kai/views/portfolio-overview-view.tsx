@@ -96,7 +96,7 @@ export function PortfolioOverviewView({
   const kpiLabelClassName =
     cn(kaiAppEyebrowClassName, "text-muted-foreground");
   const kpiValueClassName =
-    "text-[26px] font-medium leading-none tracking-normal text-foreground sm:text-[30px]";
+    "text-one-title font-semibold leading-[22px] tracking-normal text-foreground";
   const actionCardClassName =
     "flex h-full min-h-[132px] flex-col items-start gap-3 rounded-[var(--app-card-radius-compact)] border border-transparent bg-[color:var(--app-card-surface-compact)] p-5 text-left shadow-[var(--shadow-xs)] transition-[background-color,box-shadow,transform] duration-150 hover:bg-[color:var(--app-card-surface-default-solid)] hover:shadow-[var(--app-card-shadow-standard)] hover:-translate-y-0.5";
 
@@ -206,7 +206,7 @@ export function PortfolioOverviewView({
               <div className="flex items-center gap-3">
                 <Icon icon={TrendingUp} size="md" className="text-green-600 dark:text-green-300" />
                 <div>
-                  <p className="text-[26px] font-medium leading-none tracking-normal">{winnersCount}</p>
+                  <p className="text-one-title font-semibold leading-[22px] tracking-normal">{winnersCount}</p>
                   <p className={cn(kaiAppHelperClassName, "mt-1 text-muted-foreground")}>Winners</p>
                 </div>
               </div>
@@ -214,7 +214,7 @@ export function PortfolioOverviewView({
               <div className="flex items-center gap-3">
                 <Icon icon={TrendingDown} size="md" className="text-red-600 dark:text-red-300" />
                 <div>
-                  <p className="text-[26px] font-medium leading-none tracking-normal">{losersCount}</p>
+                  <p className="text-one-title font-semibold leading-[22px] tracking-normal">{losersCount}</p>
                   <p className={cn(kaiAppHelperClassName, "mt-1 text-muted-foreground")}>Losers</p>
                 </div>
               </div>

@@ -12856,59 +12856,85 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   overflow-wrap: anywhere;
 }
 
-/* Location consumes Connect's role scale without its workspace geometry.
-   The scope sits on existing route roots and actual portal content hosts.
+/* Location uses the 16 / 14 / 12 type hierarchy across the hub, tabs, flows,
+   and portal overlays without altering Connect or other workspaces.
    Task surfaces and explicit Circle scopes retain their own local tokens. */
 @layer base {
-  [data-location-type-scale="connect"] {
-    --foundation-title1-size: 28px;
-    --foundation-title1-line: 36px;
-    --foundation-title1-weight: 600;
-    --foundation-title3-size: 14px;
-    --foundation-title3-line: 22px;
-    --foundation-title3-weight: 600;
-    --type-page-title-size: 28px;
-    --type-page-title-line: 36px;
-    --type-page-title-weight: 600;
-    --type-page-subtitle-size: 12px;
-    --type-page-subtitle-line: 18px;
-    --type-card-title-size: 14px;
-    --type-card-title-line: 22px;
-    --type-card-title-weight: 600;
-    --type-section-label-size: 14px;
-    --type-section-label-line: 22px;
-    --type-section-label-weight: 600;
-    --type-section-label-compact-size: 14px;
-    --type-section-label-compact-line: 22px;
-    --type-section-label-compact-weight: 600;
-    --type-row-label-size: 14px;
-    --type-row-label-line: 21px;
-    --type-row-label-weight: 550;
-    --type-row-label-compact-size: 14px;
-    --type-row-label-compact-line: 21px;
-    --type-row-label-compact-weight: 550;
-    --type-row-description-size: 12px;
-    --type-row-description-line: 18px;
-    --type-row-description-weight: 400;
-    --type-row-description-compact-size: 12px;
-    --type-row-description-compact-line: 18px;
-    --type-form-label-size: 15px;
-    --type-form-label-line: 22px;
-    --type-form-label-weight: 550;
-    --type-input-value-size: 14px;
-    --type-input-value-line: 22px;
-    --type-compact-button-label-size: 12px;
-    --type-compact-button-label-line: 18px;
-    --type-compact-button-label-weight: 550;
-    font-family: var(--font-app-body), system-ui, sans-serif;
+  html:has([data-location-type-scale="connect"])
+    :is(
+      [data-testid="top-app-bar-breadcrumb-trail"],
+      [data-testid="top-app-bar-title"]
+    ) {
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+    font-optical-sizing: auto;
   }
 
-  /* Raw shared dialogs use their existing title rung. A Task .frame supplies
-     its own unlayered 20/28 title and 13/20 actions on the same DOM element. */
+  [data-location-type-scale="connect"] {
+    --foundation-title1-size: var(--one-type-title-size);
+    --foundation-title1-line: var(--one-type-title-line);
+    --foundation-title1-weight: var(--one-type-title-weight);
+    --foundation-title2-size: var(--one-type-heading-size);
+    --foundation-title2-line: var(--one-type-heading-line);
+    --foundation-title2-weight: var(--one-type-heading-weight);
+    --foundation-title3-size: var(--one-type-heading-size);
+    --foundation-title3-line: var(--one-type-heading-line);
+    --foundation-title3-weight: var(--one-type-heading-weight);
+    --foundation-headline-size: var(--one-type-heading-size);
+    --foundation-headline-line: var(--one-type-heading-line);
+    --foundation-headline-weight: var(--one-type-heading-weight);
+    --type-page-title-size: var(--one-type-title-size);
+    --type-page-title-line: var(--one-type-title-line);
+    --type-page-title-weight: var(--one-type-title-weight);
+    --type-page-subtitle-size: var(--one-type-caption-size);
+    --type-page-subtitle-line: var(--one-type-caption-line);
+    --type-card-title-size: var(--one-type-heading-size);
+    --type-card-title-line: var(--one-type-heading-line);
+    --type-card-title-weight: var(--one-type-heading-weight);
+    --type-section-label-size: var(--one-type-heading-size);
+    --type-section-label-line: var(--one-type-heading-line);
+    --type-section-label-weight: var(--one-type-heading-weight);
+    --type-section-label-compact-size: var(--one-type-heading-size);
+    --type-section-label-compact-line: var(--one-type-heading-line);
+    --type-section-label-compact-weight: var(--one-type-heading-weight);
+    --type-row-label-size: var(--one-type-label-size);
+    --type-row-label-line: var(--one-type-label-line);
+    --type-row-label-weight: var(--one-type-label-weight);
+    --type-row-label-compact-size: var(--one-type-label-size);
+    --type-row-label-compact-line: var(--one-type-label-line);
+    --type-row-label-compact-weight: var(--one-type-label-weight);
+    --type-row-description-size: var(--one-type-caption-size);
+    --type-row-description-line: var(--one-type-caption-line);
+    --type-row-description-weight: var(--one-type-caption-weight);
+    --type-row-description-compact-size: var(--one-type-caption-size);
+    --type-row-description-compact-line: var(--one-type-caption-line);
+    --type-helper-text-size: var(--one-type-caption-size);
+    --type-helper-text-line: var(--one-type-caption-line);
+    --type-agent-tab-label-size: var(--one-type-heading-size);
+    --type-agent-tab-label-line: var(--one-type-heading-line);
+    --type-agent-tab-label-weight: var(--one-type-heading-weight);
+    --type-form-label-size: var(--one-type-label-size);
+    --type-form-label-line: var(--one-type-label-line);
+    --type-form-label-weight: var(--one-type-label-weight);
+    --type-input-value-size: var(--one-type-body-size);
+    --type-input-value-line: var(--one-type-body-line);
+    --type-button-label-size: var(--one-type-action-size);
+    --type-button-label-line: var(--one-type-action-line);
+    --type-button-label-weight: var(--one-type-action-weight);
+    --type-compact-button-label-size: var(--one-type-action-size);
+    --type-compact-button-label-line: var(--one-type-action-line);
+    --type-compact-button-label-weight: var(--one-type-action-weight);
+    font-family: var(--font-app-body), system-ui, sans-serif;
+    font-optical-sizing: auto;
+  }
+
+  /* Overlay and flow titles follow the Title rung on Location. */
   [data-location-type-scale="connect"][data-location-type-context="overlay"] {
-    --foundation-title3-size: 20px;
-    --foundation-title3-line: 25px;
-    --foundation-title3-weight: 600;
+    --foundation-title3-size: var(--one-type-title-size);
+    --foundation-title3-line: var(--one-type-title-line);
+    --foundation-title3-weight: var(--one-type-title-weight);
   }
   [data-location-type-scale="connect"][data-location-type-context="flow"] {
     --foundation-title3-size: var(--foundation-title1-size);
@@ -12916,8 +12942,50 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
     --foundation-title3-weight: var(--foundation-title1-weight);
   }
   [data-location-type-scale="connect"][data-task-surface] {
-    --type-page-subtitle-size: 14px;
-    --type-page-subtitle-line: 20px;
+    --type-page-subtitle-size: var(--one-type-caption-size);
+    --type-page-subtitle-line: var(--one-type-caption-line);
+  }
+
+  /* Hub segmented tabs ("Now | People | Links") sit on the Heading rung. */
+  [data-location-type-scale="connect"]
+    :is(.ui-text-agent-tab-label, [data-ui-role="agent-tab-label"]) {
+    font-size: var(--one-type-heading-size) !important;
+    line-height: var(--one-type-heading-line) !important;
+    font-weight: var(--one-type-heading-weight) !important;
+    letter-spacing: var(--one-type-heading-tracking) !important;
+  }
+
+  /* Beat ConnectTypeScale's 3-class base locks inside Location only so titles
+     stay on the Title rung and form labels stay on the Label rung without changing /connect. */
+  [data-location-type-scale="connect"][data-location-type-scale][data-location-type-scale][data-location-type-scale]
+    :is(
+      [data-slot="dialog-title"],
+      [data-slot="alert-dialog-title"],
+      [data-slot="sheet-title"],
+      [data-slot="drawer-title"],
+      [data-location-type-role="flow-title"],
+      [data-location-type-role="task-title"],
+      [data-location-type-role="overlay-title"]
+    ) {
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+    text-wrap: balance;
+  }
+
+  [data-location-type-scale="connect"][data-location-type-scale][data-location-type-scale][data-location-type-scale]
+    :is(
+      .ui-text-form-label,
+      [data-connect-role="form-label"],
+      [data-location-type-role="form-label"]
+    ) {
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-label-size) !important;
+    line-height: var(--one-type-label-line) !important;
+    font-weight: var(--one-type-label-weight) !important;
+    letter-spacing: var(--one-type-label-tracking) !important;
   }
 
   /* These two supporting labels already used the secondary color. A semantic
@@ -12933,6 +13001,7 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
     font-size: var(--type-section-label-size) !important;
     line-height: var(--type-section-label-line) !important;
     font-weight: var(--type-section-label-weight) !important;
+    letter-spacing: var(--one-type-heading-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-settings-titles="form-label"] [data-slot="settings-row-title"]:not([data-profile-type-scale="circles"] *) {
     font-size: var(--type-form-label-size) !important;
@@ -12944,22 +13013,23 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
     font-size: var(--type-row-label-size) !important;
     line-height: var(--type-row-label-line) !important;
     font-weight: var(--type-row-label-weight) !important;
-    letter-spacing: normal !important;
+    letter-spacing: var(--one-type-label-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-row-description] {
     font-family: var(--font-app-body) !important;
     font-size: var(--type-row-description-size) !important;
     line-height: var(--type-row-description-line) !important;
     font-weight: var(--type-row-description-weight) !important;
-    letter-spacing: 0 !important;
+    letter-spacing: var(--one-type-caption-tracking) !important;
   }
-  /* This full-page Ask step previously shrank to stay on one line. Match
-     Connect's authoring title and allow a long title to wrap on a phone. */
+  /* Allow long full-page Ask titles to wrap on a phone at the Title rung. */
   [data-location-type-scale="connect"] .location-request-duration-header h1.ui-text-page-title {
     font-size: var(--type-page-title-size) !important;
     line-height: var(--type-page-title-line) !important;
     font-weight: var(--type-page-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
     white-space: normal;
+    text-wrap: balance;
   }
 }
 
@@ -12970,129 +13040,133 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
 @layer base {
   [data-location-type-scale="connect"] [data-location-type-role="flow-title"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 28px !important;
-    line-height: 36px !important;
-    font-weight: 600 !important;
-    letter-spacing: var(--foundation-title1-tracking) !important;
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+    text-wrap: balance;
   }
   [data-location-type-scale="connect"] [data-location-type-role="section-heading"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 14px !important;
-    line-height: 22px !important;
-    font-weight: 600 !important;
-    letter-spacing: normal !important;
+    font-size: var(--one-type-heading-size) !important;
+    line-height: var(--one-type-heading-line) !important;
+    font-weight: var(--one-type-heading-weight) !important;
+    letter-spacing: var(--one-type-heading-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="source-heading"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 12px !important;
-    line-height: 18px !important;
-    font-weight: 600 !important;
-    letter-spacing: normal !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+    font-weight: var(--one-type-heading-weight) !important;
+    letter-spacing: var(--one-type-caption-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="row-title"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 14px !important;
-    line-height: 21px !important;
-    font-weight: 550 !important;
-    letter-spacing: normal !important;
+    font-size: var(--one-type-label-size) !important;
+    line-height: var(--one-type-label-line) !important;
+    font-weight: var(--one-type-label-weight) !important;
+    letter-spacing: var(--one-type-label-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="row-description"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 12px !important;
-    line-height: 18px !important;
-    font-weight: 400 !important;
-    letter-spacing: 0 !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+    font-weight: var(--one-type-caption-weight) !important;
+    letter-spacing: var(--one-type-caption-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="form-label"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 15px !important;
-    line-height: 22px !important;
-    font-weight: 550 !important;
-    letter-spacing: normal !important;
+    font-size: var(--one-type-label-size) !important;
+    line-height: var(--one-type-label-line) !important;
+    font-weight: var(--one-type-label-weight) !important;
+    letter-spacing: var(--one-type-label-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="input"][data-location-type-role]:not([data-profile-type-scale="circles"] *) {
     font-family: var(--font-app-body) !important;
     font-size: var(--type-input-value-size) !important;
     line-height: var(--type-input-value-line) !important;
-    font-weight: 400 !important;
-    letter-spacing: normal !important;
+    font-weight: var(--one-type-body-weight) !important;
+    letter-spacing: var(--one-type-body-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="compact-action"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 12px !important;
-    line-height: 18px !important;
-    font-weight: 550 !important;
-    letter-spacing: normal !important;
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
+    font-weight: var(--one-type-action-weight) !important;
+    letter-spacing: var(--one-type-action-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="utility-action"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 13px !important;
-    line-height: 21px !important;
-    font-weight: 550 !important;
-    letter-spacing: normal !important;
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
+    font-weight: var(--one-type-action-weight) !important;
+    letter-spacing: var(--one-type-action-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="helper"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 13px !important;
-    line-height: 18px !important;
-    font-weight: 400 !important;
-    letter-spacing: 0 !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+    font-weight: var(--one-type-caption-weight) !important;
+    letter-spacing: var(--one-type-caption-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="status"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 13px !important;
-    line-height: 18px !important;
-    font-weight: 600 !important;
-    letter-spacing: 0 !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+    font-weight: var(--one-type-heading-weight) !important;
+    letter-spacing: var(--one-type-caption-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="body"][data-location-type-role]:not([data-profile-type-scale="circles"] *) {
     font-family: var(--font-app-body) !important;
-    font-size: 14px !important;
-    line-height: 21px !important;
-    font-weight: 400 !important;
-    letter-spacing: normal !important;
+    font-size: var(--one-type-body-size) !important;
+    line-height: var(--one-type-body-line) !important;
+    font-weight: var(--one-type-body-weight) !important;
+    letter-spacing: var(--one-type-body-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="primary-action"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
     font-size: var(--type-button-label-size) !important;
     line-height: var(--type-button-label-line) !important;
     font-weight: var(--type-button-label-weight) !important;
-    letter-spacing: normal !important;
+    letter-spacing: var(--one-type-action-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="task-title"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 20px !important;
-    line-height: 28px !important;
-    font-weight: 600 !important;
-    letter-spacing: -0.025em !important;
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+    text-wrap: balance;
   }
   [data-location-type-scale="connect"] [data-location-type-role="task-description"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 14px !important;
-    line-height: 20px !important;
-    font-weight: 400 !important;
-    letter-spacing: normal !important;
+    font-size: var(--one-type-body-size) !important;
+    line-height: var(--one-type-body-line) !important;
+    font-weight: var(--one-type-body-weight) !important;
+    letter-spacing: var(--one-type-body-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="task-action"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 13px !important;
-    line-height: 20px !important;
-    font-weight: 600 !important;
-    letter-spacing: normal !important;
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
+    font-weight: var(--one-type-heading-weight) !important;
+    letter-spacing: var(--one-type-action-tracking) !important;
   }
   [data-location-type-scale="connect"] [data-location-type-role="overlay-title"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
-    font-size: 20px !important;
-    line-height: 25px !important;
-    font-weight: 600 !important;
-    letter-spacing: var(--foundation-title3-tracking) !important;
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+    text-wrap: balance;
   }
   [data-location-type-scale="connect"] [data-location-type-role="sms-display"][data-location-type-role] {
     font-family: var(--font-app-body) !important;
     font-size: 42px !important;
     line-height: 42px !important;
     font-weight: 600 !important;
-    letter-spacing: normal !important;
+    letter-spacing: -0.02em !important;
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -13102,10 +13176,10 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
 @media (max-width: 620px) {
   @layer base {
     [data-location-type-scale="connect"] {
-      --type-input-value-size: 16px;
+      --type-input-value-size: var(--one-type-input-mobile-floor);
     }
     [data-location-type-scale="connect"] [data-location-type-role="utility-action"][data-location-type-role] {
-      font-size: 12px !important;
+      font-size: var(--one-type-action-size) !important;
     }
   }
 }
@@ -13116,17 +13190,19 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
    journey; shared feedback elsewhere keeps its existing ownership. */
 html:has([data-location-type-scale="connect"]) [data-sonner-toaster] {
   font-family: var(--font-app-body);
+  font-optical-sizing: auto;
 }
 html:has([data-location-type-scale="connect"]) [data-sonner-toast] [data-title] {
-  font-size: 13px;
-  line-height: 20px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-size: var(--one-type-label-size);
+  line-height: var(--one-type-label-line);
+  font-weight: var(--one-type-label-weight);
+  letter-spacing: var(--one-type-heading-tracking);
 }
 html:has([data-location-type-scale="connect"]) [data-sonner-toast] [data-description] {
-  font-size: 12px;
-  line-height: 20px;
-  font-weight: 400;
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
+  font-weight: var(--one-type-caption-weight);
+  letter-spacing: var(--one-type-caption-tracking);
 }
 
 /* Consent uses Connect's type roles and ordinary command anatomy while its
@@ -13774,5 +13850,306 @@ html[data-theme-transitioning="true"]
   html[data-theme-transitioning="true"]
     :is([data-slot="segmented-selection"], [data-segment-indicator]) {
     transition-duration: 0s !important;
+  }
+}
+
+/* Shared 16 / 14 / 12 agent typography hierarchy opt-in.
+   Every One agent workspace that carries `data-one-type-scale="16-14-12"`
+   reads exclusively from the single-source `--one-type-*` tokens defined in
+   `:root`, adopting Apple Design §15 optical sizing, inverse leading, and
+   size-specific tracking without altering layout geometry or unrelated
+   surfaces (Profile, Connect, Feed). */
+@layer base {
+  html:has([data-one-type-scale="16-14-12"])
+    :is(
+      [data-testid="top-app-bar-breadcrumb-trail"],
+      [data-testid="top-app-bar-title"]
+    ) {
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+    font-optical-sizing: auto;
+  }
+
+  [data-one-type-scale="16-14-12"] {
+    --foundation-title1-size: var(--one-type-title-size);
+    --foundation-title1-line: var(--one-type-title-line);
+    --foundation-title1-weight: var(--one-type-title-weight);
+    --foundation-title2-size: var(--one-type-heading-size);
+    --foundation-title2-line: var(--one-type-heading-line);
+    --foundation-title2-weight: var(--one-type-heading-weight);
+    --foundation-title3-size: var(--one-type-heading-size);
+    --foundation-title3-line: var(--one-type-heading-line);
+    --foundation-title3-weight: var(--one-type-heading-weight);
+    --foundation-headline-size: var(--one-type-heading-size);
+    --foundation-headline-line: var(--one-type-heading-line);
+    --foundation-headline-weight: var(--one-type-heading-weight);
+    --type-large-page-title-size: var(--one-type-title-size);
+    --type-large-page-title-line: var(--one-type-title-line);
+    --type-large-page-title-weight: var(--one-type-title-weight);
+    --type-page-title-size: var(--one-type-title-size);
+    --type-page-title-line: var(--one-type-title-line);
+    --type-page-title-weight: var(--one-type-title-weight);
+    --type-agent-title-size: var(--one-type-title-size);
+    --type-agent-title-line: var(--one-type-title-line);
+    --type-agent-title-weight: var(--one-type-title-weight);
+    --type-navigation-title-size: var(--one-type-title-size);
+    --type-navigation-title-line: var(--one-type-title-line);
+    --type-navigation-title-weight: var(--one-type-title-weight);
+    --type-major-section-title-size: var(--one-type-title-size);
+    --type-major-section-title-line: var(--one-type-title-line);
+    --type-major-section-title-weight: var(--one-type-title-weight);
+    --type-section-title-size: var(--one-type-heading-size);
+    --type-section-title-line: var(--one-type-heading-line);
+    --type-section-title-weight: var(--one-type-heading-weight);
+    --type-card-title-size: var(--one-type-heading-size);
+    --type-card-title-line: var(--one-type-heading-line);
+    --type-card-title-weight: var(--one-type-heading-weight);
+    --type-headline-size: var(--one-type-heading-size);
+    --type-headline-line: var(--one-type-heading-line);
+    --type-headline-weight: var(--one-type-heading-weight);
+    --type-section-label-size: var(--one-type-heading-size);
+    --type-section-label-line: var(--one-type-heading-line);
+    --type-section-label-weight: var(--one-type-heading-weight);
+    --type-section-label-compact-size: var(--one-type-heading-size);
+    --type-section-label-compact-line: var(--one-type-heading-line);
+    --type-section-label-compact-weight: var(--one-type-heading-weight);
+    --type-agent-tab-label-size: var(--one-type-heading-size);
+    --type-agent-tab-label-line: var(--one-type-heading-line);
+    --type-agent-tab-label-weight: var(--one-type-heading-weight);
+    --type-row-label-size: var(--one-type-label-size);
+    --type-row-label-line: var(--one-type-label-line);
+    --type-row-label-weight: var(--one-type-label-weight);
+    --type-row-label-compact-size: var(--one-type-label-size);
+    --type-row-label-compact-line: var(--one-type-label-line);
+    --type-row-label-compact-weight: var(--one-type-label-weight);
+    --type-form-label-size: var(--one-type-label-size);
+    --type-form-label-line: var(--one-type-label-line);
+    --type-form-label-weight: var(--one-type-label-weight);
+    --type-input-value-size: var(--one-type-body-size);
+    --type-input-value-line: var(--one-type-body-line);
+    --type-page-subtitle-size: var(--one-type-caption-size);
+    --type-page-subtitle-line: var(--one-type-caption-line);
+    --type-row-description-size: var(--one-type-caption-size);
+    --type-row-description-line: var(--one-type-caption-line);
+    --type-row-description-weight: var(--one-type-caption-weight);
+    --type-row-description-compact-size: var(--one-type-caption-size);
+    --type-row-description-compact-line: var(--one-type-caption-line);
+    --type-helper-text-size: var(--one-type-caption-size);
+    --type-helper-text-line: var(--one-type-caption-line);
+    --type-legal-text-size: var(--one-type-caption-size);
+    --type-legal-text-line: var(--one-type-caption-line);
+    --type-eyebrow-size: var(--one-type-caption-size);
+    --type-eyebrow-line: var(--one-type-caption-line);
+    --type-button-label-size: var(--one-type-action-size);
+    --type-button-label-line: var(--one-type-action-line);
+    --type-button-label-weight: var(--one-type-action-weight);
+    --type-compact-button-label-size: var(--one-type-action-size);
+    --type-compact-button-label-line: var(--one-type-action-line);
+    --type-compact-button-label-weight: var(--one-type-action-weight);
+    --profile-type-header-size: var(--one-type-title-size);
+    --profile-type-header-line: var(--one-type-title-line);
+    --profile-type-label-size: var(--one-type-label-size);
+    --profile-type-label-line: var(--one-type-label-line);
+    --profile-type-description-size: var(--one-type-caption-size);
+    --profile-type-description-line: var(--one-type-caption-line);
+    --profile-type-action-size: var(--one-type-action-size);
+    --profile-type-action-line: var(--one-type-action-line);
+    --profile-type-action-weight: var(--one-type-action-weight);
+    --profile-type-dialog-title-size: var(--one-type-title-size);
+    --profile-type-dialog-title-line: var(--one-type-title-line);
+    --profile-type-dialog-description-size: var(--one-type-caption-size);
+    --profile-type-dialog-description-line: var(--one-type-caption-line);
+    --profile-type-dialog-action-size: var(--one-type-action-size);
+    --app-side-pane-row-title-size: var(--one-type-label-size);
+    --app-side-pane-row-title-line: var(--one-type-label-line);
+    --app-side-pane-section-size: var(--one-type-heading-size);
+    --app-side-pane-section-line: var(--one-type-heading-line);
+    --app-side-pane-row-description-size: var(--one-type-caption-size);
+    --app-side-pane-row-description-line: var(--one-type-caption-line);
+    font-family: var(--font-app-body), system-ui, sans-serif;
+    font-optical-sizing: auto;
+  }
+
+  /* Title rung (16px at 1x root): page titles, hero titles, dialog/sheet/drawer titles */
+  [data-one-type-scale="16-14-12"][data-one-type-scale][data-one-type-scale][data-one-type-scale]
+    :is(
+      [data-one-type-role="title"],
+      .text-one-title,
+      .ui-text-large-page-title,
+      .ui-text-page-title,
+      .ui-text-agent-title,
+      .ui-text-major-section-title,
+      [data-ui-role="large-title"],
+      [data-ui-role="page-title"],
+      [data-ui-role="agent-title"],
+      [data-slot="dialog-title"],
+      [data-slot="alert-dialog-title"],
+      [data-slot="sheet-title"],
+      [data-slot="drawer-title"],
+      [data-profile-role="header"]
+    ) {
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-title-size) !important;
+    line-height: var(--one-type-title-line) !important;
+    font-weight: var(--one-type-title-weight) !important;
+    letter-spacing: var(--one-type-title-tracking) !important;
+    text-wrap: balance;
+  }
+
+  /* Heading rung (14px at 1x root): section headings, card titles, segmented tabs */
+  [data-one-type-scale="16-14-12"][data-one-type-scale][data-one-type-scale][data-one-type-scale]
+    :is(
+      [data-one-type-role="heading"],
+      .text-one-heading,
+      .ui-text-agent-tab-label,
+      [data-ui-role="agent-tab-label"],
+      .ui-text-section-title,
+      .ui-text-card-title,
+      .ui-text-headline,
+      .ui-text-section-label,
+      .ui-text-section-label-compact,
+      .ui-text-group-label,
+      [data-slot="settings-group-heading"],
+      [data-pkm-section-heading],
+      [data-consent-role="section-heading"],
+      [data-profile-role="group-label"]
+    ) {
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-heading-size) !important;
+    line-height: var(--one-type-heading-line) !important;
+    font-weight: var(--one-type-heading-weight) !important;
+    letter-spacing: var(--one-type-heading-tracking) !important;
+  }
+
+  /* Primary Label rung (14px at 1x root): rows, form labels, menu items */
+  [data-one-type-scale="16-14-12"][data-one-type-scale][data-one-type-scale][data-one-type-scale]
+    :is(
+      [data-one-type-role="label"],
+      .text-one-label,
+      .ui-text-row-label,
+      .ui-text-row-label-compact,
+      .ui-text-medium-row-label,
+      .ui-text-row-label-emphasized,
+      [data-slot="settings-row-title"],
+      .ui-text-form-label,
+      [data-pkm-content-title],
+      [data-pkm-form-label],
+      [data-consent-role="row-title"],
+      [data-consent-role="form-label"],
+      [data-profile-role="label"],
+      [data-profile-role="name"],
+      [role="menuitem"],
+      [role="menuitemradio"],
+      [role="menuitemcheckbox"],
+      [data-slot="select-item"]
+    ) {
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-label-size) !important;
+    line-height: var(--one-type-label-line) !important;
+    font-weight: var(--one-type-label-weight) !important;
+    letter-spacing: var(--one-type-label-tracking) !important;
+  }
+
+  /* Body & Input rung (14px at 1x root; 16px floor on <=620px mobile iOS) */
+  [data-one-type-scale="16-14-12"][data-one-type-scale][data-one-type-scale][data-one-type-scale]
+    :is(
+      [data-one-type-role="body"],
+      .text-one-body,
+      .ui-text-body,
+      [data-pkm-body],
+      [data-pkm-content-value],
+      [data-consent-role="body"],
+      .ui-text-input-value,
+      input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"]),
+      textarea,
+      select,
+      [data-slot="select-trigger"]
+    ) {
+    font-family: var(--font-app-body) !important;
+    font-size: var(--type-input-value-size, var(--one-type-body-size)) !important;
+    line-height: var(--one-type-body-line) !important;
+    font-weight: var(--one-type-body-weight) !important;
+    letter-spacing: var(--one-type-body-tracking) !important;
+  }
+
+  /* Caption rung (12px at 1x root): descriptions, subtitles, helpers, captions */
+  [data-one-type-scale="16-14-12"][data-one-type-scale][data-one-type-scale][data-one-type-scale]
+    :is(
+      [data-one-type-role="caption"],
+      .text-one-caption,
+      .ui-text-page-subtitle,
+      .ui-text-row-description,
+      .ui-text-row-description-compact,
+      [data-slot="settings-row-description"],
+      [data-slot="settings-group-description"],
+      .ui-text-helper-text,
+      .ui-text-caption,
+      .ui-text-eyebrow,
+      .ui-text-legal,
+      .ui-text-trailing-value,
+      [data-slot="dialog-description"],
+      [data-slot="alert-dialog-description"],
+      [data-slot="sheet-description"],
+      [data-slot="drawer-description"],
+      [data-pkm-row-description],
+      [data-pkm-helper],
+      [data-consent-role="helper"],
+      [data-consent-role="fact-label"],
+      [data-profile-role="description"]
+    ) {
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-caption-size) !important;
+    line-height: var(--one-type-caption-line) !important;
+    font-weight: var(--one-type-caption-weight) !important;
+    letter-spacing: var(--one-type-caption-tracking) !important;
+  }
+
+  /* Action rung (12px at 1x root): buttons, compact actions, trailing actions */
+  [data-one-type-scale="16-14-12"][data-one-type-scale][data-one-type-scale][data-one-type-scale]
+    :is(
+      [data-one-type-role="action"],
+      .text-one-action,
+      .ui-text-button-label,
+      .ui-text-compact-button-label,
+      .ui-text-trailing-action,
+      [data-pkm-utility],
+      button[data-pkm-action="compact"],
+      button[data-pkm-action="utility"],
+      [data-consent-role="utility"],
+      [data-profile-role="action"],
+      [data-slot="alert-dialog-footer"] > button
+    ) {
+    font-family: var(--font-app-body) !important;
+    font-size: var(--one-type-action-size) !important;
+    line-height: var(--one-type-action-line) !important;
+    font-weight: var(--one-type-action-weight) !important;
+    letter-spacing: var(--one-type-action-tracking) !important;
+  }
+}
+
+html:has([data-one-type-scale="16-14-12"]) [data-sonner-toaster] {
+  font-family: var(--font-app-body);
+  font-optical-sizing: auto;
+}
+html:has([data-one-type-scale="16-14-12"]) [data-sonner-toast] [data-title] {
+  font-size: var(--one-type-label-size);
+  line-height: var(--one-type-label-line);
+  font-weight: var(--one-type-label-weight);
+  letter-spacing: var(--one-type-heading-tracking);
+}
+html:has([data-one-type-scale="16-14-12"]) [data-sonner-toast] [data-description] {
+  font-size: var(--one-type-caption-size);
+  line-height: var(--one-type-caption-line);
+  font-weight: var(--one-type-caption-weight);
+  letter-spacing: var(--one-type-caption-tracking);
+}
+
+@media (max-width: 620px) {
+  @layer base {
+    [data-one-type-scale="16-14-12"] {
+      --type-input-value-size: var(--one-type-input-mobile-floor);
+    }
   }
 }

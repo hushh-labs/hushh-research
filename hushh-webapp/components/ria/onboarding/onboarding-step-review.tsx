@@ -48,7 +48,8 @@ function SectionCard({
         <button
           type="button"
           onClick={onEdit}
-          className="inline-flex h-8 items-center gap-1.5 rounded-[16px] border px-3 text-[13px] font-semibold transition-opacity hover:opacity-80"
+          data-one-type-role="action"
+          className="inline-flex h-8 items-center gap-1.5 rounded-[16px] border px-3 text-one-action font-semibold transition-opacity hover:opacity-80"
           style={{
             background: "var(--ria-selected-tint)",
             borderColor: "#E8E0D3",
@@ -86,14 +87,14 @@ function ReviewRow({
       data-testid={reviewRowTestId(label)}
     >
       <span
-        className="pt-0.5 text-[15px] leading-6 text-[color:var(--ria-muted)]"
+        className="pt-0.5 text-one-body leading-6 text-[color:var(--ria-muted)]"
         data-slot="review-label"
       >
         {label}
       </span>
       <span
         className={cn(
-          "block min-w-0 whitespace-normal break-words text-left text-[15px] font-medium leading-6 [overflow-wrap:anywhere]",
+          "block min-w-0 whitespace-normal break-words text-left text-one-label font-medium leading-6 [overflow-wrap:anywhere]",
           hasValue
             ? "text-[color:var(--ria-ink)]"
             : "text-[color:var(--ria-faint)]",
@@ -124,14 +125,14 @@ function ChipRow({ label, items }: { label: string; items: string[] }) {
       data-testid={reviewRowTestId(label)}
     >
       <span
-        className="pt-0.5 text-[15px] leading-6 text-[color:var(--ria-muted)]"
+        className="pt-0.5 text-one-body leading-6 text-[color:var(--ria-muted)]"
         data-slot="review-label"
       >
         {label}
       </span>
       <div className="min-w-0" data-slot="review-value">
         {items.length === 0 ? (
-          <span className="block text-left text-[15px] leading-6 text-[color:var(--ria-faint)]">
+          <span className="block text-left text-one-body leading-6 text-[color:var(--ria-faint)]">
             Not provided
           </span>
         ) : (
@@ -144,7 +145,7 @@ function ChipRow({ label, items }: { label: string; items: string[] }) {
               const showChip = Boolean(code) && code !== item;
               return (
                 <div key={item} className="min-w-0 space-y-1.5">
-                  <span className="block whitespace-normal break-words text-left text-[15px] font-medium leading-6 text-[color:var(--ria-ink)] [overflow-wrap:anywhere]">
+                  <span className="block whitespace-normal break-words text-left text-one-label font-medium leading-6 text-[color:var(--ria-ink)] [overflow-wrap:anywhere]">
                     {item}
                   </span>
                   {showChip ? (
@@ -190,7 +191,7 @@ function BioReviewRow({ bio }: { bio: string }) {
       data-testid="ria-review-row-bio"
     >
       <span
-        className="pt-px text-[15px] leading-6 text-[color:var(--ria-muted)]"
+        className="pt-px text-one-body leading-6 text-[color:var(--ria-muted)]"
         data-slot="review-label"
       >
         Bio
@@ -210,7 +211,7 @@ function BioReviewRow({ bio }: { bio: string }) {
             {bio}
           </p>
         ) : (
-          <span className="text-[15px] text-[color:var(--ria-faint)]">
+          <span className="text-one-body text-[color:var(--ria-faint)]">
             Not provided
           </span>
         )}
@@ -294,7 +295,7 @@ export function OnboardingStepReview({
           className="mt-0.5 h-[22px] w-[22px] shrink-0 text-[color:var(--app-accent)]"
           strokeWidth={1.7}
         />
-        <span className="text-[13.5px] font-medium leading-[1.45]">
+        <span className="text-one-action font-medium leading-[18px]">
           Your profile goes live as Pending Verification while credential verification is completed.
         </span>
       </div>

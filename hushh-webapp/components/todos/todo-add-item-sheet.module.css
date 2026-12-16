@@ -20,7 +20,7 @@
   container-type: inline-size;
 }
 .paneHeader { flex: none; padding: 20px 60px 16px 16px; }
-.paneTitle { --foundation-title3-size: 20px; --foundation-title3-line: 28px; margin: 0; }
+.paneTitle { --foundation-title3-size: var(--one-type-title-size); --foundation-title3-line: 22px; margin: 0; }
 .body {
   display: flex;
   flex: 1;

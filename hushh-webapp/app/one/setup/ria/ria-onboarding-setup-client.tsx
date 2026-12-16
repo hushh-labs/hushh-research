@@ -21,7 +21,7 @@ export function RiaOnboardingSetupClient() {
   if (!coordinator.isReady) return <SetupCapabilityLoading label="Preparing advisor setup…" />;
 
   return (
-    <div className="flex min-h-[calc(100dvh-var(--top-shell-reserved-height,4rem)-var(--app-bottom-inset,2rem))] w-full flex-col justify-center items-center space-y-4 pb-[calc(var(--app-bottom-inset)+6rem)]">
+    <div data-one-type-scale="16-14-12" className="flex min-h-[calc(100dvh-var(--top-shell-reserved-height,4rem)-var(--app-bottom-inset,2rem))] w-full flex-col justify-center items-center space-y-4 pb-[calc(var(--app-bottom-inset)+6rem)]">
       <RiaOnboardingPage
         setupMode
         onSetupReadinessChange={setReady}
