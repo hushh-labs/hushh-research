@@ -295,7 +295,7 @@ function OnboardingNameA2uiCard({
           className="mt-2 flex min-h-10 w-full items-center justify-between rounded-[12px] border border-dashed border-[color:var(--app-glass-border)] px-3 py-2 text-left text-[13px] font-medium text-muted-foreground transition-colors duration-150 hover:border-foreground/20 hover:bg-foreground/[0.03] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 active:duration-0"
         >
           <span>Custom name</span>
-          <span className="text-[11px] tabular-nums text-muted-foreground/80">
+          <span aria-hidden="true" className="text-[11px] tabular-nums text-muted-foreground/80">
             Up to {ONE_NAME_MAX_LENGTH} chars
           </span>
         </button>

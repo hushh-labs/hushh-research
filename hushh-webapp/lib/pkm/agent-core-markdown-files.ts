@@ -54,7 +54,7 @@ export const CORE_AGENT_MARKDOWN_META: Record<
   "memory.md": {
     id: "memory.md",
     title: "memory.md",
-    subtitle: "Auto-saved facts, preferences, and commitments (editable anytime).",
+    subtitle: "Facts, preferences, and durable commitments.",
   },
   "identity.md": {
     id: "identity.md",

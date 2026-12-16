@@ -7689,15 +7689,9 @@ export function AgentChatWorkspace({
     const mediaAttachments = options.mediaAttachments ?? [];
     if ((!text && attachments.length === 0 && mediaAttachments.length === 0) || !hasChatAccess || !applicationOwnerId) return;
     // The whole turn as the person supplied it (typed text, then any pasted
-    // attachment or inline reference snapshot). On-device lanes that read the
-    // turn whole -- private-memory lookup and secret-span guard -- use this.
-    const inlineReferenceCheckAttachments = mediaAttachments
-      .filter((item) => Boolean(item.inlineText))
-      .map((item) => createAgentTextAttachment(item.inlineText ?? "", item.name));
-    const turnSourceText = composeTurnSourceText(text, [
-      ...attachments,
-      ...inlineReferenceCheckAttachments,
-    ]);
+    // attachment). On-device lanes that read the turn whole -- private-memory
+    // lookup and secret-span guard -- use this.
+    const turnSourceText = composeTurnSourceText(text, attachments);
     // Last line before the model: a composer turn arrives here with protected
     // values already handled locally and replaced by placeholders
     // (keepSecretsFromTurn). Any other path that still carries a raw value
@@ -12137,24 +12131,13 @@ export function AgentChatWorkspace({
     onRefused?: () => void;
   }) => {
     const chatEpoch = chatSessionRef.current.value;
-    const kept = await keepSecretsFromTurn([
-      typedText,
-      ...attachments.map((item) => item.text),
-      ...mediaAttachments.map((item) => item.inlineText ?? ""),
-    ]);
+    const kept = await keepSecretsFromTurn([typedText, ...attachments.map((item) => item.text)]);
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
     if (!kept || isSuggestionCurrent?.() === false) {
       onRefused?.();
       return false;
     }
-    const [submittedText = "", ...restTexts] = kept;
-    const attachmentTexts = restTexts.slice(0, attachments.length);
-    const mediaInlineTexts = restTexts.slice(attachments.length);
-    const sanitizedMediaAttachments = mediaAttachments.map((item, index) =>
-      item.inlineText !== undefined && mediaInlineTexts[index] !== item.inlineText
-        ? { ...item, inlineText: mediaInlineTexts[index] ?? "" }
-        : item,
-    );
+    const [submittedText = "", ...attachmentTexts] = kept;
     const activeLocation = locationReply.current;
     const lastLocationAnswer = messagesRef.current.findLast(message => message.role === "assistant");
     if (directLocationComposer && submittedText === typedText && !attachments.length && locationChatScreenActive.current &&
@@ -12223,7 +12206,7 @@ export function AgentChatWorkspace({
       deferPkmContext: fromPaste,
       driveSearchSelection,
       attachments: submittedAttachments,
-      mediaAttachments: sanitizedMediaAttachments,
+      mediaAttachments,
       offerToLiveTurn,
     });
     return true;
