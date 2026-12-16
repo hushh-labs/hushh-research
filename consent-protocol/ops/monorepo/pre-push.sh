@@ -24,6 +24,7 @@ SYNC_REF="${CONSENT_SYNC_REF:-refs/subtree-sync/consent-protocol}"
 MAIN_SYNC_REMOTE="${MAIN_SYNC_REMOTE:-origin}"
 MAIN_SYNC_BRANCH="${MAIN_SYNC_BRANCH:-${GITHUB_BASE_REF:-}}"
 MAIN_SYNC_SCRIPT="${MAIN_SYNC_SCRIPT:-scripts/git/check-main-sync.sh}"
+EXPLICIT_DESTINATION="$MAIN_SYNC_BRANCH"
 
 # A feature branch's push target is not its PR destination. Never infer Main
 # merely because its remote branch does not exist yet. Explicit diagnostic
@@ -282,7 +283,9 @@ else
         case "$local_sha" in *[!0]*) ;; *) continue ;; esac
         case "$remote_ref" in
           refs/heads/*)
-            if [ "$local_sha" = "$head_sha" ] &&
+            if [ -z "$EXPLICIT_DESTINATION" ] && [ "$remote_ref" != "refs/heads/$CURRENT_BRANCH_NAME" ]; then
+              echo "[pre-push] Product mirrors unchecked for $remote_ref: renamed push needs explicit MAIN_SYNC_BRANCH." >&2
+            elif [ "$local_sha" = "$head_sha" ] &&
                { [ "$local_ref" = HEAD ] || [ "$local_ref" = "refs/heads/$CURRENT_BRANCH_NAME" ]; }; then
               mirror_head="$local_sha"
             else

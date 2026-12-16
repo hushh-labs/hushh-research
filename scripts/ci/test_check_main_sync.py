@@ -389,7 +389,7 @@ class ProductMirrorHookTests(unittest.TestCase):
             (self.repo.work / path).parent.mkdir(parents=True, exist_ok=True)
         return self.repo.commit(paths, 1, "feature")
 
-    def push_hook(self, *heads: str, destination="uat", fail="", expected=0) -> str:
+    def push_hook(self, *heads: str, destination="uat", fail="", expected=0, targets=()) -> str:
         self.calls.write_text("", encoding="utf-8")
         result = subprocess.run(
             ["sh", str(ROOT / "consent-protocol/ops/monorepo/pre-push.sh"), "origin", "hushh-research"],
@@ -397,11 +397,23 @@ class ProductMirrorHookTests(unittest.TestCase):
             env={**self.repo.env, "MAIN_SYNC_BRANCH": destination, "FAIL_SCRIPT": fail,
                  "CALLS": str(self.calls), "PATH": f"{self.repo.root}:{self.repo.env['PATH']}",
                  "CONSENT_PRE_PUSH_SYNC_CHECK": "0"},
-            input="".join(f"refs/heads/feature {sha} refs/heads/feature{i} {'0' * 40}\n"
+            input="".join(f"refs/heads/feature {sha} refs/heads/{targets[i] if targets else 'feature'} {'0' * 40}\n"
                           for i, sha in enumerate(heads)),
         )
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result.stderr
+
+    def test_inferred_base_belongs_only_to_the_matching_remote_head(self) -> None:
+        (self.repo.root / "gh").write_text("#!/bin/sh\necho uat\n", encoding="utf-8")
+        head = self.change(self.manifest)
+        warning = self.push_hook(head, destination="", targets=("other",))
+        self.assertIn("renamed push", warning)
+        self.assertEqual(self.calls.read_text(), "")
+        warning = self.push_hook(head, head, destination="", targets=("feature", "other"))
+        self.assertIn("renamed push", warning)
+        self.assertEqual(self.calls.read_text().splitlines(), self.commands)
+        self.push_hook(head, destination="uat", targets=("other",))
+        self.assertEqual(self.calls.read_text().splitlines(), self.commands)
 
     def test_each_input_selects_ordered_read_only_checks(self) -> None:
         for path in (self.manifest, "consent-protocol/hushh_mcp/agents/pkm_memory_kernel.v3.md",
