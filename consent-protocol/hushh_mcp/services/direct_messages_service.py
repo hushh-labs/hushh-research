@@ -925,6 +925,8 @@ class DirectMessagesService:
             "peerPhotoUrl": str(row.get("peer_photo_url") or "").strip() or None,
             "createdAt": _iso(row.get("created_at")),
             "lastMessageAt": _iso(row.get("last_message_at")),
+            "pinnedAt": _iso(row.get("pinned_at")),
+            "archivedAt": _iso(row.get("archived_at")),
             "canSend": can_send,
             "disconnectedNotice": not can_send,
             # This is intentionally used only internally when callers need to
@@ -2245,9 +2247,11 @@ class DirectMessagesService:
         inbox_filter: str = "all",
     ) -> dict[str, Any]:
         viewer = self._normalize_user_id(viewer_user_id, field="viewerUserId")
-        if inbox_filter not in {"all", "unread", "favorites"}:
+        if inbox_filter not in {"all", "unread", "favorites", "archived"}:
             raise DirectMessagesError(
-                "DIRECT_MESSAGE_FILTER_INVALID", "Choose All, Unread or Favorites.", status_code=422
+                "DIRECT_MESSAGE_FILTER_INVALID",
+                "Choose All, Unread, Favorites, or Archived.",
+                status_code=422,
             )
         bounded_limit = max(1, min(int(limit or 100), 100))
         position = (
@@ -2264,6 +2268,8 @@ class DirectMessagesService:
               conversation.created_at,
               conversation.last_message_at,
               COALESCE(preferences.favorite, FALSE) AS favorite,
+              preferences.pinned_at AS pinned_at,
+              preferences.archived_at AS archived_at,
               peer_profile.public_person_ref AS peer_person_ref,
               peer_identity.display_name AS peer_display_name,
               COALESCE(peer_identity.custom_photo_url, peer_identity.photo_url) AS peer_photo_url,
@@ -2336,6 +2342,7 @@ class DirectMessagesService:
               AND latest.id IS NOT NULL
               AND (:inbox_filter <> 'unread' OR COALESCE(unread.unread_count, 0) > 0)
               AND (:inbox_filter <> 'favorites' OR COALESCE(preferences.favorite, FALSE))
+              AND (:inbox_filter <> 'archived' OR preferences.archived_at IS NOT NULL)
               AND (
                 CAST(:cursor_time AS TIMESTAMPTZ) IS NULL
                 OR (COALESCE(conversation.last_message_at, conversation.created_at), conversation.id)

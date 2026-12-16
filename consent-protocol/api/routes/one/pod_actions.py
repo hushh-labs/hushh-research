@@ -26,7 +26,7 @@ import re
 from typing import Any, Awaitable, Callable, Literal, Optional, Protocol
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError, model_validator
 
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from hushh_mcp.services.mail_attachment_staging import MAX_MESSAGE_FILES
@@ -84,19 +84,96 @@ class ActionConfirmation(BaseModel):
 
 
 class CalendarCreateProposal(BaseModel):
-    """A new event the owner reviewed on Schedule: the exact terms, nothing implied."""
+    """The exact terms of an owner-reviewed change, keyed to a visible Schedule row."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    title: str = Field(min_length=1, max_length=512)
-    start_at: str = Field(min_length=20, max_length=40)
-    end_at: str = Field(min_length=20, max_length=40)
+    action: Literal["create", "reschedule", "cancel"] | None = None
+    account_id: str = Field(default="default", pattern=r"^(default|[a-f0-9]{32})$")
+    title: str | None = Field(default=None, min_length=1, max_length=512)
+    start_at: str | None = Field(default=None, min_length=20, max_length=40)
+    end_at: str | None = Field(default=None, min_length=20, max_length=40)
     time_zone: str = Field(min_length=1, max_length=128)
     attendees: list[str] = Field(default_factory=list, max_length=50)
     description: str = Field(default="", max_length=8000)
     location: str = Field(default="", max_length=512)
-    meeting_type: Literal["google_meet", "external_link", "in_person"] = "google_meet"
+    meeting_type: Literal["google_meet", "external_link", "in_person", "phone"] = "google_meet"
     meeting_link: str = Field(default="", max_length=2048)
+    event_ref: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    event_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    cancel_reason: str | None = Field(default=None, min_length=1, max_length=240)
+
+    @model_validator(mode="after")
+    def exact_terms(self) -> CalendarCreateProposal:
+        if self.action == "cancel":
+            valid = bool(self.event_ref and self.event_date and self.cancel_reason)
+        elif self.action == "reschedule":
+            valid = bool(self.event_ref and self.event_date and self.start_at and self.end_at)
+        else:
+            valid = bool(self.title and self.start_at and self.end_at and not self.event_ref)
+        if not valid or (self.action is None and self.account_id != "default"):
+            raise ValueError("Calendar review terms are incomplete")
+        return self
+
+
+async def _calendar_terms(payload: CalendarCreateProposal, calendar: Any, owner: str) -> dict:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from api.routes.one.pod_calendar_schedule import _event
+    from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
+    from hushh_mcp.services.google_calendar_booking import checked_accounts
+
+    action = payload.action or "create"
+    terms = payload.model_dump(exclude_none=True, exclude={"action", "event_ref", "event_date"})
+    if action == "create":
+        terms["send_updates"] = bool(payload.attendees)
+    else:
+        held = calendar.connections.require_current()
+        snapshot = await CalendarScheduleService(calendar=calendar).today(
+            user_id=owner,
+            date=payload.event_date,
+            time_zone=payload.time_zone,
+        )
+        item = next(
+            (
+                event
+                for event in snapshot["events"]
+                if _event(event, owner, held.account_subject)["id"] == payload.event_ref
+            ),
+            None,
+        )
+        if not item:
+            raise _refused(404, "CALENDAR_EVENT_NOT_FOUND")
+        if (item.get("organizer") or {}).get("self") is not True:
+            raise _refused(409, "CALENDAR_EVENT_NOT_MANAGEABLE")
+        terms = {
+            "account_id": payload.account_id,
+            "event_id": item["id"],
+            "calendar_id": item["calendar_id"],
+            "time_zone": payload.time_zone,
+            "send_updates": True,
+            **(
+                {"cancel_reason": payload.cancel_reason}
+                if action == "cancel"
+                else {"start_at": payload.start_at, "end_at": payload.end_at}
+            ),
+        }
+    if payload.action and action != "cancel":
+        try:
+            start = datetime.fromisoformat(payload.start_at or "")
+            if start.tzinfo is None:
+                raise ValueError
+            local_date = start.astimezone(ZoneInfo(payload.time_zone)).date().isoformat()
+        except (ValueError, KeyError):
+            raise _refused(422, "CALENDAR_PROPOSAL_INVALID") from None
+        terms.update(
+            booking_source="board",
+            named_conflicts=True,
+            selected_date=local_date,
+            checked_account_ids=await checked_accounts(calendar, owner),
+        )
+    return terms
 
 
 class _GmailProposalPort(Protocol):
@@ -332,13 +409,17 @@ async def run_calendar_proposal(
         if calendar is None:
             from hushh_mcp.services.pod_google_connections import pod_calendar_service
 
-            calendar = pod_calendar_service()
+            calendar = pod_calendar_service(payload.account_id)
         if calendar is None:
             raise _refused(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
+        if payload.action:
+            from hushh_mcp.services.pod_connector_credentials import ensure_loaded
+
+            await ensure_loaded()
+            calendar.connections.require_current()
+        terms = await _calendar_terms(payload, calendar, owner)
         proposal = await calendar.propose(
-            user_id=owner,
-            action="create",
-            payload={**payload.model_dump(), "send_updates": bool(payload.attendees)},
+            user_id=owner, action=payload.action or "create", payload=terms
         )
         plan = proposal["plan"]
         overlaps = [
@@ -349,13 +430,23 @@ async def run_calendar_proposal(
             for item in plan.get("conflicts") or []
             if isinstance(item, dict)
         ]
+        if payload.action:
+            overlaps = [
+                {
+                    key: item[key]
+                    for key in ("account_id", "account_email", "start_at", "end_at", "title")
+                    if key in item
+                }
+                for item in plan.get("board_conflicts", [])[:20]
+            ]
         return {
             "proposal_id": proposal["proposal_id"],
             "expires_at": proposal["expires_at"],
             "confirmation_required": True,
+            **({"review_contract": 1} if plan.get("review_contract") == 2 else {}),
             "plan": {
                 "account_id": plan.get("account_id") or "default",
-                "title": plan.get("title"),
+                "title": plan.get("title") or (plan.get("current_event") or {}).get("title"),
                 "start_at": plan.get("start_at"),
                 "end_at": plan.get("end_at"),
                 "time_zone": plan.get("time_zone"),
@@ -366,6 +457,7 @@ async def run_calendar_proposal(
                 "meeting_link": payload.meeting_link,
             },
             "overlaps": overlaps,
+            "alternatives": plan.get("alternatives", []),
         }
     except HTTPException:
         raise
@@ -455,6 +547,10 @@ def _explain(exc: Exception) -> HTTPException:
     if isinstance(exc, GoogleConnectionError):
         status = exc.status_code if exc.status_code in {401, 403, 404, 409, 422} else 502
         if status == 409 and exc.reason_code in {
+            "calendar_accounts_changed",
+            "calendar_availability_changed",
+            "calendar_selection_changed",
+            "calendar_review_version_required",
             "calendar_cancelled_requires_review",
             "calendar_diverged_requires_review",
         }:
@@ -553,7 +649,9 @@ def _name_created_event(owner: str, result: Any, ports: dict[str, Any]) -> None:
         from api.routes.one.pod_todo_sources import _key
         from hushh_mcp.services.pod_google_connections import pod_calendar_service
 
-        calendar = ports.get("calendar") or pod_calendar_service()
+        calendar = ports.get("calendar") or pod_calendar_service(
+            result.get("account_id") or "default"
+        )
         held = calendar.connections.require_current()
         event["event_ref"] = _key(owner, held.account_subject, f"event:{event['id']}")
     except Exception:  # noqa: BLE001 - naming the event is a convenience, never a reason to fail

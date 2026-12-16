@@ -60,7 +60,7 @@ import {
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import { chatNavigation, chatRenameReceipt, openReviewedChat, titleRevision } from "@/lib/agent/chat-navigation";
-import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview } from "@/lib/agent/action-directive-summary";
+import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview, resolveAdvisorReviewCreateFields } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
@@ -99,9 +99,12 @@ import {
   type NativeAttachRequest,
 } from "@/components/agent/agent-attachment-composer";
 import {
+  dismissVirtualKeyboardOnSubmit,
   downloadChatAttachment,
   fetchChatAttachmentBytes,
   humanizeAttachmentError,
+  isHusshReferenceAttachment,
+  resolveHusshReferenceHref,
   type AgentMediaAttachment,
   type PendingChatAttachment,
 } from "@/lib/agent/chat-attachments";
@@ -339,6 +342,7 @@ import { saveOneName } from "@/lib/agent/one-name-preference-writer";
 import { useGmailConnectorStatus } from "@/lib/profile/gmail-connector-store";
 import {
   ChatOnboardingDailyTip,
+  ChatOnboardingNotificationCard,
   ChatOnboardingTurns,
   turnsForSlot,
   type ChatOnboardingBubbleMessage,
@@ -543,7 +547,11 @@ import {
   type DelegateResult,
 } from "@/lib/agent/specialist-directive-runtime";
 import { useKaiSession } from "@/lib/stores/kai-session-store";
-import { ROUTES, buildGmailWorkspaceRoute } from "@/lib/navigation/routes";
+import {
+  ROUTES,
+  buildGmailWorkspaceRoute,
+  buildMarketplaceRiaProfileRoute,
+} from "@/lib/navigation/routes";
 import { MailAttentionStack } from "@/components/agent/mail-attention-stack";
 import {
   OpenEndedOwnerFulfillmentCard,
@@ -1543,6 +1551,10 @@ export function AgentChatWorkspace({
     writeAttachment(value);
   }, [cancelRetryForDraftEdit, writeAttachment]);
   const [textAttachmentEditorOpen, setTextAttachmentEditorOpen] = useState(false);
+  const [selectedFollowUp, setSelectedFollowUp] = useState<{
+    messageId: string;
+    suggestion: string;
+  } | null>(null);
   useEffect(() => { setTextAttachmentEditorOpen(false); }, [composerDraft.context, applicationOwnerId, isVaultUnlocked, isPuppySurface]);
   // A selected search result is session-only; chat receives its opaque reference
   // separately from the human prompt and rechecks it against live Drive.
@@ -2939,10 +2951,17 @@ export function AgentChatWorkspace({
   useLayoutEffect(() => { setChatFilePreview(null); }, [composerDraft.context, vaultSessionEpoch]);
   const handlePreviewDraftAttachment = useCallback(async (item: PendingChatAttachment) => {
     if (!mediaEditorCurrent()) return;
+    const referenceHref = resolveHusshReferenceHref(item);
+    if (referenceHref) {
+      router.push(referenceHref);
+      return;
+    }
     try {
       let bytes: Uint8Array;
       let resolvedMime = item.mimeType;
-      if (item.file) {
+      if (item.inlineText !== undefined) {
+        bytes = new TextEncoder().encode(item.inlineText);
+      } else if (item.file) {
         bytes = new Uint8Array(await item.file.arrayBuffer());
       } else if (item.fileId) {
         const fetched = await fetchChatAttachmentBytes({ fileId: item.fileId });
@@ -2971,7 +2990,7 @@ export function AgentChatWorkspace({
     } catch (error) {
       if (mediaEditorCurrent()) toast.error(humanizeAttachmentError(error));
     }
-  }, [mediaEditorCurrent]);
+  }, [mediaEditorCurrent, router]);
   const directStatementImport = useSyncExternalStore(
     subscribeChatStatementImport,
     readChatStatementImport,
@@ -3683,7 +3702,8 @@ export function AgentChatWorkspace({
   useEffect(() => {
     if (welcomePromptSetInitializedRef.current) return;
     welcomePromptSetInitializedRef.current = true;
-    setWelcomePromptSetIndex(getWelcomePromptSetIndex(null));
+    // Start on Set 0 (Default First-Run Curiosity + Everyday Mix); subsequent New chat actions rotate sets.
+    setWelcomePromptSetIndex(0);
   }, []);
 
   const restoreHistoryConversation = useCallback((targetId: string, mainId: string | null) => {
@@ -5470,23 +5490,23 @@ export function AgentChatWorkspace({
                   : null;
             const feedBody = humanizeConsentDescription(rawFeedBody);
             const isPersonalAgentStanding = Boolean(
-              rawScopeLabel && /personal agent standing read|nav-governed/i.test(rawScopeLabel),
+              (rawScopeLabel && /personal agent standing read|nav-governed/i.test(rawScopeLabel)) ||
+                (rawFeedBody && /personal agent standing read|nav-governed/i.test(rawFeedBody)) ||
+                (feedTitle && /personal agent standing read|nav-governed/i.test(feedTitle)),
             );
-            const headline = isPersonalAgentStanding
-              ? "Information shared with One"
-              : actor && scopeLabel
+            if (isPersonalAgentStanding) continue;
+            const headline =
+              actor && scopeLabel
                 ? `${actor} shared ${scopeLabel}`
                 : actor
                   ? `${actor} approved your request`
                   : feedTitle || "Information shared with you";
-            const detailParts = isPersonalAgentStanding
-              ? [scopeLabel || "One can read your private memory when you ask."]
-              : [
-                  !headline.includes(scopeLabel ?? "\u0000") ? scopeLabel : null,
-                  durationLabel,
-                  feedBody && feedBody !== headline ? feedBody : null,
-                  "Available to view on this device",
-                ].filter(Boolean);
+            const detailParts = [
+              !headline.includes(scopeLabel ?? "\u0000") ? scopeLabel : null,
+              durationLabel,
+              feedBody && feedBody !== headline ? feedBody : null,
+              "Available to view on this device",
+            ].filter(Boolean);
             appendStreamItem(
               {
                 id: `feed:${item.id}`,
@@ -7712,8 +7732,7 @@ export function AgentChatWorkspace({
     if ((!text && attachments.length === 0 && mediaAttachments.length === 0) || !hasChatAccess || !applicationOwnerId) return;
     // The whole turn as the person supplied it (typed text, then any pasted
     // attachment). On-device lanes that read the turn whole -- private-memory
-    // lookup and memory capture -- use this. The wire and the transcript keep
-    // the attachment separate from the typed text.
+    // lookup and secret-span guard -- use this.
     const turnSourceText = composeTurnSourceText(text, attachments);
     // Last line before the model: a composer turn arrives here with protected
     // values already handled locally and replaced by placeholders
@@ -8459,25 +8478,22 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "advisor_reviews.create") {
-        const advisorCrd = String(
-          toolEvent.slots?.advisorCrd ?? toolEvent.slots?.advisor_crd ?? "",
-        ).trim();
-        const advisorName = String(
-          toolEvent.slots?.advisorName ?? toolEvent.slots?.advisor_name ?? "the verified advisor",
-        ).trim();
-        const advisorPersonRef = String(
-          toolEvent.slots?.advisorPersonRef ?? toolEvent.slots?.advisor_person_ref ?? "",
-        ).trim();
-        const messageText = String(toolEvent.slots?.message ?? "").trim();
+        const {
+          advisorCrd,
+          advisorName,
+          advisorPersonRef,
+          advisorRiaId,
+          outboundMessage,
+        } = resolveAdvisorReviewCreateFields(toolEvent.slots ?? {});
         const idToken = await ApiService.getFirebaseIdToken();
-        if (advisorPersonRef && messageText && idToken) {
+        if (advisorPersonRef && outboundMessage && idToken) {
           try {
             const { DirectMessagesService } = await import(
               "@/lib/services/direct-messages-service"
             );
             await DirectMessagesService.sendMessage({
               idToken,
-              content: messageText,
+              content: outboundMessage,
               recipientPersonRef: advisorPersonRef,
             });
             toast.success(`Sent your advisor enquiry to ${advisorName}.`);
@@ -8492,9 +8508,11 @@ export function AgentChatWorkspace({
             // Fall through to opening the verified advisor review card in-app if not yet connected.
           }
         }
-        const targetHref = advisorCrd
-          ? `/one/finance/advisors/${encodeURIComponent(advisorCrd)}`
-          : "/one/finance/advisors";
+        const targetHref = advisorRiaId
+          ? buildMarketplaceRiaProfileRoute(advisorRiaId)
+          : advisorPersonRef
+            ? `/people/${encodeURIComponent(advisorPersonRef)}`
+            : ROUTES.MARKETPLACE;
         router.push(targetHref);
         return {
           status: "succeeded",
@@ -12029,7 +12047,10 @@ export function AgentChatWorkspace({
           connectorContinueBusyRef.current.size === 0 && !responseActionBusy) {
         const taken = chatOnboarding.answerNameFromText(typedText);
         if (taken !== "ignored") {
-          if (taken === "answered") setInput("");
+          if (taken === "answered") {
+            setInput("");
+            dismissVirtualKeyboardOnSubmit(composerTextareaRef.current);
+          }
           submitOptions?.onSettled?.(taken === "answered");
           return;
         }
@@ -12037,11 +12058,13 @@ export function AgentChatWorkspace({
       const renamed = parseOneRenameRequest(typedText);
       if (renamed && isVaultUnlocked && applicationOwnerId && !isChatLoading && !isStreaming) {
         setInput("");
+        dismissVirtualKeyboardOnSubmit(composerTextareaRef.current);
         void renamePrivateAgentFromChat(renamed);
         submitOptions?.onSettled?.(true);
         return;
       }
     }
+    dismissVirtualKeyboardOnSubmit(composerTextareaRef.current);
     const locationShareSubmission = Symbol("location-composer");
     // Enter (form submit) and the Send button both land here, so both bring
     // One's pending turn into view. The button used to call this directly
@@ -12687,6 +12710,9 @@ export function AgentChatWorkspace({
   const latestSuggestionBlocked = useRef(suggestionBlocked);
   latestSuggestionBlocked.current = suggestionBlocked;
   const suggestionsDisabled = suggestionBlocked || pendingSuggestionScope === responseScope;
+  useEffect(() => {
+    setSelectedFollowUp(null);
+  }, [applicationOwnerId, conversationId, vaultSessionEpoch, isVaultUnlocked]);
   const renderChatOnboarding = (slot: Parameters<typeof ChatOnboardingTurns>[0]["slot"]) => (
     <ChatOnboardingTurns
       controller={{
@@ -12705,9 +12731,14 @@ export function AgentChatWorkspace({
       slot={slot}
       onCompletionShown={revealOnboardingStarters}
       completion={responseControls === "starters" && !voiceActive && !isPuppySurface && hasChatAccess && isVaultUnlocked ? (
-        <AgentPromptSuggestions prompts={welcomePrompts}
-          disabled={suggestionsDisabled}
-          onPromptSelect={handleWelcomePromptSelect} />
+        <div className="space-y-3">
+          <ChatOnboardingNotificationCard userId={applicationOwnerId} />
+          <AgentPromptSuggestions
+            prompts={getWelcomePrompts(0)}
+            disabled={suggestionsDisabled}
+            onPromptSelect={handleWelcomePromptSelect}
+          />
+        </div>
       ) : undefined}
       gmailConnected={Boolean(onboardingGmail.status?.connected &&
         !onboardingGmail.status.revoked && !onboardingGmail.status.needs_reauth)}
@@ -13151,11 +13182,30 @@ export function AgentChatWorkspace({
     }
   }, [applicationOwnerId, hasChatAccess]);
   const submitSuggestedPrompt = (prompt: string) => {
-    const current = () => latestResponseScope.current === responseScope && isVaultSessionEpochCurrent(vaultSessionEpoch);
-    if (!current() || !prompt.trim() || suggestionsDisabled || latestSuggestionBlocked.current ||
-        submittingResponseScope.current === responseScope) return;
+    const current = () =>
+      latestResponseScope.current === responseScope && isVaultSessionEpochCurrent(vaultSessionEpoch);
+    if (
+      !current() ||
+      !prompt.trim() ||
+      suggestionsDisabled ||
+      latestSuggestionBlocked.current ||
+      submittingResponseScope.current === responseScope
+    ) {
+      return;
+    }
     submittingResponseScope.current = responseScope;
     setPendingSuggestionScope(responseScope);
+    const activeFollowUpMessageId =
+      responseControls === "follow-ups" ? latestVisibleMessage?.id ?? null : null;
+    if (activeFollowUpMessageId) {
+      setSelectedFollowUp({ messageId: activeFollowUpMessageId, suggestion: prompt });
+    }
+    const clearSelectedFollowUp = () => {
+      if (!activeFollowUpMessageId) return;
+      setSelectedFollowUp((prev) =>
+        prev?.messageId === activeFollowUpMessageId && prev.suggestion === prompt ? null : prev,
+      );
+    };
     transcriptUserScrollRef.current = false;
     transcriptStuckToEndRef.current = true;
     submittedBaselineMessageIdRef.current = messages[messages.length - 1]?.id ?? null;
@@ -13166,7 +13216,8 @@ export function AgentChatWorkspace({
     setLongPromptAttachment(null);
     setComposerExpanded(false);
     const restorePrompt = () => {
-      if (current()) setInput(draft => draft || prompt);
+      clearSelectedFollowUp();
+      if (current()) setInput((draft) => draft || prompt);
     };
     void enqueueGuardedTurn({
       typedText: prompt,
@@ -13174,11 +13225,17 @@ export function AgentChatWorkspace({
       fromPaste: false,
       isSuggestionCurrent: () => current() && !latestSuggestionBlocked.current,
       onRefused: restorePrompt,
-    }).catch(() => {
-      if (!current()) return;
-      restorePrompt();
-      toast.error("Couldn’t send that suggestion. Try again.");
-    }).finally(() => {
+    }).then(
+      (accepted) => {
+        if (!accepted) clearSelectedFollowUp();
+      },
+      () => {
+        clearSelectedFollowUp();
+        if (!current()) return;
+        restorePrompt();
+        toast.error("Couldn’t send that suggestion. Try again.");
+      },
+    ).finally(() => {
       if (submittingResponseScope.current !== responseScope) return;
       submittingResponseScope.current = null;
       setPendingSuggestionScope(null);
@@ -13276,16 +13333,24 @@ export function AgentChatWorkspace({
     drain();
     return subscribePendingChatLaunch(drain);
   }, [applicationOwnerId, isVaultUnlocked, rootChatReady]);
-  const renderChatWelcome = (briefPrompt: string | null) => (
-    <AgentWelcomePanel
-      name={displayName}
-      prompts={responseControls === "starters"
-        ? briefPrompt && !welcomePrompts.includes(briefPrompt) ? [...welcomePrompts, briefPrompt] : welcomePrompts
-        : []}
-      disabled={suggestionsDisabled}
-      onPromptSelect={handleWelcomePromptSelect}
-    />
-  );
+  const renderChatWelcome = (briefPrompt: string | null) => {
+    const baseWelcomePrompts = welcomePrompts;
+    const resolvedWelcomePrompts =
+      responseControls === "starters"
+        ? briefPrompt && !baseWelcomePrompts.includes(briefPrompt)
+          ? [...baseWelcomePrompts, briefPrompt]
+          : baseWelcomePrompts
+        : [];
+    const renderWelcomePanel = (welcomePrompts: readonly string[]) => (
+      <AgentWelcomePanel
+        name={displayName}
+        prompts={welcomePrompts}
+        disabled={suggestionsDisabled}
+        onPromptSelect={handleWelcomePromptSelect}
+      />
+    );
+    return renderWelcomePanel(resolvedWelcomePrompts);
+  };
   const handlePromptDraftSelect = useCallback((prompt: string) => {
     pendingDriveSearchSelectionRef.current = null;
     setPendingDriveSearchSelection(null);
@@ -13448,6 +13513,10 @@ export function AgentChatWorkspace({
                   ...message,
                   locationChatProposal: proposal,
                 }));
+              },
+              onFollowUpSuggestions: (followUps) => {
+                if (!isStillMirroring()) return;
+                updateMessage(mirrorMessageId, (message) => ({ ...message, followUps }));
               },
               onThinkingSummary: (chunk) => {
                 if (!isStillMirroring() || !chunk) return;
@@ -15224,6 +15293,25 @@ export function AgentChatWorkspace({
                     conversations={puppyConversations}
                     activeConversationId={puppyConversationId}
                     onCreateConversation={handleCreateNewPuppyChat}
+                    vaultUnlocked={isVaultUnlocked}
+                    vaultKey={vaultKey}
+                    vaultOwnerToken={vaultOwnerToken}
+                    pendingReferenceAttachments={pendingMediaAttachments.filter((item) =>
+                      isHusshReferenceAttachment(item),
+                    )}
+                    readyReferenceAttachments={readyMediaAttachments.filter((item) =>
+                      isHusshReferenceAttachment(item),
+                    )}
+                    onSelectReferenceFile={handleSelectOneFile}
+                    onRemoveReferenceAttachment={handleRemoveMediaAttachment}
+                    onClearReferenceAttachments={() => {
+                      for (const item of pendingMediaAttachments) {
+                        if (isHusshReferenceAttachment(item)) {
+                          handleRemoveMediaAttachment(item.localId);
+                        }
+                      }
+                    }}
+                    onRequireVault={() => setVaultDialogOpen(true)}
                   />
                 ) : isPuppySurface ? (
                   <section
@@ -15588,14 +15676,31 @@ export function AgentChatWorkspace({
                         liveNativeVisual.complete && message.id === latestTranscriptMessageId}
                       allowFinancePreviewStart={message.id === latestTranscriptMessageId}
                       onConfirmFinanceAnalysis={async (confirmation) => {
-                        if (!applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken ||
-                            message.id !== latestFinanceMessageIdRef.current) return;
+                        if (!applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken) return;
+                        const activeSurfaces =
+                          liveNativeVisual?.assistantMessageId === message.id
+                            ? liveNativeVisual.surfaces
+                            : message.nativeSurfaces;
+                        const hasInlineStockPreview = Boolean(
+                          activeSurfaces &&
+                            [...activeSurfaces.values()].some(
+                              (surface) => surface.dataModel?.surfaceKind === "stock_preview",
+                            ),
+                        );
+                        if (hasInlineStockPreview && message.id === latestVisibleMessage?.id) {
+                          dispatchSuggestedPrompt(confirmation);
+                          return;
+                        }
+                        if (message.id !== latestFinanceMessageIdRef.current) return;
                         const session = peekActiveAgentTurnSession(applicationOwnerId, snapshotVaultSessionEpoch());
                         const visual = session?.nativeVisual;
                         const nativePreview = session?.conversationId === conversationIdRef.current &&
                           visual?.complete && visual.assistantMessageId === message.id &&
-                          [...visual.surfaces.values()].some(surface =>
-                            surface.components.get("root")?.component === "FinanceStockPreview");
+                          [...visual.surfaces.values()].some(
+                            (surface) =>
+                              surface.components.get("root")?.component === "FinanceStockPreview" ||
+                              surface.dataModel?.surfaceKind === "stock_preview",
+                          );
                         if (!message.liveFinancePreview && !nativePreview) return;
                         await executeConfirmedFinanceAnalysis(confirmation, {
                           userId: applicationOwnerId, router, appRuntimeState: appRuntimeStateRef.current,
@@ -16024,6 +16129,9 @@ export function AgentChatWorkspace({
                     suggestions={visibleFollowUps(
                       message, responseControls === "follow-ups" ? latestVisibleMessage?.id : undefined, responseActionBusy,
                     )}
+                    selectedSuggestion={
+                      selectedFollowUp?.messageId === message.id ? selectedFollowUp.suggestion : null
+                    }
                     disabled={suggestionsDisabled}
                     onSelect={submitSuggestedPrompt}
                   />
@@ -17412,17 +17520,13 @@ export function AgentChatWorkspace({
                           event.preventDefault();
                           if ((event.metaKey || event.ctrlKey) && canInterruptAndSend && canSend) {
                             void sendImmediately(undefined, event.nativeEvent.isTrusted);
-                            if (Capacitor.isNativePlatform()) event.currentTarget.blur();
+                            dismissVirtualKeyboardOnSubmit(event.currentTarget);
                             return;
                           }
                           if (canSend) {
                             const composer = event.currentTarget;
                             composer.form?.requestSubmit();
-                            // On a phone, sending puts the keyboard away so
-                            // the reply has the screen (founder report,
-                            // 2026-09-22: Enter left it up). The desktop
-                            // keeps focus for the next message.
-                            if (Capacitor.isNativePlatform()) composer.blur();
+                            dismissVirtualKeyboardOnSubmit(composer);
                           }
                         }}
                         disabled={

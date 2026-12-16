@@ -85,7 +85,7 @@ function reminders(): BriefReminder[] {
   ];
 }
 
-function briefFor(name: string, windowDays: number | null): MailBrief {
+function briefFor(name: string): MailBrief {
   const empty = name === "empty";
   const few = name === "few";
   const dense = name === "dense";
@@ -93,7 +93,7 @@ function briefFor(name: string, windowDays: number | null): MailBrief {
   return {
     account: "synthetic-account",
     generatedAt: new Date().toISOString(),
-    coverage: { messages: 18, windowDays: windowDays ?? 7, mayBePartial: false },
+    coverage: { messages: 18, windowDays: 7, mayBePartial: false },
     attention: empty ? [] : few ? all.slice(0, 1) : dense ? [...all, ...all.slice(0, 2).map((item) => ({ ...item, id: `${item.id}_b`, title: `${item.title} again` }))] : all,
     updates: empty ? [] : [
       { id: "upd_priya", kind: "approval", title: "Proposal approved", line: "Scope and the budget are confirmed.", person: "Priya Nair", on: day(-1),
@@ -103,7 +103,6 @@ function briefFor(name: string, windowDays: number | null): MailBrief {
         action: { kind: "none", sourceId: null, draft: null }, evidence: [evidence("rent", "Maple Homes", "The due date is now the 3rd.")] },
     ],
     reminders: empty || few ? [] : dense ? [...reminders(), ...reminders().slice(0, 2).map((item) => ({ ...item, id: `${item.id}_b`, title: `${item.title} (second)` }))] : reminders(),
-    window: { days: windowDays, needed: windowDays === null },
   };
 }
 
@@ -131,9 +130,6 @@ export type FixtureSession = {
   briefError: boolean;
   retryBrief: () => void;
   mailItems: TodoItem[];
-  chooseScanWindow: (days: number) => void;
-  /** Set by the spec: the last window the owner chose. */
-  chosen: number | null;
   /** Set by the spec: the mailbox the owner opened alone from the status row. */
   chosenMailbox: string | null;
 };
@@ -145,12 +141,21 @@ const emit = () => listeners.forEach((listener) => listener());
 function create(): FixtureSession {
   const name = scenario();
   const everyMailbox = name === "allmail";
+  // A mailbox that was just connected: the board is there at once, the first read is under way, and
+  // what it finds arrives on the same board a moment later.
+  const firstScan = name === "firstscan";
+  if (firstScan) {
+    window.setTimeout(() => {
+      state = { ...state!, briefUpdating: false, brief: briefFor("full") };
+      emit();
+    }, 600);
+  }
   return {
     viewAll: everyMailbox,
     lanes: everyMailbox
       ? [
-          { mailbox: MAILBOXES[0]!, brief: briefFor("full", 7), updating: false, error: false },
-          { mailbox: MAILBOXES[1]!, brief: prefixed(briefFor("few", 7), "personal"), updating: false, error: false },
+          { mailbox: MAILBOXES[0]!, brief: briefFor("full"), updating: false, error: false },
+          { mailbox: MAILBOXES[1]!, brief: prefixed(briefFor("few"), "personal"), updating: false, error: false },
           { mailbox: MAILBOXES[2]!, brief: undefined, updating: false, error: true },
         ]
       : [],
@@ -159,21 +164,13 @@ function create(): FixtureSession {
       emit();
     },
     chosenMailbox: null,
-    brief: briefFor(name === "window" ? "full" : name, name === "window" ? null : 7),
-    briefUpdating: false,
+    brief: firstScan
+      ? { ...briefFor("empty"), scanInProgress: true, scanProgress: { checked: 0, total: null } }
+      : briefFor(name),
+    briefUpdating: firstScan,
     briefError: false,
     retryBrief: () => undefined,
     mailItems: [],
-    chosen: null,
-    chooseScanWindow(days) {
-      const current = state!;
-      state = { ...current, chosen: days, briefUpdating: true };
-      emit();
-      window.setTimeout(() => {
-        state = { ...state!, briefUpdating: false, brief: briefFor("full", days) };
-        emit();
-      }, 250);
-    },
   };
 }
 

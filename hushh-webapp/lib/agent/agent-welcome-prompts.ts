@@ -33,19 +33,19 @@ export type AgentWelcomePrompt = string;
 
 const WELCOME_PROMPT_DECK: readonly (readonly AgentWelcomePrompt[])[] = [
   [
+    "How does the world subscribe to me with PCHP?",
+    "What can Puppy One run locally on my own device?",
+    "Who has access to my information right now?",
+  ],
+  [
     "What's on my calendar this week?",
     "Which emails need a reply?",
-    "Who has access to my information?",
-  ],
-  [
     "Find 30 free minutes tomorrow afternoon",
-    "Draft a thank-you email",
-    "What do you remember about me?",
   ],
   [
+    "What do you remember about me?",
+    "Draft a thank-you email",
     "Brief me on my mail",
-    "What did I spend last month?",
-    "Any overdue invoices?",
   ],
   [
     "How are US markets moving today?",

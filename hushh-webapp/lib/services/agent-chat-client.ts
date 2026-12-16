@@ -872,6 +872,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking live market prices.",
     activity: "Checking market prices",
   },
+  get_market_movers: {
+    label: "Market movers",
+    message: "Checking today's top market gainers and losers.",
+    activity: "Checking market movers",
+  },
   get_ticker_news: {
     label: "Stock news",
     message: "Reading recent stock headlines.",
