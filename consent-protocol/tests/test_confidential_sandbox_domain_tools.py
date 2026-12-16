@@ -695,6 +695,117 @@ async def test_dm_proposal_does_not_guess_between_conversation_and_circle_matche
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["unavailable", "marked", "count", "unknown_member"])
+async def test_incomplete_circle_audience_never_stages_or_publishes_members(
+    failure: str, pod_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from hushh_mcp.one_adk import mcp_turn_scope
+
+    class Turn:
+        vault_only = True
+
+        async def owner_is_admitted(self, tool_context: Any) -> bool:
+            return tool_context.user_id == OWNER
+
+    monkeypatch.setattr(mcp_turn_scope, "current_mcp_turn", lambda: Turn())
+    circle = {
+        "circleId": "circle-private",
+        "name": "Trusted",
+        "memberCount": 3 if failure == "count" else 2,
+        "members": [
+            {"displayName": "Me", "isSelf": True},
+            {"displayName": None if failure == "unknown_member" else "Private Name"},
+        ],
+    }
+    state = {"circles": [circle], "rosterIncomplete": failure == "marked"}
+    hub = _SignedFeedHub(pod_env, {"circle_chat": state})
+    client = PodOwnerFeedClient(hub=hub, keypair=pod_env)
+    monkeypatch.setattr(
+        pod_owner_feed_client,
+        "owner_feed_client",
+        lambda: None if failure == "unavailable" else client,
+    )
+    ctx = _typed_ctx()
+    proposal = await messages_circle_tools.propose_send_circle_message(
+        "Trusted", "private-body", ctx
+    )
+    assert proposal["sent"] is False
+    assert f"{STATE_PENDING_DIRECTIVE}:circle_chat_send" not in ctx.state
+    for result in (
+        proposal,
+        await messages_circle_tools.list_circle_members(ctx),
+        await messages_circle_tools.list_circle_members(ctx, circle_name="Trusted"),
+        await action_tools.get_location_circle_members("Trusted", ctx),
+    ):
+        assert result["status"] == "unavailable"
+        assert not {"members", "member_names", "circles", "directive", "body"} & result.keys()
+        assert "Private Name" not in repr(result)
+    assert not any(key.endswith(":get_location_circle_members") for key in ctx.state)
+    if failure != "unavailable":
+        metadata = await messages_circle_tools.list_circle_messages(ctx, circle_name="Trusted")
+        assert metadata["status"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_location_members_rejects_partial_hub_detail(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def admitted(_ctx):
+        return OWNER, None
+
+    async def hub(_owner):
+        return None
+
+    class CircleService:
+        def list_circles(self, *, user_id):
+            return [{"id": "one", "name": "Trusted"}]
+
+        def get_circle(self, *, user_id, circle_id):
+            return {
+                "name": "Trusted",
+                "memberCount": 2,
+                "members": [{"displayName": "Private Name"}],
+            }
+
+    monkeypatch.setattr(action_tools, "_information_read_user_id", admitted)
+    monkeypatch.setattr(action_tools, "_pod_circle_chat_state", hub)
+    monkeypatch.setattr(action_tools, "OneLocationCircleService", CircleService)
+    ctx = _typed_ctx()
+    result = await action_tools.get_location_circle_members("Trusted", ctx)
+    assert result["status"] == "failed"
+    assert "members" not in result and "Private Name" not in repr(result)
+    assert not any(key.endswith(":get_location_circle_members") for key in ctx.state)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["empty", "missing_id", "only_self", "ambiguous"])
+async def test_circle_proposal_requires_one_resolved_audience(
+    reason: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def circles(_owner: str) -> dict[str, Any]:
+        members = [{"displayName": "Me", "isSelf": True}]
+        if reason != "only_self":
+            members.append({"displayName": "Other", "isSelf": False})
+        circle = {
+            "name": "Trusted",
+            "circleId": "" if reason == "missing_id" else "one",
+            "members": members,
+        }
+        rows = [] if reason == "empty" else [circle]
+        if reason == "ambiguous":
+            rows.append({**circle, "circleId": "two"})
+        return {"circles": rows}
+
+    monkeypatch.setattr(messages_circle_tools, "_load_circle_chat_state", circles)
+    ctx = _typed_ctx()
+    result = await messages_circle_tools.propose_send_circle_message("Trusted", "private-body", ctx)
+    assert result["status"] == {"empty": "not_found", "ambiguous": "ambiguous"}.get(
+        reason, "unavailable"
+    )
+    assert result["sent"] is False
+    assert "private-body" not in repr(result)
+    assert f"{STATE_PENDING_DIRECTIVE}:circle_chat_send" not in ctx.state
+
+
+@pytest.mark.asyncio
 async def test_dm_proposal_rejects_incomplete_signed_roster(
     pod_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:

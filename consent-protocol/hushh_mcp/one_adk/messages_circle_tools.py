@@ -403,6 +403,28 @@ async def list_circle_messages(
     }
 
 
+def verified_circle_rosters(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Require complete membership evidence before describing or proposing an audience."""
+    circles = state.get("circles")
+    if state.get("rosterIncomplete", False) is not False or not isinstance(circles, list):
+        raise ValueError("roster unavailable")
+    for circle in circles:
+        members = circle.get("members")
+        if (
+            not isinstance(members, list)
+            or not members
+            or circle.get("memberCount", len(members)) != len(members)
+        ):
+            raise ValueError("roster incomplete")
+        for member in members:
+            if member.get("isSelf") is True:
+                continue
+            name = member.get("displayName")
+            if not isinstance(name, str) or not name.strip() or name.strip() == "Circle member":
+                raise ValueError("member unavailable")
+    return circles
+
+
 async def list_circle_members(
     tool_context: ToolContext,
     circle_name: str = "",
@@ -412,14 +434,13 @@ async def list_circle_members(
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "MESSAGES_AUTH_REQUIRED"}
     try:
-        state = await _load_circle_chat_state(owner)
+        all_circles = verified_circle_rosters(await _load_circle_chat_state(owner))
     except Exception:  # noqa: BLE001
         return {
             "status": "unavailable",
             "code": "CIRCLE_ROSTER_UNAVAILABLE",
             "message": "Your circle member roster is temporarily unavailable right now.",
         }
-    all_circles = [c for c in (state.get("circles") or []) if isinstance(c, dict)]
     clean_name = _clean_text(circle_name, limit=80)
 
     def _format_circle(circle: dict[str, Any]) -> dict[str, Any]:
@@ -482,24 +503,12 @@ def _circle_recipient_matches(
     state: dict[str, Any], needle: str, *, partial: bool
 ) -> dict[str, str]:
     """Compare distinct people, never treating a missing identity as a non-match."""
-    circles = state.get("circles")
-    if state.get("rosterIncomplete", False) is not False or not isinstance(circles, list):
-        raise ValueError("roster unavailable")
     matches: dict[str, str] = {}
-    for circle in circles:
-        members = circle.get("members")
-        if (
-            not isinstance(members, list)
-            or not members
-            or circle.get("memberCount", len(members)) != len(members)
-        ):
-            raise ValueError("roster incomplete")
-        for member in members:
+    for circle in verified_circle_rosters(state):
+        for member in circle["members"]:
             if member.get("isSelf") is True:
                 continue
-            name = member.get("displayName")
-            if not isinstance(name, str) or not name.strip() or name.strip() == "Circle member":
-                raise ValueError("member unavailable")
+            name = member["displayName"]
             normalized = name.strip().lower()
             if normalized == needle or (partial and needle in normalized):
                 ref = member.get("personRef")
@@ -688,13 +697,8 @@ async def propose_send_circle_message(
             "message": "Provide the message text you want to post to the circle.",
         }
 
-    resolved_circle_id: str | None = None
-    resolved_circle_name = clean_circle
-    member_count = 0
-    member_names: list[str] = []
     try:
-        circle_state = await _load_circle_chat_state(owner)
-        all_circles = [c for c in (circle_state.get("circles") or []) if isinstance(c, dict)]
+        all_circles = verified_circle_rosters(await _load_circle_chat_state(owner))
         matched, candidates = _match_circle(all_circles, clean_circle)
         if matched is None:
             if len(candidates) > 1:
@@ -705,25 +709,30 @@ async def propose_send_circle_message(
                     "sent": False,
                     "message": "Multiple circles match that name. Choose the exact circle before sending.",
                 }
-            if all_circles:
-                return {
-                    "status": "not_found",
-                    "code": "CIRCLE_NOT_FOUND",
-                    "available_circles": [str(c.get("name") or "") for c in all_circles],
-                    "sent": False,
-                    "message": f"No circle named '{clean_circle}' was found.",
-                }
-        else:
-            resolved_circle_id = str(matched.get("circleId") or "") or None
-            resolved_circle_name = str(matched.get("name") or clean_circle)
-            member_count = int(matched.get("memberCount") or 0)
-            member_names = [
-                str(m.get("displayName") or "Circle member")
-                for m in (matched.get("members") or [])
-                if isinstance(m, dict) and not m.get("isSelf")
-            ]
-    except Exception:  # noqa: BLE001 - still stage reviewable proposal if roster read fails
-        pass
+            return {
+                "status": "not_found",
+                "code": "CIRCLE_NOT_FOUND",
+                "available_circles": [str(c.get("name") or "") for c in all_circles],
+                "sent": False,
+                "message": f"No circle named '{clean_circle}' was found.",
+            }
+        resolved_circle_id = matched.get("circleId")
+        resolved_circle_name = matched["name"]
+        member_count = len(matched["members"])
+        member_names = [m["displayName"] for m in matched["members"] if not m.get("isSelf")]
+        if (
+            not isinstance(resolved_circle_id, str)
+            or not resolved_circle_id.strip()
+            or not member_names
+        ):
+            raise ValueError("circle audience unavailable")
+    except Exception:  # noqa: BLE001
+        return {
+            "status": "unavailable",
+            "code": "CIRCLE_ROSTER_UNAVAILABLE",
+            "sent": False,
+            "message": "I couldn't verify who is in that circle. Please try again.",
+        }
 
     proposal_id = f"circle_send_{secrets.token_hex(10)}"
     directive = {
