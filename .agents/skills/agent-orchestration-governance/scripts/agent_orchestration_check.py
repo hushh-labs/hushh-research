@@ -161,6 +161,22 @@ def validate_delegation_router(root: Path, errors: list[str]) -> None:
     if not router_path.exists():
         errors.append(f"missing delegation router: {router_path}")
         return
+    # Both the compact map and expanded instructions must reach the same durable persona.
+    persona = root / CODE_PERSONA_RELATIVE_PATH
+    heading = "## Coordinate work through completion"
+    if not persona.is_file() or heading not in persona.read_text(encoding="utf-8").splitlines():
+        errors.append(f"{persona}: missing coding-agent coordination contract")
+    anchor = "docs/development/engineering-principles.md#coordinate-work-through-completion)"
+    for relative in ("AGENTS.md", ".agents/instructions.md", ".agents/skills/agent-orchestration-governance/SKILL.md"):
+        entry = root / relative
+        if not entry.is_file() or anchor not in entry.read_text(encoding="utf-8"):
+            errors.append(f"{entry}: missing Code Persona coordination link")
+    instructions = root / ".agents/instructions.md"
+    if instructions.is_file():
+        routing = instructions.read_text(encoding="utf-8")
+        for flag in ("--phase resume", "--phase handoff", "--phase waiting", "--write-path"):
+            if flag not in routing:
+                errors.append(f"{instructions}: missing coordination checkpoint {flag}")
     router_text = router_path.read_text(encoding="utf-8")
     required_markers = [
         "auto_spawn_authorized",

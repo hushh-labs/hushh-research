@@ -321,11 +321,30 @@ Run the delegation router once as the second half of that routing pass:
 python3 .agents/skills/agent-orchestration-governance/scripts/delegation_router.py --workflow <workflow-id> --phase start --prompt "<user request>" --paths "<comma-separated paths>" --text
 ```
 
+At a restart, worker handoff or dependency wait, reuse that command with
+`--phase resume`, `--phase handoff` or `--phase waiting`. Restore the workflow,
+current request and relevant paths from the checkpoint. Missing input cannot
+establish that there is no independent work.
+
+Before assigning edits, check the live roster with the
+[budget command](skills/agent-orchestration-governance/references/delegation-contract.md#asynchronous-work).
+Pass `--write-path` once per proposed or parent file. A roster-only check says
+nothing about new file conflicts. Retain idle and stalled owners' claims until
+the parent verifies handoff and cleanup.
+
 Re-route through the handoff chain when new evidence changes ownership or exposes a
 trust boundary, generated contract, migration, deployment or cross-surface mismatch.
 Do not repeat routing merely because the conversation continues on the same surface.
 
 ## Project-Wide Delegation Checkpoint
+
+Apply [the Code Persona](../docs/development/engineering-principles.md#coordinate-work-through-completion)
+throughout execution. On resume, handoff and waits, reconcile the last checkpoint
+with current owner state, user restrictions, active release jobs and changed
+sources. Pass scope changes to affected workers immediately. Check for a ready
+independent task after each handoff, before waiting and after waking. The
+ten-minute checkpoint is a maximum reporting interval, never a dispatch delay.
+Keep live state in the local change record, outside the cached agent identity.
 
 Standing Delegation Default: read-only parallel evidence work is pre-authorized for
 non-trivial multi-lane tasks. Use bounded specialist lanes when they materially improve
