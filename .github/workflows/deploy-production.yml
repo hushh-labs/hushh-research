@@ -856,6 +856,8 @@ jobs:
         env:
           AUTH_DOMAIN_REPAIR: ${{ inputs.frontend_auth_domain_refresh && 'true' || 'false' }}
           REQUESTED_SCOPE: ${{ inputs.scope }}
+          DRIVE_MODE: ${{ inputs.drive_live_mode }}
+          TARGET_SHA: ${{ inputs.sha }}
           PHONE_ROLLBACK_SHA: ${{ inputs.phone_rollback_sha }}
           RESTORATION_RUN: ${{ inputs.restoration_validation_run }}
           STAGED_WORKER_LOADED: ${{ steps.staged-worker.outputs.loaded }}
@@ -881,6 +883,14 @@ jobs:
             fi
           elif [ -n "$PHONE_ROLLBACK_SHA" ]; then
             extra=(--additional-candidate-service consent-protocol)
+            # The staged-worker gate above rejects unqualified anchored transitions.
+            # Dark staging deploys two capped APIs and leaves existing workers in place.
+            if [[ "$TRAFFIC_POSTURE" == stage_dark && "$PHONE_DEPLOY_PHASE" == standard &&
+                  "$REQUESTED_SCOPE" == all && "$DRIVE_MODE" == preserve &&
+                  "${STAGED_WORKER_LOADED:-false}" == false && -n "$TARGET_SHA" &&
+                  "$PHONE_ROLLBACK_SHA" != "$TARGET_SHA" ]]; then
+              extra=(--candidate-service consent-protocol "${extra[@]}" --dark-api-pair)
+            fi
           fi
           timeout --signal=TERM --kill-after=2s 295s python3 scripts/ci/runtime-capacity-budget.py --environment production ${extra[@]+"${extra[@]}"}
 
