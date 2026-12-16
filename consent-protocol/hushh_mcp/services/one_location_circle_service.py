@@ -5686,8 +5686,8 @@ class OneLocationCircleService:
         it: the pair stays connected, the share the Circle authorized ends.
 
         A `direct_request` (or import/legacy invite) is independent: those two
-        people connected on their own terms, so their share survives losing a
-        Circle they happened to share.
+        people connected on their own terms. Timed shares over 24 hours still
+        require a Circle, so they must find another Circle below or be revoked.
         """
 
         params = {
@@ -5701,6 +5701,7 @@ class OneLocationCircleService:
                 SET source_circle_id = NULL, updated_at = NOW()
                 WHERE share_grant.source_circle_id = CAST(:circle_id AS UUID)
                   AND share_grant.status = 'active'
+                  AND (share_grant.duration_mode = 'until_stopped' OR share_grant.duration_hours <= 24)
                   AND (
                     CAST(:member_user_id AS TEXT) IS NULL
                     OR share_grant.owner_user_id = :member_user_id
