@@ -1,4 +1,4 @@
-"""Narrow HTTPS entrypoint for audited Agent One server-direct capabilities.
+"""Narrow HTTPS entrypoint for audited One server-direct capabilities.
 
 The Live tool path is still the normal voice path.  This route exists for
 structured system handoffs such as Siri/App Intents, where calling a mounted
@@ -45,7 +45,7 @@ from hushh_mcp.services.location_onboarding_runtime import (
     get_location_onboarding_runtime_service,
 )
 
-router = APIRouter(tags=["Agent One Capability Runtime"])
+router = APIRouter(tags=["One Capability Runtime"])
 
 
 def _direct_execution_scope(*, user_id: str, action_id: str, invocation_id: str) -> str:
@@ -288,7 +288,7 @@ def _location_http_error(exc: Exception) -> HTTPException:
         )
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Agent One could not safely continue Location setup. Try again.",
+        detail="One could not safely continue Location setup. Try again.",
     )
 
 
@@ -312,7 +312,7 @@ def _circle_name_http_error(exc: Exception) -> HTTPException:
         )
     return HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail="Agent One could not safely continue the Circle request. Try again.",
+        detail="One could not safely continue the Circle request. Try again.",
     )
 
 
@@ -524,7 +524,7 @@ async def find_active_location_circle_name_form(
     if not owner:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Agent One could not verify the signed-in owner.",
+            detail="One could not verify the signed-in owner.",
         )
     try:
         directive = await get_location_circle_name_interaction_service().find_active(user_id=owner)
@@ -565,7 +565,7 @@ async def submit_location_circle_name_form(
     if not owner or not vault_owner_token:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Agent One could not verify the signed-in owner.",
+            detail="One could not verify the signed-in owner.",
         )
     try:
         result = await get_location_circle_name_interaction_service().submit(
@@ -610,7 +610,7 @@ async def dispatch_server_direct_capability_route(
         # allowing the direct executor to infer identity from client data.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Agent One could not verify the signed-in owner.",
+            detail="One could not verify the signed-in owner.",
         )
     name = payload.slots.get("name")
     if name is None or not name.strip():
@@ -640,7 +640,7 @@ async def dispatch_server_direct_capability_route(
     except Exception:  # noqa: BLE001 - never reflect service/provider details to Siri
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Agent One could not safely run that action. Try again in a moment.",
+            detail="One could not safely run that action. Try again in a moment.",
         ) from None
 
     if result.status == "completed":
@@ -650,11 +650,11 @@ async def dispatch_server_direct_capability_route(
     elif result.status == "paused":
         message = "Circle creation needs an approved interaction before it can continue."
     elif result.status == "blocked":
-        message = "Agent One could not verify the authorization needed to create a Circle."
+        message = "One could not verify the authorization needed to create a Circle."
     elif result.status == "invalid_slots":
         message = "Enter a valid Circle name."
     else:
-        message = "Agent One could not safely run that action."
+        message = "One could not safely run that action."
 
     return ServerDirectCapabilityDispatchResponse(
         status=result.status,

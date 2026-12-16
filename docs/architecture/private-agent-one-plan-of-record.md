@@ -1,4 +1,4 @@
-# Private Agent One — plan of record
+# One: plan of record
 
 [Architecture](README.md)
 

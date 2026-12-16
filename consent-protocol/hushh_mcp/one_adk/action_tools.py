@@ -682,7 +682,7 @@ async def _run_backend_direct_action(
         )
         return {
             "status": "blocked",
-            "message": "This action must be confirmed in the Agent One app before it can run.",
+            "message": "This action must be confirmed in the One app before it can run.",
         }
     authorized, user_id, reason = await _verify_backend_direct_authorization(tool_context)
     if not authorized:
@@ -5120,7 +5120,7 @@ async def run_app_action(
             return {
                 "status": "no_app_action",
                 "message": (
-                    f"'{clean_id}' is not a generated Agent One action and was already "
+                    f"'{clean_id}' is not a generated One action and was already "
                     "refused once. Call report_no_app_action now; do not "
                     "guess a replacement or retry it again."
                 ),

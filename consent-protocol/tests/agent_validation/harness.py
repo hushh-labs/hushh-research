@@ -1,6 +1,6 @@
-"""Concurrent execution of generated journeys against the real Agent One tree.
+"""Concurrent execution of generated journeys against the real One tree.
 
-Every journey enters through Agent One. That is not a convenience of the harness
+Every journey enters through One. That is not a convenience of the harness
 -- it is the property being validated. If a surface could reach a specialist
 without passing through One, the orchestration contract would be a description
 rather than a constraint, and this harness would be unable to tell the

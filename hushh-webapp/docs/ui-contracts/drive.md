@@ -196,7 +196,7 @@ the exact effect and recovery owner.
 | `Authorized · choose files to verify` | status verifying and profile selected. | :131; :2752 |
 | `Authorized · connection check needed` | status verifying and profile live; authorizing is not proof of usable Drive. | :2404; :2752 |
 | `Sign-in needed` / `Connection unavailable` / `Status unavailable` | status needs_reauth / error / unknown value. | :127–146; :2754 |
-| `Agent One prepares packets from your Drive automatically.` | live feature on, not live+connected, packages feature on. | :2759 |
+| `One prepares packets from your Drive automatically.` | live feature on, not live+connected, packages feature on. | :2759 |
 | `Full Drive access lets One find and share matching files for approved document requests. You can turn background access off anytime.` | same live setup condition, packages feature off. | :2759 |
 | `Connect Drive` | checked available, and no grant OR needs_reauth OR error. Starts live profile if google_drive_live true, else selected profile. Disabled driveBusy/loading. Reconnect is this same label (no separate `Reconnect Drive` in this panel). | :2768; start :1169 |
 | `Enable full Drive access` | existing connected selected-file profile and connector available; calls startDrive("live"); disabled busy/loading. **Guard does not explicitly require google_drive_live flag**; backend remains authority. | :2780; :2416 |
@@ -207,7 +207,7 @@ the exact effect and recovery owner.
 | Unconfigured helper | `Drive sign-in is not configured here. Try again later.` after checked unavailable and no grant. | :2846 |
 | Live busy message | `Preparing secure Google sign-in…` if popup pending; otherwise `Updating Drive…` while runDrive; otherwise result/error message. Polite status. | :2851 |
 | `Background Drive access` | Connected live profile only. Switch aria identical, checked only server-read boolean; disabled while driveBusy. Unread has no switch. Toggle sends confirmed POST and waits for exact matching enabled result, no optimistic success. | :2817; :2337 |
-| Background read/write subcopy | `Checking background access…`; `Couldn’t check background access.`; `Saving…`; `Couldn’t turn on. Try again.` / `Couldn’t turn off. Try again.`; on `Agent One works while you’re away.`; off `Paused while you’re away.` | :2398 |
+| Background read/write subcopy | `Checking background access…`; `Couldn’t check background access.`; `Saving…`; `Couldn’t turn on. Try again.` / `Couldn’t turn off. Try again.`; on `One works while you’re away.`; off `Paused while you’re away.` | :2398 |
 | `Retry setting` | only null background state plus read error; re-runs GET, no toggle replay. | :2824 |
 | Background success status | `Background Drive access is on.` / `Background Drive access is off.`. Toggle does not disconnect Google or revoke existing sharing. Failed write uses general Drive action error, with failed direction kept in setting row. | :2345 |
 | Preparation/packets handoff | DriveCollectionView only packagesEnabled AND indexing feature AND live+connected; same retained owner for native and web. The preparation, packet and trust sections below inventory these children. | :864–871; :2827 |
@@ -271,13 +271,13 @@ Selected-file management is **still mounted and reachable**, not orphaned legacy
 | Native picker cancel / failure | `Choosing Drive files was cancelled. Your chat and draft stay here.` / `Drive could not finish choosing files. Try again.` Exact attempt still reconciles for Android cancellation-return race. | :1480; :1405 |
 | Native candidates | Pending endpoint fetch only; validates valid nonempty unique filenames/IDs, future expiry. Invalid `Drive could not verify the selected files. Choose them again.`. Successful recovery `Review the selected files, then add them to your One file list.` **No document write before Add.** Duplicate return retains explicit background choice. | :1067–1148 |
 | Review region aria `Confirm selected files` | `Add these files to your One file list? Google access is not the same as sharing with another person.` plus provider filenames. Pending selection forces Drive detail and resets allowBackground false on initial pending object; expiry clears it with `Selection expired. Choose files again.` | :916; :2862 |
-| Review checkbox | `Agent One prepares these files while you’re away.` only indexing feature; default false, disabled driveBusy; changes memory-only choice, no write until Add. Native label `Prepare while you’re away`, On/Off. | :2879; [use-native-connectors.tsx:151](../../components/profile/use-native-connectors.tsx#L151) |
+| Review checkbox | `One prepares these files while you’re away.` only indexing feature; default false, disabled driveBusy; changes memory-only choice, no write until Add. Native label `Prepare while you’re away`, On/Off. | :2879; [use-native-connectors.tsx:151](../../components/profile/use-native-connectors.tsx#L151) |
 | `Add selected files` | Disabled driveBusy. Web POST select(sessionId,fileIds,confirmed:true, optional processingConsent), native POST picker/native/confirm(attemptId, optional consent); clears pending and refreshes docs on success. No separate success toast authored. Failure generic Drive error; pending remains available for retry unless expiry, which can clear it. | :2366; :2893 |
 | `Cancel selection` | Disabled driveBusy. Web clears pending locally, no POST. Native cancel POST must succeed before clear; failure generic Drive error, selection retained. Focus restored to review button/Choose files. Does not disconnect Drive. | :2377; :2901 |
 | `Refresh files` | only docs.length > 0; disabled driveBusy. GET documents, no provider reauth; explicit error `Could not refresh files. Try again.` | :2386; :2926 |
 | Initial documents load error | `Could not load selected files. Try again.` | :908 |
 | File name and status | Name from provider. queued without processing: `Background processing is off`; otherwise queued `Waiting to process`, fetching `Reading`, parsing `Processing`, indexing `Indexing`, ready `Ready`, stale `Update needed`, unsupported `Unsupported format`, failed_retryable `Retry needed`, unknown `Status unavailable`. | :127; :2937 |
-| Per-file checkbox | Copy `Agent One prepares this file while you’re away.`; aria `Background processing for {file name}`. Shows if indexing enabled OR already background true. Disabled driveBusy. Confirmed setting POST, enabled includes disclosure selected-files-background-v1, then documents GET. Success no extra copy; failure generic Drive action error. | :2390; :2943 |
+| Per-file checkbox | Copy `One prepares this file while you’re away.`; aria `Background processing for {file name}`. Shows if indexing enabled OR already background true. Disabled driveBusy. Confirmed setting POST, enabled includes disclosure selected-files-background-v1, then documents GET. Success no extra copy; failure generic Drive action error. | :2390; :2943 |
 | `Sync now` | aria `Sync {file name} now`; only backgroundProcessing true AND indexing feature; disabled driveBusy; POST document sync then GET docs; statuses show processing result; generic error on failure. | :2394; :2957 |
 | `Remove` | aria `Remove {file name}`, disabled busy; opens file removal question above. Confirm DELETE confirmed:true then refresh overview/docs; leaves original Google file unchanged; generic error on failure. No explicit success toast. | :2969; :2062 |
 
@@ -339,7 +339,7 @@ All `/api/connectors` methods below use `Authorization: Bearer {vaultOwnerToken}
 [components/agent/drive-collection-panel.tsx:12–31,97–115](../../components/agent/drive-collection-panel.tsx#L12):
 
 - Section accessible name: "Drive document preparation". One compact settings row titled "Prepare packets"; same switch accessible name. No tab strip or menu.
-- Caption priority: pending write → "Saving…"; last read error → "Couldn’t check preparation."; failed on/off write → "Couldn’t turn {on|off}. Try again."; no status → "Checking preparation…"; status disabled or `state === "not_enabled"` → if background is exactly false, "Turn on Background Drive access first.", otherwise "Agent One won’t prepare new packets."; enabled → when background false, "Paused while Background Drive access is off.", otherwise state mapping: paused → same paused sentence; unable_to_verify → "Can’t check Drive right now."; indexing → "Agent One is preparing your packets."; incomplete → "Some files need another attempt."; ready → "Your packets are up to date.".
+- Caption priority: pending write → "Saving…"; last read error → "Couldn’t check preparation."; failed on/off write → "Couldn’t turn {on|off}. Try again."; no status → "Checking preparation…"; status disabled or `state === "not_enabled"` → if background is exactly false, "Turn on Background Drive access first.", otherwise "One won’t prepare new packets."; enabled → when background false, "Paused while Background Drive access is off.", otherwise state mapping: paused → same paused sentence; unable_to_verify → "Can’t check Drive right now."; indexing → "One is preparing your packets."; incomplete → "Some files need another attempt."; ready → "Your packets are up to date.".
 - No switch until a status response exists. Checked is exactly `status.enabled` and is never optimistically flipped. Switch enabled only with status, no collection write busy, and either already enabled (off remains available) or background exactly true (on is allowed). An unknown background value does not authorize enabling. Background false preserves a saved On switch while saying preparation is paused.
 - Toggle does not open confirmation. It calls `setProcessing` for the opposite saved value; repeated clicks are blocked by synchronous lease lock. Read failure renders "Retry preparation" button, disabled during write. Toggle failure uses the switch itself for retry; there is no extra retry-write button. Read and toggle network outcomes below.
 - Native HTML disclosure "View details" appears only with status; ordinary `<details>` expand/collapse, no service call. Four counts in this exact web order: `discovered`, `indexed`, `pending`, `failed` (visually capitalized through CSS), each `toLocaleString()`.
@@ -369,14 +369,14 @@ All `/api/connectors` methods below use `Authorization: Bearer {vaultOwnerToken}
 - Price shown when `listingEnabled || canList`, otherwise absent. Format `$` + en-US dollars, no decimals for whole-dollar amounts, two decimals otherwise (e.g. `$10`, `$12.34`), from actual saved `priceCents`; suggested price, importance, assessment score and raw version/revision are not row copy. Icons: ready → receipt; listed → success; waiting → progress; attention → warning; paused → pause ([packet-rows.tsx:18–24](../../components/consent/packets/packet-rows.tsx#L18)).
 - Exact derived statuses in precedence order ([packet-copy.ts:81–96](../../components/consent/packets/packet-copy.ts#L81)):
   1. freshness paused → "Paused"; if listing enabled detail "Preparation is paused. Connections can see it but can’t buy it.", else "Preparation is paused.".
-  2. unable_to_verify and not placeholder → "Couldn’t check", detail "Agent One couldn’t confirm what’s in it.".
+  2. unable_to_verify and not placeholder → "Couldn’t check", detail "One couldn’t confirm what’s in it.".
   3. incomplete, not placeholder, and non-status gaps exist → "Needs attention", detail "It can’t be listed yet.".
-  4. stale or state not ready → "Checking"; listed detail "Agent One is checking its files. Buyers can’t buy it until then.", otherwise "Agent One is checking its files.".
+  4. stale or state not ready → "Checking"; listed detail "One is checking its files. Buyers can’t buy it until then.", otherwise "One is checking its files.".
   5. listing enabled → "Listed", detail "Connections can see it and ask to buy. You approve each buyer.".
   6. cannot list → "Too large to list", detail "A packet over 120 documents can’t be listed.".
   7. listing revision > 0 → "Not listed", detail "Only you can see it.".
   8. otherwise "Ready to list", detail "Only you can see it until you list it.".
-- Empty branch only when loaded, no packets, no error: "Preparation paused" if paused prop, else "Agent One is preparing your packets.". Error row "Couldn’t load packets." with "Retry", disabled busy. Initial loading row "Loading packets…" only while busy and not loaded. "Load more" present whenever cursor exists, disabled busy. On refresh/error existing rows remain, so existing rows and error can coexist. No completion toast.
+- Empty branch only when loaded, no packets, no error: "Preparation paused" if paused prop, else "One is preparing your packets.". Error row "Couldn’t load packets." with "Retry", disabled busy. Initial loading row "Loading packets…" only while busy and not loaded. "Load more" present whenever cursor exists, disabled busy. On refresh/error existing rows remain, so existing rows and error can coexist. No completion toast.
 - Buyer branch reuses reader but group "Available packets", accessible section "Available document packets", empty "No packets yet". It mounts BuyerPacketRows and BuyerPacketPage; catalog default ownerName "the owner". This is a precise handoff, not owner packet-management UI.
 
 ### Web owner packet detail and price/listing operations
@@ -1343,7 +1343,7 @@ Strings below retain authored wording, punctuation, errors and accessible names;
 |  · {agentPackage.pendingCount.toLocaleString()} remaining | 1580 |
 | Files checked so far | 1581 |
 | Agent match {file.confidenceScore}/100 · Value {file.weightageOutOf10}/10 | 1584, 1911 |
-| Scores are Agent One assessments, not measured accuracy. | 1588 |
+| Scores are One's assessments, not measured accuracy. | 1588 |
 | Deny | 1592, 1594, 1659, 1660, 1722, 1724 |
 
 **Agent packet details, assessment, checkout blocking and decisions**
@@ -1362,24 +1362,24 @@ Strings below retain authored wording, punctuation, errors and accessible names;
 | {agentPackage.evaluatedCount.toLocaleString()} of {agentPackage.candidateCount.toLocaleString()} candidates | 1611 |
 | Agent assessment | 1612 |
 | Importance | 1613 |
-| Agent One's assessment is not a measured probability of correctness. | 1615 |
+| One's assessment is not a measured probability of correctness. | 1615 |
 | Included files | 1618, 1619 |
 | Weightage {file.weightageOutOf10}/10 · Model assessment {file.confidenceScore}/100 | 1622 |
 | Showing {agentPackage.selectedFiles.length} of {agentPackage.selectedCount} files. | 1625 |
 | Package coverage gaps | 1631 |
 | The requester already has access to part of this packet. Checkout is paused. | 1635 |
 | Current access could not be verified. Checkout is paused. | 1637 |
-| Turn on background access so Agent One can prepare this packet. | 1639 |
-| Agent One is preparing this packet. | 1642 |
+| Turn on background access so One can prepare this packet. | 1639 |
+| One is preparing this packet. | 1642 |
 | The requester pays before this approved package is shared. | 1644 |
 | Your approved package is being shared. | 1644 |
 | Allow this packet at the suggested price, or edit it. | 1646 |
 | Coverage is incomplete. | 1647 |
 | Coverage could not be verified. | 1648 |
 | This packet needs a fresh assessment before Allow. | 1649 |
-| Agent One could not prepare a packet for this request. | 1651 |
+| One could not prepare a packet for this request. | 1651 |
 | This packet needs a fresh assessment. | 1653 |
-| Agent One couldn’t finish checking this request. | 1654 |
+| One couldn’t finish checking this request. | 1654 |
 | Allow | 1656, 1716 |
 | Edit price | 1662, 1729 |
 | Allow this exact package at your chosen price. Files are shared after the requester pays. | 1674 |
@@ -1392,14 +1392,14 @@ Strings below retain authored wording, punctuation, errors and accessible names;
 | Price | 1693, 1761 |
 | You get this minus a 3% fee and Stripe's fee. | 1697 |
 | Set a price for this request. Files are shared after payment. | 1700 |
-| Allow and Agent One sends every matching file you can share once they pay. | 1702 |
-| Allow and Agent One sends every matching file you can share. | 1703 |
+| Allow and One sends every matching file you can share once they pay. | 1702 |
+| Allow and One sends every matching file you can share. | 1703 |
 | Allow to set a price and search Drive. You may need to choose the exact files before payment and sharing. | 1705 |
-| Allow Agent One to search Drive. You may need to choose the exact files before sharing. | 1706 |
+| Allow One to search Drive. You may need to choose the exact files before sharing. | 1706 |
 | This request needs exact start and end dates. Ask the requester to send a new request with both dates. | 1765 |
-| Turn on background access so Agent One can resume this request. | 1767 |
-| {After payment,  / }Agent One sends every matching file you can share, in batches. You can close this. | 1771 |
-| Agent One searches Drive and shares selected files. You can close this window; the requester sees each original only after Google Drive confirms access. | 1772 |
+| Turn on background access so One can resume this request. | 1767 |
+| {After payment,  / }One sends every matching file you can share, in batches. You can close this. | 1771 |
+| One searches Drive and shares selected files. You can close this window; the requester sees each original only after Google Drive confirms access. | 1772 |
 | {search.matched.toLocaleString()} file candidates{ /  so far} { · search continues / } | 1775 |
 | Decline | 1788, 1790, 1995, 2018, 2081, 2319, 2341, 2387 |
 | Latest files | 1795 |
@@ -1424,7 +1424,7 @@ Strings below retain authored wording, punctuation, errors and accessible names;
 | {search.coverage.excludedByDateCount.toLocaleString()} excluded by file dates | 1850 |
 | {search.coverage.deduplicatedCount.toLocaleString()} duplicate matches omitted | 1851 |
 | {search.coverage.excludedByTopicCount?.toLocaleString()} files in matching folders were excluded because their names did not match this request. Review Drive if a document is missing. | 1853 |
-| Only Agent One's verified matches can be selected. | 1857 |
+| Only One's verified matches can be selected. | 1857 |
 | Dates inside files haven't been checked. Select the exact files before sharing. | 1859 |
 | Dates match file names first, then creation or modification dates. Dates inside file contents were not checked. | 1861 |
 | {review?.verifiedCount?.toLocaleString() ?? 0} verified files · {batchCount.toLocaleString()} {batch / batches} started | 1866 |
@@ -1795,7 +1795,7 @@ Strings below retain authored wording, punctuation, errors and accessible names;
 | Packets | 123 |
 | No packets yet | 126 |
 | Preparation paused | 126 |
-| Agent One is preparing your packets. | 126 |
+| One is preparing your packets. | 126 |
 | Couldn’t load packets. | 127 |
 | Retry | 127 |
 | Loading packets… | 128 |

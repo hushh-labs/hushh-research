@@ -1,8 +1,8 @@
-# Agent One A2A External Developer Guide
+# One A2A External Developer Guide
 
 [Guides](README.md)
 
-Status: Current implementation guide, verified against the Agent One A2A route contract on July 6, 2026.
+Status: Current implementation guide, verified against the One A2A route contract on July 6, 2026.
 
 ## Visual Context
 
@@ -13,7 +13,7 @@ A print-ready single-page twin of this guide lives at [agent-one-a2a-printable.h
 ```mermaid
 sequenceDiagram
   participant Partner as Partner agent or Agentforce
-  participant One as Hussh Agent One A2A
+  participant One as Hussh One A2A
   participant User as User approval surface
 
   Partner->>One: GET /.well-known/agent-card.json
@@ -38,7 +38,7 @@ Fill these values for the specific external developer. Do not commit real tokens
 | Developer token | `<developer-token-issued-by-hussh>` |
 | Consent token | `<user-approved-HCT-token-for-agent.one.orchestrate>` |
 
-The developer token authenticates the external app. The consent token authorizes that app to coordinate Agent One for one user under `agent.one.orchestrate`. The runtime rejects a consent token if its app/agent id does not match the authenticated developer token.
+The developer token authenticates the external app. The consent token authorizes that app to coordinate One for one user under `agent.one.orchestrate`. The runtime rejects a consent token if its app/agent id does not match the authenticated developer token.
 
 The shell snippets below use compatibility-style variable names:
 
@@ -48,11 +48,11 @@ HUSHH_DEVELOPER_TOKEN="<developer-token-issued-by-hussh>"
 HUSHH_ONE_CONSENT_TOKEN="<user-approved-HCT-token-for-agent.one.orchestrate>"
 ```
 
-## What Agent One Exposes
+## What One Exposes
 
-Agent One is the top private-agent coordination surface. External systems call Agent One with the user's approved request. Agent One may answer directly or route the request internally, but internal routing names are not part of the external integration contract.
+One is the top private-agent coordination surface. External systems call One with the user's approved request. One may answer directly or route the request internally, but internal routing names are not part of the external integration contract.
 
-The external caller should send the user's natural-language task to Agent One and let One classify the request. Do not build direct internal-agent routing in a partner system.
+The external caller should send the user's natural-language task to One and let One classify the request. Do not build direct internal-agent routing in a partner system.
 
 ## Endpoints
 
@@ -61,7 +61,7 @@ The external caller should send the user's natural-language task to Agent One an
 | `GET` | `/.well-known/agent-card.json` | Public metadata | Standard A2A Agent Card discovery endpoint |
 | `GET` | `/api/one/a2a/card` | Public metadata | Hussh compatibility alias for the same Agent Card |
 | `POST` | `/api/one/a2a/message` | `Authorization: Bearer <developer-token>` | Create or report a pending consent request when no `X-Consent-Token` is present |
-| `POST` | `/api/one/a2a/message` | `Authorization: Bearer <developer-token>` plus `X-Consent-Token: <consent-token>` | Execute Agent One for an approved user |
+| `POST` | `/api/one/a2a/message` | `Authorization: Bearer <developer-token>` plus `X-Consent-Token: <consent-token>` | Execute One for an approved user |
 
 Use the `Authorization` header for the developer token. A legacy `?token=<developer-token>` query parameter is still accepted, but it can leak through URLs, proxy logs, browser history, and Referer headers.
 
@@ -77,7 +77,7 @@ Use the `Authorization` header for the developer token. A legacy `?token=<develo
   "country": "United States",
   "conversationId": "sf-case-500xx0000012345",
   "persona": "investor",
-  "reason": "Coordinate this request through Agent One for the approved Salesforce workflow.",
+  "reason": "Coordinate this request through One for the approved Salesforce workflow.",
   "approvalTimeoutMinutes": 60,
   "expiryHours": 24
 }
@@ -87,9 +87,9 @@ Use the `Authorization` header for the developer token. A legacy `?token=<develo
 
 ## Call 1: Discover The Agent Card
 
-The Agent Card is discovery metadata. It tells the partner where Agent One is, what scope is required, and how to authenticate. The actual user task, such as a KYC account-opening request, belongs in `POST /api/one/a2a/message`.
+The Agent Card is discovery metadata. It tells the partner where One is, what scope is required, and how to authenticate. The actual user task, such as a KYC account-opening request, belongs in `POST /api/one/a2a/message`.
 
-Other agents use the card's public name, description, required scope, endpoint, and capability hints to decide whether to delegate to Hussh Agent One. Delegate when the user request needs Hussh-managed consent, user-owned personal information, KYC/account-opening information, advisor onboarding context, or privacy and vault coordination. Do not delegate ordinary CRM updates that do not need Hussh user consent or Hussh-held information.
+Other agents use the card's public name, description, required scope, endpoint, and capability hints to decide whether to delegate to Hussh One. Delegate when the user request needs Hussh-managed consent, user-owned personal information, KYC/account-opening information, advisor onboarding context, or privacy and vault coordination. Do not delegate ordinary CRM updates that do not need Hussh user consent or Hussh-held information.
 
 ```bash
 curl -sS "$HUSHH_ONE_BASE_URL/.well-known/agent-card.json"
@@ -100,7 +100,7 @@ Expected fields include:
 ```json
 {
   "agentId": "agent_one",
-  "name": "Agent One",
+  "name": "One",
   "protocolVersion": "1.0.0",
   "url": "https://api.uat.hushh.ai/api/one/a2a/message",
   "preferredTransport": "HTTP+JSON",
@@ -195,7 +195,7 @@ Pending response shape:
   "agentId": "agent_one",
   "conversationId": "sf-case-500xx0000012345",
   "userId": "user-one",
-  "response": "Consent request submitted. User approval is required before Agent One can execute.",
+  "response": "Consent request submitted. User approval is required before One can execute.",
   "delegation": null,
   "consent": {
     "status": "pending",
@@ -209,9 +209,9 @@ Pending response shape:
 }
 ```
 
-This call does not execute Agent One and does not return a consent token. It creates or reports a pending user approval. After approval, use the issued active consent token through your secure integration channel.
+This call does not execute One and does not return a consent token. It creates or reports a pending user approval. After approval, use the issued active consent token through your secure integration channel.
 
-## Call 3: Execute Agent One
+## Call 3: Execute One
 
 ```bash
 curl -sS -X POST "$HUSHH_ONE_BASE_URL/api/one/a2a/message" \
@@ -247,7 +247,7 @@ Internal routing response shape:
   "agentId": "agent_one",
   "conversationId": "sf-case-500xx0000012345",
   "userId": "user-one",
-  "response": "Your request is being handled by Agent One.",
+  "response": "Your request is being handled by One.",
   "consent": null,
   "isComplete": true
 }
@@ -321,12 +321,12 @@ response:
 | `403` | Invalid/revoked consent token, wrong scope, app mismatch, or user mismatch | Re-request consent or verify token ownership |
 | `404` | User lookup by email/phone did not find a Hussh account | Ask the user to sign in or provide the correct identifier |
 | `410` | Developer API disabled in the target environment | Confirm the target environment and partner enablement |
-| `500` | Agent One orchestration failed | Retry only if idempotent; include request id/conversation id in support handoff |
+| `500` | One orchestration failed | Retry only if idempotent; include request id/conversation id in support handoff |
 
 ## Security Boundary
 
 - `agent_one` is a coordinator. It does not grant broad information access by itself.
-- `agent.one.orchestrate` lets Agent One decide how to handle the request internally. Any downstream workflow still validates consent at its own boundary.
+- `agent.one.orchestrate` lets One decide how to handle the request internally. Any downstream workflow still validates consent at its own boundary.
 - Developer tokens identify the external app. Consent tokens identify the user-approved authority for a scope.
 - Do not put developer tokens or consent tokens into Salesforce prompts, CRM text fields, support transcripts, analytics events, or public logs.
 - Do not send raw vault contents, private keys, KYC documents, full email bodies, or broad personal-memory exports through this A2A route unless a separate explicit workflow contract allows it.

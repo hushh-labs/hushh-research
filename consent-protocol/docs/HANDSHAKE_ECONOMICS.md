@@ -13,7 +13,7 @@ every integration inherits it:
 ## Visual Map
 
 ```
-  subscriber's agent                        the person's 🤫 Agent One
+  subscriber's agent                        the person's 🤫 One
         │                                            │
         │ POST /api/fabric/requests                  │
         │ (may state an OFFER — non-binding)         │

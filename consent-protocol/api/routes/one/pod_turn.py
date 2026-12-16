@@ -759,7 +759,7 @@ async def run_pod_turn(
         "grounded": bool(grounding),
         "directiveCount": len(directives),
         # The directive PAYLOADS, not just their count -- this is what lets an
-        # in-pod Agent One drive the app (navigate, render an action card, launch
+        # in-pod One drive the app (navigate, render an action card, launch
         # a Debate via analysis.start). The pod PROPOSES only: it mints no
         # directive id, no receipt, no grant. The hub relay is the sole authority
         # that re-validates each action against the gateway, supersedes the prior
@@ -935,7 +935,7 @@ async def pod_turn_route(
     x_consent_token: Optional[str] = Header(default=None, alias="X-Consent-Token"),
     authorization: Optional[str] = Header(default=None),
 ) -> dict:
-    """Run one Agent One turn inside this pod.
+    """Run one One turn inside this pod.
 
     Two doors, one core. A hub-relayed turn carries ``X-Consent-Token`` and the hub
     verifies it. An owner-direct turn carries a pod session as the bearer and the

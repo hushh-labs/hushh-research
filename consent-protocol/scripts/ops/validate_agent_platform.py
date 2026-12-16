@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Run the Agent One validation harness.
+"""Run the One validation harness.
 
     uv run python scripts/ops/validate_agent_platform.py --journeys 50 --seed 7
 
-Every journey enters through Agent One and runs against the REAL agent tree with
+Every journey enters through One and runs against the REAL agent tree with
 a scripted model, so orchestration, tool dispatch, and delegation are genuinely
 exercised at zero model cost. Journeys are generated at runtime from the tool
 surface the tree actually offers -- add a tool and the next run covers it.
@@ -42,7 +42,7 @@ from tests.agent_validation.scripted_llm import ScriptedLlm  # noqa: E402
 
 
 def _build_agent(*, model):
-    """The single entry point under test: Agent One, built for real."""
+    """The single entry point under test: One, built for real."""
     from hushh_mcp.one_adk import agent_tree
 
     return agent_tree.build_one_text_agent(model=model, include_client_receipt_tools=False)
@@ -87,7 +87,7 @@ async def main() -> int:
 
     surface = await probe_surface()
     if not surface:
-        print("FATAL: Agent One offered no tools. The tree failed to build.", file=sys.stderr)
+        print("FATAL: One offered no tools. The tree failed to build.", file=sys.stderr)
         return 2
 
     print(f"live tool surface: {len(surface)} tools")

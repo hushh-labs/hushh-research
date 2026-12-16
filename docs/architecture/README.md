@@ -10,7 +10,7 @@ Start with [how the system works](system.md), then jump directly to the module t
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/one-how-it-works-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="../assets/brand/one-how-it-works-light.png" />
-    <img alt="How hussh One protects your information across Your Device, Isolated Agent One, and Approved Services" src="../assets/brand/one-how-it-works-light.png" width="100%" />
+    <img alt="How hussh One protects your information across Your Device, Isolated One, and Approved Services" src="../assets/brand/one-how-it-works-light.png" width="100%" />
   </picture>
 </p>
 
@@ -97,7 +97,7 @@ flowchart TB
 - [The pod information door: how a keyless pod reads a DB-backed specialist](pod-data-door.md)
 - [Moving a private agent between clouds](pod-migration.md)
 - [Personal World Model and the Preference Subscription Fabric](preference-subscription-fabric.md)
-- [Private Agent One: plan of record](private-agent-one-plan-of-record.md)
+- [One: plan of record](private-agent-one-plan-of-record.md)
 - [Public Profile Discovery and One-time PKM Claim](public-profile-discovery.md)
 - [Request scope recovery evidence, 13 October 2026](request-scope-recovery-2026-10-13.md)
 - [Route Contracts](../development/contracts/route-contracts.md)

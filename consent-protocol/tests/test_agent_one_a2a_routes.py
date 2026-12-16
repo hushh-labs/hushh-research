@@ -1,4 +1,4 @@
-"""Contained Agent One invocation-preview route contract tests."""
+"""Contained One invocation-preview route contract tests."""
 
 from __future__ import annotations
 
@@ -89,7 +89,7 @@ def test_agent_card_is_manifest_backed():
     assert response.status_code == 200
     payload = response.json()
     assert payload["agentId"] == "agent_one"
-    assert payload["name"] == "Agent One"
+    assert payload["name"] == "One"
     assert payload["contract"] == "hussh.one.invocation-preview.v1"
     assert payload["officialA2A"] is False
     assert payload["endpoint"] == "http://testserver/api/one/a2a/message"

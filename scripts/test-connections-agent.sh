@@ -2,7 +2,7 @@
 #
 # test-connections-agent.sh
 # ------------------------------------------------------------------------------
-# Verifies the "connections" Agent One specialist (tool-loop parity feature):
+# Verifies the "connections" One specialist (tool-loop parity feature):
 #   send / list / find / accept / reject / remove, all with confirm-before-write.
 #
 # The feature is BACKEND (consent-protocol, Python). This script runs the backend
@@ -38,7 +38,7 @@ TESTS=(
 
 echo "==> Repo:  ${REPO_ROOT}"
 echo "==> Python: ${PY}"
-echo "==> Running connections Agent One feature suite..."
+echo "==> Running connections One feature suite..."
 echo
 
 cd "${CP}"

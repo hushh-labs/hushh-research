@@ -77,7 +77,7 @@ POD_CAPABILITIES: tuple[PodCapability, ...] = (
         env_var="HUSSH_POD_TURN_ENABLED",
         locus="pod",
         dev_intent="on",
-        why="the pod runs Agent One; off, POST /api/one/pod/turn 404s",
+        why="the pod runs One; off, POST /api/one/pod/turn 404s",
     ),
     PodCapability(
         env_var="ONE_MAIN_CHAT_LOCATION_ENABLED",

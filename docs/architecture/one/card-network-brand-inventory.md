@@ -68,4 +68,4 @@ These mirror the provider inventory, because the obligation is the same.
 4. Replace the `_not yet recorded_` cell above with the source link.
 
 The mark then appears everywhere a card is shown: the Wallet list, the reveal
-surface, and the Agent One chat card list. No other change is required.
+surface, and the One chat card list. No other change is required.

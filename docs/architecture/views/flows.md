@@ -60,7 +60,7 @@ sequenceDiagram
   accTitle: One and Kai delegation
   accDescr: Scoped specialist delegation inside the agent runtime.
   participant User as User
-  participant One as Agent One
+  participant One as One
   participant Policy as Consent / vault / route guards
   participant Kai as Kai specialist
   participant Tool as Scoped tool or operon

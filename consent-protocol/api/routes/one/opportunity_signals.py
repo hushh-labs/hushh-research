@@ -1,6 +1,6 @@
 """Information Marketplace opportunity-signal routes (durable, owner-scoped).
 
-Proactive flashcards for Agent One. Unlike the derived-fresh nudges elsewhere in
+Proactive flashcards for One. Unlike the derived-fresh nudges elsewhere in
 the app, these signals are real records (migration 077) with a persisted lifecycle:
 they can be snoozed ("remind me later" → reappears the next day), dismissed, or
 marked published, and that state survives reloads and days.

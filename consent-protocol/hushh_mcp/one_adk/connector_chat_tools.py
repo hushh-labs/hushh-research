@@ -1,4 +1,4 @@
-"""First-party Chat connector launcher and status posture tool for Agent One.
+"""First-party Chat connector launcher and status posture tool for One.
 
 Routes bank/investment/card (`plaid`), seller payouts (`stripe`), Google
 Workspace (`drive`, `gmail`, `calendar`), and private MCP (`custom`) connector

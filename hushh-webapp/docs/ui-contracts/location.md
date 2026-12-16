@@ -554,7 +554,7 @@ Sources: [GuestPreview](../../components/onboarding/guest-preview.tsx), 47–175
 | Swipe | Primary left/right gesture starting outside interactive control; >55px horizontal and >1.35×vertical moves one story; busy prevents. |
 | Shell/native Back | Guest registers Back under `ROUTES.HOME`; when story step>=1 decrements local Guest step, including first story→welcome; step0 returns false to outer route owner. This is distinct from footer Previous being hidden on first story. |
 | Completion reject | Guarded one flight; error alert, releases busy, can retry. Exact failure `Could not continue. Please try again.`. Auth navigation outcome itself is owned by invite caller. |
-| Focus / scroll | On local step change scroll nearest app root/document to top and focus active heading. Root region carousel aria `Meet Agent One`; screen count is sr-only. No X or overlay dismissal within shared welcome/carousel itself. |
+| Focus / scroll | On local step change scroll nearest app root/document to top and focus active heading. Root region carousel aria `Meet One`; screen count is sr-only. No X or overlay dismissal within shared welcome/carousel itself. |
 | Motion | Welcome honors reduced motion and document visibility. Carousel presentation default motion=true; own motion hook/assets handle animation. No preference write or domain API. |
 
 | Surface | Exact rendered copy / accessibility copy |
@@ -563,7 +563,7 @@ Sources: [GuestPreview](../../components/onboarding/guest-preview.tsx), 47–175
 | Welcome heading | `Your private AI agent for everyday life.` (two spans) |
 | Welcome decorative cues (aria-hidden illustration) | `Find a time` / `Catch me up` / `My access` |
 | Welcome action | `Create your One` |
-| Carousel region aria / role description | `Meet Agent One` / `carousel` |
+| Carousel region aria / role description | `Meet One` / `carousel` |
 | Story1 headline / description | `Big plans. Less busywork.` / `Plan your day and draft replies. Just ask One.` |
 | Story1 decorative scene | `“Find 30 minutes tomorrow.”` / `Mail` / `Reply drafted.` / `Ready for your review` / `Calendar` / `Tomorrow` / `10:30` / `AM` / `30 minutes free` / `Less on your plate.` |
 | Story2 headline / description | `Find answers. Not more tabs.` / `Search your files, finances and saved details in one place.` |
@@ -3025,8 +3025,8 @@ Chat strict body uses canonical base64url/P-256 envelope validation, exact image
 | Nearby429 | `Too many check-in attempts. Wait a moment and try again.` | [service.ts:1822](../../lib/one-location/service.ts#L1839) |
 | Nearby fallback | `Check-in didn't complete. Your location is not visible.` This copy is a UI fallback; unknown backend outcome still needs state refresh. | [service.ts:1829](../../lib/one-location/service.ts#L1846) |
 | Onboarding client401 | `Sign in again to continue Location setup.` | [one-location-onboarding-run-client.ts:928](../../lib/services/one-location-onboarding-run-client.ts#L928) |
-| Onboarding client other non2xx | `Agent One could not resume Location setup. Try again.` | [one-location-onboarding-run-client.ts:928](../../lib/services/one-location-onboarding-run-client.ts#L928) |
-| Onboarding malformed server projection | `Agent One returned an invalid Location task.` | [one-location-onboarding-run-client.ts:934](../../lib/services/one-location-onboarding-run-client.ts#L934) |
+| Onboarding client other non2xx | `One could not resume Location setup. Try again.` | [one-location-onboarding-run-client.ts:928](../../lib/services/one-location-onboarding-run-client.ts#L928) |
+| Onboarding malformed server projection | `One returned an invalid Location task.` | [one-location-onboarding-run-client.ts:934](../../lib/services/one-location-onboarding-run-client.ts#L934) |
 | Circle name client validation | `Enter a Circle name up to 80 characters.`; NFC/trim/spacefold and rejects control/format chars | [location-circle-name-interaction-client.ts:266](../../lib/services/location-circle-name-interaction-client.ts#L266) |
 | Circle name locked | `Unlock your vault to name the Circle.` | [location-circle-name-interaction-client.ts:228](../../lib/services/location-circle-name-interaction-client.ts#L228) |
 
@@ -3237,10 +3237,10 @@ Shared API errors use FastAPI `detail:{code,message}`; legacy/general HTTP excep
 | HTTP / `ONE_LOCATION_NEARBY_POINT_REQUIRED` | `status.HTTP_422_UNPROCESSABLE_CONTENT` | A current location is required for nearby place search. | [location.py:1813](../../../consent-protocol/api/routes/one/location.py#L1894) |
 | HTTP / `ONE_LOCATION_RETENTION_TOKEN_MISSING` | `status.HTTP_503_SERVICE_UNAVAILABLE` | One Location retention token is not configured. | [location.py:674](../../../consent-protocol/api/routes/one/location.py#L726) |
 | HTTP / `ONE_LOCATION_RETENTION_UNAUTHORIZED` | `status.HTTP_401_UNAUTHORIZED` | One Location retention purge is not authorized. | [location.py:683](../../../consent-protocol/api/routes/one/location.py#L735) |
-| HTTP | `status.HTTP_503_SERVICE_UNAVAILABLE` | Agent One could not safely continue Location setup. Try again. | [capability_runtime.py:289](../../../consent-protocol/api/routes/one/capability_runtime.py#L289) |
-| HTTP | `status.HTTP_503_SERVICE_UNAVAILABLE` | Agent One could not safely continue the Circle request. Try again. | [capability_runtime.py:313](../../../consent-protocol/api/routes/one/capability_runtime.py#L313) |
-| HTTP | `status.HTTP_503_SERVICE_UNAVAILABLE` | Agent One could not safely run that action. Try again in a moment. | [capability_runtime.py:641](../../../consent-protocol/api/routes/one/capability_runtime.py#L641) |
-| HTTP | `status.HTTP_401_UNAUTHORIZED` | Agent One could not verify the signed-in owner. | [capability_runtime.py:525](../../../consent-protocol/api/routes/one/capability_runtime.py#L525), [capability_runtime.py:566](../../../consent-protocol/api/routes/one/capability_runtime.py#L566), [capability_runtime.py:611](../../../consent-protocol/api/routes/one/capability_runtime.py#L611) |
+| HTTP | `status.HTTP_503_SERVICE_UNAVAILABLE` | One could not safely continue Location setup. Try again. | [capability_runtime.py:289](../../../consent-protocol/api/routes/one/capability_runtime.py#L289) |
+| HTTP | `status.HTTP_503_SERVICE_UNAVAILABLE` | One could not safely continue the Circle request. Try again. | [capability_runtime.py:313](../../../consent-protocol/api/routes/one/capability_runtime.py#L313) |
+| HTTP | `status.HTTP_503_SERVICE_UNAVAILABLE` | One could not safely run that action. Try again in a moment. | [capability_runtime.py:641](../../../consent-protocol/api/routes/one/capability_runtime.py#L641) |
+| HTTP | `status.HTTP_401_UNAUTHORIZED` | One could not verify the signed-in owner. | [capability_runtime.py:525](../../../consent-protocol/api/routes/one/capability_runtime.py#L525), [capability_runtime.py:566](../../../consent-protocol/api/routes/one/capability_runtime.py#L566), [capability_runtime.py:611](../../../consent-protocol/api/routes/one/capability_runtime.py#L611) |
 | HTTP | `409` | An admitted step must be completed or reviewed before changing the plan. | [command_proposals.py:442](../../../consent-protocol/api/routes/one/command_proposals.py#L491) |
 | HTTP | `499` | Chat connection closed. | [circle_chat.py:323](../../../consent-protocol/api/routes/one/circle_chat.py#L323) |
 | HTTP | `413` | Chat request is too large. | [circle_chat.py:50](../../../consent-protocol/api/routes/one/circle_chat.py#L50), [circle_chat.py:56](../../../consent-protocol/api/routes/one/circle_chat.py#L56) |

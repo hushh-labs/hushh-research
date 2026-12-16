@@ -1,4 +1,4 @@
-# How Private Agent One works
+# How One works
 
 [Architecture](README.md) · [Product overview](../product/README.md) · [Documentation](../README.md)
 
@@ -6,7 +6,7 @@ Every part of **`hussh` One** is designed around one simple rule: **your private
 
 1. **Your Device (`one.hussh.si` on Web, iOS, Android):** Unlocks your encrypted vault locally in memory and caches encrypted reads on-device so chats, files, and notes open instantly.
 2. **Zero-Knowledge Control Plane:** Coordinates sign-in (`id.hussh.ai`), consent grants, and waking sleeping agents without ever holding your decryption keys or reading plaintext.
-3. **Isolated Agent One Runtime:** Runs **One** and its specialists (`Kai` for finance, Mail, Calendar, Files, Browser, Terminal, Live Voice) inside a single-use Managed Sandbox, your own cloud (BYOC), or your own computer (`Puppy`).
+3. **Isolated One Runtime:** Runs **One** and its specialists (`Kai` for finance, Mail, Calendar, Files, Browser, Terminal, Live Voice) inside a single-use Managed Sandbox, your own cloud (BYOC), or your own computer (`Puppy`).
 4. **Out-of-Sandbox Sentinel Egress:** Mediates every external network call outside your agent container so user pods never store raw platform credentials.
 
 ## Visual Map
@@ -15,7 +15,7 @@ Every part of **`hussh` One** is designed around one simple rule: **your private
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/brand/one-how-it-works-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="../assets/brand/one-how-it-works-light.png" />
-    <img alt="How hussh One protects your information across Your Device, Isolated Agent One, and Approved Services" src="../assets/brand/one-how-it-works-light.png" width="100%" />
+    <img alt="How hussh One protects your information across Your Device, Isolated One, and Approved Services" src="../assets/brand/one-how-it-works-light.png" width="100%" />
   </picture>
 </p>
 
@@ -25,7 +25,7 @@ flowchart TB
   replica["Encrypted Local Read Cache<br/>Sub-150ms Passive Reads"]
   control["Zero-Knowledge Control Plane<br/>Identity · Consent · Wake"]
   edge["Stateless TLS Edge Gateway<br/>12h Session · Fast Self-Heal"]
-  runtime["Isolated Agent One Runtime<br/>Managed Sandbox · BYOC · Puppy"]
+  runtime["Isolated One Runtime<br/>Managed Sandbox · BYOC · Puppy"]
   pkm["Encrypted PKM Mirror<br/>Sub-50ms Sync · Zero-Wake Sharing"]
   storage["Owner Encrypted Storage"]
   sentinel["Stateless Sentinel Proxy + Audit"]
@@ -50,7 +50,7 @@ flowchart TB
 | **Clients (`one.hussh.si`)** | Local vault unlock, encrypted local read cache (`0ms to 150ms`), client-side encryption, and user review | Authority from UI visibility alone |
 | **Zero-knowledge control plane** | Identity (`id.hussh.ai`), placement, revocable consent grants, zero-content wake signals, and settlement | Permission to read owner plaintext |
 | **Encrypted PKM Mirror** | Owner-encrypted ciphertext for `<50ms` cross-device sync, scoped MCP exports, and sharing without waking sleeping pods | Any `hussh`-held vault decryption key |
-| **Isolated Agent One runtime** | `One` and bounded specialists (`Kai`, Mail, Calendar, Files, Browser, Terminal, Live Voice) inside a `2 vCPU / 4 GiB` container (`$0` asleep) | Shared-hub fallback for private pod state |
+| **Isolated One runtime** | `One` and bounded specialists (`Kai`, Mail, Calendar, Files, Browser, Terminal, Live Voice) inside a `2 vCPU / 4 GiB` container (`$0` asleep) | Shared-hub fallback for private pod state |
 | **Stateless Sentinel egress proxy** | Out-of-sandbox destination allowlisting, HMAC-chained audit logs, and stateless credential mediation outside user pods | User tokens or plaintext payloads |
 
 ## Follow a single request from start to finish

@@ -34,7 +34,7 @@ class _DurableSessionManager(SessionManager):
 
 _authenticated_capabilities = {
     "identity": {
-        "name": "Agent One",
+        "name": "One",
         "type": "google-adk",
         "description": "Hussh private agent",
         "version": "1.0.0",

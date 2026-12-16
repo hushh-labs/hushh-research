@@ -1,4 +1,4 @@
-# hussh Private Agent One
+# hussh One
 
 > Consent-first Personal Information Agent platform (`hussh.si`), combining a Zero-Knowledge Central Encrypted PKM Mirror (`<50ms` cross-device sync, Scope Paid Sharing, and MCP at `$0` wake cost), isolated single-container `One` compute across `hussh` Confidential Sandboxes (GKE Autopilot) and Owner Cloud BYOC (Google Cloud and Microsoft Azure), paired with Local Puppy on-device model relay and stateless multi-replica Sentinel out-of-sandbox credential mediation.
 

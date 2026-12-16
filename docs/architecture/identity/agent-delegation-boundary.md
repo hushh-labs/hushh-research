@@ -38,7 +38,7 @@ Durable principles behind this contract live in the Project-Wide Agent Architect
 | Authority | Current use | Information boundary |
 | --- | --- | --- |
 | `VAULT_OWNER` token | First-party vault-owner routes after BYOK unlock | Owner-only, memory-carried, broad scope; must not be handed to external agents |
-| Scoped consent token | MCP tools, developer API, Agent One A2A, specialist A2A gates | Bounded by `scope`, `user_id`, expiry, revocation, and caller checks |
+| Scoped consent token | MCP tools, developer API, One A2A, specialist A2A gates | Bounded by `scope`, `user_id`, expiry, revocation, and caller checks |
 | Encrypted scoped export | External connector or MCP agent information release | Ciphertext plus wrapped export-key metadata only; connector decrypts locally |
 | TrustLink | Signed A2A delegation proof for MCP/native delegated-agent flows | Proof of delegation; not an information export and not sufficient without scope validation |
 | Device capability token | One Location device-to-device grants | Signed HCT capability scoped to the exact workflow, recipient, and expiry |
@@ -78,13 +78,13 @@ Hosted MCP code must not return plaintext user information or plaintext export k
 
 ## Internal A2A Boundary
 
-Agent One and internal specialists use A2A tasks and scoped consent-token gates.
+One and internal specialists use A2A tasks and scoped consent-token gates.
 
 The current One-led app-agent hierarchy is mapped in [One Agent Hierarchy](../one/one-agent-hierarchy.md). Use that registry to distinguish product/runtime agents from Codex read-only engineering subagents.
 
 Current implementation facts:
 
-1. The contained Agent One invocation preview requires `X-Consent-Token` scoped `cap.one.invoke` and checks the token app against the developer principal. This endpoint is not official A2A v1; official Tasks remain release-blocked by the pinned ADK/a2a-sdk incompatibility.
+1. The contained One invocation preview requires `X-Consent-Token` scoped `cap.one.invoke` and checks the token app against the developer principal. This endpoint is not official A2A v1; official Tasks remain release-blocked by the pinned ADK/a2a-sdk incompatibility.
 2. Specialist A2A scopes are centralized in `SPECIALIST_A2A_SCOPE_MAP`.
 3. `VAULT_OWNER` remains a token hierarchy superset and can satisfy specialist scopes in first-party owner routes.
 4. In-app compatibility routes may still pass the vault-owner token into internal specialist work.

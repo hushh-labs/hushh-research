@@ -1,4 +1,4 @@
-"""The Agent One validation harness.
+"""The One validation harness.
 
 A harness that stubs the ADK ``Runner`` proves the runtime wrapper works and says
 nothing at all about orchestration -- the thing it stubs out IS the thing under

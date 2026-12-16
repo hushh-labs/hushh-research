@@ -1990,7 +1990,7 @@ class GmailReceiptsService:
         # The legacy SQLAlchemy client is synchronous. OAuth completion runs
         # in Uvicorn's event loop, so every connector read/write here must be
         # offloaded; a slow Cloud SQL query must never freeze OAuth, health
-        # checks, or unrelated Agent One turns.
+        # checks, or unrelated One turns.
         # A compose reconnect must not swap another Google account into the
         # owner's Mail connector or silently drop an already granted scope.
         existing = await asyncio.to_thread(self._fetch_connection_row, user_id=user_id)

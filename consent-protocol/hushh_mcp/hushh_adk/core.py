@@ -96,7 +96,7 @@ class HushhAgent(LlmAgent):
 
         if _ADK_AVAILABLE:
             # ADK 2.x: name is a required pydantic field that must be a valid
-            # Python identifier. Manifests carry display names ("Agent One",
+            # Python identifier. Manifests carry display names ("One",
             # "Test Agent"), so sanitize for ADK while hushh_name keeps the
             # original display identity. Manifest model entries may be an
             # AgentModelConfig object; ADK wants the model name string.

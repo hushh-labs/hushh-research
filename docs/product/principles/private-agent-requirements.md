@@ -1,4 +1,4 @@
-# Private Agent One: the architectural north star
+# One: the architectural north star
 
 [Architecture](../../architecture/README.md)
 
@@ -19,7 +19,7 @@ flowchart TB
     S1["Legacy continuity records"] --> S2["Migrated into Confidential Sandbox<br/>or BYOC on active lanes"]
   end
   U0 -->|"cutover migration"| S1
-  subgraph IS["The end state: Unified Single-Owner Private Agent One"]
+  subgraph IS["The end state: Unified Single-Owner One"]
     P1["One isolated namespace &amp; runtime per person"] --> P2["Persistent memory<br/>that survives restarts"]
     P1 --> P3["Orchestration + sub-agents<br/>running inside the boundary"]
     P1 --> P4["Background services &amp; Goals<br/>working between turns"]
@@ -43,7 +43,7 @@ The gated [Private Files library](../../operations/hosting/private-files-library
 the current owner-bucket implementation, consent boundaries and live acceptance gaps.
 
 **Every person owns an isolated pod.** Inside it runs their complete agent ecosystem:
-Agent One, every sub-agent, the orchestration between them, and the background services
+One, every sub-agent, the orchestration between them, and the background services
 that keep working between conversations. It holds **persistent memory** that survives
 restarts, and its intelligence **continuously evolves** as it learns that person's world.
 

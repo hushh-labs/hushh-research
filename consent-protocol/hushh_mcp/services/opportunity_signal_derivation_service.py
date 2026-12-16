@@ -1,7 +1,7 @@
 """Server-side producer of `intent`-kind opportunity signals.
 
 Bridges the read model (what the owner *could* publish) to the durable signal
-store (the proactive flashcards on Agent One). It reuses
+store (the proactive flashcards on One). It reuses
 `MarketplaceInformationService.list_publishable_slices` — the same offer-worthy,
 unpublished-slice source the inline chat card uses — and persists each as an
 `intent` signal via `OpportunitySignalService`.
@@ -13,7 +13,7 @@ server can see labels/metadata but not raw dates. It can therefore derive datele
 is unlocked (phase 4) — both kinds converge on the one signal store.
 
 Idempotent: dedupe_key `derived:intent:{domain}:{scope_handle|label}` means running
-this on every Agent One open refreshes display fields on still-active signals and
+this on every One open refreshes display fields on still-active signals and
 never resurrects ones the owner already dismissed, published, or snoozed.
 """
 

@@ -113,7 +113,7 @@ async def test_a_refusal_inside_the_job_surfaces_its_own_code(monkeypatch):
         job_id="job-1",
         project="hussh-one-abc",
         token="tok",  # noqa: S106 - a placeholder, not a credential
-        display_name="Agent One",
+        display_name="Hussh One",
         caller_sa="consent-protocol-runtime@hushh.iam.gserviceaccount.com",
         bootstrap_account_id="one-bootstrap",
         ensure_project=lambda **k: {"projectId": "hussh-one-abc"},

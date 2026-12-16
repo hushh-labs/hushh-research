@@ -1688,7 +1688,7 @@ class TestRunAppAction:
         assert not any(k.startswith(f"{_STATE_PENDING_DIRECTIVE}:") for k in state)
 
         reported = await _tree.report_no_app_action(
-            "unknown_action_id", "That action is not available in Agent One."
+            "unknown_action_id", "That action is not available in One."
         )
         assert reported["status"] == "no_app_action"
 

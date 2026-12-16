@@ -513,7 +513,7 @@ class UserGcpBackend:
         """The least-privilege setup the USER authorizes in THEIR project (keyless).
 
         A declarative plan (the contract a Terraform/Deployment-Manager module — or
-        the user's own device Agent One over MCP — applies). The GCP control plane borrows a short-lived token for the owner-authorized
+        the user's own device One over MCP — applies). The GCP control plane borrows a short-lived token for the owner-authorized
         bootstrap account and is invited as an invoker on exactly the pod service.
         The impersonation grant remains until the owner revokes it.
         """
@@ -800,7 +800,7 @@ class UserGcpBackend:
             },
             "authorization": (
                 "user runs the one-time bootstrap (Terraform/gcloud), or their device "
-                "Agent One applies it over MCP on Hushh's signed instruction; Hushh never "
+                "One applies it over MCP on Hushh's signed instruction; Hushh never "
                 "holds standing broad credentials into the user's project"
             ),
         }

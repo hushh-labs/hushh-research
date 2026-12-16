@@ -274,7 +274,7 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   they do not replace live model or installed-image acceptance. Credential
   qualification remains closed until that evidence exists.
 
-### Declared: Agent One portfolio review
+### Declared: One portfolio review
 
 - Owner: One, through the tool-free `one_portfolio_review` gene in `hushh_mcp/agents/one/agent.yaml`.
 - Input: the unlocked owner's explicitly approved summary of saved holding weights, allocation, history availability and planning preferences. Finance discloses the review on the existing portfolio save or selection control, then stores a vault-encrypted device authorization bound to that saved source. Opening an older portfolio alone does not grant processing authority. The summary excludes balances, account identifiers, documents, and questionnaire responses.

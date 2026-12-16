@@ -3,7 +3,7 @@
 A buyer's request to access a published data slice is a real record in
 `marketplace_access_requests` (migration 076), not browser-only state. The owner
 has a real inbox; approve/deny is server-side and can be driven from the direct
-marketplace chat OR through Agent One over A2A (the same way Location approves a
+marketplace chat OR through One over A2A (the same way Location approves a
 grant). Consent-first: a request never grants access on its own — the owner must
 approve, and only owner-authorized ciphertext is relayed. Published discovery contains shape metadata.
 """

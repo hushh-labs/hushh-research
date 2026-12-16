@@ -18,7 +18,7 @@ def _runtime_name(value: str) -> str:
     return re.sub(r"[^a-z0-9_]", "_", value.lower()).strip("_")
 
 
-# Closed static allowlist of authored runtime tools executed by Agent One and
+# Closed static allowlist of authored runtime tools executed by One and
 # Personal World Model that are not enumerated in manifest tools[] entries.
 # Dynamic/customer MCP tools are never listed here and continue collapsing into
 # runtime-tool:<node_id> so private tool names never cross telemetry boundaries.
@@ -145,7 +145,7 @@ def activity_catalog(environment: str = "production") -> dict:
                 names.add(exposure["service_id"])
             if node_id == "agent_one":
                 # Root LlmAgent executes under name="one" (one_adk/agent_tree.py)
-                # while the authored manifest declares id="agent_one" / name="Agent One".
+                # while the authored manifest declares id="agent_one" / name="One".
                 names.add("one")
             elif node_id == "agent_nav":
                 # Nav LlmAgent executes under name="nav" (agents/nav/agent.py).

@@ -49,7 +49,7 @@ Every person starts with the same private app on Web, iOS, or Android and choose
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/brand/one-how-it-works-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/brand/one-how-it-works-light.png" />
-    <img alt="How hussh One protects your information across Your Device, Isolated Agent One, and Approved Services" src="docs/assets/brand/one-how-it-works-light.png" width="100%" />
+    <img alt="How hussh One protects your information across Your Device, Isolated One, and Approved Services" src="docs/assets/brand/one-how-it-works-light.png" width="100%" />
   </picture>
 </p>
 
@@ -58,7 +58,7 @@ flowchart TB
   device["Your Device<br/>Web · iOS · Android · Vault Keys"]
   control["hussh Control Plane<br/>Identity · Consent · Wake"]
   edge["Stateless TLS Edge Gateway"]
-  runtime["Isolated Agent One Runtime<br/>Managed Sandbox · Your Cloud · Your Computer"]
+  runtime["Isolated One Runtime<br/>Managed Sandbox · Your Cloud · Your Computer"]
   storage["Encrypted Personal Storage"]
   sentinel["Out-of-Sandbox Sentinel Proxy"]
   services["Only Services You Approve"]

@@ -7,7 +7,7 @@ agent and its storage." It is deliberately **not** the full backend:
   (token issuance, the audit-DB authority, developer/admin APIs) and every
   unrelated surface — RIA, email, marketplace, account, IAM, PKM admin, and
   login / WebAuthn. Those stay with the fleet hub.
-- **In the pod (mounted here):** the agent runtime (Agent One orchestrating its
+- **In the pod (mounted here):** the agent runtime (One orchestrating its
   specialists) reachable over the **A2A** endpoint; the consent **enforcement**
   path at the pod's own door (validate the HCT/consent token, revocation check,
   owner-verified pod-access receipt — *enforcement, not issuance*); the pod's own
@@ -166,7 +166,7 @@ _POD_ROUTERS = (
     a2a_well_known_router,
     a2a_router,
     agent_prompt_router,
-    # The turn route: this is what makes a pod run Agent One rather than merely
+    # The turn route: this is what makes a pod run One rather than merely
     # host its prompt. Flag-gated off and pod-mode-only; see api/routes/one/pod_turn.py.
     pod_turn_router,
     pod_live_direct_router,

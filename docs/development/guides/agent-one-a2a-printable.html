@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Hussh Agent One A2A Integration Brief</title>
+  <title>Hussh One A2A Integration Brief</title>
   <style>
     :root {
       color-scheme: light;
@@ -202,7 +202,7 @@
   <main>
     <header>
       <p class="eyebrow">External Developer Brief</p>
-      <h1>Hussh Agent One A2A Integration</h1>
+      <h1>Hussh One A2A Integration</h1>
       <p class="subtitle">
         A printable handoff for external developers and partner agent platforms such as Salesforce Agentforce.
         Fill in the credential fields separately and keep real tokens out of the document.
@@ -212,12 +212,12 @@
     <section>
       <h2>What This Enables</h2>
       <p>
-        Agent One is the Hussh private-agent coordination surface. A partner agent sends a user request to
-        Agent One, and Agent One either answers directly or routes the request internally.
+        One is the Hussh private-agent coordination surface. A partner agent sends a user request to
+        One, and One either answers directly or routes the request internally.
       </p>
       <p>
         In this brief, A2A means agent-to-agent integration over normal HTTPS API calls. The partner does
-        not need a special transport: it discovers the Agent Card, then calls the Agent One message API with
+        not need a special transport: it discovers the Agent Card, then calls the One message API with
         the required developer and consent headers.
       </p>
       <div class="notice">
@@ -264,7 +264,7 @@
       </table>
       <p class="small">
         The developer token is setup-time partner authentication. The consent token is part of the runtime
-        flow: request approval first, then use the user-approved token to execute Agent One.
+        flow: request approval first, then use the user-approved token to execute One.
       </p>
       <pre>HUSHH_DEVELOPER_TOKEN="&lt;developer-token-issued-by-hussh&gt;"</pre>
     </section>
@@ -280,7 +280,7 @@
         <li>Store the token in a secure credential manager or Salesforce Named Credential. Do not paste it into prompts, docs, tickets, CRM notes, source code, or screenshots.</li>
       </ol>
       <div class="notice">
-        <strong>Credential rule:</strong> the developer token and developer app agent id are linked. Agent One
+        <strong>Credential rule:</strong> the developer token and developer app agent id are linked. One
         rejects a user consent token if it belongs to a different developer app agent id.
       </div>
     </section>
@@ -299,7 +299,7 @@
           <tr>
             <td><code>GET</code></td>
             <td><code>/.well-known/agent-card.json</code></td>
-            <td>Discover Agent One metadata.</td>
+            <td>Discover One metadata.</td>
           </tr>
           <tr>
             <td><code>GET</code></td>
@@ -309,7 +309,7 @@
           <tr>
             <td><code>POST</code></td>
             <td><code>/api/one/a2a/message</code></td>
-            <td>Request consent or execute Agent One after approval.</td>
+            <td>Request consent or execute One after approval.</td>
           </tr>
         </tbody>
       </table>
@@ -331,7 +331,7 @@
           </tr>
           <tr>
             <td><code>X-Consent-Token: &lt;consent-token&gt;</code></td>
-            <td>Required only after the user has approved Agent One orchestration.</td>
+            <td>Required only after the user has approved One orchestration.</td>
           </tr>
           <tr>
             <td><code>Content-Type: application/json</code></td>
@@ -344,18 +344,18 @@
     <section>
       <h2>Typical Flow</h2>
       <ol>
-        <li>Partner discovers Agent One through the Agent Card endpoint.</li>
+        <li>Partner discovers One through the Agent Card endpoint.</li>
         <li>Partner calls the message endpoint without <code>X-Consent-Token</code> to create or check a consent request.</li>
         <li>The user approves <code>agent.one.orchestrate</code> in Hussh.</li>
         <li>Partner calls the message endpoint again with both the developer token and the user consent token.</li>
-        <li>Agent One returns an answer or routes the request internally.</li>
+        <li>One returns an answer or routes the request internally.</li>
       </ol>
     </section>
 
     <section>
       <h2>Conversation Id</h2>
       <p>
-        <code>conversationId</code> is created by the calling partner system, not by the Agent One A2A endpoint.
+        <code>conversationId</code> is created by the calling partner system, not by the One A2A endpoint.
         Treat it as a correlation id for the partner's own session, case, chat, or workflow.
       </p>
       <table>
@@ -382,20 +382,20 @@
       </table>
       <p class="small">
         Send the same <code>conversationId</code> on follow-up calls for the same partner-side conversation.
-        If the partner omits it, the A2A response may return <code>null</code>; Agent One does not mint one for this endpoint.
+        If the partner omits it, the A2A response may return <code>null</code>; One does not mint one for this endpoint.
       </p>
     </section>
 
     <section class="page-break">
-      <h2>Call 1: Discover Agent One</h2>
+      <h2>Call 1: Discover One</h2>
       <p>
-        The Agent Card is discovery metadata. It tells the partner where Agent One is, what scope is required,
+        The Agent Card is discovery metadata. It tells the partner where One is, what scope is required,
         and how to authenticate. The actual user task, such as a KYC account-opening request, belongs in
         <code>POST /api/one/a2a/message</code>.
       </p>
       <p>
         Other agents use the card's public name, description, required scope, endpoint, and capability hints
-        to decide whether to delegate to Hussh Agent One. Delegate when the user request needs Hussh-managed
+        to decide whether to delegate to Hussh One. Delegate when the user request needs Hussh-managed
         consent, user-owned personal data, KYC/account-opening data, advisor onboarding context, or privacy
         and vault coordination. Do not delegate ordinary CRM updates that do not need Hussh user consent or
         Hussh-held data.
@@ -404,7 +404,7 @@
       <h3>Expected fields</h3>
       <pre>{
   "agentId": "agent_one",
-  "name": "Agent One",
+  "name": "One",
   "protocolVersion": "1.0.0",
   "url": "https://api.uat.hushh.ai/api/one/a2a/message",
   "preferredTransport": "HTTP+JSON",
@@ -500,7 +500,7 @@
         </tbody>
       </table>
       <p class="small">
-        A2A coordinates the KYC workflow through Agent One. Government ID details usually means structured
+        A2A coordinates the KYC workflow through One. Government ID details usually means structured
         fields needed for the workflow, not a raw ID image. If the partner needs an encrypted scoped data
         export, use the MCP/developer API consent lane with an identity scope such as
         <code>attr.identity.*</code>; keep raw documents out of Salesforce unless a separate explicit
@@ -518,7 +518,7 @@
     "message": "I need your legal name, date of birth, address, tax residency, and government ID details required for account opening.",
     "email": "user@example.com",
     "conversationId": "sf-case-500xx0000012345",
-    "reason": "Salesforce Agentforce is helping an advisor prepare for account opening and needs Agent One to review KYC readiness with user approval.",
+    "reason": "Salesforce Agentforce is helping an advisor prepare for account opening and needs One to review KYC readiness with user approval.",
     "approvalTimeoutMinutes": 60,
     "expiryHours": 24
   }'</pre>
@@ -527,7 +527,7 @@
   "agentId": "agent_one",
   "conversationId": "sf-case-500xx0000012345",
   "userId": "user-one",
-  "response": "Consent request submitted. User approval is required before Agent One can execute.",
+  "response": "Consent request submitted. User approval is required before One can execute.",
   "delegation": null,
   "consent": {
     "status": "pending",
@@ -542,7 +542,7 @@
     </section>
 
     <section class="page-break">
-      <h2>Call 3: Execute Agent One</h2>
+      <h2>Call 3: Execute One</h2>
       <p>Run this only after the user approves the request from Call 2 and the integration has the resulting consent token.</p>
       <pre>curl -sS -X POST "https://api.uat.hushh.ai/api/one/a2a/message" \
   -H "Authorization: Bearer $HUSHH_DEVELOPER_TOKEN" \
@@ -557,7 +557,7 @@
       <div class="grid">
         <div class="box">
           <strong>Direct response</strong>
-          <p class="small">Agent One returns the user-approved workflow response.</p>
+          <p class="small">One returns the user-approved workflow response.</p>
           <pre>{
   "agentId": "agent_one",
   "response": "Hi, I am One...",
@@ -570,7 +570,7 @@
           <p class="small">Internal routing details are not part of the partner integration contract.</p>
           <pre>{
   "agentId": "agent_one",
-  "response": "Your request is being handled by Agent One.",
+  "response": "Your request is being handled by One.",
   "isComplete": true
 }</pre>
         </div>
@@ -637,7 +637,7 @@ HttpResponse res = http.send(req);</pre>
           </tr>
           <tr>
             <td><code>500</code></td>
-            <td>Agent One orchestration failed.</td>
+            <td>One orchestration failed.</td>
             <td>Retry only if idempotent; include conversation id in support handoff.</td>
           </tr>
         </tbody>

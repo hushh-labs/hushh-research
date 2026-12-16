@@ -12,7 +12,7 @@ time, ``PodMultimodalAttachmentPlugin`` materializes:
    the outbound model request for Gemini / Luna multimodal perception.
 2. **Workspace Analysis Lane** (CSV, XLSX, JSON, Markdown, code, archives):
    stages a contained sandbox file under ``<workspace_root>/attachments/...``
-   and attaches a compact manifest + bounded structural preview so Agent One
+   and attaches a compact manifest + bounded structural preview so One
    inspects exact rows and sections deterministically without token bloat.
 """
 

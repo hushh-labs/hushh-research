@@ -332,7 +332,7 @@ replace specialist scopes or PKM/data scopes.
 
 | Scope | Intended Use |
 | --- | --- |
-| `cap.one.invoke` | Create or resume an Agent One task; grants no private-data read or mutation authority |
+| `cap.one.invoke` | Create or resume a One task; grants no private-data read or mutation authority |
 | `agent.kai.analyze` | Invoke Kai for finance, portfolio, market, and RIA/investor analysis |
 | `agent.wallet.manage` | Invoke the Cards specialist for storing, listing, and revealing wallet cards; control-plane only, never a `wallet` information read |
 | `agent.nav.review` | Invoke Nav for privacy, consent, vault, deletion, and scope-review guidance |
