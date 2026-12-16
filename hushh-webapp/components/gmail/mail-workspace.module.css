@@ -211,6 +211,13 @@
 
 
 @media (width < 768px) {
+  /* Keep the panel content inset while letting the attention rail reach the screen edge. */
+  .workspacePanels {
+    inline-size: calc(100% + var(--page-inline-gutter-standard));
+    margin-inline-end: calc(-1 * var(--page-inline-gutter-standard));
+  }
+  .workspacePanel { padding-inline-end: var(--page-inline-gutter-standard); }
+
   /* The scroll root reserves the measured chrome. Leave a reading gap after the final Mail row. */
   .workspaceClearance:global(.app-page-shell) {
     padding-bottom: max(24px, var(--app-safe-area-bottom-effective, 0px));
