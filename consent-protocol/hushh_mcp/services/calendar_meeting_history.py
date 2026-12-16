@@ -24,6 +24,7 @@ async def calendar_history(
     receipts: list[dict[str, Any]],
     present: Callable[[dict[str, Any]], dict[str, Any]],
     history_ready: bool = True,
+    canonical_primary: bool = False,
 ) -> dict[str, Any]:
     end_date = date.fromisoformat(day) - timedelta(days=90 * offset)
     first_date = end_date - timedelta(days=89)
@@ -31,6 +32,7 @@ async def calendar_history(
     _, end = day_window(end_date.isoformat(), zone)
     end = min(end, datetime.now(UTC))
     calendars = await schedule._included_calendars(owner, binding=binding)
+    primary_id = next((calendar["id"] for calendar in calendars if calendar.get("primary")), None)
     readable = [
         calendar["id"]
         for calendar in calendars
@@ -65,15 +67,22 @@ async def calendar_history(
     pages = await asyncio.gather(
         *(page(calendar_id) for calendar_id in readable), return_exceptions=True
     )
+
+    def key_for(event: dict[str, Any]) -> tuple[str, str]:
+        calendar_id = event["calendar_id"]
+        return "primary" if canonical_primary and calendar_id == primary_id else calendar_id, event[
+            "id"
+        ]
+
     rows = {
-        (event["calendar_id"], event["id"]): event
+        key_for(event): event
         for result in pages
         if isinstance(result, tuple)
         for event in result[0]
         if event.get("id") and event.get("start")
     }
     deleted = {
-        (event["calendar_id"], event["id"])
+        key_for(event)
         for result in pages
         if isinstance(result, tuple)
         for event in result[0]
@@ -83,7 +92,7 @@ async def calendar_history(
     query = query.strip().casefold()
     unsettled = 0
     for event in receipts:
-        key = (event["calendar_id"], event["id"])
+        key = key_for(event)
         if rows.get(key, {}).get("status") in {"confirmed", "tentative"}:
             continue
         stamp = (event.get("start") or {}).get("dateTime") or (event.get("start") or {}).get("date")
@@ -128,6 +137,8 @@ async def calendar_history(
                 continue
             if finish > end and event.get("status") != "cancelled":
                 continue
+        if canonical_primary and event["calendar_id"] == primary_id:
+            event = {**event, "calendar_id": "primary"}
         items.append({**present(event), "cancel_reason": event.get("cancel_reason")})
     items.sort(
         key=lambda event: (

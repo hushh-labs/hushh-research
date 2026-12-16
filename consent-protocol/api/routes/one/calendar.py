@@ -92,6 +92,10 @@ class CalendarProposal(_UserRequest):
     booking_source: Literal["board"] | None = None
     named_conflicts: StrictBool = False
     cancel_reason: str | None = Field(default=None, max_length=240)
+
+    focus_block: StrictBool = False
+    insights_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    insights_action: Literal["agenda", "shorten", "undo"] | None = None
     checked_account_ids: list[str] | None = Field(
         default=None, min_length=1, max_length=CALENDAR_ACCOUNT_LIMIT
     )
