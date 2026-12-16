@@ -103,7 +103,7 @@ const LEGACY_PRICE_RULE = "Choose a whole-dollar price from $1 to $500.";
 // four-cell row on a phone (all four fit at 320px), content-width chips from sm.
 const CHIP_ROW_CLASS = "grid grid-cols-4 gap-2 sm:flex sm:flex-wrap";
 const CHIP_CLASS =
-  "flex min-h-11 min-w-0 items-center justify-center whitespace-nowrap rounded-full border px-1 text-[15px] font-semibold leading-5 transition-colors touch-manipulation disabled:pointer-events-none disabled:opacity-50 sm:min-w-[4.5rem] sm:px-4";
+  "flex min-h-11 min-w-0 items-center justify-center whitespace-nowrap rounded-full border px-1 text-one-action font-semibold leading-5 transition-colors touch-manipulation disabled:pointer-events-none disabled:opacity-50 sm:min-w-[4.5rem] sm:px-4";
 const CHIP_OFF_CLASS =
   "border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] text-[color:var(--app-label)] hover:bg-[color:var(--app-neutral-fill-strong)]";
 const CHIP_ON_CLASS =
@@ -231,12 +231,20 @@ function PriceSheet({
         // A decision in flight finishes first; Back and Escape wait for it.
         if (!next && !busy) onCancel();
       }}
-      title={priceOnly ? "Set price" : "Allow request"}
+      title={
+        <span className="contents" data-one-type-scale="16-14-12">
+          <span data-one-type-role="title">{priceOnly ? "Set price" : "Allow request"}</span>
+        </span>
+      }
       description={
-        description ??
-        (paymentRequired
-          ? `${payerLabel(requesterLabel)} pays this once matching files are found. Nothing is shared before payment.`
-          : "Agent One finds the matching files and shares them.")
+        <span className="contents" data-one-type-scale="16-14-12">
+          <span data-one-type-role="caption">
+            {description ??
+              (paymentRequired
+                ? `${payerLabel(requesterLabel)} pays this once matching files are found. Nothing is shared before payment.`
+                : "Agent One finds the matching files and shares them.")}
+          </span>
+        </span>
       }
       headerTextOverflow="wrap"
       mobilePresentation="sheet"
@@ -244,9 +252,10 @@ function PriceSheet({
       showCloseButton={false}
       desktopMaxWidthClassName="sm:!max-w-[520px]"
       footer={
+        <div className="contents" data-one-type-scale="16-14-12">
         <FlowActionGroup
           primary={
-            <Button data-consent-role="primary-action"
+            <Button data-consent-role="primary-action" data-one-type-role="action"
               size="prominent"
               loading={busy}
               disabled={busy || !ready}
@@ -260,7 +269,7 @@ function PriceSheet({
             </Button>
           }
           secondary={
-            <Button data-consent-role="compact-action"
+            <Button data-consent-role="compact-action" data-one-type-role="action"
               size="standard"
               variant="none"
               data-consent-quiet-action="true"
@@ -272,9 +281,10 @@ function PriceSheet({
             </Button>
           }
         />
+        </div>
       }
     >
-      <div className={cn("space-y-3 pb-1 pt-2", DOCUMENT_FLOW_TEXT_SCALE)}>
+      <div data-one-type-scale="16-14-12" className={cn("space-y-3 pb-1 pt-2", DOCUMENT_FLOW_TEXT_SCALE)}>
         {detailsPending ? (
           error ? null : (
             <HelperText role="status">Loading request…</HelperText>

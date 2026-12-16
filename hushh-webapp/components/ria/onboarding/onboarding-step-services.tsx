@@ -73,8 +73,7 @@ function TextRow({
     >
       <span
         className={cn(
-          "shrink-0 text-[color:var(--ria-muted)]",
-          dense ? "text-[14px]" : "text-[16px]"
+          "shrink-0 text-one-body text-[color:var(--ria-muted)]",
         )}
       >
         {label}
@@ -91,8 +90,7 @@ function TextRow({
           onChange={(event) => onChange(event.target.value)}
           placeholder={placeholder}
           className={cn(
-            "min-w-0 flex-1 bg-transparent text-right font-medium text-foreground outline-none placeholder:text-[color:var(--ria-faint)]",
-            dense ? "text-[14px]" : "text-[16px]",
+            "min-w-0 flex-1 bg-transparent text-right text-one-label font-medium text-foreground outline-none placeholder:text-[color:var(--ria-faint)]",
             inputMode === "numeric" && "tabular-nums"
           )}
         />
@@ -222,7 +220,7 @@ export function OnboardingStepServices({
                     style={{ color: "var(--ria-gold)" }}
                   />
                 </span>
-                <span className="min-w-0 flex-1 text-[16px] font-medium leading-5 text-foreground">
+                <span className="min-w-0 flex-1 text-one-label font-medium leading-5 text-foreground">
                   {label}
                 </span>
                 <Checkbox
@@ -238,7 +236,7 @@ export function OnboardingStepServices({
         {showServiceError ? (
           <p
             role="alert"
-            className="text-[13px] leading-5 text-[color:var(--ria-warning-text)]"
+            className="text-one-caption text-[color:var(--ria-warning-text)]"
           >
             Select at least one service to continue.
           </p>
@@ -282,7 +280,7 @@ export function OnboardingStepServices({
         {showFeeError ? (
           <p
             role="alert"
-            className="text-[13px] leading-5 text-[color:var(--ria-warning-text)]"
+            className="text-one-caption text-[color:var(--ria-warning-text)]"
           >
             Select at least one fee structure to continue.
           </p>
@@ -290,10 +288,10 @@ export function OnboardingStepServices({
       </div>
 
       <div className="flex h-[56px] items-center rounded-[16px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px]">
-        <span className="text-[16px] text-[color:var(--ria-muted)]">
+        <span className="text-one-body text-[color:var(--ria-muted)]">
           Min. Engagement
         </span>
-        <span className="ml-auto pr-2.5 text-[16px] text-[color:var(--ria-faint)]">
+        <span className="ml-auto pr-2.5 text-one-body text-[color:var(--ria-faint)]">
           $
         </span>
         <input
@@ -302,7 +300,7 @@ export function OnboardingStepServices({
           value={minEngagementAmount}
           onChange={(event) => onMinEngagementChange(event.target.value)}
           placeholder="250,000"
-          className="w-24 bg-transparent text-right text-[16px] font-medium tabular-nums text-foreground outline-none placeholder:text-[color:var(--ria-faint)]"
+          className="w-24 bg-transparent text-right text-one-label font-medium tabular-nums text-foreground outline-none placeholder:text-[color:var(--ria-faint)]"
         />
       </div>
 
@@ -318,7 +316,7 @@ export function OnboardingStepServices({
             onClick={() => setBioEditing(true)}
             className="block w-full rounded-[18px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px] py-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--ria-gold)] focus-visible:ring-offset-2"
           >
-            <span className="block text-[15px] leading-[1.5] text-foreground">
+            <span className="block text-one-body leading-[1.5] text-foreground">
               {bio}
             </span>
           </button>
@@ -333,7 +331,7 @@ export function OnboardingStepServices({
             }}
             onChange={(event) => onBioChange(event.target.value)}
             placeholder="Briefly describe your approach..."
-            className="min-h-[122px] w-full resize-none rounded-[18px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px] py-4 text-[15px] leading-[1.5] text-foreground outline-none transition-colors placeholder:text-[color:var(--ria-faint)] focus:border-[color:var(--ria-gold)]"
+            className="min-h-[122px] w-full resize-none rounded-[18px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px] py-4 text-one-body leading-[1.5] text-foreground outline-none transition-colors placeholder:text-[color:var(--ria-faint)] focus:border-[color:var(--ria-gold)]"
           />
         )}
       </div>

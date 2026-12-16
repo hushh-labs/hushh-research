@@ -52,14 +52,14 @@ export function DashboardSummaryHero({
         <div className="space-y-2 text-center">
           <p className="text-sm font-medium text-muted-foreground">Total portfolio value</p>
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <Badge className="rounded-full bg-muted px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+            <Badge className="rounded-full bg-muted px-2.5 py-1 text-one-action font-medium uppercase tracking-[0.14em] text-muted-foreground">
               Risk: {normalizeRiskLabel(riskLabel)}
             </Badge>
-            <Badge className="rounded-full bg-muted px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+            <Badge className="rounded-full bg-muted px-2.5 py-1 text-one-action font-medium uppercase tracking-[0.14em] text-muted-foreground">
               Holdings: {holdingsCount}
             </Badge>
             {brokerageName && (
-              <Badge className="rounded-full bg-muted px-2.5 py-1 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
+              <Badge className="rounded-full bg-muted px-2.5 py-1 text-one-action font-medium uppercase tracking-[0.14em] text-muted-foreground">
                 {brokerageName}
               </Badge>
             )}

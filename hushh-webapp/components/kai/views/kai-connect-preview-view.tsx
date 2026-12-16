@@ -229,7 +229,7 @@ function AdvisorAvatar({
   return (
     <span
       className={cn(
-        "grid h-11 w-11 shrink-0 place-items-center rounded-full text-[15px] font-bold",
+        "grid h-11 w-11 shrink-0 place-items-center rounded-full text-one-heading font-bold",
         toneClassName(profile.tone),
         className
       )}
@@ -285,7 +285,7 @@ function AdvisorRow({
       <AdvisorAvatar profile={profile} />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-[15px] font-semibold leading-tight text-[color:var(--one-fg)]">
+          <span className="truncate text-one-heading font-semibold leading-tight text-[color:var(--one-fg)]">
             {profile.name}
           </span>
           <span className="shrink-0 text-[12px] font-medium text-[color:var(--one-fg3)]">
@@ -342,7 +342,7 @@ function KaiSheet({
           <Bot className="h-4 w-4" />
         </span>
         <span className="min-w-0 flex-1">
-          <b className="block text-[17px] font-semibold text-[color:var(--one-fg)]">One</b>
+          <b className="block text-one-title font-semibold text-[color:var(--one-fg)]">One</b>
           <span className="block truncate text-[12px] text-[color:var(--one-fg3)]">Personal intelligence - works only for you</span>
         </span>
         <button
@@ -375,7 +375,7 @@ function KaiSheet({
             key={question}
             type="button"
             onClick={() => ask(question)}
-            className="rounded-full border border-[color:var(--one-hairline)] px-3 py-2 text-[13px] font-semibold text-[color:var(--one-link)]"
+            className="rounded-full border border-[color:var(--one-hairline)] px-3 py-2 text-one-action font-semibold text-[color:var(--one-link)]"
           >
             {question}
           </button>
@@ -422,7 +422,7 @@ function NotificationsSheet({
       <div className="mx-auto mt-[9px] h-[5px] w-9 rounded-full bg-[color:var(--one-fg3)]/35" />
       <header className="flex items-center gap-[11px] border-b border-[color:var(--one-line)] px-[18px] pb-3 pt-3">
         <span className="min-w-0 flex-1">
-          <b className="block text-[17px] font-semibold text-[color:var(--one-fg)]">Notifications</b>
+          <b className="block text-one-title font-semibold text-[color:var(--one-fg)]">Notifications</b>
           <span className="block truncate text-[12px] text-[color:var(--one-fg3)]">Signals and receipts</span>
         </span>
         <button
@@ -482,7 +482,7 @@ function AdvisorDetailSheet({
       <header className="flex items-center gap-[11px] border-b border-[color:var(--one-line)] px-[18px] pb-3 pt-3">
         <AdvisorAvatar profile={profile} />
         <span className="min-w-0 flex-1">
-          <b className="block truncate text-[17px] font-semibold text-[color:var(--one-fg)]">{profile.name}</b>
+          <b className="block truncate text-one-title font-semibold text-[color:var(--one-fg)]">{profile.name}</b>
           <span className="block truncate text-[12px] text-[color:var(--one-fg3)]">
             {profile.role} - {profile.firm}
           </span>
@@ -504,8 +504,8 @@ function AdvisorDetailSheet({
             { label: "Experience", value: profile.experience },
           ].map((item) => (
             <div key={item.label} className="rounded-[14px] border border-[color:var(--one-hairline)] px-3 py-2.5">
-              <p className="text-[11px] font-medium text-[color:var(--one-fg3)]">{item.label}</p>
-              <p className="mt-1 text-[15px] font-semibold text-[color:var(--one-fg)] tabular-nums">{item.value}</p>
+              <p className="text-one-action font-medium text-[color:var(--one-fg3)]">{item.label}</p>
+              <p className="mt-1 text-one-heading font-semibold text-[color:var(--one-fg)] tabular-nums">{item.value}</p>
             </div>
           ))}
         </div>
@@ -513,7 +513,7 @@ function AdvisorDetailSheet({
           {profile.about}
         </p>
 
-        <h3 className="mt-4 text-[13px] font-semibold text-[color:var(--one-fg)]">
+        <h3 className="mt-4 text-one-heading font-semibold text-[color:var(--one-fg)]">
           What they will see - you approve each scope
         </h3>
         <div className="mt-2.5 flex flex-col gap-2">
@@ -525,7 +525,7 @@ function AdvisorDetailSheet({
             <div
               key={scope.label}
               className={cn(
-                "flex items-center gap-2 rounded-xl bg-[color:var(--one-surface)] px-3 py-2.5 text-[13px] font-medium",
+                "flex items-center gap-2 rounded-xl bg-[color:var(--one-surface)] px-3 py-2.5 text-one-label font-medium",
                 !scope.ok && "text-[color:var(--one-fg3)]"
               )}
             >
@@ -539,13 +539,13 @@ function AdvisorDetailSheet({
           ))}
         </div>
 
-        <h3 className="mt-4 text-[13px] font-semibold text-[color:var(--one-fg)]">
+        <h3 className="mt-4 text-one-heading font-semibold text-[color:var(--one-fg)]">
           Registration and certifications
         </h3>
-        <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[color:var(--one-up-t)] px-3 py-2.5 text-[13px] font-medium text-[color:var(--one-fg)]">
+        <div className="mt-2.5 flex items-center gap-2 rounded-xl bg-[color:var(--one-up-t)] px-3 py-2.5 text-one-label font-medium text-[color:var(--one-fg)]">
           <ShieldCheck className="h-4 w-4 shrink-0 text-[color:var(--one-up)]" />
           <span className="min-w-0 flex-1 truncate">{profile.registration}</span>
-          <span className="shrink-0 font-mono text-[10px] uppercase tracking-[0.06em] text-[color:var(--one-up)]">
+          <span className="shrink-0 font-mono text-one-caption uppercase tracking-[0.06em] text-[color:var(--one-up)]">
             Verified
           </span>
         </div>
@@ -560,18 +560,18 @@ function AdvisorDetailSheet({
           ))}
         </div>
 
-        <h3 className="mt-4 text-[13px] font-semibold text-[color:var(--one-fg)]">Advisory fee</h3>
+        <h3 className="mt-4 text-one-heading font-semibold text-[color:var(--one-fg)]">Advisory fee</h3>
         <div className="mt-2.5 rounded-2xl border border-[color:var(--one-hairline)] px-4 py-3.5">
           <div className="flex items-baseline gap-2">
-            <span className="text-[28px] font-semibold leading-none text-[color:var(--one-fg)]">{profile.fee}</span>
-            <span className="text-[13px] text-[color:var(--one-fg3)]">per year</span>
+            <span className="text-one-title font-semibold leading-none text-[color:var(--one-fg)]">{profile.fee}</span>
+            <span className="text-one-caption text-[color:var(--one-fg3)]">per year</span>
             <span className="ml-auto rounded-full bg-[color:var(--one-blue-t)] px-2.5 py-1 text-[12px] font-semibold text-[color:var(--one-link)]">
               {profile.monthly}
             </span>
           </div>
           <div className="mt-3 flex flex-wrap gap-x-4 gap-y-2">
             {["Quarterly reviews", "Rebalancing plan", "Direct chat"].map((item) => (
-              <span key={item} className="inline-flex items-center gap-1.5 text-[13px] font-medium">
+              <span key={item} className="inline-flex items-center gap-1.5 text-one-action font-medium">
                 <CheckCircle2 className="h-3.5 w-3.5 text-[color:var(--one-up)]" />
                 {item}
               </span>
@@ -587,7 +587,7 @@ function AdvisorDetailSheet({
           type="button"
           onClick={() => onConnect(profile)}
           className={cn(
-            "w-full rounded-full px-4 py-3.5 text-[15px] font-semibold transition-transform",
+            "w-full rounded-full px-4 py-3.5 text-one-action font-semibold transition-transform",
             requested
               ? "bg-[color:var(--one-up-t)] text-[color:var(--one-up)]"
               : "bg-[color:var(--one-blue)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.30)]"
@@ -673,7 +673,7 @@ export function KaiConnectPreviewView() {
               <div className={cn("mt-1.5", kaiPreviewPageTitleClassName)} role="heading" aria-level={1}>
                 Connect
               </div>
-              <p className="mt-2 max-w-[34ch] text-[17px] leading-[1.42] text-[color:var(--one-fg2)]">
+              <p className="mt-2 max-w-[34ch] text-one-caption text-[color:var(--one-fg2)]">
                 Find a registered advisor. Connect with consent.
               </p>
             </div>
@@ -710,7 +710,7 @@ export function KaiConnectPreviewView() {
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[color:var(--one-blue)] text-white">
               <Bot className="h-4 w-4" />
             </span>
-            <span className="min-w-0 flex-1 text-[13px] leading-snug text-[color:var(--one-fg)]">
+            <span className="min-w-0 flex-1 text-one-caption leading-snug text-[color:var(--one-fg)]">
               <b className="font-semibold">One:</b> I compared all five against your portfolio - ask me why Emily fits best.
             </span>
             <ChevronRight className="h-[15px] w-[15px] shrink-0 text-[color:var(--one-fg3)]" />
@@ -729,9 +729,9 @@ export function KaiConnectPreviewView() {
             />
             <div className="rounded-[20px] border border-[rgba(0,113,227,0.30)] bg-[color:var(--one-card)] p-4 shadow-[0_10px_30px_-22px_rgba(0,113,227,0.45)]">
               <div className="flex items-center gap-3">
-                <AdvisorAvatar profile={CONNECT_PICK} className="h-[54px] w-[54px] text-[17px]" />
+                <AdvisorAvatar profile={CONNECT_PICK} className="h-[54px] w-[54px] text-one-title" />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-semibold text-[color:var(--one-fg)]">
+                  <span className="block truncate text-one-heading font-semibold text-[color:var(--one-fg)]">
                     {CONNECT_PICK.name} <small className="font-medium text-[color:var(--one-fg3)]">{CONNECT_PICK.credential}</small>
                   </span>
                   <span className="block truncate text-[12px] text-[color:var(--one-fg2)]">

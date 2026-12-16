@@ -3,7 +3,7 @@
 .detail { composes: app-type-compact from global; }
 .workspace, .detail {
   --app-shell-reading: 728px;
-  --type-navigation-title-size: 17px;
+  --type-navigation-title-size: var(--one-type-title-size);
   --type-navigation-title-line: 22px;
   --type-navigation-title-weight: 600;
   --finance-positive: var(--app-success-deep);
@@ -86,7 +86,7 @@
 .portfolioTopHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .portfolioHeroLabel { margin: 0; color: #e4e6f3; font-size: var(--type-section-label-size); line-height: var(--type-section-label-line); font-weight: 550; }
 .portfolioHeroControls { display: flex; flex: none; align-items: center; gap: 8px; }
-.portfolioSourceBadge { padding: 3px 9px; border-radius: 999px; background: #ffffff24; color: #f8f9ff; font-size: 11px; line-height: 18px; font-weight: 650; }
+.portfolioSourceBadge { padding: 3px 9px; border-radius: 999px; background: #ffffff24; color: #f8f9ff; font-size: var(--one-type-caption-size); line-height: 18px; font-weight: 650; }
 .portfolioHeroAction { min-height: 44px; width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #f8f9ff; text-align: start; border-radius: var(--app-radius-sm); }
 .portfolioHeroAction:focus-visible { outline: 2px solid #e4e6f3; outline-offset: 3px; }
 .portfolioHeroAction .portfolioValue { min-width: 0; line-height: 1.12; letter-spacing: -0.025em; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -115,7 +115,7 @@
 .portfolioTotals dt { color: #dce5ff; font-size: 12px; line-height: 18px; }
 .portfolioTotals dd {
   margin: 2px 0 0;
-  font-size: 17px;
+  font-size: var(--one-type-title-size);
   line-height: 22px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
@@ -149,13 +149,13 @@
   gap: 6px;
   margin-block-start: auto;
   color: var(--app-indigo);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
   font-weight: 650;
 }
 
 .portfolioCarousel { display: flex; flex: 1; flex-direction: column; gap: 4px; min-width: 0; }
-.portfolioCarousel .portfolioBriefingLink { flex: none; margin: 0; margin-inline-start: auto; min-height: 30px; padding-inline: 1px; font-size: 11px; white-space: nowrap; }
+.portfolioCarousel .portfolioBriefingLink { flex: none; margin: 0; margin-inline-start: auto; min-height: 30px; padding-inline: 1px; font-size: var(--one-type-action-size); white-space: nowrap; }
 .portfolioSlideStage { height: 6.25rem; overflow: hidden; min-width: 0; }
 .portfolioSlideTrack {
   display: flex;
@@ -179,9 +179,9 @@
 }
 .scenarioCompact .scenarioLine { stroke-linecap: round; stroke-width: 1.75; }
 .scenarioCompact .scenarioAxis { margin-block-start: 3px; }
-.portfolioSlide .scenarioAxis { font-size: 11px; line-height: 15px; }
+.portfolioSlide .scenarioAxis { font-size: var(--one-type-caption-size); line-height: 18px; }
 @media (prefers-reduced-motion: reduce) { .portfolioSlideTrack { transition: none; } }
-.portfolioSlideTitle { font-size: 13px; line-height: 18px; font-weight: 650; }
+.portfolioSlideTitle { font-size: var(--one-type-heading-size); line-height: 20px; font-weight: 650; }
 .portfolioScenarioSlide { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); align-items: center; gap: 12px; }
 .portfolioScenarioSlide .portfolioSlideTitle {
   --foundation-title3-size: 0.875rem;
@@ -191,9 +191,9 @@
   font-size: var(--foundation-title3-size);
 }
 .portfolioScenarioResult { display: grid; gap: 2px; margin-block-start: 2px; }
-.portfolioScenarioResult strong, .portfolioDepositsValue { font-size: 19px; font-weight: 650; line-height: 22px; font-variant-numeric: tabular-nums; }
+.portfolioScenarioResult strong, .portfolioDepositsValue { font-size: var(--one-type-title-size); font-weight: 650; line-height: 22px; font-variant-numeric: tabular-nums; }
 .portfolioScenarioResult strong { color: var(--finance-negative); }
-.portfolioScenarioResult span, .portfolioSlideNote { min-width: 0; color: var(--muted-foreground); font-size: 11px; line-height: 14px; }
+.portfolioScenarioResult span, .portfolioSlideNote { min-width: 0; color: var(--muted-foreground); font-size: var(--one-type-caption-size); line-height: 18px; }
 .portfolioSlideNote { margin-block-start: 3px; }
 .portfolioDepositsValue { margin-block-start: 8px; }
 .portfolioSlideControls { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; margin-block-start: auto; padding-block-start: 5px; border-top: 1px solid color-mix(in oklab, var(--border) 65%, transparent); }
@@ -207,8 +207,8 @@
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--muted-foreground);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
   font-weight: 600;
 }
 .portfolioSlideOptions > button[aria-pressed="true"] {
@@ -268,7 +268,7 @@
 .portfolioSharingActions .portfolioSharingPrimary:hover {
   background: color-mix(in oklab, var(--app-teal) 23%, var(--app-card-surface-default-solid));
 }
-.portfolioSharingStatus { grid-column: 1 / -1; color: var(--muted-foreground); font-size: 13px; line-height: 18px; }
+.portfolioSharingStatus { grid-column: 1 / -1; color: var(--muted-foreground); font-size: var(--one-type-caption-size); line-height: 18px; }
 @media (min-width: 768px) {
   .portfolioSharingBody { grid-template-columns: minmax(0, 1fr) minmax(0, 340px); padding: 16px 18px; }
 }
@@ -584,7 +584,7 @@ button.interactiveRow::before {
   .reviewTable th:nth-child(2) { width: 18%; }
   .reviewTable th:nth-child(3) { width: 21%; }
   .reviewTable th:nth-child(4) { width: 34%; padding-inline-end: 52px; }
-  .reviewTable :is(th, td) { padding-inline: 4px; font-size: 11px; }
+  .reviewTable :is(th, td) { padding-inline: 4px; font-size: var(--one-type-caption-size); }
   .reviewTable :is(th, td):first-child { padding-inline-start: 8px; }
   .reviewTable td { padding-block: 5px; }
 }

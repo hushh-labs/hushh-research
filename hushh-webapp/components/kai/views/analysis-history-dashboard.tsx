@@ -374,7 +374,7 @@ function DebateInputsCard({
             <Icon icon={MessageSquareText} size="sm" className="text-primary" aria-hidden="true" />
             Debate Inputs
           </SurfaceCardTitle>
-          <Badge variant="secondary" className="text-[11px] font-semibold">
+          <Badge variant="secondary" className="text-one-action font-semibold">
             {eligibleSymbols.length} eligible
           </Badge>
         </div>
@@ -431,7 +431,7 @@ function DebateInputsCard({
         )}
 
         <SurfaceInset className="p-3">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+          <p className="text-one-action font-semibold uppercase tracking-wide text-muted-foreground">
             Quick Start
           </p>
           {quickStartTickers.length > 0 ? (
@@ -458,7 +458,7 @@ function DebateInputsCard({
 
         {exclusionSummary.length > 0 ? (
           <SurfaceInset className="p-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className="text-one-action font-semibold uppercase tracking-wide text-muted-foreground">
               Exclusion Reasons
             </p>
             <div className="mt-2 flex flex-wrap gap-2 text-xs">
@@ -694,7 +694,7 @@ export function AnalysisHistoryDashboard({
           if (!open && !deleteInFlight) setPendingDelete(null);
         }}
       >
-        <AlertDialogContent className="z-[800]" overlayClassName="z-[799]">
+        <AlertDialogContent data-one-type-scale="16-14-12" className="z-[800]" overlayClassName="z-[799]">
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this analysis?</AlertDialogTitle>
             <AlertDialogDescription>This will remove the selected analysis from history.</AlertDialogDescription>

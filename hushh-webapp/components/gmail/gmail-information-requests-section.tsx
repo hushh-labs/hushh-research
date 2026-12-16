@@ -1255,7 +1255,7 @@ function GmailInformationRequestsWorkspace({
     <SurfaceInset className="consent-presentation-surface space-y-4 !border-0 !bg-transparent !p-0 text-sm !shadow-none">
       <div className={enabled ? "flex items-start justify-between gap-3" : "mx-auto max-w-md pt-8 text-center"}>
         <div className="space-y-1">
-          <h2 className={enabled ? "text-lg font-semibold tracking-tight text-foreground" : "text-2xl font-semibold tracking-tight text-foreground"}>KYC requests</h2>
+          <h2 data-one-type-role={enabled ? "heading" : "title"} className={enabled ? "text-one-heading font-semibold tracking-tight text-foreground" : "text-one-title font-semibold tracking-tight text-foreground"}>KYC requests</h2>
           <p className="text-sm leading-relaxed text-muted-foreground">
             {enabled
               ? "Review requests and approve every reply before it sends."
@@ -1487,7 +1487,7 @@ function GmailInformationRequestsWorkspace({
         open={active && showEnableConfirm}
         onOpenChange={(open) => setShowEnableConfirm(open)}
       >
-        <AlertDialogContent className={`${mailStyles.typography} ${mailStyles.portal} consent-presentation-surface w-[calc(100%-1rem)] sm:max-w-md`}>
+        <AlertDialogContent data-one-type-scale="16-14-12" className={`${mailStyles.typography} ${mailStyles.portal} consent-presentation-surface w-[calc(100%-1rem)] sm:max-w-md`}>
           <AlertDialogHeader>
             <AlertDialogTitle>Start monitoring?</AlertDialogTitle>
             <AlertDialogDescription>
@@ -1518,7 +1518,7 @@ function GmailInformationRequestsWorkspace({
         open={active && showDisableConfirm}
         onOpenChange={(open) => setShowDisableConfirm(open)}
       >
-        <AlertDialogContent className={`${mailStyles.typography} ${mailStyles.portal} consent-presentation-surface w-[calc(100%-1rem)] sm:max-w-md`}>
+        <AlertDialogContent data-one-type-scale="16-14-12" className={`${mailStyles.typography} ${mailStyles.portal} consent-presentation-surface w-[calc(100%-1rem)] sm:max-w-md`}>
           <AlertDialogHeader>
             <AlertDialogTitle>Turn off monitoring?</AlertDialogTitle>
             <AlertDialogDescription>

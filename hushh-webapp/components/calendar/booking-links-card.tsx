@@ -119,8 +119,8 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     <div className="flex items-center gap-3 px-4 py-3.5">
       <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"><Link2 className="size-5" /></span>
       <div className="min-w-0 flex-1">
-        <h2 className="text-[17px] font-semibold leading-[22px] tracking-normal">Booking Links</h2>
-        <p className={`text-[13px] leading-[18px] ${secondary}`}>Share a link so guests can book a time</p>
+        <h2 className="text-one-title font-semibold">Booking Links</h2>
+        <p className={`text-one-caption ${secondary}`}>Share a link so guests can book a time</p>
       </div>
       {close ? <Button variant="outline" size="compact" onClick={close}>Close</Button> : null}
       <Button size="compact" aria-haspopup="dialog" disabled={busy} onClick={() => { setFormError(""); setCreating(true); }}><Plus aria-hidden="true" />New link</Button>
@@ -135,8 +135,8 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
         const state = !link.event.is_active ? "Paused" : link.event.max_uses ? (link.uses ? "Used" : "Single use") : "";
         return <li key={link.id} className="flex items-center gap-2 px-4 py-3" data-booking-link={link.id}>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-[15px] font-medium leading-5">{link.event.title}</p>
-            <p className={`mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-[18px] ${secondary}`}>
+            <p className="truncate text-one-label font-medium">{link.event.title}</p>
+            <p className={`mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-one-caption ${secondary}`}>
               <span className="rounded-full bg-[color:var(--app-neutral-fill)] px-2 py-0.5 text-[12px] font-medium leading-4">{linkSummary(link)}</span>
               {state ? <span>{state}</span> : null}
             </p>
@@ -146,7 +146,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
           </Button> : null}
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-touch" disabled={busy} aria-label={`More actions for ${link.event.title}`}><MoreHorizontal aria-hidden="true" className="size-5" /></Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
               {shareable ? <DropdownMenuItem asChild><a href={linkAddress(link)} target="_blank" rel="noopener noreferrer">Open guest page</a></DropdownMenuItem> : null}
               {shareable ? <DropdownMenuItem onSelect={() => void singleUse(link)}>Copy single-use link</DropdownMenuItem> : null}
               <DropdownMenuItem onSelect={() => void toggle(link)}>{link.event.is_active ? "Pause link" : "Resume link"}</DropdownMenuItem>
@@ -158,7 +158,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     {pending.map(booking => {
       const guest = booking.untrusted_external_content;
       return <section key={booking.id} aria-label={`Request for ${booking.title}`} className="space-y-2 border-t border-[color:var(--app-separator)] px-4 py-3 [overflow-wrap:anywhere]">
-        <p className={`text-[13px] font-semibold ${secondary}`}>Needs your approval</p>
+        <p className={`text-one-action font-semibold ${secondary}`}>Needs your approval</p>
         <p className="font-medium">{booking.title} · {new Date(booking.start_at).toLocaleString()}</p>
         <p>{guest.guest_name} · {guest.guest_email}</p>
         <p>{[guest.guest_notes, ...guest.custom_answers].join(" ")}</p>

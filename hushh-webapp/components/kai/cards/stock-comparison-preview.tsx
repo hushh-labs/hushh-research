@@ -218,7 +218,7 @@ export function StockComparisonPreview({
             >
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 space-y-1">
-                  <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+                  <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
                     Debate source
                   </p>
                   <p className="text-sm text-muted-foreground">
@@ -238,6 +238,7 @@ export function StockComparisonPreview({
                       <SelectValue placeholder="Default list" />
                     </SelectTrigger>
                     <SelectContent
+                      data-one-type-scale="16-14-12"
                       align="end"
                       position="popper"
                       className="w-[var(--radix-select-trigger-width)] min-w-[220px]"
@@ -267,7 +268,7 @@ export function StockComparisonPreview({
 
             <SurfaceInset className={cn(embeddedInDetailSurface ? "rounded-none border-0 border-t border-[color:var(--app-card-border-standard)] !bg-transparent p-3 shadow-none" : "p-4")}>
               <div className="space-y-1">
-                <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+                <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
                   List comparison
                 </p>
                 <h3 className="ui-text-section-label">
@@ -300,7 +301,7 @@ export function StockComparisonPreview({
             <SurfaceInset className={cn(embeddedInDetailSurface ? "p-3" : "p-4")}>
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+                  <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
                     Your advisor shared
                   </p>
                   <h3 className="ui-text-section-label">{advisorSummary.source_label}</h3>

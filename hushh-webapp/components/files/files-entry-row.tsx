@@ -276,23 +276,33 @@ export function FilesEntryRow({
             !trash ? (
               <button
                 type="button"
-                className="block max-w-full truncate text-left text-[14.5px] font-medium leading-5 text-foreground hover:underline"
+                data-one-type-role="label"
+                className="block max-w-full truncate text-left text-one-label font-medium leading-5 text-foreground hover:underline"
                 disabled={busy}
                 onClick={() => onOpen(entry)}
               >
                 {entry.name}
               </button>
             ) : (
-              <p className="truncate text-[14.5px] font-medium leading-5 text-foreground">
+              <p
+                data-one-type-role="label"
+                className="truncate text-one-label font-medium leading-5 text-foreground"
+              >
                 {entry.name}
               </p>
             )}
-            <p className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground sm:hidden">
+            <p
+              data-one-type-role="caption"
+              className="mt-0.5 truncate text-one-caption leading-4 text-muted-foreground sm:hidden"
+            >
               {sizeOrTypeLabel}
               {statusSuffix ? ` · ${statusSuffix}` : ""}
             </p>
             {statusSuffix ? (
-              <p className="mt-0.5 hidden truncate text-[12px] leading-4 text-muted-foreground sm:block">
+              <p
+                data-one-type-role="caption"
+                className="mt-0.5 hidden truncate text-one-caption leading-4 text-muted-foreground sm:block"
+              >
                 {statusSuffix}
               </p>
             ) : null}
@@ -301,7 +311,10 @@ export function FilesEntryRow({
       </div>
 
       {!renaming ? (
-        <span className="hidden text-right text-[12.5px] font-medium tabular-nums text-muted-foreground sm:block">
+        <span
+          data-one-type-role="caption"
+          className="hidden text-right text-one-action font-medium tabular-nums text-muted-foreground sm:block"
+        >
           {sizeOrTypeLabel}
         </span>
       ) : (
@@ -391,7 +404,7 @@ export function FilesEntryRow({
         />
       )}
       <AlertDialog open={confirmTrash} onOpenChange={setConfirmTrash}>
-        <AlertDialogContent>
+        <AlertDialogContent data-one-type-scale="16-14-12">
           <AlertDialogHeader>
             <AlertDialogTitle>Move to Trash?</AlertDialogTitle>
             <AlertDialogDescription>

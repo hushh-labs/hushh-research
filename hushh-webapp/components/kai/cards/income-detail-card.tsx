@@ -133,7 +133,7 @@ export function IncomeDetailCard({
       <CardContent className="space-y-3">
         {/* Total Income */}
         <div className="text-center py-2">
-          <p className="text-2xl font-bold text-emerald-500">
+          <p className="text-one-title font-semibold text-emerald-500">
             {formatCurrency(totalIncome)}
           </p>
           <p className="text-xs text-muted-foreground">This Period</p>

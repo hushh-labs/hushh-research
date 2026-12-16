@@ -585,7 +585,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
       selectedIdRef.current = null;
       setSelectedId(null); setDetail(null); setFocusedRequestId(null);
     }}>
-      <DialogContent data-connect-type-scale="page" className={`${styles.reviewDialog} ${presentationStyles.portal}`} srDescription="Review Calendar follow-ups"
+      <DialogContent data-one-type-scale="16-14-12" data-connect-type-scale="page" className={`${styles.reviewDialog} ${presentationStyles.portal}`} srDescription="Review Calendar follow-ups"
         onCloseAutoFocus={event => {
           if (trigger.current?.isConnected) { event.preventDefault(); trigger.current.focus(); }
         }}>
@@ -640,7 +640,7 @@ export function CalendarFollowups({ userId, accountId, accountEmail, zone, expan
       </DialogContent>
     </Dialog>
     <AlertDialog open={Boolean(removal)} onOpenChange={open => { if (!open) setRemoval(null); }}>
-      <AlertDialogContent size="sm" className={`${styles.reviewDialog} ${presentationStyles.portal}`} data-connect-type-scale="page"
+      <AlertDialogContent size="sm" className={`${styles.reviewDialog} ${presentationStyles.portal}`} data-one-type-scale="16-14-12" data-connect-type-scale="page"
         onCloseAutoFocus={event => {
           if (removeTrigger.current?.isConnected) {
             event.preventDefault();

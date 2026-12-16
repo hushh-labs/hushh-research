@@ -148,7 +148,7 @@ export function HoldingAcquisitionDateField({
               <SelectTrigger aria-label="Acquisition month" className={cn(selectClass, "flex-1")}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className={selectMenuClass}>
+              <SelectContent data-one-type-scale="16-14-12" className={selectMenuClass}>
                 {months.map((label, index) => (
                   <SelectItem key={label} value={String(index)}
                     disabled={year === maxMonth.getFullYear() && index > maxMonth.getMonth()}>
@@ -164,7 +164,7 @@ export function HoldingAcquisitionDateField({
               <SelectTrigger aria-label="Acquisition year" className={selectClass}>
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent className={selectMenuClass}>
+              <SelectContent data-one-type-scale="16-14-12" className={selectMenuClass}>
                 {Array.from({ length: maxMonth.getFullYear() - earliestYear + 1 }, (_, index) => {
                   const option = String(maxMonth.getFullYear() - index);
                   return <SelectItem key={option} value={option}>{option}</SelectItem>;

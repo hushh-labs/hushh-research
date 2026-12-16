@@ -70,17 +70,17 @@ export function HoldingPositionCard({ holding, onAnalyze, onManage }: HoldingPos
 
         <div className="grid grid-cols-2 gap-3 text-sm">
           <div>
-            <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">Shares @ Price</p>
+            <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">Shares @ Price</p>
             <p className="font-medium">
               {holding.quantity.toLocaleString()} @ {formatCurrency(holding.price)}
             </p>
           </div>
           <div className="text-right">
-            <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">Market Value</p>
+            <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">Market Value</p>
             <p className="font-semibold">{formatCurrency(holding.marketValue)}</p>
           </div>
           <div>
-            <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">Gain/Loss</p>
+            <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">Gain/Loss</p>
             <p className={positive ? "font-semibold text-emerald-600" : "font-semibold text-red-500"}>
               {positive ? "+" : "-"}
               {formatCurrency(Math.abs(holding.gainLossValue))} ({holding.gainLossPct >= 0 ? "+" : ""}

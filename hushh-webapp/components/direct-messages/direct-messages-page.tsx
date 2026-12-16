@@ -335,7 +335,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
         ) : opening ? <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ImageIcon className="h-6 w-6" aria-hidden="true" />}
       </button>
       <Dialog modal open={photoOpen && isCurrent()} onOpenChange={setPhotoOpen}>
-        <DialogContent className={styles.photoDialog} data-messages-type-scale srDescription="Photo shared in this conversation.">
+        <DialogContent className={styles.photoDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Photo shared in this conversation.">
           <DialogTitle className="sr-only">Photo</DialogTitle>
           {/* Encrypted bytes remain in the current conversation's blob URL. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -2132,7 +2132,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   if (!user && !authLoading) {
     return (
       <AppPageShell width="agent" fitContent nativeTest={nativeTest}>
-        <section className={styles.unauthenticated}>
+        <section className={styles.unauthenticated} data-one-type-scale="16-14-12">
           <MessageCircle className="h-7 w-7" aria-hidden="true" />
           <h1>Messages</h1>
           <p>Sign in to see conversations with your connections.</p>
@@ -2203,6 +2203,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       <section
         ref={bindPage}
         className={styles.page}
+        data-one-type-scale="16-14-12"
         data-one-chat-surface
         data-direct-message-page="true"
         data-theme={isDark ? "dark" : "light"}
@@ -2746,6 +2747,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     </button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent
+                                    data-one-type-scale="16-14-12"
                                     data-messages-type-scale
                                     key={opening?.sequence ?? 0}
                                     side="top"
@@ -2873,6 +2875,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     suppressed={!hasRouteSelection}>
                   <form
                     className={styles.composer}
+                    data-one-type-scale="16-14-12"
                     data-messages-type-scale
                     data-direct-message-inbox-composer={!hasRouteSelection || undefined}
                     onSubmit={(event) => void sendDraft(event)}
@@ -2924,7 +2927,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           {attachmentPickerBusy ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Plus className="h-5 w-5" aria-hidden="true" />}
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" side="top" className={styles.attachmentMenu} data-messages-type-scale>
+                      <DropdownMenuContent align="start" side="top" className={styles.attachmentMenu} data-one-type-scale="16-14-12" data-messages-type-scale>
                         <DropdownMenuItem onSelect={() => void openAttachmentPicker("photo")}>
                           <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
                         </DropdownMenuItem>
@@ -3061,7 +3064,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <Dialog modal open={Boolean(editingMessage)} onOpenChange={(open) => {
                 if (!open) { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }
               }}>
-                <DialogContent className={styles.editDialog} data-messages-type-scale srDescription="Update the text of your message."
+                <DialogContent className={styles.editDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Update the text of your message."
                   onOpenAutoFocus={(event) => {
                     event.preventDefault();
                     const input = editingInputRef.current;
@@ -3108,7 +3111,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   if (!open) setDeleteRequest(null);
                 }}
               >
-                <AlertDialogContent size="sm" data-messages-type-scale>
+                <AlertDialogContent size="sm" data-one-type-scale="16-14-12" data-messages-type-scale>
                   <AlertDialogHeader>
                     <AlertDialogTitle>
                       {deleteRequest?.scope === "everyone"
@@ -3137,7 +3140,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       </section>
       <AlertDialog open={Boolean(chatDeleteRequest && chatDeleteRequest.ownerId === userId)}
         onOpenChange={open => { if (!open && !deletingChat) setChatDeleteRequest(null); }}>
-        <AlertDialogContent size="sm" data-messages-type-scale>
+        <AlertDialogContent size="sm" data-one-type-scale="16-14-12" data-messages-type-scale>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete chat with {chatDeleteRequest ? conversationLabel(chatDeleteRequest.conversation) : "this person"} for you only?</AlertDialogTitle>
             <AlertDialogDescription className="sr-only">Deletes this chat for you only.</AlertDialogDescription>
@@ -3151,7 +3154,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         </AlertDialogContent>
       </AlertDialog>
       <Dialog modal open={newChatOpen} onOpenChange={setNewChatOpen}>
-        <DialogContent aria-modal="true" className={styles.newChatDialog} data-messages-type-scale srDescription="Choose a connection to message.">
+        <DialogContent aria-modal="true" className={styles.newChatDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Choose a connection to message.">
           <DialogHeader><DialogTitle>New chat</DialogTitle></DialogHeader>
           <input type="search" aria-label="Search connections" placeholder="Search connections"
             className={styles.newChatSearch} value={newChatQuery} onChange={(event) => {

@@ -1,8 +1,8 @@
 .browser { width:100%; max-width:420px; margin:0 auto; padding:20px 0 12px; }
 .demoNotice { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:20px; }
 .demoNotice p,.disclaimer { color:var(--muted-foreground); font-size:12px; line-height:1.5; }
-.demoBadge { display:inline-flex; flex:none; padding:4px 8px; border:1px solid var(--border); border-radius:6px; color:var(--muted-foreground); font-size:10px; line-height:14px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
-.eyebrow { display:block; font-size:10px; font-weight:600; letter-spacing:.1em; color:var(--muted-foreground); }
+.demoBadge { display:inline-flex; flex:none; padding:4px 8px; border:1px solid var(--border); border-radius:6px; color:var(--muted-foreground); font-size: var(--one-type-caption-size); line-height:18px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; }
+.eyebrow { display:block; font-size: var(--one-type-caption-size); font-weight:600; letter-spacing:.1em; color:var(--muted-foreground); }
 .overviewSummary { display:flex; flex-direction:column; align-items:center; gap:8px; padding:4px 0 24px; }
 .overviewSummary strong { font-size:36px; line-height:1.1; font-weight:600; letter-spacing:-.04em; font-variant-numeric:tabular-nums; }
 .overviewSummary>span:last-child { color:var(--muted-foreground); font-size:12px; }
@@ -34,8 +34,8 @@
 .reward strong { font-size:18px; }
 .transactions { list-style:none; padding:0; margin:0; }
 .transactions li { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:16px 0; border-bottom:1px solid var(--border); font-size:14px; }
-.transactions small { display:block; margin-top:4px; color:var(--muted-foreground); font-size:11px; }
-.transactions strong { flex:none; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; }
+.transactions small { display:block; margin-top:4px; color:var(--muted-foreground); font-size: var(--one-type-action-size); }
+.transactions strong { flex:none; font-size: var(--one-type-heading-size); font-weight:600; font-variant-numeric:tabular-nums; }
 .quickActions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; padding-top:12px; }
 .addAction { width:244px; max-width:100%; white-space:normal; }
 .previewPanel { display:flex; flex-direction:column; align-items:flex-start; gap:16px; padding-block:12px; }
@@ -50,7 +50,7 @@
 .selectedFace { width:100%; max-width:min(420px, calc((100dvh - 260px) * 1.586)); margin-inline:auto; }
 .overviewSummary { align-items:flex-start; text-align:left; }
 .overviewSummary strong { font-size:40px; font-weight:600; line-height:1.1; }
-.demoNotice p,.disclaimer,.overviewSummary>span:last-child { font-size:14px; line-height:1.5; }
+.demoNotice p,.disclaimer,.overviewSummary>span:last-child { font-size: var(--one-type-caption-size); line-height:18px; }
 @media(min-width:640px) { .browser { padding:32px; } }
 
 .title { margin-bottom:16px; }
@@ -82,7 +82,7 @@
 
 /* Keep card navigation visually lightweight while retaining its hit area. */
 @layer base {
-  .searchAction { font-size:13px !important; }
+  .searchAction { font-size: var(--one-type-action-size) !important; }
   .detailNavigation > button {
     background: transparent !important;
     box-shadow: none !important;
@@ -101,8 +101,8 @@
 /* Collections share one geometry; the selected record uses the shared detail surface. */
 .collection { min-width:0; }
 .emptyCollection { display:flex; flex-direction:column; align-items:center; gap:8px; padding:28px 20px; border:1px dashed var(--app-separator); border-radius:var(--app-card-radius-feature); text-align:center; }
-.emptyCollection>p { font-size:16px; line-height:24px; font-weight:600; }
-.emptyCollection>span { max-width:280px; color:var(--app-secondary-label); font-size:13px; line-height:20px; }
+.emptyCollection>p { font-size: var(--one-type-title-size); line-height:22px; font-weight:600; }
+.emptyCollection>span { max-width:280px; color:var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height:18px; }
 .emptyCollection>button { margin-top:8px; max-width:100%; }
 .cardGrid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:28px 24px; }
 .cardTile { min-width:0; }

@@ -13,7 +13,7 @@
 .detailsButton:disabled { opacity:.5; cursor:default; }
 .closeButton { position:absolute; top:0; right:0; padding-top:4px; display:inline-flex; align-items:flex-start; justify-content:center; width:44px; height:44px; flex-shrink:0; border:0; background:transparent; color:var(--muted-foreground); cursor:pointer; }
 .hint { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; pointer-events:none; color:white; background:rgb(0 0 0 / 52%); }
-.hintLabel { padding:5px 9px; font-size:10px; line-height:1.4; font-weight:600; letter-spacing:.06em; text-align:center; }
+.hintLabel { padding:5px 9px; font-size: var(--one-type-caption-size); line-height:1.4; font-weight:600; letter-spacing:.06em; text-align:center; }
 .hintGesture { position:relative; display:flex; align-items:center; justify-content:center; width:150px; height:76px; }
 .hintTrail { position:absolute; top:5px; left:8px; width:108px; border-radius:999px; padding-left:5px; background:linear-gradient(90deg, rgb(255 255 255 / 65%), transparent); color:white; font-size:24px; line-height:22px; }
 .hintGesture svg { position:relative; width:70px; height:70px; filter:drop-shadow(0 2px 4px #0005); animation:swipe 3.2s ease-in-out 2; }
@@ -28,5 +28,5 @@
   .controls.controls :global([data-testid="settings-group"] > [data-slot="settings-group-shell"]:first-child) { margin-top: 3px !important; }
   .controls.controls :global([data-slot="settings-group-shell"] [data-row-layout="settings"]) { min-height:48px !important; padding-block:0 !important; }
   .controls.controls :global([data-slot="settings-group-shell"] [data-row-layout="settings"] > div:not([data-slot])) { min-height:48px !important; padding-block:4px !important; align-items:start !important; }
-  .controlHeader :global(.ui-text-row-label) { font-family: var(--font-app-body); font-size: 13px !important; line-height: 1.22 !important; font-weight: 400 !important; }
+  .controlHeader :global(.ui-text-row-label) { font-family: var(--font-app-body); font-size: var(--one-type-label-size) !important; line-height: 21px !important; font-weight: 550 !important; }
 }

@@ -148,7 +148,7 @@ function TransferRow({ transaction }: { transaction: BankTransfer }) {
         <div>
           <p className="text-sm font-medium">{transaction.description}</p>
           <div className="flex items-center gap-2">
-            <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+            <Badge variant="outline" className="text-one-caption px-1.5 py-0">
               {transaction.type}
             </Badge>
             <span className="text-xs text-muted-foreground">
@@ -229,7 +229,7 @@ export function CashManagementCard({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Icon icon={Building2} size="md" className="text-primary" />
-            <CardTitle className="text-base">Cash Management</CardTitle>
+            <CardTitle data-one-type-role="heading" className="text-one-heading">Cash Management</CardTitle>
           </div>
           <Badge variant="secondary" className="text-xs">
             {totalCount} transaction{totalCount !== 1 ? "s" : ""}

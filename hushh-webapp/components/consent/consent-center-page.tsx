@@ -823,7 +823,7 @@ function ConsentEntryRow({
                 {stopBusy ? "Stopping…" : "Stop"}
               </Button>
             ) : null}
-            <Badge data-consent-role="status"
+            <Badge data-consent-role="status" data-one-type-role="caption"
               variant="outline"
               className={cn("shrink-0 font-medium", badgeClassName(entry.status))}
             >
@@ -930,7 +930,7 @@ function ConsentActiveRequestRow({
                 {groupStopBusy ? "Stopping…" : "Stop"}
               </Button>
             ) : null}
-            <Badge data-consent-role="status"
+            <Badge data-consent-role="status" data-one-type-role="caption"
               className={cn("shrink-0 capitalize", badgeClassName(head.status))}
             >
               {formatStatus(head.status)}
@@ -1091,7 +1091,7 @@ function ConsentSharePreviewRow({
       className="min-w-0 space-y-1 sm:col-span-2"
       data-testid="consent-share-preview"
     >
-      <dt data-consent-role="fact-label" className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+      <dt data-consent-role="fact-label" data-one-type-role="caption" className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
         What they&apos;ll see
       </dt>
       <dd
@@ -1643,7 +1643,7 @@ function ConsentEntryDetail({
           {detailItems.map(([label, value], index) => (
             <Fragment key={label}>
               <div className="min-w-0 space-y-1">
-                <dt data-consent-role="fact-label" className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+                <dt data-consent-role="fact-label" data-one-type-role="caption" className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
                   {label}
                 </dt>
                 <dd data-consent-role="fact-value" className="text-sm leading-5 text-foreground [overflow-wrap:anywhere]">
@@ -1795,7 +1795,7 @@ function ConsentEntryDetail({
                     }
                   />
                 </SelectTrigger>
-                <SelectContent className="consent-presentation-surface">
+                <SelectContent data-one-type-scale="16-14-12" className="consent-presentation-surface">
                   {durationOptions.map((option) => (
                     <SelectItem key={option.value} value={option.value}>
                       {option.label}
@@ -1805,7 +1805,7 @@ function ConsentEntryDetail({
               </Select>
             </div>
           ) : null}
-          <Button data-consent-role="task-action"
+          <Button data-consent-role="task-action" data-one-type-role="action"
             variant="blue-gradient"
             effect="fill"
             size="sm"
@@ -1850,7 +1850,7 @@ function ConsentEntryDetail({
                   ? bundleAllowLabel(bundleChoiceItems.length, chosenCount)
                   : "Allow"}
           </Button>
-          <Button data-consent-role="task-action"
+          <Button data-consent-role="task-action" data-one-type-role="action"
             variant="none"
             effect="fade"
             size="sm"
@@ -1886,13 +1886,13 @@ function ConsentEntryDetail({
         // row, button) around two blurbs. The confirmation below carries the
         // consequence, so the sheet only needs the action.
         <SettingsGroup embedded>
-          <Button data-consent-role="task-action"
+          <Button data-consent-role="task-action" data-one-type-role="action"
             variant="none"
             effect="fade"
             size="sm"
             disabled={revokeBusy}
             onClick={() => setRevokeDialogOpen(true)}
-            className="h-12 w-full justify-start rounded-none px-4 text-[15px] font-medium text-[color:var(--app-destructive)]"
+            className="h-12 w-full justify-start rounded-none px-4 text-one-action font-medium text-[color:var(--app-destructive)]"
             data-voice-control-id="consent_revoke"
           >
             {revokeBusy ? "Stopping..." : "Stop sharing"}
@@ -4012,7 +4012,7 @@ export function ConsentCenterPage() {
   const nativeAnchor = useCallback((node: HTMLDivElement | null) => { nativeFrame.current = node?.closest<HTMLElement>(".app-page-shell") ?? null; }, []);
 
   return (
-    <AppPageShell as="main" width="agent" headerContentSpacing="compact" fitContent data-consent-presentation="workspace">
+    <AppPageShell as="main" width="agent" headerContentSpacing="compact" fitContent data-consent-presentation="workspace" data-one-type-scale="16-14-12">
       <div ref={nativeAnchor} hidden aria-hidden="true" />
       {nativePhase === "web" && !presentation.status.held && <>
       <TopBarRouteExtension width="agent">
@@ -4246,44 +4246,52 @@ export function ConsentCenterPage() {
             }
           }}
           title={
-            isAnswerSelection
-              ? "Request scope"
-              : isQuerySelection
-                ? "Drive question"
-                : isDocumentSelection
-                  ? "Document request"
-                  : selectedEntry
-                    ? resolveCounterpartLabel(selectedEntry)
-                    : "Consent details"
+            <span className="contents" data-one-type-scale="16-14-12">
+              <span data-one-type-role="title">
+                {isAnswerSelection
+                  ? "Request scope"
+                  : isQuerySelection
+                    ? "Drive question"
+                    : isDocumentSelection
+                      ? "Document request"
+                      : selectedEntry
+                        ? resolveCounterpartLabel(selectedEntry)
+                        : "Consent details"}
+              </span>
+            </span>
           }
           description={
-            isAnswerSelection
-              ? "Memory"
-              : isQuerySelection
-                ? "A question about Google Drive."
-                : isDocumentSelection
-                  ? "Google Drive"
-                  : selectedEntry
-                    ? selectedEntry.kind === "connection"
-                      ? "Connection details"
-                      : selectedEntry.kind === "active_grant"
-                        ? selectedEntry.metadata?.commercial_required === true &&
-                          ["awaiting_payment", "approved_awaiting_payment", "reserved", "preparing"].includes(
-                            String(selectedEntry.metadata?.commerce_status || ""),
-                          )
-                          ? scopeCommerceStatusCopy(selectedEntry.metadata?.commerce_status)
-                          : "Active access"
-                        : selectedEntry.kind === "history"
-                          ? selectedEntry.status === "pod_access_allowed" ||
-                              String(selectedEntry.counterpart_id || "").toLowerCase() === "personal_agent"
-                            ? "Automatic agent check-in"
-                            : formatStatus(selectedEntry.status)
-                          : selectedEntry.status === "pending"
-                            ? "Request awaiting your decision"
-                            : `${formatStatus(selectedEntry.status)} request`
-                    : selectedId
-                      ? "Resolving the selected consent request."
-                      : "Choose a consent entry from the list to review details and next actions."
+            <span className="contents" data-one-type-scale="16-14-12">
+              <span data-one-type-role="caption">
+                {isAnswerSelection
+                  ? "Memory"
+                  : isQuerySelection
+                    ? "A question about Google Drive."
+                    : isDocumentSelection
+                      ? "Google Drive"
+                      : selectedEntry
+                        ? selectedEntry.kind === "connection"
+                          ? "Connection details"
+                          : selectedEntry.kind === "active_grant"
+                            ? selectedEntry.metadata?.commercial_required === true &&
+                              ["awaiting_payment", "approved_awaiting_payment", "reserved", "preparing"].includes(
+                                String(selectedEntry.metadata?.commerce_status || ""),
+                              )
+                              ? scopeCommerceStatusCopy(selectedEntry.metadata?.commerce_status)
+                              : "Active access"
+                            : selectedEntry.kind === "history"
+                              ? selectedEntry.status === "pod_access_allowed" ||
+                                  String(selectedEntry.counterpart_id || "").toLowerCase() === "personal_agent"
+                                ? "Automatic agent check-in"
+                                : formatStatus(selectedEntry.status)
+                              : selectedEntry.status === "pending"
+                                ? "Request awaiting your decision"
+                                : `${formatStatus(selectedEntry.status)} request`
+                        : selectedId
+                          ? "Resolving the selected consent request."
+                          : "Choose a consent entry from the list to review details and next actions."}
+              </span>
+            </span>
           }
           mobilePresentation="sheet"
           // A document request uses the header scale of every dialog in its flow.
@@ -4295,6 +4303,7 @@ export function ConsentCenterPage() {
               : undefined
           }
         >
+          <div className="contents" data-one-type-scale="16-14-12">
           {!isDocumentSelection &&
           !isQuerySelection &&
           !isAnswerSelection &&
@@ -4302,13 +4311,16 @@ export function ConsentCenterPage() {
           selectedEntry?.status === "pending" ? (
             <div
               role="status"
-              className="mb-4 rounded-[var(--app-card-radius-compact)] border border-accent-border bg-accent-surface px-4 py-3 text-sm leading-5 text-foreground"
+              data-one-type-role="caption"
+              className="mb-4 rounded-[var(--app-card-radius-compact)] border border-accent-border bg-accent-surface px-4 py-3 text-one-caption text-foreground"
             >
-              {notificationAction === "review"
-                ? "Opened from a notification. Review the request below."
-                : notificationAction === "approve"
-                  ? "Allow was selected in the notification. Access changes only when you choose Allow below."
-                  : "Don’t allow was selected in the notification. Nothing changes until you decide below."}
+              <span data-one-type-role="caption">
+                {notificationAction === "review"
+                  ? "Opened from a notification. Review the request below."
+                  : notificationAction === "approve"
+                    ? "Allow was selected in the notification. Access changes only when you choose Allow below."
+                    : "Don’t allow was selected in the notification. Nothing changes until you decide below."}
+              </span>
             </div>
           ) : null}
           {isExchangeSelection ? (
@@ -4461,6 +4473,7 @@ export function ConsentCenterPage() {
               isScopeBusy={isScopeBusy}
             />
           )}
+          </div>
         </SettingsDetailPanel>
         <OwnerConsentUnlockPrompt prompt={rowUnlockPrompt} />
       </SettingsPresentationProvider>

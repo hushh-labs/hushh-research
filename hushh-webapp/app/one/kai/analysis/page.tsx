@@ -1395,7 +1395,7 @@ export function KaiAnalysisPageContent() {
                 <span className="inline-flex flex-wrap items-center gap-2">
                   Stocks
                   {historyCount > 0 ? (
-                    <Badge variant="secondary" className="text-[10px]">{historyCount}</Badge>
+                    <Badge variant="secondary" className="text-one-caption">{historyCount}</Badge>
                   ) : null}
                 </span>
               }

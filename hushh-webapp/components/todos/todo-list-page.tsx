@@ -551,6 +551,7 @@ function OwnerTodoListPage({
   const fallback = (
     <AppPageShell
       as="main"
+      data-one-type-scale="16-14-12"
       data-profile-type-scale="page"
       data-todo-list-page="true"
       width="reading"
@@ -784,6 +785,7 @@ function OwnerTodoListPage({
           }}
         >
           <AlertDialogContent
+            data-one-type-scale="16-14-12"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               const trigger = deleteTriggerRef.current;
@@ -827,7 +829,7 @@ function OwnerTodoListPage({
     }} onRemove={task => { void deleteTask(task).then(() => setDetail(null)); }} />
   ) : null;
   const content = webChild ? (
-    <AppPageShell as="main" width="reading" fitContent><AppPageContentRegion>{webChild}</AppPageContentRegion></AppPageShell>
+    <AppPageShell as="main" data-one-type-scale="16-14-12" width="reading" fitContent><AppPageContentRegion>{webChild}</AppPageContentRegion></AppPageShell>
   ) : fallback;
   return <NativeTodoWorkspace model={{
     owner: userId, current: isCurrent, ready: writeReady || coldProjectedActive, canAdd: writeReady && !itemsLoading,
