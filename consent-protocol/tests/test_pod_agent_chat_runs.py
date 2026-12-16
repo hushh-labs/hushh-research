@@ -165,6 +165,23 @@ def test_native_cloud_request_only_passes_server_admitted_state(monkeypatch):
     assert "hussh:thread_title" not in turns[-1][1].state
 
 
+@pytest.mark.parametrize(("flag", "expected"), [(None, True), ("0", False), ("1", True)])
+def test_pod_location_capabilities_are_independent_of_finance(monkeypatch, flag, expected):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "stage_dark")
+    if flag is None:
+        monkeypatch.delenv("ONE_MAIN_CHAT_LOCATION_ENABLED", raising=False)
+    else:
+        monkeypatch.setenv("ONE_MAIN_CHAT_LOCATION_ENABLED", flag)
+    client = _client()
+    client.app.dependency_overrides[pod_agent_chat.context] = lambda: _owner()
+    response = client.get("/api/one/pod/agent-chat/capabilities")
+    assert response.status_code == 200
+    caps = response.json()
+    assert caps["nativeFinanceVisualVersion"] == 2
+    assert caps["nativeLocationChatReview"] is expected
+    assert caps["nativeLocationChatConversation"] is expected
+
+
 def test_universal_a2ui_and_finance_visual_capabilities_across_environments(monkeypatch):
     from hushh_mcp.one_adk import morphy_a2ui_toolset
     from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
