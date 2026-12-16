@@ -24,10 +24,21 @@ application source must be an exact SHA in protected `uat` history. A
 Main-only SHA is not a normal UAT source.
 
 For a direct UAT candidate, inspect prerequisites from `main` first. In Actions,
-select **Deploy to UAT → Run workflow → main → operation=inspect**, leaving
-release inputs at defaults. This uses the governed UAT identity for read-only
-serving observations, without a deployment record or runtime mutation. The
-summary identifies protected tip, serving base and current CI status. Wait for
+select **Deploy to UAT → Run workflow → main → operation=inspect** and uncheck
+`preserve_paused_drive_worker`. Leave the remaining inputs at their defaults.
+
+```bash
+gh workflow run deploy-uat.yml --ref main -f operation=inspect -f preserve_paused_drive_worker=false
+```
+
+The workflow defaults this deployment safeguard to `true`. Inspection rejects
+enabled release options before authentication, so it requires an explicit
+`false`. Inspection only reads serving state. It cannot start, stop or resume
+workers and creates no deployment record. Start a separate deployment dispatch
+with the default `true`. Never copy the inspection flag into that dispatch.
+Any deployment override requires the independent Drive checks below.
+
+The summary identifies protected tip, serving base and current CI status. Wait for
 existing pending CI; investigate an existing failure before dispatching more CI.
 Only when missing qualification is reported, run full PR Validation on `uat`
 with the shown base. After success retain that actual SHA, run, attempt and base.
@@ -41,7 +52,6 @@ checks still apply. Never silently substitute the new tip. New deployments rejec
 security/capacity jobs; security clearance and under-lock admission remain required:
 
 ```bash
-gh workflow run deploy-uat.yml --ref main -f operation=inspect
 gh workflow run ci.yml --ref uat -f scope=all -f uat_base_sha=<serving-uat-sha>
 gh workflow run deploy-uat.yml --ref main -f scope=auto \
   -f sha=<validated-uat-sha> -f ci_run_id=<run-id> \
