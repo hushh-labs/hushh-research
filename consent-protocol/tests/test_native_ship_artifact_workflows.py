@@ -614,7 +614,17 @@ def test_ios_dry_run_retains_ipa_without_requiring_upload_receipts() -> None:
     assert '--dry-run "${{ inputs.dry_run }}"' in export["run"]
     assert '--archive "$RUNNER_TEMP/App.xcarchive"' in export["run"]
     assert '--export-path "$RUNNER_TEMP/export"' in export["run"]
-    assert "--options hushh-webapp/ios/ExportOptions/AppStoreConnect.plist" in export["run"]
+    preserve = _named(steps, "Preserve trusted serving revision verifier")
+    assert steps.index(preserve) < steps.index(checkout)
+    assert (
+        "export-ios-distribution,verify-ios-push-entitlements,verify-uat-bundle" in preserve["run"]
+    )
+    assert 'cd "$RUNNER_TEMP/testflight-authority"' in export["run"]
+    assert 'set -- --uat-build "${{ steps.build_number.outputs.next_build }}"' in export["run"]
+    assert (
+        '--options "$GITHUB_WORKSPACE/hushh-webapp/ios/ExportOptions/AppStoreConnect.plist"'
+        in export["run"]
+    )
     assert '--p8-path "$RUNNER_TEMP/asc.p8"' in export["run"]
     signing = _named(steps, "Create signing keychain")
     assert "APPSTORE_DISTRIBUTION_CERT_P12_B64" in signing["run"]
