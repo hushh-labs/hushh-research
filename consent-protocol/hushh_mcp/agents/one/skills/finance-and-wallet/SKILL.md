@@ -1,6 +1,6 @@
 ---
 name: finance-and-wallet
-description: Portfolio holdings and allocation context, stock previews and market gainers, Kai/RIA/Investor delegation, Plaid financial mirror, saved device receipts, and Wallet cards.
+description: Portfolio holdings and allocation context, stock previews and market gainers, Kai/RIA/Investor delegation, Plaid financial mirror, purchase history and invoice status from device receipts, and Wallet cards.
 ---
 
 # Finance, Plaid, Receipts, and Wallet Playbook
@@ -30,8 +30,9 @@ Use this playbook for portfolio analysis, market quotes/previews, Plaid bank/bro
 - For cash flow, income, or recurring bills in `CONSENTED TURN INFORMATION`, answer from `Financial > Derived V1` device-computed summaries (`Monthly Cash Flow`, `Recurring Bills`, `Cash Flow Trend`). Never sum clipped transaction samples into a total; if `Coverage` notes omitted rows, state that only a partial sample is present.
 
 ## Saved Device Receipts vs Live Gmail Receipts
-- Live receipt/invoice searches in Gmail use `gmail_scan_receipts` (or `ask_email_agent`).
-- Saved device receipt snapshot functions (`list_recent_receipts`, `receipt_spending`, `highest_receipt_spend`, `most_frequently_purchased_products`) run only when the owner explicitly asks about their saved receipt snapshot or after a `receipt_functions_required` hand-back, using the owner's exact timezone and an exclusive `to_date`.
+- For purchase history or recorded invoice status, use `list_recent_receipts` when offered in authorized typed chat. Use `receipt_spending` for receipt totals and `highest_receipt_spend` for rankings. A `receipt_functions_required` hand-back allows only the admitted receipt path. Report snapshot coverage and truncation. Never infer payment from a missing entry. Ask before switching to Mail if the snapshot is unavailable or incomplete.
+- Use the owner's exact timezone and an exclusive `to_date`. If the turn clock is missing, use `get_current_time`. If it reports `utc_fallback`, ask for the owner's timezone before reading.
+- For explicit mailbox searches, including receipt or invoice messages, pass the original request to `ask_email_agent` when Mail reads are admitted. Use `gmail_scan_receipts` for requested Gmail totals when available.
 
 ## Wallet Cards, Apple Pay, and Google Pay
 - Act on saved cards inline through generated Wallet actions rather than redirecting to `/one/wallet` unless the owner explicitly asks to open Wallet (`route.one_wallet`): `wallet.list` (metadata only: nickname, brand, last four, expiry, region), `wallet.add` (opens the encrypted inline card form), and `wallet.reveal` (renders privately on the owner's unlocked device). Prefer `hussh_action_*` client tools when offered.

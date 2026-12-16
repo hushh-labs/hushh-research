@@ -1159,7 +1159,7 @@ async def _specialist_turn(
     except PodSpecialistAdapterUnavailable:
         logger.info("one_adk.specialist_adapter_unavailable agent_id=%s", agent_id)
         if agent_id == "agent_documents":
-            drive_connected = False
+            drive_connected: bool | None
             try:
                 from hushh_mcp.services import pod_connector_credentials as pod_creds
 
@@ -1167,8 +1167,8 @@ async def _specialist_turn(
                 drive_connected = (
                     held_drive is not None and held_drive.status == pod_creds.STATUS_CONNECTED
                 )
-            except Exception:  # noqa: BLE001 - fall back to unavailable message
-                drive_connected = False
+            except Exception:  # noqa: BLE001 - a failed lookup cannot establish disconnection
+                drive_connected = None
             if drive_connected:
                 direct_msg = (
                     "Google Drive is connected directly in this private sandbox. "
@@ -1188,15 +1188,20 @@ async def _specialist_turn(
                     },
                     trace,
                 )
-            unavailable_msg = (
-                "Google Drive isn't connected in this private sandbox right now. "
-                "If you meant a file you uploaded in Files (/one/files), check your private "
-                "Files library instead, or connect Google Drive in Connectors."
-            )
+            if drive_connected is None:
+                reason = "drive_status_unavailable"
+                unavailable_msg = "I could not verify the Google Drive connection. Try again later."
+            else:
+                reason = "adapter_unavailable"
+                unavailable_msg = (
+                    "Google Drive isn't connected in this private sandbox right now. "
+                    "If you meant a file you uploaded in Files (/one/files), check your private "
+                    "Files library instead, or connect Google Drive in Connectors."
+                )
             return _with_dependency(
                 {
                     "status": "unavailable",
-                    "reason": "adapter_unavailable",
+                    "reason": reason,
                     "availability": availability_payload,
                     "structured": {"connector": "drive", "status": "unavailable"},
                     "text": unavailable_msg,
